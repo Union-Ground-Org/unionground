@@ -40,6 +40,15 @@ describe("ci.yml lanes", () => {
     expect(ciSource).not.toMatch(/secrets\.|SUPABASE_DB_URL|DATABASE_URL|supabase\.co/);
   });
 
+  it("leaves no token in any checkout's git config, since every lane runs pull request code", () => {
+    // The base fetches in the lanes read this public repository anonymously.
+    for (const [id, job] of Object.entries(ci.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (step.uses?.startsWith("actions/checkout@")) expect(step.with?.["persist-credentials"], id).toBe(false);
+      }
+    }
+  });
+
   it("has exactly the eight lanes, the scope job and the aggregate", () => {
     expect(Object.keys(ci.jobs).sort()).toEqual([...NEEDED, "check"].sort());
   });

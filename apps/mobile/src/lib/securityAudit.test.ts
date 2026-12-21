@@ -276,11 +276,13 @@ describe('build-tool advisories', () => {
   // advisories in glob, minimatch and node-forge (production graph, through
   // Expo's tooling) are fixed by pinned overrides, not excused. node-forge
   // moved to 1.4.3 for the four November 10 advisories (Dependabot #70-#73).
+  // December 20: glob 14.0.9, minimatch 11.0.12 and node-forge 1.4.5 for the
+  // advisories Aikido and npm audit reported against the older pins.
   it('keeps glob, minimatch and node-forge on patched releases with nothing excused', () => {
     const config = JSON.parse(readFileSync(new URL('../../security-audit-exceptions.json', import.meta.url), 'utf8')) as { exceptions: AuditException[]; build_tool_advisories: BuildToolAdvisory[] };
     const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { overrides: Record<string, unknown> };
     const real = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8')) as { packages: Record<string, { version?: string }> };
-    const patched: Array<[string, string, [number, number, number]]> = [['glob', '14.0.4', [14, 0, 2]], ['minimatch', '11.0.5', [11, 0, 1]], ['node-forge', '1.4.3', [1, 4, 3]]];
+    const patched: Array<[string, string, [number, number, number]]> = [['glob', '14.0.9', [14, 0, 9]], ['minimatch', '11.0.12', [11, 0, 12]], ['node-forge', '1.4.5', [1, 4, 5]]];
     for (const [name, pin, floor] of patched) {
       expect(manifest.overrides[name], name).toBe(pin);
       const copies = Object.entries(real.packages).filter(([path]) => path.endsWith(`node_modules/${name}`));
