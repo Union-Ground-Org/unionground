@@ -4,9 +4,9 @@
   "manifests": {
     "package.json": {
       "sharp": {
-        "reason": "unknown, review by 2026-12-15; imported at 0.35.5 with Union Ground's web code, where it was added with the private upload inspection restore and moved to 0.35.5",
+        "reason": "reviewed 2026-12-20: the root's direct sharp 0.35.5 is the only copy in the lock; the override keeps any transitive sharp on that reviewed version. Imported at 0.35.5 with Union Ground's web code, where it was added with the private upload inspection restore",
         "record": "commit a6c5a7f4d (Union Ground web import)",
-        "reviewBy": "2026-12-15"
+        "reviewBy": "2027-03-20"
       },
       "qs": {
         "reason": "patched qs; imported at 6.16.0 for GHSA-6pq8-jhm2-2vcw (upstream dependency-graph audit) and moved to 6.17.1 when PR #58 cleared the advisories that had failed npm audit on main since October 23",
@@ -14,7 +14,7 @@
         "reviewBy": "2027-02-15"
       },
       "minimatch": {
-        "reason": "patched minimatch for GHSA-g3hv-75wg-m249 (Dependabot alert 1, fixed in 11.0.1); eslint, @eslint/config-array and the Stryker packages still ask for 10.x",
+        "reason": "patched minimatch for GHSA-g3hv-75wg-m249 (Dependabot alert 1, fixed in 11.0.1), 11.0.12 since December 20 for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75; eslint, @eslint/config-array and the Stryker packages still ask for 10.x",
         "record": "Dependabot alert 1",
         "reviewBy": "2027-02-15"
       },
@@ -26,19 +26,19 @@
     },
     "apps/mobile/package.json": {
       "metro": {
-        "reason": "unknown, review by 2026-12-15; imported with the native app, keeps the three metro packages on one version (added in Union Ground commit 1e26819344d)",
+        "reason": "reviewed 2026-12-20: @expo/metro pins metro, metro-config and metro-transform-worker at exactly 0.84.5 while @react-native/community-cli-plugin and @react-native/metro-config ask ^0.84.3; the override keeps one 0.84.5 copy of each so the bundler is not split across versions (added in Union Ground commit 1e26819344d)",
         "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2026-12-15"
+        "reviewBy": "2027-03-20"
       },
       "metro-config": {
-        "reason": "unknown, review by 2026-12-15; imported with metro, same origin",
+        "reason": "reviewed 2026-12-20 with metro: keeps the single 0.84.5 copy that @expo/metro pins",
         "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2026-12-15"
+        "reviewBy": "2027-03-20"
       },
       "metro-transform-worker": {
-        "reason": "unknown, review by 2026-12-15; imported with metro, same origin",
+        "reason": "reviewed 2026-12-20 with metro: keeps the single 0.84.5 copy that @expo/metro pins",
         "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2026-12-15"
+        "reviewBy": "2027-03-20"
       },
       "micromatch": {
         "reason": "pinned public picomatch shim that removes braces from the mobile build; tested in apps/mobile/src/lib/securityAudit.test.ts and tests/sbom-generation.test.js",
@@ -46,24 +46,24 @@
         "reviewBy": "2027-02-15"
       },
       "query-string": {
-        "reason": "unknown, review by 2026-12-15; imported with the native app, where it was added in a security gap sweep",
+        "reason": "reviewed 2026-12-20: expo-router still asks query-string ^7.1.3; the override keeps the phone app on 9.5.1, the line it is tested on, beside the decode-uri-component 0.5.1 pin; imported with the native app, where it was added in a security gap sweep",
         "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2026-12-15"
+        "reviewBy": "2027-03-20"
       },
       "glob": {
-        "reason": "patched glob 14.0.4 for @expo/fingerprint's copy, so the mobile audit is clean",
+        "reason": "patched glob for @expo/fingerprint's copy, so the mobile audit is clean; 14.0.9 since December 20 for GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g and Aikido's GHSA-c2rc-mfgr-7g6v",
         "record": "PR #58",
         "reviewBy": "2027-02-15"
       },
       "minimatch": {
-        "reason": "patched minimatch 11.0.5 for @expo/fingerprint's copy, so the mobile audit is clean",
+        "reason": "patched minimatch for @expo/fingerprint's copy, so the mobile audit is clean; 11.0.12 since December 20 for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and Aikido's GHSA-49wm-jrhm-7jr8",
         "record": "PR #58",
         "reviewBy": "2027-02-15"
       },
       "xcode": {
-        "reason": "unknown, review by 2026-12-15; xcode's uuid moved to 11.1.1 in the sibling's mobile advisory-surface reduction, the exact advisory is not recorded",
+        "reason": "reviewed 2026-12-20: xcode still asks uuid ^7.0.3, a deprecated line; the override keeps its copy on uuid 11.1.1 as in the sibling's mobile advisory-surface reduction",
         "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2026-12-15"
+        "reviewBy": "2027-03-20"
       },
       "@expo/cli": {
         "reason": "Intentionally retained as a guard: zod is absent from the Expo 57 mobile tree checked on 2026-11-16; if @expo/cli reintroduces it, pin it to patched 4.6.7 for the previously reviewed zod advisory.",
@@ -81,9 +81,14 @@
         "reviewBy": "2027-02-15"
       },
       "node-forge": {
-        "reason": "patched node-forge for the Oct 30 advisory, and 1.4.3 for the four Nov 10 advisories (GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25, GHSA-j8rw-jp99-435v); tested in apps/mobile securityAudit.test.ts",
+        "reason": "patched node-forge for the Oct 30 advisory, and 1.4.3 for the four Nov 10 advisories (GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25, GHSA-j8rw-jp99-435v), and 1.4.5 since December 20 for GHSA-w73w-hhm4-q25p and the Aikido advisory batch; tested in apps/mobile securityAudit.test.ts",
         "record": "Imported mobile advisory pin",
         "reviewBy": "2027-02-15"
+      },
+      "css-what": {
+        "reason": "patched css-what 8.1.0 for GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff; react-native-svg's css-select 5 still asks ^6.1.0 and no 6.x patch exists. css-select 5 uses only parse, SelectorType and AttributeAction, which 8.1.0 keeps (probed 2026-12-20), and the phone app never imports react-native-svg/css, so the copy is not in the app bundle",
+        "record": "Aikido findings campaign, December 20, 2026",
+        "reviewBy": "2027-03-20"
       }
     }
   },

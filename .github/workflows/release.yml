@@ -18,12 +18,9 @@ on:
     tags:
       - "v*"
 
-# Exactly what the release needs: write the release, mint the OIDC token the
-# attestation is signed with, and store the attestation. Nothing else.
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+# No workflow-wide token permissions: the release job below asks for exactly
+# what it needs.
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -35,6 +32,12 @@ jobs:
     if: github.repository == 'Union-Ground-Org/unionground'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Exactly what the release needs: write the release, mint the OIDC token
+    # the attestation is signed with, and store the attestation. Nothing else.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

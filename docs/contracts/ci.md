@@ -108,7 +108,7 @@ exception covers anything but an exact, reviewed value.
   apply to the tree scan.
 - Trivy (`… trivy`). Its node-forge build-tool entry covered
   GHSA-86w9-cpqp-85rv in node-forge 1.4.0. node-forge 1.4.2 patched it, the
-  mobile lockfile resolves 1.4.3, and the pinned Trivy reports nothing for it
+  mobile lockfile resolves 1.4.5, and the pinned Trivy reports nothing for it
   at any severity, so the entry is retired.
   `tests/security-trivy-node-forge-exception.test.js` keeps it
   as a fixture, so the build-tool machinery stays proven.

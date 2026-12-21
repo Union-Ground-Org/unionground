@@ -17,8 +17,8 @@ describe("release workflow", () => {
   });
 
   it("asks for contents, id-token and attestations write, and nothing else", () => {
-    expect(workflow.permissions).toEqual({ contents: "write", "id-token": "write", attestations: "write" });
-    expect(workflow.jobs.release.permissions).toBeUndefined();
+    expect(workflow.permissions).toEqual({});
+    expect(workflow.jobs.release.permissions).toEqual({ contents: "write", "id-token": "write", attestations: "write" });
   });
 
   it("builds, packs dist, generates the SBOMs, attests and publishes, in that order", () => {

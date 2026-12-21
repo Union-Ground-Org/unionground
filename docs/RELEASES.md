@@ -17,7 +17,7 @@ that starts with `v` (for example `v1.0.0`). The
    run's own OIDC identity through Sigstore;
 5. creates the GitHub release with those files.
 
-The workflow has only the permissions it needs (`contents: write`,
+The release job has only the permissions it needs (`contents: write`,
 `id-token: write`, `attestations: write`) and runs only in
 `Union-Ground-Org/unionground`.
 

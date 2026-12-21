@@ -56,9 +56,9 @@ const strict = { ...policy, allowlist: [exception] };
 const applyStrict = (findings, today = "2026-10-28") => applyPolicy(findings, strict, { today, scanners: ["trivy"] });
 
 describe("Trivy node-forge build-tool classification", () => {
-  it("is retired from the live policy once a patched node-forge (1.4.3 since November 10) is installed", () => {
+  it("is retired from the live policy once a patched node-forge (1.4.5 since December 20) is installed", () => {
     expect(policy.allowlist.filter(e => e.package === "node-forge" || [e.identifier, ...(e.alternate_identifiers ?? [])].includes("GHSA-86w9-cpqp-85rv"))).toEqual([]);
-    expect(realLock.packages["node_modules/node-forge"].version).toBe("1.4.3");
+    expect(realLock.packages["node_modules/node-forge"].version).toBe("1.4.5");
   });
 
   it("binds exactly one advisory, package, installed version, severity and path, with no expiry", () => {
