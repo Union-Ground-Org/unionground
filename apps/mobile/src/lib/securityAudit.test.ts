@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -296,6 +297,29 @@ describe('build-tool advisories', () => {
       expect(config.build_tool_advisories.filter((entry) => entry.package === name), name).toEqual([]);
     }
   });
+});
+
+// GHSA-rwwr-mcmf-whxp: simple-plist is CommonJS and plist 5 is ESM. Exercise
+// the actual .xccurrentversion reader resolved by Expo and by our Xcode
+// project tests (ported from 509dds #15336).
+it('reads XML and binary model metadata with both Xcode dependency trees', () => {
+  const mobile = createRequire(import.meta.url);
+  const expo = createRequire(mobile.resolve('@expo/config-plugins'));
+  const metadata = { _XCCurrentVersionName: 'Version & Más.xcdatamodel' };
+  const dir = mkdtempSync(join(tmpdir(), 'model-plist-'));
+  const file = join(dir, '.xccurrentversion');
+  try {
+    for (const resolveFrom of [mobile, expo]) {
+      const fromXcode = createRequire(resolveFrom.resolve('xcode'));
+      const plist = fromXcode('simple-plist') as typeof import('simple-plist')['default'];
+      plist.writeFileSync(file, metadata);
+      expect(plist.readFileSync(file)).toEqual(metadata);
+      plist.writeBinaryFileSync(file, metadata);
+      expect(plist.readFileSync(file)).toEqual(metadata);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe('braces stays out of the mobile dependency graph', () => {
