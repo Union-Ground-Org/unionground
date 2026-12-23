@@ -299,14 +299,16 @@ export function bareTransactionWords(source) {
 // migration uses them; they are refused rather than reasoned about. Strings and
 // dollar-quoted bodies are searched too, because a DO block or EXECUTE can run
 // what they hold. That text may be prose or a fragment, so it is searched for the
-// words and not parsed. SQL assembled from pieces can still hide a call: this
-// check supports the review of the migration and does not replace it.
+// words and not parsed. A word may follow an escape such as \n directly. SQL
+// assembled from pieces, octal, hexadecimal or Unicode escapes, or a backslash
+// inside a word can still hide a call: this check supports the review of the
+// migration and does not replace it.
 export function externalEffectWords(source) {
   const statements = [[]];
   const found = new Set();
   const scanLiteral = (text) => {
     let copy = false;
-    for (const [word] of text.toLowerCase().matchAll(/\b(?:dblink\w*|pg_background\w*|copy|program)\b|;/gu)) {
+    for (const [word] of text.toLowerCase().matchAll(/(?:\b|(?<=\\[bfnrt]))(?:dblink\w*|pg_background\w*|copy|program)\b|;/gu)) {
       if (word === ";") copy = false;
       else if (word === "copy") copy = true;
       else if (word !== "program") found.add(word);

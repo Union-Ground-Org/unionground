@@ -253,6 +253,9 @@ describe("effects a rollback cannot undo", () => {
     ["$body$begin label := 'DbLink_exec'; end$body$", "dblink_exec"],
     ["$tag$begin label := $$pg_background$$; end$tag$", "pg_background"],
     ["$tag$begin label := 'COPY example FROM PROGRAM'; end$tag$", "copy ... program"],
+    ["E'label\\ndblink_exec'", "dblink_exec"],
+    ["$body$begin label := E'label:\\tpg_background_launch'; end$body$", "pg_background_launch"],
+    ["E'\\ncopy example from\\nprogram'", "copy ... program"],
   ])("refuses a migration that names one inside %s, without reading the text as statements", (literal, effect) => {
     const body = `select ${literal};`;
     expect(topLevelStatements(body)).toEqual(["select ?"]);
@@ -262,7 +265,7 @@ describe("effects a rollback cannot undo", () => {
 
   it("accepts comments, quoted identifiers and unrelated quoted text", () => {
     expect(externalEffectWords("copy t from stdin; select \"dblink\"; -- dblink\n/* pg_background */")).toEqual([]);
-    expect(externalEffectWords("select 'copy', 'program', $$copy x; program$$, 'my_dblink', 'pg_net', 'pg_cron';")).toEqual([]);
+    expect(externalEffectWords("select 'copy', 'program', $$copy x; program$$, 'my_dblink', E'\\nmy_dblink', 'pg_net', 'pg_cron';")).toEqual([]);
     expect(externalEffectWords("select $dblink$ordinary text$dblink$, 'label''s value';")).toEqual([]);
   });
 });
