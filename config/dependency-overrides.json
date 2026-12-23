@@ -60,6 +60,11 @@
         "record": "PR #58",
         "reviewBy": "2027-02-15"
       },
+      "react-native-svg": {
+        "reason": "react-native-svg 15.15.4 asks for css-select ^5.1.0, whose domutils ^3 range has no fix for GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp (domutils <=4.0.2; fixed in 4.1.0). domutils 4 alone breaks css-select 5's default adapter, so css-select 7.0.0 brings domutils 4 with its matching domhandler 6. The phone app never imports react-native-svg/css, the only entry that loads css-select. Drop this pin when react-native-svg's own range admits css-select 7.",
+        "record": "GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr",
+        "reviewBy": "2027-03-15"
+      },
       "simple-plist": {
         "reason": "Both Xcode project readers (Expo's xcode 4 and the project tests' xcode 3) read .xccurrentversion through simple-plist 1.3.1, which still requests plist ^3.0.5. Use 5.0.1 for GHSA-rwwr-mcmf-whxp until upstream updates. securityAudit.test.ts exercises CommonJS XML and binary metadata reads through both readers.",
         "record": "upstream #15336 (GHSA-rwwr-mcmf-whxp)",
@@ -91,7 +96,7 @@
         "reviewBy": "2027-02-15"
       },
       "css-what": {
-        "reason": "patched css-what 8.1.0 for GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff; react-native-svg's css-select 5 still asks ^6.1.0 and no 6.x patch exists. css-select 5 uses only parse, SelectorType and AttributeAction, which 8.1.0 keeps (probed 2026-12-20), and the phone app never imports react-native-svg/css, so the copy is not in the app bundle",
+        "reason": "patched css-what 8.1.0 for GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. react-native-svg's css-select 7.0.0 (see the react-native-svg entry) asks for ^8.0.0, which still admits the vulnerable 8.0.0, so the pin stays until that range starts at ^8.1.0. The phone app never imports react-native-svg/css, so the copy is not in the app bundle",
         "record": "Aikido findings campaign, December 20, 2026",
         "reviewBy": "2027-03-20"
       }
