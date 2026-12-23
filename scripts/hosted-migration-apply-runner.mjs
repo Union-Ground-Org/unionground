@@ -6,7 +6,8 @@
 // state-select.sql, the migration file and env.json:
 //   {merge, pin, file, pr, initial: {sample, production}, pre_latest}
 // Phases, one per invocation: --preflight, --rehearse (same wrapper, ends in
-// ROLLBACK, writes DELTA.json), --approve <DELTA.json sha256>, --apply (commits
+// ROLLBACK, writes DELTA.json), --approve <DELTA.json sha256> (only the delta that
+// the recorded preflight and rehearsal still produce), --apply (commits
 // only if the pre-state hash equals the preflight and the post-state hash equals
 // the rehearsal), --verify (independent read-only read-back, writes the receipt).
 //
@@ -156,13 +157,16 @@ export function stripOuterTransaction(source) {
 // Tokens of a SQL source: { type: "word", text } for identifiers and keywords
 // (comments, strings, quoted identifiers and dollar-quoted bodies yield no word
 // tokens), { type: ";" } and { type: "other" }. Throws when it cannot lex.
-export function lexSql(source) {
+// visitLiteral, when given, receives the text of each string and dollar-quoted
+// body; the tokens are the same with or without it.
+export function lexSql(source, visitLiteral) {
   const fail = (what) => { throw Error(`Cannot tokenise the migration: ${what}`); };
   if (/standard_conforming_strings|backslash_quote/iu.test(source)) fail("it names a setting that changes string lexing");
   const tokens = [];
   const outside = (text, where) => { if (hasControl(text)) fail(`a control character (such as a carriage return) in ${where}`); };
   const quoted = (start, quote, backslash) => {
     let i = start + 1;
+    let part = i, text = "";
     for (;;) {
       if (i >= source.length) fail(quote === "'" ? "unterminated string literal" : "unterminated quoted identifier");
       if (backslash && source[i] === "\\") { i += 2; continue; }
@@ -172,7 +176,14 @@ export function lexSql(source) {
         // the same mode; the gap lies outside the string, so its control
         // characters are refused like any other.
         const gap = quote === "'" ? QUOTE_CONTINUE.exec(source.slice(i + 1))?.[0] : undefined;
-        if (gap) { outside(gap, "the gap between continued string parts"); i += 1 + gap.length; continue; }
+        if (gap) {
+          outside(gap, "the gap between continued string parts");
+          text += source.slice(part, i);
+          i += 1 + gap.length;
+          part = i;
+          continue;
+        }
+        if (quote === "'") visitLiteral?.(text + source.slice(part, i));
         return i + 1;
       }
       i += 1;
@@ -206,6 +217,7 @@ export function lexSql(source) {
       if (delimiter) {
         const end = source.indexOf(delimiter, i + delimiter.length);
         if (end < 0) fail(`unterminated dollar-quoted body ${delimiter}`);
+        visitLiteral?.(source.slice(i + delimiter.length, end));
         i = end + delimiter.length; tokens.push({ type: "other" });
       } else { const param = /^\$[0-9]+/u.exec(source.slice(i)); i += param ? param[0].length : 1; tokens.push({ type: "other" }); }
     } else if (isIdentStart(c)) {
@@ -284,14 +296,29 @@ export function bareTransactionWords(source) {
 // Calls that act outside the runner's transaction, so its ROLLBACK cannot undo
 // them: dblink (another session that commits on its own), pg_background (a
 // background worker) and COPY ... PROGRAM (a server-side program). No
-// migration uses them; they are refused rather than reasoned about.
+// migration uses them; they are refused rather than reasoned about. Strings and
+// dollar-quoted bodies are searched too, because a DO block or EXECUTE can run
+// what they hold. That text may be prose or a fragment, so it is searched for the
+// words and not parsed. A word may follow an escape such as \n directly. SQL
+// assembled from pieces, octal, hexadecimal or Unicode escapes, or a backslash
+// inside a word can still hide a call: this check supports the review of the
+// migration and does not replace it.
 export function externalEffectWords(source) {
   const statements = [[]];
-  for (const token of lexSql(source)) {
+  const found = new Set();
+  const scanLiteral = (text) => {
+    let copy = false;
+    for (const [word] of text.toLowerCase().matchAll(/(?:\b|(?<=\\[bfnrt]))(?:dblink\w*|pg_background\w*|copy|program)\b|;/gu)) {
+      if (word === ";") copy = false;
+      else if (word === "copy") copy = true;
+      else if (word !== "program") found.add(word);
+      else if (copy) found.add("copy ... program");
+    }
+  };
+  for (const token of lexSql(source, scanLiteral)) {
     if (token.type === ";") statements.push([]);
     else if (token.type === "word") statements.at(-1).push(token.text.toLowerCase());
   }
-  const found = new Set();
   for (const words of statements) {
     for (const word of words) if (/^(?:dblink|pg_background)/u.test(word)) found.add(word);
     if (words[0] === "copy" && words.includes("program")) found.add("copy ... program");
@@ -405,6 +432,7 @@ async function main() {
     }
     return out;
   }
+  const deltaText = d => `${JSON.stringify(d, null, 2)}\n`;
   async function preflight() {
     const r = await request("preflight", readQ);
     need(r.ro === "on", "Read-only");
@@ -436,7 +464,7 @@ async function main() {
     checkHistory(r.state, b);
     const again = await request("rehearsal-readback", readQ);
     need(again.state_sha256 === json(`${target}/PREFLIGHT-PASS.json`).state_sha256, "Rollback left state unchanged");
-    const d = delta(r.state, b), text = `${JSON.stringify(d, null, 2)}\n`;
+    const d = delta(r.state, b), text = deltaText(d);
     writeFileSync(`${R}/${target}/DELTA.json`, text, { flag: "wx" });
     log(`rehearsal delta written (sha256 ${sha(text)}); approve after review`);
     console.log(JSON.stringify({ target, rehearsal: "ROLLED BACK, delta written", post_history: r.state.history_count, rollback_clean: true, delta_sha256: sha(text), keys: Object.keys(d) }));
@@ -446,6 +474,9 @@ async function main() {
     need(/^[0-9a-f]{64}$/.test(shaArg ?? "") && sha(text) === shaArg, "Approve with the exact DELTA.json sha256");
     sameAllowance(`${target}/PREFLIGHT-PASS.json`, "Preflight");
     const r = json(`${target}/rehearsal.response.json`).body[0];
+    // The digest only shows which file was reviewed. Recompute the delta so that
+    // what was reviewed is also what the rehearsal did.
+    need(text === deltaText(delta(r.state, json(`${target}/preflight.response.json`).body[0].state)), "DELTA.json must match the recorded preflight and rehearsal");
     save(`${target}/REHEARSAL-PASS.json`, { passed: true, at_et: now(), post_state_sha256: r.state_sha256, rollback_readback_equals_preflight: true, rehearsal_sql_sha256: sha(read(`${target}/rehearsal.sql`)), delta_sha256: shaArg, approved_by: "the operator lane after reviewing DELTA.json against the migration content", out_of_order_allowance: json(`${target}/PREFLIGHT-PASS.json`).out_of_order_allowance ?? { used: false } });
     log(`delta ${shaArg} approved; REHEARSAL-PASS written`);
     console.log(JSON.stringify({ target, approved: shaArg }));
