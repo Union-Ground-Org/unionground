@@ -56,7 +56,7 @@
         "reviewBy": "2027-02-15"
       },
       "minimatch": {
-        "reason": "patched minimatch for @expo/fingerprint's copy, so the mobile audit is clean; 11.0.12 since December 20 for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and Aikido's GHSA-49wm-jrhm-7jr8",
+        "reason": "patched minimatch for @expo/fingerprint's copy, so the mobile audit is clean; 11.0.12 since December 20 for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and Aikido's GHSA-49wm-jrhm-7jr8; 11.0.25 since January 1 for GHSA-x3pc-7mcg-p4r2, GHSA-69rp-mmxg-f33g and GHSA-p9q2-3w37-w9wr",
         "record": "PR #58",
         "reviewBy": "2027-02-15"
       },
@@ -91,7 +91,7 @@
         "reviewBy": "2027-02-15"
       },
       "node-forge": {
-        "reason": "patched node-forge for the Oct 30 advisory, and 1.4.3 for the four Nov 10 advisories (GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25, GHSA-j8rw-jp99-435v), and 1.4.5 since December 20 for GHSA-w73w-hhm4-q25p and the Aikido advisory batch; tested in apps/mobile securityAudit.test.ts",
+        "reason": "patched node-forge for the Oct 30 advisory, and 1.4.3 for the four Nov 10 advisories (GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25, GHSA-j8rw-jp99-435v), and 1.4.5 since December 20 for GHSA-w73w-hhm4-q25p and the Aikido advisory batch, and 1.5.0 since January 1 for the fourteen advisories fixed there (GHSA-4f24-j528-49r3 and others); tested in apps/mobile securityAudit.test.ts",
         "record": "Imported mobile advisory pin",
         "reviewBy": "2027-02-15"
       },

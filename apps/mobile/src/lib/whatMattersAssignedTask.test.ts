@@ -2,7 +2,7 @@
 // native Home ranks an overdue or nearly due task assigned to the member
 // through the shared web module, so it shows what web shows for the same data
 // and never says caught up above it.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { rankWhatMattersNow as webRank } from '../../../../src/features/memberHome/whatMattersNow.js';
 import { whatMattersCopy } from './whatMattersCopy';
@@ -15,6 +15,10 @@ const overdue = { id: 't1', title: 'Order the flyers', dueDate: '2026-11-10' };
 
 describe('native What matters now with an assigned task', () => {
   it('names a worker\'s only overdue assigned task and opens the task', () => {
+    // The due label compares years against the clock, while ranking takes now directly.
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
     const item = rankWhatMattersNow({ ...base, tasks: [overdue] });
     expect(item).toEqual({
       kind: 'assigned_task', urgency: 'warning', task: { id: 't1', title: 'Order the flyers' }, days: -2, deadline: '2026-11-10',
