@@ -282,10 +282,11 @@ describe.skipIf(!runLive)("member union statistics live database behavior", () =
   // a member who owes the quarterly survey out of the figures until it is submitted.
   it("answers a member the quarterly survey gate locks with no figures, and unlocks on submission", async () => {
     const survey = randomUUID();
+    // The gate's Eastern quarter; current_date is the UTC day (#8477).
     await db.query(
       `insert into public.organization_surveys (id, organization_id, title, status, cadence, period_key, created_by)
        values ($1, $2, 'Quarterly check-in', 'open', 'quarterly',
-               pg_catalog.to_char(current_date, 'YYYY') || '-Q' || pg_catalog.date_part('quarter', current_date)::integer, $3)`,
+               pg_catalog.to_char(private.eastern_day(), 'YYYY') || '-Q' || pg_catalog.date_part('quarter', private.eastern_day())::integer, $3)`,
       [survey, ids.org, ids.a1[0]],
     );
     expect(await statistics(ids.a1[1])).toEqual({ available: false, locked: true, reason: "quarterly_survey_gate" });

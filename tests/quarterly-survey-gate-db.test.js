@@ -87,8 +87,9 @@ live("quarterly survey gate on a disposable database", () => {
     await db.query("begin");
     await db.query("set local statement_timeout = '30s'");
     await db.query("set local lock_timeout = '15s'");
+    // The gate's Eastern quarter; current_date is the UTC day (#8477).
     period = (await db.query(
-      "select pg_catalog.to_char(current_date, 'YYYY') || '-Q' || pg_catalog.date_part('quarter', current_date)::integer as period",
+      "select pg_catalog.to_char(private.eastern_day(), 'YYYY') || '-Q' || pg_catalog.date_part('quarter', private.eastern_day())::integer as period",
     )).rows[0].period;
     await db.query(
       "insert into auth.users (id,email) values ($1,'quarterly-gate-member@example.invalid'),($2,'quarterly-gate-admin@example.invalid')",

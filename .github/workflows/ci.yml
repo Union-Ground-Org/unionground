@@ -246,6 +246,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its first parent, the pull request's base, which
+          # the advisory audit below compares against.
+          fetch-depth: 2
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -262,8 +265,14 @@ jobs:
         run: npm ci --prefix apps/mobile
 
       # Its own production advisory audit (apps/mobile/scripts/security-audit.mjs)
-      # is part of this check and blocks as it did inside check.yml.
+      # is part of this check. With the base commit named (the pull request's
+      # base, or the commit before a push to main), it fails only for an
+      # advisory this change introduces; one already on main is printed as a
+      # warning and filed by dependency-audit-daily.yml. Without it every newly
+      # published advisory failed every pull request.
       - name: Check native iOS and Android app
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm run check --prefix apps/mobile
 
   security:

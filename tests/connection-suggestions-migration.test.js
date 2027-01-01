@@ -479,9 +479,11 @@ live("chapter connection suggestions on a disposable database", () => {
     await db.query("set local statement_timeout = '60s'");
     await db.query("set local lock_timeout = '15s'");
 
+    // The group's own calendar, Eastern here: from 7 PM Eastern on a quarter's
+    // last evening the UTC quarter is already the next one (#8477).
     quarter = (await db.query(`
-      select to_char(date_trunc('quarter', now() at time zone 'utc') - interval '3 months', 'YYYY"Q"Q') as key,
-             ((date_trunc('quarter', now() at time zone 'utc') - interval '3 months') at time zone 'utc') as starts_at
+      select to_char(date_trunc('quarter', now() at time zone 'America/New_York') - interval '3 months', 'YYYY"Q"Q') as key,
+             ((date_trunc('quarter', now() at time zone 'America/New_York') - interval '3 months') at time zone 'America/New_York') as starts_at
     `)).rows[0];
 
     const actors = [

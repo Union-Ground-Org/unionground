@@ -616,7 +616,8 @@ live("restore-review hotfixes on a disposable database", () => {
     const locked = (result) => result.workload.locked === true && result.standing.locked === true && result.card.locked === true;
     // No quarterly survey: open.
     expect(locked(await reads(W.memberA))).toBe(false);
-    const period = (await q("select to_char(current_date, 'YYYY') || '-Q' || date_part('quarter', current_date)::integer p")).rows[0].p;
+    // The gate's Eastern quarter; current_date is the UTC day (#8477).
+    const period = (await q("select to_char(private.eastern_day(), 'YYYY') || '-Q' || date_part('quarter', private.eastern_day())::integer p")).rows[0].p;
     const survey = (await q("insert into public.organization_surveys(organization_id,title,status,cadence,period_key,created_by) values ($1,'Quarterly check-in','open','quarterly',$2,$3) returning id", [W.orgA, period, W.adminA.id])).rows[0].id;
     const memberReads = await reads(W.memberA);
     expect(memberReads.workload).toMatchObject({ enoughData: false, locked: true, reason: "quarterly_survey_gate" });

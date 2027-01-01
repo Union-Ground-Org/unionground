@@ -32,6 +32,12 @@ describe("organization workload configuration migration", () => {
 });
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
+// The completed quarter is Eastern: on a quarter's last evening the UTC quarter is
+// already the next one (#8477). Its first hours also stay out of the 12-week reader,
+// whose window reaches two months back into the last quarter when a new one has just
+// begun. That reader counts the database's UTC weeks while group time zones are
+// unreleased, so the week periods below stay UTC.
+const IN_LAST_QUARTER = "(date_trunc('quarter', now() at time zone 'America/New_York') - interval '3 months') at time zone 'America/New_York'";
 live("organization workload configuration on an owned disposable database", () => {
   let c; let world;
   beforeAll(async () => { c = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL) }); await c.connect(); });
@@ -199,7 +205,7 @@ live("organization workload configuration on an owned disposable database", () =
       const details = custom ? { workloadVersion: 1, workloadValues: { visits: 7, shift: "morning" }, workloadStatus: "complete" } : {};
       // Previous completed quarter and two completed weeks exercise all five
       // aggregate queries, including both contributor-floor computations.
-      for (const period of ["date_trunc('quarter', now()) - interval '2 months'", "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
+      for (const period of [IN_LAST_QUARTER, "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
         await c.query(`insert into public.member_workload_logs(user_id,receipt_code,priority,pending,unread_docs,todos,referrals,ce_activities,assistance_requests,aged_cases,sub_details,created_at)
           values ($1,$2,${custom ? '0,0,0,0,0,0,0,0' : '7,7,7,7,7,7,7,7'},$3,${period} + interval '${later ? 2 : 1} hours')`, [id, randomUUID().replaceAll("-", "").slice(0, 8), details]);
       }
@@ -221,7 +227,7 @@ live("organization workload configuration on an owned disposable database", () =
   }
   async function configuredCohort(users, values, version = 1, offset = 2) {
     await read(world.a.admin);
-    for (const id of users) for (const period of ["date_trunc('quarter', now()) - interval '2 months'", "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
+    for (const id of users) for (const period of [IN_LAST_QUARTER, "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
       await c.query(`insert into public.member_workload_logs(user_id,receipt_code,sub_details,created_at) values ($1,$2,$3,${period} + interval '${offset} hours')`, [id, randomUUID().slice(0,8), { workloadVersion: version, workloadValues: values, workloadStatus: 'logged' }]);
     }
   }
@@ -329,7 +335,7 @@ live("organization workload configuration on an owned disposable database", () =
     const ids = await cohortUsers();
     expect(await save(world.a.admin, hiddenDefinition(['employment', 'ptHours', 'otWorked', 'otHours']))).toMatchObject({ ok: true });
     await c.query("select set_config('request.jwt.claims','{}',true)");
-    for (const id of ids) for (const period of ["date_trunc('quarter', now()) - interval '2 months'", "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
+    for (const id of ids) for (const period of [IN_LAST_QUARTER, "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
       await c.query(`insert into public.member_workload_logs(user_id,receipt_code,priority,pending,unread_docs,todos,referrals,ce_activities,assistance_requests,aged_cases,employment,ot_hours,created_at) values ($1,$2,9,9,9,9,9,9,9,9,null,null,${period})`, [id, randomUUID().slice(0,8)]);
     }
     const { stats, trends } = await collectiveReports();
@@ -444,7 +450,7 @@ live("organization workload configuration on an owned disposable database", () =
     await read(world.a.admin);
     const values = Object.fromEntries(defaultWorkloadDefinition().fields.filter(f => f.kind === 'category').map(f => [f.key, 9]));
     Object.assign(values, { employment: 'full_time', otWorked: false });
-    for (const id of ids) for (const period of ["date_trunc('quarter', now()) - interval '2 months'", "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
+    for (const id of ids) for (const period of [IN_LAST_QUARTER, "date_trunc('week', now()) - interval '2 weeks'", "date_trunc('week', now()) - interval '1 week'"]) {
       await c.query(`insert into public.member_workload_logs(user_id,receipt_code,sub_details,created_at) values ($1,$2,$3,${period} + interval '2 hours')`, [id, randomUUID().slice(0,8), { workloadVersion: 1, workloadValues: values, workloadStatus: 'logged' }]);
     }
     const stats = (await call('select public.get_workload_stats() result', [], world.a.admin)).rows[0].result;
