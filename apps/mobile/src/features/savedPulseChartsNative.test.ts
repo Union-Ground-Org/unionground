@@ -2852,6 +2852,21 @@ describe('a chart that leaves out a month', () => {
     expect(host.textContent).toContain(language === 'es' ? '10 de 11 · nov 2026: 69' : '10 of 11 · Nov 2026: 69');
   });
 
+  it.each<['en' | 'es', string]>([['en', '2026-12'], ['es', '2026-12'], ['en', '2026-11']])('holds the measure for a note, in %s, when December is left out and the note is on %s', async (language, month) => {
+    on(FRIDAY); runtime.memberLanguage = language;
+    const es = language === 'es';
+    runtime.list.mockResolvedValue([savedChart({ id: ID, title: 'Turnout', scope: 'chapter', owned: true, spec,
+      notes: [{ month, text: 'Bargaining update', shared: true, revision: 2 }], figures: answer(['2026-12']) })]);
+    await render();
+    await click(es ? 'Editar Turnout' : 'Edit Turnout');
+    await click(es ? 'Medida: Inscripciones a acciones de la campaña' : 'Measure: Campaign action sign-ups');
+    await click(es ? 'Guardar gráfico' : 'Save chart');
+    expect(runtime.save).not.toHaveBeenCalled();
+    // The note itself shows only once its month is back.
+    if (month === '2026-12') expect(host.textContent).not.toContain('Bargaining update');
+    expect(button(es ? 'Guardar gráfico' : 'Save chart')?.getAttribute('data-disabled-reason')).toBe(es ? 'Conserva la misma medida, los filtros y el público para las notas y metas, o crea otro gráfico.' : 'Keep the same measure, filters and audience for notes and goals, or create a separate chart.');
+  });
+
   it('does not call a finished last month “so far”, on the card, in a comparison or in a printed table', async () => {
     on(LATER);
     const later = saved(['2027-01']);

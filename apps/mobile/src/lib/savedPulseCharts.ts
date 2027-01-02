@@ -1,6 +1,6 @@
 import type { NativeUiKey } from './nativeUiCopy';
 import { isSavedNote, MAX_GOAL, noteTextAllowed } from '../../../../src/features/pulse/pulseTimeline.js';
-import { monthsAvailable } from '../../../../src/features/pulse/pulseMonths.js';
+import { monthsAvailable, websiteNotes } from '../../../../src/features/pulse/pulseMonths.js';
 import { pulseCount, pulseObject, pulseRows, pulseText, type PulseRow } from './pulseCatalog';
 import { pulseSourceText } from '../../../../src/features/pulse/pulseCharts.js';
 
@@ -55,15 +55,20 @@ export function savedChart(value: unknown): SavedChart {
     ...(Object.hasOwn(raw, 'series') || Object.hasOwn(raw, 'comparison') ? { readOnlySpec: true } : {}),
     pinned: row.pinned === true, home: row.pinned === true && row.home === true, owned: row.owned === true, figures: chartFigures(row.figures, spec) };
   if (chart.readOnlySpec || !monthsAvailable(chart) || (!chart.owned && (chart.scope === 'personal' || chart.figures.person))) return chart;
+  // A month left out for now comes back, and the owner's note with it: kept here, it
+  // holds the chart's measure and audience, as on the website. No month shows it.
+  const comesBack = (note: ChartNote) => websiteNotes(null).hasNotes(chart.id, { ...chart, notes: [note] });
   // A viewer gets no revision. Never turn a malformed owner receipt into
   // an editable note, or a private note into a message.
   if (Array.isArray(row.notes)) {
     chart.notes = [];
     for (const { month, text, shared, revision } of pulseRows(row.notes)) {
-      if (typeof month !== 'string' || typeof text !== 'string' || !chart.figures.rows.some(item => item.label === month)) continue;
-      if (chart.owned && typeof revision === 'number' && typeof shared === 'boolean' && isSavedNote({ month, text, shared, revision })) {
+      if (typeof month !== 'string' || typeof text !== 'string') continue;
+      const shown = chart.figures.rows.some(item => item.label === month);
+      if (chart.owned && typeof revision === 'number' && typeof shared === 'boolean' && isSavedNote({ month, text, shared, revision })
+        && (shown || comesBack({ month, text, shared, revision }))) {
         chart.notes.push({ month, text, shared, revision });
-      } else if (!chart.owned && shared === true && revision === undefined && noteTextAllowed(text)) {
+      } else if (shown && !chart.owned && shared === true && revision === undefined && noteTextAllowed(text)) {
         chart.notes.push({ month, text, shared });
       }
     }

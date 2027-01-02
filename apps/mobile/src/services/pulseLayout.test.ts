@@ -284,9 +284,22 @@ describe('the presses made again on the layout that is saved (#16622)', () => {
     ['up and down again changes nothing, and the Add stays', 'kab', 'wabk', ['add n', 'up k', 'down k'], 'kabn'],
   ])('%s', (_name, saved, shown, presses, wanted) => { expect(word(onSaved(saved, shown, presses, _name.startsWith('the passed') ? 'wa' : 'w')?.entries)).toBe(wanted); });
   it('says when a moved card is there but has no neighbour left, and forgets it once a later move finds one', () => {
-    expect(onSaved('axb', 'w', ['add c', 'up c'])).toMatchObject({ entries: list('axbc'), unplaced: true });
-    expect(onSaved('axb', 'wa', ['add c', 'up c', 'up c'])).toMatchObject({ entries: list('caxb'), unplaced: false });
+    expect(onSaved('axb', 'w', ['add c', 'up c'])).toMatchObject({ entries: list('axbc'), unplaced: [keyOf('c')] });
+    expect(onSaved('axb', 'wa', ['add c', 'up c', 'up c'])).toMatchObject({ entries: list('caxb'), unplaced: [] });
     expect(onSaved('axb', 'wc', ['up c'])).toBeNull();
+  });
+  it('leaves every other card in place when the added chart was withdrawn, also the one it would have replaced', () => {
+    const add: PulseStep = { act: { kind: 'add', key: keyOf('n'), replaces: keyOf('a') }, from: list('ab'), standard: false, to: list('bn') };
+    const gone = read(all.filter((key) => key !== keyOf('n')));
+    expect(repeatPulseSteps([add], gone)).toBeNull();
+    expect(word(repeatPulseSteps([add, press(add.to!, 'pin b')], gone)?.entries)).toBe('ab*');
+  });
+  it('forgets a moved card without its place once it was taken off, or a later copy gave it one', () => {
+    expect(onSaved('axb', 'w', ['add c', 'up c', 'add n', 'off c'])).toMatchObject({ entries: list('axbn'), unplaced: [] });
+    const first: PulseStep = { act: { kind: 'copy', entries: list('w'), cards: [keyOf('w')] }, from: list('ab'), standard: false, to: list('w') };
+    const add = press(list('w'), 'add c'), up = press(add.to!, 'up c');
+    const second: PulseStep = { act: { kind: 'copy', entries: list('kc'), cards: list('kc').map(({ key }) => key) }, from: up.to!, standard: false, to: list('kc') };
+    expect(repeatPulseSteps([first, add, up, second], read(all.filter((key) => key !== keyOf('w'))))).toMatchObject({ entries: list('kc'), unplaced: [] });
   });
   it('makes nothing again when only a copy with no card left, or nothing at all, would come of it', () => {
     expect(onSaved('ab', 'w', [])).toBeNull();

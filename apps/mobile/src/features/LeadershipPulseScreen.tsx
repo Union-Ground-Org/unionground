@@ -22,7 +22,7 @@ import { ReadDeadlineError, withReadDeadline } from '../lib/readDeadline';
 import { loadPulseCasework, pulseCaseworkClient } from '../services/pulseCasework';
 import { GLANCE_PARTS, glanceCard, type GlancePartKey } from '../services/pulseGlance';
 import { isReadyPulseKey, loadReadyPulseChart, readyPulseCard, readyPulseGroup, readyPulseLegacyKey, readyPulseTitle, type ReadyPulseHat, type ReadyPulseKey } from '../services/pulseReadyCharts';
-import { arrangePulse, cardLayoutKey, createPulseLayoutSession, layoutAsRead, layoutKind, layoutWithout, moveLayoutEntry, pulseLayoutClient, PulseLayoutSaveError, repeatPulseSteps, savedLayoutKey, standardLayoutEntries, standingPulseSteps, type PulseAct, type PulseLayout, type PulseLayoutEntry, type PulseLayoutSaveFailure, type PulseLayoutSession, type PulseStep, type SharedPulseLayout } from '../services/pulseLayout';
+import { arrangePulse, cardLayoutKey, createPulseLayoutSession, layoutAsRead, layoutKind, layoutWithout, moveLayoutEntry, pulseLayoutClient, PulseLayoutSaveError, repeatPulseSteps, savedLayoutKey, stillUnplaced, standardLayoutEntries, standingPulseSteps, type PulseAct, type PulseLayout, type PulseLayoutEntry, type PulseLayoutSaveFailure, type PulseLayoutSession, type PulseStep, type SharedPulseLayout } from '../services/pulseLayout';
 import { createCapturedSessionRpcClient } from '../services/supabase';
 import { useMemberNavigationLabels } from '../services/memberSwitches';
 import { useApp } from '../state/AppProvider';
@@ -350,9 +350,10 @@ type UndoOffer = Omit<Undo, 'until'>;
 type MadeStep = PulseStep & { focus: string; offer?: UndoOffer };
 type UnsavedStep = MadeStep & { change: number; until: number };
 // A change that did not save, the layout it was made on and the presses it is
-// made of. unplaced: one of those was a move that could not be repeated. earlier:
+// made of. unplaced: the cards on it whose move could not be repeated. earlier:
 // the Undo of the layout that is still saved.
-type UnsavedChange = { entries: PulseLayoutEntry[] | null; base: PulseLayoutEntry[] | null; reason: PulseLayoutSaveFailure; steps: UnsavedStep[]; unplaced: boolean; earlier: Undo | null };
+type UnsavedChange = { entries: PulseLayoutEntry[] | null; base: PulseLayoutEntry[] | null; reason: PulseLayoutSaveFailure; steps: UnsavedStep[]; unplaced: string[]; earlier: Undo | null };
+const UNPLACED: NativeUiKey = 'Your change was made again, but one chart could not be put in the place you chose.';
 const heldEntries = (layout: PulseLayout) => (layout.customized ? layout.entries : null);
 const heldLayout = (layout: PulseLayout) => JSON.stringify(heldEntries(layout));
 type LayoutControl = ReturnType<typeof usePulseLayout>;
@@ -410,7 +411,11 @@ function usePulseLayout(hat: ReadyPulseHat, attempt: number, chartIDs: string | 
   // The Undo that belongs to that layout, and the presses made since. unanswered:
   // a save of these got no answer, so a layout read back names no phone (#16622).
   const heldUndo = useRef<Undo | null>(null), steps = useRef<UnsavedStep[]>([]), unanswered = useRef(false);
-  const [remark, setRemark] = useState<NativeUiKey | null>(null);
+  const [remark, setRemark] = useState<NativeUiKey[]>([]);
+  // Each layout made since the last saved one, with the moved cards on it that are
+  // not in the place chosen for them, until the person was told. A read that finds
+  // one of these layouts saved tells them when the save's own answer did not.
+  const misplaced = useRef(new Map<string, string[]>());
   // #14614: Customize lends its sheet's scroll; a change with an Undo, and the Undo, stay in view.
   const reveal = useRef<RevealInSheet>(() => undefined), follow = useRef(false);
   useLayoutEffect(() => { if (saved) held.current = heldEntries(saved); }, [saved]);
@@ -507,7 +512,7 @@ function usePulseLayout(hat: ReadyPulseHat, attempt: number, chartIDs: string | 
     // A read starts a new generation: Undo, unsaved changes and every
     // Customize control are withdrawn until it lands, and the session refuses
     // any write meanwhile, so nothing built on an older read is written.
-    ignoreBelow.current = changes.current + 1; setReading(true); setDraft(undefined); setUndo(null); setExpired(null); setRemark(null);
+    ignoreBelow.current = changes.current + 1; setReading(true); setDraft(undefined); setUndo(null); setExpired(null); setRemark([]);
     // A read that starts while the chart list is unknown does not settle a read owed for it.
     const basis = latestCharts.current, listKnown = currentCharts.current !== null, readNumber = ++readSeq.current;
     const deciding = () => readNumber > verifyAfter.current && !unsettled(owner);
@@ -530,8 +535,10 @@ function usePulseLayout(hat: ReadyPulseHat, attempt: number, chartIDs: string | 
         refused.current = null; setSaveFailure(null);
         // The same layout saved elsewhere looks the same, so its Undo is not given back.
         const last = standingPulseSteps(steps.current).at(-1);
-        if (unanswered.current && last?.offer && now < last.until) setRemark('This layout is saved. We couldn’t confirm that this phone saved it, so Undo isn’t available.');
+        if (unanswered.current && last?.offer && now < last.until) setRemark(['This layout is saved. We couldn’t confirm that this phone saved it, so Undo isn’t available.']);
       }
+      if (misplaced.current.get(held)?.length) setRemark((lines) => [...lines, UNPLACED]);
+      misplaced.current.clear();
       unanswered.current = false;
       setReadFailed(false); setReading(false);
     }).catch(() => {
@@ -566,13 +573,18 @@ function usePulseLayout(hat: ReadyPulseHat, attempt: number, chartIDs: string | 
   // After unmount: one write of this screen settled; the owner's count left.
   function settle() { const left = (settling.get(owner) ?? 1) - 1; if (left > 0) settling.set(owner, left); else settling.delete(owner); return left; }
   // made: what was pressed, one press or the ones made again; its last one gives focus and Undo.
-  function change(next: PulseLayoutEntry[] | null, made: MadeStep[], unplaced = false) {
+  // again: for presses made again, the moved cards that did not get their place.
+  function change(next: PulseLayoutEntry[] | null, made: MadeStep[], again?: string[]) {
     if (!store || reading || chartsUnsettled || owed || readFailed) return;
     const id = ++changes.current, order = ++editOrder, until = Date.now() + 30_000, last = made.at(-1), offer = last?.offer, focusTo = last?.focus ?? 'undo';
-    if (draft === undefined) { heldUndo.current = standing; steps.current = []; }
+    if (draft === undefined) { heldUndo.current = standing; steps.current = []; misplaced.current.clear(); }
+    // An Undo goes back to a layout of before, and to what was said of it.
+    const unplaced = again ?? (last?.act.kind === 'whole' ? misplaced.current.get(JSON.stringify(next)) ?? []
+      : last ? stillUnplaced(misplaced.current.get(JSON.stringify(draft ?? null)) ?? [], last.act, next) : []);
+    misplaced.current.set(JSON.stringify(next), unplaced);
     steps.current = [...steps.current, ...made.map((step) => ({ ...step, change: id, until }))]; unanswered.current = false;
     const given = offer ? { ...offer, until } : null;
-    mine.current = null; refused.current = null; pendingFail.current = undefined; carriedMaybe.current = false; outstanding.current += 1; setDraft(next); setSaveFailure(null); setUnsaved(null); setMaybeUnsaved(false); setExpired(null); setRemark(null); setFocus(focusTo);
+    mine.current = null; refused.current = null; pendingFail.current = undefined; carriedMaybe.current = false; outstanding.current += 1; setDraft(next); setSaveFailure(null); setUnsaved(null); setMaybeUnsaved(false); setExpired(null); setRemark([]); setFocus(focusTo);
     setUndo(given); follow.current = offer !== undefined;
     void store.save(next).then(() => {
       outstanding.current -= 1;
@@ -586,8 +598,8 @@ function usePulseLayout(hat: ReadyPulseHat, attempt: number, chartIDs: string | 
       heldUndo.current = given;
       // What is still waiting is now made on this layout.
       steps.current = steps.current.filter((step) => step.change > id);
-      if (latest && unplaced) setRemark('Your change was made again, but one chart could not be put in the place you chose.');
-      if (id === changes.current) setDraft(undefined);
+      if (latest && unplaced.length) setRemark([UNPLACED]);
+      if (latest) { misplaced.current.clear(); setDraft(undefined); }
     }).catch((error: unknown) => {
       outstanding.current -= 1;
       const failure = error instanceof PulseLayoutSaveError ? error.reason : 'unconfirmed';
@@ -648,7 +660,8 @@ function usePulseLayout(hat: ReadyPulseHat, attempt: number, chartIDs: string | 
     const made = repeatPulseSteps(failed.steps, failed.saved), last = made?.steps.at(-1);
     if (!made || !last) return null;
     const { offer } = last, repeated = [...made.steps.slice(0, -1), offer ? { ...last, offer: { ...offer, entries: made.back, page: !open } } : last];
-    return () => change(made.entries, repeated, made.unplaced || failed.unplaced);
+    const before = failed.unplaced.filter((key) => !made.unplaced.includes(key) && made.entries?.some((entry) => entry.key === key));
+    return () => change(made.entries, repeated, [...made.unplaced, ...before]);
   })();
   // The change did not save, so the Undo of the layout still saved stays for the rest of its time.
   const earlier = failed?.earlier ? { ...failed.earlier, entries: layoutAsRead(failed.earlier.entries, failed.saved.options) } : null;
@@ -700,7 +713,7 @@ export function LayoutNotices({ layout, editor = false }: { layout: LayoutContro
       : !editor && !layout.open && layout.expired?.page ? <View ref={layout.target('expired')} accessible><Body fitWords>{layout.expired.text}</Body></View> : null}
     {layout.saveFailure && layout.again ? <Button fitWords keepPill label={t('Make this change again')} variant="secondary" onPress={layout.again} /> : null}
     {layout.maybeUnsaved ? <Body fitWords>{t('Your built charts were being checked, so your last change may not have saved. Your saved layout is shown.')}</Body> : null}
-    {layout.remark ? <Notice fitWords tone="good" announce={editor || !layout.open}>{t(layout.remark)}</Notice> : null}
+    {layout.remark.map((line) => <Notice key={line} fitWords tone="good" announce={editor || !layout.open}>{t(line)}</Notice>)}
   </>;
 }
 

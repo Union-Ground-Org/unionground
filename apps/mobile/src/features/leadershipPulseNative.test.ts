@@ -1862,6 +1862,28 @@ describe.each<'en' | 'es'>(['en', 'es'])('a shared Pulse layout whose cards are 
     down = false; await click(AGAIN); await settle();
     expect(stored).toEqual([...own, entry(M)]); expect(sheet()).toContain(UNPLACED);
   });
+  // An added card whose move cannot be repeated, up to the press that makes the change again.
+  async function unplacedAgain() {
+    await openShares(); const end = holding();
+    await click(use('Dana Rivera')); await click(ADD_M); await click(raise(MEETING)); await settle(); withdraw(W); await end();
+  }
+  const OFF_M = es ? 'Quitar Asistencia a reuniones de tu Pulso' : 'Take Meeting turnout off your Pulse', M_BACK = es ? 'Volver a colocar Asistencia a reuniones' : 'Put Meeting turnout back';
+  it('still says so when the save arrived and its answer was lost', async () => {
+    await unplacedAgain(); lost = true; await click(AGAIN); await settle();
+    expect(stored).toEqual([...own, entry(M)]); expect(sheet()).not.toMatch(UNSAVED); expect(sheet()).toContain(UNPLACED);
+    lost = false; await click(ADD_MEETINGS); await settle(); expect(sheet()).not.toContain(UNPLACED);
+  });
+  it.each(['saved', 'refused'])('still says so when another button was pressed before the answer, and that press is %s', async (then) => {
+    await unplacedAgain(); const end = holding(); await click(AGAIN); await click(ADD_MEETINGS);
+    if (then === 'refused') withdraw(X.key);
+    await end();
+    expect(stored).toEqual([...own, entry(M), ...(then === 'saved' ? [X] : [])]); expect(sheet()).toContain(UNPLACED);
+  });
+  it.each([false, true])('of a chart taken off before the answer, says so only when that was undone (%s)', async (undone) => {
+    await unplacedAgain(); const end = holding(); await click(AGAIN); await click(OFF_M); if (undone) await click(M_BACK);
+    await end();
+    expect(stored).toEqual(undone ? [...own, entry(M)] : own); expect(sheet().includes(UNPLACED)).toBe(undone);
+  });
   // The person's own layout lost its only card before the read, so the server
   // answers with the standard set (20261221024000). What is made again, and its Undo, start from that.
   const TWO = '22222222-2222-4222-8222-222222222222', STANDARD_CARD = es ? 'Membresía de la campaña' : 'Campaign membership';
@@ -1884,6 +1906,16 @@ describe.each<'en' | 'es'>(['en', 'es'])('a shared Pulse layout whose cards are 
     await click(AGAIN); await settle(); expect(stored).toEqual([entry(M)]);
     await click(BACK); await settle();
     expect(saves().at(-1)).toEqual([]); expect(outside()).not.toContain(STANDARD_CARD);
+  });
+  // Decided: no repeat here. The Undo went back to the empty Pulse, which is what is
+  // saved, so no press is left to repeat. Its list differs from the saved one only by
+  // the built chart, which the Pulse draws whether or not a layout names it, so making
+  // the change again would change nothing the person can see.
+  it('offers nothing when a copy on an empty Pulse with a built chart was undone while its save failed', async () => {
+    stored = []; await openShares(); const end = holding(); down = true;
+    await click(use('Lee Park')); await click(BACK); await settle(); await end(); down = false;
+    expect(stored).toEqual([]); expect(has(AGAIN)).toBe(false); expect(has(BACK)).toBe(false);
+    expect(sheet()).toContain('My built chart'); expect(has(ADD_M)).toBe(true); expect(outside()).not.toContain(STANDARD_CARD);
   });
   it('does not offer the standard set again when it is what the read shows', async () => {
     noCharts(); await onlyCardWithdrawn(RESET);
