@@ -117,6 +117,6 @@ describe("Who runs this server (/operator)", () => {
     const footer = screen.getByRole("contentinfo");
     expect(within(footer).getByRole("link", { name: "Who runs this server" })).toHaveAttribute("href", "/operator");
     expect(footer).toHaveTextContent("Based on Union Ground (https://unionground.org)");
-    expect(within(footer).getByRole("link", { name: "Source code" })).toHaveAttribute("href", "https://github.com/Union-Ground-Org/unionground");
+    expect(within(footer).getByRole("link", { name: "Source code" })).toHaveAttribute("href", "https://github.com/Union-Ground-Org/union-onward");
   });
 });

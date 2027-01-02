@@ -246,7 +246,7 @@ const officialDomains = JSON.parse(readFileSync(join(repositoryRoot, 'config/off
 };
 const UNION_GROUND_NAME = 'Union Ground';
 const DEVELOPMENT_BRAND_NAME = 'Union workspace (development build)';
-const DEFAULT_SOURCE_CODE_URL = 'https://github.com/Union-Ground-Org/unionground';
+const DEFAULT_SOURCE_CODE_URL = 'https://github.com/Union-Ground-Org/union-onward';
 const brandNamePattern = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,&()’-]{1,59}$/u;
 type PhoneBrand = { name: string; official: boolean; initial: string; sourceCodeUrl: string };
 

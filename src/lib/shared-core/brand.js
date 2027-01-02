@@ -31,7 +31,7 @@ export const BRAND_LITERAL_DIRECTIVE = "@brand-literal";
 // its about or legal screen.
 export const ATTRIBUTION_NOTICE = "Based on Union Ground (https://unionground.org)";
 export const UPSTREAM_URL = "https://unionground.org";
-export const DEFAULT_SOURCE_CODE_URL = "https://github.com/Union-Ground-Org/unionground";
+export const DEFAULT_SOURCE_CODE_URL = "https://github.com/Union-Ground-Org/union-onward";
 export const OFFICIAL_SERVICE_LABEL = {
   en: "Official Union Ground service",
   es: "Servicio oficial de Union Ground",
