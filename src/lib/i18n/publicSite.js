@@ -43,7 +43,7 @@ export const publicSiteCatalogue = {
     "pilot.intro": "A free pilot for one campaign that is still forming a union: your committee works in its own private workspace while you decide whether the tool fits.",
     "pilot.status": "Live workspaces are not open yet. Ask now and the team will write back when pilots start. Until then, the fictional demo shows the product with made-up people and campaigns.",
     "pilot.includes.title": "What the pilot includes",
-    "pilot.includes.1": "A private workspace for one campaign, with the hats a committee needs: Worker, Organizer, Committee, Campaign lead, Advisor, Admin and Campaign chair.",
+    "pilot.includes.1": "A private workspace for one campaign, with the roles a committee needs: Worker, Organizer, Committee, Campaign lead, Advisor, Admin and Campaign chair.",
     "pilot.includes.2": "Issues, meetings, messages, votes and surveys, in English and Spanish.",
     "pilot.includes.3": "Authorization cards, an election or voluntary recognition, and certification kept as separate, sourced records.",
     "pilot.includes.4": "A factual record of employer resistance, with its legal-review status.",
