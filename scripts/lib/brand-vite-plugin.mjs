@@ -91,6 +91,7 @@ export function brandDefines(brand, root) {
       official: brand.official,
       initial: brand.initial,
       sourceCodeUrl: brand.sourceCodeUrl,
+      phoneAppName: brand.official ? PHONE_APP_NAME : brand.name,
     }),
     __UNIONGROUND_OFFICIAL_MARK__: JSON.stringify(brand.official ? officialMarkDataUrls(root) : null),
     // The official service's hosts, for the "Official Union Ground service"

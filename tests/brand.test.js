@@ -233,7 +233,7 @@ describe("official branding files", () => {
     const mark = JSON.parse(brandDefines(official, root).__UNIONGROUND_OFFICIAL_MARK__);
     expect(mark.tile).toBe(`data:image/svg+xml;base64,${readFileSync(join(officialDir, "mark-tile.svg")).toString("base64")}`);
     expect(mark.plain).toMatch(/^data:image\/svg\+xml;base64,/);
-    expect(JSON.parse(brandDefines(unbranded, root).__UNIONGROUND_BRAND__)).toMatchObject({ name: "Harbor Workspace", official: false });
+    expect(JSON.parse(brandDefines(unbranded, root).__UNIONGROUND_BRAND__)).toMatchObject({ name: "Harbor Workspace", official: false, phoneAppName: "Harbor Workspace" });
     expect(JSON.parse(brandDefines(unbranded, root).__UNIONGROUND_OFFICIAL_HOSTS__)).toEqual([]);
     expect(JSON.parse(brandDefines(official, root).__UNIONGROUND_OFFICIAL_HOSTS__)).toContain("app.unionground.org");
   });
@@ -275,7 +275,7 @@ describe("web build configuration", () => {
   });
 
   it("runs this suite as the official build", () => {
-    expect(BRAND).toMatchObject({ name: "Union Ground", official: true, initial: "U", sourceCodeUrl: DEFAULT_SOURCE_CODE_URL });
+    expect(BRAND).toMatchObject({ name: "Union Ground", official: true, initial: "U", sourceCodeUrl: DEFAULT_SOURCE_CODE_URL, phoneAppName: PHONE_APP_NAME });
     expect(BRAND_NAME).toBe(PRODUCT_NAME);
     expect(PRODUCT_MARK).toBe("U");
     expect(OFFICIAL_MARK.tile).toMatch(/^data:image\/svg\+xml;base64,/);
