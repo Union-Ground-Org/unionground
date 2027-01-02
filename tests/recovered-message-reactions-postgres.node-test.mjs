@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import pg from 'pg';
 
 // An owned disposable PostgreSQL fixture. The real current toggle body runs
 // against a minimal source/MFA substrate. This verifies migration preservation
 // and behavior, not the complete hosted RLS or lifecycle graph implementations.
-const IMAGE = 'postgres@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73';
+// The digest-pinned Supabase PostgreSQL that the database assurance step
+// already loads (scripts/prepare-disposable-db-images.mjs), so the proof pulls
+// nothing in CI (tooling ledger 96). Its own auth and private schemas are
+// replaced below by the minimal substrate.
+const IMAGE = 'ghcr.io/supabase/postgres@sha256:28f0e16a019e648089fc1a6d333549a55548f6019c15ae4bd7cd58b989027518';
 const fixture = `recovered-reactions-${process.pid}`;
-const dir = mkdtempSync(join(tmpdir(), 'recovered-reactions-'));
 const migration = readFileSync(new URL('../supabase/migrations/20261001010000_recovered_message_reaction_artwork.sql', import.meta.url), 'utf8');
 const originalGuard = "p_reaction not in ('like','support','celebrate','solidarity','strength')";
 const expandedGuard = "p_reaction not in ('like','support','celebrate','solidarity','strength','seen','agreed','care','grievance','victory')";
@@ -40,10 +41,10 @@ async function toggle(kind, source = 'private', client = db) {
 }
 before(async () => {
   docker(['run', '--detach', '--rm', '--name', fixture, '--env', 'POSTGRES_PASSWORD=postgres',
-    '--mount', `type=bind,src=${dir},dst=/var/lib/postgresql/data`, '--publish', '127.0.0.1::5432', IMAGE]);
+    '--publish', '127.0.0.1::5432', IMAGE]);
   started = true;
   const port = docker(['port', fixture, '5432/tcp']).split(':').at(-1);
-  connectionString = `postgresql://postgres:postgres@127.0.0.1:${port}/postgres`;
+  connectionString = `postgresql://supabase_admin:postgres@127.0.0.1:${port}/postgres`;
   for (let i = 0; i < 240; i += 1) {
     db = new pg.Client({ connectionString, connectionTimeoutMillis: 500 });
     try { await db.connect(); break; } catch (error) {
@@ -52,7 +53,15 @@ before(async () => {
       await new Promise(resolve => setTimeout(resolve, 250));
     }
   }
-  await db.query(`create schema auth; create schema private; create role authenticated; create role anon;
+  await db.query(`do $roles$ begin
+      if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+      if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
+    end $roles$;
+    -- The image grants new public functions to the API roles by default; plain
+    -- PostgreSQL does not, and the ACL assertions below start from that.
+    alter default privileges for role supabase_admin in schema public revoke execute on functions from postgres, anon, authenticated, service_role;
+    drop schema if exists auth cascade; drop schema if exists private cascade;
+    create schema auth; create schema private;
     create function auth.uid() returns uuid language sql as $$select nullif(current_setting('test.actor',true),'')::uuid$$;
     create function private.mfa_satisfied() returns boolean language sql as $$select current_setting('test.mfa',true)::boolean$$;
     create function private.can_read_message_source(uuid,text,uuid,uuid,uuid) returns boolean language sql as $$select current_setting('test.access',true)::boolean$$;
@@ -70,11 +79,7 @@ before(async () => {
 });
 after(async () => {
   await db?.end().catch(() => {});
-  if (started) {
-    docker(['exec', '--user', '0', fixture, 'chown', '-R', `${process.getuid()}:${process.getgid()}`, '/var/lib/postgresql/data']);
-    docker(['rm', '--force', fixture]);
-  }
-  rmSync(dir, { recursive: true, force: true });
+  if (started) docker(['rm', '--force', fixture]);
 });
 
 test('changes only the exact current vocabulary and preserves security mode, ACL, locks and historical rows', async () => {

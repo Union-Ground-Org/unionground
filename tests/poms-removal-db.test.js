@@ -2,8 +2,7 @@
 //
 // REQ-UG-POMS-FUNCTION-REMOVAL-20261003
 //
-// Owner decision, October 3, 2026: "yes delete it all. everything poms needs
-// to go." 20261003070000 drops the three POMS tables (with every stored row)
+// POMS is removed whole. 20261003070000 drops the three POMS tables (with every stored row)
 // and the six POMS RPCs, deletes the POMS action history, retires the 'poms'
 // library category and the SAMPLE demo-seed function CR-070, and keeps Field
 // Notes and Action Lab working. These cases prove the end state on the fully
@@ -146,7 +145,7 @@ live("POMS removal on a disposable database", () => {
     expect(check.rows[0].def).not.toMatch(/poms/);
     for (const kind of ["contract", "policy", "minutes", "training", "template", "other"]) expect(check.rows[0].def).toContain(`'${kind}'`);
     expect((await client.query("select count(*)::int as n from public.chapter_documents where document_type = 'poms'")).rows[0].n).toBe(0);
-    const definition = (await client.query("select pg_get_functiondef('public.update_chapter_document_content(uuid,text,text,text,text,text,text)'::regprocedure) as d")).rows[0].d;
+    const definition = (await client.query("select pg_get_functiondef('public.update_chapter_document_content(uuid,text,text,text,text,text,text,jsonb)'::regprocedure) as d")).rows[0].d;
     expect(definition).toContain("p_document_type not in ('contract','policy','minutes','training','template','other')");
     expect(definition).toContain("perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);");
     expect(definition).toContain("perform private.lock_message_lifecycle();");

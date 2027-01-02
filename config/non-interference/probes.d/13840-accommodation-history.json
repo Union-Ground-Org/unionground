@@ -1,0 +1,11 @@
+{
+  "note": "#13840: the status history under one accommodation request. The read takes the request id and derives the caller and the selected organization; it returns steps and roles, never a reason, so a neighbour's requests or history must never change the caller's answer.",
+  "functions": {
+    "list_member_accommodation_history(p_request_id uuid)": {
+      "reason": "#13840: the history of batch 38's seeded accommodation request (seeded through the maintenance channel, so it has no recorded step). The owner and the organization's member-support staff read an empty list; every other caller is refused as not found, whatever other organizations', chapters' or units' requests and histories hold.",
+      "arguments": {
+        "p_request_id": "@b38__accommodation"
+      }
+    }
+  }
+}

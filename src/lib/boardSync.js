@@ -16,8 +16,8 @@ export function localTaskRowWins(existing, incoming) {
 }
 
 // A task write's confirmation, replayed by the session loader on every
-// projection until a fresh chapter_tasks read takes over (#8211, gate round 3
-// r3s1). The write answers with the bare row, so each replay decorates it
+// projection until a fresh chapter_tasks read takes over (#8211).
+// The write answers with the bare row, so each replay decorates it
 // from that projection's own assignments and roster: a projection built while
 // the task read keeps failing must not drop a co-assignee the board shows.
 export function confirmedTaskProjection(current, rows, { deletedId = null, insert = false } = {}) {

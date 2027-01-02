@@ -20,6 +20,7 @@ const harness = vi.hoisted(() => ({
   openURL: vi.fn(() => Promise.resolve()),
   report: vi.fn(() => true),
   colorScheme: vi.fn(() => 'dark' as 'light' | 'dark'),
+  pathname: '',
 }));
 
 vi.mock('react-native', () => {
@@ -47,7 +48,7 @@ vi.mock('expo-status-bar', () => ({
 vi.mock('expo-navigation-bar', () => ({
   NavigationBar: ({ style }: { style?: string }) => { harness.systemBars.push({ bar: 'navigation', style }); return null; },
 }));
-vi.mock('expo-router', () => ({ router: { replace: harness.replace } }));
+vi.mock('expo-router', () => ({ router: { replace: harness.replace }, usePathname: () => harness.pathname }));
 vi.mock('../services/observability', () => ({ reportNativeRenderError: harness.report }));
 vi.mock('../lib/announce', () => ({
   queueAccessibilityAnnouncement: harness.announce,
@@ -55,6 +56,7 @@ vi.mock('../lib/announce', () => ({
 }));
 
 import { RECOVERY_ANNOUNCEMENT, RecoveryScreen, RootErrorBoundary, SUPPORT_ADDRESS } from './RootErrorBoundary';
+import { noteScreenPath, resetScreenIdsForTests } from '../lib/screenIds';
 
 function render(error = new Error('render failed')) {
   const retry = vi.fn(() => Promise.resolve());
@@ -85,6 +87,23 @@ describe('native root error boundary', () => {
     expect(html).not.toContain('render failed');
   });
 
+  // Error screens use plain language only and never expose internal screen ids
+  // or URL addresses.
+  it('hides internal screen ids and addresses on the user-facing crash screen', () => {
+    resetScreenIdsForTests();
+    noteScreenPath('/messages');
+    harness.pathname = '/conversation/0f3c2a4e-0000-4000-8000-000000000000';
+    const { html } = render();
+    expect(html).not.toContain('Screen id');
+    expect(html).not.toContain('p.conversation');
+    expect(html).not.toContain('0f3c2a4e');
+    harness.pathname = '';
+    noteScreenPath('/feature/cases');
+    expect(render().html).not.toContain('Screen id');
+    expect(render().html).not.toContain('p.cases');
+    resetScreenIdsForTests();
+  });
+
   it('reports the caught error and announces the recovery screen', async () => {
     const error = new Error('render failed');
     const screen = await mount(createElement(RootErrorBoundary, { error, retry: vi.fn(() => Promise.resolve()) }));
@@ -92,6 +111,25 @@ describe('native root error boundary', () => {
       expect(harness.report).toHaveBeenCalledWith(error);
       expect(harness.announce).toHaveBeenCalledWith(RECOVERY_ANNOUNCEMENT, 'root-error-boundary:1');
     } finally { await screen.unmount(); }
+  });
+
+  it('uses the device language for recovery outside the app provider', async () => {
+    const options = Intl.DateTimeFormat().resolvedOptions();
+    const locale = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ ...options, locale: 'es-US' });
+    const retry = vi.fn(() => Promise.resolve());
+    const screen = await mount(createElement(RootErrorBoundary, { error: new Error('render failed'), retry }));
+    try {
+      expect(screen.container.querySelector('h1')?.textContent).toBe('Algo salió mal');
+      expect(screen.container.querySelector('[aria-label="Reintentar"]')?.textContent).toBe('Reintentar');
+      expect(screen.container.querySelector('[aria-label="Ir a Inicio"]')?.textContent).toBe('Ir a Inicio');
+      expect(harness.announce).toHaveBeenCalledWith('Algo salió mal. Reintenta o vuelve a Inicio.', 'root-error-boundary:1');
+      await act(async () => press('Ir a Inicio'));
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(harness.replace).toHaveBeenCalledWith('/');
+    } finally {
+      await screen.unmount();
+      locale.mockRestore();
+    }
   });
 
   it('Try again calls retry without navigating', async () => {
@@ -125,7 +163,8 @@ describe('native root error boundary', () => {
     harness.openURL.mockRejectedValueOnce(new Error('no mail app'));
     const screen = await mount(createElement(RootErrorBoundary, { error: new Error('render failed'), retry: vi.fn(() => Promise.resolve()) }));
     try {
-      await act(async () => press(`Email ${SUPPORT_ADDRESS}`));
+      const label = locale === 'es-US' ? `Enviar un correo a ${SUPPORT_ADDRESS}` : `Email ${SUPPORT_ADDRESS}`;
+      await act(async () => press(label));
       const fallback = screen.container.querySelector('[data-selectable="true"]');
       expect(fallback?.textContent ?? '').toContain(reason);
       expect(fallback?.textContent ?? '').toContain(SUPPORT_ADDRESS);

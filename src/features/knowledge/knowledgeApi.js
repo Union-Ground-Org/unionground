@@ -1,5 +1,7 @@
 import { normalizeUploadFile } from "../../lib/heicNormalization.js";
 import { downloadPrivateFileBlob, requestPrivateFileInspection } from "../../lib/privateFileAccess.js";
+import { PRIVATE_UPLOAD_MAX_BYTES } from "../../lib/privateUploadValidation.js";
+import { PRIVATE_UPLOAD_EXPIRY_CLIENT } from "../../lib/privateUploadRegistration.js";
 
 function operationError(label, error) {
   const wrapped = new Error(error?.message || `${label} failed`);
@@ -12,7 +14,10 @@ function operationError(label, error) {
 }
 
 async function rpc(client, name, params = {}, label = name) {
-  const { data, error } = await client.rpc(name, params);
+  const request = client.rpc(name, params);
+  const { data, error } = await (name === "prepare_steward_library_upload" && typeof request?.setHeader === "function"
+    ? request.setHeader("x-client-info", PRIVATE_UPLOAD_EXPIRY_CLIENT)
+    : request);
   if (error) throw operationError(label, error);
   return data;
 }
@@ -21,13 +26,18 @@ function array(value) {
   return Array.isArray(value) ? value : [];
 }
 
-async function pagedRpc(client, name, params, pageSize, label) {
+async function pagedRpc(client, name, params, pageSize, label, {
+  firstPage,
+  selectCursorPage = array,
+} = {}) {
   const rows = [];
   let cursor = { p_cursor_created_at: null, p_cursor_id: null };
   let cursorSignature = null;
   while (true) {
-    const page = array(await rpc(client, name, { ...params, ...cursor }, label));
-    rows.push(...page);
+    const response = firstPage ?? array(await rpc(client, name, { ...params, ...cursor }, label));
+    firstPage = undefined;
+    rows.push(...response);
+    const page = selectCursorPage(response, pageSize);
     if (page.length < pageSize) return rows;
     const last = page.at(-1);
     const nextCursor = {
@@ -44,6 +54,58 @@ async function pagedRpc(client, name, params, pageSize, label) {
   }
 }
 
+function subMillisecond(createdAt) {
+  // PostgreSQL retains microseconds that Date.parse drops.
+  const fraction = createdAt?.match(/\.(\d+)/u)?.[1] ?? "";
+  return Number(fraction.padEnd(6, "0").slice(3, 6));
+}
+
+function compareCatalogKeys(left, right) {
+  return Date.parse(right.createdAt) - Date.parse(left.createdAt)
+    || subMillisecond(right.createdAt) - subMillisecond(left.createdAt)
+    || left.id.localeCompare(right.id);
+}
+
+function catalogCursorPage(response, pageSize) {
+  const current = response.filter((file) => !file.needsRecheck);
+  const recovery = response.filter((file) => file.needsRecheck);
+  if (current.length < pageSize) return recovery;
+  if (recovery.length < pageSize) return current;
+  // Both slices use the same cursor. Resume after the earlier full tail so
+  // the later slice cannot skip unread rows, even when their verdict changes.
+  return compareCatalogKeys(current.at(-1), recovery.at(-1)) <= 0 ? current : recovery;
+}
+
+async function loadResourceCatalog(client) {
+  const params = { p_query: null, p_category: null };
+  const label = "Load resource catalog";
+  let firstPage;
+  try {
+    firstPage = array(await rpc(client, "list_resource_catalog_recovery_page", {
+      ...params, p_cursor_created_at: null, p_cursor_id: null,
+    }, label));
+  } catch (error) {
+    if (error.code !== "PGRST202" || !error.message.includes("public.list_resource_catalog_recovery_page(")) throw error;
+    return pagedRpc(client, "list_resource_catalog_page", params, 80, label);
+  }
+  const rows = await pagedRpc(client, "list_resource_catalog_recovery_page", params, 80, label, {
+    firstPage, selectCursorPage: catalogCursorPage,
+  });
+  // Reads are sequential. A repeated ID keeps the last verdict observed and
+  // is placed in that verdict's stream using the same order as the server.
+  const catalog = new Map(rows.map((file) => [file.id, file]));
+  return [...catalog.values()].sort((left, right) =>
+    Number(Boolean(left.needsRecheck)) - Number(Boolean(right.needsRecheck)) || compareCatalogKeys(left, right));
+}
+
+// The Collections list alone, so a refresh after a Library write leaves the
+// rest of the workspace (forms, ledger, health) as it is.
+export async function listKnowledgeCollections(client, { staff = false, chapterId = null } = {}) {
+  return array(await rpc(client, "list_knowledge_collections", {
+    p_chapter_id: staff ? chapterId || null : null,
+  }, "Load knowledge collections"));
+}
+
 export async function loadKnowledgeWorkspace(client, {
   staff = false,
   health = false,
@@ -55,10 +117,8 @@ export async function loadKnowledgeWorkspace(client, {
     drive: { status: "unset", connected: false },
   };
   const base = await Promise.all([
-    rpc(client, "list_knowledge_collections", {
-      p_chapter_id: staff ? chapterId || null : null,
-    }, "Load knowledge collections"),
-    pagedRpc(client, "list_resource_catalog_page", { p_query: null, p_category: null }, 80, "Load resource catalog"),
+    listKnowledgeCollections(client, { staff, chapterId }),
+    loadResourceCatalog(client),
     rpc(client, "get_google_drive_activation", {}, "Load Google Drive status"),
   ]);
   let sources = [];
@@ -117,11 +177,44 @@ export function setKnowledgeCollectionItem(client, fields) {
   }, "Update collection placement");
 }
 
+// The server archives the collection and keeps its links; staff can
+// restore it from the archive list.
 export function deleteKnowledgeCollection(client, collectionId, chapterId = null) {
   return rpc(client, "delete_knowledge_collection", {
     p_collection_id: collectionId,
     p_chapter_id: chapterId || null,
-  }, "Delete knowledge collection");
+  }, "Archive knowledge collection");
+}
+
+// Archived collections and removed links the caller could restore, newest
+// first, at most 100 of each; the More flags say when older ones exist.
+export async function listArchivedKnowledgeCollections(client, chapterId = null) {
+  const read = await rpc(client, "list_archived_knowledge_collections", {
+    p_chapter_id: chapterId || null,
+  }, "Load archived knowledge collections");
+  if (!read || typeof read !== "object" || !Array.isArray(read.collections) || !Array.isArray(read.links)) {
+    throw new Error("Load archived knowledge collections: unreadable archive list");
+  }
+  return {
+    collections: read.collections,
+    links: read.links,
+    collectionsMore: read.collectionsMore === true,
+    linksMore: read.linksMore === true,
+  };
+}
+
+export function restoreKnowledgeCollection(client, collectionId, chapterId = null) {
+  return rpc(client, "restore_knowledge_collection", {
+    p_collection_id: collectionId,
+    p_chapter_id: chapterId || null,
+  }, "Restore knowledge collection");
+}
+
+export function restoreKnowledgeCollectionItem(client, placementId, chapterId = null) {
+  return rpc(client, "restore_knowledge_collection_item", {
+    p_placement_id: placementId,
+    p_chapter_id: chapterId || null,
+  }, "Restore collection link");
 }
 
 export async function listKnowledgeReviewArticles(client, chapterId) {
@@ -157,7 +250,10 @@ export async function retryKnowledgeSource(client, sourceId) {
     body: JSON.stringify({ sourceId }),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw operationError("Ingest knowledge source", { message: result.error || `HTTP ${response.status}` });
+  if (!response.ok) throw operationError("Ingest knowledge source", {
+    message: result.error || `HTTP ${response.status}`,
+    hint: result.hint,
+  });
   return result.source;
 }
 
@@ -372,6 +468,9 @@ export async function uploadStewardLibraryFile(client, file, fields, { onPhase }
   // and the declared MIME must all describe the bytes that actually land in
   // the bucket, or the inspector's comparison fails on the steward's behalf.
   const source = await normalizeUploadFile(file);
+  if (source.size === 0 || source.size > PRIVATE_UPLOAD_MAX_BYTES) {
+    throw Object.assign(new Error("file size is outside the allowed range"), { code: "steward-library-file-size" });
+  }
   const prepared = await rpc(client, "prepare_steward_library_upload", {
     p_file_name: source.name,
     p_byte_size: source.size,
@@ -413,7 +512,12 @@ export async function uploadStewardLibraryFile(client, file, fields, { onPhase }
       // The protected object and its failed-source health are now durable.
       // Keep both so an authorized operator can inspect and retry; cleanup is
       // reserved for failures before metadata completion.
-      return { ...completed, ingestionError: error?.message || "knowledge-ingest-failed" };
+      const hint = error?.cause?.hint;
+      return {
+        ...completed,
+        ingestionError: error?.message || "knowledge-ingest-failed",
+        ...(hint ? { ingestionErrorHint: hint } : {}),
+      };
     }
   } catch (error) {
     await client.storage.from(target.bucketId).remove([target.objectName]).catch(() => {});
@@ -430,6 +534,20 @@ export function reviewStewardLibraryFile(client, fileId, decision) {
     p_file_id: fileId,
     p_decision: decision,
   }, "Review steward file");
+}
+
+// Which Stewards may read an approved file: "none", those of the
+// file's "chapter", or all of the "organization".
+export function setStewardFileAudience(client, fileId, audience) {
+  return rpc(client, "set_steward_file_audience", {
+    p_file_id: fileId,
+    p_audience: audience,
+  }, "Change Steward access");
+}
+
+// The files marked for Stewards that this chapter Steward may read.
+export function listStewardSharedFiles(client) {
+  return pagedRpc(client, "list_steward_shared_files_page", {}, 80, "Load files for Stewards");
 }
 
 export function publishStewardLibraryFile(client, fileId, category) {
@@ -478,7 +596,7 @@ export async function knowledgeFileBlob(client, fileId, mode) {
 
 /** Ask for a fresh inspection of a knowledge file whose verdict aged out. */
 export async function recheckKnowledgeFile(client, fileId) {
-  await requestPrivateFileInspection(client, "knowledge", fileId);
+  await requestPrivateFileInspection(client, "knowledge", fileId, { retryUnavailable: false });
   return { fileId, status: "clean" };
 }
 
@@ -499,7 +617,8 @@ async function driveRequest(client, action, body = {}) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw Object.assign(operationError("Google Drive", { message: result.error || `HTTP ${response.status}` }), { siteAddress: result.siteAddress });
+    const error = operationError("Google Drive", { message: result.error || `HTTP ${response.status}`, hint: result.hint });
+    throw Object.assign(error, { siteAddress: result.siteAddress });
   }
   return result;
 }

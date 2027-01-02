@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// UB-VOTE-04 (owner directive 2026-08-08): a recorded ballot choice must be
+// UB-VOTE-04: a recorded ballot choice must be
 // unlinkable from the voter even with direct database access — secrecy as
 // storage truth, not policy. These pins hold three layers to one contract, on
 // the steward-caseload template:
@@ -168,7 +168,7 @@ function recordingClient(rpcResult) {
 }
 
 describe("current-generation readers and mixers (20260808235000 + 20260809000000)", () => {
-  // sol  round-2 finding 3: without pins on the CURRENT re-creates, a
+  // Without pins on the CURRENT re-creates, a
   // later migration could quietly point a total back at receipts (which
   // cascade away with deleted accounts) or drop the mixers, and every green
   // pin here would stay green. Extract each function from the migration that
@@ -177,7 +177,7 @@ describe("current-generation readers and mixers (20260808235000 + 20260809000000
   const cadence = stripComments(loadMigrationSql("ballot_secrecy_mix_cadence"));
   const vacuumThreshold = stripComments(loadMigrationSql("ballot_choices_vacuum_threshold"));
 
-  // sol  round-3 finding 3: a hardcoded source migration would stay green
+  // A hardcoded source migration would stay green
   // while a LATER migration re-created a reader against receipts. Scan the
   // whole migration directory and pin against the newest file that re-creates
   // each function — the pin follows the current generation automatically.

@@ -53,7 +53,7 @@ export const level2: ElevationToken = {
   elevation: 6,
 };
 
-// Hero lift — the p1-wave2a P2 disposition on b02a-17. Pixel sampling found the
+// Hero lift — b02a-17. Pixel sampling found the
 // briefed hero pass casting only 2-3 RGB steps of underside ramp above the
 // contact rows beside it, so the hierarchy was being carried by scale and
 // typography rather than by depth. The disposition offered "one blur step or a
@@ -91,6 +91,11 @@ export const level3: ElevationToken = {
   shadowRadius: 40,
   elevation: 12,
 };
+
+// The dim laid over the page behind a level-3 overlay (a bottom sheet, the
+// chapter rail, the steward finder): one value, so the overlays read as one
+// (#13570, reader repair 4). It covers the whole page, never a band at an edge.
+export const overlayDim = 'rgba(16,33,27,0.45)';
 
 // Pressed = compress (scale + shadow soften). Selected/focused = slight lift.
 export const pressedScale = 0.98;

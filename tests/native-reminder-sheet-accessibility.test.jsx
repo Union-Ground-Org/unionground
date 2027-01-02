@@ -27,7 +27,10 @@ vi.mock('react-native', async () => {
     AccessibilityInfo: { announceForAccessibility: () => {}, announceForAccessibilityWithOptions: () => {} },
     Alert: { alert: vi.fn() },
     View, Text,
+    // Both draw a View and hand their props to it, as in React Native.
+    KeyboardAvoidingView: View, ScrollView: View,
     StyleSheet: { create: (value) => value, hairlineWidth: 1, absoluteFill: {} },
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     Modal: ({ children, visible }) => visible ? React.createElement('div', { role: 'dialog' }, children) : null,
     Pressable: ({ children, onPress, disabled, accessibilityLabel }) => React.createElement('button', { onClick: onPress, disabled, 'aria-label': accessibilityLabel }, typeof children === 'function' ? children({ pressed: false }) : children),
     TextInput: ({ value, onChangeText, accessibilityLabel }) => React.createElement('textarea', { value, onChange: (event) => onChangeText(event.target.value), 'aria-label': accessibilityLabel }),

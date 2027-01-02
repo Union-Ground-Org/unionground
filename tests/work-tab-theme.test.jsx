@@ -1,7 +1,7 @@
 // One identity replaces the selectable app themes (design Step 2).
 //
 // Superseded rule, quoted from this file until Step 2: "App-wide themes
-// (REQ-UNION-BASE-WORK-TAB-THEMES-20260822, system-wide by owner direction
+// (REQ-UNION-BASE-WORK-TAB-THEMES-20260822, system-wide since
 // 2026-08-22). Four sync surfaces have to agree for a palette to be real: the
 // registry in src/lib/workTabTheme.js (what the picker offers), the kanban block
 // and the workspace block in styles.css ..., and the `work-*` / `sys-*` scopes in
@@ -20,8 +20,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scopes } from "../scripts/contrast-audit.mjs";
-import { stripComments } from "../scripts/lib/css-vars.mjs";
+import { ratiosFor, scopes } from "../scripts/contrast-audit.mjs";
+import { scopedVars, stripComments } from "../scripts/lib/css-vars.mjs";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
@@ -91,7 +91,7 @@ describe("retired app theme picker", () => {
 
   // REQ-UG-WEB-IDENTITY-TOKENS-DARK-MODE-STEP-TWO-20261003, acceptance 2:
   // "Each person's stored theme choice (sg-app-theme) is retained unread,
-  // never deleted or migrated, until the owner rules on it."
+  // never deleted or migrated."
   it("never reads a saved palette, so an old choice is ignored without an error", () => {
     expect(appSource).not.toMatch(/loadWorkTabTheme|workTabTheme\.js|getItem\(\s*["']sg-app-theme/);
     expect(appSource).not.toMatch(/appTheme=|onSelectAppTheme=|onSelectWorkTheme=/);
@@ -116,7 +116,7 @@ describe("the site renders light only", () => {
   it("never reads the system colour scheme in App", () => {
     expect(appSource).not.toMatch(/prefers-color-scheme|useSystemDarkScheme|colorScheme\.js/);
     expect(appSource).not.toContain("union-ground-dark");
-    expect(appSource).toMatch(/resolveRenderedWorkspaceTheme\(workspaceTheme, false\);/);
+    expect(appSource).toMatch(/const workspaceTheme = IDENTITY_WORKSPACE_THEME;\s+const renderedWorkspaceTheme = resolveRenderedWorkspaceTheme\(workspaceTheme\);/);
     // a review note deleted the board's own theme carrier, which could
     // only ever be null.
     expect(appSource).not.toMatch(/workBoardThemeFor|renderedWorkTabTheme|workTheme=/);
@@ -136,7 +136,7 @@ describe("the identity's dark form is deleted", () => {
 
   it("measures the identity only, and nothing retired", () => {
     // The signed-out pages keep this edition's theme: no public overlay scope.
-    expect(scopes.map(({ name }) => name).sort()).toEqual(["app", "kanban", "union-ground"]);
+    expect(scopes.map(({ name }) => name).sort()).toEqual(["app", "kanban", "union-ground", "union-ground-signed-in"]);
   });
 });
 
@@ -144,8 +144,8 @@ describe("retired palette styles", () => {
   // Superseded rule, quoted from this file until design Step 2: "keeps every
   // visible treatment beneath the Collected attribute scope". The Collected,
   // Cobalt Signal, Aubergine Ledger and Union Printroom palettes are retired,
-  // and the owner's ruling of November 3, 2026 retires the steward's Harbor
-  // Ledger too, so no rule,:not() exclusion included, may name any of them.
+  // and since November 3, 2026 so is the steward's Harbor
+  // Ledger, so no rule,:not() exclusion included, may name any of them.
   it("leaves no rule that targets a retired palette", () => {
     const retired = /\[data-workspace-theme="(harbor-ledger|cobalt-signal|ledger-aubergine|union-printroom|collected)"\]|\[data-work-theme="(cobalt-signal|aubergine-ledger|union-printroom|collected)"\]/;
     const offenders = stripComments(styles).split("\n").filter((line) => retired.test(line));

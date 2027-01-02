@@ -28,20 +28,19 @@ export function formatDateWithYear(value, lang) {
   return dateTimeFormatCore(lang, { year: "numeric", month: "short", day: "numeric" }).format(date);
 }
 
-// UX-UG-TIMES-SHOWN-WITHOUT-A-ZONE-AND-IN-SEVERAL-FORMATS-20261122
-// (#9530): the one way a web screen prints a moment a person reads, "Aug 21,
+// The one way a web screen prints a moment a person reads, "Aug 21,
 // 2025, 1:00 PM EDT" / "21 ago 2025, 1:00 p. m. EDT", never the bare stamp
 // with seconds that dateTimeFormat(lang) prints with no options. Moments are
 // labelled with their zone. timeZone is the owning group's zone as its payload
 // delivers it (docs/contracts/time-zones-per-group.md). Today every screen that
 // calls this reads the starting zone the contract names, through
-// groupTimeZone: the organization switch of #9446 is held and these payloads
+// groupTimeZone: the organization switch is held and these payloads
 // deliver no group zone, so no call site passes one yet. A call site takes its
-// group's zone once its payload carries one; that work belongs to #9446 or the
-// rest of #9530. A null, empty or unreadable value prints "", never 1970.
+// group's zone once its payload carries one; that work belongs to or the
+// rest. A null, empty or unreadable value prints "", never 1970.
 // eslint.config.js refuses the bare stamp under src/.
-export function formatGroupMoment(value, lang, timeZone) {
-  return formatZoneInstant(value, lang, groupTimeZone(timeZone)) ?? "";
+export function formatGroupMoment(value, lang, timeZone, regionalFormats) {
+  return formatZoneInstant(value, lang, groupTimeZone(timeZone), regionalFormats) ?? "";
 }
 
 // A fact that is a day and not a moment (a source date, a filing date) shows
@@ -49,7 +48,7 @@ export function formatGroupMoment(value, lang, timeZone) {
 // "Jul 20, 2026" / "20 jul 2026". Anything that is not a YYYY-MM-DD calendar
 // day answers "" so the caller can fall back.
 const CALENDAR_DAY = /^(\d{4})-(\d{2})-(\d{2})$/u;
-export function formatCalendarDay(value, lang) {
+export function formatCalendarDay(value, lang, { weekday } = {}) {
   const match = typeof value === "string" ? CALENDAR_DAY.exec(value.trim()) : null;
   if (!match) return "";
   const [year, month, day] = match.slice(1).map(Number);
@@ -59,5 +58,5 @@ export function formatCalendarDay(value, lang) {
   date.setUTCFullYear(year, month - 1, day);
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return "";
   // The day was built at UTC midnight, so it is read back in UTC: no zone moves it.
-  return dateTimeFormatCore(lang, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(date);
+  return dateTimeFormatCore(lang, { weekday, year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(date);
 }

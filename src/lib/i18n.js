@@ -1,10 +1,14 @@
+import { caseTypeTranslationKey } from "./caseTypes.js";
+import { bargainingWriterCatalogue } from "./i18n/bargainingWriter.js";
+import { operatorCatalogue } from "./i18n/operator.js";
 import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./loadDeadline.js";
+import { isShippedLanguage } from "./languages.js";
 import { chapterFinanceCatalogue } from "./i18n/chapterFinance.js";
 import { chapterAccessCatalogue } from "./i18n/chapterAccess.js";
 import { workplaceRosterCatalogue } from "./i18n/workplaceRoster.js";
 import { workloadConfigurationCatalogue } from "./i18n/workloadConfiguration.js";
 import { connectedWorkflowsCatalogue } from "./i18n/connectedWorkflows.js";
-// Lightweight in-app i18n: a plain string catalogue plus a t() lookup with
+// Lightweight in-app i18n: a plain string catalogue plus a t lookup with
 // {var} interpolation. No library — the member surface is English + Spanish
 // only. t(lang, key, vars) falls back es -> en -> the key itself, and strips
 // any unresolved {var} so a missing interpolation never leaks braces to the UI.
@@ -16,7 +20,7 @@ import { connectedWorkflowsCatalogue } from "./i18n/connectedWorkflows.js";
 //
 // GLOSSARY, LOCKED: a union chapter is a "capítulo", NEVER a "sección".
 // The Bilingual design pass is the authority
-// (the retired design package's Bilingual pass, glossary row: chapter →
+// (glossary row: chapter →
 // capítulo, «Not "sección" — this package used it three times and has been
 // corrected»). An earlier sweep (2026-07-28) read the pass backwards and
 // "corrected" ~20 tasks/settings strings TO "sección"; the 2026-07-31 sweep
@@ -24,11 +28,11 @@ import { connectedWorkflowsCatalogue } from "./i18n/connectedWorkflows.js";
 // open follow-up. If a string ever needs the other word, it is talking about
 // a section of a document, not an organisational unit.
 //
-// PER-AREA MODULES (OPS-UG-I18N-PER-AREA-LOCALE-MODULES-20261109): the
+// PER-AREA MODULES: the
 // English strings live in ./i18n/locales/en/<area>.js, one module per screen
 // or area, and the literal below spreads them together; the Spanish ones are
 // ./i18n/locales/es/<area>.js, assembled by ./i18n/es.js, which is loaded on
-// demand (see loadLanguage()). Add or edit a key in its area module, never in
+// demand (see loadLanguage). Add or edit a key in its area module, never in
 // this file: every first key segment lives in exactly one area module, the
 // same one in both languages (src/lib/i18n/locales/README.md). Only the legal
 // release keys stay inline here and in es.js, because the legal release
@@ -37,8 +41,7 @@ import { connectedWorkflowsCatalogue } from "./i18n/connectedWorkflows.js";
 // tests/i18n.test.js scans every source below for a repeat instead.
 //
 // The namespace chunks are declared in their own modules so a React Native
-// screen can reach one namespace instead of the whole table
-// (PERF-UG-MOBILE-QA-BUNDLES-FULL-WEB-CATALOGUE-20260917). Lookup is by
+// screen can reach one namespace instead of the whole table. Lookup is by
 // key, so the order the tables are spread in changes nothing. A key declared
 // in a chunk must NOT be repeated in an area module or below, which
 // tests/i18n.test.js asserts.
@@ -81,6 +84,7 @@ import { issueIntelligenceCatalogue } from "./i18n/issueIntelligence.js";
 import { caseSignalsCatalogue } from "./i18n/caseSignals.js";
 import { remindHereRoutingCatalogue } from "./i18n/remindHereRouting.js";
 import { channelControlsCatalogue } from "./i18n/channelControls.js";
+import { channelModerationCatalogue } from "./i18n/channelModeration.js";
 import { governanceCatalogue } from "./i18n/governance.js";
 import { navigationLinksCatalogue } from "./i18n/navigationLinks.js";
 import { compassAssistantCatalogue } from "./i18n/compassAssistant.js";
@@ -89,8 +93,6 @@ import { learningPeriodCatalogue } from "./i18n/learningPeriod.js";
 
 import { eventModelCatalogue } from "./i18n/eventModel.js";
 import { eventTypeCatalogue } from "./i18n/eventTypes.js";
-import { bargainingWriterCatalogue } from "./i18n/bargainingWriter.js";
-import { operatorCatalogue } from "./i18n/operator.js";
 import { shellStrings } from "./i18n/locales/en/shell.js";
 import { homeStrings } from "./i18n/locales/en/home.js";
 import { authStrings } from "./i18n/locales/en/auth.js";
@@ -115,6 +117,8 @@ import { voiceStrings } from "./i18n/locales/en/voice.js";
 import { organizeStrings } from "./i18n/locales/en/organize.js";
 import { duesStrings } from "./i18n/locales/en/dues.js";
 import { formsStrings } from "./i18n/locales/en/forms.js";
+import { decisionGuidesStrings } from "./i18n/locales/en/decisionGuides.js";
+import { pageExplainerStrings } from "./i18n/locales/en/pageExplainer.js";
 
 export const catalogue = {
   en: {
@@ -138,18 +142,20 @@ export const catalogue = {
     ...appointmentsStrings,
     ...engagementStrings,
     ...votingStrings,
+    ...pageExplainerStrings,
     ...eventsStrings,
     ...messagingStrings,
     ...voiceStrings,
     ...organizeStrings,
     ...duesStrings,
     ...formsStrings,
+    ...decisionGuidesStrings,
     ...chapterAccessCatalogue.en,
+    ...bargainingWriterCatalogue.en,
+    ...operatorCatalogue.en,
     ...chapterFinanceCatalogue.en,
     ...eventModelCatalogue.en,
     ...eventTypeCatalogue.en,
-    ...bargainingWriterCatalogue.en,
-    ...operatorCatalogue.en,
     ...connectedWorkflowsCatalogue.en,
     ...workplaceRosterCatalogue.en,
     ...workloadConfigurationCatalogue.en,
@@ -163,6 +169,8 @@ export const catalogue = {
     "legal.contact.title": "Contact Union Ground",
     "legal.contact.none": "No address is published yet. For account help, use the contact who provisioned your account.",
     "legal.contact.ownerBody": "For privacy, safety, or general questions:",
+    "legal.instrument.text.title": "The text of this instrument",
+    "legal.instrument.text.body": "The text is with professional review and is not published here yet. The summary linked below describes what the Union Ground preview does today; this page publishes the version and the change history the text will be released under.",
     "legal.contact.supportBody": "For access, terms, or accessibility help:",
     "legal.privacy.platformUpdates.title": "Optional product updates",
     "legal.privacy.platformUpdates.body": "Your organization's administrator can choose to receive Union Ground product updates and stop following at any time. Workers can hide or restore these updates for themselves. Union Ground controls the product-update content it publishes and the organization-level follow status needed to operate this optional feed. It does not collect worker lists, recipients, reads, reactions or engagement through this feed. Following grants no additional access to worker data and does not change our separate processor duties for tenant workspace content.",
@@ -324,8 +332,6 @@ export const catalogue = {
     "legal.instrument.version": "Version {version}.",
     "legal.instrument.pendingEffective": "Effective date: none yet; this version is not in effect.",
     "legal.instrument.notOperative": "This instrument is not operative. It takes effect only after professional review clears its text and acceptance of that version is recorded.",
-    "legal.instrument.text.title": "The text of this instrument",
-    "legal.instrument.text.body": "The text is with professional review and is not published here yet. The summary linked below describes what the Union Ground preview does today; this page publishes the version and the change history the text will be released under.",
     "legal.instrument.acceptance.title": "How agreement is recorded",
     "legal.instrument.acceptance.body": "When this instrument takes effect, accepting it is recorded with its version, the time, the person and the organization. A change the version history marks material asks for that agreement again at the next sign-in.",
     "legal.instrument.links.summary": "The plain-language summary",
@@ -366,7 +372,7 @@ export const catalogue = {
     ...navUsageCatalogue.en,
     ...whatMattersNowCatalogue.en,
     ...homeNudgesCatalogue.en,
-    // REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP2-20261023: the guide
+    // The guide
     // engine's lines join the barrel now that member surfaces render them.
     ...guideEngineCatalogue.en,
     ...messageReactionsCatalogue.en,
@@ -386,6 +392,7 @@ export const catalogue = {
     ...caseSignalsCatalogue.en,
     ...remindHereRoutingCatalogue.en,
     ...channelControlsCatalogue.en,
+    ...channelModerationCatalogue.en,
     ...governanceCatalogue.en,
     ...navigationLinksCatalogue.en,
     ...compassAssistantCatalogue.en,
@@ -397,14 +404,32 @@ export const catalogue = {
     "legal.changelog.note.release.20261113125500.terms-of-use": "The automated-access clauses now let AI search engines and assistants read the public pages of the website to answer questions, summarize them and cite them. Training or fine-tuning AI models on Union Ground content, building datasets from it, and automated collection of the signed-in service, the app or any page robots.txt disallows still need written permission from Union Ground LLC.",
   
     "legal.changelog.note.release.20261113125500.ai-disclosure": "The AI disclosure now states the internal training limit plainly: apart from samples kept with both explicit opt-ins, internal model training uses only de-identified (CPRA standard) and aggregated service data, never individually identifiable data, and never for a third party. It adds a limit and starts no new processing.",
+  
+    "legal.changelog.note.release.20261206050000.privacy-policy": "Corrects sentences that said the mobile apps contain no analytics kit: the iPhone and Android apps include PostHog product analytics and PostHog and Sentry error tracking, as the telemetry section and the telemetry disclosure already say. The telemetry section now says the apps count only the screens a worker opens, not actions, and the Spanish text names the app's switch as it appears in Spanish (Estadísticas de uso in Cuenta). For the mobile analytics wording only, this is a disclosure-only correction: collection, purposes, recipients and controls are unchanged. The data policy and the telemetry disclosure are corrected to say the same. Removed a stray comma from the opening sentence of the section on privacy roles. An operator can enter a founder name during follow-up to reply to a join request with a founder invitation. The name is held with the invitation only. Union Ground may share an invite request with an organization’s administrators so they can decide whether to invite the person. The organization keeps the copy with its decision until a confirmed stop deletes it. Requests for an invite are now stored so the Union Ground team can follow up, as requests to join already are, and are still emailed to the support mailbox. A confirmed stop request deletes them. A worker can now ask at /ask-your-union for their union to join. The request is stored so the Union Ground team can count the requests for a union and follow up, and is announced by one email to the sales mailbox. A confirmed stop request deletes it. Clarified when Sentry remains in use for error monitoring. The telemetry disclosure now names the actions recorded on the demo in plain words; what is recorded is unchanged.",
+  
+    "legal.changelog.note.release.20261206050000.terms-of-use": "Limit automated access to named search and link-preview fetchers, OpenAI's crawler for ad review, and the public logo exceptions. AI search and answer agents may no longer fetch the site; AI training, fine-tuning, retrieval, and dataset building require written permission.",
+  
+    "legal.changelog.note.release.20261206050000.accessibility-statement": "Clarified which automated web accessibility tests run.",
+  
+    "legal.changelog.note.release.20261206050000.ai-disclosure": "Explained Union Ground's own AI servers, the checks on their answers, and when the Guide can answer a campaign question in plain language.",
+  
+  
+  
+    "legal.changelog.note.release.20261210140000.privacy-policy": "Corrects the changelog entry for version 1.5.0. Its sentence saying the change was disclosure-only, with collection, purposes, recipients and controls unchanged, now applies only to the mobile analytics wording, because the same release also announced new uses and sharing of requests to join and requests for an invite. The section on founder invitations after a request to join now comes before the section on who receives information, instead of after Contact. Nothing about what is collected, why, or who receives it changes. The website now remembers, in your browser and for your account only, whether your Home background drifts and whether Home shows glass cards (keys that begin ug.homeBackground.worker. and end with your account's identifier, and, on the public demo, ug.homeBackground.worker.sample-visitor), as it already remembers your workspace theme. The choice never leaves the browser; what is collected, why, and who receives it do not change. Only workers can remove direct messages, and only messages they wrote as workers. Messages written by committee members, officers, staff and leadership can no longer be removed by their author or by other staff; they are kept for the organization's message retention period as part of the union's record. Each person now sees the most recent messages of each conversation (10 for workers, 25 for everyone else) with older ones archived in their own view and retrievable, and workers can archive a message themselves. Archiving stores only which messages a person archived or brought back, with no copy of the text. When a committee member, officer, staff member or leader edits a direct message they wrote, the earlier versions are now kept with the message as part of the union's record, readable by everyone who can read the message, and removed with it. They are not included in anyone's data export, because they are kept as the union's record of the conversation. A worker's own message keeps no history. The section on the Union Ground mobile app names each platform's own biometric re-lock: Face ID or Touch ID on iPhone, fingerprint or face unlock on Android. Nothing about what is collected, why, or who receives it changes.",
+  
+    "legal.changelog.note.release.20261210140000.accessibility-statement": "Says that the screen-reader evaluation covered the iPhone app, that the Android app has had only TalkBack spot checks so far and no full evaluation, and that exceptions on Android with TalkBack are not yet known. The evaluation already described is unchanged.",
+  
+    "legal.changelog.note.release.20261210140000.ai-disclosure": "The short summary at the top says in plainer words that this page covers the Guide, the assistant that answers questions, and when the Guide sends a question through its separately governed connection to an AI provider; it points to the privacy policy for the other places Union Ground uses AI, such as civic letter drafts. What is sent, to whom, and the safeguards described below do not change.",
+  
+    "legal.changelog.note.release.20261210140000.retention-schedule": "Only workers can remove direct messages, and only messages they wrote as workers. Messages written by committee members, officers, staff and leadership can no longer be removed by their author or by other staff; they are kept for the organization's message retention period as part of the union's record. Each person now sees the most recent messages of each conversation (10 for workers, 25 for everyone else) with older ones archived in their own view and retrievable, and workers can archive a message themselves. Archiving stores only which messages a person archived or brought back, with no copy of the text. When a committee member, officer, staff member or leader edits a direct message they wrote, the earlier versions are kept with the message for the organization's message retention period and removed with it.",
   },
 };
 
-// PERF-UG-WEB-SHELL-AND-PER-LANGUAGE-BUNDLES-20261011: the literal
+// The literal
 // above is English only. English is the fallback every lookup ends on, so it
 // stays in the entry chunk; Spanish is its own chunk (./i18n/es.js) that
-// loadLanguage() fetches the first time it is selected, so a member reading
-// English never downloads it. Until a language is registered, t() for it
+// loadLanguage fetches the first time it is selected, so a member reading
+// English never downloads it. Until a language is registered, t for it
 // resolves exactly as it does for any language without a table: English copy,
 // never a raw key. The shell does not switch to a language until its table is
 // here (src/lib/useLoadedLanguage.js), so nobody sees that fallback mid-switch.
@@ -413,25 +438,45 @@ export const catalogue = {
 const LANGUAGE_CHUNKS = Object.freeze({
   es: () => import("./i18n/es.js").then((module) => module.spanishCatalogue.es),
 });
+// The
+// signed-out pages load only the words they can name (./i18n/esPublic.js).
+// While that part is all there is, languageLoaded stays false, so the member
+// app still fetches the whole table before it switches.
+const PUBLIC_LANGUAGE_CHUNKS = Object.freeze({
+  es: () => import("./i18n/esPublic.js").then((module) => module.publicSpanishCatalogue.es),
+});
+const publicOnlyLanguages = new Set();
 // Same single retry as lazyView(): a chunk a newer deploy rotated away, or a
 // flapping connection, gets one more fetch before the English fallback holds.
 export const LANGUAGE_RETRY_DELAY_MS = 600;
 const languageLoads = new Map();
+const publicLanguageLoads = new Map();
 
 export function languageLoaded(lang) {
+  return Object.hasOwn(catalogue, lang) && !publicOnlyLanguages.has(lang);
+}
+
+// Whether a signed-out page can be shown in `lang`: its words, or all of them.
+export function publicLanguageLoaded(lang) {
   return Object.hasOwn(catalogue, lang);
 }
 
 export function registerLanguage(lang, table) {
   catalogue[lang] = table;
+  publicOnlyLanguages.delete(lang);
 }
 
-// REQ-UG-WEB-ENTRY-CHUNK-CARRIES-WHOLE-ENGLISH-CATALOGUE-20261109:
-// the namespaces only lazily loaded views use are not spread into the English
+function registerPublicLanguage(lang, table) {
+  if (languageLoaded(lang)) return; // the whole table arrived first
+  catalogue[lang] = table;
+  publicOnlyLanguages.add(lang);
+}
+
+// The namespaces only lazily loaded views use are not spread into the English
 // literal above. Each has a registration module,
 // ./i18n/features/<namespace>Strings.js, that every module naming one of its
 // keys imports, so the strings arrive with the
-// view's chunk and are in catalogue.en before that module's code runs: t()
+// view's chunk and are in catalogue.en before that module's code runs: t
 // stays synchronous and never shows a raw key. Their keys belong to no other
 // table, so the order they register in changes nothing
 // (tests/i18n-feature-strings.test.js pins both). Spanish already carries every
@@ -441,6 +486,24 @@ export function registerFeatureStrings(namespace) {
   Object.assign(catalogue.en, namespace.en);
 }
 
+// A production
+// build keeps in the English catalogue only the keys the first-paint code can
+// name, or that no source module names. Every other English key travels with
+// the modules that name it: the build prepends to each one an import that
+// calls this before the module's own code runs (scripts/lib/deferred-english.mjs),
+// so the words load, or fail, with that module's chunk. A key already in the
+// catalogue is never replaced. In development and the tests nothing is
+// deferred and every key is already here.
+export function addDeferredEnglish(table) {
+  let added = 0;
+  for (const [key, value] of Object.entries(table ?? {})) {
+    if (Object.hasOwn(catalogue.en, key) || typeof value !== "string") continue;
+    catalogue.en[key] = value;
+    added += 1;
+  }
+  return added;
+}
+
 // Resolves true once `lang` has a table, false when it cannot get one (a
 // language with no chunk, a chunk that failed twice, or a load still unsettled
 // at the shell deadline: main.jsx waits on this before the first paint, so a
@@ -448,19 +511,29 @@ export function registerFeatureStrings(namespace) {
 // cannot strand the screen on a loading state; after a failure the next call
 // tries again. Concurrent calls for one language share a single fetch.
 export function loadLanguage(lang, { load = LANGUAGE_CHUNKS[lang], retryDelayMs = LANGUAGE_RETRY_DELAY_MS, deadlineMs = SHELL_LOAD_DEADLINE_MS } = {}) {
-  if (languageLoaded(lang)) return Promise.resolve(true);
-  if (!Object.hasOwn(LANGUAGE_CHUNKS, lang) || typeof load !== "function") return Promise.resolve(false);
-  if (languageLoads.has(lang)) return languageLoads.get(lang);
+  return loadTable(lang, { load, retryDelayMs, deadlineMs, loads: languageLoads, loaded: languageLoaded, register: registerLanguage });
+}
+
+// The same for the words the signed-out pages show.
+export function loadPublicLanguage(lang, { load = PUBLIC_LANGUAGE_CHUNKS[lang], retryDelayMs = LANGUAGE_RETRY_DELAY_MS, deadlineMs = SHELL_LOAD_DEADLINE_MS } = {}) {
+  return loadTable(lang, { load, retryDelayMs, deadlineMs, loads: publicLanguageLoads, loaded: publicLanguageLoaded, register: registerPublicLanguage });
+}
+
+function loadTable(lang, { load, retryDelayMs, deadlineMs, loads, loaded, register }) {
+  if (loaded(lang)) return Promise.resolve(true);
+  // Only a shipped language loads; one with no chunk keeps the English fallback.
+  if (!isShippedLanguage(lang) || !Object.hasOwn(LANGUAGE_CHUNKS, lang) || typeof load !== "function") return Promise.resolve(false);
+  if (loads.has(lang)) return loads.get(lang);
   const pending = withLoadDeadline(Promise.resolve()
     .then(load)
     .catch(() => new Promise((resolve) => { setTimeout(resolve, retryDelayMs); }).then(load)), deadlineMs)
     .then((table) => {
       if (!table || typeof table !== "object") return false;
-      registerLanguage(lang, table);
+      register(lang, table);
       return true;
     }, () => false)
-    .finally(() => { languageLoads.delete(lang); });
-  languageLoads.set(lang, pending);
+    .finally(() => { loads.delete(lang); });
+  loads.set(lang, pending);
   return pending;
 }
 
@@ -470,7 +543,10 @@ export function loadLanguage(lang, { load = LANGUAGE_CHUNKS[lang], retryDelayMs 
 // absent-or-nullish slots. A miss in both tables is a verbatim fallback:
 // the key returns byte-for-byte with no replace(), even when vars are supplied.
 export function t(lang, key, vars) {
-  return lookup(catalogue, lang, key, vars);
+  const typeKey = typeof key === "string" && key.startsWith("cases.type")
+    ? caseTypeTranslationKey(key.slice("cases.type".length))
+    : null;
+  return lookup(catalogue, lang, typeKey ?? key, vars);
 }
 
 // The key for a counted phrase with a ".one" form, so one reads "1 reply",
@@ -479,15 +555,13 @@ export function countKey(key, count) {
   return count === 1 ? `${key}.one` : key;
 }
 
-// Owner 2026-09-18, UX-UG-PUBLIC-EVENT-DETAIL-SPANISH-TIMEZONE-LABEL-
-// 20260917: a zone label shows the LONG name in BOTH languages. ICU's own
-// Spanish long name is "hora estándar oriental"; the owner chose "hora estándar
+// A zone label shows the LONG name in BOTH languages. ICU's own
+// Spanish long name is "hora estándar oriental"; this catalogue says "hora estándar
 // del Este", so the zone name is the one field this helper reads out of the
 // catalogue instead of taking ICU's. The table is keyed by the CLDR ENGLISH
 // long name, which identifies the same zone and the same standard/daylight
 // state for any rendering locale — so a call site carries the decision in one
-// option, timeZoneName: "long", instead of the language ternary PRs  and
-//  removed from the public event detail.
+// option, timeZoneName: "long", instead of the language ternary PRs removed from the public event detail.
 const LONG_ZONE_NAME_KEYS = Object.freeze({
   "Eastern Standard Time": "date.zoneEasternStandard",
   "Eastern Daylight Time": "date.zoneEasternDaylight",

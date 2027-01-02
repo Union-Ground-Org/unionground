@@ -69,7 +69,7 @@ describe("server error reporting through the core client", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  // Gate stage 203 (r2s2): the rate-limit headers reach the core transport
+  // The rate-limit headers reach the core transport
   // before the body is read, so a body that never finishes cannot hold the
   // backoff back; the body is cancelled, not waited for.
   it("applies Sentry's rate limit at once when the response body stalls, and cancels that body", async () => {

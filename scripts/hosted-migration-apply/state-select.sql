@@ -1,4 +1,30 @@
 select jsonb_build_object(
+-- Effective public writes, not just relacl: a column grant alone can authorize
+-- an UPDATE. Represent a table-wide grant once, not once per column.
+-- A missing client role has no rights here, and the comparison then stops.
+ 'client_writes',(
+   with rights as materialized (
+     select c.oid, c.relname, r, p, has_table_privilege(r,c.oid,p) as whole
+     from pg_class c cross join (select rolname::text as r from pg_roles where rolname in ('anon','authenticated')) clients
+     cross join unnest(array['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p
+     where c.relnamespace='public'::regnamespace and c.relkind in ('r','p')
+   )
+   select coalesce(jsonb_agg(k order by k collate "C"),'[]') from (
+     select r||'|public.'||relname||'|'||p as k from rights where whole
+     union all
+     select r||'|public.'||relname||'|'||p||'|'||a.attname
+     from rights join pg_attribute a on a.attrelid=rights.oid
+     where not whole and a.attnum>0 and not a.attisdropped and a.attacl is not null
+       and case when p in ('INSERT','UPDATE','REFERENCES') then has_column_privilege(r,rights.oid,a.attnum,p) else false end
+     union all
+     select r||'|default|'||a.privilege_type
+     from pg_default_acl d cross join lateral aclexplode(d.defaclacl) a
+     cross join (select rolname::text as r from pg_roles where rolname in ('anon','authenticated')) clients
+     where d.defaclrole='postgres'::regrole and d.defaclobjtype='r'
+       and d.defaclnamespace in (0,'public'::regnamespace) and a.privilege_type <> 'SELECT'
+       and case when a.grantee=0 then true else pg_has_role(r,a.grantee,'USAGE') end
+   ) grants
+ ),
  'system_identifier',(select system_identifier::text from pg_catalog.pg_control_system()),
  'history_count',(select count(*) from supabase_migrations.schema_migrations),
  'latest_version',(select max(version) from supabase_migrations.schema_migrations),

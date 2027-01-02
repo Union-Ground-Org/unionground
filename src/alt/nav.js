@@ -6,12 +6,13 @@
 //
 // Every item names the production VIEW it mounts (`viewKey`, defaulting to
 // `key`) and the path App.navigate() takes, exactly as DesktopRail.jsx and
-// BottomNav.jsx do; tests/nav-view-key-parity.test.js explains why a key that
+// mobileNav.js do; tests/nav-view-key-parity.test.js explains why a key that
 // is not a view name is the defect this discipline exists to refuse. Labels
 // reuse the production nav.* keys so they are already bilingual.
-import { RAIL_EXTRA_ITEMS } from "../components/BottomNav.jsx";
+import { RAIL_EXTRA_ITEMS } from "../lib/railItems.js";
 import { STAFF_TOOLS, staffToolAllowsHat } from "../lib/staffPlanes.js";
 import { STAFF_ROLE_NAVIGATION, visibleStaffNavigation } from "../lib/staffNavigation.js";
+import { visibleOrganizationWorkspaceLinks } from "../lib/organizationWorkspaceAccess.js";
 
 const extra = (key) => RAIL_EXTRA_ITEMS.find((item) => item.key === key);
 
@@ -39,7 +40,7 @@ export function memberNavGroups(t, badges = {}, { siteGuide = true } = {}) {
       { key: "pay", labelKey: "nav.pay", path: "/m/pay" },
     ] },
     { key: "takePart", label: t("altShell.groupTakePart"), items: [
-      { key: "voting", labelKey: "nav.voting", path: "/m/voting", badge: badges.voting ?? null },
+      { key: "voting", labelKey: "nav.voting", path: "/m/voting", badge: badges.voting ? t("altShell.votingBadge", { count: badges.voting }) : null },
       extra("actions"),
       { key: "voice", labelKey: "morehub.beHeard", path: "/m/voice" },
       extra("rewards"),
@@ -79,14 +80,14 @@ function withIcon(item) {
 // classic rail shows as that hat's tabs) and the shared staff tools the hat
 // may open. A member hat gets none; the gate is the same staffToolAllowsHat
 // App.jsx uses before mounting a tool.
-export function staffNavGroups(t, activeHat, { demoNavigation = false } = {}) {
+export function staffNavGroups(t, activeHat, { demoNavigation = false, workspaceScope = null } = {}) {
   if (!activeHat || activeHat === "member") return [];
-  const planeItems = visibleStaffNavigation(STAFF_ROLE_NAVIGATION[activeHat] ?? [], demoNavigation)
+  const planeItems = visibleOrganizationWorkspaceLinks(visibleStaffNavigation(STAFF_ROLE_NAVIGATION[activeHat] ?? [], demoNavigation), workspaceScope, activeHat)
     .map((item) => ({
       key: item.key, viewKey: item.viewKey ?? item.key, labelKey: item.labelKey, path: item.path,
       sectionId: item.sectionId ?? null, icon: ICON_BY_KEY[item.key] ?? "right",
     }));
-  const toolItems = STAFF_TOOLS
+  const toolItems = visibleOrganizationWorkspaceLinks(STAFF_TOOLS, workspaceScope, activeHat)
     .filter((tool) => staffToolAllowsHat(tool.view, activeHat))
     .filter((tool) => !planeItems.some((item) => item.viewKey === tool.view))
     .map((tool) => ({ key: tool.key, viewKey: tool.view, labelKey: tool.labelKey, path: tool.path, icon: ICON_BY_KEY[tool.key] ?? "briefcase" }));

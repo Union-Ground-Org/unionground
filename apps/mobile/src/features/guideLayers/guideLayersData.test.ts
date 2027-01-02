@@ -18,18 +18,21 @@ vi.mock('expo-secure-store', () => ({
 }));
 vi.mock('../../services/supabase', () => ({ getSupabaseClient: () => ({ rpc: mocks.rpc }) }));
 
-import { coachMarkDecision, memberFeatureGuides } from '../../../../../src/features/onboardingGuideEngine/memberLayers.js';
+import { coachMarkDecision, memberFeatureGuides, MEMBER_FEATURES } from '../../../../../src/features/onboardingGuideEngine/memberLayers.js';
 import { orgStartGuide } from '../../../../../src/features/onboardingGuideEngine/orgStart.js';
+import { STAFF_FEATURE_GUIDES } from '../../../../../src/features/onboardingGuideEngine/staffGuides.js';
 import { guideEngineCatalogue } from '../../../../../src/lib/i18n/guideEngine.js';
-import { GUIDE_COPY_EN } from './guideCopy';
+import { GUIDE_COPY_EN, GUIDE_COPY_ES, GUIDE_PRACTICE_COPY_ES } from './guideCopy';
 import {
   GUIDE_SWITCHES_OFF,
   NO_FEATURE_MARKS,
   acknowledgeOrganizationStartCelebration,
   coachMarkShownThisSession,
+  createStructureGuideText,
   featureMarksKey,
   guideSwitchesFrom,
   guideText,
+  guideTextFor,
   loadGuideSwitches,
   loadOrganizationStartGuide,
   noteCoachMarkShown,
@@ -48,6 +51,24 @@ import {
 beforeEach(() => {
   mocks.rpc.mockReset();
   mocks.store.clear();
+});
+
+it('ships Spanish demo practice choices for every worker and staff guide', () => {
+  const guides: readonly { can: readonly string[]; never: readonly string[] }[] = [
+    ...MEMBER_FEATURES,
+    ...Object.values(STAFF_FEATURE_GUIDES).flat(),
+  ];
+  const memberChoices = new Set(MEMBER_FEATURES.flatMap(({ can, never }) => [can[0], never[0]]));
+  const webSpanish: Readonly<Record<string, string>> = guideEngineCatalogue.es;
+  for (const { can, never } of guides) {
+    // The account exercise presents the unsafe action as an explicit choice.
+    for (const key of [can[0], never[0]]) {
+      if (!key || key === 'guideEngine.fg.member.neverSignIn') continue;
+      expect(GUIDE_PRACTICE_COPY_ES[key], key).toBeTruthy();
+      // Some staff guides also use member action labels, including Messages.
+      if (!memberChoices.has(key)) expect(GUIDE_PRACTICE_COPY_ES[key], key).toBe(webSpanish[key]);
+    }
+  }
 });
 
 describe('native guidance switches', () => {
@@ -78,7 +99,7 @@ describe('native org-start doors', () => {
     ]);
   });
 
-  it('renders the shared org-start view in English', () => {
+  it('renders the shared org-start view in English and Spanish', () => {
     const view = orgStartGuide({
       state: 'active',
       organizationName: 'Tamarack Valley',
@@ -88,7 +109,12 @@ describe('native org-start doors', () => {
     }).view as { title: { key: string }; ring: { text: { key: string } }; milestones: { lock: { key: string } | null }[] };
     expect(guideText(view.title)).toBe('Get Tamarack Valley ready for workers');
     expect(guideText(view.ring.text)).toBe('0 of 7 milestones');
-    expect(guideText(view.milestones[0]?.lock)).toBe('Only an administrator can do this. Ask Stacy Paquette.');
+    expect(guideText(view.milestones[0]?.lock)).toBe('Only an Admin can do this. Ask Stacy Paquette.');
+    const es = guideTextFor('es');
+    expect(es(view.title)).toBe('Prepara Tamarack Valley para los trabajadores');
+    expect(es(view.ring.text)).toBe('0 de 7 etapas');
+    expect(es(view.milestones[0]?.lock)).toBe('Solo quien es Administrador/a puede hacer esto. Pregunta a Stacy Paquette.');
+    expect(createStructureGuideText('es', { chapterTerm: 'Unit', worksiteTerm: 'Depot' })({ key: 'guideEngine.org.structure' })).toBe('Arma tu estructura');
   });
 });
 
@@ -167,14 +193,33 @@ describe('shared rules on the phone', () => {
 });
 
 describe('native guide copy', () => {
+  it('keeps every native line equal to the shared English and Spanish catalogues', () => {
+    const sharedEn = guideEngineCatalogue.en as Record<string, string>;
+    const sharedEs = guideEngineCatalogue.es as Record<string, string>;
+    for (const [key, line] of Object.entries(GUIDE_COPY_EN)) expect(line, key).toBe(sharedEn[key]);
+    for (const [key, line] of Object.entries(GUIDE_COPY_ES)) expect(line, key).toBe(sharedEs[key]);
+  });
+
+  it('requires native copy for every shared guide key in both languages, including future namespaces', () => {
+    expect(Object.keys(GUIDE_COPY_EN).sort()).toEqual(Object.keys(guideEngineCatalogue.en).sort());
+    expect(Object.keys(GUIDE_COPY_ES).sort()).toEqual(Object.keys(guideEngineCatalogue.es).sort());
+  });
+
+  it('renders the organization notice action in English and Spanish instead of its missing key', () => {
+    expect(guideText({ key: 'guideEngine.orgPage.open.notice' })).toBe('Post your first notice');
+    expect(guideTextFor('es')({ key: 'guideEngine.orgPage.open.notice' })).toBe('Publicar tu primer aviso');
+  });
+
   it('keeps every native line equal to the shared English catalogue', () => {
     const shared = guideEngineCatalogue.en as Record<string, string>;
     for (const [key, line] of Object.entries(GUIDE_COPY_EN)) expect(line, key).toBe(shared[key]);
   });
 
+
   it('requires native copy for every shared guide key, including future namespaces', () => {
     expect(Object.keys(GUIDE_COPY_EN).sort()).toEqual(Object.keys(guideEngineCatalogue.en).sort());
   });
+
 
   it('renders the organization notice action in English instead of its missing key', () => {
     expect(guideText({ key: 'guideEngine.orgPage.open.notice' })).toBe('Post your first notice');

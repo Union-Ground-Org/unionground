@@ -1,0 +1,112 @@
+.ap-scroll {
+  grid-row: 1 / -1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--canvas);
+}
+.action-planner {
+  width: min(100%, 66rem);
+  margin-inline: auto;
+  padding: clamp(12px, 3vw, 28px);
+  font: var(--sg-font-size-lead)/1.5 var(--sg-font-family-body);
+  color: var(--ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.action-planner :is(h1,h2,h3,p) { margin: 0; }
+.action-planner :is(h1,h2,h3) { font: 800 var(--sg-font-size-display)/1.2 var(--sg-font-family-display); }
+.action-planner h2 { font-size: var(--sg-font-size-title); }
+.action-planner h3 { font-size: var(--sg-font-size-subhead); }
+.action-planner .ap-linked { font-size: var(--sg-font-size-subhead); }
+.ap-stack, .ap-columns, .ap-library { display: grid; gap: 14px; min-width: 0; align-content: start; }
+.ap-columns { align-items: start; }
+.ap-library { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+.ap-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ap-between { justify-content: space-between; }
+/* Scrolled into view clear of a phone browser's bottom bar, with Copy when it
+   follows, and no further: the answer above has to stay in view too. */
+.ap-save-line { scroll-margin-block: 96px 16px; }
+.ap-save-note { scroll-margin-block: 96px 88px; }
+.ap-save-note:has(+ button) { scroll-margin-block-end: 144px; }
+.tasks-screen > .ap-tools { padding: 8px clamp(12px, 2vw, 28px); column-gap: 16px; }
+.ap-tools label.ap-row { width: auto; font-size: var(--sg-font-size-body); }
+.ap-tools label.ap-row select { width: min(16rem, 100%); padding: 9px; }
+.ap-next { margin-inline-start: auto; }
+.ap-caption, .ap-notice { color: var(--sec); font-size: var(--sg-font-size-body); }
+.ap-badge {
+  font-size: var(--sg-font-size-base);
+  font-weight: 700;
+  border-radius: var(--sg-radius-pill);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  padding: 4px 10px;
+}
+.ap-stages { display: flex; flex-wrap: wrap; gap: 4px; }
+.ap-stages button, .ap-line {
+  min-height: 48px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--sg-button-secondary-label);
+  font: inherit;
+  cursor: pointer;
+}
+.ap-stages button {
+  display: grid;
+  flex: 1 1 6rem;
+  justify-items: center;
+  gap: 6px;
+  font-size: var(--sg-font-size-base);
+  font-weight: 600;
+  border-radius: var(--sg-radius-sm);
+}
+.ap-stages span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid currentColor;
+  border-radius: var(--sg-radius-round);
+}
+.ap-stages [aria-current] span {
+  color: var(--sg-button-primary-label);
+  background: var(--sg-button-primary-fill);
+}
+.ap-stages [aria-current] { font-weight: 800; }
+.ap-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  border-top: 1px solid var(--border);
+  color: var(--ink);
+}
+.ap-line strong, .ap-line small { display: block; color: var(--sg-button-secondary-label); }
+.ap-line svg { flex: none; }
+.ap-answer { white-space: pre-wrap; display: block; }
+.action-planner summary { cursor: pointer; padding-block: 10px; font-weight: 700; }
+.ap-former ul { list-style: none; margin: 0; padding: 0; }
+.ap-former li strong { overflow-wrap: anywhere; }
+.ap-row :is(label,input,select) { min-width: 0; max-width: 100%; }
+.ap-row select, .action-planner input, .action-planner textarea {
+  box-sizing: border-box;
+  padding: 12px;
+  width: 100%;
+  resize: vertical;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--sg-font-size-subhead);
+  border: 1px solid var(--sg-color-border-strong);
+  border-radius: var(--sg-radius-md);
+}
+.action-planner textarea::placeholder { color: var(--sec); }
+.action-planner [role="alert"] { color: var(--destructive); }
+.action-planner :focus-visible { outline: 2px solid var(--sg-button-secondary-label); outline-offset: 2px; }
+.ap-line:hover, .ap-stages button:hover { background: var(--sg-light-card-2); }
+@media (min-width: 880px) {
+  .ap-columns { grid-template-columns: minmax(0, 1fr) 19rem; }
+  .ap-columns > .sg-surface { padding: 24px; }
+}

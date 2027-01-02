@@ -96,7 +96,7 @@ describe('native worker invitation transport', () => {
     const fetcher = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetcher);
     await expect(loadMemberInvitationsEnabled(session)).resolves.toBe(false);
-    await expect(sendMemberInvitation(session, fields)).rejects.toMatchObject({ code: 'not-permitted' });
+    await expect(sendMemberInvitation(session, fields)).rejects.toMatchObject({ code: 'not-available' });
     expect(fetcher).not.toHaveBeenCalled();
     expect(mocks.captured).not.toHaveBeenCalled();
   });
@@ -105,13 +105,20 @@ describe('native worker invitation transport', () => {
     vi.stubGlobal('fetch', fetcher);
     const expired = { ...session, access_token: '' };
     await expect(loadMemberInvitationsEnabled(expired)).resolves.toBe(false);
-    await expect(sendMemberInvitation(expired, fields)).rejects.toMatchObject({ code: 'not-permitted' });
+    await expect(sendMemberInvitation(expired, fields)).rejects.toMatchObject({ code: 'unauthenticated' });
     expect(fetcher).not.toHaveBeenCalled();
     expect(mocks.captured).not.toHaveBeenCalled();
   });
-  it.each(['not-permitted', 'email-domain-blocked', 'service-unavailable', 'delivery-unavailable', 'delivery-status-unavailable', 'unknown'])('carries a plain refusal for %s without server prose', async (code) => {
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(response(403, { error: code, message: 'address already registered' })));
+  it.each<[string, number]>([
+    ['not-permitted', 403], ['email-domain-blocked', 400], ['service-unavailable', 503],
+    ['delivery-unavailable', 403], ['delivery-status-unavailable', 403], ['unknown', 403],
+  ])('carries a plain refusal for %s without server prose', async (code, status) => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(response(status, { error: code, message: 'address already registered' })));
     await expect(sendMemberInvitation(session, fields)).rejects.toMatchObject({ code });
+  });
+  it('keeps an incompatible gateway reply unconfirmed', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(response(502, { error: 'unauthenticated' })));
+    await expect(sendMemberInvitation(session, fields)).rejects.toMatchObject({ code: 'failed' });
   });
   it('keeps valid rate metadata for the Eastern retry answer', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(response(429, { error: 'rate-limited', retryAt: '2026-11-12T01:30:00Z', limit: 'member_daily' })));
@@ -139,31 +146,32 @@ describe('native worker invitation transport', () => {
 
 describe('private, English invitation answers', () => {
   it('translates success, failures and the Eastern retry time into Spanish', () => {
-    expect(memberInvitationNotice(undefined, 'es')).toBe('Si esa dirección puede recibir una invitación, ya va en camino. Es válida durante 15 minutos.');
-    expect(memberInvitationNotice(new MemberInvitationError('not-permitted'), 'es')).toContain('Su cuenta no puede enviar invitaciones');
-    expect(memberInvitationNotice(new MemberInvitationError('email-domain-blocked'), 'es')).toContain('Use un correo personal.');
-    expect(memberInvitationNotice(new Error('private server details'), 'es')).toBe('No se pudo enviar la invitación. Revísela e inténtelo de nuevo.');
-    expect(memberInvitationNotice(new MemberInvitationError('rate-limited', '2026-11-12T01:30:00Z'), 'es')).toContain('Puede enviar más después de Nov 11, 2026 · 8:30 PM ET.');
+    expect(memberInvitationNotice(undefined, 'America/New_York', 'es')).toBe('Si esa dirección puede recibir una invitación, ya va en camino. Es válida durante 15 minutos.');
+    expect(memberInvitationNotice(new MemberInvitationError('not-permitted'), 'America/New_York', 'es')).toContain('El servicio de invitaciones rechazó este intento.');
+    expect(memberInvitationNotice(new MemberInvitationError('email-domain-blocked'), 'America/New_York', 'es')).toContain('Usa un correo personal.');
+    expect(memberInvitationNotice(new Error('private server details'), 'America/New_York', 'es')).toBe('No pudimos confirmar el envío de esta invitación. Pídele a la persona que revise su correo antes de volver a intentarlo.');
+    expect(memberInvitationNotice(new MemberInvitationError('rate-limited', '2026-11-12T01:30:00Z'), 'America/New_York', 'es')).toContain('Puedes enviar más después de 11 nov 2026 · 8:30 p. m. ET.');
   });
   it('uses the same conditional answer for every accepted address', () => {
-    expect(memberInvitationNotice()).toBe('If that address can be invited, the invitation is on its way. It works for 15 minutes.');
+    expect(memberInvitationNotice(undefined, 'America/New_York')).toBe('If that address can be invited, the invitation is on its way. It works for 15 minutes.');
   });
   it.each([
-    ['not-permitted', "Your account can't send invitations right now. New accounts can send invitations after their first week."],
+    ['not-permitted', 'The invitation service refused this attempt. Check your sign-in and whether your organization allows worker invitations.'],
     ['email-domain-blocked', "Use a personal email address. Government and employer email addresses can't be used for a Union Ground account."],
-    ['failed', 'The invitation could not be sent. Check it and try again.'],
-    ['already-registered', 'The invitation could not be sent. Check it and try again.'],
+    ['failed', 'We couldn’t confirm this invitation was sent. Ask the person to check their email before trying again.'],
+    ['already-registered', 'We couldn’t confirm this invitation was sent. Ask the person to check their email before trying again.'],
   ])('names %s in its own sentence', (code, copy) => {
-    expect(memberInvitationNotice(new MemberInvitationError(code))).toBe(copy);
+    expect(memberInvitationNotice(new MemberInvitationError(code), 'America/New_York')).toBe(copy);
   });
   it.each([
     ['2026-11-12T01:30:00Z', 'Nov 11, 2026 · 8:30 PM ET'],
     ['2026-07-12T01:30:00Z', 'Jul 11, 2026 · 9:30 PM ET'],
   ])('dates a limit in Eastern time across standard and daylight time', (retryAt, time) => {
-    expect(memberInvitationNotice(new MemberInvitationError('rate-limited', retryAt))).toBe(`You have sent as many invitations as you can for now. You can send more after ${time}.`);
+    expect(memberInvitationNotice(new MemberInvitationError('rate-limited', retryAt), 'America/New_York')).toBe(`You have sent as many invitations as you can for now. You can send more after ${time}.`);
   });
   it('does not invent a retry time from invalid metadata or expose arbitrary errors', () => {
-    expect(memberInvitationNotice(new MemberInvitationError('rate-limited', 'not a date'))).toBe('The invitation could not be sent. Check it and try again.');
-    expect(memberInvitationNotice(new Error('address already registered'))).toBe('The invitation could not be sent. Check it and try again.');
+    expect(memberInvitationNotice(new MemberInvitationError('rate-limited', 'not a date'), 'America/New_York')).toBe('You have sent as many invitations as you can for now. Try again later.');
+    expect(memberInvitationNotice(new MemberInvitationError('rate-limited'), 'America/New_York', 'es')).toBe('Ya enviaste todas las invitaciones que puedes por ahora. Inténtalo más tarde.');
+    expect(memberInvitationNotice(new Error('address already registered'), 'America/New_York')).toBe('We couldn’t confirm this invitation was sent. Ask the person to check their email before trying again.');
   });
 });

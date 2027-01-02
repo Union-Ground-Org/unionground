@@ -8,10 +8,12 @@ import {
   sanitizePostHogEvent,
 } from "./observabilityPrivacy.js";
 import { isDemoHost, isSaasHost } from "./demoOrigin.js";
+import { runtimeConfigOf } from "./runtimeConfigName.js";
 import {
   applyDemoAnalyticsPreferenceFromUrl,
+  browserPrivacySignal,
+  clearDemoAnalyticsIdentifiers,
   DEMO_ANALYTICS_PREFERENCE_KEY,
-  defaultBrowserStorage,
   isDemoAnalyticsEnabled,
   notifyDemoAnalyticsListeners,
   recordAnalyticsChoice,
@@ -20,6 +22,7 @@ import {
 import { privateSentryOptions, privateSentryTransport } from "./sentryPrivacy.js";
 import { ANALYTICS_ACTIONS, ANALYTICS_PSEUDONYM_PREFIX, analyticsFlagsFromResponse, analyticsFlagsRequest, analyticsFlagValue, sanitizePostHogAnalyticsEvent, sanitizePostHogExceptionEvent } from "./posthogPrivacy.js";
 import { loadDemoSurveyPresentation } from "./demoSurveyPresentation.js";
+import { t } from "./i18n.js";
 
 // The release is the build sha the page's own document carries (index.html's
 // union-ground-build-sha marker, written by the build), read at run time. No
@@ -38,7 +41,7 @@ let posthogEnabled = false;
 let posthogInitialized = false;
 let posthogConfiguration = null;
 let sentryEnabled = false;
-// PostHog error tracking (owner order, October 27, 2026): a second, named
+// PostHog error tracking: a second, named
 // posthog-js instance that runs wherever Sentry runs, including the member
 // product, and carries nothing but scrubbed $exception events. It shares no
 // persistence, consent state or send gate with the demo analytics instance:
@@ -69,7 +72,10 @@ let demoViews = new Set();
 let demoActionCount = 0;
 let lifecycleInstalled = false;
 let storageListenerInstalled = false;
+// Only an explicit injection is fixed. Leave browser access unresolved
+// across publication proof, Settings changes, SDK captures and retries.
 let analyticsStorage;
+let analyticsHostname;
 let analyticsConsentPeriod = 0;
 let awaitingSharedIdentity = false;
 const CONSENT_PERIOD_KEY = "__sg_analytics_consent_period";
@@ -85,12 +91,12 @@ const exposedFlags = new Set();
 const flagListeners = new Set();
 // Public-page heatmaps (#6248): on only while a visitor without a session is
 // on a public page of the public site with analytics allowed, and only once
-// the server's POSTHOG_PUBLIC_HEATMAPS switch says so (MAIN 121 ruling: off
+// the server's POSTHOG_PUBLIC_HEATMAPS switch says so (off
 // until the privacy text that describes them is published).
 let publicHeatmapsOn = false;
 
 function publicHeatmapsSwitchOn() {
-  const config = globalThis.__UNION_GROUND_RUNTIME_CONFIG__;
+  const config = runtimeConfigOf();
   return config?.surface === "saas" && config.publicHeatmaps === true;
 }
 // The one demo survey (#6248): offered once per page after a few demo views,
@@ -101,8 +107,19 @@ let demoSurveyOffered = false;
 let demoSurvey = null;
 let demoSurveyPresentation = null;
 
-function currentAnalyticsStorage() {
-  return analyticsStorage === undefined ? defaultBrowserStorage() : analyticsStorage;
+function analyticsAllowed() {
+  // A demo event can sit in a batch or retry queue after SDK consent was
+  // checked. Read the browser signal again on capture and on both send paths.
+  if (!posthogEnabled) return false;
+  if (withdrawDemoForPrivacySignal()) return false;
+  return isDemoAnalyticsEnabled({ storage: analyticsStorage });
+}
+
+function withdrawDemoForPrivacySignal() {
+  if (!isDemoHost(analyticsHostname) || !browserPrivacySignal()) return false;
+  if (posthogEnabled) stopPosthog();
+  else clearDemoAnalyticsIdentifiers({ storage: analyticsStorage, hostname: analyticsHostname });
+  return true;
 }
 
 const SAFE_TELEMETRY_LABEL = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -131,26 +148,18 @@ function defaultAutomationSignal() {
 
 export function shouldCaptureDemoAnalytics({
   hostname = typeof window === "undefined" ? "" : window.location.hostname,
-  storage = defaultBrowserStorage(),
+  storage,
   command = null,
   automated = defaultAutomationSignal(),
 } = {}) {
-  if (!isDemoHost(hostname) || automated || command === "off") return false;
+  if (!isDemoHost(hostname) || automated || command === "off" || browserPrivacySignal()) return false;
   if (command === "on") return true;
   return isDemoAnalyticsEnabled({ storage });
 }
 
-// Do Not Track or Global Privacy Control turns product analytics off on
-// the public site, whatever the switch says.
-export function browserPrivacySignal(navigatorLike = typeof navigator === "undefined" ? null : navigator,
-  windowLike = typeof window === "undefined" ? null : window) {
-  const dnt = String(navigatorLike?.doNotTrack ?? windowLike?.doNotTrack ?? navigatorLike?.msDoNotTrack ?? "");
-  return dnt === "1" || dnt === "yes" || navigatorLike?.globalPrivacyControl === true;
-}
-
 export function shouldCaptureProductAnalytics({
   hostname = typeof window === "undefined" ? "" : window.location.hostname,
-  storage = defaultBrowserStorage(),
+  storage,
   automated = defaultAutomationSignal(),
   privacySignal = browserPrivacySignal(),
 } = {}) {
@@ -163,7 +172,7 @@ function productAnalyticsSurface() {
 }
 
 function productCaptureAllowed() {
-  return posthogEnabled && isDemoAnalyticsEnabled({ storage: currentAnalyticsStorage() }) && !browserPrivacySignal();
+  return analyticsAllowed() && !browserPrivacySignal();
 }
 
 export function shouldEnableSentry({
@@ -238,11 +247,22 @@ function offerDemoSurvey() {
   demoSurveyOffered = true;
   try {
     posthog.getSurveys(async (surveys) => {
-      if (!posthogEnabled || appliedContext.mode !== "demo" || !isDemoAnalyticsEnabled({ storage: currentAnalyticsStorage() })) return;
+      if (!analyticsAllowed() || appliedContext.mode !== "demo") return;
       const survey = (Array.isArray(surveys) ? surveys : []).map(allowedDemoSurvey).find(Boolean);
-      if (!survey || surveyAlreadySeen(survey.id)) return;
+      const demoEnabled = () => analyticsAllowed() && appliedContext.mode === "demo";
+      if (!survey) {
+        const fallback = await loadDemoSurveyPresentation({
+          isEnabled: demoEnabled,
+          fallbackHref: "/contact#contact-help",
+          description: t(document.documentElement.lang || "en", "demo.feedbackFallback"),
+          onDismiss: () => { demoSurveyPresentation = null; },
+        });
+        if (demoEnabled()) demoSurveyPresentation = fallback;
+        return;
+      }
+      if (surveyAlreadySeen(survey.id)) return;
       demoSurvey = survey;
-      const isEnabled = () => demoSurvey === survey && posthogEnabled && appliedContext.mode === "demo" && isDemoAnalyticsEnabled({ storage: currentAnalyticsStorage() });
+      const isEnabled = () => demoSurvey === survey && demoEnabled();
       const presentation = await loadDemoSurveyPresentation({
         isEnabled,
         display: (selector) => {
@@ -483,6 +503,10 @@ function applyObservabilityContext() {
   }
 
   if (appliedContext.mode === "demo" && nextMode !== "demo") finishDemoSession();
+  if (!analyticsAllowed()) return;
+  // The deferred loader initializes before replaying the app's contexts.
+  // Neither the default demo_site nor a pending restore is an entry view.
+  if (appliedContext.mode === null && (!contextSynced || desiredContext.authPending)) return;
 
   if (modeChanged) {
     if (nextMode === "authenticated") {
@@ -493,7 +517,7 @@ function applyObservabilityContext() {
       posthog.opt_in_capturing({ captureEventName: false });
       posthog.capture("$pageview", {
         app_surface: nextMode === "demo" ? "demo" : "demo_site",
-      });
+      }, { send_instantly: true });
     }
   }
 
@@ -527,7 +551,7 @@ function consentPeriodOf(event) {
 }
 
 function gatePosthogRequest(options) {
-  if (!posthogEnabled || !isDemoAnalyticsEnabled({ storage: currentAnalyticsStorage() })) return undefined;
+  if (!analyticsAllowed()) return undefined;
   if (productAnalyticsSurface() && browserPrivacySignal()) return undefined;
   let data = options.data;
   if (Array.isArray(data)) {
@@ -641,7 +665,12 @@ function initializePosthog() {
       "access_token", "refresh_token", "authorization", "password",
     ],
     before_send: (event) => {
-      if (!posthogEnabled || !isDemoAnalyticsEnabled({ storage: currentAnalyticsStorage() })) return null;
+      if (!analyticsAllowed()) return null;
+      // Keep the explicit entry and subsequent history changes. With saved
+      // consent an early SDK can also see the router's initial replaceState;
+      // opt-in itself can emit an unlabelled page view.
+      if (event?.event === "$pageview" && !event.properties?.app_surface
+        && (!event.properties?.navigation_type || appliedContext.mode === null)) return null;
       const clean = SURVEY_EVENTS.has(event?.event) ? sanitizeDemoSurveyEvent(event) : sanitizePostHogEvent(event);
       return clean ? { ...clean, [CONSENT_PERIOD_KEY]: analyticsConsentPeriod } : null;
     },
@@ -665,6 +694,7 @@ function initializePosthog() {
 
 function enablePosthog() {
   if (!posthogConfiguration || awaitingSharedIdentity) return false;
+  if (withdrawDemoForPrivacySignal()) return false;
   posthogEnabled = true;
   initializePosthog();
   if (!posthogInitialized) {
@@ -681,17 +711,6 @@ function enablePosthog() {
   }
   applyObservabilityContext();
   return true;
-}
-
-// PostHog keeps its window identifier in sessionStorage, outside the
-// persistence that opting out clears.
-function clearPosthogSessionKeys() {
-  try {
-    const store = window.sessionStorage;
-    Object.keys(store).filter((key) => key.startsWith("ph_")).forEach((key) => store.removeItem(key));
-  } catch {
-    // A session store the browser will not open holds nothing to clear.
-  }
 }
 
 function discardPosthogRecording() {
@@ -739,7 +758,6 @@ function stopPosthog({ preserveSharedIdentity = false } = {}) {
     // Memory persistence holds the only identifiers; the closed gate and the
     // new consent period drop anything still queued, in this tab and, through
     // the storage event, in every other one.
-    clearPosthogSessionKeys();
   } else if (posthogInitialized) {
     // stopSessionRecording() flushes, including after pending compression.
     // The pinned SDK's discard path clears that buffer and invalidates its
@@ -772,8 +790,8 @@ function stopPosthog({ preserveSharedIdentity = false } = {}) {
       posthog.reset();
       posthog.opt_out_capturing();
     }
-    clearPosthogSessionKeys();
   }
+  clearDemoAnalyticsIdentifiers({ storage: analyticsStorage, hostname: analyticsHostname, preserveSharedIdentity });
   appliedContext = { mode: null, userId: null, view: null };
 }
 
@@ -786,8 +804,8 @@ function applyAnalyticsChoice(enabled, { preserveSharedIdentity = false } = {}) 
 
 // Returns the new switch state. A choice the browser cannot save still holds
 // for this page; `saved` reports whether it will survive a reload.
-export function setDemoAnalyticsEnabled(enabled, { storage = defaultBrowserStorage(), onSaved = null } = {}) {
-  if (enabled && posthogConfiguration && !productAnalyticsSurface()) {
+export function setDemoAnalyticsEnabled(enabled, { storage = analyticsStorage, onSaved = null } = {}) {
+  if (enabled && posthogConfiguration && !productAnalyticsSurface() && !browserPrivacySignal()) {
     // Publish opt-in only after the replacement identity is available to
     // other tabs. The SDK normally debounces this write by 250 ms.
     initializePosthog();
@@ -800,8 +818,9 @@ export function setDemoAnalyticsEnabled(enabled, { storage = defaultBrowserStora
   }
   const saved = recordAnalyticsChoice(storage, !enabled);
   onSaved?.(saved);
-  applyAnalyticsChoice(enabled);
-  return Boolean(enabled);
+  const active = Boolean(enabled) && isDemoAnalyticsEnabled({ storage });
+  applyAnalyticsChoice(active);
+  return active;
 }
 
 // Another tab changed the switch: follow it here at once.
@@ -810,35 +829,41 @@ function handleAnalyticsStorageEvent(event) {
   if (event.key !== null && event.key !== DEMO_ANALYTICS_PREFERENCE_KEY && !identityArrived) return;
   // A suspended tab can receive off/on notifications after storage is already
   // on again. Honor the recorded withdrawal before restoring current consent.
-  const enabled = isDemoAnalyticsEnabled({ storage: currentAnalyticsStorage() });
+  const enabled = isDemoAnalyticsEnabled({ storage: analyticsStorage });
   if (identityArrived && !enabled) return;
   if (event.newValue === "true" || awaitingSharedIdentity) applyAnalyticsChoice(false, { preserveSharedIdentity: enabled });
   if ((event.newValue !== "true" || enabled) && !awaitingSharedIdentity) applyAnalyticsChoice(enabled);
 }
 
-export function initObservability({
+export async function initObservability({
   hostname = typeof window === "undefined" ? "" : window.location.hostname,
   location = typeof window === "undefined" ? null : window.location,
   history = typeof window === "undefined" ? null : window.history,
-  storage = defaultBrowserStorage(),
+  storage,
   automated = defaultAutomationSignal(),
 } = {}) {
+  analyticsStorage = storage;
+  analyticsHostname = hostname;
+  const command = applyDemoAnalyticsPreferenceFromUrl({ location, history, storage, hostname });
+  if (!withdrawDemoForPrivacySignal() && !command && !isDemoAnalyticsEnabled({ storage })) {
+    clearDemoAnalyticsIdentifiers({ storage, hostname });
+  }
+  if (typeof window !== "undefined" && !storageListenerInstalled) {
+    window.addEventListener("storage", handleAnalyticsStorageEvent);
+    if (isDemoHost(hostname)) {
+      window.addEventListener("pageshow", withdrawDemoForPrivacySignal);
+      window.addEventListener("focus", withdrawDemoForPrivacySignal);
+      document.addEventListener("visibilitychange", withdrawDemoForPrivacySignal);
+    }
+    storageListenerInstalled = true;
+  }
   const environment = deploymentEnvironment(hostname);
   const posthogToken = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN?.trim();
   const posthogHost = import.meta.env.VITE_POSTHOG_HOST?.trim();
   const sentryDsn = import.meta.env.VITE_SENTRY_DSN?.trim();
-  analyticsStorage = storage;
-  const analyticsCommand = applyDemoAnalyticsPreferenceFromUrl({ location, history, storage, hostname });
-  if (typeof window !== "undefined" && !storageListenerInstalled) {
-    window.addEventListener("storage", handleAnalyticsStorageEvent);
-    storageListenerInstalled = true;
-  }
-  const captureDemoAnalytics = shouldCaptureDemoAnalytics({
-    hostname,
-    storage,
-    command: analyticsCommand,
-    automated,
-  });
+  // The choice may have changed in this tab or another while proof was pending.
+  const captureDemoAnalytics = !withdrawDemoForPrivacySignal()
+    && shouldCaptureDemoAnalytics({ hostname, storage, automated });
   const captureSentry = shouldEnableSentry({ hostname, automated });
 
   if (posthogToken && posthogHost && isDemoHost(hostname) && !automated) {
@@ -1016,7 +1041,7 @@ export function captureProductAction(action) {
 export function captureDemoAction(action, view = null) {
   const safeAction = safeTelemetryLabel(action);
   const safeView = safeTelemetryLabel(view || desiredContext.view);
-  if (!posthogEnabled || appliedContext.mode !== "demo" || !demoStartedAt || !safeAction) return false;
+  if (!analyticsAllowed() || appliedContext.mode !== "demo" || !demoStartedAt || !safeAction) return false;
   demoActionCount += 1;
   posthog.capture("demo_action", {
     is_demo: true,
@@ -1100,6 +1125,7 @@ export const diagnosticsPosthogClient = () => diagnosticsClient;
 
 export {
   applyDemoAnalyticsPreferenceFromUrl,
+  browserPrivacySignal,
   isDemoAnalyticsEnabled,
   productAnalyticsSignal,
   subscribeDemoAnalytics,

@@ -53,8 +53,11 @@ export function Mi1AnalyticsScreen() {
     return null;
   }, [mode]);
 
+  // Retire the previous desk and its pending reads when the actor changes,
+  // even if the new staff scope is in the same organization.
   return (
     <AnalyticsCoreScreen
+      key={JSON.stringify(actor)}
       actor={actor}
       loadSnapshot={loadSnapshot}
       loadWorkspace={loadWorkspace}

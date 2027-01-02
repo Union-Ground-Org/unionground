@@ -1,3 +1,6 @@
+import type { MemberCaseScope } from '../services/memberCaseFiling';
+import { loadNoticeAudiences } from '../../../../src/lib/noticeAudience.js';
+import { readOrganizationRegionalFormats, type OrganizationRegionalFormats } from '../lib/organizationRegionalFormats';
 import { deleteMobileAccount } from '../services/accountDeletion';
 import type { Session } from '@supabase/supabase-js';
 import * as Crypto from 'expo-crypto';
@@ -6,6 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { purgeHomeWidgets, suspendHomeWidgets } from '../services/homeWidgets';
 import { READ_DEADLINE_MS, ReadDeadlineError } from '../lib/readDeadline';
+import { isNoRow, isReadRefusal, isSecondStepNeeded } from '../lib/readRefusal';
 
 import {
   previewCompassReply,
@@ -22,36 +26,41 @@ import { liveChannelStore } from '../data/liveChannels';
 import { activateOfflineScope, purgeOfflineAvailability, suspendOfflineAvailability } from '../services/offlineAvailability';
 import { OFFLINE_CLEANUP_MESSAGE, requestOfflineSignOutCleanup, retryPendingOfflineSignOutCleanup } from '../services/offlineSignOutCleanup';
 import { accessTokensShareSessionLineage, replacesAuthenticatedLineage, sessionIDFromAccessToken } from '../lib/sessionLineage';
-import { createAccountSessionIdentity } from '../lib/accountSessionIdentity';
+import { createAccountSessionIdentity, type AuthenticatedSessionGuard } from '../lib/accountSessionIdentity';
 import { nativeAuthGate } from '../lib/nativeAuthGate';
-import { shouldCoverOnAppState } from '../lib/appStatePrivacyCover';
+import { shouldCoverOnAppState, usePrivacyCoverLanguage } from '../lib/appStatePrivacyCover';
+import type { NativeLanguage } from '../lib/nativeUiCopy';
 import { refreshLowDataSignals, startLowDataMonitoring } from '../services/lowData';
 import { pollIntervalMsFor } from '../lib/lowDataPolicy';
 import { useLowData } from './useLowData';
 import { useSessionCheckRecovery } from './useSessionCheckRecovery';
-import { useSharedDemoVisit } from './useSharedDemoVisit';
+import { applyDemoNotificationReads, useSharedDemoVisit } from './useSharedDemoVisit';
 import { mobileConfig } from '../lib/config';
-import { beginStoreDemo, endStoreDemo, isStoreDemo, offersStoreDemo, STORE_DEMO_UNAVAILABLE } from '../lib/storeDemo';
+import { inStoreDemoSpace } from '../lib/deviceStoreSpace';
+import { beginStoreDemo, endStoreDemo, isStoreDemo, offersStoreDemo, STORE_DEMO_EXIT_FAILED, STORE_DEMO_UNAVAILABLE } from '../lib/storeDemo';
 import { storeDemoDevice } from '../lib/storeDemoDevice';
 import { backendReachable } from '../services/backendReachability';
-import { conversationUnreadStore, createConversationUnreadPoller, type ConversationUnreadPoller } from '../lib/conversationUnread';
+import { conversationUnreadStore, createConversationUnreadPoller, sameConversations, type ConversationUnreadPoller } from '../lib/conversationUnread';
+import { mergeUnreadDirectConversations, unreadDirectFits, useUnreadDirectConversations, type UnreadDirectState } from '../features/useUnreadDirectConversations';
 import { createForegroundSessionRevocationWatch, SIGNED_OUT_ELSEWHERE_NOTICE } from '../lib/foregroundSessionRevocationWatch';
 import { deriveLiveStaffRoles, narrowLiveStaffRoles, selectableLiveStaffRoles, type WidgetLayout } from '../lib/hatFunctions';
 import { noBackendMode } from '../lib/noBackendMode';
 import { resumeRefreshProvenance, signInCompletion } from '../lib/signInCompletion';
 import { SESSION_UNAVAILABLE_ERROR } from '../lib/sessionUnavailableCopy';
-import { initialsForName, type CompassMessage, type CompassReply, type MemberConversationThread, type MemberDashboard, type MemberProfile } from '../models/member';
+import { initialsForName, type CompassMessage, type CompassReply, type MemberConversation, type MemberConversationThread, type MemberDashboard, type MemberProfile } from '../models/member';
 import { startSupabaseAuthRefreshLifecycle } from '../services/authRefreshLifecycle';
-import { isLiveSampleBackend, openSampleSession, SAMPLE_UNAVAILABLE, sampleHatForSession, switchSampleSession } from '../services/sampleSession';
+import { isLiveSampleBackend, openSampleSession, SAMPLE_UNAVAILABLE, sampleHatForSession, SampleNetworkLimitError, switchSampleSession } from '../services/sampleSession';
 import { chooseDemoVisitorLanguage, demoVisitorLanguage, resetDemoVisitorLanguage, shownDemoMember } from '../lib/demoPersonaLanguage';
 import { nativeDirectAudience, replaceDirectRows, setNativeDirectAudience, stewardDirectRefusalEpoch, type NativeDirectAudience } from '../services/stewardDirectInbox';
 import { purgeAttachmentCache, purgeAttachmentCacheForSessionLoss, purgeAttachmentCacheForSignOut } from '../services/attachments';
-import { authenticateForUnlock, biometricsAvailable, readBiometricLockPreference, saveBiometricLockPreference } from '../services/biometrics';
+import { authenticateForUnlock, biometricsAvailable, deviceCanConfirmOwner, readBiometricLockPreference, saveBiometricLockPreference } from '../services/biometrics';
 import { haptics } from '../services/haptics';
 import { biometricAvailabilityRefreshDue, foregroundLockAfterRefresh, readBiometricAvailability, type BiometricAvailabilitySnapshot } from '../lib/biometricAvailability';
 import { recordLifecycleEvent } from '../services/lifecycleDiagnostics';
 import { createAccountLocalTeardown, ACCOUNT_CLEANUP_MESSAGE } from '../services/accountLocalTeardown';
 import { purgeQuickCaptureForUser } from '../services/quickCapture';
+import { forgetPayMarks } from '../services/payMark';
+import { forgetBlockedPeople, openBlockedPeople } from '../services/blockedPeopleStore';
 import {
   ShareIntakeError,
   captureSecureShareCleanupBoundary,
@@ -85,10 +94,13 @@ import {
   runLocalSignOutStep,
   signOutCleanupRejection,
   signOutFailureMessage,
+  signOutFilesMessage,
+  type RecoveryRequestPhase,
   type SignOutScope,
   tagSignOutProvenance,
 } from '../services/signOutFailure';
 import { prepareMySignOut } from '../services/sessionSignOut';
+import { SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS, startSignOutLimit } from '../services/signOutLimit';
 import {
   clearLocalNotificationPreference,
   clearNativePushPreferenceForSignOut,
@@ -127,20 +139,32 @@ import {
 } from '../services/supabase';
 import { setNativeAnalyticsMember } from '../services/observability';
 import type { HatKey } from '../lib/hatFunctions';
-import { nativeSignInPlatform } from '../services/passwordSignIn';
+import { authRequestFailureKind, MFA_SERVICE_UNAVAILABLE } from '../services/authFetch';
+import { nativeSignInPlatform, PASSWORD_SIGN_IN_RATE_LIMITED, PASSWORD_SIGN_IN_UNREACHABLE } from '../services/passwordSignIn';
 // Union Ground runs no dues; the field stays null so shared screens keep one shape.
 type NativeDuesContext = { runsDues: boolean | null };
-import { confirmPendingNoticeMemberships, confirmResumeDraftMemberships, noteResumeDraftReadFailure, retireRefusedResumeDraftScope, retireResumeDraftScope, syncResumeDraftContext, type ResumeDraftReads } from '../lib/resumeDraftHolder';
+import { beginResumeDraftChapterSwitch, captureResumeDraftChapterSwitches, confirmPendingNoticeMemberships, confirmResumeDraftMemberships, noteResumeDraftReadFailure, retireRefusedResumeDraftScope, retireResumeDraftChapterSwitches, retireResumeDraftScope, syncResumeDraftContext, type ResumeDraftReads } from '../lib/resumeDraftHolder';
 import { isAuthoritativeReadRefusal } from '../lib/readRefusal';
 import { resumeDraftOwnerFacts, type ResumeDraftOwner } from '../lib/resumeDraftOwnership';
 import type { BusinessProof } from '../lib/businessWriteContinuation';
+import { holdTypedText } from '../lib/typedTextStore';
 
-const accountCleanupLedgerKey = 'org.unionground.app.account-signout-cleanup.v1';
+function accountCleanupLedgerKey(): string {
+  return inStoreDemoSpace()
+    ? 'org.unionground.app.store-demo.account-signout-cleanup.v1'
+    : 'org.unionground.app.account-signout-cleanup.v1';
+}
 const accountLocalTeardown = createAccountLocalTeardown({
-  readPending: () => SecureStore.getItemAsync(accountCleanupLedgerKey),
-  writePending: (value) => SecureStore.setItemAsync(accountCleanupLedgerKey, value),
+  readPending: () => SecureStore.getItemAsync(accountCleanupLedgerKey()),
+  writePending: (value) => SecureStore.setItemAsync(accountCleanupLedgerKey(), value),
   clearPush: clearNativePushPreferenceForSignOut,
-  purgeCaptures: purgeQuickCaptureForUser,
+  purgeCaptures: async (userID, isCurrent) => {
+    // #16170: the pay this person marked goes with their notes; either failure keeps the clean-up owed.
+    // #16465: so does the list of people they blocked.
+    const forgotten = Promise.all([forgetPayMarks(userID), forgetBlockedPeople(userID)]).then(() => true, () => false);
+    await purgeQuickCaptureForUser(userID, isCurrent);
+    if (!(await forgotten)) throw new Error('The pay mark or the list of blocked people is still on this phone.');
+  },
 });
 
 export type AppMode = 'booting' | 'signedOut' | 'mfaRequired' | 'authenticated' | 'preview';
@@ -160,6 +184,8 @@ type DeletionOutcome = { audited: boolean; uncertain: boolean; language: 'en' | 
 // The account an MFA recovery was started for, and the incomplete global
 // sign-out record held on this device when it started (by identity, so a
 // newer failed attempt is a different record).
+type SignOutOptions = { silent?: boolean; scope?: SignOutScope; showDeviceNotice?: boolean };
+
 export type MfaRecoveryAttempt = {
   readonly userID: string;
   readonly session: Session;
@@ -175,7 +201,9 @@ type AppContextValue = {
   acknowledgeDeletion(): void;
   mode: AppMode;
   session: Session | null;
+  notificationHistoryScope: string;
   dashboard: MemberDashboard | null;
+  unreadDirect: UnreadDirectState;
   memberLanguage: MemberDashboard['member']['language'] | null;
   refreshing: boolean;
   resumeDraftReads?: ResumeDraftReads;
@@ -183,7 +211,10 @@ type AppContextValue = {
   error: string | null;
   locked: boolean;
   privacyCovered: boolean;
+  privacyCoverLanguage: NativeLanguage | null;
   assuranceUnavailable: boolean;
+  /** The second sign-in step is missing in a session that was open here; nothing was changed by that. */
+  secondStepNeeded: boolean;
   /** Why the session could not be confirmed while assuranceUnavailable is true; null otherwise. */
   assuranceUnavailableReason: SessionUnavailableReason | null;
   signOutError: string | null;
@@ -202,8 +233,10 @@ type AppContextValue = {
   chapterMemberships: MobileChapterMembership[];
   confirmedMembershipScope: MobileMembershipSelection[] | null;
   organizationID: string | null;
+  regionalFormats?: OrganizationRegionalFormats | null;
   organizationRoles: MobileStaffRole[];
   chapterRoles: MobileStaffRole[];
+  coordinatorNotices?: boolean;
   duesContext: NativeDuesContext | null;
   /** False means the role read is unavailable, never an authoritative role loss. */
   staffScopeAvailable: boolean;
@@ -220,7 +253,7 @@ type AppContextValue = {
   setPreviewWidgetLayout(hat: PreviewHatKey, layout: WidgetLayout): void;
   signInWithPassword(email: string, password: string): Promise<void>;
   // A PIN session is restricted until the member signs
-  // in again with a password or passkey.
+  // in again with a password.
   sessionRestricted: boolean;
   /** A PIN/OTP restriction check has not yet authorized or refused this token. */
   sessionRestrictionPending: boolean;
@@ -232,7 +265,8 @@ type AppContextValue = {
   // True when the build itself targets the pinned SAMPLE project: fixture
   // data, never a live member's calendar.
   liveSampleBackend: boolean;
-  switchSampleHat(hat: PreviewHatKey): Promise<void>;
+  /** Resolves true only when the demo persona really changed (record 14723). */
+  switchSampleHat(hat: PreviewHatKey): Promise<boolean>;
   // True on the unionground-production store build while it runs the SAMPLE
   // demo (lib/storeDemo); Exit demo ends the demo session and restarts the
   // app on the Production sign-in.
@@ -240,11 +274,12 @@ type AppContextValue = {
   // Explore the demo on the Production store build, under the same sign-in
   // ownership as every other sign-in.
   enterStoreDemo(): Promise<void>;
-  exitStoreDemo(): Promise<void>;
+  exitStoreDemo(ownsFailure?: () => boolean): Promise<void>;
   storeDemoExitBusy: boolean;
   updatePassword(password: string, currentPassword: string): Promise<void>;
+  refreshMyCases(scope: MemberCaseScope): Promise<boolean>;
   switchChapter(chapterID: string): Promise<void>;
-  refreshChapterMemberships(): Promise<void>;
+  refreshChapterMemberships(options?: { onRefusal?: (error: unknown) => void }): Promise<void>;
   setChapterPinned(chapterID: string, pinned: boolean): Promise<void>;
   verifyMfa(code: string): Promise<void>;
   /**
@@ -270,14 +305,14 @@ type AppContextValue = {
   startPreviewConversation(body: string): string;
   sendPreviewMessage(conversationID: string, body: string): MemberConversationThread;
   previewThread(conversationID: string): MemberConversationThread | null;
-  signOut(options?: { silent?: boolean; scope?: SignOutScope }): Promise<void>;
+  signOut(options?: SignOutOptions): Promise<void>;
   refresh(reason?: 'automatic' | 'user-refresh'): Promise<void>;
-  setNotificationRead(notificationID: string, read: boolean, options?: { silent?: boolean }): Promise<void>;
+  setNotificationRead(notificationID: string, read: boolean, options?: { silent?: boolean; previouslyRead?: boolean }): Promise<void>;
   saveProfile(input: Pick<MemberProfile, 'firstName' | 'fullName' | 'language'>): Promise<BusinessProof>;
-  askCompass(question: string, history: CompassMessage[], writer?: MobileSessionWriter): Promise<CompassReply>;
-  setBiometricLock(enabled: boolean): Promise<boolean>;
-  unlock(): Promise<boolean>;
-  captureAuthenticatedSessionGuard(): () => boolean;
+  askCompass(question: string, history: CompassMessage[], writer?: MobileSessionWriter, page?: string | null): Promise<CompassReply>;
+  setBiometricLock(enabled: boolean, language: NativeLanguage): Promise<boolean>;
+  unlock(language: NativeLanguage): Promise<boolean>;
+  captureAuthenticatedSessionGuard(): AuthenticatedSessionGuard;
   captureAccountSessionGuard(userID: string | null): () => boolean;
 };
 
@@ -301,6 +336,8 @@ function authIdentityMatches(identity: ObservedAuthIdentity | null, session: Ses
 
 export function AppProvider({ children }: PropsWithChildren) {
   const [mode, setMode] = useState<AppMode>('booting');
+  const currentMode = useRef<AppMode>(mode);
+  currentMode.current = mode;
   const [deletionOutcome, setDeletionOutcome] = useState<DeletionOutcome | null>(null);
   const [deletionCleanup, setDeletionCleanup] = useState<'pending' | 'done' | 'failed'>('pending');
   const deletionSession = useRef<Session | null>(null);
@@ -309,6 +346,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   const deletionReceipt = useRef(false);
   const deletionCleanupAction = useRef<() => Promise<void>>(async () => undefined);
   const [session, setSessionState] = useState<Session | null>(null);
+  const latestSession = useRef<Session | null>(null);
   const demoLanguageChosen = useRef(false);
   const demoPersonaHandoff = useRef<'signing-out' | 'opening' | null>(null);
   const clearDemoLanguage = useCallback(() => {
@@ -318,6 +356,12 @@ export function AppProvider({ children }: PropsWithChildren) {
   }, []);
   useEffect(() => clearDemoLanguage, [clearDemoLanguage]);
   const setSession = useCallback((nextSession: Session | null) => {
+    const previous = latestSession.current;
+    if (previous && (!nextSession || nextSession.user.id !== previous.user.id
+      || !accessTokensShareSessionLineage(previous.access_token, nextSession.access_token))) {
+      retireResumeDraftChapterSwitches(previous.user.id, sessionIDFromAccessToken(previous.access_token));
+    }
+    latestSession.current = nextSession;
     // A role switch can receive a second null session while opening its next persona.
     if (nextSession && demoPersonaHandoff.current === 'opening') demoPersonaHandoff.current = null;
     const keepsDemoLanguage = nextSession ? sampleHatForSession(mobileConfig, nextSession) !== null : demoPersonaHandoff.current !== null;
@@ -326,9 +370,6 @@ export function AppProvider({ children }: PropsWithChildren) {
   }, [clearDemoLanguage]);
   const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
   const [memberLanguage, setMemberLanguage] = useState<MemberDashboard['member']['language'] | null>(null);
-  //: the language a shared demo person has saved on its account, kept
-  // only so a name change there sends it back unchanged.
-  const demoPersonSavedLanguage = useRef<{ userID: string; language: MemberProfile['language'] } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [offlineDraftsReady, setOfflineDraftsReady] = useState(false);
   const lowData = useLowData();
@@ -385,8 +426,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   // a same-session token refresh commits the same user and keeps it. Judged
   // at the authenticated commit itself, so neither an MFA step, a fail-closed
   // establishment, a sign-in path that writes `activeUserID` before the
-  // establishment, nor a superseded establishment can mis-record it
-  // (Grok/Sol rounds 3 and 4 on).
+  // establishment, nor a superseded establishment can mis-record it.
   const lastAuthenticatedUserIDRef = useRef<string | null>(null);
   // The session_id of that commit, from its access token, or null when it
   // cannot be read. A later commit for the same user with a different
@@ -428,18 +468,46 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [chapterMemberships, setChapterMembershipsState] = useState<MobileChapterMembership[]>([]);
   const publishedMemberships = useRef<MobileChapterMembership[]>([]);
-  const setChapterMemberships = useCallback((next: MobileChapterMembership[] | ((previous: MobileChapterMembership[]) => MobileChapterMembership[])) => {
+  const chapterSwitches = useRef(0);
+  // #14298: the selected chapter of the last CONFIRMED membership answer shown
+  // since protected state was cleared (null: nothing confirmed yet). Only a
+  // confirmed answer sets it. An unconfirmed answer is shown but keeps it, so
+  // it can neither move the workspace nor spend a first-chapter reload. Every
+  // clear (protected state, sign-out, a session check, an account change) and
+  // an optimistic switch erase it, so an empty list during an unresolved boot
+  // is never mistaken for a confirmed no-chapter placement.
+  const confirmedPlacement = useRef<{ chapterID: string | null } | null>(null);
+  const setChapterMemberships = useCallback((next: MobileChapterMembership[] | ((previous: MobileChapterMembership[]) => MobileChapterMembership[]), answer: 'confirmed' | 'unconfirmed' | 'cleared' = 'cleared') => {
     const memberships = typeof next === 'function' ? next(publishedMemberships.current) : next;
     // Publish synchronously with every setter, including clears and switches:
     // an async completion can run before the next React render commits.
     publishedMemberships.current = memberships;
+    liveChannelStore.openChapterPublished();
+    if (answer === 'confirmed') confirmedPlacement.current = { chapterID: memberships.find((entry) => entry.selected)?.chapterID ?? null };
+    else if (answer === 'cleared') confirmedPlacement.current = null;
     setChapterMembershipsState(memberships);
   }, []);
+  // #14298: a confirmed answer that selects a chapter while the last confirmed
+  // placement was no chapter. The displayed list is not consulted: an
+  // unconfirmed answer may already show the chapter.
+  const confirmsFirstChapter = useCallback((confirmed: boolean, nextSelected: string | null) => confirmed
+    && nextSelected !== null && confirmedPlacement.current !== null && confirmedPlacement.current.chapterID === null, []);
   // Retain the last successful membership answer through same-person refresh
   // gaps. A different account cannot observe it; failures never publish [] as
   // a confirmed removal. This boundary does not wait for dashboard or staff.
   const [membershipScope, setMembershipScope] = useState<{ userID: string; selected: MobileMembershipSelection[] } | null>(null);
   const [organizationStaffScope, setOrganizationStaffScope] = useState<MobileStaffScope | null>(null);
+  // Ledger 595: a chapter switch, or a rail or pin read that finds the
+  // selected chapter replaced, clears the staff scope and then reloads it
+  // itself. Until that reload settles, the Direct inbox keeps the audience it
+  // had: a steward-only account would otherwise read as a member, and the
+  // audience effect would start competing reloads. An overtaken reload keeps
+  // the hold for the read that overtook it. Ledger 1191: the newest full read
+  // ends the hold when it settles, published, unavailable or failed, and a
+  // cleared session ends it too. 'released' survives a hold that is set and
+  // settled before a render, so the effect still re-evaluates once; a hold
+  // that ended without a staff scope drops to member without another read.
+  const [staffScopeHold, setStaffScopeHold] = useState<'none' | 'holding' | 'released'>('none');
   // Availability belongs to the read, not its fail-closed UI projection.
   // Empty roles after an outage are not a confirmed loss of those roles.
   const [resumeDraftReads, setResumeDraftReads] = useState<ResumeDraftReads>({ dashboard: false, memberships: false, staff: false });
@@ -449,13 +517,22 @@ export function AppProvider({ children }: PropsWithChildren) {
   // answer brings held work back. This is the membership request whose
   // confirmed answer or refusal settled last; it orders overlapping reads.
   const settledMembershipAt = useRef(0);
+  // #14481: highest membership ticket refused for the active login
+  // and any refusal received while recovery/bootstrap owned the session. A newer
+  // refusal supersedes an older in-flight bootstrap and drains once on settle.
+  const refusedMembershipAt = useRef(0);
+  const pendingMembershipRefusal = useRef<{ at: number; ownsLogin: () => boolean } | null>(null);
+  // Ledger 620: the membership request whose list was shown last. A settled
+  // answer does not always publish its list (a late or overtaken rail or pin
+  // answer, a refusal), so the full read orders its publish on this instead.
+  const publishedMembershipAt = useRef(0);
   // A shared read ticket orders full, rail and pin reads. Merely starting a
   // newer dashboard generation must not suppress an older security answer.
   const publishedDashboardAt = useRef(0);
   const selectedReadChapter = useRef<{ userID: string; chapterID: string | null } | null>(null);
   const currentReadChapter = useCallback((userID: string) => selectedReadChapter.current?.userID === userID
     ? selectedReadChapter.current.chapterID : null, []);
-  //  round 1 (r1s1, r2s1): a read's late answer can arrive after this
+  // A read's late answer can arrive after this
   // provider has unmounted (a remount after a render error) or its login has
   // ended. Every continuation below that runs after an await and can reach the
   // shared holder or start a read checks this ref, or a counter that unmount
@@ -475,6 +552,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     return () => {
       providerMounted.current = false;
       cancelReadDeadlines();
+      const previous = latestSession.current;
+      if (previous) retireResumeDraftChapterSwitches(previous.user.id, sessionIDFromAccessToken(previous.access_token));
     };
   }, [cancelReadDeadlines]);
   useEffect(() => {
@@ -499,8 +578,8 @@ export function AppProvider({ children }: PropsWithChildren) {
   // observedAuthIdentity is one object for this instance's lifetime, read only
   // when a deadline is armed.
   const withProviderReadDeadline = useCallback(<T,>(request: Promise<T>): Promise<T> => {
-    // An unmounted or signed-out instance never arms a deadline ( final,
-    // r3s1); its read, if any, waits on its own request as on Main.
+    // An unmounted or signed-out instance never arms a deadline;
+    // its read, if any, waits on its own request as on Main.
     if (!providerMounted.current || observedAuthIdentity.current === null) return request;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_resolve, reject) => {
@@ -541,6 +620,8 @@ export function AppProvider({ children }: PropsWithChildren) {
   const shareIsolationBlocked = useRef(false);
   const blockedShareIsolation = useRef<BlockedShareIsolation | null>(null);
   const conversationPollerRef = useRef<ConversationUnreadPoller | null>(null);
+  // Whether a check for new messages found only what the last render shows.
+  const conversationsUnchanged = useRef<(next: readonly MemberConversation[]) => boolean>(() => false);
   const dashboardRequest = useRef(0);
   const membershipRequest = useRef(0);
   const membershipScopeChanged = useRef(0);
@@ -552,7 +633,19 @@ export function AppProvider({ children }: PropsWithChildren) {
   const sessionBootstrapDeadline = useRef(SESSION_BOOTSTRAP_DEADLINE_MS);
   const sessionRetryOwner = useRef<ExactSessionIdentity | null>(null);
   const [sessionRetryInFlight, setSessionRetryInFlight] = useState<ExactSessionIdentity | null>(null);
-  const sessionResumeAttempts = useMemo(() => createSessionResumeAttemptCoordinator(), []);
+  const onResumeAttemptFinish = useRef<() => void>(() => undefined);
+  const triggerMembershipRefusalRevalidation = useRef<() => Promise<void>>(async () => undefined);
+  const sessionResumeAttempts = useMemo(() => {
+    const coordinator = createSessionResumeAttemptCoordinator();
+    return {
+      ...coordinator,
+      finish(attempt: Parameters<typeof coordinator.finish>[0]) {
+        const finished = coordinator.finish(attempt);
+        if (finished) onResumeAttemptFinish.current();
+        return finished;
+      },
+    };
+  }, []);
   const sessionSignOutAttempts = useMemo(() => createSessionSignOutAttemptCoordinator(), []);
   const observedAppState = useRef<AppStateStatus>(AppState.currentState);
   const biometricLockEnabledRef = useRef(false);
@@ -561,11 +654,14 @@ export function AppProvider({ children }: PropsWithChildren) {
   const captureAuthenticatedSessionGuard = useCallback(() => {
     const capturedTransition = sessionTransition.current;
     const capturedUserID = activeUserID.current;
-    return () => (
+    const isCurrent = () => (
       capturedUserID !== null
       && sessionTransition.current === capturedTransition
       && activeUserID.current === capturedUserID
     );
+    return Object.assign(isCurrent, {
+      accountChanged: () => capturedUserID !== null && activeUserID.current !== null && activeUserID.current !== capturedUserID,
+    });
   }, []);
 
   const captureAccountSessionGuard = useCallback((userID: string | null) => {
@@ -593,7 +689,27 @@ export function AppProvider({ children }: PropsWithChildren) {
     ).catch(() => undefined);
   }, [secureShareCleanupRequired]);
 
+  // #15526: somebody asked for the password may leave the app to copy it. The
+  // privacy cover takes some pages away at once, and coming back checks the
+  // session and takes the others, so what is typed is read before each and
+  // given back when the pages are drawn again. The login the password made
+  // counts too: an iPhone offers to save that password over the page that has
+  // just come back, which is leaving the app as well.
+  const steppedUpLogin = useRef<string | null>(null);
+  // #17411: the login whose second step was missing when its chapter list
+  // answered empty. Until that login has a confirmed list, the page says so, and
+  // what the person typed waits through the code as through a session check.
+  const secondStepLogin = useRef<string | null>(null);
+  const [secondStepAsked, setSecondStepAsked] = useState<string | null>(null);
+  const noteSecondStep = useCallback((login: string | null) => { secondStepLogin.current = login; setSecondStepAsked(login); }, []);
+  const holdTextAskedFor = useCallback(() => {
+    const asked = observedAuthIdentity.current?.accessToken;
+    if (!asked) return;
+    const login = sessionIDFromAccessToken(asked);
+    if (login && (login === steppedUpLogin.current || login === secondStepLogin.current)) holdTypedText(login);
+  }, [observedAuthIdentity]);
   const clearProtectedState = useCallback(() => {
+    holdTextAskedFor();
     // A resume temporarily removes protected rows. Retain consent only for an
     // identical scope after fresh authorization, never counts during the check.
     suspendHomeWidgets();
@@ -609,7 +725,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     setChapterMemberships([]);
     setOrganizationStaffScope(null);
     setRefreshing(false);
-  }, []);
+  }, [holdTextAskedFor]);
 
   const invalidateResumeDraftRead = useCallback((userID: string, fact: keyof ResumeDraftReads, error: unknown, readChapter: string | null, membershipsAt?: number) => {
     if (profileSaveOwnership.current.owner?.person === userID && readChapter === currentReadChapter(userID)) profileSaveOwnership.current.available = false;
@@ -623,10 +739,48 @@ export function AppProvider({ children }: PropsWithChildren) {
     //: every failure that conceals held work also feeds the own-text
     // latch. An availability-false answer arrives with no error and sets it.
     noteResumeDraftReadFailure(error);
+    if (isSecondStepNeeded(error) && observedAuthIdentity.current) noteSecondStep(sessionIDFromAccessToken(observedAuthIdentity.current.accessToken));
     // An old chapter's denial conceals, but cannot retire a newer chapter's
     // work. The newer chapter's own authorization answer decides retirement.
-    if (readChapter === currentReadChapter(userID)) retireRefusedResumeDraftScope(userID, error);
-  }, [currentReadChapter]);
+    if (readChapter === currentReadChapter(userID)) retireRefusedResumeDraftScope(userID, error, fact);
+  }, [currentReadChapter, noteSecondStep, observedAuthIdentity]);
+  // A confirmed list ends it: the step is there, or is no longer asked for.
+  useEffect(() => { if (resumeDraftReads.memberships) noteSecondStep(null); }, [noteSecondStep, resumeDraftReads.memberships]);
+
+  // BUG-MOBILE-REFUSED-MEMBERSHIP-READ-SIGNAL-20261216 (#14481): a confirmed
+  // 401/403/42501 refusal on a chapter-membership read for the active login
+  // (prompt or post-deadline) clears protected state and hands off to the
+  // shared session revalidation/revocation path so open phone screens retire
+  // immediately instead of showing revoked-session data.
+  const handleMembershipReadRefusal = useCallback((
+    capturedSession: Session,
+    error: unknown,
+    readAt: number,
+    ownsLogin: () => boolean,
+  ) => {
+    if (!isReadRefusal(error) || !doorOpen(capturedSession) || !ownsLogin()) return;
+    const recovering = currentMode.current === 'booting'
+      || sessionResumeAttempts.hasActive()
+      || pendingAuthTransition.current !== null;
+    if (!recovering && currentMode.current !== 'authenticated') return;
+    if (readAt <= refusedMembershipAt.current) return;
+    refusedMembershipAt.current = readAt;
+    if (signOutInFlight.current) {
+      deferredForegroundResume.current = true;
+      return;
+    }
+    if (observedAppState.current !== 'active') {
+      clearProtectedState();
+      return;
+    }
+    if (recovering) {
+      if (!pendingMembershipRefusal.current || readAt > pendingMembershipRefusal.current.at) {
+        pendingMembershipRefusal.current = { at: readAt, ownsLogin };
+      }
+      return;
+    }
+    void triggerMembershipRefusalRevalidation.current();
+  }, [clearProtectedState, doorOpen, sessionResumeAttempts]);
 
   const fetchDashboard = useCallback(async (nextSession: Session, reason: 'automatic' | 'user-refresh' = 'automatic', bootstrap = false) => {
     if (!providerMounted.current) return; // #9381: an unmounted instance starts no read.
@@ -642,7 +796,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     // projection; an older poll already in flight must not publish over it
     // when it resolves.
     conversationPollerRef.current?.invalidate();
-    //: a shared demo person shows the visitor's language, not its saved one.
+    const releaseChapterSwitches = captureResumeDraftChapterSwitches(userID, sessionIDFromAccessToken(nextSession.access_token));
+    // #9776: a shared demo person shows the visitor's language, not its saved one.
     const sharedDemoPerson = sampleHatForSession(mobileConfig, nextSession) !== null;
     setRefreshing(true);
     setResumeDraftReads({ dashboard: false, memberships: false, staff: false });
@@ -650,7 +805,14 @@ export function AppProvider({ children }: PropsWithChildren) {
     const startedRefusalEpoch = stewardDirectRefusalEpoch();
     let reading = true;
     const sameGeneration = () => providerMounted.current && activeUserID.current === userID && dashboardRequest.current === request;
-    const ownsRead = () => reading && sameGeneration();
+    const ownsRead = () => reading && sameGeneration() && refusedMembershipAt.current <= membershipsAt;
+    const ensureNotSuperseded = () => {
+      if (providerMounted.current && ownsNoticeLogin() && refusedMembershipAt.current > membershipsAt) {
+        if (bootstrap) throw new Error('Membership read superseded by a newer refusal.');
+        return false;
+      }
+      return ownsRead();
+    };
     // A late check runs only while this instance is mounted and the same
     // login is signed in (ownsNoticeLogin also checks the account).
     const canConceal = () => providerMounted.current && ownsNoticeLogin() && publishedDashboardAt.current < membershipsAt;
@@ -661,9 +823,18 @@ export function AppProvider({ children }: PropsWithChildren) {
     // Every dashboard query's own failure, and the aggregate's, conceals on
     // the original promise, early or late: a sibling that hangs or fails first
     // cannot hide a refusal, and a refusal after the deadline still retires.
-    const concealDashboard = (error: unknown) => {
-      if (canConceal()) invalidateResumeDraftRead(userID, 'dashboard', error, readChapter);
+    // #17411: every role reads as refused, too, while the second step is missing.
+    // A refusal hides the work at once. It drops it only when the chapter list has
+    // answered, which it cannot without the second step; a list that could not be
+    // read says nothing about the role, and the work stays hidden.
+    let chapterList: Promise<unknown> = Promise.resolve();
+    const concealSibling = (fact: 'dashboard' | 'staff', error: unknown) => {
+      const conceal = (why: unknown) => { if (canConceal()) invalidateResumeDraftRead(userID, fact, why, readChapter); };
+      if (!isAuthoritativeReadRefusal(error)) { conceal(error); return; }
+      conceal(undefined);
+      void chapterList.then(() => error, (why: unknown) => (isAuthoritativeReadRefusal(why) ? error : why)).then(conceal);
     };
+    const concealDashboard = (error: unknown) => concealSibling('dashboard', error);
     const load = async () => {
       let membershipsConfirmed = true;
       let staffConfirmed = true;
@@ -673,11 +844,14 @@ export function AppProvider({ children }: PropsWithChildren) {
             const language = sharedDemoPerson ? demoVisitorLanguage() : savedLanguage;
             setMemberLanguage(language);
           }
-        }, reason, concealDashboard).catch((error: unknown) => {
+        }, reason, concealDashboard).catch(async (error: unknown) => {
           concealDashboard(error);
+          // #17411: without the second step the person's own profile has no row either, and that answer comes first.
+          // The chapter list says whether that is why.
+          if (isNoRow(error)) await chapterList.catch((why: unknown) => { if (isSecondStepNeeded(why)) throw why; });
           throw error;
         }),
-        loadMobileChapterMemberships((selected) => {
+        chapterList = loadMobileChapterMemberships((selected) => {
           if (ownsRead()) {
             membershipChapter = selected.find(row => row.chapterID !== null)?.chapterID ?? null;
             setMembershipScope({ userID, selected });
@@ -688,20 +862,26 @@ export function AppProvider({ children }: PropsWithChildren) {
         }).then(rows => {
           //: a confirmed full membership answer of this login and read
           // retires held notice sends for departed chapters or organizations.
-          if (ownsNoticeLogin() && dashboardRequest.current === request && membershipsConfirmed) confirmPendingNoticeMemberships(userID, rows);
+          // Ledger 620: only while no newer membership read (a rail or pin
+          // read) has started since, so an older answer cannot retire a send
+          // that a newer answer keeps.
+          if (ownsNoticeLogin() && dashboardRequest.current === request && membershipRequest.current === membershipsAt
+            && membershipsConfirmed) confirmPendingNoticeMemberships(userID, rows);
           if (ownsRead() && membershipsConfirmed && settledMembershipAt.current < membershipsAt) confirmChapter(rows.find(row => row.selected)?.chapterID ?? null);
           if (canConceal() && !membershipsConfirmed && settledMembershipAt.current < membershipsAt) {
             invalidateResumeDraftRead(userID, 'memberships', undefined, readChapter, membershipsAt);
           }
           // A late removal can retire work, but cannot publish a stale scope.
           if (canConceal() && readChapter === currentReadChapter(userID) && membershipsConfirmed
-            && settledMembershipAt.current < membershipsAt && confirmResumeDraftMemberships(userID, rows)) {
+            && settledMembershipAt.current < membershipsAt && refusedMembershipAt.current <= membershipsAt
+            && confirmResumeDraftMemberships(userID, rows)) {
             setResumeDraftReads({ dashboard: false, memberships: false, staff: false });
           }
           return rows;
         }).catch((error: unknown) => {
           if (canConceal() && settledMembershipAt.current < membershipsAt) {
             invalidateResumeDraftRead(userID, 'memberships', error, readChapter, membershipsAt);
+            if (!bootstrap) handleMembershipReadRefusal(nextSession, error, membershipsAt, ownsNoticeLogin);
           }
           throw error;
         }),
@@ -711,18 +891,18 @@ export function AppProvider({ children }: PropsWithChildren) {
           // an unavailable projection is null, a confirmed empty grant is not.
           return staffConfirmed ? scope : null;
         }).catch((error: unknown) => {
-          if (canConceal()) invalidateResumeDraftRead(userID, 'staff', error, readChapter);
+          concealSibling('staff', error);
           return null; // swallow-ok: preserve unavailable roles separately from a confirmed empty grant set
         }),
       ]);
-      if (!ownsRead()) return;
+      if (!ensureNotSuperseded()) return;
       const offlineOrganizationID = nextStaffScope?.organizationID
         ?? nextMemberships.find((membership) => membership.selected)?.organizationID ?? null;
       let notesReady = false;
       try {
         if (offlineOrganizationID) {
           await retryPendingOfflineSignOutCleanup();
-          if (!ownsRead()) return;
+          if (!ensureNotSuperseded()) return;
           await activateOfflineScope({ accountID: userID, organizationID: offlineOrganizationID }, sessionIDFromAccessToken(nextSession.access_token) ?? undefined);
           notesReady = true;
         }
@@ -730,7 +910,18 @@ export function AppProvider({ children }: PropsWithChildren) {
         // A keychain failure cannot grant access to another account's drafts.
         // The online workspace remains usable; offline notes stay unavailable.
       }
-      if (!ownsRead()) return;
+      if (!ensureNotSuperseded()) return;
+      // Ledger 1195: a newer rail or pin list is already shown and selects
+      // another chapter than this read saw. The server's selected chapter
+      // changed during this read, so its dashboard and staff scope may belong
+      // to the other chapter. Publish nothing and read once more; that read is
+      // newer than the shown list, so it publishes everything it reads.
+      if (publishedMembershipAt.current > membershipsAt && membershipsConfirmed
+        && (nextMemberships.find((entry) => entry.selected)?.chapterID ?? null)
+          !== (publishedMemberships.current.find((entry) => entry.selected)?.chapterID ?? null)) {
+        void fetchDashboard(nextSession, reason).catch(() => undefined); // swallow-ok: the new read reports its own failure
+        return;
+      }
       // A Steward Direct refusal landed at any point after this load began
       // (during the reads or the offline scope above): rows it still carries
       // were read before the refusal and are not shown. The epoch is read here,
@@ -739,8 +930,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       const checkedDashboard = stewardDirectRefusalEpoch() !== startedRefusalEpoch && loadedDashboard.conversations.length > 0
         ? { ...loadedDashboard, conversations: [] }
         : loadedDashboard;
-      if (sharedDemoPerson) demoPersonSavedLanguage.current = { userID, language: checkedDashboard.member.language };
-      // The demo helpers run only for a shared demo person.
       const nextDashboard = sharedDemoPerson
         ? { ...checkedDashboard, member: shownDemoMember(true, checkedDashboard.member) }
         : checkedDashboard;
@@ -750,7 +939,13 @@ export function AppProvider({ children }: PropsWithChildren) {
       // to, so badge and inbox always read the same conversation projection.
       conversationUnreadStore.publish(nextDashboard.conversations);
       setDashboard(nextDashboard);
-      setChapterMemberships(nextMemberships);
+      // Ledger 620: a newer rail or pin list already shown stays; this older
+      // one would bring back a chapter left or drop one rejoined, and the
+      // resume-draft sync retires work from the list shown.
+      if (publishedMembershipAt.current <= membershipsAt) {
+        publishedMembershipAt.current = membershipsAt;
+        setChapterMemberships(nextMemberships, membershipsConfirmed ? 'confirmed' : 'unconfirmed');
+      }
       setOrganizationStaffScope(nextStaffScope);
       // Only a confirmed scope change from an overlapping membership read
       // invalidates these sibling proofs. An unchanged rail/pin read can
@@ -758,17 +953,29 @@ export function AppProvider({ children }: PropsWithChildren) {
       const sameMembershipRead = membershipRequest.current === membershipsAt || membershipScopeChanged.current <= membershipsAt;
       // This answers the full read, not a newer standalone request that has
       // merely started. Preserve any genuinely newer answer already settled.
-      if (membershipsConfirmed && sameMembershipRead) settledMembershipAt.current = Math.max(settledMembershipAt.current, membershipsAt);
+      if (membershipsConfirmed && sameMembershipRead) {
+        settledMembershipAt.current = Math.max(settledMembershipAt.current, membershipsAt);
+        if (pendingMembershipRefusal.current && pendingMembershipRefusal.current.at < membershipsAt) {
+          pendingMembershipRefusal.current = null;
+        }
+      }
       const facts = { dashboard: sameMembershipRead, memberships: sameMembershipRead && membershipsConfirmed, staff: sameMembershipRead && nextStaffScope !== null };
       if (facts.dashboard && facts.memberships && facts.staff) publishedDashboardAt.current = membershipsAt;
       setResumeDraftReads(facts);
+      if (facts.memberships && ownsNoticeLogin()) releaseChapterSwitches();
       setDuesContext(null);
+      // Only the read that published these rows can confirm a filing refresh.
+      // A newer membership answer must not lend its scope to older rows.
+      const selected = nextMemberships.filter(row => row.selected);
+      const chapterId = selected.length === 1 ? selected[0]?.chapterID : null;
+      const organizationId = selected.length === 1 ? selected[0]?.organizationID : null;
+      if (facts.memberships && chapterId && organizationId && organizationId === offlineOrganizationID
+        && nextDashboard.member.id === userID) return { request, userId: userID, chapterId, organizationId };
     };
     try {
       // Bootstrap already has its adaptive session deadline. An ordinary
       // refresh needs its own bound over every wait that conceals held work.
-      if (bootstrap) await load();
-      else await withProviderReadDeadline(load());
+      return await (bootstrap ? load() : withProviderReadDeadline(load()));
     } catch (nextError) {
       reading = false;
       if (providerMounted.current && activeUserID.current === userID && dashboardRequest.current === request) {
@@ -780,17 +987,21 @@ export function AppProvider({ children }: PropsWithChildren) {
         // error that already concealed above simply notes the same outcome.
         noteResumeDraftReadFailure(nextError);
         setResumeDraftReads({ dashboard: false, memberships: false, staff: false });
-        if (readChapter === currentReadChapter(userID)) retireRefusedResumeDraftScope(userID, nextError);
-        setError('Your worker workspace could not be loaded securely. Check your connection and try again.');
+        // Membership's own failure already retired its scope above. The
+        // aggregate error alone says nothing about access to an owned case.
+        if (readChapter === currentReadChapter(userID)) retireRefusedResumeDraftScope(userID, nextError, 'dashboard');
+        // The page names the missing second step itself.
+        if (!isSecondStepNeeded(nextError)) setError('Your worker workspace could not be loaded securely. Check your connection and try again.');
       }
       throw nextError;
     } finally {
       reading = false;
       if (activeUserID.current === userID && dashboardRequest.current === request) {
         setRefreshing(false);
+        setStaffScopeHold((hold) => (hold === 'holding' ? 'released' : hold));
       }
     }
-  }, [captureAccountSessionGuard, currentReadChapter, invalidateResumeDraftRead, withProviderReadDeadline]);
+  }, [captureAccountSessionGuard, currentReadChapter, handleMembershipReadRefusal, invalidateResumeDraftRead, withProviderReadDeadline]);
 
   const establishSession = useCallback(async (
     nextSession: Session,
@@ -880,7 +1091,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       return;
     }
     if (sessionTransition.current !== transition || activeUserID.current !== userID) return;
-    if (requiresMfa) {
+    const askForCode = () => {
       setDashboard(null);
       setMemberLanguage(null);
       setChapterMemberships([]);
@@ -889,8 +1100,8 @@ export function AppProvider({ children }: PropsWithChildren) {
       setMode('mfaRequired');
       setPrivacyCovered(false);
       void purgeSecureShareStaging().catch(() => undefined);
-      return;
-    }
+    };
+    if (requiresMfa) { askForCode(); return; }
 
     const recoveringError = shareRecoveryErrorRef.current;
     try {
@@ -927,7 +1138,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     // latch behind it is released only by a replacement login (a return from
     // sign-in, or another account): a same-session token refresh also lands
     // here, and it proves nothing about the other devices, so a local sign-out
-    // or a session loss after it must still warn (Sol/Grok final on).
+    // or a session loss after it must still warn.
     const committedSessionID = sessionIDFromAccessToken(nextSession.access_token);
     if (replacesAuthenticatedLineage(
       lastAuthenticatedUserIDRef.current === null
@@ -943,7 +1154,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     // longer. A permanently fixed cut would starve every slower valid read.
     let bootstrapTimer: ReturnType<typeof setTimeout> | undefined;
     const settled = await Promise.race([
-      fetchDashboard(nextSession, 'automatic', true).then(() => true, () => true),
+      fetchDashboard(nextSession, 'automatic', true).then(() => true, (error: unknown) => (isSecondStepNeeded(error) ? 'second step' : true)),
       new Promise<false>((resolve) => {
         bootstrapTimer = setTimeout(() => {
           if (sessionTransition.current === transition && activeUserID.current === userID) {
@@ -962,10 +1173,11 @@ export function AppProvider({ children }: PropsWithChildren) {
       setPrivacyCovered(false);
       return;
     }
+    if (settled === 'second step' && sessionTransition.current === transition && activeUserID.current === userID) { askForCode(); return; }
     if (sessionTransition.current === transition && activeUserID.current === userID) {
       // The sign-in completes when the member can see the signed-in surface;
       // a loss while the cover is up and the first load is pending still owes
-      // the notice ( round 1).
+      // the notice.
       signInCompletion.settle();
       setPrivacyCovered(false);
     }
@@ -1207,12 +1419,43 @@ export function AppProvider({ children }: PropsWithChildren) {
   // preference against it) whenever the row is about to be shown or the app
   // returns to the foreground; Settings can change enrollment at any time.
   const refreshBiometricAvailability = useCallback(async () => {
-    const snapshot = await readBiometricAvailability(biometricsAvailable, readBiometricLockPreference);
+    const snapshot = await readBiometricAvailability(biometricsAvailable, readBiometricLockPreference, deviceCanConfirmOwner);
     setBiometricAvailable(snapshot.available);
     biometricLockEnabledRef.current = snapshot.lockEnabled;
     setBiometricLockEnabled(snapshot.lockEnabled);
     return snapshot;
   }, []);
+
+  triggerMembershipRefusalRevalidation.current = async () => {
+    const current = latestSession.current;
+    if (!providerMounted.current || !current || pendingAuthTransition.current !== null
+      || !authIdentityMatches(observedAuthIdentity.current, current)) return;
+    await revalidateAuthenticatedSession(current);
+  };
+  onResumeAttemptFinish.current = () => {
+    const pending = pendingMembershipRefusal.current;
+    if (!pending) return;
+    if (!providerMounted.current || !pending.ownsLogin() || observedAuthIdentity.current === null
+      || activeUserID.current === null || currentMode.current === 'signedOut') {
+      pendingMembershipRefusal.current = null;
+      return;
+    }
+    if (signOutInFlight.current) {
+      pendingMembershipRefusal.current = null;
+      deferredForegroundResume.current = true;
+      return;
+    }
+    if (observedAppState.current !== 'active') {
+      pendingMembershipRefusal.current = null;
+      return;
+    }
+    if (pendingAuthTransition.current !== null || sessionResumeAttempts.hasActive()) return;
+    pendingMembershipRefusal.current = null;
+    void triggerMembershipRefusalRevalidation.current();
+  };
+  useEffect(() => {
+    if (mode !== 'booting') onResumeAttemptFinish.current();
+  }, [mode]);
 
   useEffect(() => {
     let active = true;
@@ -1232,23 +1475,47 @@ export function AppProvider({ children }: PropsWithChildren) {
     let coldReadBounded = false;
 
     Promise.all([
-      readBiometricLockPreference(),
-      biometricsAvailable(),
+      readBiometricAvailability(biometricsAvailable, readBiometricLockPreference, deviceCanConfirmOwner),
       boundColdSessionRead(coldSessionRead, {
         reachable: () => (mobileConfig.supabaseUrl
           ? backendReachable(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey)
           : Promise.resolve(true)),
       }),
-    ]).then(async ([enabled, available, coldRead]) => {
+    ]).then(async ([biometric, coldRead]) => {
       // Device biometrics are a device fact: apply the reading whether or not
       // an auth event moved the session transition while it was in flight
       // (BUG-UG-MOBILE-IOS-SWITCH-DISABLED-STATE-NOT-EXPOSED-20260918).
-      if (active) setBiometricAvailable(available);
+      if (active) setBiometricAvailable(biometric.available);
+      // The stored preference locks a restored session whether or not Face ID
+      // is usable: a refused Face ID permission leaves the passcode to open it
+      // (BUG-UNIONGROUND-PHONE-APP-LOCK-RELEASED-ON-FACE-ID-DENIAL-20261215).
+      const lockEnabled = biometric.lockEnabled;
+      // A phone with no passcode and no biometrics cannot open the lock: it is
+      // applied, then the preference is retired, so Sign out on the lock
+      // screen ends it and the next sign-in is not locked again.
+      const lockRestoredSession = () => {
+        biometricLockEnabledRef.current = lockEnabled;
+        setBiometricLockEnabled(lockEnabled);
+        if (!lockEnabled) return;
+        setLocked(true);
+        if (!biometric.lockUnopenable) return;
+        biometricLockEnabledRef.current = false;
+        setBiometricLockEnabled(false);
+        void saveBiometricLockPreference(false).catch(() => undefined); // swallow-ok: the lock is already applied; a preference left behind locks again and retires at the next read
+      };
+      // #14413, device proof: the restored session's own auth event (the
+      // SIGNED_IN supabase-js raises when it recovers a stored session, or a
+      // refresh) can move the transition before this reading lands, and the
+      // guard below then returned without locking: a cold relaunch after Face
+      // ID was refused opened Home. The listener now owns the session, but the
+      // lock is a device fact about whoever is signed in, so it still applies.
+      if (active && sessionTransition.current !== coldRestoreTransition && observedAuthIdentity.current !== null) {
+        lockRestoredSession();
+      }
       if (!active || sessionTransition.current !== coldRestoreTransition) return;
-      const lockEnabled = enabled && available;
       biometricLockEnabledRef.current = lockEnabled;
       setBiometricLockEnabled(lockEnabled);
-      setBiometricAvailable(available);
+      setBiometricAvailable(biometric.available);
       if (coldRead.status === 'unavailable') {
         // getSession() is still waiting on an offline refresh
         // (BUG-UG-ANDROID-COLD-OFFLINE-BOOT-BLANK-20261001). The cold
@@ -1274,7 +1541,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         activeUserID.current = persistedSession.user.id;
         clearProtectedState();
         setSession(persistedSession);
-        if (lockEnabled) setLocked(true);
+        lockRestoredSession();
         // Offline is said in plain words; a slow or refused read keeps the
         // security wording. Both stay fail-closed with the same controls.
         setError(SESSION_UNAVAILABLE_ERROR[coldRead.reason]);
@@ -1291,7 +1558,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         // bootstrap all succeed. It never establishes authorization itself.
         observedAuthIdentity.current = authIdentityFor(data.session);
         setSession(data.session);
-        if (lockEnabled) setLocked(true);
+        lockRestoredSession();
         await revalidateAuthenticatedSession(data.session);
       } else {
         // Only a successful Auth read of an absent session permits marker-free
@@ -1348,6 +1615,10 @@ export function AppProvider({ children }: PropsWithChildren) {
       const authEventTransition = ++sessionTransition.current;
       const lostIdentity = observedAuthIdentity.current;
       observedAuthIdentity.current = authIdentityFor(nextSession);
+      if (lostIdentity?.accessToken && (!nextSession || nextSession.user.id !== lostIdentity.userID
+        || !accessTokensShareSessionLineage(lostIdentity.accessToken, nextSession.access_token))) {
+        retireResumeDraftChapterSwitches(lostIdentity.userID, sessionIDFromAccessToken(lostIdentity.accessToken));
+      }
       pendingAuthTransition.current = null;
       const resumeDecision = sessionResumeAttempts.observe(event, nextSession);
       // refreshSession emits auth events synchronously. Its returned session,
@@ -1508,11 +1779,11 @@ export function AppProvider({ children }: PropsWithChildren) {
         // surface says so instead of returning to the form silently. A loss
         // that interrupts a resume is Auth refusing the session: auth-js
         // emits SIGNED_OUT before refreshSession returns, which leaves the
-        // resume stale so its own signed-out exit never runs ( round 1).
+        // resume stale so its own signed-out exit never runs.
         // The member's own sign-out and a proven sign-out elsewhere keep
         // their own copy.
         // A refresh this device's resume started and that is still awaiting
-        // Auth is the same refusal after the resume's deadline (round 2).
+        // Auth is the same refusal after the resume's deadline.
         // The member's own sign-out owns its loss and keeps a pending sign-in
         // until its revoke succeeds.
         const lostNotice = signOutInFlight.current
@@ -1594,7 +1865,10 @@ export function AppProvider({ children }: PropsWithChildren) {
         // privacy cover below are unconditional and still run.
         if (!signOutInFlight.current) sessionTransition.current += 1;
         dashboardRequest.current += 1;
-        if (shouldCoverOnAppState(next, protectedSurface, nativeAuthGate.isBusy())) setPrivacyCovered(true);
+        if (shouldCoverOnAppState(next, protectedSurface, nativeAuthGate.isBusy())) {
+          holdTextAskedFor();
+          setPrivacyCovered(true);
+        }
       }
       if (next === 'active') {
         void refreshLowDataSignals();
@@ -1631,14 +1905,20 @@ export function AppProvider({ children }: PropsWithChildren) {
         backgroundedAt.current = null;
         if (biometricAvailabilityRefreshDue(previous, next)) {
           // Enrollment can change while backgrounded: re-read the device and
-          // take the re-lock decision again on the fresh reading (release a
-          // lock nothing can open; lock when a stored preference just became
-          // honourable), before the resumed session reveals protected rows.
+          // take the re-lock decision again on the fresh reading, before the
+          // resumed session reveals protected rows. The re-read only ever
+          // adds a lock: a refused Face ID permission or a closed passcode
+          // sheet leaves it in place (#14413), and a phone with no passcode
+          // and no biometrics locks and retires the preference, so Sign out
+          // ends it.
           void refreshBiometricAvailability().then((snapshot) => {
             if (deletionReceipt.current) return;
-            const decision = foregroundLockAfterRefresh(snapshot, lockDue);
-            if (decision === 'release') setLocked(false);
-            else if (decision === 'lock') setLocked(true);
+            if (foregroundLockAfterRefresh(snapshot, lockDue, protectedSurface) !== 'lock') return;
+            setLocked(true);
+            if (!snapshot.lockUnopenable) return;
+            biometricLockEnabledRef.current = false;
+            setBiometricLockEnabled(false);
+            void saveBiometricLockPreference(false).catch(() => undefined); // swallow-ok: the lock is already applied; a preference left behind locks again and retires at the next read
           }).catch(() => undefined);
         }
         if (previous === 'active') return;
@@ -1656,7 +1936,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     };
     const subscription = AppState.addEventListener('change', onAppState);
     return () => subscription.remove();
-  }, [biometricLockEnabled, mode, refreshBiometricAvailability, resumeAuthenticatedSession, session, sessionResumeGuard]);
+  }, [biometricLockEnabled, holdTextAskedFor, mode, refreshBiometricAvailability, resumeAuthenticatedSession, session, sessionResumeGuard]);
 
   useEffect(() => {
     if (mode !== 'authenticated' || !session) return undefined;
@@ -1689,6 +1969,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       refusalEpoch: stewardDirectRefusalEpoch,
       intervalMs: unreadPollInterval,
       connected: lowData.signals.connected !== false,
+      unchanged: (conversations) => conversationsUnchanged.current(conversations),
       onPublished: (conversations) => {
         setDashboard((previous) => (previous
           ? { ...previous, conversations: replaceDirectRows(previous.conversations, conversations) }
@@ -1775,8 +2056,8 @@ export function AppProvider({ children }: PropsWithChildren) {
 
   const sampleEntryPending = useRef(false);
   const [sampleEntryBusy, setSampleEntryBusy] = useState(false);
-  // The SAMPLE demo entry (UB-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107,
-  // owner ruling an owner decision): mint the member persona's
+  // The SAMPLE demo entry (BUG-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107): mint
+  // the member persona's
   // session through the server's demo-session endpoint and let the ordinary
   // auth listener establish it, exactly as a password sign-in would. Refused
   // while anything else is settling a session, so no two sign-ins race.
@@ -1807,10 +2088,10 @@ export function AppProvider({ children }: PropsWithChildren) {
     }
   }, [mode, sessionResumeAttempts]);
 
-  // Explore the demo on the Production store build:
-  // it holds the shared sign-in ownership while sample.unionground.example is read, so no
-  // other sign-in starts, and it gives up (taking its marker back) if a
-  // session arrived or the transition moved on before the restart.
+  // Explore the demo on the Production store build: it holds the shared sign-in
+  // ownership while the demo portal is read, so no other sign-in starts, and it
+  // gives up (taking its marker back) if a session arrived or the transition
+  // moved on before the restart.
   const enterStoreDemo = useCallback(async () => {
     if (!offersStoreDemo(mobileConfig) || mode !== 'signedOut' || observedAuthIdentity.current !== null
       || pendingAuthTransition.current !== null || sessionResumeAttempts.hasActive()
@@ -1895,9 +2176,12 @@ export function AppProvider({ children }: PropsWithChildren) {
       if (!establishment) throw new Error('The authenticated session was not installed.');
       await establishment;
       await haptics.success();
-    } catch {
+    } catch (error) {
       await haptics.warning();
-      throw new Error('That authenticator code could not be verified.');
+      const failure = authRequestFailureKind(error);
+      throw new Error(failure === 'no-answer' ? PASSWORD_SIGN_IN_UNREACHABLE
+        : failure === 'rate-limited' ? PASSWORD_SIGN_IN_RATE_LIMITED
+          : failure === 'unavailable' ? MFA_SERVICE_UNAVAILABLE : 'That authenticator code could not be verified.');
     }
   }, [establishSession, session]);
 
@@ -1912,6 +2196,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     return { userID, session: captured, latch: globalSignOutIncompleteRef.current ? globalSignOutIncompleteOwnerRef.current : null };
   }, [session]);
 
+  // Clears this phone after the server has said that the session is over: at the
+  // end of a recovery, and for a sign-out confirmed after its limit (#16275).
   const finishMfaRecovery = useCallback(async (attempt: MfaRecoveryAttempt): Promise<boolean> => {
     const observed = observedAuthIdentity.current;
     if (!providerMounted.current) return false;
@@ -2042,7 +2328,7 @@ export function AppProvider({ children }: PropsWithChildren) {
 
   useSessionCheckRecovery(Boolean(session) && (privacyCovered || assuranceUnavailable)
     && !signOutBusy && !deletionOutcome && !blockedShareIsolation.current,
-  session, retrySessionAuthentication);
+  session, retrySessionAuthentication, { connected: lowData.signals.connected, offline: assuranceUnavailableReason === 'offline' });
 
   const applyPreviewHat = useCallback((hat: PreviewHatKey) => {
     const stored = previewStore.current[hat];
@@ -2205,6 +2491,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     if (mode !== 'authenticated' || !session || sampleHatForSession(mobileConfig, session)
       || confirmation !== 'DELETE MY ACCOUNT'
       || deletionSession.current || deletionReceipt.current || signOutInFlight.current) throw new Error('not-permitted');
+    // Without a connection nothing goes out: the account stays, and so does what is kept only on this phone.
+    if (lowData.signals.connected === false) throw new Error('account-lifecycle-unavailable');
     const captured = session;
     const language = memberLanguage === 'es' ? 'es' : 'en';
     deletionSession.current = captured;
@@ -2282,9 +2570,9 @@ export function AppProvider({ children }: PropsWithChildren) {
       } catch { if (stillDeleted()) setDeletionCleanup('failed'); }
     };
     await deletionCleanupAction.current();
-  }, [mode, session, memberLanguage, clearProtectedState, sessionResumeGuard, setSession]);
+  }, [mode, session, memberLanguage, clearProtectedState, sessionResumeGuard, setSession, lowData.signals.connected]);
 
-  const signOut = useCallback(async (options?: { silent?: boolean; scope?: SignOutScope }) => {
+  const signOut = useCallback(async (options?: SignOutOptions) => {
     const liveSession = mode === 'authenticated' || mode === 'mfaRequired';
     // REQ-UG-NATIVE-SESSION-MANAGEMENT-20261009. `global` is the
     // Account > Sessions "Sign out everywhere" action: one confirmed press
@@ -2352,6 +2640,9 @@ export function AppProvider({ children }: PropsWithChildren) {
       return current;
     };
     setSignOutError(null);
+    // #16275: everything up to the revoke shares one limit, the phone's own
+    // steps included: the app stays covered until the sign-out is settled.
+    const server = startSignOutLimit();
     if (!isolationAlreadyBlocked) {
       // The offline-lock abort in BUG-UG-MOBILE-SIGNOUT-CACHE-PURGE-ABORT
       // was observed once and its originating exception was never captured,
@@ -2360,15 +2651,16 @@ export function AppProvider({ children }: PropsWithChildren) {
       // failing call. The refusal names that step and keeps the session intact.
       let cleanupStep: 'purge-attachment-cache' | 'pending-share-upload' | 'pending-share-staging' =
         'purge-attachment-cache';
+      let requestPhase: RecoveryRequestPhase = 'local';
       try {
         recordLifecycleEvent({ scope: 'sign-out', step: 'cleanup-step-start', outcome: cleanupStep });
-        await purgeAttachmentCacheForSignOut(signOutStillCurrent);
+        await server.wait(() => purgeAttachmentCacheForSignOut(signOutStillCurrent));
         recordLifecycleEvent({ scope: 'sign-out', step: 'cleanup-step-done', outcome: cleanupStep });
         if (!signOutStillCurrent()) return;
         cleanupStep = liveSession && expectedUserID ? 'pending-share-upload' : 'pending-share-staging';
         recordLifecycleEvent({ scope: 'sign-out', step: 'cleanup-step-start', outcome: cleanupStep });
         if (liveSession && expectedUserID) {
-          await preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession));
+          await server.wait(() => preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession), (phase) => { requestPhase = phase; }));
         } else {
           await preparePendingSharedAttachmentStagingForPreviewExit(signOutStillCurrent);
         }
@@ -2383,18 +2675,14 @@ export function AppProvider({ children }: PropsWithChildren) {
         });
         if (signOutStillCurrent()) {
           finishSignOutAttempt();
-          if (cleanupStep === 'purge-attachment-cache') {
-            setSignOutError('Union Ground could not clear temporary attachments. You remain signed in; keep the app open and try again.');
-          } else {
-            setSignOutError('Union Ground could not prepare pending shared attachments for sign-out. You remain signed in; keep the app open and try again.');
-          }
+          setSignOutError(signOutFilesMessage(cleanupStep, attachmentCleanupFailure, requestPhase));
           if (!options?.silent) await haptics.warning();
         }
         return;
       }
     }
     if (mode === 'preview') {
-      await clearLocalNotificationPreference().catch(() => undefined);
+      await clearLocalNotificationPreference().catch(() => undefined); // swallow-ok: the demo's own notification choice, no account data; leaving the demo never waits on it
       if (!signOutStillCurrent()) return;
     }
     if (liveSession) {
@@ -2404,6 +2692,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       }
       let registrationPauseOwned = false;
       let serverSignOutPrepared = false;
+      let revocation: Promise<boolean> | null = null;
       const releaseRegistrationPause = () => {
         if (!registrationPauseOwned) return;
         resumeNativePushRegistration();
@@ -2414,7 +2703,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         return sessionSignOutAttempts.latestSessionFor(signOutAttempt);
       };
       try {
-        const sessionReady = await prepareSessionForServerSignOut(latestSignOutSession, async () => {
+        const sessionReady = await server.wait(() => prepareSessionForServerSignOut(latestSignOutSession, async () => {
           const authClient = getSupabaseClient();
           if (!authClient) throw tagSignOutProvenance(new Error('The secure mobile backend is not configured.'), 'local');
           return authClient.auth.getSession();
@@ -2422,7 +2711,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           reachable: () => (mobileConfig.supabaseUrl
             ? backendReachable(mobileConfig.supabaseUrl, mobileConfig.supabasePublishableKey)
             : Promise.resolve(false)),
-        });
+        }));
         if (!sessionReady || !signOutStillCurrent()) {
           finishSignOutAttempt();
           return;
@@ -2432,7 +2721,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         // device failure (a SecureStore or native-module error code) is never
         // read as a service answer. The RPC steps below keep their own service
         // provenance and must not be wrapped.
-        await runLocalSignOutStep(() => pauseNativePushRegistration());
+        await runLocalSignOutStep(() => server.wait(() => pauseNativePushRegistration()));
         if (!signOutStillCurrent()) {
           releaseRegistrationPause();
           return;
@@ -2444,12 +2733,12 @@ export function AppProvider({ children }: PropsWithChildren) {
             return;
           }
           const pushCleanupClient = createCapturedSessionRpcClient(pushCleanupSession);
-          await deleteNativePushInstallationForSignOut(
+          await server.wait(() => deleteNativePushInstallationForSignOut(
             pushCleanupClient,
             expectedUserID,
             pushCleanupSession.access_token,
             signOutStillCurrent,
-          );
+          ));
           if (!signOutStillCurrent()) {
             releaseRegistrationPause();
             return;
@@ -2465,7 +2754,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           // reports the real HTTP status only as the response-level `status`, so
           // destructuring the pair throws away the one fact that proves the
           // service answered and makes a 502 read as a dropped connection.
-          const cleanupResponse = await prepareMySignOut(serverCleanupClient, scope, expectedUserID);
+          const cleanupResponse = await server.wait(() => prepareMySignOut(serverCleanupClient, scope, expectedUserID));
           if (!signOutStillCurrent()) {
             releaseRegistrationPause();
             return;
@@ -2487,14 +2776,15 @@ export function AppProvider({ children }: PropsWithChildren) {
           // whose whole purpose is the other devices. It stays fail-closed and
           // the member is told to sign out of this device instead.
           const barrierSession = scope === 'global' ? null : latestSignOutSession();
-          if (!barrierSession || !(await capturedSessionIsGone(barrierSession))) throw serverBarrierFailure;
+          if (!barrierSession || !(await server.wait(() => capturedSessionIsGone(barrierSession)).catch(() => false))) throw serverBarrierFailure; // swallow-ok: no proof that the session is gone; the first failure is the one reported
           if (!signOutStillCurrent()) {
             releaseRegistrationPause();
             return;
           }
           recordLifecycleEvent({ scope: 'sign-out', step: 'server-barrier-skipped', outcome: 'session-end' });
         }
-        await runLocalSignOutStep(() => clearNativePushPreferenceForSignOut(expectedUserID, signOutStillCurrent));
+        server.atLeast(SIGN_OUT_REVOKE_LEAST_MS);
+        await runLocalSignOutStep(() => server.wait(() => clearNativePushPreferenceForSignOut(expectedUserID, signOutStillCurrent)));
         if (!signOutStillCurrent()) {
           releaseRegistrationPause();
           return;
@@ -2504,7 +2794,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           releaseRegistrationPause();
           return;
         }
-        const sessionCleared = await runLocalSignOutStep(() => revokeAndClearCapturedMobileSession(revocationSession, scope));
+        const sessionCleared = await runLocalSignOutStep(() => server.wait(() => (revocation = revokeAndClearCapturedMobileSession(revocationSession, scope))));
         if (!signOutStillCurrent()) {
           releaseRegistrationPause();
           return;
@@ -2542,6 +2832,38 @@ export function AppProvider({ children }: PropsWithChildren) {
           error: serverSignOutFailure,
         });
         if (!signOutStillCurrent()) return;
+        // #16275: a server that did not answer in time may still have ended the
+        // session. It is asked once more under the cover, and its own word that
+        // the session is gone completes the sign-out. Silence completes nothing.
+        const unconfirmed = failureKind === 'transport' ? latestSignOutSession() : null;
+        const clearAfterEnd = async () => {
+          if (!unconfirmed || !expectedUserID) return;
+          await startSignOutLimit().wait(() => finishMfaRecovery({ userID: expectedUserID, session: unconfirmed, latch: null }));
+        };
+        if (unconfirmed && scope === 'local'
+          && await startSignOutLimit(SIGN_OUT_ENDED_CHECK_MS).wait(() => capturedSessionIsGone(unconfirmed)).catch(() => false)) { // swallow-ok: silence is no proof; the person stays signed in and is told so
+          await clearAfterEnd().catch(() => undefined); // swallow-ok: whether this phone was cleared is read next
+          if (activeUserID.current === null && options?.showDeviceNotice) {
+            setSignInNotice('You’re signed out on this phone. This didn’t sign out any other devices.');
+          }
+          if (activeUserID.current !== expectedUserID) return;
+          setSignOutError(signOutFailureMessage('local', { serverSignOutPrepared, scope }));
+          return;
+        }
+        if (!signOutStillCurrent()) return;
+        // A revoke that is confirmed after the limit has cleared the stored
+        // session. The page must not stay half open behind it.
+        const late = revocation as Promise<boolean> | null;
+        if (unconfirmed && late) {
+          const latchOwner = globalSignOutIncompleteOwnerRef.current;
+          void late.then(async (cleared) => {
+            if (!cleared) return;
+            const everywhere = scope === 'global' && globalSignOutIncompleteOwnerRef.current === latchOwner;
+            if (everywhere) globalSignOutIncompleteRef.current = false;
+            await clearAfterEnd();
+            if (everywhere && activeUserID.current === null) setGlobalSignOutIncompleteSignedOut(false);
+          }).catch(() => undefined); // swallow-ok: the refusal is already on the page
+        }
         finishSignOutAttempt();
         // A completed prepare transaction leaves an intentional closing
         // barrier. Never silently re-register behind it after an uncertain
@@ -2580,6 +2902,10 @@ export function AppProvider({ children }: PropsWithChildren) {
     setMemberLanguage(null);
     setChapterMemberships([]);
     setOrganizationStaffScope(null);
+    setDuesContext(null);
+    if (liveSession && scope === 'local' && options?.showDeviceNotice) {
+      setSignInNotice('You’re signed out on this phone. This didn’t sign out any other devices.');
+    }
     setPreviewHat(null);
     setPreviewShellState(null);
     setPreviewDesk(null);
@@ -2601,15 +2927,15 @@ export function AppProvider({ children }: PropsWithChildren) {
     if (scope === 'global') globalSignOutIncompleteRef.current = false;
     else if (globalSignOutIncompleteRef.current) setGlobalSignOutIncompleteSignedOut(true);
     if (!options?.silent) await haptics.select();
-  }, [mode, session, sessionResumeGuard, sessionSignOutAttempts, setSession]);
+  }, [mode, session, finishMfaRecovery, sessionResumeGuard, sessionSignOutAttempts, setSession]);
 
   // One sign-out owns the device until it settles, whatever its scope. Any
   // second attempt would supersede the first at its ownership check: a global
   // attempt would stop silently while a local one returned this device to
   // sign-in with every other session still live, and a global press during a
   // local logout would find this session already gone and fail
-  // (REQ-UG-NATIVE-SESSION-MANAGEMENT-20261009).
-  const serializedSignOut = useCallback(async (options?: { silent?: boolean; scope?: SignOutScope }) => {
+  // (REQ-UNIONGROUND-NATIVE-SESSION-MANAGEMENT-20261009).
+  const serializedSignOut = useCallback(async (options?: SignOutOptions) => {
     if (signOutInFlight.current) return;
     const signOutUserID = activeUserID.current;
     signOutInFlight.current = true;
@@ -2619,8 +2945,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     // pending, and its handler clears `activeUserID`, so an attempt that is
     // then no longer current returns silently and the wrapper's own check
     // below sees a signed-out device. The handler consults the latch as it
-    // signs the device out, so the warning survives that order too (Sol final
-    // on). A completed global sign-out releases it in the commit path.
+    // signs the device out, so the warning survives that order too.
+    // A completed global sign-out releases it in the commit path.
     if (options?.scope === 'global' && activeUserID.current !== null) {
       globalSignOutIncompleteRef.current = true;
       globalSignOutIncompleteOwnerRef.current = { userID: activeUserID.current };
@@ -2640,10 +2966,12 @@ export function AppProvider({ children }: PropsWithChildren) {
       // (SEC-UG-FAILED-SIGN-OUT-EVERYWHERE-END-SIGN-SCREEN-WARNING-20261013).
       // Read from the latch set at admission, never re-armed here: a stale
       // attempt that returns after a replacement login released the latch
-      // must not hang the previous account's warning on the new one (Sol
-      // round 4 on).
+      // must not hang the previous account's warning on the new one.
       globalSignOutIncomplete = options?.scope === 'global' && activeUserID.current !== null
         && activeUserID.current === signOutUserID && globalSignOutIncompleteRef.current;
+      // The attempt is over: its cover goes here (#16275). A resume parked below
+      // runs under the privacy cover, which names the session check.
+      setSignOutBusy(false);
       // The foreground this attempt deferred runs now that the attempt no
       // longer owns the session transition, so the privacy cover is cleared on
       // both outcomes: a session that survived a fail-closed exit is revealed
@@ -2659,7 +2987,6 @@ export function AppProvider({ children }: PropsWithChildren) {
         if (activeUserID.current === null) setPrivacyCovered(false);
         else await latestResumeAuthenticatedSession.current().catch(() => undefined);
       }
-      setSignOutBusy(false);
     }
     // Belt and braces for every cancellation the lock cannot prevent (an
     // auth event, a session loss, a lifecycle bump this wrapper does not
@@ -2670,7 +2997,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     // a lock and unlock interleaved.
     // The functional update keeps a specific diagnosis the sign-out path
     // already wrote.
-    if (!globalSignOutIncomplete) return;
+    // A revoke confirmed meanwhile has released the latch.
+    if (!globalSignOutIncomplete || !globalSignOutIncompleteRef.current) return;
     if (activeUserID.current !== null) {
       // The deferred resume may have installed a replacement still at MFA.
       if (activeUserID.current !== signOutUserID) return;
@@ -2690,8 +3018,8 @@ export function AppProvider({ children }: PropsWithChildren) {
   const sampleHat = mode === 'authenticated' ? sampleHatForSession(mobileConfig, session) : null;
   const sharedDemoVisit = useSharedDemoVisit(mode, session?.user.id, sampleHat);
   const liveSampleBackend = isLiveSampleBackend(mobileConfig);
-  const switchSampleHat = useCallback(async (hat: HatKey) => {
-    if (signOutInFlight.current) return;
+  const switchSampleHat = useCallback(async (hat: HatKey): Promise<boolean> => {
+    if (signOutInFlight.current) return false;
     const supabase = getSupabaseClient();
     if (!supabase || !sampleHat || !session || locked || privacyCovered
       || !authIdentityMatches(observedAuthIdentity.current, session)
@@ -2701,7 +3029,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     setSampleEntryBusy(true);
     let interruptedBySignOut = false;
     try {
-      await switchSampleSession(mobileConfig, supabase.auth, sampleHat, hat, async () => {
+      const switched = await switchSampleSession(mobileConfig, supabase.auth, sampleHat, hat, async () => {
         if (signOutInFlight.current) {
           interruptedBySignOut = true;
           throw new Error(SAMPLE_UNAVAILABLE);
@@ -2711,11 +3039,14 @@ export function AppProvider({ children }: PropsWithChildren) {
         demoPersonaHandoff.current = observedAuthIdentity.current ? null : 'opening';
       }, () => sampleEntryPending.current);
       void haptics.select();
-    } catch {
-      if (interruptedBySignOut || signOutInFlight.current) return;
-      setError('The demo is unavailable. Try again.');
+      return switched;
+    } catch (failure) {
+      if (interruptedBySignOut || signOutInFlight.current) return false;
+      // Sign-out can unmount the role menu before the new session is refused.
+      const reason = failure instanceof SampleNetworkLimitError ? failure : new Error('The demo is unavailable. Try again.');
+      setError(reason.message);
       void haptics.warning();
-      throw new Error('The demo is unavailable. Try again.');
+      throw reason;
     } finally {
       demoPersonaHandoff.current = null;
       if (!observedAuthIdentity.current) clearDemoLanguage();
@@ -2734,15 +3065,19 @@ export function AppProvider({ children }: PropsWithChildren) {
   // stays under the demo's own storage key, which the Production build never
   // reads; the marker is removed either way so the visitor is never held in
   // the demo.
-  const exitStoreDemo = useCallback(async () => {
+  const exitStoreDemo = useCallback(async (ownsFailure?: () => boolean) => {
     if (!storeDemo || storeDemoExitPending.current) return;
     storeDemoExitPending.current = true;
     setStoreDemoExitBusy(true);
+    setError((previous) => previous === STORE_DEMO_EXIT_FAILED ? null : previous);
     try {
       await endStoreDemo(activeUserID.current !== null ? () => serializedSignOut({ silent: true }) : null, storeDemoDevice);
     } catch {
-      setError('The demo could not close. Try again.');
-      throw new Error('The demo could not close. Try again.');
+      // An inline or floating exit still on screen owns its retry line.
+      // Publishing it too would let a retained screen speak behind the cover.
+      // Sign-out may already have removed that control; keep the fallback then.
+      if (!ownsFailure?.()) setError(STORE_DEMO_EXIT_FAILED);
+      throw new Error(STORE_DEMO_EXIT_FAILED);
     } finally {
       storeDemoExitPending.current = false;
       setStoreDemoExitBusy(false);
@@ -2767,55 +3102,83 @@ export function AppProvider({ children }: PropsWithChildren) {
     }
   }, [applyPreviewHat, dashboard, doorOpen, fetchDashboard, mode, previewDesk, previewHat, previewThreads, session, snapshotPreviewHat]);
 
+  const refreshMyCases = useCallback(async (scope: MemberCaseScope): Promise<boolean> => {
+    if (!session || session.user.id !== scope.userId || !doorOpen(session)) return false;
+    const ownsLogin = captureAccountSessionGuard(scope.userId);
+    try {
+      const published = await fetchDashboard(session, 'user-refresh');
+      return Boolean(published && published.request === dashboardRequest.current && ownsLogin()
+        && published.userId === scope.userId && published.organizationId === scope.organizationId
+        && published.chapterId === scope.chapterId);
+    } catch { // swallow-ok: the filing editor keeps the draft and explains the failed refresh
+      return false;
+    }
+  }, [captureAccountSessionGuard, doorOpen, fetchDashboard, session]);
+
   const switchChapter = useCallback(async (chapterID: string) => {
     if (!providerMounted.current) return;
     if (mode !== 'authenticated' || !session) throw new Error('Sign in to switch campaigns.');
-    // The shared widget purge runs only through the door ( r1s1 class).
+    // The shared widget purge runs only through the door.
     if (!doorOpen(session)) return;
-    purgeHomeWidgets();
-    setError(null);
-    const writer = captureSessionWriter(session);
-    const current = () => providerMounted.current && activeUserID.current === session.user.id
-      && lastAuthenticatedSessionIDRef.current === sessionIDFromAccessToken(session.access_token);
-    await switchMobileChapter(writer, chapterID);
-    if (!current()) return;
-    selectedReadChapter.current = { userID: session.user.id, chapterID };
-    const proof = await writer.check();
-    if (proof === 'changed' || !current()) return;
-    confirmResumeDraftMemberships(session.user.id, [{ chapterID, selected: true }]);
-    // The live channel store outlives the Home render and is scoped by the
-    // server-side current chapter. Purge it at the same boundary as the
-    // dashboard so chapter A rows cannot remain visible under chapter B.
-    liveChannelStore.resetForSession();
-    setMembershipScope({ userID: session.user.id, selected: [{ chapterID, organizationID: chapterMemberships.find((entry) => entry.chapterID === chapterID)?.organizationID ?? null }] });
-    setDashboard(null);
-    setOrganizationStaffScope(null);
-    setChapterMemberships((chapters) => current() ? chapters.map((chapter) => ({
-      ...chapter,
-      selected: chapter.chapterID === chapterID,
-    })) : chapters);
+    const sessionID = sessionIDFromAccessToken(session.access_token);
+    const ownsLogin = captureAccountSessionGuard(session.user.id);
+    const finishSwitch = beginResumeDraftChapterSwitch(session.user.id, sessionID);
+    chapterSwitches.current += 1;
     try {
-      if (proof === 'unavailable') throw new Error('Session proof unavailable.');
-      await fetchDashboard(session);
-      const refreshed = await writer.check();
-      if (refreshed === 'changed' || !current()) return;
-      if (refreshed === 'unavailable') throw new Error('Session proof unavailable.');
-      await haptics.success();
-    } catch {
-      const failed = await writer.check();
-      if (failed === 'changed' || !current()) return;
-      await haptics.warning();
-      throw new Error('Campaign changed, but the workspace could not refresh. Pull to refresh and try again.');
+      purgeHomeWidgets();
+      setError(null);
+      const writer = captureSessionWriter(session);
+      const current = () => providerMounted.current && ownsLogin() && lastAuthenticatedSessionIDRef.current === sessionID;
+      await switchMobileChapter(writer, chapterID);
+      if (!current()) return;
+      selectedReadChapter.current = { userID: session.user.id, chapterID };
+      const proof = await writer.check();
+      if (proof === 'changed' || !current()) return;
+      confirmResumeDraftMemberships(session.user.id, [{ chapterID, selected: true }]);
+      // The live channel store outlives the Home render and is scoped by the
+      // server-side current chapter. Purge it at the same boundary as the
+      // dashboard so chapter A rows cannot remain visible under chapter B.
+      liveChannelStore.resetForSession();
+      setMembershipScope({ userID: session.user.id, selected: [{ chapterID, organizationID: chapterMemberships.find((entry) => entry.chapterID === chapterID)?.organizationID ?? null }] });
+      setDashboard(null);
+      setStaffScopeHold('holding');
+      setOrganizationStaffScope(null);
+      setDuesContext(null);
+      setChapterMemberships((chapters) => current() ? chapters.map((chapter) => ({
+        ...chapter,
+        selected: chapter.chapterID === chapterID,
+      })) : chapters);
+      try {
+        if (proof === 'unavailable') {
+          // No read follows to settle the hold.
+          setStaffScopeHold('released');
+          throw new Error('Session proof unavailable.');
+        }
+        await fetchDashboard(session);
+        const refreshed = await writer.check();
+        if (refreshed === 'changed' || !current()) return;
+        if (refreshed === 'unavailable') throw new Error('Session proof unavailable.');
+        await haptics.success();
+      } catch {
+        const failed = await writer.check();
+        if (failed === 'changed' || !current()) return;
+        await haptics.warning();
+        throw new Error('Campaign changed, but the workspace could not refresh. Pull to refresh and try again.');
+      }
+    } finally {
+      chapterSwitches.current -= 1;
+      finishSwitch();
     }
-  }, [chapterMemberships, doorOpen, fetchDashboard, mode, session]);
+  }, [captureAccountSessionGuard, chapterMemberships, doorOpen, fetchDashboard, mode, session]);
 
-  const refreshChapterMemberships = useCallback(async () => {
+  const refreshChapterMemberships = useCallback(async (options?: { onRefusal?: (error: unknown) => void }) => {
     // The rail re-reads the server's active-membership list every time it
     // opens, so a chapter revoked since the last dashboard load is not shown
     // as switchable or pinnable.
     if (mode !== 'authenticated' || !session || !doorOpen(session)) return;
     const userID = session.user.id;
     const ownsNoticeLogin = captureAccountSessionGuard(userID);
+    const releaseChapterSwitches = captureResumeDraftChapterSwitches(userID, sessionIDFromAccessToken(session.access_token));
     const request = ++membershipRequest.current;
     const dashboardAt = dashboardRequest.current;
     let readChapter = currentReadChapter(userID);
@@ -2855,8 +3218,10 @@ export function AppProvider({ children }: PropsWithChildren) {
       }
       return rows;
     }).catch((error: unknown) => {
+      if (isReadRefusal(error)) options?.onRefusal?.(error);
       if (canConceal() && settledMembershipAt.current < request) {
         invalidateResumeDraftRead(userID, 'memberships', error, readChapter, request);
+        handleMembershipReadRefusal(session, error, request, ownsNoticeLogin);
       }
       throw error;
     })).finally(() => { reading = false; }).catch((error: unknown) => {
@@ -2879,7 +3244,10 @@ export function AppProvider({ children }: PropsWithChildren) {
     }
     if (!doorOpen(session) || activeUserID.current !== userID || membershipRequest.current !== request || dashboardRequest.current !== dashboardAt) return;
     if (ownsNoticeLogin() && membershipsConfirmed) confirmPendingNoticeMemberships(userID, next);
-    if (membershipsConfirmed) settledMembershipAt.current = request;
+    if (membershipsConfirmed) {
+      settledMembershipAt.current = request;
+      if (pendingMembershipRefusal.current && pendingMembershipRefusal.current.at < request) pendingMembershipRefusal.current = null;
+    }
     const previousSelected = publishedMemberships.current.find((entry) => entry.selected)?.chapterID ?? null;
     const nextSelected = next.find((entry) => entry.selected)?.chapterID ?? null;
     const changedScope = membershipsConfirmed && confirmResumeDraftMemberships(userID, next);
@@ -2887,19 +3255,36 @@ export function AppProvider({ children }: PropsWithChildren) {
     setResumeDraftReads(current => changedScope
       ? { dashboard: false, memberships: true, staff: false }
       : { ...current, memberships: membershipsConfirmed });
-    if (previousSelected !== null && nextSelected !== previousSelected) {
+    // #14298: a confirmed answer that finds a first chapter after a confirmed
+    // no-chapter placement moves the placement too, even when an unconfirmed
+    // answer already shows that chapter. Nothing confirmed since a clear (an
+    // unresolved boot or session check) starts no read.
+    const firstChapterConfirmed = confirmsFirstChapter(membershipsConfirmed, nextSelected);
+    if ((previousSelected !== null && nextSelected !== previousSelected) || firstChapterConfirmed) {
       // The server promoted a replacement chapter (the selected membership was
-      // revoked). Clear every chapter-scoped store and reload under the new
-      // chapter exactly as a user-initiated switch does.
+      // revoked) or a first chapter. Clear every chapter-scoped store and
+      // reload under the new chapter exactly as a user-initiated switch does.
       liveChannelStore.resetForSession();
       setDashboard(null);
+      setStaffScopeHold('holding');
       setOrganizationStaffScope(null);
-      setChapterMemberships(next);
+      setDuesContext(null);
+      publishedMembershipAt.current = Math.max(publishedMembershipAt.current, request);
+      setChapterMemberships(next, membershipsConfirmed ? 'confirmed' : 'unconfirmed');
+      if (membershipsConfirmed && ownsNoticeLogin()) releaseChapterSwitches();
       await fetchDashboard(session);
       return;
     }
-    setChapterMemberships(next);
-  }, [captureAccountSessionGuard, chapterMemberships, currentReadChapter, doorOpen, fetchDashboard, invalidateResumeDraftRead, mode, session, withProviderReadDeadline]);
+    publishedMembershipAt.current = Math.max(publishedMembershipAt.current, request);
+    setChapterMemberships(next, membershipsConfirmed ? 'confirmed' : 'unconfirmed');
+    if (membershipsConfirmed && ownsNoticeLogin()) releaseChapterSwitches();
+  }, [captureAccountSessionGuard, chapterMemberships, confirmsFirstChapter, currentReadChapter, doorOpen, fetchDashboard, handleMembershipReadRefusal, invalidateResumeDraftRead, mode, session, withProviderReadDeadline]);
+
+  // The channels that were read belong to another chapter than the one on screen. A switch under way settles that itself.
+  useEffect(() => liveChannelStore.bindOpenChapter(
+    () => publishedMemberships.current.find((entry) => entry.selected)?.chapterID ?? null,
+    () => { if (chapterSwitches.current === 0) void refreshChapterMemberships().catch(() => undefined); }, // swallow-ok: the channels say that they did not load
+  ), [refreshChapterMemberships]);
 
   const setChapterPinned = useCallback(async (chapterID: string, pinned: boolean) => {
     if (mode !== 'authenticated' || !session) throw new Error('Sign in to change campaign pins.');
@@ -2911,7 +3296,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         || accessTokensShareSessionLineage(observedAuthIdentity.current.accessToken, session.access_token));
     const writer = captureSessionWriter(session);
     await setMobileChapterPin(writer, chapterID, pinned);
-    //  final (r3s1, r4s1): a pin write that returns after this provider
+    // A pin write that returns after this provider
     // unmounted or its login ended starts no read, arms no deadline and
     // touches nothing in the shared holder.
     if (!providerMounted.current || !sameLogin()) return;
@@ -2957,6 +3342,7 @@ export function AppProvider({ children }: PropsWithChildren) {
     }).catch((error: unknown) => {
       if (canConceal() && settledMembershipAt.current < request) {
         invalidateResumeDraftRead(userID, 'memberships', error, readChapter, request);
+        handleMembershipReadRefusal(session, error, request, sameLogin);
       }
       throw error;
     })).finally(() => { reading = false; }).catch((error: unknown) => {
@@ -2974,7 +3360,10 @@ export function AppProvider({ children }: PropsWithChildren) {
     }
     if (!providerMounted.current || !sameLogin() || !userID || activeUserID.current !== userID || membershipRequest.current !== request || dashboardRequest.current !== dashboardAt) return;
     if (membershipsConfirmed) confirmPendingNoticeMemberships(userID, next);
-    if (membershipsConfirmed) settledMembershipAt.current = request;
+    if (membershipsConfirmed) {
+      settledMembershipAt.current = request;
+      if (pendingMembershipRefusal.current && pendingMembershipRefusal.current.at < request) pendingMembershipRefusal.current = null;
+    }
     const changedScope = membershipsConfirmed && confirmResumeDraftMemberships(userID, next);
     if (changedScope) membershipScopeChanged.current = request;
     setResumeDraftReads(current => changedScope
@@ -2982,21 +3371,26 @@ export function AppProvider({ children }: PropsWithChildren) {
       : { ...current, memberships: membershipsConfirmed });
     const previousSelected = publishedMemberships.current.find((entry) => entry.selected)?.chapterID ?? null;
     const nextSelected = next.find((entry) => entry.selected)?.chapterID ?? null;
-    const selectedChapterChanged = previousSelected !== null && nextSelected !== previousSelected;
+    // #14298: as on the rail, a confirmed first chapter after a confirmed
+    // no-chapter placement moves the placement; an unconfirmed answer does not.
+    const firstChapterConfirmed = confirmsFirstChapter(membershipsConfirmed, nextSelected);
+    const selectedChapterChanged = (previousSelected !== null && nextSelected !== previousSelected) || firstChapterConfirmed;
     if (selectedChapterChanged) {
       // A pin refresh can discover the same revocation/promotion as a rail
       // refresh. Drop the old chapter's stores before revealing its successor.
       liveChannelStore.resetForSession();
       setDashboard(null);
+      setStaffScopeHold('holding');
       setOrganizationStaffScope(null);
       setDuesContext(null);
     }
-    setChapterMemberships(next);
+    publishedMembershipAt.current = Math.max(publishedMembershipAt.current, request);
+    setChapterMemberships(next, membershipsConfirmed ? 'confirmed' : 'unconfirmed');
     if (selectedChapterChanged && sameLogin()) await fetchDashboard(session);
     await haptics.select();
-  }, [captureAccountSessionGuard, currentReadChapter, doorOpen, fetchDashboard, invalidateResumeDraftRead, mode, session, withProviderReadDeadline]);
+  }, [captureAccountSessionGuard, confirmsFirstChapter, currentReadChapter, doorOpen, fetchDashboard, handleMembershipReadRefusal, invalidateResumeDraftRead, mode, session, withProviderReadDeadline]);
 
-  const setNotificationRead = useCallback(async (notificationID: string, read: boolean, options?: { silent?: boolean }) => {
+  const setNotificationRead = useCallback(async (notificationID: string, read: boolean, options?: { silent?: boolean; previouslyRead?: boolean }) => {
     if (!dashboard) throw new Error('Your workspace is not available yet.');
     if (mode === 'preview') {
       setDashboard((current) => current ? {
@@ -3009,6 +3403,13 @@ export function AppProvider({ children }: PropsWithChildren) {
       return;
     }
     if (!session) throw new Error('Your secure session has expired.');
+    if (sampleHat && sharedDemoVisit) {
+      const stored = dashboard.notifications.find(item => item.id === notificationID);
+      const previouslyRead = stored ? Boolean(stored.readAt) : options?.previouslyRead;
+      if (previouslyRead !== undefined) sharedDemoVisit.setNotificationRead(notificationID, read, previouslyRead);
+      if (!options?.silent) await haptics.select();
+      return;
+    }
     const writer = captureSessionWriter(session);
     const ownsAccount = captureAccountSessionGuard(session.user.id);
     const chapterID = currentReadChapter(session.user.id);
@@ -3023,7 +3424,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       notifications: current.notifications.map((item) => item.id === updated.id ? updated : item),
     } : current);
     if (proof === 'current' && !options?.silent) await haptics.select();
-  }, [dashboard, mode, session, captureAccountSessionGuard, currentReadChapter]);
+  }, [dashboard, mode, session, sampleHat, sharedDemoVisit, captureAccountSessionGuard, currentReadChapter]);
 
   const saveProfile = useCallback(async (input: Pick<MemberProfile, 'firstName' | 'fullName' | 'language'>): Promise<BusinessProof> => {
     if (!dashboard) throw new Error('Your profile is not available yet.');
@@ -3043,26 +3444,20 @@ export function AppProvider({ children }: PropsWithChildren) {
     const scope = profileSaveOwnership.current.owner?.scope;
     const current = () => providerMounted.current && ownsAccount()
       && currentReadChapter(session.user.id) === chapterID && profileSaveOwnership.current.owner?.scope === scope;
-    //: on a shared demo person the language is the visitor's. It stays
-    // in this app and is never saved on the shared account; a name change
-    // still saves, with the account's own language left as it was.
-    const sharedDemoPerson = sampleHat !== null;
-    if (sharedDemoPerson) {
+    // Shared names stay seeded. Only the visitor's language can change here,
+    // and that preference belongs to this demo visit rather than the account.
+    if (sampleHat) {
       if (!current()) return 'changed';
       chooseDemoVisitorLanguage(input.language);
       demoLanguageChosen.current = true;
-      if (input.firstName.trim() === dashboard.member.firstName && input.fullName.trim() === dashboard.member.fullName) {
-        setDashboard((shown) => shown?.member.id === session.user.id ? { ...shown, member: shownDemoMember(true, shown.member) } : shown);
-        setMemberLanguage(input.language);
-        await haptics.success();
-        return current() ? 'current' : 'changed';
-      }
+      setDashboard((shown) => current() && shown?.member.id === session.user.id
+        ? { ...shown, member: shownDemoMember(true, shown.member) }
+        : shown);
+      setMemberLanguage(input.language);
+      await haptics.success();
+      return current() ? 'current' : 'changed';
     }
-    const accountLanguage = sharedDemoPerson && demoPersonSavedLanguage.current?.userID === session.user.id
-      ? demoPersonSavedLanguage.current.language : null;
-    const accountInput = accountLanguage ? { ...input, language: accountLanguage } : input;
-    const savedMember = await updateMemberProfile(session.user.id, accountInput);
-    const member = sharedDemoPerson ? shownDemoMember(true, savedMember) : savedMember;
+    const member = await updateMemberProfile(session.user.id, input);
     if (!current() || member.id !== session.user.id) return 'changed';
     const available = profileSaveOwnership.current.available;
     if (available) setDashboard((dashboard) => current() && profileSaveOwnership.current.available && dashboard?.member.id === session.user.id ? { ...dashboard, member } : dashboard);
@@ -3072,13 +3467,13 @@ export function AppProvider({ children }: PropsWithChildren) {
     return !current() ? 'changed' : profileSaveOwnership.current.available ? 'current' : 'unavailable';
   }, [dashboard, mode, session, sampleHat, captureAccountSessionGuard, currentReadChapter]);
 
-  const askCompass = useCallback(async (question: string, history: CompassMessage[], writer = captureSessionWriter(session)) => {
+  const askCompass = useCallback(async (question: string, history: CompassMessage[], writer = captureSessionWriter(session), page: string | null = null) => {
     if (mode === 'preview') {
       await haptics.impact();
       return previewCompassReply(question);
     }
     const current = captureAuthenticatedSessionGuard();
-    const reply = await sendCompassQuestion(writer, question, history);
+    const reply = await sendCompassQuestion(writer, question, history, page);
     if (await writer.isCurrent() && current()) await haptics.success();
     return reply;
   }, [mode, session, captureAuthenticatedSessionGuard]);
@@ -3088,11 +3483,20 @@ export function AppProvider({ children }: PropsWithChildren) {
   // the device can actually verify, not on the direction of the change, so a
   // device that has lost its enrollment can still be turned off (there is no
   // enrolled biometric left to authenticate against) while turning it on there
-  // stays refused.
-  const setBiometricLock = useCallback(async (enabled: boolean) => {
-    const available = await biometricsAvailable();
-    if (enabled && !available) return false;
-    if (available && !(await authenticateForUnlock())) return false;
+  // stays refused. A phone whose Face ID permission was refused still confirms
+  // with its passcode before the lock is turned off (#14413); only a phone
+  // with no screen lock at all has nothing to ask.
+  const setBiometricLock = useCallback(async (enabled: boolean, language: NativeLanguage) => {
+    try {
+      const available = await biometricsAvailable();
+      if (enabled && !available) return false;
+      const confirmable = available || await deviceCanConfirmOwner();
+      if (confirmable && !(await authenticateForUnlock(language))) return false;
+    } catch {
+      // A failed device check is not proof that there is no screen lock.
+      // Keep the preference and let Account show its confirmation notice.
+      return false;
+    }
     await saveBiometricLockPreference(enabled);
     biometricLockEnabledRef.current = enabled;
     setBiometricLockEnabled(enabled);
@@ -3101,8 +3505,8 @@ export function AppProvider({ children }: PropsWithChildren) {
     return true;
   }, []);
 
-  const unlock = useCallback(async () => {
-    const success = await authenticateForUnlock();
+  const unlock = useCallback(async (language: NativeLanguage) => {
+    const success = await authenticateForUnlock(language);
     if (success) {
       setLocked(false);
       await haptics.success();
@@ -3120,10 +3524,35 @@ export function AppProvider({ children }: PropsWithChildren) {
     : mode === 'authenticated'
       ? organizationStaffScope?.organizationID ?? selectedMembership?.organizationID ?? null
       : null;
+  const [regionalSnapshot, setRegionalSnapshot] = useState<{
+    organizationID: string; userID: string; formats: OrganizationRegionalFormats | null;
+  } | null>(null);
+  const regionalFormats = regionalSnapshot && regionalSnapshot.organizationID === organizationID &&
+    regionalSnapshot.userID === session?.user.id ? regionalSnapshot.formats : null;
+  useEffect(() => {
+    if (!session || !organizationID) return;
+    let active = true;
+    void (async () => {
+      try {
+        const response: { data: unknown; error: unknown } = await createCapturedSessionRpcClient(session).rpc('get_organization_regional_formats', {
+          p_organization_id: organizationID,
+        });
+        if (active) setRegionalSnapshot({ organizationID, userID: session.user.id,
+          formats: response.error ? null : readOrganizationRegionalFormats(response.data) });
+      } catch {
+        if (active) setRegionalSnapshot(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [organizationID, session]);
   //: the pseudonymous analytics identity follows the signed-in member.
   const analyticsUserID = mode === 'authenticated' ? session?.user.id ?? null : null;
   useEffect(() => {
     void setNativeAnalyticsMember(analyticsUserID ? { userID: analyticsUserID, organizationID } : null);
+  }, [analyticsUserID, organizationID]);
+  // #16465: the kept list of blocked people belongs to one account and one union.
+  useEffect(() => {
+    if (analyticsUserID) void openBlockedPeople(analyticsUserID, organizationID);
   }, [analyticsUserID, organizationID]);
   const staffScopeAvailable = organizationStaffScope !== null;
   const liveStaffRoles = deriveLiveStaffRoles({
@@ -3139,17 +3568,67 @@ export function AppProvider({ children }: PropsWithChildren) {
     && staffRolePick?.userID === session.user.id && staffRolePick.sessionID === staffRoleSessionID
     && staffRoleChoices.includes(staffRolePick.role) ? staffRolePick.role : null;
   const { organizationRoles, chapterRoles, authorizedRoles } = narrowLiveStaffRoles(liveStaffRoles, chosenStaffRole);
+  const noticeChapter = selectedMembership?.chapterID;
+  const noticeScope = mode === 'authenticated' && session && staffRoleSessionID && !sessionRestricted
+    && organizationID && selectedMembership?.organizationID === organizationID
+    && !assuranceUnavailable && !locked && !privacyCovered && noticeChapter && noticeChapter === dashboard?.member.chapterID
+    && chapterRoles.includes('coordinator') && authorizedRoles.length === 1
+    ? JSON.stringify([session.user.id, staffRoleSessionID, organizationID, noticeChapter]) : null;
+  const [confirmedNoticeScope, setConfirmedNoticeScope] = useState<string | null>(null);
+  const noticeLookups = useRef({ issued: 0, decided: 0 });
+  useEffect(() => {
+    setConfirmedNoticeScope(null);
+    // Retire every outstanding lookup, even if the same scope returns.
+    const lookups = noticeLookups.current;
+    return () => { lookups.decided = lookups.issued; };
+  }, [noticeScope]);
+  useEffect(() => {
+    const client = noticeScope && !refreshing ? getSupabaseClient() : null;
+    if (client && noticeScope) {
+      const lookups = noticeLookups.current;
+      const request = ++lookups.issued;
+      // A newer confirmation or refusal wins. Starting a refresh or failing
+      // offline says nothing about access and must not silence a refusal.
+      const decide = (allowed: boolean) => {
+        if (request <= lookups.decided) return;
+        lookups.decided = request;
+        setConfirmedNoticeScope(allowed ? noticeScope : null);
+      };
+      loadNoticeAudiences(client, { role: 'coordinator', chapterId: noticeChapter }).then((choices) => {
+        decide(choices.length > 0);
+      }).catch((error: unknown) => {
+        if (isReadRefusal(error) || (error instanceof Error && 'accessMissing' in error && error.accessMissing === true)) {
+          decide(false);
+        }
+      });
+    }
+  }, [noticeScope, noticeChapter, refreshing]);
+  const coordinatorNotices = !!noticeScope && confirmedNoticeScope === noticeScope;
   const directAudience: NativeDirectAudience = mode === 'authenticated'
     ? nativeDirectAudience({ previewHat: null, sampleHat, chosenStaffRole, authorizedRoles })
     : 'member';
-  setNativeDirectAudience(mode === 'authenticated' ? directAudience : 'member');
   const appliedDirectAudience = useRef<NativeDirectAudience | null>(null);
+  // Ledger 595: while the staff scope is cleared for its own reload, the
+  // inbox keeps the audience already applied (see staffScopeHold).
+  const holdingDirectAudience = mode === 'authenticated' && staffScopeHold === 'holding' && organizationStaffScope === null;
+  const heldDirectAudience = holdingDirectAudience ? appliedDirectAudience.current : null;
+  setNativeDirectAudience(mode === 'authenticated' ? heldDirectAudience ?? directAudience : 'member');
   useEffect(() => {
     if (mode !== 'authenticated' || !session) {
       appliedDirectAudience.current = null;
+      // clearProtectedState also ends the hold; this covers the other ways
+      // out of a signed-in session.
+      setStaffScopeHold('none');
       setNativeDirectAudience('member');
       return;
     }
+    if (holdingDirectAudience && appliedDirectAudience.current !== null) {
+      setNativeDirectAudience(appliedDirectAudience.current);
+      return;
+    }
+    const holdJustEnded = staffScopeHold === 'released';
+    // Functional, so a hold set after this render is not overwritten.
+    if (holdJustEnded) setStaffScopeHold((hold) => (hold === 'released' ? 'none' : hold));
     setNativeDirectAudience(directAudience);
     const previousAudience = appliedDirectAudience.current;
     appliedDirectAudience.current = directAudience;
@@ -3163,10 +3642,14 @@ export function AppProvider({ children }: PropsWithChildren) {
     const cleared = replaceDirectRows(conversationUnreadStore.conversations() ?? [], []);
     conversationUnreadStore.publish(cleared);
     setDashboard((previous) => (previous ? { ...previous, conversations: cleared } : previous));
+    // Ledger 1191: the newest read settled without a staff scope (unavailable
+    // or failed). The inbox drops to member, but another read now would only
+    // race that outcome; the next poll or refresh brings the member rows.
+    if (holdJustEnded && !staffScopeAvailable) return;
     void fetchDashboard(session).catch(() => undefined);
-  }, [directAudience, fetchDashboard, mode, session]);
+  }, [directAudience, fetchDashboard, holdingDirectAudience, mode, session, staffScopeAvailable, staffScopeHold]);
   const chooseStaffRole = useCallback((role: MobileStaffRole | null) => {
-    //  r1s1: the whole choice is behind the door. A callback of a gone
+    //  The whole choice is behind the door. A callback of a gone
     // instance or an earlier login saves no role and removes no held work.
     if (!session || !doorOpen(session)) return;
     const userID = session.user.id;
@@ -3175,16 +3658,51 @@ export function AppProvider({ children }: PropsWithChildren) {
     setStaffRolePick(role && staffRoleSessionID ? { userID, sessionID: staffRoleSessionID, role } : null);
   }, [doorOpen, session, staffRoleSessionID, staffRolePick]);
 
-  const visibleDashboard = dashboard;
+  const demoNotificationReads = sampleHat && dashboard?.member.id === session?.user.id ? sharedDemoVisit?.notificationReads : undefined;
+  const unreadDirectEnabled = mode === 'authenticated' && !storeDemo && Boolean(dashboard) && (heldDirectAudience ?? directAudience) === 'member';
+  const unreadDirect = useUnreadDirectConversations(session?.user.id ?? null,
+    JSON.stringify([session?.user.id, staffRoleSessionID, organizationID, dashboard?.member.chapterID, sampleHat, chosenStaffRole, directAudience]),
+    dashboard?.conversations,
+    unreadDirectEnabled);
+  // A committee member's Home reads urgent alerts whenever the dashboard is
+  // replaced (#16076), so for that role every check goes on replacing it. The
+  // lists of Home and My work do not depend on the object (workspaceReading.ts).
+  conversationsUnchanged.current = (next) => dashboard !== null && (heldDirectAudience ?? directAudience) !== 'steward'
+    && sameConversations(dashboard.conversations, next) && (!unreadDirectEnabled || unreadDirectFits(next, unreadDirect));
+  // Project the visit over a fresh server snapshot, including read marks
+  // on rows that fell outside the dashboard's recent window. Apart from the
+  // unread counts, so those do not make a new list of notices.
+  const visible = useMemo(() => (dashboard && demoNotificationReads ? applyDemoNotificationReads(dashboard, demoNotificationReads) : dashboard),
+    [dashboard, demoNotificationReads]);
+  const visibleDashboard = useMemo(() => (
+    visible && unreadDirectEnabled && unreadDirect.status === 'ready'
+      // The inbox pager derives its cursor from this window's last row.
+      // Older unread rows belong to Catch up and the badge, never that seed.
+      ? { ...visible, conversations: mergeUnreadDirectConversations(visible.conversations, unreadDirect.rows, unreadDirect.complete, { preserveWindow: true }) }
+      : visible
+  ), [visible, unreadDirect.rows, unreadDirect.status, unreadDirect.complete, unreadDirectEnabled]);
+  useEffect(() => {
+    if (mode === 'authenticated' && unreadDirect.status === 'ready' && visibleDashboard) {
+      conversationUnreadStore.publish(unreadDirectEnabled
+        ? mergeUnreadDirectConversations(visibleDashboard.conversations, unreadDirect.rows, unreadDirect.complete)
+        : visibleDashboard.conversations);
+    }
+  }, [mode, unreadDirect.status, unreadDirect.rows, unreadDirect.complete, unreadDirectEnabled, visibleDashboard]);
+  // The code can also be asked for before any list was read: by a renewed token
+  // or on the return to the app. In a sign-in that was open here it is the same wait.
+  const codeAskedInOpenSession = mode === 'mfaRequired' && session !== null && staffRoleSessionID !== null
+    && lastAuthenticatedUserIDRef.current === session.user.id && lastAuthenticatedSessionIDRef.current === staffRoleSessionID;
+  const secondStepNeeded = codeAskedInOpenSession || (secondStepAsked !== null && secondStepAsked === staffRoleSessionID);
   const profileOwnerFacts = resumeDraftOwnerFacts({ mode, session, organizationID, dashboard: visibleDashboard,
-    chapterMemberships, authorizedRoles, chapterRoles, organizationRoles, chosenStaffRole, assuranceUnavailable, refreshing, resumeDraftReads }, profileSaveOwnership.current.owner);
+    chapterMemberships, authorizedRoles, chapterRoles, organizationRoles, chosenStaffRole, assuranceUnavailable, secondStepNeeded, refreshing, resumeDraftReads }, profileSaveOwnership.current.owner);
   profileSaveOwnership.current = {
     owner: profileOwnerFacts.checkingSamePerson && !profileOwnerFacts.knownScopeChange ? profileSaveOwnership.current.owner : profileOwnerFacts,
     available: !profileOwnerFacts.checking,
   };
-  syncResumeDraftContext({ mode, session, organizationID, dashboard: visibleDashboard,
-    chapterMemberships, authorizedRoles, chapterRoles, organizationRoles, chosenStaffRole, assuranceUnavailable, refreshing, resumeDraftReads });
+  syncResumeDraftContext({ mode, session, sessionID: staffRoleSessionID, organizationID, dashboard: visibleDashboard,
+    chapterMemberships, authorizedRoles, chapterRoles, organizationRoles, chosenStaffRole, assuranceUnavailable, secondStepNeeded, refreshing, resumeDraftReads });
   const visibleSignOutError = globalSignOutIncompleteSignedOut ? globalSignOutIncompleteSignedOutMessage(signOutError) : signOutError;
+  const privacyCoverLanguage = usePrivacyCoverLanguage(session?.user.id ?? null, memberLanguage ?? visibleDashboard?.member.language);
   const signedOutNotice = mode === 'signedOut' ? (signedOutElsewhere ? SIGNED_OUT_ELSEWHERE_NOTICE : signInNotice) : null;
   // A refresh can rotate tokens while the same retry awaits user/MFA/RLS.
   // Keep that session busy, without passing the state to a replacement login.
@@ -3192,23 +3710,26 @@ export function AppProvider({ children }: PropsWithChildren) {
     && session.user.id === sessionRetryInFlight.userID
     && (exactSessionIdentityMatches(sessionRetryInFlight, exactSessionIdentity(session))
       || accessTokensShareSessionLineage(sessionRetryInFlight.accessToken, session.access_token)));
+  const notificationHistoryScope = JSON.stringify([
+    mode, session?.user.id, staffRoleSessionID, organizationID, visibleDashboard?.member.chapterID, sampleHat, storeDemo, privacyCovered,
+  ]);
 
   const value = useMemo<AppContextValue>(() => ({
     sharedDemoVisit,
     deletionOutcome, deletionCleanup, deleteAccount, retryDeletionCleanup, acknowledgeDeletion,
-    mode, session, dashboard: visibleDashboard, memberLanguage, refreshing, resumeDraftReads, offlineDraftsReady, error, locked, privacyCovered, assuranceUnavailable, assuranceUnavailableReason, signOutError: visibleSignOutError, signedOutNotice, signOutBusy, biometricLockEnabled,
-    biometricAvailable, previewAllowed, chapterMemberships, confirmedMembershipScope, organizationID, organizationRoles, chapterRoles, duesContext, staffScopeAvailable, authorizedRoles, staffRoleChoices, chosenStaffRole, chooseStaffRole,
+    mode, session, dashboard: visibleDashboard, unreadDirect, memberLanguage, refreshing, resumeDraftReads, offlineDraftsReady, error, locked, privacyCovered, privacyCoverLanguage, assuranceUnavailable, secondStepNeeded, assuranceUnavailableReason, signOutError: visibleSignOutError, signedOutNotice, signOutBusy, biometricLockEnabled,
+    biometricAvailable, previewAllowed, chapterMemberships, confirmedMembershipScope, organizationID, regionalFormats, organizationRoles, chapterRoles, coordinatorNotices, duesContext, staffScopeAvailable, authorizedRoles, staffRoleChoices, chosenStaffRole, chooseStaffRole,
     previewHat, previewShell, previewDesk, previewWidgetLayout, setPreviewWidgetLayout, signInWithPassword, enterSample, sampleEntryBusy, sampleHat, liveSampleBackend, switchSampleHat, storeDemo, enterStoreDemo, exitStoreDemo, storeDemoExitBusy, updatePassword, switchChapter, refreshChapterMemberships, setChapterPinned, verifyMfa, beginMfaRecovery, finishMfaRecovery, confirmMfaRecoveryGlobalSignOut, retrySessionAuthentication, enterPreview,
-    switchPreviewHat, setPreviewShell, startPreviewConversation, sendPreviewMessage, previewThread, signOut: serializedSignOut, refresh,
-    setNotificationRead, saveProfile, askCompass, setBiometricLock, refreshBiometricAvailability, unlock, captureAuthenticatedSessionGuard, captureAccountSessionGuard,
+    switchPreviewHat, setPreviewShell, startPreviewConversation, sendPreviewMessage, previewThread, signOut: serializedSignOut, refresh, refreshMyCases,
+    notificationHistoryScope, setNotificationRead, saveProfile, askCompass, setBiometricLock, refreshBiometricAvailability, unlock, captureAuthenticatedSessionGuard, captureAccountSessionGuard,
     sessionRestricted, sessionRestrictionPending, stepUpWithPassword, sessionRetryBusy, conversationPollIntervalMs: unreadPollInterval,
     conversationPollConnected: lowData.signals.connected !== false,
   }), [
     sharedDemoVisit,
     deletionOutcome, deletionCleanup, deleteAccount, retryDeletionCleanup, acknowledgeDeletion,
-    mode, session, visibleDashboard, memberLanguage, refreshing, resumeDraftReads, offlineDraftsReady, error, locked, privacyCovered, assuranceUnavailable, assuranceUnavailableReason, visibleSignOutError, signedOutNotice, signOutBusy, biometricLockEnabled,
-    biometricAvailable, previewAllowed, chapterMemberships, confirmedMembershipScope, organizationID, organizationRoles, chapterRoles, duesContext, staffScopeAvailable, authorizedRoles, staffRoleChoices, chosenStaffRole, chooseStaffRole, previewHat, previewShell, previewDesk, previewWidgetLayout, setPreviewWidgetLayout, signInWithPassword, enterSample, sampleEntryBusy, sampleHat, liveSampleBackend, switchSampleHat, storeDemo, enterStoreDemo, exitStoreDemo, storeDemoExitBusy, updatePassword, switchChapter, refreshChapterMemberships, setChapterPinned, verifyMfa, beginMfaRecovery, finishMfaRecovery, confirmMfaRecoveryGlobalSignOut, retrySessionAuthentication, enterPreview,
-    switchPreviewHat, setPreviewShell, startPreviewConversation, sendPreviewMessage, previewThread, serializedSignOut, refresh, setNotificationRead,
+    mode, session, visibleDashboard, unreadDirect, memberLanguage, refreshing, resumeDraftReads, offlineDraftsReady, error, locked, privacyCovered, privacyCoverLanguage, assuranceUnavailable, secondStepNeeded, assuranceUnavailableReason, visibleSignOutError, signedOutNotice, signOutBusy, biometricLockEnabled,
+    biometricAvailable, previewAllowed, chapterMemberships, confirmedMembershipScope, organizationID, regionalFormats, organizationRoles, chapterRoles, coordinatorNotices, duesContext, staffScopeAvailable, authorizedRoles, staffRoleChoices, chosenStaffRole, chooseStaffRole, previewHat, previewShell, previewDesk, previewWidgetLayout, setPreviewWidgetLayout, signInWithPassword, enterSample, sampleEntryBusy, sampleHat, liveSampleBackend, switchSampleHat, storeDemo, enterStoreDemo, exitStoreDemo, storeDemoExitBusy, updatePassword, switchChapter, refreshChapterMemberships, setChapterPinned, verifyMfa, beginMfaRecovery, finishMfaRecovery, confirmMfaRecoveryGlobalSignOut, retrySessionAuthentication, enterPreview,
+    switchPreviewHat, setPreviewShell, startPreviewConversation, sendPreviewMessage, previewThread, serializedSignOut, refresh, refreshMyCases, notificationHistoryScope, setNotificationRead,
     saveProfile, askCompass, setBiometricLock, refreshBiometricAvailability, unlock, captureAuthenticatedSessionGuard, captureAccountSessionGuard,
     sessionRestricted, sessionRestrictionPending, stepUpWithPassword, sessionRetryBusy, unreadPollInterval, lowData.signals.connected,
   ]);

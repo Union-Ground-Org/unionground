@@ -1130,8 +1130,8 @@ describe("listMemberSessions", () => {
   });
 });
 
-// BUG-UG-SIGN-OUT-EVERYWHERE-OTHER-DEVICE-STALE-20261103 (#6885), gate
-// r3s1: a session the revocation watcher already proved absent goes straight
+// BUG-UG-SIGN-OUT-EVERYWHERE-OTHER-DEVICE-STALE-20261103, #6885:
+// a session the revocation watcher already proved absent goes straight
 // to the local cleanup, so a prepare call that never answers cannot hold it.
 describe("signOutSafely with a session already proved absent", () => {
   const userID = "00000000-0000-4000-8000-000000006885";

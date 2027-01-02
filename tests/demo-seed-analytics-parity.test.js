@@ -77,7 +77,7 @@ describe("analytics SAMPLE seed completion", () => {
     }
   });
 
-  it("seeds and removes a rolling 36-month health history for every lane chapter", () => {
+  it("seeds and removes a rolling 36-month health history for every lane campaign", () => {
     const sql = migration();
     expect(sql).toContain("create table private.demo_seed_analytics_health_rows");
     expect(sql).toContain("public.chapter_health_snapshots");

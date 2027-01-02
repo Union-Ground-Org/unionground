@@ -6,7 +6,7 @@ import { RootErrorBoundary } from "../src/components/RootErrorBoundary.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
 
-// Gate round 1 on #8669 (UX-UG-SIGN-IN-FORM-WITH-ORBIT-STORY-SIDE-20261113):
+// #8669, UX-UG-SIGN-IN-FORM-WITH-ORBIT-STORY-SIDE-20261113:
 // at desktop width a failed download of the decorative orbit must leave the
 // sign-in form in place. The orbit module's import rejects here as a chunk
 // that will not load does; the screen sits under the real root boundary, as

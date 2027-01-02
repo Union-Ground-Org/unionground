@@ -1,20 +1,39 @@
+import { adjustedWorkloadPeriod } from "../lib/workloadPeriod.js";
 import { useRoutedTab, RoutedTabLink } from "../components/WorkspacePages.jsx";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { csvEscape } from "../lib/csvEscape.js";
+import { formatCount } from "../lib/formatCount.js";
 import { Bot } from "lucide-react";
+import { useKeptSend } from "../lib/keptSend.js";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { dateTimeFormat, localeFor } from "../lib/i18n.js";
+import { homeViewerTimeZone } from "../lib/homeFeed.js";
+import { formatExportMoment, groupTimeZone, zoneDay } from "../lib/zoneTime.js";
+import { useZoneCalendarDay } from "../lib/useZoneCalendarDay.js";
+import { workloadReminderSaveFailureText } from "../lib/i18n/workloadReminderSave.js";
 import { EmptyState } from "../components/Primitives.jsx";
 import { FlowValue } from "../components/FlowValue.jsx";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import { WORKLOAD_CATEGORY_KEYS, shownWorkloadCategories } from "../lib/workloadCategories.js";
-import { WorkloadConfiguredEntry } from "../components/WorkloadConfiguredEntry.jsx";
+import { useWorkloadEntrySend, WorkloadConfiguredEntry, workloadEntryChanged } from "../components/WorkloadConfiguredEntry.jsx";
 import { WorkloadConfiguredHistory } from "../components/WorkloadConfiguredHistory.jsx";
 import { configuredWorkloadCategories, emptyWorkloadDraft, hasOriginalWorkloadCounts } from "../lib/workloadConfiguration.js";
+import { workloadLogDate } from "../lib/workloadLogDate.js";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
+import { memberDataInLanguage } from "../lib/memberApi.js";
+import { isOfflineError, isRequestTimeoutError } from "../lib/outbox.js";
 import { UnitWorkflowChoice, useUnitWorkflow } from "../features/chapterAccess/UnitWorkflowChoice.jsx";
+import { timeZoneChoices, useGroupTimeZones, useGroupTimeZonesReady, usePersonTimeZone, zoneChoicesKeeping, zonePlaceLabel } from "../lib/groupTimeZones.js";
 import { BOOKING_TIME_ZONES } from "../lib/appointmentDetailsApi.js";
 import { formatZoneInstant } from "../lib/zoneTime.js";
+import { duringTypedTextWrite, useStepUpText } from "../lib/stepUpText.js";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "./workload-tabs.css";
+import "./fern-workload.css";
+import "./workloadButtons.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // GAP-804 — member "Workload log". A ~10-second self-report form (Submit), the
 // member's own past logs (History), anonymized collective aggregates (Stats),
@@ -22,8 +41,7 @@ import { formatZoneInstant } from "../lib/zoneTime.js";
 // browsable; only chapter aggregates surface once enough members have logged
 // (K=25), and only winsorized average/median/p90 summaries are shown — never
 // exact contributor counts, per-member data or ranks. All copy flows
-// through t(); no data leaves via network here (the parent owns onLogWork); the
-// only browser API used is the CSV Blob download in History.
+// through t(); the parent owns the scoped read and write callbacks.
 //
 // Wave 2c: restyled to the design prototype's pg.workload (Union Base
 // Site.dc.html 3997-4147) with the page's own in-page header (the global
@@ -53,8 +71,21 @@ function zeroCounts() {
   return CATEGORY_KEYS.reduce((acc, key) => ({ ...acc, [key]: 0 }), {});
 }
 
-export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, personalReminders = null, statsGate = null, unitSettingsApi = null }) {
+const emptyLog = () => ({
+  counts: zeroCounts(), weeklyAssigned: 0, employment: "full_time", ptHours: 20, onPlan: false, otWorked: false, otHours: 0,
+  noIntake: false, halfDay: false, leave: "none", leaveTiming: null, note: "", workedOn: "", hoursWorked: "",
+});
+
+function entryForDisplay(entry, lang, viewerZone) {
+  const row = entry.timeZone ? entry : { ...entry, timeZone: viewerZone };
+  return { ...row, dateLabel: workloadLogDate(row, lang, "short", { year: "numeric" }) };
+}
+
+const WORKLOAD_NOTE = "workload-note";
+
+export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, onLoadHistory, personalReminders = null, statsGate = null, unitSettingsApi = null }) {
   const { t, lang } = useLang();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   const [tab, setTab] = useRoutedTab("workload", "submit");
   // REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030: an
   // address like /m/workload?tab=reminders opens that tab.
@@ -71,16 +102,23 @@ export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, per
   // the selected section) — so owning the thirteen fields here keeps a live
   // consumer across History/Stats/Reminders hops and browser Back, and the
   // unselected section's form, effects and live regions are truly absent.
-  // Leaving the workload view entirely still unmounts this parent and lets
-  // the store drop the draft, exactly as before the tab rebuild.
+  // Leaving the workload view entirely lets the store drop the draft; the
+  // keeper below holds it for the way back.
   const draft = useWorkloadDraft();
+  // Joined here, not in the Submit tab, so the note is kept from any tab.
+  useStepUpText(WORKLOAD_NOTE, () => (draft.note.trim() ? draft.note : null), (kept) => draft.setNote((current) => current || kept));
   const unitWorkflow = useUnitWorkflow(unitSettingsApi, `${data.member?.id}:${data.member?.chapterId}:${data.member?.organizationId}`, data.member);
   const unitEnabled = unitSettingsApi && !unitWorkflow.context?.legacy;
   const [unitSaveBusy, setUnitSaveBusy] = useState(false);
 
   const workload = data.workload || {};
-  const entries = workload.entries || [];
+  const historyCursor = onLoadHistory ? workload.historyCursor : null;
+  const viewerZone = homeViewerTimeZone(useGroupTimeZones()?.zones, data.member?.chapterId);
+  const entries = useMemo(() => (workload.entries || []).map((entry) => entryForDisplay(entry, lang, viewerZone)),
+    [workload.entries, lang, viewerZone]);
   const stats = workload.stats || { enoughData: false };
+  const lastLabel = entries[0]?.dateLabel;
+  const showLatestInHero = fern && tab === "submit" && Boolean(lastLabel);
   const shownKeys = shownWorkloadCategories(workload.categories);
   const configuration = unitEnabled ? unitWorkflow.context?.effective?.configuration : workload.configuration;
   const configured = unitEnabled ? unitWorkflow.ready : configuration?.version > 0;
@@ -90,16 +128,43 @@ export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, per
   const configuredCategories = configuredWorkloadCategories(workload.configuration, lang);
   const statsKeys = configuredCategories ? configuredCategories.map((category) => category.key) : shownKeys;
   const categoryName = (key) => configuredCategories?.find((category) => category.key === key)?.name ?? t(`workload.cat.${key}`);
-  const configuredHistory = configured || entries.some((entry) => entry.configurationSnapshot?.version > 0);
-  // Keep a live draft owner while the selected tab's form is unmounted.
-  // Each organization/version has its own draft for this view's lifetime.
-  const [configuredDrafts, setConfiguredDrafts] = useState({});
+  // What a menu press keeps, and what became of a log that was being sent
+  // (keptSend.js). Both live here, above the tabs, so an answer is also heard
+  // while another tab is open.
+  const [logged, setLogged] = useState({ result: null, error: null });
+  const logSend = useKeptSend(configured ? null : "workload.log", {
+    read: () => (draft.isEmpty ? null : draft.values),
+    restore: draft.restore,
+    label: () => t("workload.leaveEntry"),
+    reset: () => { draft.reset(); setLogged({ result: null, error: null }); },
+    same: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    ended: ({ saved, error, result }, sent) => {
+      if (!saved) {
+        // The daily cap is the one refusal a member can act on, so it gets its
+        // own sentence; every other failure keeps the generic one.
+        setLogged({ result: null, error: t(error?.details === "workload_daily_limit" ? "rpcError.workload_daily_limit" : error?.code === "worked_hours" ? "workload.hoursInvalid" : "workload.submitFailed") });
+        return;
+      }
+      if (JSON.stringify(draft.values) === JSON.stringify(sent)) draft.reset();
+      // The demo twin returns a truthy result WITHOUT a receipt (demo
+      // receipts must never look verifiable), so branch on the code itself,
+      // not on mere truthiness.
+      setLogged({ error: null, result: result?.receiptCode ? { code: result.receiptCode, remaining: result.remainingToday } : { demo: true } });
+    },
+  });
+  // Each organization, unit and version has its own draft.
+  const [configuredWords, setConfiguredWords] = useState(null);
   const configuredScope = `${configuration?.organizationId}:${configuration?.unitId}:${configuration?.version}:${configuration?.settingsRevision}`;
-  const configuredDraft = configured ? configuredDrafts[configuredScope] || emptyWorkloadDraft(configuration.definition) : null;
-  const changeConfiguredDraft = (update) => setConfiguredDrafts((current) => ({
-    ...current,
-    [configuredScope]: typeof update === "function" ? update(current[configuredScope] || emptyWorkloadDraft(configuration.definition)) : update,
-  }));
+  const configuredDraft = configured ? configuredWords || emptyWorkloadDraft(configuration.definition) : null;
+  const changeConfiguredDraft = (update) => setConfiguredWords((current) => (typeof update === "function" ? update(current || emptyWorkloadDraft(configuration.definition)) : update));
+  const entrySend = useWorkloadEntrySend(configured ? `workload.entry:${configuredScope}` : null, {
+    read: () => (configuredDraft && workloadEntryChanged(configuration.definition, configuredDraft, emptyWorkloadDraft(configuration.definition)) ? configuredDraft : null),
+    restore: setConfiguredWords,
+    label: () => t("workload.leaveEntry"),
+    reset: () => setConfiguredWords(null),
+    same: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    saved: (sent) => setConfiguredWords((now) => (JSON.stringify(now) === JSON.stringify(sent) ? null : now)),
+  });
 
   const tabs = [
     { id: "submit", label: t("workload.tab.submit") },
@@ -109,19 +174,24 @@ export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, per
   ];
 
   return (
-    <div className="screen">
+    <div className={fern ? "screen fern-workload" : "screen"}>
       <header className="mwl-head">
         <div className="mwl-head__copy">
           <h1 className="mwl-title">{t("nav.workload")}</h1>
-          <p className="mwl-sub">{t("mwl.sub")}</p>
         </div>
         {onAssistant && (
-          <button type="button" className="icon-button" aria-label={t("header.assistant")} onClick={onAssistant}>
+          <button type="button" className="icon-button" aria-label={t("header.assistant")} title={t("header.assistant")} onClick={onAssistant}>
             <Bot size={19} />
           </button>
         )}
+        {showLatestInHero && (
+          <dl className="fern-workload-figure">
+            <dt>{t("mwl.lastSubmitted")}</dt>
+            <dd>{lastLabel}</dd>
+          </dl>
+        )}
       </header>
-      {unitEnabled && <UnitWorkflowChoice workflow={unitWorkflow} pending={unitSaveBusy} />}
+      {unitEnabled && <UnitWorkflowChoice workflow={unitWorkflow} pending={unitSaveBusy || entrySend.waiting} />}
 
       {/* aria-pressed, not a tab role — see AuthScreen.jsx. */}
       <div className="mwl-tabs" role="group" aria-label={t("nav.workload")}>
@@ -138,20 +208,23 @@ export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, per
         ))}
       </div>
 
-      {tab === "submit" && configured && <section className="mwl-body"><WorkloadConfiguredEntry key={configuredScope} configuration={configuration} onSave={onLogWork} draft={configuredDraft} onDraftChange={changeConfiguredDraft} onBusyChange={setUnitSaveBusy} /></section>}
+      {tab === "submit" && configured && <section className="mwl-body"><WorkloadConfiguredEntry key={configuredScope} configuration={configuration} onSave={onLogWork} draft={configuredDraft} onDraftChange={changeConfiguredDraft} sending={entrySend} onBusyChange={setUnitSaveBusy} /></section>}
       {tab === "submit" && !configured && !unitEnabled && (
-        <SubmitTab t={t} onLogWork={onLogWork} entries={entries} draft={draft} shownKeys={shownKeys} />
+        <SubmitTab t={t} onLogWork={onLogWork} lastLabel={showLatestInHero ? null : lastLabel} draft={draft} shownKeys={shownKeys} sending={logSend} logged={logged} setLogged={setLogged} />
       )}
-      {tab === "history" && (configuredHistory
-        ? <WorkloadConfiguredHistory entries={entries} configuration={configuration || entries.find((entry) => entry.configurationSnapshot?.definition)?.configurationSnapshot} unitContext={unitEnabled ? unitWorkflow.context : null} requireUnitContext={Boolean(unitEnabled)} onSave={onLogWork} />
-        : <HistoryTab t={t} entries={entries} shownKeys={shownKeys} />)}
+      {tab === "history" && <WorkloadHistory
+        key={JSON.stringify([data.member?.id, data.member?.organizationId, data.member?.chapterId, historyCursor ?? null])}
+        firstEntries={entries} viewerZone={viewerZone} initialCursor={historyCursor} onLoadHistory={onLoadHistory}
+        configured={configured} configuration={configuration} shownKeys={shownKeys}
+        unitContext={unitEnabled ? unitWorkflow.context : null} requireUnitContext={Boolean(unitEnabled)} onLogWork={onLogWork}
+      />}
       {/* REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030:
           the quarterly survey gate covers the stats it unlocks, not the log,
           its history or reminders. */}
       {tab === "stats" && configured && <p className="xus-note">{t("workload.config.collectiveLimit")}</p>}
       {tab === "stats" && (statsGate
-        ? statsGate(<StatsTab t={t} lang={lang} stats={stats} entries={entries} shownKeys={statsKeys} categoryName={categoryName} />)
-        : <StatsTab t={t} lang={lang} stats={stats} entries={entries} shownKeys={statsKeys} categoryName={categoryName} />)}
+        ? statsGate(<StatsTab t={t} lang={lang} stats={stats} entries={entries} shownKeys={statsKeys} categoryName={categoryName} fern={fern} />)
+        : <StatsTab t={t} lang={lang} stats={stats} entries={entries} shownKeys={statsKeys} categoryName={categoryName} fern={fern} />)}
       {tab === "reminders" && (
         <>
           <RemindersTab
@@ -169,16 +242,15 @@ export function WorkloadView({ data, onAssistant, onLogWork, onSaveReminder, per
 
 /* ---------------------------------------------------------------- Submit tab */
 
-function todayInputValue(now = new Date()) {
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 10);
+function todayInputValue(now = new Date(), timeZone = groupTimeZone()) {
+  return zoneDay(now, timeZone);
 }
 
 // The worked day and hours ride in the entry's sub_details, validated here:
 // a past or current calendar date, and 0 to 24 hours in quarter hours.
-export function workedDetails(workedOn, hoursWorked, now = new Date()) {
+export function workedDetails(workedOn, hoursWorked, now = new Date(), timeZone = groupTimeZone()) {
   const details = {};
-  if (/^\d{4}-\d{2}-\d{2}$/.test(workedOn || "") && workedOn <= todayInputValue(now)) details.workedOn = workedOn;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(workedOn || "") && workedOn <= todayInputValue(now, timeZone)) details.workedOn = workedOn;
   if (hoursWorked !== "" && hoursWorked != null) {
     const hours = Number(hoursWorked);
     if (Number.isFinite(hours) && hours >= 0 && hours <= 24 && Number.isInteger(hours * 4)) details.hoursWorked = hours;
@@ -186,18 +258,20 @@ export function workedDetails(workedOn, hoursWorked, now = new Date()) {
   return details;
 }
 
-// A real calendar date after the device's today: the one dropped day the form
-// names (#9469). Anything else workedDetails drops is left as Main left it.
-export function futureWorkedOn(workedOn, now = new Date()) {
+// A real calendar date after the group's today: the one dropped day the form
+// names. Anything else workedDetails drops is left as Main left it.
+export function futureWorkedOn(workedOn, now = new Date(), timeZone = groupTimeZone()) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(workedOn || "")) return false;
   const [year, month, date] = workedOn.split("-").map(Number);
   const day = new Date(Date.UTC(year, month - 1, date));
-  return day.getUTCMonth() === month - 1 && day.getUTCDate() === date && workedOn > todayInputValue(now);
+  return day.getUTCMonth() === month - 1 && day.getUTCDate() === date && workedOn > todayInputValue(now, timeZone);
 }
 
-function workedLine(t, entry) {
+// The worked-on day is a stored calendar day, shown as a date in the
+// reader's language with its year; a value that is not a date shows as stored.
+function workedLine(t, entry, lang) {
   const parts = [];
-  if (entry.workedOn) parts.push(t("workload.workedOnLine", { date: entry.workedOn }));
+  if (entry.workedOn) parts.push(t("workload.workedOnLine", { date: formatCalendarDay(entry.workedOn, lang) || entry.workedOn }));
   if (entry.hoursWorked != null) parts.push(t("workload.hoursLine", { hours: entry.hoursWorked }));
   return parts.join(" · ");
 }
@@ -224,7 +298,27 @@ function useWorkloadDraft() {
   const [hoursWorked, setHoursWorked] = useDeviceParityState("workload.hoursWorked", "");
   const [confirmClear, setConfirmClear] = useDeviceParityState("workload.confirmClear", false);
 
+  const values = { counts, weeklyAssigned, employment, ptHours, onPlan, otWorked, otHours, noIntake, halfDay, leave, leaveTiming, note, workedOn, hoursWorked };
+  const restore = (kept) => {
+    setCounts(kept.counts);
+    setWeeklyAssigned(kept.weeklyAssigned);
+    setEmployment(kept.employment);
+    setPtHours(kept.ptHours);
+    setOnPlan(kept.onPlan);
+    setOtWorked(kept.otWorked);
+    setOtHours(kept.otHours);
+    setNoIntake(kept.noIntake);
+    setHalfDay(kept.halfDay);
+    setLeave(kept.leave);
+    setLeaveTiming(kept.leaveTiming);
+    setNote(kept.note);
+    setWorkedOn(kept.workedOn);
+    setHoursWorked(kept.hoursWorked);
+    setConfirmClear(false);
+  };
+
   return {
+    values, restore, reset: () => restore(emptyLog()), isEmpty: JSON.stringify(values) === JSON.stringify(emptyLog()),
     counts, setCounts,
     weeklyAssigned, setWeeklyAssigned,
     employment, setEmployment,
@@ -243,7 +337,10 @@ function useWorkloadDraft() {
   };
 }
 
-function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
+function SubmitTab({ t, onLogWork, lastLabel, draft, shownKeys, sending, logged, setLogged }) {
+  const personTimeZone = usePersonTimeZone();
+  const zonesReady = useGroupTimeZonesReady();
+  const clock = useZoneCalendarDay([personTimeZone]);
   const {
     counts, setCounts,
     weeklyAssigned, setWeeklyAssigned,
@@ -262,16 +359,15 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
     confirmClear, setConfirmClear,
   } = draft;
 
-  const [busy, setBusy] = useState(false);
+  const busy = sending.waiting;
   // Synchronous write lock (#8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
+  const { result, error } = logged;
+  const setError = (reason) => setLogged({ result: null, error: reason });
 
   const isPartTime = employment === "part_time";
   const hasLeave = leave !== "none";
-  const lastLabel = entries.length > 0 ? entries[0].dateLabel : null;
 
   function setCount(key, value) {
     setCounts((prev) => ({ ...prev, [key]: value }));
@@ -279,8 +375,7 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
   }
 
   function clearFeedback() {
-    if (result) setResult(null);
-    if (error) setError(null);
+    if (result || error) setLogged({ result: null, error: null });
   }
 
   function pickLeave(id) {
@@ -291,27 +386,10 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
     clearFeedback();
   }
 
-  function resetForm() {
-    setCounts(zeroCounts());
-    setWeeklyAssigned(0);
-    setEmployment("full_time");
-    setPtHours(20);
-    setOnPlan(false);
-    setOtWorked(false);
-    setOtHours(0);
-    setNoIntake(false);
-    setHalfDay(false);
-    setLeave("none");
-    setLeaveTiming(null);
-    setNote("");
-    setWorkedOn("");
-    setHoursWorked("");
-  }
-
   function buildFields() {
     const leaveOpt = LEAVE_OPTIONS.find((o) => o.id === leave) || LEAVE_OPTIONS[0];
     const trimmed = note.trim();
-    const subDetails = workedDetails(workedOn, hoursWorked);
+    const subDetails = workedDetails(workedOn, hoursWorked, new Date(), personTimeZone);
     // A draft kept from before a category was hidden never sends a number the
     // member can no longer see.
     const count = (key) => (shownKeys.includes(key) ? counts[key] : 0);
@@ -344,38 +422,18 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
   }
 
   async function submitNow() {
-    if (busy) return;
-    if (hoursWorked !== "" && workedDetails(workedOn, hoursWorked).hoursWorked === undefined) {
+    if (busy || !zonesReady) return;
+    if (hoursWorked !== "" && workedDetails(workedOn, hoursWorked, new Date(), personTimeZone).hoursWorked === undefined) {
       setError(t("workload.hoursInvalid"));
       return;
     }
     // A real day after today is refused with its reason, not dropped (#9469).
-    if (futureWorkedOn(workedOn)) {
+    if (futureWorkedOn(workedOn, new Date(), personTimeZone)) {
       setError(t("workload.workedOnFuture"));
       return;
     }
-    setBusy(true);
-    setError(null);
-    setResult(null);
-    try {
-      const outcome = await onLogWork(buildFields());
-      // The demo twin returns a truthy result WITHOUT a receipt (demo
-      // receipts must never look verifiable), so branch on the code itself,
-      // not on mere truthiness.
-      if (outcome?.receiptCode) {
-        setResult({ code: outcome.receiptCode, remaining: outcome.remainingToday });
-      } else {
-        setResult({ demo: true });
-      }
-      resetForm();
-      setConfirmClear(false);
-    } catch (error) {
-      // The daily cap is the one refusal a member can act on, so it gets its
-      // own sentence; every other failure keeps the generic one.
-      setError(t(error?.details === "workload_daily_limit" ? "rpcError.workload_daily_limit" : error?.code === "worked_hours" ? "workload.hoursInvalid" : "workload.submitFailed"));
-    } finally {
-      setBusy(false);
-    }
+    setLogged({ result: null, error: null });
+    await sending.send(draft.values, () => duringTypedTextWrite(WORKLOAD_NOTE, () => onLogWork(buildFields()), { sent: (typed) => typed === note }));
   }
 
   return (
@@ -601,7 +659,7 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
             <div className="mwl-worked">
               <label className="mwl-worked__field">
                 <span className="mwl-eyebrow">{t("workload.workedOn")}</span>
-                <input type="date" value={workedOn} max={todayInputValue()} onChange={(event) => { setWorkedOn(event.target.value); clearFeedback(); }} />
+                <input type="date" value={workedOn} max={zonesReady ? todayInputValue(clock, personTimeZone) : undefined} onChange={(event) => { setWorkedOn(event.target.value); clearFeedback(); }} />
               </label>
               <label className="mwl-worked__field">
                 <span className="mwl-eyebrow">{t("workload.hoursWorked")}</span>
@@ -617,7 +675,7 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
             )}
 
             <div className="mwl-actions">
-              <BusyButton type="button" className="mwl-btn mwl-btn--primary" onClick={submit} pending={busy}>
+              <BusyButton type="button" className="mwl-btn mwl-btn--primary" onClick={submit} pending={busy} disabled={!zonesReady} disabledReason={t("workload.clockUnavailable")}>
                 {t("workload.submitCta")}
               </BusyButton>
               {!confirmClear && (
@@ -634,7 +692,7 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
                     type="button"
                     className="mwl-btn mwl-btn--danger"
                     onClick={() => {
-                      resetForm();
+                      draft.reset();
                       setConfirmClear(false);
                       clearFeedback();
                     }}
@@ -650,30 +708,30 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
 
         <div className="mwl-col">
           {result && (
-            <div role="status" className="mwl-card mwl-card--logged">
-              <strong className="mwl-logged__title">
+            <div className="mwl-card mwl-card--logged">
+              <SpokenMessage as="strong" className="mwl-logged__title">
                 {result.demo ? t("toast.workLogged") : t("workload.receipt", { code: result.code })}
-              </strong>
+              </SpokenMessage>
               {!result.demo && (
                 <span className="mwl-logged__body">{t("workload.logAnother", { remaining: result.remaining })}</span>
               )}
             </div>
           )}
+          {lastLabel && (
+            <div className="mwl-card">
+              <strong className="mwl-cardtitle">{t("mwl.lastSubmitted")}</strong>
+              <p className="mwl-side__meta">{lastLabel}</p>
+            </div>
+          )}
           {/* The rate-limit note renders for EVERYONE — its whole audience is
               the member who has not submitted yet, who would never see it if
-              it only lived behind entries.length > 0. */}
-          <div className="mwl-card">
-            {lastLabel && (
-              <>
-                <strong className="mwl-cardtitle">{t("mwl.lastSubmitted")}</strong>
-                <p className="mwl-side__meta">{lastLabel}</p>
-              </>
-            )}
-            <p className="mwl-side__hint">{t("workload.limitNote")}</p>
-          </div>
+              it only lived behind entries.length > 0. It closes the "where
+              does this go" card rather than standing alone in a card of its
+              own. */}
           <div className="mwl-card">
             <strong className="mwl-cardtitle">{t("workload.whereTitle")}</strong>
             <p className="mwl-side__body">{t("workload.whereBody")}</p>
+            <p className="mwl-side__hint">{t("workload.limitNote")}</p>
           </div>
         </div>
       </div>
@@ -683,14 +741,61 @@ function SubmitTab({ t, onLogWork, entries, draft, shownKeys }) {
 
 /* --------------------------------------------------------------- History tab */
 
+function WorkloadHistory({ firstEntries, viewerZone, initialCursor, onLoadHistory, configured, configuration, shownKeys, unitContext, requireUnitContext, onLogWork }) {
+  const { t, lang } = useLang();
+  const [history, setHistory] = useState(() => ({ older: [], cursor: initialCursor, pending: false, error: null }));
+  const loading = useRef(false);
+  const older = memberDataInLanguage({ workload: { entries: history.older } }, lang).workload.entries;
+  const seen = new Set(firstEntries.map((entry) => entry.id));
+  const entries = firstEntries.concat(older.flatMap((entry) => {
+    if (seen.has(entry.id)) return [];
+    seen.add(entry.id);
+    return [entryForDisplay(entry, lang, viewerZone)];
+  }));
+  const configuredHistory = configured || entries.some((entry) => entry.configurationSnapshot?.version > 0);
+
+  async function loadOlder() {
+    if (!history.cursor || !onLoadHistory || loading.current) return;
+    loading.current = true;
+    setHistory((current) => ({ ...current, pending: true, error: null }));
+    try {
+      const page = await onLoadHistory(history.cursor);
+      setHistory((current) => ({ older: current.older.concat(page.entries), cursor: page.nextCursor, pending: false, error: null }));
+    } catch (error) {
+      const reason = isRequestTimeoutError(error) ? "workload.historyTimeout"
+        : isOfflineError(error) ? "workload.historyOffline" : "workload.historyFailed";
+      setHistory((current) => ({ ...current, pending: false, error: reason }));
+    } finally {
+      loading.current = false;
+    }
+  }
+
+  return <>
+    {history.cursor && <p className="xus-note" role="status">{t("workload.historyMoreInfo")}</p>}
+    {configuredHistory
+      ? <WorkloadConfiguredHistory entries={entries} configuration={configuration || entries.find((entry) => entry.configurationSnapshot?.definition)?.configurationSnapshot} unitContext={unitContext} requireUnitContext={requireUnitContext} onSave={onLogWork} />
+      : <HistoryTab t={t} entries={entries} shownKeys={shownKeys} />}
+    {history.cursor && <div className="mwl-body">
+      {history.error && <p className="xus-note" role="alert">{t(history.error)}</p>}
+      <BusyButton type="button" className="mwl-btn mwl-btn--ghost" pending={history.pending} onClick={loadOlder}>
+        {t(history.pending ? "workload.historyLoading" : history.error ? "workload.historyRetry" : "workload.historyLoadOlder")}
+      </BusyButton>
+    </div>}
+  </>;
+}
+
 function HistoryTab({ t, entries, shownKeys }) {
+  const { lang } = useLang();
   function downloadCsv() {
     if (!entries.length) return;
     // REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030: the
     // day worked and its hours export beside the entry they belong to.
     const header = ["date", "receipt", ...CATEGORY_KEYS, "meta", "note", "worked_on", "hours_worked"];
+    // The submission instant follows the export convention
+    // (formatExportMoment): its group clock, year and zone; a retained log with
+    // no readable stamp keeps the label it arrived with. worked_on stays ISO.
     const rows = entries.map((entry) => [
-      entry.dateLabel || "",
+      formatExportMoment(entry.createdAt, lang, entry.timeZone) || entry.dateLabel || "",
       entry.receipt || "",
       ...CATEGORY_KEYS.map((key) => entry.counts?.[key] ?? ""),
       entry.meta || "",
@@ -729,7 +834,7 @@ function HistoryTab({ t, entries, shownKeys }) {
   return (
     <section className="mwl-body">
       <div className="mwl-histhead">
-        <span className="mwl-histcount">{t("workload.histTitle", { count: entries.length })}</span>
+        <span className="mwl-histcount">{t(entries.length === 1 ? "workload.histTitleOne" : "workload.histTitle", { count: entries.length })}</span>
         <span className="mwl-spacer" />
         <button type="button" className="mwl-btn mwl-btn--ghost" onClick={downloadCsv}>
           {t("workload.downloadCsv")}
@@ -740,11 +845,11 @@ function HistoryTab({ t, entries, shownKeys }) {
         {entries.map((entry) => (
           <article key={entry.id} className="mwl-card mwl-histrow">
             <span className="mwl-histwhen">{entry.dateLabel}</span>
-            <span className="mwl-histline">{countSummary(t, entry.counts, shownKeys)}</span>
+            <HistoryCounts t={t} lang={lang} counts={entry.counts} shownKeys={shownKeys} />
             {entry.meta && <span className="mwl-histmeta">{entry.meta}</span>}
-            {(entry.workedOn || entry.hoursWorked != null) && <span className="mwl-histmeta">{workedLine(t, entry)}</span>}
+            {(entry.workedOn || entry.hoursWorked != null) && <span className="mwl-histmeta">{workedLine(t, entry, lang)}</span>}
             {entry.note && <span className="mwl-histnote">{entry.note}</span>}
-            <span className="mwl-histwhen">#{entry.receipt}</span>
+            {entry.receipt && <span className="mwl-histreceipt">{t("workload.histReceipt", { code: entry.receipt })}</span>}
           </article>
         ))}
       </div>
@@ -754,10 +859,17 @@ function HistoryTab({ t, entries, shownKeys }) {
 
 /* ----------------------------------------------------------------- Stats tab */
 
-function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
+function StatsTab({ t, lang, stats, entries, shownKeys, categoryName, fern }) {
+  const adjusted = adjustedWorkloadPeriod(stats, lang);
+  if (adjusted || stats.reason === "history_unavailable") {
+    return <section className="mwl-body">
+      <strong className="mwl-statstitle">{t("workload.statsTitle")}</strong>
+      <p className="mwl-period">{adjusted ? t("workload.adjusted", adjusted) : t("workload.historyUnavailable")}</p>
+    </section>;
+  }
   // Only show the submitter band once there's enough data; below the floor the
   // threshold (25) is not a real count, so fall back to the anonymity note.
-  const hasBand = stats.submittersBand != null;
+  const hasBand = stats.submittersBand != null && (!fern || stats.enoughData);
   const header = (
     <div className="mwl-statshead">
       <strong className="mwl-statstitle">{t("workload.statsTitle")}</strong>
@@ -789,10 +901,12 @@ function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
   });
   // #7180: the server withholds a category that fewer than 25 members
   // measured. Neither the bars nor the comparison may stand in a zero for it.
-  const publishedKeys = shownKeys.filter((key) => distributionsByKey[key]);
+  const publishedKeys = shownKeys.filter((key) => fern
+    ? Object.hasOwn(avgByKey, key) && avgByKey[key] != null
+    : distributionsByKey[key]);
   const maxAvg = Math.max(1, ...publishedKeys.map((key) => avgByKey[key] || 0));
 
-  const latest = entries.find(hasOriginalWorkloadCounts)?.counts || null;
+  const latest = stats.comparable === false ? null : entries.find(hasOriginalWorkloadCounts)?.counts || null;
   const tiles = stats.tiles || {};
   // UX-UG-WORKLOAD-STATS-TILES-LOCALE-NUMBER-FORMAT-20260920. The three
   // summary tiles used to interpolate their number straight into a literal
@@ -805,13 +919,19 @@ function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
   // is a hard-coded mark here. The percentages travel the same path; they are
   // whole tens from the same function, so their rendering does not move.
   const tileValue = (value, key) => value == null ? "—" : t(key, { value: Number(value).toLocaleString(localeFor(lang)) });
+  const summaryTiles = [
+    { label: "workload.fullTime", value: tiles.pctFullTime, unit: "workload.tilePercent" },
+    { label: "workload.partTime", value: tiles.pctPartTime, unit: "workload.tilePercent" },
+    { label: "mwl.avgOt", value: tiles.avgOtHours, unit: "workload.tileHours" },
+  ].filter(({ value }) => !fern || value != null);
+  const showCategories = !fern || publishedKeys.length > 0;
 
   return (
     <section className="mwl-body">
       {header}
 
       <div className="mwl-statsgrid">
-        <div className="mwl-card">
+        {showCategories && <div className="mwl-card">
           <div className="mwl-barhead">
             <strong className="mwl-cardtitle">{t("mwl.perCategory")}</strong>
             <span className="mwl-legend">{t("workload.distributionLegend")}</span>
@@ -820,9 +940,9 @@ function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
             {publishedKeys.map((key) => {
               const avg = avgByKey[key] || 0;
               const distribution = distributionsByKey[key] || {};
-              const median = distribution.median ?? 0;
-              const p90 = distribution.p90 ?? 0;
-              const width = `${Math.max(4, Math.round((avg / maxAvg) * 100))}%`;
+              const median = distribution.median ?? (fern ? "—" : 0);
+              const p90 = distribution.p90 ?? (fern ? "—" : 0);
+              const width = `${Math.max(fern ? 0 : 4, Math.round((avg / maxAvg) * 100))}%`;
               return (
                 <div key={key} className="mwl-bar">
                   <span className="mwl-bar__label">{categoryName(key)}</span>
@@ -842,16 +962,14 @@ function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
               );
             })}
           </div>
-        </div>
+        </div>}
 
-        <div className="mwl-col">
-          <div className="mwl-tiles">
-            <StatTile label={t("workload.fullTime")} value={tileValue(tiles.pctFullTime, "workload.tilePercent")} />
-            <StatTile label={t("workload.partTime")} value={tileValue(tiles.pctPartTime, "workload.tilePercent")} />
-            <StatTile label={t("mwl.avgOt")} value={tileValue(tiles.avgOtHours, "workload.tileHours")} />
-          </div>
+        {(summaryTiles.length > 0 || (latest && showCategories)) && <div className="mwl-col">
+          {summaryTiles.length > 0 && <div className="mwl-tiles">
+            {summaryTiles.map(({ label, value, unit }) => <StatTile key={label} label={t(label)} value={tileValue(value, unit)} />)}
+          </div>}
 
-          {latest && (
+          {latest && showCategories && (
             <div className="mwl-card mwl-card--flush">
               <div className="mwl-cathead">
                 <strong className="mwl-cardtitle">{t("workload.youVsChapter")}</strong>
@@ -882,7 +1000,7 @@ function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
               })}
             </div>
           )}
-        </div>
+        </div>}
       </div>
     </section>
   );
@@ -891,11 +1009,6 @@ function StatsTab({ t, lang, stats, entries, shownKeys, categoryName }) {
 /* ------------------------------------------------------------- Reminders tab */
 
 const REMINDER_CADENCES = ["weekday_daily", "weekly", "biweekly", "monthly", "quarterly"];
-// The zones a reminder may use: the same [IANA id, catalogue key] list that
-// Settings and booking hours offer, so a person reads "Central — Chicago",
-// never the stored id (UX-UG-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122).
-const REMINDER_TIMEZONES = BOOKING_TIME_ZONES;
-
 // A whole hour as a clock time in the app's language ("5:00 PM"). The hour is
 // a wall-clock value, not an instant, so it is formatted on a fixed reference
 // day in UTC, where no daylight change can move it.
@@ -917,9 +1030,21 @@ function formatReminderDueAt(value, lang, timezone) {
 function RemindersTab({ t, lang, initial, onSave }) {
   const defaults = {
     available: true, enabled: false, cadence: "weekly", weekday: 1,
-    localHour: 9, timezone: "America/New_York", nextDueAt: null,
+    localHour: 9, timezone: null, nextDueAt: null,
   };
   const [schedule, setSchedule] = useState(() => ({ ...defaults, ...(initial || {}) }));
+  // A reminder with no zone saved is on the person's own zone
+  // (their group's), never New York's. Every zone in the world is offered,
+  // named as a place, and a saved zone stays selectable.
+  const personTimeZone = usePersonTimeZone();
+  const zonesReleased = useGroupTimeZones()?.zones?.released === true;
+  const reminderZone = schedule.timezone ?? personTimeZone;
+  // The zone last saved (or read), kept on the held list while
+  // another is picked, so the person can pick it back.
+  const [savedZone, setSavedZone] = useState(() => initial?.timezone ?? null);
+  const heldExtraZones = [...new Set([savedZone, reminderZone])]
+    .filter((zone) => zone && !BOOKING_TIME_ZONES.some(([timezone]) => timezone === zone));
+  const reminderZones = useMemo(() => zoneChoicesKeeping(reminderZone, timeZoneChoices()), [reminderZone]);
   const [busy, setBusy] = useState(false);
   // Synchronous write lock (#8435): refuses a second activation before
   // React commits the busy state.
@@ -933,7 +1058,9 @@ function RemindersTab({ t, lang, initial, onSave }) {
   useEffect(() => {
     if (initialKey === adoptedKey.current) return;
     adoptedKey.current = initialKey;
-    setSchedule({ ...defaults, ...JSON.parse(initialKey) });
+    const adopted = JSON.parse(initialKey);
+    setSchedule({ ...defaults, ...adopted });
+    setSavedZone(adopted.timezone ?? null);
   }, [initialKey]); // eslint-disable-line react-hooks/exhaustive-deps -- defaults is a per-render literal
 
   // Every control edits through here: the saved/failed status describes the
@@ -947,9 +1074,9 @@ function RemindersTab({ t, lang, initial, onSave }) {
   if (schedule.available === false) {
     return (
       <section className="mwl-body">
-        <div className="mwl-card mwl-reminder" role="status">
+        <div className="mwl-card mwl-reminder">
           <strong className="mwl-cardtitle">{t("workload.remindersTitle")}</strong>
-          <p>{t("workload.remindersUnavailable")}</p>
+          <SpokenMessage>{t("workload.remindersUnavailable")}</SpokenMessage>
         </div>
       </section>
     );
@@ -969,18 +1096,20 @@ function RemindersTab({ t, lang, initial, onSave }) {
         cadence: schedule.cadence,
         weekday: schedule.weekday,
         localHour: schedule.localHour,
-        timezone: schedule.timezone,
+        timezone: reminderZone.trim() || personTimeZone,
       });
       setSchedule((current) => ({ ...current, ...result, available: true }));
+      // Remember the zone actually sent, not a blank typed one.
+      setSavedZone(result?.timezone ?? (reminderZone.trim() || personTimeZone));
       setMessage({ kind: "success", text: t("workload.remindersSaved") });
-    } catch {
-      setMessage({ kind: "error", text: t("workload.remindersSaveFailed") });
+    } catch (error) {
+      setMessage({ kind: "error", text: workloadReminderSaveFailureText(lang, error) });
     } finally {
       setBusy(false);
     }
   }
 
-  const nextDue = schedule.enabled ? formatReminderDueAt(schedule.nextDueAt, lang, schedule.timezone) : null;
+  const nextDue = schedule.enabled ? formatReminderDueAt(schedule.nextDueAt, lang, reminderZone) : null;
   const nextDueLabel = schedule.enabled
     ? (nextDue || t("workload.remindersNextUnknown"))
     : null;
@@ -1042,19 +1171,36 @@ function RemindersTab({ t, lang, initial, onSave }) {
           </label>
           <label>
             <span>{t("workload.remindersTimezone")}</span>
-            <select
+            {zonesReleased && !reminderZones.length
+              ? <input
+                aria-label={t("workload.remindersTimezone")}
+                value={reminderZone}
+                placeholder={t("settings.timezoneTypeExample")}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => editSchedule({ timezone: event.target.value })}
+              />
+              : <select
               aria-label={t("workload.remindersTimezone")}
-              value={schedule.timezone}
+              value={reminderZone}
               onChange={(event) => editSchedule({ timezone: event.target.value })}
             >
-              {REMINDER_TIMEZONES.map(([timezone, labelKey]) => <option key={timezone} value={timezone}>{t(labelKey)}</option>)}
-            </select>
+              {zonesReleased
+                ? reminderZones.map((timezone) => <option key={timezone} value={timezone}>{zonePlaceLabel(timezone, lang)}</option>)
+                : <>
+                  {/* Ledger 1146 and 1158: a zone saved while group
+                      clocks were released stays listed while they are held,
+                      even after another zone is picked. */}
+                  {heldExtraZones.map((zone) => <option key={zone} value={zone}>{zonePlaceLabel(zone, lang)}</option>)}
+                  {BOOKING_TIME_ZONES.map(([timezone, label]) => <option key={timezone} value={timezone}>{t(label)}</option>)}
+                </>}
+              </select>}
           </label>
         </div>
 
         {nextDueLabel && <p className="mwl-reminder__due">{nextDue ? t("workload.remindersNext", { date: nextDue }) : nextDueLabel}</p>}
-        {message && <p role={message.kind === "error" ? "alert" : "status"} className={`mwl-${message.kind}`}>{message.text}</p>}
-        <BusyButton type="button" className="mwl-btn mwl-btn--primary" onClick={save} pending={busy} disabled={!onSave}>
+        {message && <SpokenMessage urgent={message.kind === "error"} className={`mwl-${message.kind}`}>{message.text}</SpokenMessage>}
+        <BusyButton type="button" className="mwl-btn mwl-btn--primary" onClick={save} pending={busy} disabledReason={t("workload.remindersReadOnly")} disabled={!onSave}>
           {busy ? t("workload.remindersSaving") : t("workload.remindersSave")}
         </BusyButton>
       </div>
@@ -1065,39 +1211,48 @@ function RemindersTab({ t, lang, initial, onSave }) {
 /* ----------------------------------------------------- small building blocks */
 
 function Stepper({ label, value, onChange, min = 0, max = 300, suffix, inline }) {
+  // The number flashes briefly after each press (not
+  // on first draw); the two names restart the flash on every press. The group
+  // counts the presses and skips one refused at a limit. The limit note is
+  // each button's description from the start; it shows on screen only after a
+  // press at the limit.
+  const [presses, setPresses] = useState(0);
   const { t } = useLang();
   return (
-    <div role="group" aria-label={label} className={inline ? "mwl-step mwl-step--inline" : "mwl-step"}>
+    <div role="group" aria-label={label} className={inline ? "mwl-step mwl-step--inline" : "mwl-step"}
+      onClickCapture={(event) => { if (event.target.closest?.(".mwl-stepbtn:not([aria-disabled])")) setPresses((count) => count + 1); }}>
       {!inline && <span className="mwl-step__label">{label}</span>}
       {/* Both buttons used to answer to the field's own name, so a screen
           reader announced "Priority, button" twice with nothing to tell minus
           from plus. The group keeps `label`; the buttons say what they DO
           to it. */}
-      <button
+      <BusyButton
         type="button"
         className="mwl-stepbtn"
         aria-label={t("workload.stepper.decrease", { label })}
         onClick={() => onChange(Math.max(min, value - 1))}
         disabled={value <= min}
+        disabledReason={t("workload.stepper.minimum")}
       >
         −
-      </button>
+      </BusyButton>
       {/* No aria-live here: ten steppers meant ten live regions competing on
           one screen, and the value is already inside the group these buttons
           name, so a press re-announces it without one. */}
-      <span className="mwl-stepval">
+      <span className="mwl-stepval" data-pressed={presses ? presses % 2 : undefined}>
         {value}
         {suffix ? <small>{suffix}</small> : null}
       </span>
-      <button
+      <BusyButton
         type="button"
         className="mwl-stepbtn"
         aria-label={t("workload.stepper.increase", { label })}
         onClick={() => onChange(Math.min(max, value + 1))}
         disabled={value >= max}
+        disabledReason={t("workload.stepper.maximum")}
       >
         +
-      </button>
+      </BusyButton>
     </div>
   );
 }
@@ -1124,22 +1279,32 @@ function StatTile({ label, value }) {
   return (
     <article className="mwl-card mwl-tile">
       <span className="mwl-eyebrow mwl-eyebrow--tight">{label}</span>
-      <strong className="mwl-tile__val"><FlowValue value={value} /></strong>
+      <strong className="mwl-tile__val"><FlowValue value={value} countIn /></strong>
     </article>
   );
 }
 
 /* ------------------------------------------------------------------- helpers */
 
-function countSummary(t, counts, shownKeys) {
+// Each count is its own labelled number, read in
+// the viewer's language, instead of one bold run-on line of every category.
+function HistoryCounts({ t, lang, counts, shownKeys }) {
   const source = counts || {};
-  return shownKeys.map((key) => `${t(`workload.cat.${key}`)} ${source[key] ?? "—"}`).join(" · ");
+  return (
+    <dl className="mwl-histline mwl-histcounts">
+      {shownKeys.map((key) => (
+        <div key={key} className="mwl-histcounts__item">
+          <dt>{t(`workload.cat.${key}`)}</dt>
+          <dd>{source[key] == null ? "—" : formatCount(source[key], lang)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
+// Tooling ledger 1049: the shared export escape (src/lib/csvEscape.js), RFC
+// 4180 quoting plus the formula guard, so a note or meta cell a member typed
+// starting with =, +, - or @ opens in a spreadsheet as text and never runs.
 function csvCell(value) {
-  const str = String(value == null ? "" : value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return csvEscape(value);
 }

@@ -105,7 +105,7 @@ describe("focused workspace page contracts", () => {
     const client = { rpc: vi.fn() };
     window.history.replaceState({}, "", "/m/campaigns/engagement/polls?demo=1");
     render(<Router view="campaigns"><CampaignsView api={api} demo sampleStudio engagementClient={client} /></Router>);
-    // The unavailable engagement page names why and routes back (audit P0
+    // The unavailable engagement page names why and routes back (audit
     // APP-STEWARD-06) instead of a lone "not available" sentence.
     const heading = await screen.findByRole("heading", { name: "Engagement studio isn't in this preview" });
     expect(heading).toBeVisible();
@@ -325,7 +325,7 @@ describe("focused workspace page contracts", () => {
     render(<Router view="tasks"><TasksView data={structuredClone(fallbackData)} desktopShell={desktopShell} demo onNotice={vi.fn()} /></Router>);
     // The page is named Work, as the rail names it; Deadlines and Field notes
     // carry the focus mark on their own visible second-level title.
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Work");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tasks");
     expect(screen.getByRole("heading", { level: 2, name: "Task deadlines" })).toHaveAttribute("data-workspace-focus");
     expect(document.querySelectorAll("[data-workspace-focus]")).toHaveLength(1);
     expect(document.querySelector(".tasks-deadlines-view")).toBeInTheDocument();
@@ -336,7 +336,7 @@ describe("focused workspace page contracts", () => {
     expect(window.location.pathname).toBe("/m/tasks/field_notes");
     expect(document.querySelector(".tasks-field-notes-view")).toBeInTheDocument();
     expect(document.querySelector(".tasks-deadlines-view")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Work");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tasks");
     // A change to a titled tab focuses its visible title.
     expect(screen.getByRole("heading", { level: 2, name: "Field notes" })).toHaveFocus();
     expect(document.querySelectorAll("[data-workspace-focus]")).toHaveLength(1);
@@ -357,10 +357,43 @@ describe("focused workspace page contracts", () => {
     window.history.replaceState({}, "", "/m/integrations/jobs?demo=1");
     render(<Router view="integrations"><IntegrationControlPlane store={store} actor={actor} /></Router>);
     fireEvent.click(await screen.findByRole("button", { name: "Queue SMS readiness check" }));
-    expect(await screen.findByText("SMS readiness check queued.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("SMS readiness check queued.")).toHaveAttribute("aria-live", "polite");
     fireEvent.click(screen.getByRole("link", { name: "Webhooks", exact: true }));
     await waitFor(() => expect(screen.queryByText("SMS readiness check queued.")).toBeNull());
     expect(document.querySelector(".xus-note--live")).toHaveTextContent("");
+  });
+
+  // Tooling ledger 892: a confirmation that lands in the same update as a tab
+  // change is cleared before it is shown, so the page never scrolls to it.
+  it("does not scroll to an Integrations confirmation that the same update's tab change clears", async () => {
+    const store = createIntegrationControlStore();
+    const enqueueJob = store.enqueueJob.bind(store);
+    let finish = () => {};
+    store.enqueueJob = (...args) => {
+      const settled = enqueueJob(...args);
+      return new Promise((resolve) => { finish = () => resolve(settled); });
+    };
+    const actor = createActor({ userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", selectedOrganizationId: "11111111-1111-4111-8111-111111111111", roles: ["admin"], membershipStatus: "active", mfaSatisfied: true });
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      window.history.replaceState({}, "", "/m/integrations/jobs?demo=1");
+      render(<Router view="integrations"><IntegrationControlPlane store={store} actor={actor} /></Router>);
+      fireEvent.click(await screen.findByRole("button", { name: "Queue SMS readiness check" }));
+      const line = document.querySelector(".xus-note--live");
+      line.getBoundingClientRect = () => ({ top: -120, bottom: -100, left: 0, right: 0, width: 0, height: 20 });
+      await act(async () => {
+        finish();
+        await Promise.resolve();
+        fireEvent.click(screen.getByRole("link", { name: "Webhooks", exact: true }));
+      });
+      expect(screen.queryByText("SMS readiness check queued.")).toBeNull();
+      expect(line).toHaveTextContent("");
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   // #9971: a page whose tabs share one page-wide h1 marks the open tab's title,
@@ -402,7 +435,10 @@ describe("focused workspace page contracts", () => {
     expect(window.location.href).not.toContain(value);
     fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
     fireEvent.click(screen.getByRole("link", { name: "Send an SMS", exact: true }));
-    expect(document.querySelector("#integration-sms-unavailable")).toBeInTheDocument();
+    // #12804 (U09-95, U09-98): the shared state block names what is missing and links to Connections.
+    const smsState = screen.getByRole("heading", { name: "No SMS provider connected yet" }).closest("[data-state-block]");
+    expect(smsState).toHaveAttribute("data-state-block", "unavailable");
+    expect(new URL(within(smsState).getByRole("link", { name: "Connections" }).href).pathname).toBe("/m/integrations/providers");
     expect(screen.queryByRole("button", { name: "Send message" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
   });
@@ -441,7 +477,7 @@ describe("focused workspace page contracts", () => {
     function Child({ name }) { useEffect(() => { mounted(name); }, [name]); return <div data-testid="selected">{name}</div>; }
     const sections = items.filter(item => item.sectionId);
     const tree = <Router view={view}><Title />{sections.map(item => <WorkspaceSection key={item.key} name={item.sectionId}><Child name={item.sectionId} /></WorkspaceSection>)}</Router>;
-    window.history.replaceState({}, "", `/m/${view}`);
+    window.history.replaceState({}, "", items[0].path);
     render(tree);
     expect(screen.queryByTestId("selected")).not.toBeInTheDocument();
     expect(mounted).not.toHaveBeenCalled();
@@ -480,6 +516,28 @@ describe("focused workspace page contracts", () => {
     await waitFor(() => expect(screen.getByTestId("tab")).toHaveTextContent(spec.tabs[0]));
     await act(async () => { window.history.forward(); });
     await waitFor(() => expect(screen.getByTestId("tab")).toHaveTextContent(last));
+  });
+
+  // #15783: a tab the server refuses is left by the page itself. With a pushed
+  // entry, Back would return to that tab and be moved on again, for ever.
+  it("leaves no way back to a tab the page itself moved away from", async () => {
+    const spec = TAB_PAGE_GROUPS.support;
+    function Tabs() {
+      const [tab, setTab] = useRoutedTab("support", spec.tabs[0]);
+      return <><button onClick={() => setTab("handoffs")}>go</button><button onClick={() => setTab("rights", { replace: true })}>moved on</button><output data-testid="tab">{tab}</output></>;
+    }
+    const start = `${spec.base}/mentorship`;
+    enterAtHistoryTip(start);
+    render(<Router view={spec.view}><Tabs /></Router>);
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    expect(window.location.pathname).toBe(`${spec.base}/handoffs`);
+    const entries = window.history.length;
+    fireEvent.click(screen.getByRole("button", { name: "moved on" }));
+    expect(screen.getByTestId("tab")).toHaveTextContent("rights");
+    expect(window.location.pathname).toBe(`${spec.base}/rights`);
+    expect(window.history.length).toBe(entries);
+    await act(async () => { window.history.back(); });
+    await waitFor(() => expect(window.location.pathname).toBe(start));
   });
 
   // BUG-UG-PR1815-WORKLOAD-SUBMIT-NAVIGATION-ROUTE-UNREPAIRED-AT-A6-20260916.
@@ -598,7 +656,8 @@ describe("focused workspace page contracts", () => {
     };
     window.history.replaceState({}, "", "/m/admin?demo=1");
     render(<Router view="admin"><AdminView data={{ member: { initials: "AR", organizationRoles: ["admin"] } }} api={api} onNotice={vi.fn()} /></Router>);
-    await waitFor(() => expect(document.querySelector(".pkpi-grid")).toBeInTheDocument());
+    // Record #13252: the overview's numbers are the staff desk figures part.
+    await waitFor(() => expect(document.querySelector(".ug-desk-figures")).toBeInTheDocument());
     expect(document.querySelectorAll(".role-section-target")).toHaveLength(0);
     expect(document.querySelectorAll("form")).toHaveLength(0);
     expect(api.loadFormTemplates).not.toHaveBeenCalled();
@@ -606,7 +665,7 @@ describe("focused workspace page contracts", () => {
     choosePage(pageMenuTrigger(), "/m/admin/access");
     expect(document.querySelectorAll(".role-section-target")).toHaveLength(1);
     expect(document.querySelector("#admin-access")).toBeInTheDocument();
-    expect(document.querySelector(".pkpi-grid")).not.toBeInTheDocument();
+    expect(document.querySelector(".ug-desk-figures")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Organization roles & access");
   });
 

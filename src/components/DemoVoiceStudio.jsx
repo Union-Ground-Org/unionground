@@ -30,6 +30,7 @@ import {
 import { t as translate } from "../lib/i18n.js";
 import { useVoiceLiveNotice } from "../lib/voiceLiveNotice.js";
 import { ChartArrival, arriveAt } from "./ChartArrival.jsx";
+import { BusyButton } from "./BusyControls.jsx";
 
 const TABS = ["surveys", "operations", "weekly", "live", "insights"];
 // The `value` is the stored draft token — branching, the options field, and
@@ -82,15 +83,16 @@ function newSurveyDraft(lang) {
   };
 }
 
+// The shared busy button, so a blocked studio action can say why.
 function StudioButton({ children, primary = false, ...props }) {
   return (
-    <button
+    <BusyButton
       type="button"
       className={primary ? "voice-demo-primary" : "voice-demo-secondary"}
       {...props}
     >
       {children}
-    </button>
+    </BusyButton>
   );
 }
 
@@ -175,6 +177,8 @@ export function DemoVoiceStudio({ lang = "en" }) {
       ) || 0,
     [draft],
   );
+  const saveDraftHold = draft && (!draft.title.trim() || draftQuestionCount < 1)
+    ? translate(lang, "voiceDemo.saveDraftNeeds") : null;
   const distributionReady = Object.values(readiness).every(Boolean);
   const report = resultReadiness(selectedSurvey, reportRange);
   const checkedIn = state.livePoll.roster.filter(
@@ -702,13 +706,16 @@ export function DemoVoiceStudio({ lang = "en" }) {
             <StudioButton onClick={() => setDraft(null)}>
               {translate(lang, "voiceDemo.cancel")}
             </StudioButton>
-            <StudioButton
-              primary
-              disabled={!draft.title.trim() || draftQuestionCount < 1}
+            {/* The held Save draft names what is missing beside itself. */}
+            <BusyButton
+              type="button"
+              className="voice-demo-primary"
+              disabled={Boolean(saveDraftHold)}
+              disabledReason={saveDraftHold}
               onClick={saveDraft}
             >
               {translate(lang, "voiceDemo.saveDraft")}
-            </StudioButton>
+            </BusyButton>
           </div>
         </section>
       )}
@@ -787,6 +794,8 @@ export function DemoVoiceStudio({ lang = "en" }) {
                   <StudioButton
                     primary
                     disabled={!distributionReady || selectedSurvey.distributed}
+                    // Once sent, the distribution history line above says so.
+                    disabledReason={selectedSurvey.distributed ? null : translate(lang, "voiceDemo.tickReadinessFirst")}
                     onClick={() =>
                       updateSurvey(
                         { distributed: true, state: "active" },
@@ -799,6 +808,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                   </StudioButton>
                   <StudioButton
                     disabled={!selectedSurvey.distributed}
+                    disabledReason={translate(lang, "voiceDemo.distributeFirst")}
                     onClick={() =>
                       updateSurvey(
                         { reminderCount: selectedSurvey.reminderCount + 1 },
@@ -810,6 +820,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                   </StudioButton>
                   <StudioButton
                     disabled={selectedSurvey.state !== "active"}
+                    disabledReason={translate(lang, "voiceDemo.onlyActiveDeactivates")}
                     onClick={() =>
                       updateSurvey(
                         { state: "closed" },
@@ -913,6 +924,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                     !["priority", "published", "rejected"].includes(item.state),
                 )
               }
+              disabledReason={translate(lang, "voiceDemo.weeklyPoolEmpty")}
               onClick={() => {
                 const chosen = selectWeightedWeeklyQuestion(
                   state.weeklyQuestions,
@@ -1063,12 +1075,13 @@ export function DemoVoiceStudio({ lang = "en" }) {
                 </label>
               ))}
               <div className="voice-demo-actions">
-                <StudioButton disabled={livePollRunning} onClick={draftLivePoll}>
+                <StudioButton disabled={livePollRunning} disabledReason={translate(lang, "voiceDemo.pollRunningNoDraft")} onClick={draftLivePoll}>
                   <Sparkles size={16} />
                   {translate(lang, "voiceDemo.draftPollWithCompass")}
                 </StudioButton>
                 <StudioButton
                   disabled={livePollLocked}
+                  disabledReason={translate(lang, "voiceDemo.pollScheduleLocked")}
                   onClick={() =>
                     updateLive(
                       { status: "scheduled" },
@@ -1122,6 +1135,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                   state.livePoll.status === "live" ||
                   state.livePoll.status === "archived"
                 }
+                disabledReason={translate(lang, state.livePoll.status === "archived" ? "voiceDemo.pollArchived" : "voiceDemo.pollAlreadyLive")}
                 onClick={() =>
                   updateLive(
                     {
@@ -1137,6 +1151,8 @@ export function DemoVoiceStudio({ lang = "en" }) {
               </StudioButton>
               <StudioButton
                 disabled={state.livePoll.status !== "live"}
+                // Archived: the Activate reason says so once for the row.
+                disabledReason={state.livePoll.status === "archived" ? null : translate(lang, "voiceDemo.activateFirst")}
                 onClick={() =>
                   updateLive(
                     {
@@ -1151,6 +1167,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
               >
                 {translate(lang, "voiceDemo.simulateLiveVotes")}
               </StudioButton>
+              {/* blocked-control: the Simulate votes reason beside it says the poll is not live yet; once archived, the Activate reason says so */}
               <StudioButton
                 disabled={state.livePoll.status !== "live"}
                 onClick={() =>
@@ -1164,6 +1181,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
               </StudioButton>
               <StudioButton
                 disabled={state.livePoll.status !== "closed"}
+                disabledReason={state.livePoll.status === "archived" ? null : translate(lang, "voiceDemo.closeFirst")}
                 onClick={() =>
                   updateLive(
                     { status: "archived" },
@@ -1215,6 +1233,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                       {voiceLabel(person.rsvp, lang)}
                     </span>
                   </div>
+                  {/* blocked-control: the button's own label reads "Present" once the person is checked in */}
                   <StudioButton
                     disabled={person.checkedIn}
                     onClick={() =>
@@ -1344,6 +1363,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
               </div>
             )}
             <div className="voice-demo-actions">
+              {/* blocked-control: the "breakdown withheld" status above names the privacy threshold */}
               <StudioButton
                 disabled={!report.ready}
                 onClick={() => {
@@ -1361,6 +1381,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                 <Download size={16} />
                 CSV
               </StudioButton>
+              {/* blocked-control: the "breakdown withheld" status above names the privacy threshold */}
               <StudioButton
                 disabled={!report.ready}
                 onClick={() => {
@@ -1378,6 +1399,7 @@ export function DemoVoiceStudio({ lang = "en" }) {
                 <Download size={16} />
                 XLSX
               </StudioButton>
+              {/* blocked-control: the "breakdown withheld" status above names the privacy threshold */}
               <StudioButton
                 disabled={!report.ready}
                 onClick={() =>

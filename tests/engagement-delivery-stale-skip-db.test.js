@@ -170,7 +170,7 @@ live("engagement delivery stale and closed-survey skip on a disposable database"
   });
 });
 
-// Gate round 1 (stage 322, r1s1/r2s1): a member whose survey delivery ended
+// A member whose survey delivery ended
 // as skipped_stale or skipped_survey_closed is remindable again while the
 // survey is open, through the staff Remind action.
 live("survey reminders after a stale or closed-survey skip on a disposable database", () => {
@@ -311,7 +311,7 @@ live("survey reminders after a stale or closed-survey skip on a disposable datab
   });
 });
 
-// Gate final (stage 332, r3s1/r4s1): the scheduled half. The survey
+// The scheduled half. The survey
 // operations sweep marks a delivery that ended as skipped_stale or
 // skipped_survey_closed reminder-due and queues its automatic reminder while
 // the survey is open; any other suppression stays excluded.

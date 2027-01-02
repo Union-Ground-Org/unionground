@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
 import { withoutRowsPickedOnce } from "./helpers/bounded-cleanup.js";
 import { fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpers/migration.js";
+import { foldLanguageRegistry, LANGUAGE_REGISTRY_MIGRATION } from "./helpers/languageRegistryFold.js";
 
 const REPAIR = "20260925220000_public_event_rsvp_ended_meeting_gate";
 const VISIBILITY = "20261023050348_bot_organization_directory_visibility";
@@ -52,7 +53,12 @@ function definitionsOf(name) {
 
 describe("public event RSVP time window (static)", () => {
   it("bounds the LAST definition of the RPC by the meeting's own end time", () => {
-    const all = definitionsOf(SIGNATURE);
+    // #9520 re-emits the RPC last, changing only its language test; the
+    // fold proves that, and the window checks run on the definitions before it.
+    const every = definitionsOf(SIGNATURE);
+    expect(every.at(-1).name).toBe(`${LANGUAGE_REGISTRY_MIGRATION}.sql`);
+    expect(foldLanguageRegistry(fnBody(every.at(-1).code, SIGNATURE))).toBe(foldLanguageRegistry(fnBody(every.at(-2).code, SIGNATURE)));
+    const all = every.slice(0, -1);
     expect(all.at(-1).name).toBe(`${PICK_ONCE}.sql`);
     expect(withoutRowsPickedOnce(fnBody(all.at(-1).code, SIGNATURE)))
       .toBe(withoutRowsPickedOnce(fnBody(all.at(-2).code, SIGNATURE)));

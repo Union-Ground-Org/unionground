@@ -3,8 +3,7 @@
 // three website composers alike: leaving and coming back starts a new notice
 // (a same-words notice is published, not matched to the abandoned one), and a
 // retry inside the same composer keeps the key. The Steward navigation case
-// and the Compass and Steward edit cases are the delta review's probes
-// (R-9225b, reviewer-notice-delta.test.jsx), kept as they were written; the
+// and the Compass and Steward edit cases are kept as first written; the
 // officer desk and Compass leave-and-return cases are added beside them.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -118,7 +117,7 @@ it('the Steward edit is refused with the truthful first-version message and publ
   await proof.draft(); await proof.press(1);
   fireEvent.click(within(screen.getByTestId('broadcast-publish-confirm')).getByRole('button', { name: 'Cancel' }));
   await proof.draft('Polls open at one.'); await proof.press(2);
-  expect(proof.onNotice.mock.calls[1][0]).toBe('The first version of this notice was already posted. See Your notices. Post again to send this version as a new notice.');
+  expect(proof.onNotice.mock.calls[1][0]).toBe('The first version of this notice was already posted. See Posted notices. Post again to send this version as a new notice.');
   expect(proof.effects).toHaveLength(1);
   expect(proof.calls[1].key).toBe(proof.calls[0].key);
   await proof.draft('Polls open at one.'); await proof.press(3);
@@ -135,7 +134,7 @@ it('the Compass edit is refused with the first-version message and publishes onl
   fireEvent.submit(form); await screen.findByRole('alert');
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Polls open at one.' } });
   fireEvent.submit(form);
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The first version of this notice was already posted. See Your notices. Post again to send this version as a new notice.'));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The first version of this notice was already posted. See Posted notices. Post again to send this version as a new notice.'));
   expect(proof.effects).toHaveLength(1);
   expect(proof.calls[1].key).toBe(proof.calls[0].key);
   fireEvent.submit(form); await screen.findByRole('status');
@@ -144,25 +143,24 @@ it('the Compass edit is refused with the first-version message and publishes onl
 
 it('the officer desk left and opened again starts a new notice, even with the same words', async () => {
   const proof = backend();
-  const onNotice = vi.fn();
   const api = {
     loadAudiences: () => loadNoticeAudiences(proof.client, { ...context, role: 'admin' }),
     publish: proof.publish,
     listMine: vi.fn().mockResolvedValue({ notices: [], hasMore: false }),
     listDrafts: vi.fn().mockResolvedValue([]),
   };
-  const open = () => render(<LanguageProvider lang="en"><OfficerNoticeDesk api={api} onNotice={onNotice} /></LanguageProvider>);
-  const post = async (count) => {
+  const open = () => render(<LanguageProvider lang="en"><OfficerNoticeDesk api={api} /></LanguageProvider>);
+  const post = async (outcome) => {
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Weekly reminder' } });
     fireEvent.change(screen.getByLabelText('Notice'), { target: { value: 'Polls open at noon.' } });
     const button = screen.getByRole('button', { name: 'Post notice' });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(count));
+    await screen.findByText(outcome);
   };
-  open(); await post(1);
+  open(); await post('Posting not confirmed');
   cleanup();
-  open(); await post(2);
+  open(); await post('Notice posted. Workers see it under Announcements.');
   expect(proof.calls[1].key).not.toBe(proof.calls[0].key);
   expect(proof.effects).toHaveLength(2);
 });
@@ -186,8 +184,7 @@ it('Compass left and opened again starts a new draft, even with the same words',
 
 // BUG-UG-STEWARD-BROADCAST-LEFT-DURING-PUBLISH-POSTS-TWICE-20261119
 // (#9253): leaving the Broadcasts page while a publish waits for its answer.
-// The first case is the R-9225c reviewer's probe (reviewer-notice-inflight),
-// kept as written, plus the message the page gives for the lost answer.
+// The first case is kept as first written, plus the message the page gives for the lost answer.
 const UNCONFIRMED = 'We could not confirm this broadcast was published. Publish the same broadcast again to finish: it will not be posted twice.';
 const HOLD = 'This broadcast is still being published. Wait for its result before you leave this page.';
 it('keeps the attempted operation when its form leaves while the committed reply is pending', async () => {
@@ -244,13 +241,13 @@ it('holds leaving the Steward desk and closing the tab only while a broadcast is
 // the keyed call is a failure like any other: the page shows its failure line,
 // sends nothing without the key, and the next press reuses the draft's key.
 it.each([
-  ['shared', { missing: true }, 'Notice was not published'],
-  ['app', { app: true, missing: true }, 'Publish broadcast: Could not find the function'],
-])('shows the failure line after a 404 through the %s publisher and posts once with the same key', async (_publisher, options, line) => {
+  ['shared', { missing: true }],
+  ['app', { app: true, missing: true }],
+])('explains the busy service after a 404 through the %s publisher and posts once with the same key', async (_publisher, options) => {
   const proof = steward(options);
   render(proof.element('/m/steward/broadcasts'));
   await proof.draft(); await proof.press(1);
-  expect(proof.onNotice.mock.calls[0][0]).toBe(line);
+  expect(proof.onNotice.mock.calls[0][0]).toBe('Union Ground is busy right now, so that did not finish. Try again in a moment.');
   expect(proof.effects).toHaveLength(0);
   await proof.press(2);
   expect(proof.onNotice.mock.calls[1][0]).toBe('Broadcast published. Now write the Spanish version: the composer is set to Spanish.');
@@ -259,13 +256,13 @@ it.each([
   expect(new Set(proof.calls.map((call) => call.key)).size).toBe(1);
   expect(proof.effects).toHaveLength(1);
 });
-it('still names a failure the server answered', async () => {
+it('shows the broadcast fallback for an unrecognized server refusal', async () => {
   const proof = steward();
   const answer = proof.client.rpc.getMockImplementation();
   proof.client.rpc.mockImplementation(async (name, args) => name.startsWith('publish_') ? { data: null, error: { code: 'P0001', message: 'limit reached' } } : answer(name, args));
   render(proof.element('/m/steward/broadcasts'));
   await proof.draft(); await proof.press(1);
-  expect(proof.onNotice.mock.calls[0][0]).toBe('Notice was not published');
+  expect(proof.onNotice.mock.calls[0][0]).toBe('Broadcast could not be published.');
   expect(proof.effects).toHaveLength(0);
 });
 it('gives the same truthful lines through the publisher the app wires to the Steward page', async () => {

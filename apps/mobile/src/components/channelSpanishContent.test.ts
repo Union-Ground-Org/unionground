@@ -2,6 +2,8 @@ import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { getSupabaseClient as protocolTestClient } from '../services/supabase';
 const testWriter = stubSessionWriter(protocolTestClient);
 import { createElement, type ReactNode } from 'react';
+// Record #13572: Messages now draws the Catch up tile; this suite's stand-in has no press primitive, so the row is stood in.
+vi.mock('./MessagesTileRow', () => ({ MessagesTileRow: () => null }));
 vi.mock('../features/SavedPulseCharts', () => ({ LiveChartMessage: ({ body }: { body: string }) => createElement('section', { 'data-chart-reference': body }, 'Open shared chart') }));
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -55,6 +57,11 @@ vi.mock('../data/liveChannels', async (original) => {
     ...actual.liveChannelStore,
     channels: () => mocks.realStore ? actual.liveChannelStore.channels() : mocks.channels,
     channel: (id: string) => mocks.realStore ? actual.liveChannelStore.channel(id) : mocks.channels.find((row) => row.id === id || row.spaceID === id) ?? null,
+    featuredPollID: (channelID: string, postID: string) => {
+      if (mocks.realStore) return actual.liveChannelStore.featuredPollID(channelID, postID);
+      const channel = mocks.channels.find((row) => row.id === channelID);
+      return channel?.messages.some((message) => message.id === postID && message.poll) ? 'featured-poll' : null;
+    },
     getVersion: () => mocks.realStore ? actual.liveChannelStore.getVersion() : mocks.version, subscribe: () => () => undefined,
     status: () => mocks.realStore ? actual.liveChannelStore.status() : 'ready', actionDiagnosis: () => null, markReadFault: () => null,
   } };
@@ -91,7 +98,6 @@ vi.mock('./MessageReactions', () => ({
 vi.mock('./MessageReplies', () => ({ useMessageReplyCounts: () => ({}), ParentMessageControl: () => null, ReplyCountControl: () => null }));
 vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: () => null }));
 vi.mock('./SupportLink', () => ({ SupportLink: () => null }));
-vi.mock('./MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
 vi.mock('./NumberFlow', () => ({ NumberFlow: () => null }));
 vi.mock('./RowHighlight', () => {
   const Host = ({ children }: HostProps) => createElement('div', null, children);
@@ -104,7 +110,7 @@ vi.mock('./PinnedHeader', () => ({
 }));
 vi.mock('./ui', () => {
   const Host = ({ children }: HostProps) => createElement('div', null, children);
-  return { Avatar: () => null, Body: Host, Card: Host, Heading: Host, Notice: Host, Screen: Host, StateMessage: Host,
+  return { useOutcomeAnnouncement: () => undefined, Avatar: () => null, Body: Host, Card: Host, Heading: Host, Notice: Host, Screen: Host, StateMessage: Host,
     SearchField: () => null, Button: ({ label }: { label: string }) => createElement('button', null, label) };
 });
 

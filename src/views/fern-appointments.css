@@ -1,0 +1,202 @@
+.sg-app[data-fern-layout] .mappt {
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .mappt .mappt-ph {
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .mappt .mappt-title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.sg-app[data-fern-layout] .mappt .mappt-ph .mappt-sub {
+  margin-top: 6px;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.sg-app[data-fern-layout] .mappt .mappt-ph > .mappt-btn--gold {
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .mappt .mappt-ph > .mappt-btn--gold:hover {
+  background: var(--sg-light-brand-tint-2);
+}
+
+.sg-app[data-fern-layout] .mappt .fern-appointments-figures {
+  display: grid;
+  flex-basis: 100%;
+  /* Each figure tile is sized to its figure, not stretched across the hero. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 12rem));
+  gap: 8px;
+  margin: 0;
+}
+.sg-app[data-fern-layout] .mappt .fern-appointments-figures > div {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .mappt .fern-appointments-figures dt { font-size: 12px; font-weight: 700; }
+.sg-app[data-fern-layout] .mappt .fern-appointments-figures dd {
+  margin: 0;
+  font: 800 clamp(20px, 2.5vw, 30px)/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .mappt .mappt-body,
+.sg-app[data-fern-layout] .mappt .mappt-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  min-width: 0;
+}
+.sg-app[data-fern-layout] .mappt .mappt-body {
+  width: 100%;
+  max-width: none;
+  padding: 14px 0 0;
+}
+.sg-app[data-fern-layout] .mappt .mappt-card {
+  min-width: 0;
+  padding: clamp(14px, 2.5vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .mappt .mappt-eyebrow {
+  color: var(--sg-light-ink);
+  font-size: 17px;
+  line-height: 1.35;
+}
+.sg-app[data-fern-layout] .mappt :is(.mappt-eyebrow, .mappt-datebox__month, .mappt-chip, .mappt-steplabel) {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.sg-app[data-fern-layout] .mappt .mappt-row {
+  align-items: start;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-canvas);
+}
+.sg-app[data-fern-layout] .mappt .mappt-row:first-of-type { border-top: 1px solid var(--sg-light-line); }
+.sg-app[data-fern-layout] .mappt .mappt-row__main { flex-basis: min(100%, 11rem); }
+.sg-app[data-fern-layout] .mappt .mappt-datebox {
+  min-width: 48px;
+  min-height: 56px;
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .mappt .mappt-datebox__day { font-size: 22px; font-variant-numeric: tabular-nums; }
+.sg-app[data-fern-layout] .mappt .mappt-chip { max-width: 100%; white-space: normal; }
+.sg-app[data-fern-layout] .mappt .mappt-btn--ghost { border-color: var(--sg-light-line-strong); }
+.sg-app[data-fern-layout] .mappt .mappt-btn--ghost:not(:disabled):hover { background: var(--sg-light-card); }
+.sg-app[data-fern-layout] .mappt .mappt-btn--soft:not(:disabled):hover { background: var(--sg-light-brand-tint-2); }
+
+.sg-app[data-fern-layout] .mappt .mappt-typegrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 10px;
+}
+.sg-app[data-fern-layout] .mappt .mappt-typecard { padding: 14px; }
+.sg-app[data-fern-layout] .mappt .mappt-typecard:not([aria-pressed="true"]),
+.sg-app[data-fern-layout] .mappt .mappt-day:not([aria-pressed="true"]),
+.sg-app[data-fern-layout] .mappt .mappt-time:not([aria-pressed="true"]) {
+  border-color: var(--sg-light-line-strong);
+}
+.sg-app[data-fern-layout] .mappt .mappt-typecard--on {
+  border-color: var(--sg-light-brand);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .mappt .mappt-days { flex-wrap: wrap; overflow: visible; }
+.sg-app[data-fern-layout] .mappt .mappt-wizardnav {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sg-app[data-fern-layout] .mappt .mappt-wizardnav > button {
+  width: auto;
+  max-width: 100%;
+  min-width: 48px;
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 16px;
+}
+.sg-app[data-fern-layout] .mappt .mappt-review {
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .mappt .mappt-alert {
+  background: var(--sg-light-canvas);
+  color: var(--sg-light-ink-2);
+}
+.sg-app[data-fern-layout] .mappt .mappt-alert[role="alert"] {
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+.sg-app[data-fern-layout] .mappt .mappt-field :is(input, select) {
+  width: 100%;
+  border-color: var(--sg-light-line-strong);
+}
+.sg-app[data-fern-layout] .mappt > .dialog-backdrop > .app-dialog > header .eyebrow {
+  text-transform: none;
+}
+.sg-app[data-fern-layout] .mappt :is(.mappt-btn, .mappt-typecard, .mappt-day, .mappt-time, .mappt-field input, .mappt-field select) {
+  min-width: 48px;
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+}
+.sg-app[data-fern-layout] .mappt :is(button, a, input, textarea, select):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] .mappt .mappt-ph .mappt-btn:focus-visible { outline-color: var(--sg-light-on-primary); }
+
+@container (min-width: 730px) {
+  .sg-app[data-fern-layout] .mappt .mappt-body:has(> .mappt-history) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .sg-app[data-fern-layout] .mappt .mappt-body > :not(.mappt-upcoming, .mappt-history) { grid-column: 1 / -1; }
+  /* Upcoming stays in view beside a long Past list instead of
+     leaving its column blank below it. */
+  .sg-app[data-fern-layout] .mappt .mappt-body:has(> .mappt-history) > .mappt-upcoming { position: sticky; top: var(--sg-space-s16); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .mappt .mappt-ph,
+  .sg-app[data-fern-layout] .mappt .mappt-body { animation: fern-appointments-rise 220ms ease-out both; }
+  .sg-app[data-fern-layout] .mappt .mappt-body { animation-delay: 35ms; }
+}
+@keyframes fern-appointments-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* A blocked Next or Confirm states its reason on its own line
+   under the wizard's buttons, in every look (this sheet loads with the page). */
+.mappt-wizardnav { flex-wrap: wrap; }
+.mappt-wizardnav > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; text-align: end; }

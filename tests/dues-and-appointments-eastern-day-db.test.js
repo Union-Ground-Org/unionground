@@ -11,7 +11,7 @@
 // leaves yesterday's dues out of overdue (UTC-12), and refuses a blackout that
 // ends today (UTC+14) or saves one that ended yesterday (UTC-12).
 //
-// Part D adds the evening writes (the pre-push read of): a treasurer's
+// Part D adds the evening writes: a treasurer's
 // credit and a Stripe settlement are dated, and the receipt numbered, on the
 // Eastern day, and a retry in another session zone is idempotent; a reminder,
 // the treasurer's or the cron planner's (with its own default day), is filed
@@ -201,6 +201,68 @@ live("dues and appointments read the Eastern day on a disposable database", () =
     await db.query("reset role");
     return row;
   }
+  it("archives privately, frees the slots, and restores only without conflicting bookings", async () => {
+    const steward = { sub: ID.steward, role: "authenticated", session_id: ID.stewardSession, aal: "aal2" };
+    await rolledBack(async () => {
+      const block = (await as(steward, "select public.add_appointment_blackout($1::date + 4, $1::date + 4) as value", [easternToday], offZone)).value;
+      const slotCount = async () => (await db.query(
+        "select count(*)::int as n from private.appointment_slots_for($1, 30, $2::date + 4, $2::date + 4)",
+        [ID.steward, easternToday],
+      )).rows[0].n;
+      expect(await slotCount()).toBe(0);
+      expect((await as(steward, "select public.archive_appointment_blackout($1) as value", [block.id], offZone)).value)
+        .toEqual({ id: block.id, archived: true });
+      expect(await slotCount()).toBeGreaterThan(0);
+      expect((await as(steward, "select public.get_steward_appointments() as value", [], offZone)).value.blackouts)
+        .not.toContainEqual(expect.objectContaining({ id: block.id }));
+      expect((await as(steward, "select public.list_archived_appointment_blackouts() as value", [], offZone)).value)
+        .toEqual({ items: [block], next: null });
+      expect((await asUser(ID.member, ID.memberSession, "select public.list_archived_appointment_blackouts()", [], offZone)).code).toBe("42501");
+      const booking = (await db.query(`insert into public.member_appointments
+        (user_id, steward_id, chapter_id, appointment_type, duration_minutes, starts_at, ends_at, routed_via)
+        values ($1, $2, $3, 'office_hours', 30,
+          ($4::date + 4 + time '12:00') at time zone 'America/New_York',
+          ($4::date + 4 + time '12:30') at time zone 'America/New_York', 'steward') returning id`,
+      [ID.member, ID.steward, CHAPTER, easternToday])).rows[0].id;
+      expect((await asUser(ID.steward, ID.stewardSession, "select public.restore_appointment_blackout($1)", [block.id], offZone)).code).toBe("23P01");
+      expect((await db.query("select status from public.member_appointments where id = $1", [booking])).rows[0].status).toBe("confirmed");
+      await db.query("update public.member_appointments set status = 'cancelled' where id = $1", [booking]);
+      expect((await as(steward, "select public.restore_appointment_blackout($1) as value", [block.id], offZone)).value)
+        .toEqual({ id: block.id, restored: true });
+      expect(await slotCount()).toBe(0);
+      expect((await as(steward, "select public.list_archived_appointment_blackouts() as value", [], offZone)).value.items).toEqual([]);
+    });
+  });
+
+  it("uses the schedule day for both restore eligibility and the active blackout list", async () => {
+    const steward = { sub: ID.steward, role: "authenticated", session_id: ID.stewardSession, aal: "aal2" };
+    await rolledBack(async () => {
+      await db.query("update public.member_appointment_schedules set timezone = $1 where steward_id = $2", [offZone, ID.steward]);
+      const { today } = (await db.query("select private.local_day($1)::text as today", [offZone])).rows[0];
+      expect(today).not.toBe(easternToday);
+      const stillActive = today < easternToday;
+      const earlierDay = stillActive ? today : easternToday;
+      const { id } = (await db.query(`insert into public.member_appointment_blackouts
+        (steward_id, start_date, end_date) values ($1, $2, $2) returning id`, [ID.steward, earlierDay])).rows[0];
+      const visible = async () => (await as(steward, "select public.get_steward_appointments() as value", [], offZone))
+        .value.blackouts.some((row) => row.id === id);
+      expect(await visible()).toBe(stillActive);
+      const add = await asUser(ID.steward, ID.stewardSession,
+        "select public.add_appointment_blackout($1::date, $1::date)", [earlierDay], offZone);
+      expect(add.code).toBe(stillActive ? "" : "22023");
+      await as(steward, "select public.archive_appointment_blackout($1)", [id], offZone);
+      expect(await visible()).toBe(false);
+      if (stillActive) {
+        await as(steward, "select public.restore_appointment_blackout($1)", [id], offZone);
+        expect(await visible()).toBe(true);
+      } else {
+        const restore = await asUser(ID.steward, ID.stewardSession, "select public.restore_appointment_blackout($1)", [id], offZone);
+        expect(restore.code).toBe("22008");
+        const archived = (await as(steward, "select public.list_archived_appointment_blackouts() as value", [], offZone)).value.items;
+        expect(archived).toContainEqual(expect.objectContaining({ id }));
+      }
+    });
+  });
   const admin = { sub: ID.admin, role: "authenticated", session_id: ID.adminSession, aal: "aal2" };
   const member = { sub: ID.member, role: "authenticated", session_id: ID.memberSession, aal: "aal2" };
   const zones = () => [offZone, "UTC", "America/New_York"];
@@ -277,7 +339,7 @@ live("dues and appointments read the Eastern day on a disposable database", () =
     expect(queued.stored).toEqual([{ policy_window: easternMonth }]);
     for (const timeZone of zones()) {
       const planned = await rolledBack(async () => {
-        // No p_today: the planner's own default is the Eastern day, whatever the session zone.
+        // No p_today: each obligation's own day (#9446), New York's while the zone switch is held, whatever the session zone.
         await as({ role: "service_role" }, "select public.plan_dues_reminder_attempts(500) as value", [], timeZone);
         return (await db.query(
           "select policy_window::text from public.dues_reminder_attempts where organization_id = $1 and obligation_id = $2",

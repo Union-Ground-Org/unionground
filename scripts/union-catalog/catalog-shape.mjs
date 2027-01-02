@@ -25,6 +25,10 @@ export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 // An organization name may be long (registered union names reach 622
 // characters); it is never shortened (#8743, migration 20261113133200).
 export const ORGANIZATION_NAME_MAX = 1000;
+// The country search keeps the whole name in an index, and an index entry holds
+// about 2,700 bytes (migration 20261221033200). A longer name would stop the
+// activation without naming the row, so it is refused here by its key.
+export const ORGANIZATION_NAME_MAX_BYTES = 2400;
 export const CATALOG_KEY_PATTERN = /^(olms-[0-9]{1,9}|ug-[a-z0-9]{10})$/;
 export const SUBUNIT_KEY_PATTERN = /^(olms-[0-9]{1,9}|ug-[a-z0-9]{10})~[a-z_]{3,20}-[0-9a-f]{12}$/;
 export const DOCUMENT_KEY_PATTERN = /^(olms-[0-9]{1,9}|ug-[a-z0-9]{10})~[0-9a-f]{16}$/;
@@ -234,6 +238,9 @@ const CHECKS = {
     enumValue(out, row, "origin", ORIGINS);
     boundedTrimmed(out, row, "name", 2, ORGANIZATION_NAME_MAX);
     if (isText(row.name) && hasControlCharacter(row.name)) out.push("name contains a control character");
+    if (isText(row.name) && Buffer.byteLength(row.name) > ORGANIZATION_NAME_MAX_BYTES) {
+      out.push(`name takes ${Buffer.byteLength(row.name)} bytes, more than ${ORGANIZATION_NAME_MAX_BYTES}`);
+    }
     if (!textArray(row.aka, 20)) out.push("aka is not a text array of at most 20");
     optionalText(out, row, "family", 40);
     optionalText(out, row, "designation", 160);

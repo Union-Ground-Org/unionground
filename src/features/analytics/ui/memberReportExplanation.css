@@ -1,0 +1,22 @@
+.mi1-report-explanation__body {
+  display: grid;
+  gap: 12px;
+  padding-block-start: 16px;
+  color: var(--foreground);
+}
+
+.mi1-report-explanation__body > h3 {
+  margin: 8px 0 0;
+  font-size: inherit;
+}
+
+.mi1-report-explanation__events {
+  margin: 0;
+  padding-inline-start: 24px;
+}
+
+.mi1-report-explanation__events > li {
+  display: grid;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}

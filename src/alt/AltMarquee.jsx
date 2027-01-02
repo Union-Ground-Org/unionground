@@ -7,18 +7,23 @@
 // design.css's reduced-motion rule stops both tracks.
 import { useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { rightsLessonTopicLabel } from "../data/rightsLabels.js";
 import { Icon } from "./icons.jsx";
-import { formatShortDay } from "./format.js";
-import { RECORD_COLOR } from "./recordIndex.js";
+import { formatShortDay, usableZone } from "./format.js";
+import { RECORD_COLOR, civilDayKey } from "./recordIndex.js";
 
 const RECENT_ITEMS = 14;
 const TYPE_ICON = { update: "megaphone", event: "calendar", vote: "ballot", case: "briefcase" };
 
-export default function AltMarquee({ items = [], lessons = [], onOpenItem = null, onOpenLesson = null }) {
+export default function AltMarquee({ items = [], lessons = [], onOpenItem = null, onOpenLesson = null, timeZone = undefined }) {
   const { t, lang } = useLang();
   const [paused, setPaused] = useState(false);
   const recent = items.filter((item) => item.type !== "case").slice(-RECENT_ITEMS).reverse();
   if (!recent.length && !lessons.length) return null;
+  // The day on the reader's group clock (a date-only event keeps its
+  // own date); without a usable zone, the device's day as before.
+  const zone = usableZone(timeZone);
+  const dayOf = (item) => (zone ? formatShortDay(new Date(civilDayKey(item, zone)), lang, "UTC") : formatShortDay(item.at, lang));
 
   const recordItem = (item, copy) => (
     <button
@@ -30,7 +35,7 @@ export default function AltMarquee({ items = [], lessons = [], onOpenItem = null
       onClick={onOpenItem ? () => onOpenItem(item) : undefined}
     >
       <span className="ug-av ug-av-xs" aria-hidden="true" style={{ background: RECORD_COLOR[item.type], color: "#fff" }}><Icon name={TYPE_ICON[item.type]} /></span>
-      <b>{item.title}</b><span>{t(`altShell.type_${item.type}`).toLowerCase()} · {formatShortDay(item.at, lang)}</span>
+      <b>{item.title}</b><span>{t(`altShell.type_${item.type}`).toLowerCase()} · {dayOf(item)}</span>
     </button>
   );
   const lessonItem = (lesson, copy) => (
@@ -43,7 +48,7 @@ export default function AltMarquee({ items = [], lessons = [], onOpenItem = null
       onClick={onOpenLesson ? () => onOpenLesson(lesson) : undefined}
     >
       <span className="ug-av ug-av-xs" aria-hidden="true" style={{ background: "#fff", color: "var(--ug-ink)" }}><Icon name="shield" /></span>
-      <b>{lesson.label}</b><span>{t("altShell.knowRights").toLowerCase()}</span>
+      <b>{rightsLessonTopicLabel(lesson, t)}</b><span>{t("nav.knowRights").toLowerCase()}</span>
     </button>
   );
   const trackStyle = (seconds) => ({ "--ug-mq-dur": `${seconds}s`, animationPlayState: paused ? "paused" : undefined });

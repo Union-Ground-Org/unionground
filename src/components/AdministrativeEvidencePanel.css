@@ -1,0 +1,20 @@
+/* A saved Field Notes card shows its provenance and
+   explanation as a small fact list, a muted label column beside the value,
+   instead of the form's "Source provenance:" and "Explanation (optional):"
+   printed as running text. Loaded only with the admin view. */
+.xus-evidence-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 6px 0 0;
+  font-size: var(--sg-type-size-meta);
+  line-height: 1.4;
+}
+.xus-evidence-facts > div { display: contents; }
+.xus-evidence-facts dt { color: var(--sec); font-weight: 600; }
+.xus-evidence-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+
+/* The panel's section headings ("Add a field note",
+   "Draft a packet", "Action history") were 11 px eyebrow capitals. They are
+   headings, so they read at 14 px in the ink colour, in sentence case. */
+.xus-eyebrow.xus-evidence-heading { font-size: 14px; letter-spacing: normal; text-transform: none; color: var(--ink); }

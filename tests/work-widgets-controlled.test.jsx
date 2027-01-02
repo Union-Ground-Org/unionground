@@ -1,11 +1,12 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkWidgets } from "../src/components/WorkWidgets.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { MessagesView } from "../src/views/MessagesView.jsx";
 
 const canonical = ["messages", "appointments", "cases", "forms", "workload", "numbers"];
 const widgetKeys = (container) => [...container.querySelectorAll(".workwidget")].map((item) => item.dataset.widget);
@@ -25,6 +26,53 @@ function Harness({ initial = canonical, onChange = vi.fn() }) {
 }
 
 describe("controlled Work widgets", () => {
+  it.each([[1, "1 abierto"], [2, "2 abiertos"]])("counts %s open Home cases in Spanish", (count, label) => {
+    const cases = Array.from({ length: count }, (_, index) => ({ id: String(index), title: `GR-${index}`, status: "active", type: "Discipline" }));
+    render(<LanguageProvider lang="es"><WorkWidgets data={{ cases }} order={["cases"]} /></LanguageProvider>);
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
+  it("shows the Home case type in Spanish", () => {
+    render(
+      <LanguageProvider lang="es">
+        <WorkWidgets data={{ cases: [{ id: "case", title: "GR-1", status: "active", type: "Discipline" }] }} order={["cases"]} />
+      </LanguageProvider>,
+    );
+    expect(screen.getByText("Disciplina")).not.toBeNull();
+    expect(screen.queryByText("Discipline")).toBeNull();
+  });
+
+  it.each([
+    ["en", 1, "Messages", "1 unread committee member message", "Unread"],
+    ["en", 2, "Messages", "2 unread committee member messages", "Unread"],
+    ["es", 1, "Mensajes", "1 mensaje sin leer de tu miembro del comité", "Sin leer"],
+    ["es", 2, "Mensajes", "2 mensajes sin leer de tus miembros del comité", "Sin leer"],
+  ])("distinguishes the Work widget's steward count from the inbox (%s, %s)", (lang, unread, messagesLabel, countLabel, unreadLabel) => {
+    const data = {
+      member: { id: "member-1" },
+      conversations: [{ id: "steward-1", sender: "Morgan", counterpartRole: "steward", unread }],
+      broadcasts: [
+        { id: "news-1", title: "Schedule update", unread: true },
+        { id: "news-2", title: "Meeting update", unread: true },
+      ],
+      product: { spaces: [], documents: [] },
+    };
+    const onNavigate = vi.fn();
+    const view = render(
+      <LanguageProvider lang={lang}>
+        <WorkWidgets data={data} order={["messages"]} onNavigate={onNavigate} />
+      </LanguageProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: `${messagesLabel} ${countLabel}` }));
+    expect(onNavigate).toHaveBeenCalledWith("messages", "/m/messages");
+
+    view.rerender(<LanguageProvider lang={lang}><MessagesView data={data} /></LanguageProvider>);
+    const unreadFilter = screen.getByRole("button", { name: unreadLabel });
+    expect(within(unreadFilter).getByText("3")).toBeInTheDocument();
+    fireEvent.click(unreadFilter);
+    expect(unreadFilter).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("renders the exact normalized member order supplied by its owner", () => {
     const { container, rerender } = render(
       <LanguageProvider lang="en">
@@ -75,7 +123,7 @@ describe("controlled Work widgets", () => {
     expect(spanishHint?.textContent).toBe("Usa las flechas para mover este panel.");
   });
 
-  it("cancels an in-flight visual drag on window blur without saving it", () => {
+  it.each(["window blur", "pointer cancellation"])("cancels an in-flight visual drag on %s without saving it", (reason) => {
     const onChange = vi.fn();
     const { container } = render(<Harness onChange={onChange} />);
     const messages = container.querySelector('[data-widget="messages"]');
@@ -85,7 +133,13 @@ describe("controlled Work widgets", () => {
     fireEvent.pointerDown(screen.getByRole("button", { name: "Reorder Messages" }), { button: 0, pointerId: 7, pointerType: "touch" });
     fireEvent.pointerMove(window, { pointerId: 7, clientX: 50, clientY: 150 });
     expect(widgetKeys(container)[1]).toBe("messages");
-    fireEvent.blur(window);
+    if (reason === "window blur") {
+      fireEvent.blur(window);
+    } else {
+      fireEvent.pointerCancel(window, { pointerId: 8 });
+      expect(widgetKeys(container)[1]).toBe("messages");
+      fireEvent.pointerCancel(window, { pointerId: 7 });
+    }
     expect(onChange).not.toHaveBeenCalled();
     expect(widgetKeys(container)).toEqual(canonical);
   });
@@ -176,12 +230,26 @@ describe("controlled Work widgets", () => {
         "Live Steward",
         "Future Steward",
       ]);
-      expect(rows.map((row) => row.querySelector(".workwidget__primary")?.textContent)).toEqual([
-        "Mon, Sep 21 · 10:30 AM",
-        "Wed, Sep 23 · 12:00 PM",
-      ]);
+      expect(rows[0].querySelector(".workwidget__primary")).toHaveTextContent(/Sep 21.*2026.*10:30\s*–\s*11:30.*EDT/);
+      expect(rows[1].querySelector(".workwidget__primary")).toHaveTextContent(/Sep 23.*2026.*12:00\s*–\s*12:30.*EDT/);
       expect(container.textContent).not.toContain("Cancelled Steward");
       expect(container.textContent).not.toContain("Past Steward");
+    });
+
+    it.each([
+      ["en", /Nov 19.*2026.*9:30\s*–\s*10:00.*PST/],
+      ["es", /19 (?:de )?nov.*2026.*9:30\s*–\s*10:00.*PST/],
+    ])("uses zoned appointment instants instead of stale preview labels (%s)", (lang, date) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-17T15:00:00.000Z"));
+      const data = { appointments: [{
+        id: "late", status: "confirmed", stewardName: "Taylor",
+        startsAt: "2026-11-20T05:30:00Z", endsAt: "2026-11-20T06:00:00Z",
+        timeZone: "America/Los_Angeles", dateLabel: "Wrong cached date", timeLabel: "3:00 AM",
+      }] };
+      render(<LanguageProvider lang={lang}><WorkWidgets data={data} order={["appointments"]} /></LanguageProvider>);
+      expect(screen.getByText(date)).toBeVisible();
+      expect(screen.queryByText(/Wrong cached date/)).toBeNull();
     });
 
     it("hides a confirmed future booking with a missing end, matching AppointmentsView Past", () => {

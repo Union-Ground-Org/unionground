@@ -1,0 +1,14 @@
+{
+  "note": "#15869: the Casework hub's search of one chapter, asked with a typed word and with the people that word names.",
+  "functions": {
+    "find_chapter_cases(p_chapter text, p_text text, p_people uuid[], p_status text, p_case_type text, p_step text, p_restricted boolean, p_page integer)": {
+      "reason": "#15869: generic arguments leave the people the search names empty, so only the other filters would be asked. Own and neighbour: that world's chapter and that world's member, with a word that stands in the fictional titles. Ids and count are compared whole.",
+      "arguments": {
+        "p_chapter": "$chapterId",
+        "p_text": "fictional",
+        "p_people": "$userId",
+        "p_page": "0"
+      }
+    }
+  }
+}

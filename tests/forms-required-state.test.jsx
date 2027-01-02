@@ -15,6 +15,16 @@ function editor(lang, props = {}) {
 
 describe("guided form requirement instructions", () => {
   it.each([
+    ["en", "Committee help request"],
+    ["es", "Solicitud de ayuda al comité"],
+  ])("offers the worker service request as a form tile in %s", (lang, title) => {
+    editor(lang, { focus: null });
+    const tile = screen.getByRole("button", { name: new RegExp(title) });
+    expect(tile).toHaveClass("mforms-tile");
+    expect(tile.closest(".mforms-grid")).not.toBeNull();
+  });
+
+  it.each([
     ["en", "Requested arrangement", "Current schedule", "Reason", "Required", "Optional", "Next"],
     ["es", "Arreglo solicitado", "Horario actual", "Motivo", "Obligatorio", "Opcional", "Siguiente"],
   ])("announces mandatory and optional answers in %s while saving incomplete drafts", async (lang, requested, schedule, reason, required, optional, next) => {
@@ -36,7 +46,9 @@ describe("guided form requirement instructions", () => {
       step: 1, answers: { schedule: "Fixture schedule" },
     })));
     fireEvent.click(screen.getByRole("button", { name: next }));
-    expect(screen.getByRole("button", { name: /Submit for committee review|Enviar para revisión del comité/ })).toBeDisabled();
+    const submit = screen.getByRole("button", { name: /Submit for committee member review|Enviar a revisión de un miembro del comité/ });
+    expect(submit).toBeEnabled();
+    expect(submit).toHaveAttribute("aria-disabled", "true");
   });
 
   it.each(["en", "es"])("describes every configured field and choice in %s using supported semantics", (lang) => {

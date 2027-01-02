@@ -66,6 +66,11 @@ databaseIt("derives four authorized file targets, enforces quotas and rejects st
     await client.query("insert into public.chapter_tasks(id,chapter_id,title,created_by,updated_by) values($1,$2,'Synthetic upload task',$3,$3)", [ids.task, chapter, ids.actor]);
     await client.query("insert into public.member_forms(id,user_id,template_key) values($1,$2,'grievance')", [ids.form, ids.actor]);
     await role("authenticated");
+    const oldClient = (await client.query("select public.register_member_form_file($1,'old-client.txt','text/plain',9) value", [ids.form])).rows[0].value;
+    const oldKnowledge = (await client.query("select public.prepare_steward_library_upload('old-client.txt',9,$1,'Old client','No expiry support','general',$2,null) value", [digest, randomUUID()])).rows[0].value;
+    expect(oldClient.uploadExpiresAt).toBeNull();
+    expect(oldKnowledge.uploadExpiresAt).toBeNull();
+    await client.query("select set_config('request.headers', $1, true)", [JSON.stringify({ "x-client-info": "unionground-private-upload-expiry/1" })]);
     const files = [];
     // Case and task seed through the two-phase checkpoints. 20260906023000
     // gates the legacy one-step registrations on a current verdict, which no
@@ -79,11 +84,15 @@ databaseIt("derives four authorized file targets, enforces quotas and rejects st
       ["form", "select public.register_member_form_file($1,'synthetic.txt','text/plain',9) value", [ids.form]],
     ]) {
       const row = (await client.query(statement, params)).rows[0].value;
-      files.push({ kind, id: row.id, bucket: row.bucketId, path: row.objectName });
+      files.push({ kind, id: row.id, bucket: row.bucketId, path: row.objectName, uploadExpiresAt: row.uploadExpiresAt });
     }
     const prepared = (await client.query("select public.prepare_steward_library_upload('synthetic.txt',9,$1,'Synthetic upload','Authorization proof','contract',$2,$3) value", [digest, randomUUID(), chapter])).rows[0].value;
     const storage = (await client.query("select public.get_knowledge_file_storage_target($1,$2,'upload') value", [prepared.fileId, prepared.storageHandle])).rows[0].value;
-    files.push({ kind: "knowledge", id: prepared.fileId, bucket: storage.bucketId, path: storage.objectName });
+    files.push({ kind: "knowledge", id: prepared.fileId, bucket: storage.bucketId, path: storage.objectName, uploadExpiresAt: prepared.uploadExpiresAt });
+    const startedAt = (await client.query("select now() as value")).rows[0].value;
+    for (const file of files.slice(2)) {
+      expect(Date.parse(file.uploadExpiresAt) - startedAt.getTime()).toBe(30 * 24 * 60 * 60 * 1000);
+    }
     await role("postgres");
     for (const file of files) {
       const object = (await client.query("insert into storage.objects(bucket_id,name,owner,version,metadata) values($1,$2,$3,'synthetic-version','{\"size\":9,\"mimetype\":\"text/plain\"}') returning id", [file.bucket, file.path, ids.actor])).rows[0];
@@ -171,7 +180,100 @@ databaseIt("derives four authorized file targets, enforces quotas and rejects st
     await client.query("select set_config('storage.allow_delete_query','true',true)");
     await client.query("delete from storage.objects where id=$1", [file.objectId]);
     await role("service_role"); await denied(finish, [last.attemptId, "clean", digest], "22023");
+
+    const [, , form, knowledge] = files;
+    await role("postgres");
+    await client.query("update public.member_form_files set upload_expires_at = now() - interval '1 second' where id = $1", [form.id]);
+    await client.query("update public.organization_knowledge_files set upload_expires_at = now() - interval '1 second' where id = $1", [knowledge.id]);
+    await client.query("update private.private_upload_inspection_attempts set completed_at = null, expires_at = now() + interval '60 seconds' where object_id = $1", [knowledge.objectId]);
+    await role("authenticated", ids.outsider, ids.otherSession);
+    for (const expired of [form, knowledge]) expect(await denied(authorize, [expired.kind, expired.id])).toBe(missing);
+    await role("authenticated");
+    for (const expired of [form, knowledge]) {
+      expect((await client.query(authorize, [expired.kind, expired.id])).rows[0].value).toEqual({ uploadExpired: true });
+    }
+    expect(await denied("select public.confirm_member_form_file($1)", [form.id], "22023")).toBe("private upload expired");
+    expect(await denied("select public.complete_steward_library_upload($1,$2)", [knowledge.id, randomUUID()], "22023")).toBe("private upload expired");
+    const filing = (await client.query("select public.get_form_filing_status($1) value", [ids.form])).rows[0].value;
+    expect(filing.attachments.find((item) => item.id === form.id)).toMatchObject({ scanCurrent: false, uploadExpiresAt: expect.any(String) });
+    await role("service_role");
+    const targets = async () => (await client.query("select public.reconcile_chapter_task_files(500) value")).rows[0].value.objectDeletes;
+    const target = (file) => ({ bucketId: file.bucket, objectName: file.path });
+    expect(await targets()).toContainEqual(target(form));
+    expect(await targets()).not.toContainEqual(target(knowledge));
+    await role("postgres");
+    await client.query("update private.private_upload_inspection_attempts set expires_at = now() where object_id = $1", [knowledge.objectId]);
+    await role("service_role");
+    expect(await targets()).toContainEqual(target(knowledge));
+    expect(await targets()).not.toContainEqual(target(files[1]));
   } finally {
     try { await client.query("rollback"); } finally { await client.end(); }
+  }
+}, 60000);
+
+databaseIt("replays a committed form-file registration without recreating a removed file", async () => {
+  const connectionString = assertDisposableProofUrl(process.env.SUPABASE_DB_URL);
+  const admin = new pg.Client({ connectionString });
+  const phone = new pg.Client({ connectionString });
+  const [owner, outsider, ownerSession, otherSession, form, operation] = Array.from({ length: 6 }, () => randomUUID());
+  const register = "select public.register_member_form_file($1,$2,$3,$4,$5) value";
+  const request = [form, "original.txt", "text/plain", 9, operation];
+  const authenticated = async (user, session, sql, params, aal = "aal2") => {
+    await phone.query("begin");
+    try {
+      await phone.query("select set_config('request.jwt.claims',$1,true), set_config('request.headers',$2,true)", [
+        JSON.stringify({ role: "authenticated", sub: user, session_id: session, aal }),
+        JSON.stringify({ "x-client-info": "unionground-private-upload-expiry/1" }),
+      ]);
+      await phone.query("set local role authenticated");
+      const result = await phone.query(sql, params);
+      await phone.query("commit");
+      return result.rows[0]?.value;
+    } catch (error) {
+      await phone.query("rollback");
+      throw error;
+    }
+  };
+  const asOwner = (sql, params) => authenticated(owner, ownerSession, sql, params);
+  await Promise.all([admin.connect(), phone.connect()]);
+  try {
+    for (const [user, session] of [[owner, ownerSession], [outsider, otherSession]]) {
+      await admin.query("insert into auth.users(id,email) values($1,$2)", [user, `${user}@form-replay.invalid`]);
+      await admin.query("insert into auth.sessions(id,user_id,created_at,updated_at,aal) values($1,$2,now(),now(),'aal2')", [session, user]);
+      await admin.query("insert into auth.mfa_factors(id,user_id,friendly_name,factor_type,status,created_at,updated_at) values($1,$2,'Synthetic form replay factor','totp','verified',now(),now())", [randomUUID(), user]);
+    }
+    await admin.query("insert into public.member_forms(id,user_id,template_key) values($1,$2,'grievance')", [form, owner]);
+
+    // Commit, discard the response, and retry through a new transaction.
+    await asOwner(register, request);
+    const stored = await admin.query("select id, object_name, upload_expires_at from public.member_form_files where form_id=$1", [form]);
+    expect(stored.rowCount).toBe(1);
+    const [original] = stored.rows;
+    expect(await asOwner(register, request)).toMatchObject({
+      id: original.id, objectName: original.object_name, confirmedAt: null,
+      uploadExpiresAt: expect.any(String),
+    });
+    const all = await admin.query("select id, object_name, upload_expires_at from public.member_form_files where form_id=$1", [form]);
+    expect(all.rows).toEqual([original]);
+
+    await expect(asOwner(register, [form, "different.txt", "text/plain", 9, operation])).rejects.toMatchObject({ code: "22023", message: "file registration retry does not match the original file" });
+    await expect(authenticated(outsider, otherSession, register, request)).rejects.toMatchObject({ code: "22023", message: "form not found or attachments are locked" });
+    await expect(authenticated(owner, ownerSession, register, request, "aal1")).rejects.toMatchObject({ code: "42501" });
+    await expect(asOwner(register, [...request.slice(0, 4), null])).rejects.toMatchObject({ code: "22023", message: "file registration requires an operation key" });
+    await expect(asOwner(register, [form, "invalid.heic", "image/heic", 9, randomUUID()])).rejects.toMatchObject({ code: "22023", message: "file type is not accepted" });
+
+    await asOwner("select public.request_member_form_file_removal($1) value", [original.id]);
+    await expect(asOwner(register, request)).rejects.toMatchObject({ code: "22023", message: "file registration is no longer available" });
+    await asOwner("select public.finalize_member_form_file_removal($1) value", [original.id]);
+    await expect(asOwner(register, request)).rejects.toMatchObject({ code: "22023", message: "file registration is no longer available" });
+    expect((await admin.query("select id from public.member_form_files where form_id=$1", [form])).rowCount).toBe(0);
+
+    // Starting over is intentional only with a different operation key.
+    expect(await asOwner(register, [...request.slice(0, 4), randomUUID()])).toMatchObject({ id: expect.not.stringMatching(original.id) });
+    await admin.query("delete from public.member_forms where id=$1", [form]);
+    expect((await admin.query("select 1 from private.member_form_file_registration_receipts where form_id=$1", [form])).rowCount).toBe(0);
+  } finally {
+    try { await admin.query("delete from public.member_forms where id=$1", [form]); }
+    finally { await Promise.all([admin.end(), phone.end()]); }
   }
 }, 60000);

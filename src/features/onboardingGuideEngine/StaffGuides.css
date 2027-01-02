@@ -60,3 +60,8 @@
   .member-guide-card.staff-guide-card,
   .member-guide-list.staff-guide-list { margin-inline: 16px; }
 }
+
+/* A "Never" list is marked in the danger
+   colour, so it does not wear the "You can" list's green bullets. */
+.member-guide-card__group[data-tone="danger"] h3 svg { color: var(--sg-light-danger); }
+.member-guide-card__group[data-tone="danger"] li::marker { color: var(--sg-light-danger); }

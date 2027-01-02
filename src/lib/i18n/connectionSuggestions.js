@@ -43,18 +43,19 @@ export const connectionSuggestionsCatalogue = {
     "connectionSuggestions.preview": "Fictional preview · changes stay in this session",
     "connectionSuggestions.tuning": "Tune your suggestions",
     "connectionSuggestions.preferences": "These settings apply to this view.",
+    "connectionSuggestions.advancedTuning": "Advanced tuning",
     "connectionSuggestions.location": "Location",
     "connectionSuggestions.sector": "Sectors",
     "connectionSuggestions.issues": "Shared issues",
     "connectionSuggestions.expertise": "Committee expertise",
-    "connectionSuggestions.local": "Same local",
+    "connectionSuggestions.local": "Same organization",
     "connectionSuggestions.union": "Same union",
     "connectionSuggestions.locationHelp": "Public campaign location",
     "connectionSuggestions.sectorHelp": "Similar industries and services",
     "connectionSuggestions.issuesHelp": "Shared priorities and approved issue themes",
     "connectionSuggestions.expertiseHelp": "Help offered for your campaign’s needs",
-    "connectionSuggestions.localHelp": "Campaigns within your local",
-    "connectionSuggestions.unionHelp": "Campaigns within your organization",
+    "connectionSuggestions.localHelp": "Campaigns within your organization",
+    "connectionSuggestions.unionHelp": "Campaigns within your union",
     "connectionSuggestions.balanced": "Balanced",
     "connectionSuggestions.nearby": "Nearby collaboration",
     "connectionSuggestions.problems": "Shared challenges",
@@ -115,7 +116,7 @@ export const connectionSuggestionsCatalogue = {
     "connectionSuggestions.declared": "Declared priorities are a campaign’s chosen agenda. Analyzed themes require a separate review and privacy checks.",
     "connectionSuggestions.ownChapter": "Selected campaign",
     "connectionSuggestions.noChapter": "Select a campaign before setting up a matching profile.",
-    "connectionSuggestions.noPermission": "An organization administrator can publish this campaign’s profile.",
+    "connectionSuggestions.noPermission": "An organization Admin can publish this campaign’s profile.",
     "connectionSuggestions.reachLocation": "Add your campaign’s country and region, or change the search area to Everywhere.",
     "connectionSuggestions.staffing": "Staffing",
     "connectionSuggestions.scheduling": "Scheduling",
@@ -147,8 +148,8 @@ export function connectionSuggestionsT(lang, key, vars) {
   return lookup(connectionSuggestionsCatalogue, lang, key, vars);
 }
 
-export const connectionCopy = (lang = "en") => (key) => {
+export const connectionCopy = (lang = "en", organizationTranslate = null) => (key) => {
   const fullKey = `connectionSuggestions.${key.replaceAll("-", "_")}`;
-  return Object.hasOwn(connectionSuggestionsCatalogue.en, fullKey)
-    ? connectionSuggestionsT(lang, fullKey) : key;
+  if (!Object.hasOwn(connectionSuggestionsCatalogue.en, fullKey)) return key;
+  return organizationTranslate ? organizationTranslate(fullKey) : connectionSuggestionsT(lang, fullKey);
 };

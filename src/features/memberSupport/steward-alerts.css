@@ -1,0 +1,20 @@
+/* Open Steward alerts on the Casework desk. The rows are the What to
+   do next rows (caseSignals.css); this places them in Member requests and in
+   the request window. */
+.steward-alerts { display: grid; gap: 10px; min-width: 0; padding: 12px 20px 16px; }
+.steward-alerts__title { margin: 0; font-size: var(--sg-font-size-body); font-weight: 800; color: var(--sg-color-ink); }
+.steward-alerts__link { text-decoration: none; }
+.steward-alerts__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.steward-alerts__note { justify-items: start; margin-bottom: 14px; }
+.cwk-request .cwk-actions .steward-alerts__link { pointer-events: auto; }
+.cwk-request .steward-alerts__source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 0; font-size: var(--sg-font-size-small); color: var(--sg-color-ink); overflow-wrap: anywhere; }
+/* Directly under the desk's title while a member's alert is open. */
+.steward-alert-strip { border-color: var(--sg-color-danger); }
+.steward-alert-strip__copy { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 720px) {
+  .steward-alert-strip:has(> .steward-alert-strip__copy) { flex-direction: row; align-items: center; justify-content: space-between; }
+  .steward-alert-strip > .steward-alerts__link { flex: none; }
+}
+@media (max-width: 520px) {
+  .steward-alerts { padding: 12px 16px 14px; }
+}

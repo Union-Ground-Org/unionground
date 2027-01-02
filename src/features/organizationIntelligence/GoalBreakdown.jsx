@@ -14,16 +14,27 @@ function Groups({ title, groups, tr }) {
     <ul>
       {groups.map((group) => <li key={group.label ?? ""}>
         <span>{group.label ?? tr("goalBreakdown.notShared")}</span>
-        <strong>{group.count}</strong>
+        <strong>{group.suppressed ? tr("goalBreakdown.hidden") : group.count}</strong>
       </li>)}
     </ul>
+    {groups.some((group) => group.suppressed) && <p className="oi-muted">{tr("goalBreakdown.hiddenReason")}</p>}
   </div>;
 }
 
 function normalize(payload) {
-  const groups = (value) => (Array.isArray(value) ? value : [])
-    .filter((group) => Number.isInteger(group?.count) && group.count > 0)
-    .map((group) => ({ label: typeof group.label === "string" && group.label.trim() ? group.label.trim() : null, count: group.count }));
+  const groups = (value) => {
+    const rows = (Array.isArray(value) ? value : [])
+      .filter((group) => group?.suppressed === true || (Number.isInteger(group?.count) && group.count > 0));
+    // The server withholds the entire dimension when any group is small:
+    // the exact, public joined total must not reveal it by subtraction.
+    // Also fail closed on a legacy response while the server rolls forward.
+    const suppressed = rows.some((group) => group.suppressed === true || group.count < 25);
+    return rows.map((group) => ({
+      label: typeof group.label === "string" && group.label.trim() ? group.label.trim() : null,
+      count: suppressed ? null : group.count,
+      suppressed,
+    }));
+  };
   return {
     targetCount: Number.isInteger(payload?.targetCount) ? payload.targetCount : 0,
     participantCount: Number.isInteger(payload?.participantCount) ? payload.participantCount : 0,

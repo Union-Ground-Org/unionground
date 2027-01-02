@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, useRef } from "react";
 import { ChunkBoundary } from "../../components/ChunkBoundary.jsx";
 import { lazyView } from "../../lib/lazyView.js";
 import { OrgStartGuideCard } from "./OrgStartGuideCard.jsx";
@@ -12,7 +12,15 @@ function reloadPage() {
   window.location.reload();
 }
 
+// A person with no milestone to move here is not shown the card: it could only
+// say that nothing needs them. Somebody who finishes their last
+// one while the card is open keeps it, with its answer, until they leave the page.
 export function DeferredOrgStartGuide(props) {
+  const view = props.guide?.view;
+  const page = globalThis.window?.location.pathname ?? "";
+  const shownOn = useRef(null);
+  if (view && (view.kind !== "guide" || view.canAct)) shownOn.current = page;
+  if (shownOn.current !== page) return null;
   return (
     <ChunkBoundary canReload={() => false} fallback={() => <OrgStartGuideCard view={props.guide?.view} loadFailed onReload={reloadPage} />}>
       <Suspense fallback={<OrgStartGuideCard view={props.guide?.view} pending />}>

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite, useBusyScope } from "../../lib/busyWrite.js";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { paySignalCopy } from "../../lib/i18n/payPracticeSignals.js";
 import { issueIntelligenceT } from "../../lib/i18n/issueIntelligence.js";
+import { withLoadDeadline } from "../../lib/loadDeadline.js";
 import { loadIssueSignals, loadWeeklyDigests, requestDigestSummary } from "./api.js";
 import {
   actionRecommendations, guidanceRecommendations, headlineCopy, issueDraftHref, joinEvidenceList,
   normalizeWeeklyDigests, pollDrafts, reasonCopy, signalsForMemberSurface, summaryCopy,
 } from "./model.js";
 import "./issueIntelligence.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // REQ-UG-ISSUE-INTELLIGENCE-SIGNALS-20261001. Restores the old issue-thread
 // banner, "Relevant right now" guidance boost, staff thread card and poll
@@ -37,22 +40,29 @@ function useSessionClient(source) {
 export function useIssueSignals(source, hat) {
   const client = useSessionClient(source);
   const scopeKey = source?.scopeKey ?? "";
-  const [state, setState] = useState({ status: client ? "loading" : "idle", result: null });
+  const readScope = useMemo(() => ({ client, hat, scopeKey }), [client, hat, scopeKey]);
+  const [state, setState] = useState(null);
   const generation = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (retry) => {
     const mine = ++generation.current;
-    if (!client) { setState({ status: "idle", result: null }); return; }
-    setState((current) => ({ status: "loading", result: current.result }));
+    if (!readScope.client) return;
+    setState((current) => ({
+      scope: readScope,
+      status: retry === true ? "retrying" : "loading",
+      result: current?.scope === readScope ? current.result : null,
+    }));
     try {
-      const result = await loadIssueSignals(client, hat);
-      if (mine === generation.current) setState({ status: "ready", result });
-    } catch {
-      if (mine === generation.current) setState({ status: "error", result: null });
+      const result = await withLoadDeadline(loadIssueSignals(readScope.client, readScope.hat));
+      if (mine === generation.current) setState({ scope: readScope, status: "ready", result });
+    } catch (error) {
+      const status = readScope.hat === "member" && error?.code === "42501" ? "refused" : "error";
+      if (mine === generation.current) setState({ scope: readScope, status, result: null });
     }
-  }, [client, hat]);
+  }, [readScope]);
   // A new user, organization or chapter is a new read.
-  useEffect(() => { load(); return () => { generation.current += 1; }; }, [load, scopeKey]);
-  return { ...state, reload: load };
+  useEffect(() => { load(); return () => { generation.current += 1; }; }, [load]);
+  const current = state?.scope === readScope ? state : { status: client ? "loading" : "idle", result: null };
+  return { status: current.status, result: current.result, reload: load };
 }
 
 function useCopy() {
@@ -122,20 +132,33 @@ function SignalDetails({ signal, viewer, tr, onNavigate, id }) {
 }
 
 // Member banner (old issue-thread-banner.tsx) and, on Know your rights, the
-// boosted guidance panel (old guidance-boost-panel.tsx). Renders nothing
-// unless the server returned an active family for this surface.
+// boosted guidance panel (old guidance-boost-panel.tsx). A successful read
+// with no active family is quiet; a failed read leaves a local retry.
 export function IssueSignalBanner({ issueSignals, surface = "today", variant = "banner" }) {
   const tr = useCopy();
   const detailsId = useId();
   const [open, setOpen] = useState(false);
-  const { status, result } = useIssueSignals(issueSignals, "member");
+  const { status, result, reload } = useIssueSignals(issueSignals, "member");
+  if (status === "error" || status === "retrying") {
+    return (
+      <div className="home-card issue-banner">
+        <p id={detailsId} className="issue-muted" role="alert">{tr("issueIntelligence.unavailable")}</p>
+        <BusyButton type="button" className="issue-toggle" pending={status === "retrying"} aria-describedby={detailsId} onClick={() => reload(true)}>
+          {tr(status === "retrying" ? "issueIntelligence.loading" : "issueIntelligence.retry")}
+        </BusyButton>
+      </div>
+    );
+  }
   if (status !== "ready" || !result?.enabled) return null;
   const signal = signalsForMemberSurface(result.signals, surface)[0];
-  if (!signal) return null;
+  const patterns = result.viewer === "member" && (surface === "today" || surface === "rights")
+    ? result.signals.filter((item) => item.payPattern) : [];
+  const pay = patterns.length ? <MemberPayPatterns patterns={patterns} /> : null;
+  if (!signal) return pay;
   const onNavigate = issueSignals?.onNavigate;
   if (variant === "boost") {
     return (
-      <section className="home-card issue-banner issue-banner--boost" aria-label={tr("issueIntelligence.kicker")} data-testid="issue-guidance-boost">
+      <><section className="home-card issue-banner issue-banner--boost" aria-label={tr("issueIntelligence.kicker")} data-testid="issue-guidance-boost">
         <p className="issue-kicker">{tr("issueIntelligence.kicker")}</p>
         <p className="issue-headline">{headlineText(tr, signal, "member")}</p>
         <LinkList items={guidanceRecommendations(signal, "member")} prefix="issueIntelligence.guide" signal={signal} tr={tr} onNavigate={onNavigate} limit={2} />
@@ -143,11 +166,11 @@ export function IssueSignalBanner({ issueSignals, surface = "today", variant = "
           {open ? tr("issueIntelligence.hideDetails") : tr("issueIntelligence.whyNow")}
         </button>
         {open ? <SignalDetails signal={signal} viewer="member" tr={tr} onNavigate={onNavigate} id={detailsId} /> : null}
-      </section>
+      </section>{pay}</>
     );
   }
   return (
-    <section className="home-card issue-banner" aria-label={tr("issueIntelligence.kicker")} data-testid="issue-thread-banner">
+    <><section className="home-card issue-banner" aria-label={tr("issueIntelligence.kicker")} data-testid="issue-thread-banner">
       <div className="issue-banner__copy">
         <p className="issue-kicker">{tr("issueIntelligence.kicker")}</p>
         <p className="issue-headline">{headlineText(tr, signal, "member")}</p>
@@ -157,7 +180,39 @@ export function IssueSignalBanner({ issueSignals, surface = "today", variant = "
         {open ? tr("issueIntelligence.hideDetails") : tr("issueIntelligence.whyNow")}
       </button>
       {open ? <SignalDetails signal={signal} viewer="member" tr={tr} onNavigate={onNavigate} id={detailsId} /> : null}
+    </section>{pay}</>
+  );
+}
+
+function MemberPayPatterns({ patterns }) {
+  const { lang } = useLang();
+  const copy = paySignalCopy[lang];
+  return (
+    <section className="home-card issue-banner">
+      <div className="issue-banner__copy">
+        {patterns.map(({ family }) => <p key={family} className="issue-headline">{copy[family].title}</p>)}
+      </div>
     </section>
+  );
+}
+
+function PayPatternCard({ family, onStartIntake }) {
+  const { lang } = useLang();
+  const copy = paySignalCopy[lang];
+  const pattern = copy[family];
+  const [failed, setFailed] = useState(false);
+  return (
+    <article className="issue-card">
+      <h3 className="issue-card__title">{pattern.title}</h3>
+      <p>{pattern.detail}</p>
+      <p className="issue-muted">{copy.source}</p>
+      <p>{copy.intro}</p>
+      {onStartIntake && <button type="button" className="issue-toggle"
+        onClick={() => setFailed(!onStartIntake({ title: pattern.draft, description: copy.description }))}>
+        {copy.start}
+      </button>}
+      {(!onStartIntake || failed) && <p role="alert">{copy.unavailable}</p>}
+    </article>
   );
 }
 
@@ -190,7 +245,9 @@ function StaffSignalCard({ signal, tr, onNavigate }) {
     <article className="issue-card" data-testid="issue-thread-card">
       <span className="issue-tag">{tr("issueIntelligence.confidenceTag", { confidence: tr(`issueIntelligence.confidence.${signal.confidence}`) })}</span>
       <h3 className="issue-card__title">{tr(`issueIntelligence.${signal.key}.title`)}</h3>
-      <p className="issue-headline">{headlineText(tr, signal, "staff")}</p>
+      {/* Under the bold title, "Seen across 3
+          channels." is a quiet meta line, not a third bold line. */}
+      <p className="issue-muted">{headlineText(tr, signal, "staff")}</p>
       <p className="issue-muted">{reasonText(tr, signal, "staff")} {tr("issueIntelligence.trendLabel", { trend: tr(`issueIntelligence.trend.${signal.trend}`) })}</p>
       <button type="button" className="issue-toggle" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((value) => !value)}>
         {open ? tr("issueIntelligence.hideDetails") : tr("issueIntelligence.whyNow")}
@@ -204,7 +261,7 @@ function StaffSignalCard({ signal, tr, onNavigate }) {
 // Steward and admin panel (old issue-threads page + thread card + poll
 // suggestion). hat must be a staff hat the caller holds; the server refuses
 // anything else and the panel then shows its unavailable state.
-export function IssueSignalsStaffPanel({ issueSignals, hat }) {
+export function IssueSignalsStaffPanel({ issueSignals, hat, onStartIntake }) {
   const tr = useCopy();
   const headingId = useId();
   const { status, result, reload } = useIssueSignals(issueSignals, hat);
@@ -222,13 +279,15 @@ export function IssueSignalsStaffPanel({ issueSignals, hat }) {
   } else if (!result?.enabled) body = <p className="issue-muted">{tr("issueIntelligence.disabled")}</p>;
   else if (!result.signals.length) {
     body = (
-      <div role="status" className="issue-state issue-state--empty">
-        <p><strong>{tr("issueIntelligence.none")}</strong></p>
+      <div className="issue-state issue-state--empty">
+        <p><strong><SpokenMessage as="span">{tr("issueIntelligence.none")}</SpokenMessage></strong></p>
         <p className="issue-muted">{tr("issueIntelligence.noneHelp")}</p>
       </div>
     );
   } else {
-    body = result.signals.map((signal) => <StaffSignalCard key={signal.family} signal={signal} tr={tr} onNavigate={onNavigate} />);
+    body = result.signals.map((signal) => signal.payPattern
+      ? hat === "steward" && result.viewer === "staff" && <PayPatternCard key={signal.family} family={signal.family} onStartIntake={onStartIntake} />
+      : <StaffSignalCard key={signal.family} signal={signal} tr={tr} onNavigate={onNavigate} />);
   }
   return (
     <section className="issue-panel" aria-labelledby={headingId} data-testid="issue-intelligence-panel">
@@ -289,7 +348,7 @@ function WeeklyDigestSection({ issueSignals, hat, tr }) {
     <section className="issue-digest" aria-labelledby={headingId} data-testid="weekly-digest-panel">
       <h3 id={headingId} className="issue-card__title">{tr("issueIntelligence.digest.title")}</h3>
       {result.digests.length === 0
-        ? <p className="issue-muted" role="status">{tr("issueIntelligence.digest.none")}</p>
+        ? <SpokenMessage className="issue-muted">{tr("issueIntelligence.digest.none")}</SpokenMessage>
         : result.digests.map((digest) => <DigestCard key={digest.id} digest={digest} hat={hat} session={issueSignals?.session} requestSummary={issueSignals?.requestDigestSummary} onSaved={digestScope.guard(replace)} tr={tr} />)}
     </section>
   );

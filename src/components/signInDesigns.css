@@ -33,7 +33,7 @@
   font-size: clamp(31px, 3.7vw, 49px);
   font-weight: 600;
   line-height: 1.1;
-  letter-spacing: -2.3px;
+  letter-spacing: var(--ug-fern-tight-tracking, -2.3px);
 }
 /* The accent words carry their own class: a bare `em` subject here would share
    its specificity with route rules such as .tasks-breakdown__row > b em, and
@@ -118,7 +118,7 @@
   font-family: Georgia, "Times New Roman", serif;
   font-size: clamp(40px, 4.6vw, 64px);
   font-weight: 400;
-  letter-spacing: -2.4px;
+  letter-spacing: var(--ug-fern-tight-tracking, -2.4px);
   line-height: 1.04;
 }
 .sgauth-design--4 .sgauth-design__accent { color: var(--sg-light-accent); }

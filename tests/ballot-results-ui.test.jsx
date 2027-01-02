@@ -38,6 +38,11 @@ function renderVoting(lang = "en", extra = {}) {
   );
 }
 
+// #12758 area 4: both looks show the Fern ballot cards; "Read the summary" opens a ballot's detail.
+function readSummary(view) {
+  return [...view.container.querySelectorAll(".fern-ballot .fern-ballot__button")].find((node) => node.closest(".fern-ballot") && /summary|resumen/i.test(node.textContent));
+}
+
 describe("fallback demo data invariants", () => {
   it("carries one closed ballot whose result votes sum to its turnout", () => {
     expect(closedBallot).toBeTruthy();
@@ -66,6 +71,9 @@ describe("past-vote rows summarize the published result", () => {
     expect(row).toBeTruthy();
     // 154 of 213 → 72%
     expect(row.textContent).toContain("Yes — approve 72%");
+    // Record 12880 (U02-184): the outcome is its own line, not the tail of the grey meta.
+    expect(row.querySelector(".voting-past-row__result").textContent).toBe("Yes — approve 72%");
+    expect(row.querySelector("small").textContent).not.toContain("72%");
     view.unmount();
   });
 
@@ -100,13 +108,13 @@ describe("the detail dialog renders per-option bars after close", () => {
     const view = renderVoting();
     // The open ballot's docs row opens its detail: options render as the
     // unmarked list, no result rows, no counts.
-    fireEvent.click(view.container.querySelector(".voting-hero__docs"));
+    fireEvent.click(readSummary(view)); // #12758 area 4: the Fern ballot card opens the detail
     expect(view.container.querySelector(".voting-result-row")).toBeNull();
     expect([...view.container.querySelectorAll(".voting-detail .voting-option")].length).toBeGreaterThan(0);
     view.unmount();
   });
 
-  it("renders staff-authored campaign details to eligible members", () => {
+  it("renders staff-authored campaign details to eligible workers", () => {
     const data = {
       ...fallbackData,
       planItems: fallbackData.planItems.map((item) => item.kind === "ballot" && !item.closed
@@ -115,7 +123,7 @@ describe("the detail dialog renders per-option bars after close", () => {
     };
     const view = renderVoting("en", { data });
     expect(view.container.querySelector(".voting-pulse__body")).toHaveTextContent("Tell the bargaining team");
-    fireEvent.click(view.container.querySelector(".voting-hero__docs"));
+    fireEvent.click(readSummary(view)); // #12758 area 4: the Fern ballot card opens the detail
     expect(view.container.querySelector(".voting-detail__body")).toHaveTextContent("tentative agreement");
     view.unmount();
   });
@@ -164,18 +172,23 @@ describe("tied results never crown a single leader", () => {
 });
 
 describe("member poll suggestions", () => {
-  it("submits a local-wide suggestion and exposes the quorum dialog vote path", async () => {
+  it.each([
+    { lang: "en", audience: "WHOLE ORGANIZATION", questionLabel: "Suggest a poll", submitLabel: "Submit for review", sent: "Suggestion added to the campaign committee conversation in Messages.", voteLabel: "Cast my vote" },
+    { lang: "es", audience: "TODA LA ORGANIZACIÓN", questionLabel: "Sugerir una encuesta rápida", submitLabel: "Enviar a revisión", sent: "Sugerencia añadida a la conversación con miembros del comité de la campaña en Mensajes.", voteLabel: "Emitir mi voto" },
+  ])("submits a suggestion for $audience ($lang) and exposes the quorum dialog vote path", async ({
+    lang, audience, questionLabel, submitLabel, sent, voteLabel,
+  }) => {
     const onSuggestPoll = vi.fn().mockResolvedValue({});
     const onPlanAction = vi.fn();
-    const view = renderVoting("en", { desktop: true, onSuggestPoll, onPlanAction });
-    fireEvent.change(screen.getByRole("textbox", { name: "Suggest a poll" }), { target: { value: "Should we hold a lunch meeting?" } });
-    fireEvent.click(screen.getByRole("radio", { name: /whole local/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
-    await waitFor(() => expect(onSuggestPoll).toHaveBeenCalledWith("Should we hold a lunch meeting?", "local"));
-    expect(await screen.findByText(t("en", "voting.pollSent"))).toBeInTheDocument();
+    const view = renderVoting(lang, { desktop: true, onSuggestPoll, onPlanAction });
+    fireEvent.change(screen.getByRole("textbox", { name: questionLabel }), { target: { value: "Should we hold a lunch meeting?" } });
+    fireEvent.click(screen.getByRole("radio", { name: audience }));
+    fireEvent.click(screen.getByRole("button", { name: submitLabel }));
+    await waitFor(() => expect(onSuggestPoll).toHaveBeenCalledWith("Should we hold a lunch meeting?", "local", expect.any(String)));
+    expect(await screen.findByText(sent)).toBeInTheDocument();
 
-    fireEvent.click(view.container.querySelector(".voting-quorum-row"));
-    fireEvent.click(screen.getByRole("button", { name: "Cast my vote" }));
+    fireEvent.click(view.container.querySelector(".fern-ballot__quorum")); // #12758 area 4: the Fern quorum line opens its dialog
+    fireEvent.click(screen.getByRole("button", { name: voteLabel }));
     expect(onPlanAction).toHaveBeenCalledWith(expect.objectContaining({ kind: "ballot" }));
     view.unmount();
   });

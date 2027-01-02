@@ -183,10 +183,10 @@ describe("operations desk lifecycle", () => {
     fireEvent.change(screen.getByLabelText("Source"), { target: { value: "member_invitation_audit" } });
     fireEvent.click(await screen.findByRole("button", { name: "Load older entries" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Older audit entries could not be loaded.");
-    expect(screen.getAllByText(/invitation · sent/u)).toHaveLength(50);
+    expect(screen.getAllByText(/Invitation sent/u, { selector: ".xus-atext" })).toHaveLength(50);
     fireEvent.click(screen.getByRole("button", { name: "Load older entries" }));
-    expect(await screen.findByText(/invitation · revoked/u)).toBeInTheDocument();
-    expect(screen.getAllByText(/invitation · sent/u)).toHaveLength(50);
+    expect(await screen.findByText(/Invitation revoked/u, { selector: ".xus-atext" })).toBeInTheDocument();
+    expect(screen.getAllByText(/Invitation sent/u, { selector: ".xus-atext" })).toHaveLength(50);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(olderReads).toBe(2);
   });
@@ -204,7 +204,7 @@ describe("operations desk lifecycle", () => {
       return { data: [] };
     });
     const view = wrap(<OperationsHealthView session={adminSession()} client={{ rpc }} />);
-    await screen.findByRole("button", { name: /Acknowledge Notification dispatch/i });
+    await screen.findByRole("button", { name: /Mark issue as seen Send notifications/i });
     const tick = timers.filter((timer) => timer.delay === 60_000).at(-1);
     expect(tick).toBeTruthy();
     const healthReads = () => rpc.mock.calls.filter(([name]) => name === "list_organization_job_health").length;
@@ -216,8 +216,8 @@ describe("operations desk lifecycle", () => {
   });
 
   it.each([
-    ["acknowledge_organization_job_run", /Acknowledge Notification dispatch/i],
-    ["request_organization_job_retry", /Record retry request Notification dispatch/i],
+    ["acknowledge_organization_job_run", /Mark issue as seen Send notifications/i],
+    ["request_organization_job_retry", /Record retry request Send notifications/i],
   ])("leaves a closed desk alone when %s answers late", async (command, button) => {
     const reply = deferred();
     const rpc = vi.fn(async (name) => {

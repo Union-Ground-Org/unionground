@@ -1,5 +1,5 @@
 insert into public.demo_members (id, first_name, full_name, initials, role_line, since_year, notification_count, demo_visible, order_index)
-values ('11111111-1111-4111-8111-111111111111', 'Darnell', 'Darnell Foster', 'DF', 'Member · Lakeside Rehab Services DDS', 2023, 3, true, 0)
+values ('11111111-1111-4111-8111-111111111111', 'Darnell', 'Darnell Foster', 'DF', 'Member · Lakeside Rehab Services', 2023, 3, true, 0)
 on conflict (id) do update set first_name = excluded.first_name, full_name = excluded.full_name, initials = excluded.initials, role_line = excluded.role_line, since_year = excluded.since_year, notification_count = excluded.notification_count, demo_visible = excluded.demo_visible, order_index = excluded.order_index;
 
 insert into public.demo_weekly_summaries (id, done, goal, streak_days, demo_visible, order_index)

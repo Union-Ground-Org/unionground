@@ -44,12 +44,7 @@ export default async function handler(request, response) {
 
   let upstream;
   try {
-    upstream = await fetch(`${backend.url}/auth/v1/token?grant_type=password`, {
-      method: "POST",
-      headers: grantHeaders(backend, request),
-      body: JSON.stringify({ email, password }),
-      signal: AbortSignal.timeout(8000),
-    });
+    upstream = await requestPasswordGrant(backend, request, { email, password }, 8000);
   } catch {
     json(response, 503, { error: "sign-in-unavailable" });
     return;
@@ -187,16 +182,46 @@ async function consumeAttempt(backend, email, request) {
 // SUPABASE_AUTH_FORWARD_CLIENT_IP (production) or
 // SAMPLE_SUPABASE_AUTH_FORWARD_CLIENT_IP (SAMPLE) is "1"; until then the grant
 // keeps using the publishable key with no forwarded address.
-export function grantHeaders(backend, request) {
+function grantHeaders(backend, request, { forward = true } = {}) {
   const flag = backend.surface === "demo"
     ? process.env.SAMPLE_SUPABASE_AUTH_FORWARD_CLIENT_IP
     : process.env.SUPABASE_AUTH_FORWARD_CLIENT_IP;
   const clientAddress = requestClientAddress(request);
   const extra = { "Content-Type": "application/json", "User-Agent": sessionUserAgent(request) };
-  if (String(flag || "").trim() === "1" && clientAddress && String(backend.serviceRoleKey).startsWith("sb_secret_")) {
+  if (forward && String(flag || "").trim() === "1" && clientAddress && String(backend.serviceRoleKey).startsWith("sb_secret_")) {
     return supabaseHeaders(backend.serviceRoleKey, backend.serviceRoleKey, { ...extra, "Sb-Forwarded-For": clientAddress });
   }
   return supabaseHeaders(backend.publishableKey, backend.publishableKey, extra);
+}
+
+// The one password grant behind sign-in and the password check before an
+// account deletion.
+//
+// OPS-UNIONGROUND-AUTH-CLIENT-IP-FORWARDING-NOT-ACTIVATED-20261220: a forwarded
+// grant presents the secret key, and Supabase answers 401 to a secret key whose
+// caller looks like a browser. A wrong password is a 400, so a 401 here is about
+// the key, and without this every right password would read as wrong. The same
+// grant then goes out once more the way it does without forwarding. Any other
+// answer, a rejected fetch and a timeout are final, both requests share one time
+// limit, and the callers charged their own throttle before the first one.
+export async function requestPasswordGrant(backend, request, credentials, timeoutMs) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const send = (headers) => fetch(`${backend.url}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(credentials),
+    signal,
+  });
+  const headers = grantHeaders(backend, request);
+  const upstream = await send(headers);
+  if (upstream.status !== 401 || !Object.hasOwn(headers, "Sb-Forwarded-For")) return upstream;
+  // For the operator only: the site and the reason, never the answer's own
+  // words, an address, an email or a key. A key refused for its browser-like
+  // caller needs another caller name; any other reason is about the key itself.
+  const { code, message } = await refusalOf(upstream);
+  console.warn(JSON.stringify({ event: "password-grant-forwarding-refused", status: 401, surface: backend.surface,
+    reason: /secret API key in browser/i.test(message) ? "browser-like-caller" : code }));
+  return send(grantHeaders(backend, request, { forward: false }));
 }
 
 // Auth uses this to name signed-in devices. Preserve only coarse labels, not
@@ -215,15 +240,23 @@ export function sessionUserAgent(request) {
   return `UnionGround (${device}) ${browser}`;
 }
 
-// Status and Auth error code of a refused grant, for the operator log only:
-// never the email, the password or the response body.
-async function logUpstreamRefusal(upstream) {
+// Auth's error code and message in a refused answer. Only the code may be logged.
+async function refusalOf(upstream) {
   let code = null;
+  let message = "";
   try {
     const payload = JSON.parse(await upstream.text());
     const candidate = payload?.error_code ?? payload?.code ?? payload?.error;
     if (typeof candidate === "string" && /^[a-z0-9_.-]{1,64}$/i.test(candidate)) code = candidate;
+    message = String(payload?.message ?? payload?.msg ?? "");
   } catch { /* the status alone is still useful */ }
+  return { code, message };
+}
+
+// Status and Auth error code of a refused grant, for the operator log only:
+// never the email, the password or the response body.
+async function logUpstreamRefusal(upstream) {
+  const { code } = await refusalOf(upstream);
   console.warn(JSON.stringify({ event: "password-signin-upstream-refused", status: upstream.status, code }));
 }
 

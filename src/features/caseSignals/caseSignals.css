@@ -10,17 +10,23 @@
 .cs-panel { display: grid; gap: 10px; min-width: 0; padding: 16px 20px 20px; }
 .cs-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
 .cs-head h2 { margin: 0; font-family: var(--sg-font-family-display); font-size: var(--sg-font-size-subhead); font-weight: 900; color: var(--sg-color-ink); }
+.cs-subhead { margin: 10px 0 0; font-size: var(--sg-font-size-body); font-weight: 800; color: var(--sg-color-ink); }
 .cs-summary { font-size: var(--sg-font-size-small); font-weight: 800; color: var(--sg-color-sec); }
 .cs-muted { margin: 0; font-size: var(--sg-font-size-small); line-height: 1.5; color: var(--sg-color-sec); }
 .cs-hero { margin: 0; font-size: var(--sg-font-size-lead); color: var(--sg-color-ink); }
 .cs-trend { margin: 0; font-size: var(--sg-font-size-body); font-weight: 700; color: var(--sg-color-ink); }
-.cs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.cs-item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--sg-color-border); border-radius: 12px; background: var(--sg-color-card); min-width: 0; }
+/* Each row was its own grid, so its badge column was as wide as its
+   own badge and every title started at a different x (after CRITICAL, HIGH or
+   MEDIUM); the badge was centred on a tall row. The list now sizes the badge,
+   text and action columns once (each row is a subgrid of it), so every title
+   starts on one edge, and the badge sits on the title's first line. */
+.cs-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
+.cs-item { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--sg-color-border); border-radius: 12px; background: var(--sg-color-card); min-width: 0; }
 .cs-item__copy { display: grid; gap: 2px; min-width: 0; }
 .cs-item__copy strong { font-size: var(--sg-font-size-body); color: var(--sg-color-ink); overflow-wrap: anywhere; }
 .cs-item__copy small { font-size: var(--sg-font-size-small); color: var(--sg-color-sec); overflow-wrap: anywhere; }
 .cs-severity, .cs-badge {
-  justify-self: start; border-radius: 999px; padding: 3px 10px; border: 1px solid var(--sg-color-border-strong);
+  justify-self: start; align-self: start; border-radius: 999px; padding: 3px 10px; border: 1px solid var(--sg-color-border-strong);
   background: var(--sg-color-card-2); color: var(--sg-color-ink);
   font-size: var(--sg-font-size-label); font-weight: 900; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
 }
@@ -36,8 +42,9 @@
 }
 .cs-button:focus-visible { outline: 3px solid var(--sg-color-green); outline-offset: 2px; }
 .cs-state { display: grid; gap: 6px; }
-.cs-state p { margin: 0; color: var(--sg-color-ink); }
+.cs-state :is(p, div:where([data-spoken])) { margin: 0; color: var(--sg-color-ink); }
 @media (max-width: 520px) {
   .cs-panel { padding: 14px 16px 16px; }
+  .cs-list { grid-template-columns: minmax(0, 1fr); }
   .cs-item { grid-template-columns: 1fr; }
 }

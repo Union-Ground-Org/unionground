@@ -58,7 +58,10 @@ describe("device state parity", () => {
   it("opens and closes the same calendar event from mirrored state", () => {
     const changes = vi.fn();
     const stop = subscribeDeviceParityChanges(changes);
-    render(<EventsView data={eventData} onRsvp={vi.fn()} onCheckIn={vi.fn()} />);
+    // An earlier meeting takes Next up, which has no list row (#12882),
+    // so this meeting keeps its row.
+    const earlier = { ...eventData.events[0], id: "evt-earlier", title: "Earlier meeting", startsAt: "2026-08-11T18:00:00Z", summary: "" };
+    render(<EventsView data={{ ...eventData, events: [earlier, ...eventData.events] }} onRsvp={vi.fn()} onCheckIn={vi.fn()} />);
 
     // The next-event hero shows the same summary as its own paragraph, so
     // count only the row's details panel.
@@ -73,4 +76,19 @@ describe("device state parity", () => {
     expect(changes).toHaveBeenLastCalledWith({ key: "events.evt-parity.details", value: false });
     stop();
   });
+});
+
+// Record #15831: a screen that takes the place of another in one step keeps what
+// it has set, and a screen that moves to another record and back never mixes them.
+it("keeps the value of the record it shows after a visit to another one", () => {
+  function Record({ id }) {
+    const [value, setValue] = useDeviceParityState(`test.record.${id}`, `${id} saved`);
+    return <><output>{value}</output><button onClick={() => setValue(`${id} typed`)}>Set</button></>;
+  }
+  const { rerender } = render(<Record id="a" />);
+  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  expect(screen.getByRole("status")).toHaveTextContent("a typed");
+  rerender(<Record id="b" />);
+  rerender(<Record id="a" />);
+  expect(screen.getByRole("status").textContent).toMatch(/^a /);
 });

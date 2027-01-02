@@ -91,7 +91,8 @@ describe("CR-086 access history persistence", () => {
   it("carries the bounded entity id into the latest access-event tenant-audit metadata", () => {
     const body = latestFunction("public.record_member_access_event");
     expect(body).toContain("errcode = '42501'");
-    expect(body).toContain("set search_path = ''");
+    // #14734 re-emits it in its installed (pg_get_functiondef) form.
+    expect(body).toMatch(/set search_path (?:=|to) ''/i);
     expect(body).toContain("private.mi1_write_tenant_audit");
 
     const audit = body.slice(body.indexOf("private.mi1_write_tenant_audit"));

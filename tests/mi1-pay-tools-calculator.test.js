@@ -78,6 +78,89 @@ describe("CR-045 wage and back-pay calculator", () => {
     expect(result.backPayCents).toBe(0);
   });
 
+  // #9495 follow-up (#11278): in a currency without a minor unit each
+  // line is whole units before the gross is summed, so the lines read add up to
+  // the gross read. US dollars keep their cents.
+  it("rounds each line to the currency's unit before summing the gross", () => {
+    const run = (currency) => calculatePay({
+      actor: member(),
+      organizationId: "org-a",
+      currency,
+      rules: { overtimeMultiplier: 1 },
+      input: { hourlyRate: 1, hours: { regular: 0.5, overtime: 0.5 } },
+    });
+    const yen = run("JPY");
+    expect(yen.ok).toBe(true);
+    expect(yen.components.slice(0, 2).map((row) => row.amountCents)).toEqual([100, 100]);
+    expect(yen.grossOwedCents).toBe(200);
+    const presented = presentCalculation(yen, { currency: "JPY", locale: "en-US" });
+    // Two ¥1 lines and a ¥2 gross: the figures a person reads add up.
+    const lines = JSON.stringify(presented);
+    expect(lines).toContain('"¥2"');
+    const usd = run("USD");
+    expect(usd.components.slice(0, 2).map((row) => row.amountCents)).toEqual([50, 50]);
+    expect(usd.grossOwedCents).toBe(100);
+  });
+
+  // #11438 review: a yen line is rounded once, from its unrounded value,
+  // so it never crosses the half-yen line through a rounding to hundredths.
+  it("rounds a yen line once from its unrounded value", () => {
+    const result = calculatePay({
+      actor: member(),
+      organizationId: "org-a",
+      currency: "JPY",
+      rules: { overtimeMultiplier: 1.5, nightMultiplier: 1.5 },
+      input: { hourlyRate: 1001, hours: { overtime: 0.33, night: 0.33 } },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.components.filter((row) => row.hours).map((row) => row.amountCents)).toEqual([49500, 49500]);
+    expect(result.grossOwedCents).toBe(99000);
+  });
+
+  // #11327 (#11449): an exact half-yen line rounds up. ¥100 × 1.1 ×
+  // 0.35 is exactly ¥38.50, which binary floating point reads as 38.4999….
+  it("rounds an exact half-yen line up", () => {
+    const result = calculatePay({
+      actor: member(),
+      organizationId: "org-a",
+      currency: "JPY",
+      rules: { nightMultiplier: 1.1 },
+      input: { hourlyRate: 100, hours: { night: 0.35 } },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.components.filter((row) => row.hours).map((row) => row.amountCents)).toEqual([3900]);
+  });
+
+  // #11438 review: a fraction of a yen was never paid.
+  it("refuses an amount already paid that is finer than the currency's unit", () => {
+    const run = (currency, amountPaid) => calculatePay({
+      actor: member(),
+      organizationId: "org-a",
+      currency,
+      rules: {},
+      input: { hourlyRate: 1, hours: { regular: 0.5 }, amountPaid },
+    });
+    expect(run("JPY", 0.5)).toEqual({ ok: false, reason: "invalid_input", details: { field: "amountPaid", wholeUnits: true } });
+    // #11327: checked before rounding to hundredths, so ¥0.999 is not ¥1 paid.
+    expect(run("JPY", 0.999)).toEqual({ ok: false, reason: "invalid_input", details: { field: "amountPaid", wholeUnits: true } });
+    expect(run("JPY", 1).ok).toBe(true);
+    expect(run("USD", 0.5).ok).toBe(true);
+  });
+
+  // Two-decimal currencies keep the cent arithmetic: the same figures as the default.
+  it("gives a two-decimal currency exactly the default's figures", () => {
+    const rules = { overtimeMultiplier: 1.5, nightMultiplier: 1.1, weekendMultiplier: 1.15, standbyHourlyCents: 350, hoursPerYear: 2087, checksPerYear: 26 };
+    for (const hourlyRate of [17.37, 30, 41.13]) {
+      for (const hours of [{ regular: 37.5, overtime: 2.25 }, { regular: 0.33, night: 0.33, weekend: 1.17, standby: 2.5 }]) {
+        const input = { hourlyRate, hours, amountPaid: 123.45, raisePercent: 3.5, unpaidPayPeriods: 4 };
+        const base = calculatePay({ actor: member(), organizationId: "org-a", rules, input });
+        for (const currency of ["USD", "CAD", "EUR"]) {
+          expect(calculatePay({ actor: member(), organizationId: "org-a", rules, input, currency })).toEqual(base);
+        }
+      }
+    }
+  });
+
   it("computes underpayment back pay from hours owed versus amount paid", () => {
     const result = calculatePay({
       actor: member(),

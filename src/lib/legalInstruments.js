@@ -61,7 +61,7 @@ export const LEGAL_INSTRUMENTS = Object.freeze([
     // index; purpose, recipients and controls are unchanged. Nonmaterial.
     { version: "1.0.2", date: "2026-10-26", material: false, noteKey: "legal.changelog.note.pkceStorage" },
     { version: "1.1.0", date: "2026-10-27", material: true, noteKey: "legal.changelog.note.compassTraining" },
-    //  (MAIN 119 ruling, October 28): PostHog product analytics on the
+    // PostHog product analytics on the
     // member product, on by default, where 1.1.0 excluded authenticated
     // sessions. Material: every 1.1.0 acceptance is asked again.
     { version: "1.2.0", date: "2026-10-28", material: true, noteKey: "legal.changelog.note.memberProductAnalytics" },
@@ -78,6 +78,8 @@ export const LEGAL_INSTRUMENTS = Object.freeze([
     // Optional chart pictures use the existing explicit export/share boundary.
     { version: "1.3.3", date: "2026-11-01", material: false, noteKey: "legal.changelog.note.nativePulseCharts" },
       { version: "1.4.0", date: "2026-11-15", material: true, noteKey: "legal.changelog.note.release.20261113125500.privacy-policy" },
+        { version: "1.5.0", date: "2026-12-06", material: true, noteKey: "legal.changelog.note.release.20261206050000.privacy-policy" },
+        { version: "1.6.0", date: "2026-12-10", material: true, noteKey: "legal.changelog.note.release.20261210140000.privacy-policy" },
     ]),
   // (about 7:20 PM ET): Union Ground is for
   // adults 18 and over, replacing the D-03 B band. The rule changes who may
@@ -96,19 +98,25 @@ export const LEGAL_INSTRUMENTS = Object.freeze([
     { version: "1.0.1", date: "2026-10-23", material: false, noteKey: "legal.changelog.note.freePilotClarification" },
     { version: "1.1.0", date: "2026-10-27", material: true, noteKey: "legal.changelog.note.compassTraining" },
       { version: "1.1.1", date: "2026-11-15", material: false, noteKey: "legal.changelog.note.release.20261113125500.terms-of-use" },
+        { version: "1.1.2", date: "2026-12-06", material: false, noteKey: "legal.changelog.note.release.20261206050000.terms-of-use" },
     ]),
   instrument("accessibility-statement", "accessibility", "/accessibility", "/legal/accessibility", "legal.accessibility.title", "Accessibility", UNPUBLISHED_TEXT, [
     FIRST_OPERATIVE,
-  ]),
+      { version: "1.0.1", date: "2026-12-06", material: false, noteKey: "legal.changelog.note.release.20261206050000.accessibility-statement" },
+        { version: "1.0.2", date: "2026-12-10", material: false, noteKey: "legal.changelog.note.release.20261210140000.accessibility-statement" },
+    ]),
   instrument("ai-disclosure", "aiDisclosure", "/ai-disclosure", "/legal/ai-disclosure", "legal.aiDisclosure.title", "How the Guide uses AI", UNPUBLISHED_TEXT, [
     FIRST_OPERATIVE,
     { version: "1.1.0", date: "2026-10-27", material: true, noteKey: "legal.changelog.note.compassTraining" },
       { version: "1.1.1", date: "2026-11-15", material: false, noteKey: "legal.changelog.note.release.20261113125500.ai-disclosure" },
+        { version: "1.1.2", date: "2026-12-06", material: false, noteKey: "legal.changelog.note.release.20261206050000.ai-disclosure" },
+        { version: "1.1.3", date: "2026-12-10", material: false, noteKey: "legal.changelog.note.release.20261210140000.ai-disclosure" },
     ]),
   instrument("retention-schedule", "retention", "/retention", "/legal/retention", "legal.retention.title", "Data retention schedule", UNPUBLISHED_TEXT, [
     FIRST_OPERATIVE,
     { version: "1.1.0", date: "2026-10-27", material: true, noteKey: "legal.changelog.note.compassTraining" },
-  ]),
+      { version: "1.2.0", date: "2026-12-10", material: true, noteKey: "legal.changelog.note.release.20261210140000.retention-schedule" },
+    ]),
 ]);
 
 // Every instrument starts at the same first version: that change published the

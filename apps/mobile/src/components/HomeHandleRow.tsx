@@ -6,8 +6,8 @@ import { minimumTouchTarget } from '../theme/tokens';
 
 // The two drawer open handles' own row in the Home feed (the October 9
 // capture, item 5 of docs/mobile/top-chrome-progressive-blur-spec-20261010.md).
-// The feed reserves it so the handles never cover the next section (gate round
-// 1 on PR #4266), and publishes its top because the carousel shell that draws
+// The feed reserves it so the handles never cover the next section (#4266),
+// and publishes its top because the carousel shell that draws
 // the handles is a different subtree. Live Home reserved nothing, so its
 // handles fell back to the screen's vertical centre and sat over the member
 // summary and the section under it

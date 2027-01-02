@@ -388,7 +388,7 @@ describe("channel replies target the space and a closed thread has no composer",
     expect(channel).toContain("{closed ? <Notice>{channelActionNotice(copy, 'closed')}</Notice> : <>");
     expect(channel).toContain("if (closed) { setSendError(channelActionNotice(copy, 'closed')); return; }");
     expect(channel).toContain("replyTo && isWriteRefusal(error) ? await liveChannelStore.threadClosed(channel.id) : false");
-    expect(channel).toContain("closedNow ? 'closed' : 'send'");
+    expect(channel).toContain("closedNow ? 'closed' : lost ? (wentKeyless.current ? 'unconfirmedCheck' : 'unconfirmed') : 'send'");
     expect(channel).not.toContain("isWriteRefusal(error) ? 'closed'");
     expect(read("apps/mobile/src/data/liveChannels.ts")).toContain("const closed = Boolean(row && row.status != null && row.status !== 'open');");
     expect(channel).not.toContain("onCompose={() => { setReplyTo(message.id); setDraft(''); }}");

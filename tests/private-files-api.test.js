@@ -112,7 +112,7 @@ describe("private file scanner surface isolation", () => {
   });
 
   it.each(PRIVATE_FILE_SCANNER_ENV.flatMap(name => [
-    [SAMPLE_HOST, `SAMPLE_${name}`], [PORTAL_HOST, name],
+    ["unionground.invalid", `SAMPLE_${name}`], [PORTAL_HOST, name],
   ]))("refuses %s before I/O when selected %s is absent despite a complete other surface", async (host, name) => {
     vi.stubEnv(name, "");
     const res = await call(undefined, { host });
@@ -137,6 +137,20 @@ describe("private file scanner surface isolation", () => {
     expect(global.fetch).not.toHaveBeenCalled();
     expect(scanPrivateFileWithClamd).not.toHaveBeenCalled();
   });
+
+  it("reads extended signature evidence from its own backend, and never from a demo one", async () => {
+    const lease = { version: 28113, expiresAt: new Date(Date.now() + 60000).toISOString() };
+    global.fetch.mockImplementationOnce(async () => Response.json(target))
+      .mockImplementationOnce(async () => Response.json(lease));
+    vi.mocked(scanPrivateFileWithClamd).mockImplementationOnce(async (_bytes, { getSignatureObservation }) => {
+      expect(await getSignatureObservation({ timeoutMs: 1000 })).toEqual(lease);
+      return { verdict: "clean", sizeBytes: bytes.length, sha256 };
+    });
+    expect((await call()).code).toBe(200);
+    expect(global.fetch.mock.calls[1][0])
+      .toBe(`${SUPABASE_ORIGIN}/rest/v1/rpc/private_upload_signature_observation`);
+    expect(global.fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer service-key");
+  });
 });
 
 describe("private file inspection API", () => {
@@ -154,6 +168,14 @@ describe("private file inspection API", () => {
     expect(inspectPrivateFileInWorker).toHaveBeenCalledWith(bytes, expect.any(Object));
     expect(scanPrivateFileWithClamd).toHaveBeenCalledWith(bytes, expect.any(Object));
     expect(decryptInspectedCaseDocument).not.toHaveBeenCalled();
+  });
+
+  it("checks an unsealed form against the authorized hash and scans its stored bytes", async () => {
+    target = { ...target, bucketId: "member-form-files", sha256 };
+    expect((await call({ kind: "form", fileId: FILE })).code).toBe(200);
+    expect(downloadPrivateObjectBytes).toHaveBeenCalledWith(expect.any(Object), target, expect.any(Object));
+    expect(decryptInspectedFormDocument).not.toHaveBeenCalled();
+    expect(scanPrivateFileWithClamd).toHaveBeenCalledWith(bytes, expect.any(Object));
   });
 
   it("does not download or scan a form when its attempt-bound encryption metadata is unavailable", async () => {
@@ -290,6 +312,15 @@ describe("private file inspection API", () => {
     }
   });
 
+  it("returns the authorized expiry without downloading or starting a scan", async () => {
+    target = { uploadExpired: true };
+    const res = await call({ kind: "form", fileId: FILE });
+    expect(res.code).toBe(410);
+    expect(res.body).toEqual({ error: "private-upload-expired" });
+    expect(downloadPrivateObjectBytes).not.toHaveBeenCalled();
+    expect(scanPrivateFileWithClamd).not.toHaveBeenCalled();
+  });
+
   it("does not download on authorization denial, quota exhaustion or an existing current verdict", async () => {
     global.fetch.mockResolvedValueOnce({ ok: false, status: 403 });
     expect((await call()).code).toBe(403);
@@ -326,8 +357,12 @@ describe("private file inspection API", () => {
     expect(rejected.code).toBe(422);
     expect(rejected.headers).not.toHaveProperty("Retry-After");
   });
-  it("rejects a mismatched authorized target before privileged storage access", async () => {
-    target.bucketId = "organization-knowledge";
+  it.each([
+    { bucketId: "organization-knowledge" },
+    { attemptId: null },
+    { objectId: null },
+  ])("rejects a mismatched authorized target %j before privileged storage access", async (invalidTarget) => {
+    Object.assign(target, invalidTarget);
     expect((await call()).code).toBe(503);
     expect(downloadPrivateObjectBytes).not.toHaveBeenCalled();
   });
@@ -392,6 +427,84 @@ describe("private file inspection API", () => {
     expect(res.code).toBe(422);
     expect(JSON.parse(global.fetch.mock.calls.at(-1)[1].body).p_verdict).toBe("blocked");
   });
+  it.each([
+    ["initial-version", false],
+    ["file-stream", false],
+    ["final-version", false],
+    ["initial-version", true],
+    ["final-version", true],
+  ])("completes a Knowledge outage in %s without writing failed (old writer: %s)", async (scanPhase, oldWriter) => {
+    target.bucketId = "organization-knowledge";
+    vi.mocked(scanPrivateFileWithClamd).mockRejectedValueOnce(
+      Object.assign(new Error("private-file-scanner-unavailable"), { scanPhase, blockedReplyParsed: false, replyStarted: false }),
+    );
+    finish = { status: "unavailable" };
+    if (oldWriter) {
+      global.fetch.mockImplementation(async (url) => String(url).includes("authorize_private_upload_inspection")
+        ? { ok: true, status: 200, text: async () => JSON.stringify(target) }
+        : { ok: false, status: 400, text: async () => JSON.stringify({ code: "22023", message: "invalid scanner verdict" }) });
+    }
+    const res = await call({ kind: "knowledge", fileId: FILE });
+    expect(res.code).toBe(503);
+    expect(res.body).toEqual({ error: "file-check-unavailable" });
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes("finish_private_upload_inspection"))
+      .map(([, init]) => JSON.parse(init.body))).toEqual([{
+      p_attempt_id: ATTEMPT, p_verdict: "unavailable", p_sha256: null, p_engine: null,
+      p_signature_version: null, p_signature_updated_at: null, p_scanned_at: null,
+    }]);
+  });
+  it.each([
+    ["initial-version", "stale-signatures", false, "unavailable"],
+    ["initial-version", "invalid-version", false, "failed"],
+    ["initial-version", "signatures-changed", false, "failed"],
+    ["final-version", "signatures-changed", false, "unavailable"],
+    ["final-version", "stale-signatures", false, "unavailable"],
+    ["final-version", "signatures-changed", true, "failed"],
+    ["final-version", "stale-signatures", true, "failed"],
+    ["final-version", "invalid-version", false, "failed"],
+  ])("reports %s %s without attesting clean (blocked reply: %s)", async (scanPhase, reason, blockedReplyParsed, verdict) => {
+    target.bucketId = "organization-knowledge";
+    vi.mocked(scanPrivateFileWithClamd).mockRejectedValueOnce(
+      Object.assign(new Error(`private-file-scanner-${reason}`), {
+        scanPhase, blockedReplyParsed, replyStarted: true,
+      }),
+    );
+    finish = { status: verdict };
+    const res = await call({ kind: "knowledge", fileId: FILE });
+    expect(res.code).toBe(503);
+    expect(res.body).toEqual({ error: "file-check-unavailable" });
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes("finish_private_upload_inspection"))
+      .map(([, init]) => JSON.parse(init.body))).toEqual([{
+      p_attempt_id: ATTEMPT, p_verdict: verdict, p_sha256: null, p_engine: null,
+      p_signature_version: null, p_signature_updated_at: null, p_scanned_at: null,
+    }]);
+  });
+  it.each([
+    ["blocked reply parsed", "knowledge", "organization-knowledge", { scanPhase: "final-version", blockedReplyParsed: true, replyStarted: false }],
+    ["final reply started", "knowledge", "organization-knowledge", { scanPhase: "final-version", blockedReplyParsed: false, replyStarted: true }],
+    ["reply started", "knowledge", "organization-knowledge", { scanPhase: "file-stream", blockedReplyParsed: false, replyStarted: true }],
+    ["fields missing", "knowledge", "organization-knowledge", {}],
+    ["blocked field missing", "knowledge", "organization-knowledge", { scanPhase: "initial-version", replyStarted: false }],
+    ["reply field missing", "knowledge", "organization-knowledge", { scanPhase: "initial-version", blockedReplyParsed: false }],
+    ["unknown phase", "knowledge", "organization-knowledge", { scanPhase: "unknown", blockedReplyParsed: false, replyStarted: false }],
+    ["MIME mismatch", "knowledge", "organization-knowledge", { scanPhase: "file-stream", blockedReplyParsed: false, replyStarted: false }, "image/png"],
+    ["task file", "task", "chapter-task-files", { scanPhase: "file-stream", blockedReplyParsed: false, replyStarted: false }],
+  ])("keeps the failed write on a scanner outage when %s", async (_label, kind, bucketId, fields, mimeType) => {
+    target.bucketId = bucketId;
+    if (mimeType) target.mimeType = mimeType;
+    vi.mocked(scanPrivateFileWithClamd).mockRejectedValueOnce(
+      Object.assign(new Error("private-file-scanner-unavailable"), fields),
+    );
+    finish = { status: "failed" };
+    const res = await call({ kind, fileId: FILE });
+    expect(res.code).toBe(503);
+    expect(res.body).toEqual({ error: "file-check-unavailable" });
+    expect(global.fetch.mock.calls.filter(([url]) => String(url).includes("finish_private_upload_inspection"))
+      .map(([, init]) => JSON.parse(init.body))).toEqual([{
+      p_attempt_id: ATTEMPT, p_verdict: "failed", p_sha256: null, p_engine: null,
+      p_signature_version: null, p_signature_updated_at: null, p_scanned_at: null,
+    }]);
+  });
   it.each(["download", "scanner", "digest", "record"])("fails closed on %s failure", async (stage) => {
     if (stage === "download") vi.mocked(downloadPrivateObjectBytes).mockRejectedValueOnce(new Error("private upstream path"));
     if (stage === "scanner") vi.mocked(scanPrivateFileWithClamd).mockRejectedValueOnce(new Error("private TLS details"));
@@ -450,7 +563,7 @@ describe("private file inspection API — per-surface scanner identity", () => {
 
   it("leaves the SAMPLE surface at 503 when its twins are unset instead of borrowing production's", async () => {
     stubSampleBackend();
-    const res = await call(undefined, { host: SAMPLE_HOST });
+    const res = await call(undefined, { host: "unionground.invalid" });
     expect(res.code).toBe(503);
     expect(res.body).toEqual({ error: "file-check-unavailable" });
     expect(global.fetch).not.toHaveBeenCalled();
@@ -464,7 +577,7 @@ describe("private file inspection API — per-surface scanner identity", () => {
       stubSampleBackend();
       stubSampleScanner();
       vi.stubEnv(name, "");
-      expect((await call(undefined, { host: SAMPLE_HOST })).code).toBe(503);
+      expect((await call(undefined, { host: "unionground.invalid" })).code).toBe(503);
       expect(global.fetch).not.toHaveBeenCalled();
       expect((await call()).code).toBe(200);
     },

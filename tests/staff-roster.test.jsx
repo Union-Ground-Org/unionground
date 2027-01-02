@@ -1,7 +1,8 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { StaffRoster } from "../src/components/StaffRoster.jsx";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { StaffRoster, StaffSetupLinks } from "../src/components/StaffRoster.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { declaredFor, mountStylesheets } from "./helpers/appStylesheet.js";
 
 const ROSTER = [
@@ -16,6 +17,65 @@ function renderRoster(lang) {
 afterEach(cleanup);
 
 describe("StaffRoster", () => {
+  it("keeps setup destinations inside each viewer's authorized desk", () => {
+    render(
+      <LanguageProvider lang="en">
+        <div><StaffSetupLinks viewerRole="vp" roles={[]} /></div>
+        <div><StaffSetupLinks viewerRole="advisor" roles={[]} /></div>
+        <div><StaffSetupLinks viewerRole="advisor" roles={["admin"]} /></div>
+      </LanguageProvider>,
+    );
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Invite a worker", "/m/vp/invitations"],
+      ["Organization roles & access", "/m/admin/access"],
+      ["Invite a worker", "/m/admin/invitations"],
+    ]);
+    expect(screen.getAllByText(/An Admin names committee members for this campaign\./).length).toBeGreaterThan(0);
+    expect(screen.getByText("An Admin or the campaign chair names committee members for this campaign.")).toBeInTheDocument();
+    for (const link of screen.getAllByRole("link")) fireEvent.click(link);
+  });
+
+  it("uses workspace navigation for the President invitation destination", () => {
+    const navigate = vi.fn();
+    render(
+      <LanguageProvider lang="en">
+        <WorkspacePages view="vp" hat="vp" location="/m/vp" navigate={navigate} menu={false}>
+          <StaffSetupLinks viewerRole="vp" roles={[]} />
+        </WorkspacePages>
+      </LanguageProvider>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Invite a worker" }));
+    expect(navigate).toHaveBeenCalledWith("vp", "/m/vp/invitations", null, { replace: false });
+  });
+
+  it("leaves modified President links to the browser", () => {
+    const navigate = vi.fn();
+    render(
+      <LanguageProvider lang="en">
+        <WorkspacePages view="vp" hat="vp" location="/m/vp" navigate={navigate} menu={false}>
+          <StaffSetupLinks viewerRole="vp" roles={[]} />
+        </WorkspacePages>
+      </LanguageProvider>,
+    );
+    const link = screen.getByRole("link", { name: "Invite a worker" });
+    for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) fireEvent.click(link, { [modifier]: true });
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("renders an empty or incomplete roster without inventing rows or roles", () => {
+    render(
+      <LanguageProvider lang="en">
+        <StaffRoster roster={null} />
+        <StaffRoster roster={[{ userId: "u5", fullName: "No roles", initials: "NR" }]} />
+        <StaffRoster roster={[{ userId: "u4", fullName: "Missing roles", initials: "MR", roles: ["custom"] }]} />
+      </LanguageProvider>,
+    );
+    expect(screen.getByText("No staff roles granted yet.")).toBeInTheDocument();
+    expect(screen.getByText("Missing roles")).toBeInTheDocument();
+    expect(screen.getByText("custom")).toBeInTheDocument();
+  });
+
   it("labels the membership year in English and omits it when missing", () => {
     renderRoster("en");
     const rows = document.querySelectorAll(".ach-roster__row");
@@ -29,6 +89,15 @@ describe("StaffRoster", () => {
   it("labels the membership year in Spanish", () => {
     renderRoster("es");
     expect(screen.getByText("En la campaña desde 2019")).toBeInTheDocument();
+  });
+
+  it("tints each avatar by the person's senior desk and marks each role chip", () => {
+    renderRoster("en");
+    const [lead, plain] = document.querySelectorAll(".ach-roster__avatar");
+    expect(lead).toHaveAttribute("data-role", "vp");
+    expect(plain).not.toHaveAttribute("data-role");
+    const chipRoles = [...document.querySelectorAll(".ach-roster__row")[0].querySelectorAll(".reward-chip")].map((chip) => chip.dataset.role);
+    expect(chipRoles).toEqual(["steward", "organizer", "coordinator", "advisor", "admin", "vp"]);
   });
 
   it("hides the initials avatar from assistive technology", () => {
@@ -117,7 +186,7 @@ describe("StaffRoster row layout", () => {
     const removes = within(chips).getAllByRole("button");
     expect(removes).toHaveLength(2);
     expect(removes.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Quitar Liderazgo de campaña de Guadalupe Vasquez-Hernandez Fitzgerald",
+      "Quitar Líder de campaña de Guadalupe Vasquez-Hernandez Fitzgerald",
       "Quitar Comité de Guadalupe Vasquez-Hernandez Fitzgerald",
     ]);
     for (const button of removes) {

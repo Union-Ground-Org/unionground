@@ -9,9 +9,11 @@
 // behaviour no text pin can assert.
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { loadMigrationSql, stripComments } from "./helpers/migration.js";
 
 const migrationPath = resolve(
   process.cwd(),
@@ -87,6 +89,70 @@ describe("case dashboard aggregates", () => {
   });
 });
 
+describe("case dashboard scope reuse (#10332)", () => {
+  const consolidation = stripComments(loadMigrationSql("casework_dashboard_aggregate_scope_reuse"));
+  const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
+  const boundScope = loadMigrationSql("large_chapters_read_and_notify_in_time"); // the latest bodies (#15743)
+
+  it("checks its predecessors, reuses one open scope and keeps the legacy endpoints", () => {
+    expect(consolidation).toContain("'c5b2c42fb570ca8d3ea4129add23c0b5'");
+    expect(consolidation).toContain("the #10235 next-deadline schema must be installed first");
+    expect(consolidation.match(/private\.casework_dashboard_open_cases\(\)/g)).toHaveLength(1);
+    expect(consolidation.match(/private\.case_next_deadline\(c.id, c.deadline, c.time_zone\)/g)).toHaveLength(1);
+    expect(consolidation).toContain("recent_cases as materialized");
+    expect(consolidation).toContain("visible as materialized");
+    for (const name of aggregates.filter((name) => name !== "casework_dashboard_median_days_per_step")) {
+      expect(consolidation).not.toContain(`function public.${name}(`);
+    }
+    expect(consolidation).toContain("revoke all on function public.casework_dashboard_open_case_tiles() from public, anon, service_role;");
+    expect(consolidation).toContain("grant execute on function public.casework_dashboard_open_case_tiles() to authenticated;");
+  });
+
+  function routineSource(sql, sig) {
+    const start = sql.toLowerCase().indexOf(`function ${sig}`);
+    expect(start, sig).toBeGreaterThan(-1);
+    return sql.slice(start).split("$function$")[1];
+  }
+
+  it("pins the latest STABLE dashboard reads to their complete stored sources", () => {
+    // #16153 asks about a shared case instead of its member, and changes nothing else.
+    const original = loadMigrationSql("moved_member_case_counted_shared_and_restricted");
+    const median = "public.casework_dashboard_median_days_per_step()";
+    expect(routineSource(original, median)).toBe(routineSource(loadMigrationSql("casework_dashboard_aggregate_scope_reuse"), median)
+      .replace("    where (recent_cases.in_chapter or public.staff_can_see_user(c.user_id, 'coordinator'))\n",
+        "    -- #16153: a shared case, whichever chapter its member has open.\n    where (recent_cases.in_chapter or private.coordinator_covers_case(c))\n"));
+    for (const [sig, sql, exec] of [
+      [median, original, "authenticated"],
+      ["public.casework_dashboard_open_case_tiles()", boundScope, "authenticated"],
+      ["private.casework_dashboard_open_cases()", boundScope, ""],
+    ]) {
+      const sourceMd5 = createHash("md5").update(routineSource(sql, sig)).digest("hex");
+      expect(contract.functions.find((entry) => entry.sig === sig)).toMatchObject({ secdef: true, exec, sourceMd5 });
+      if (exec) expect(contract.functions.find((entry) => entry.sig === sig).volatility).toBe("s");
+    }
+  });
+
+  it("keeps expensive permission and deadline work behind bounded candidate sets", () => {
+    const scope = routineSource(boundScope, "private.casework_dashboard_open_cases()");
+    const combined = routineSource(boundScope, "public.casework_dashboard_open_case_tiles()");
+    const candidateSet = scope.slice(scope.indexOf("candidates as materialized"), scope.indexOf("from candidates c"));
+    expect(candidateSet).toContain("c.organization_id = caller.organization_id");
+    expect(candidateSet).toContain("c.chapter_id = caller.chapter_id");
+    expect(candidateSet).toContain("select distinct g.case_id");
+    expect(candidateSet).toMatch(/g\.grantee_user_id = caller\.user_id and g\.revoked_at is null/);
+    expect(candidateSet).toMatch(/is not true/);
+    expect(candidateSet).not.toMatch(/casework_staff_can_read|staff_can_see_user/);
+    // The read rule is asked once, for the bounded candidates, and not once for every case.
+    expect(scope).toContain("private.case_reads_for_caller(array(select candidates.id from candidates))");
+    expect(scope).not.toMatch(/private\.casework_staff_can_read\(/);
+    const deadlineInputs = combined.split("deadline_inputs as materialized (")[1].split("next_deadlines as materialized (")[0];
+    expect(deadlineInputs).toMatch(/where c\.id = scoped\.case_id\s+limit 1/);
+    expect(deadlineInputs).toContain("from private.case_reads_for_caller(array(select open_case.case_id from scoped open_case)) reading");
+    expect(deadlineInputs).toContain("where reading.readable)");
+    expect(combined).toMatch(/from deadline_inputs c\s+cross join lateral private\.case_next_deadline/);
+  });
+});
+
 const live = process.env.REQUIRE_DB_REPAIR_PROOFS === "1" ? describe : describe.skip;
 live("case dashboard aggregate scope (disposable database)", () => {
   it("bounds every tile by tenant, restriction, assignment and staff role", () => {
@@ -103,7 +169,9 @@ live("case dashboard aggregate scope (disposable database)", () => {
     );
     const report = JSON.parse(result.trim());
     expect(report.status).toBe("passed");
-    expect(report.checks).toHaveLength(11);
-    expect(report.checks).toContain("the default steward tiles cover ordinary chapter grievances and keep restricted cases private");
+    expect(report.checks).toHaveLength(13);
+    // #14648: assigned cases are the default; an opened chapter shows its ordinary grievances.
+    expect(report.checks).toContain("the default steward tiles stay assignee-scoped rather than widening to the chapter");
+    expect(report.checks).toContain("a chapter that opens steward reading shows its ordinary grievances and keeps restricted cases private");
   }, 190000);
 });

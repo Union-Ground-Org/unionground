@@ -108,16 +108,17 @@ describe.each(pickerKinds)('authenticated task %s picker handoff', (kind) => {
   });
 
   it('keeps the handoff above the real protected subtree and claims only after the exact target read', () => {
-    const route = readFileSync(new URL('../../app/feature/[key].tsx', import.meta.url), 'utf8');
+    // #13579 area 3: the Chapter tasks list is retired; a task's files are picked on its own screen.
+    const route = readFileSync(new URL('../../app/task/[id].tsx', import.meta.url), 'utf8');
     const host = readFileSync(new URL('../features/TaskDocumentHandoffProvider.tsx', import.meta.url), 'utf8');
     const panel = readFileSync(new URL('../components/AttachmentPanel.tsx', import.meta.url), 'utf8');
-    expect(route).toMatch(/key === 'tasks'[\s\S]*?<TaskDocumentHandoffProvider[^>]*>\{content\}/);
+    expect(route).toMatch(/<TaskDocumentHandoffProvider[^>]*>\s*<PinnedHeaderScreen/);
     expect(host).toContain('sessionIDFromAccessToken(session.access_token)');
     expect(host).toContain('await captureAuthorizedScan({');
     expect(host).toContain("}, 'scan');");
     expect(panel).toContain('documentHandoff?.scan');
     expect(panel).toContain('stageCandidate(kind, candidate, converted)');
-    expect(host).toContain("canOpenFeature(mode, 'tasks', null, chapterRoles, organizationRoles)");
+    expect(host).toContain("canOpenFeature(mode, 'tasks', chapterRoles, organizationRoles)");
     expect(panel).toContain('!canWrite || attachments === null || busy || activeStaged');
     expect(panel).toContain('if (!documentHandoff.take(returnedDocument)) return;');
     expect(panel).toContain('selectionLifecycle.consume(requestGeneration, candidate');
@@ -217,5 +218,180 @@ describe('handoff review regressions', () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ step: 'handoff-settled', outcome: 'selected',
       detail: expect.objectContaining({ matched: false, isScan: true }) }));
     expect(JSON.stringify(record.mock.calls)).not.toMatch(/private-|synthetic document/);
+  });
+});
+
+// #13716: a file the panel already staged is held through a session
+// check for the same person, scope, role set and task, given back once, and
+// released on anything else.
+describe('a staged file held through a session check', () => {
+  const staged = { bytes: 'staged document' };
+  function holding(roles = '["steward"]') {
+    const release = vi.fn(async (_value: Candidate) => undefined);
+    const store = new TaskDocumentHandoff<Candidate, { stem: string }>(release);
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', roles);
+    store.authorizeTasks(['task-a']);
+    store.setOpen('task-a', true);
+    expect(store.hold('task-a', staged, { stem: 'August agenda' })).toBe(true);
+    store.observe('account-a:session-a', null, 'checking', '[]');
+    expect(store.getSnapshot().heldTaskIDs).toEqual([]);
+    expect(store.restore('task-a')).toBeNull();
+    return { store, release };
+  }
+
+  it('gives the file back once to the same person, scope, roles and task', () => {
+    const { store, release } = holding();
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+    expect(store.restore('task-a')).toBeNull();
+    store.authorizeTasks(['task-a']);
+    expect(store.getSnapshot()).toMatchObject({ heldTaskIDs: ['task-a'], openTaskIDs: ['task-a'] });
+    expect(store.restore('task-b')).toBeNull();
+    expect(store.restore('task-a')).toEqual({ stem: 'August agenda' });
+    expect(store.restore('task-a')).toBeNull();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another person', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => store.observe('account-b:session-b', 'org-a:chapter-a', 'authorized', '["steward"]')],
+    ['another campaign', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => store.observe('account-a:session-a', 'org-a:chapter-b', 'authorized', '["steward"]')],
+    ['another organization', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => store.observe('account-a:session-a', 'org-b:chapter-a', 'authorized', '["steward"]')],
+    ['another role set', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["coordinator"]')],
+    ['a denial', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => store.observe('account-a:session-a', 'org-a:chapter-a', 'denied', '["member"]')],
+    ['the task no longer authorized', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => { store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]'); store.authorizeTasks([]); }],
+    ['closing the attachments', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => { store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]'); store.setOpen('task-a', false); }],
+    ['leaving the route', (store: TaskDocumentHandoff<Candidate, { stem: string }>) => store.dispose()],
+  ])('releases the file on %s and never gives it back', (_name, change) => {
+    const { store, release } = holding();
+    change(store);
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+    store.authorizeTasks(['task-a']);
+    expect(release).toHaveBeenCalledExactlyOnceWith(staged);
+    expect(store.restore('task-a')).toBeNull();
+  });
+
+  // Ledger 1535 (#13716): closing the attachments is a discard.
+  it('refuses to hold a file for a task whose attachments were closed', () => {
+    const release = vi.fn(async (_value: Candidate) => undefined);
+    const store = new TaskDocumentHandoff<Candidate, { stem: string }>(release);
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+    store.authorizeTasks(['task-a']);
+    expect(store.hold('task-a', staged, { stem: 'x' })).toBe(false);
+    store.setOpen('task-a', true);
+    store.setOpen('task-a', false);
+    expect(store.hold('task-a', staged, { stem: 'x' })).toBe(false);
+    store.setOpen('task-a', true);
+    store.observe('account-a:session-a', null, 'checking', '[]');
+    expect(store.hold('task-a', staged, { stem: 'x' })).toBe(true);
+  });
+
+  // Ledger 1535: Chapter tasks shows many cards, each with its own staged file.
+  it('holds one file per task and gives each back to its own task', () => {
+    const release = vi.fn(async (_value: Candidate) => undefined);
+    const other = { bytes: 'second staged document' };
+    const store = new TaskDocumentHandoff<Candidate, { stem: string }>(release);
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+    store.authorizeTasks(['task-a', 'task-b']);
+    store.setOpen('task-a', true);
+    store.setOpen('task-b', true);
+    expect(store.hold('task-a', staged, { stem: 'first' })).toBe(true);
+    expect(store.hold('task-b', other, { stem: 'second' })).toBe(true);
+    store.observe('account-a:session-a', null, 'checking', '[]');
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+    store.authorizeTasks(['task-a', 'task-b']);
+    expect(store.getSnapshot().heldTaskIDs).toEqual(['task-a', 'task-b']);
+    store.setOpen('task-b', false);
+    expect(release).toHaveBeenCalledExactlyOnceWith(other);
+    expect(store.restore('task-a')).toEqual({ stem: 'first' });
+    expect(store.restore('task-b')).toBeNull();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  // #13754: ending one task's pick (closing its attachments after a
+  // failed picker, the list no longer showing it, a failed list read) never
+  // releases another task's held file, such as a card filtered out of view.
+  describe('ending one task\'s pick keeps every other task\'s held file', () => {
+    const other = { bytes: 'picked for task b' };
+    async function twoCards() {
+      const release = vi.fn(async (_value: Candidate) => undefined);
+      const store = new TaskDocumentHandoff<Candidate, { stem: string }>(release);
+      store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+      store.authorizeTasks(['task-a', 'task-b']);
+      store.setOpen('task-a', true);
+      store.setOpen('task-b', true);
+      // Card A staged a file and was then filtered out of view: its panel unmounted and handed the file over.
+      expect(store.hold('task-a', staged, { stem: 'first' })).toBe(true);
+      return { store, release };
+    }
+
+    it('when the other card\'s failed picker is closed', async () => {
+      const { store, release } = await twoCards();
+      await store.choose('task-b', async () => { throw new Error('picker failed'); });
+      expect(store.getSnapshot().failure).toMatchObject({ taskID: 'task-b' });
+      store.setOpen('task-b', false);
+      expect(release).not.toHaveBeenCalled();
+      expect(store.getSnapshot().heldTaskIDs).toEqual(['task-a']);
+      expect(store.restore('task-a')).toEqual({ stem: 'first' });
+    });
+
+    it('when the other card\'s pending pick is closed', async () => {
+      const { store, release } = await twoCards();
+      await store.choose('task-b', async () => other);
+      store.setOpen('task-b', false);
+      expect(release).toHaveBeenCalledExactlyOnceWith(other);
+      expect(store.restore('task-a')).toEqual({ stem: 'first' });
+    });
+
+    it('releases both files once when the closing task holds a file and has a pending pick', async () => {
+      const { store, release } = await twoCards();
+      const held = { bytes: 'staged for task b' };
+      expect(store.hold('task-b', held, { stem: 'second' })).toBe(true);
+      await store.choose('task-b', async () => other);
+      expect(store.getSnapshot().pending?.candidate).toBe(other);
+      expect(release).not.toHaveBeenCalled();
+
+      store.setOpen('task-b', false);
+      expect(release).toHaveBeenCalledTimes(2);
+      expect(release).toHaveBeenCalledWith(held);
+      expect(release).toHaveBeenCalledWith(other);
+      expect(store.restore('task-b')).toBeNull();
+      expect(store.getSnapshot().pending).toBeNull();
+      store.setOpen('task-b', false);
+      expect(store.restore('task-a')).toEqual({ stem: 'first' });
+      store.dispose();
+      expect(release).toHaveBeenCalledTimes(2);
+    });
+
+    it('when the list no longer shows the task with the pending pick', async () => {
+      const { store, release } = await twoCards();
+      await store.choose('task-b', async () => other);
+      store.authorizeTasks(['task-a']);
+      expect(release).toHaveBeenCalledExactlyOnceWith(other);
+      expect(store.restore('task-a')).toEqual({ stem: 'first' });
+    });
+
+    it('when the other card\'s list read fails', async () => {
+      const { store, release } = await twoCards();
+      await store.choose('task-b', async () => other);
+      store.discard('task-b');
+      expect(release).toHaveBeenCalledExactlyOnceWith(other);
+      expect(store.restore('task-a')).toEqual({ stem: 'first' });
+    });
+
+    it('but a change of person still releases every held file', async () => {
+      const { store, release } = await twoCards();
+      store.observe('account-b:session-b', 'org-a:chapter-a', 'authorized', '["steward"]');
+      expect(release).toHaveBeenCalledExactlyOnceWith(staged);
+      expect(store.getSnapshot().heldTaskIDs).toEqual([]);
+    });
+  });
+
+  it('refuses to hold for a task that is not authorized or after a denial', () => {
+    const release = vi.fn(async (_value: Candidate) => undefined);
+    const store = new TaskDocumentHandoff<Candidate, { stem: string }>(release);
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'authorized', '["steward"]');
+    store.authorizeTasks(['task-a']);
+    expect(store.hold('task-b', staged, { stem: 'x' })).toBe(false);
+    store.observe('account-a:session-a', 'org-a:chapter-a', 'denied', '["member"]');
+    expect(store.hold('task-a', staged, { stem: 'x' })).toBe(false);
   });
 });

@@ -1,12 +1,24 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
-import { BottomNav, STAFF_PLANE_TABS } from "../src/components/BottomNav.jsx";
 import { primeDemoData } from "../src/data/demoData.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { SiteGuideView } from "../src/views/SiteGuideView.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
+import { pageMenuPaths, pageMenuTrigger } from "./helpers/workspacePageMenu.js";
+
+const pages = [
+  ["Organization verification", "/m/admin/catalog-verification", "The demo doesn't include the public catalog used to verify organizations."],
+  ["Platform verification", "/m/admin/catalog-verifier", "Only platform verifiers can review organization claims. That role is unavailable in the demo."],
+  ["People waiting", "/m/admin/people-waiting", "Only Union Ground's intake reviewers can see these requests. That role is unavailable in the demo."],
+  // #12804 (U01-43, U01-47): vouching needs the same public catalog.
+  ["Vouch for campaigns", "/m/admin/catalog-vouch", "Vouching isn't available in the demo."],
+];
+
+// A page both the demo and a live organization offer.
+const KEPT = ["Campaign chair reviews", "/m/admin/leadership-reviews"];
 
 const unshipped = [
   ["Organization verification", "/m/admin/catalog-verification"],
@@ -33,21 +45,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each([["demo", true], ["live", false]])("%s Admin navigation", (_mode, demoNavigation) => {
-  it("offers the right entries in the phone Work card and staff bottom menu", async () => {
-    vi.stubGlobal("matchMedia", (query) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
-    window.history.replaceState({}, "", `/m?shell=classic${demoNavigation ? "&demo=1" : ""}`);
-    const { container, unmount } = render(<App />);
-    const workLinks = () => [...container.querySelectorAll("#card-nav-panel-work a")].map((link) => new URL(link.href).pathname);
-    await waitFor(() => expect(workLinks()).toContain("/m/admin/access"), { timeout: 4000 });
-    for (const [label, path] of unshipped) expect(workLinks(), `Work card ${label}`).not.toContain(path);
-    expect(workLinks().includes(intake[1])).toBe(!demoNavigation);
-    unmount();
-
-    render(<LanguageProvider lang="en"><BottomNav active="admin" tabs={STAFF_PLANE_TABS.admin} demoNavigation={demoNavigation} onNavigate={vi.fn()} /></LanguageProvider>);
-    for (const [label] of unshipped) expect(screen.queryByRole("link", { name: label })).not.toBeInTheDocument();
-    expect(Boolean(screen.queryByRole("link", { name: intake[0] }))).toBe(!demoNavigation);
-  });
+// #12804 (U01-69, U01-73): on SAMPLE the demo admin, never a platform
+// operator, saw only "unavailable in the demo" here. The demo rail leaves it
+// out. Ledger 1290: a live rail shows it only once the server has said this
+// admin is a platform operator; here no answer comes, so it stays hidden
+// (tests/compass-governance-rail-1290.test.jsx covers the operator's answer).
+it.each([["demo", true], ["live", false]])("leaves Guide governance out of the %s Admin rail without an operator's answer", async (_mode, demoNavigation) => {
+  window.history.replaceState({}, "", `/m/admin?shell=classic${demoNavigation ? "&demo=1" : ""}`);
+  const { container } = render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Campaign admin" });
+  const rail = within(container.querySelector(".desktop-rail"));
+  expect(rail.getByRole("link", { name: "Campaign chair reviews" })).toBeInTheDocument();
+  expect(rail.queryByRole("link", { name: "Guide governance" })).toBeNull();
 });
 
 it("does not suggest the Admin desk for an unavailable demo Guide page", async () => {
@@ -60,6 +69,19 @@ it("does not suggest the Admin desk for an unavailable demo Guide page", async (
   expect(screen.queryByRole("button", { name: "Platform verification" })).not.toBeInTheDocument();
   expect(screen.queryByText(/is staff work for/)).not.toBeInTheDocument();
   expect(screen.getByText(/Nothing in the guide matches "Platform verification"/)).toBeInTheDocument();
+});
+
+describe.each([["demo", true], ["live", false]])("%s Admin navigation", (_mode, demoNavigation) => {
+  it("offers the right entries in the phone Work card", async () => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    window.history.replaceState({}, "", `/m?shell=classic${demoNavigation ? "&demo=1" : ""}`);
+    const { container, unmount } = render(<App />);
+    const workLinks = () => [...container.querySelectorAll("#card-nav-panel-work a")].map((link) => new URL(link.href).pathname);
+    await waitFor(() => expect(workLinks()).toContain("/m/admin/access"), { timeout: 4000 });
+    for (const [label, path] of unshipped) expect(workLinks(), `Work card ${label}`).not.toContain(path);
+    expect(workLinks().includes(intake[1])).toBe(!demoNavigation);
+    unmount();
+  });
 });
 
 it.each([intake])("keeps the demo direct link and notice for %s", async (label, path, reason) => {

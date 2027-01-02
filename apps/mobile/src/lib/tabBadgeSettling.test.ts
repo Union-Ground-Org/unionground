@@ -83,14 +83,14 @@ describe('Messages tab badge settling', () => {
   it('is what the native tab host renders, keyed by the signed-in user', () => {
     expect(tabs).toContain("import { inboxUnreadBadgeSettles, nativeInboxUnreadItemCount, settleInboxUnreadBadge } from '../../src/lib/messageInbox';");
     expect(tabs).toContain("import { rememberSettledBadge, settledBadgeFor } from '../../src/lib/tabBadgeSettled';");
-    expect(tabs).toContain('const computedUnread = nativeInboxUnreadItemCount(conversations, channels);');
-    expect(tabs).toContain('const settledKey = authenticated ? session?.user.id ?? null : null;');
-    expect(tabs).toContain('if (authenticated && inboxUnreadBadgeSettles(storeStatus)) rememberSettledBadge(settledKey, computedUnread);');
-    expect(tabs).toContain('lastSettled: settledBadgeFor(settledKey),');
+    expect(tabs).toContain('const computedUnread = nativeInboxUnreadItemCount(conversations, channels, peers.items);');
+    expect(tabs).toContain('peerConversationScope(member.id, organizationID, member.chapterID, confirmedMembershipScope)');
+    expect(tabs).toContain('if (peersReady && inboxUnreadBadgeSettles(storeStatus)) rememberSettledBadge(settledKey, computedUnread);');
+    expect(tabs).toContain('const lastSettled = settledBadgeFor(settledKey);');
     // No React ref: the host may remount on a deep link + back, and the
     // drawer-surface harness drives TabLayout as a plain function.
     expect(tabs).not.toContain('useRef');
-    expect(tabs).toContain('const unreadMessages = settleInboxUnreadBadge({');
+    expect(tabs).toContain('const unreadMessages = settledKey === null ? null : settleInboxUnreadBadge({');
     expect(tabs).toContain('channelCount: store.channels().length,');
     // A null settle hides the badge; it never renders a number.
     expect(tabs).toContain('<NativeTabs.Trigger.Badge hidden={unreadMessages === null || unreadMessages === 0}>');

@@ -1,5 +1,5 @@
-// REQ-UG-KEYBOARD-SHORTCUTS-OFF-BY-DEFAULT-20261103. Owner order,
-// November 3, 2026: "toggle keyboard shortcuts as off by default. users can
+// REQ-UG-KEYBOARD-SHORTCUTS-OFF-BY-DEFAULT-20261103.
+// "toggle keyboard shortcuts as off by default. users can
 // enable them in their settings". One member choice, off for every member,
 // governs every application shortcut; Tab, Enter, Space, arrows and Escape
 // never read it.
@@ -44,7 +44,7 @@ describe("the Keyboard shortcuts choice", () => {
     expect(keyboardShortcutsEnabled()).toBe(false);
   });
 
-  it("follows the member in localStorage and keeps the fixture demo's in sessionStorage", () => {
+  it("follows the worker in localStorage and keeps the fixture demo's in sessionStorage", () => {
     expect(keyboardShortcutsStorageKey(MEMBER)).toBe(`sg:member:${MEMBER}:keyboard-shortcuts`);
     expect(keyboardShortcutsStorageKey(MEMBER, true)).toBe("sg:demo:keyboard-shortcuts");
     expect(keyboardShortcutsStorageKey(null)).toBeNull();
@@ -98,7 +98,7 @@ describe("shortcuts while the choice is off", () => {
     ));
   }
 
-  it("leaves the rail number keys inert and unadvertised until the member turns them on", () => {
+  it("leaves the rail number keys inert and unadvertised until the worker turns them on", () => {
     setKeyboardShortcutsScope(MEMBER);
     const onNavigate = vi.fn();
     renderRail(onNavigate);
@@ -118,7 +118,7 @@ describe("shortcuts while the choice is off", () => {
 
   it("does not open the command palette on Control+K or Command+K", () => {
     setKeyboardShortcutsScope(MEMBER);
-    render(inEnglish(<CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />));
+    render(inEnglish(<CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />));
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
@@ -147,7 +147,7 @@ describe("shortcuts while the choice is off", () => {
 });
 
 describe("the command palette's click entry points", () => {
-  const palette = <CommandPalette commands={[{ id: "cases", label: "My cases", onSelect: vi.fn() }]} />;
+  const palette = <CommandPalette commands={[{ id: "cases", label: "My issues", onSelect: vi.fn() }]} />;
 
   it("opens the palette from the desktop rail button with shortcuts off, advertising Control+K only when on", () => {
     setKeyboardShortcutsScope(MEMBER);
@@ -162,7 +162,7 @@ describe("the command palette's click entry points", () => {
     expect(button.querySelector(".desktop-rail__shortcut")).toBeNull();
     fireEvent.click(button);
     expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /My cases/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /My issues/ })).toBeInTheDocument();
   });
 
   it("shows the Control+K hint on the rail button once shortcuts are on", () => {
@@ -228,7 +228,7 @@ describe("the Settings switch", () => {
   });
 });
 
-describe("the Tasks board under the member choice", () => {
+describe("the Tasks board under the worker choice", () => {
   function renderTasks() {
     window.history.replaceState({}, "", "/m/tasks");
     const props = {
@@ -243,7 +243,7 @@ describe("the Tasks board under the member choice", () => {
   }
   const boardKey = `sg:member:${fallbackData.member.id}:task-character-shortcuts`;
 
-  it("keeps the board's own opt-in subordinate: no board key fires while the member choice is off", () => {
+  it("keeps the board's own opt-in subordinate: no board key fires while the worker choice is off", () => {
     window.localStorage.setItem(boardKey, "true");
     setKeyboardShortcutsScope(fallbackData.member.id);
     renderTasks();
@@ -255,7 +255,13 @@ describe("the Tasks board under the member choice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Board view settings" }));
     const boardSwitch = screen.getByRole("switch", { name: "Single-character shortcuts (/, c, ?)" });
-    expect(boardSwitch).toBeDisabled();
+    expect(boardSwitch).toBeEnabled();
+    expect(boardSwitch).toHaveAttribute("aria-disabled", "true");
+    expect(boardSwitch).toHaveAccessibleDescription(OFF_HINT);
+    boardSwitch.focus();
+    expect(boardSwitch).toHaveFocus();
+    fireEvent.keyDown(boardSwitch, { key: " " });
+    fireEvent.click(boardSwitch);
     expect(boardSwitch).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText(OFF_HINT)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Board view settings" }));

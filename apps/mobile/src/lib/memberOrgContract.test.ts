@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buildMemberOrgTree,
   memberOrgChartsWithContent,
+  memberOrgNodeSource,
   memberOrgSourceLine,
   normalizeMemberOrgStructure,
   normalizeMemberStewardRoster,
+  memberStewardPresence,
+  memberStewardRequestReachable,
+  type MemberStewardRosterRead,
   startSelectedStewardConversation,
   resolveMemberOrgEdges,
   searchMemberOrgNodes,
@@ -185,8 +189,13 @@ describe('worker organization structure (REQ-UG-MEMBER-ORG-STRUCTURE-VIEW-202609
     expect(filled?.vacant).toBe(false);
     expect(filled?.sourceLabel).toBeNull();
     expect(JSON.stringify(structure)).not.toMatch(/user-1|withheld|555-0100|x@example/);
-    expect(memberOrgSourceLine(structure.charts)).toBe('Published chart · 2026-09-01');
-    expect(memberOrgSourceLine([])).toBeNull();
+    // The day the chart was read is written in the reader's words.
+    expect(memberOrgSourceLine(structure.charts, 'en-US')).toBe('Published chart · Sep 1, 2026');
+    expect(memberOrgSourceLine(structure.charts, 'es-US')).toBe('Published chart · 1 sept 2026');
+    expect(memberOrgSourceLine([], 'en-US')).toBeNull();
+    expect(memberOrgNodeSource({ sourceLabel: 'Chart', sourceAsOf: 'spring 2026' }, 'en-US')).toBe('Chart · spring 2026');
+    expect(memberOrgNodeSource({ sourceLabel: 'Chart', sourceAsOf: null }, 'en-US')).toBe('Chart');
+    expect(memberOrgNodeSource({ sourceLabel: null, sourceAsOf: '2026-09-01' }, 'en-US')).toBeNull();
     // The reportsToLabel is searchable text, never an edge.
     expect(resolveMemberOrgEdges(chart)).toEqual([]);
     expect(searchMemberOrgNodes(buildMemberOrgTree(chart.nodes), 'unit 4').map((row) => row.node.id)).toEqual(['seat']);
@@ -259,29 +268,29 @@ describe('worker committee member roster (REQ-UG-MEMBER-FIND-MY-STEWARD-HOME-ENT
 describe('first message to a selected committee member (REQ-UG-MEMBER-FIND-MY-STEWARD-HOME-ENTRY-20260922)', () => {
   const stewardID = '22222222-2222-4222-8222-222222222222';
   const portReturning = (reply: () => Promise<unknown>) => {
-    const calls: [string, string][] = [];
+    const calls: [string, string, string][] = [];
     return {
       calls,
-      port: { startStewardConversation: (steward: string, body: string) => { calls.push([steward, body]); return reply(); } },
+      port: { startStewardConversation: (steward: string, body: string, operationID: string) => { calls.push([steward, body, operationID]); return reply(); } },
     };
   };
 
   it('calls the writer with the selected committee member id and the trimmed body, and opens the new thread', async () => {
     const { calls, port } = portReturning(async () => ({ conversationId: 'thread-new', stewardUserId: stewardID, created: true, messageId: 'm-1' }));
-    await expect(startSelectedStewardConversation(port, stewardID, '  Can we talk Friday?  ')).resolves.toEqual({ conversationID: 'thread-new', created: true });
-    expect(calls).toEqual([[stewardID, 'Can we talk Friday?']]);
+    await expect(startSelectedStewardConversation(port, stewardID, '  Can we talk Friday?  ', 'op-1')).resolves.toEqual({ conversationID: 'thread-new', created: true });
+    expect(calls).toEqual([[stewardID, 'Can we talk Friday?', 'op-1']]);
   });
 
   it('reuses the existing bound thread the server returns instead of a second one', async () => {
     const { port } = portReturning(async () => ({ conversationId: 'thread-existing', stewardUserId: stewardID, created: false }));
-    await expect(startSelectedStewardConversation(port, stewardID, 'Following up')).resolves.toEqual({ conversationID: 'thread-existing', created: false });
+    await expect(startSelectedStewardConversation(port, stewardID, 'Following up', 'op-1')).resolves.toEqual({ conversationID: 'thread-existing', created: false });
   });
 
   it('surfaces the server refusal for a committee member outside the caller\'s campaign', async () => {
     // Shaped like the PostgrestError supabase-js hands back for 42501.
-    const refusal = Object.assign(new Error('committee member is not in your campaign'), { code: '42501', details: null, hint: null });
+    const refusal = Object.assign(new Error('Committee is not in your campaign'), { code: '42501', details: null, hint: null });
     const { port } = portReturning(async () => { throw refusal; });
-    await expect(startSelectedStewardConversation(port, stewardID, 'Hello')).rejects.toBe(refusal);
+    await expect(startSelectedStewardConversation(port, stewardID, 'Hello', 'op-1')).rejects.toBe(refusal);
   });
 
   it('refuses a reply bound to a different committee member or missing its thread', async () => {
@@ -292,15 +301,74 @@ describe('first message to a selected committee member (REQ-UG-MEMBER-FIND-MY-ST
       null,
     ]) {
       const { port } = portReturning(async () => reply);
-      await expect(startSelectedStewardConversation(port, stewardID, 'Hello')).rejects.toThrow('The conversation could not be confirmed.');
+      await expect(startSelectedStewardConversation(port, stewardID, 'Hello', 'op-1')).rejects.toThrow('The conversation could not be confirmed.');
     }
   });
 
   it('never calls the writer for an empty or oversized body or a missing committee member', async () => {
     const { calls, port } = portReturning(async () => ({ conversationId: 'x', stewardUserId: stewardID }));
-    await expect(startSelectedStewardConversation(port, stewardID, '   ')).rejects.toThrow('between 1 and 4,000');
-    await expect(startSelectedStewardConversation(port, stewardID, 'x'.repeat(4_001))).rejects.toThrow('between 1 and 4,000');
-    await expect(startSelectedStewardConversation(port, ' ', 'Hello')).rejects.toThrow('Choose a committee member');
+    await expect(startSelectedStewardConversation(port, stewardID, '   ', 'op-1')).rejects.toThrow('between 1 and 4,000');
+    await expect(startSelectedStewardConversation(port, stewardID, 'x'.repeat(4_001), 'op-1')).rejects.toThrow('between 1 and 4,000');
+    await expect(startSelectedStewardConversation(port, ' ', 'Hello', 'op-1')).rejects.toThrow('Choose a committee member');
     expect(calls).toEqual([]);
+  });
+});
+
+// #13794: the phone reads steward presence the way the website's
+// stewardPresence does (src/lib/stewardConversations.js), so the rights guide
+// offers a request only where someone could receive it.
+describe('committee member presence for a rights request (#13794)', () => {
+  const steward = (id: string, name: string | null = 'Committee') => ({ id, name, roleLabel: 'steward', chapterId: 'chapter-a', contact: { conversation: true } });
+  const ok = (payload: unknown): MemberStewardRosterRead => ({ ok: true, payload });
+
+  it('names a committee member other than the worker and keeps the request', () => {
+    const presence = memberStewardPresence(ok([steward('member-a'), steward('steward-b')]), 'member-a', true);
+    expect(presence).toBe('named');
+    expect(memberStewardRequestReachable(presence)).toBe(true);
+  });
+
+  it('finds no committee member on an empty roster, and the worker alone as the only committee member, when the server says nobody can read', () => {
+    expect(memberStewardPresence(ok([]), 'member-a', false)).toBe('none');
+    expect(memberStewardPresence(ok([steward('member-a')]), 'member-a', false)).toBe('onlySelf');
+    expect(memberStewardRequestReachable('none')).toBe(false);
+    expect(memberStewardRequestReachable('onlySelf')).toBe(false);
+  });
+
+  it('counts a committee member the roster identifies without a name', () => {
+    expect(memberStewardPresence(ok([steward('steward-b', null)]), 'member-a', null)).toBe('named');
+  });
+
+  it('is paused when committee members exist but the server says none can read the worker', () => {
+    const presence = memberStewardPresence(ok({ stewards: [steward('steward-b')] }), 'member-a', false);
+    expect(presence).toBe('paused');
+    expect(memberStewardRequestReachable(presence)).toBe(false);
+    expect(memberStewardPresence(ok([steward('member-a')]), 'member-a', false)).toBe('onlySelf');
+  });
+
+  it('reads a chapterless refusal as no campaign and any other failure as unknown', () => {
+    expect(memberStewardPresence({ ok: false, error: { code: '22023', message: 'member chapter required' } }, 'member-a', null)).toBe('noChapter');
+    const unknown = memberStewardPresence({ ok: false, error: new Error('network down') }, 'member-a', null);
+    expect(unknown).toBe('unknown');
+    expect(memberStewardRequestReachable(unknown)).toBe(true);
+    expect(memberStewardPresence(ok('not a roster'), 'member-a', null)).toBe('unknown');
+    expect(memberStewardRequestReachable('noChapter')).toBe(false);
+  });
+
+  // #14144: with no other steward on
+  // the roster, a positive server answer can mean a steward of another chapter
+  // (never alerted) or an organization-grant steward of this chapter off the
+  // roster (alerted). It is 'unknown', never 'named': the button stays, as it
+  // did before, and the request's own answer says whether anyone was told.
+  it('is unknown, never named, when the only positive signal is the server answer', () => {
+    expect(memberStewardPresence(ok([]), 'member-a', true)).toBe('unknown');
+    expect(memberStewardPresence(ok([steward('member-a')]), 'member-a', true)).toBe('unknown');
+    expect(memberStewardPresence(ok([]), 'member-a', true)).not.toBe('named');
+    expect(memberStewardPresence({ ok: false, error: { message: 'member chapter required' } }, 'member-a', true)).toBe('noChapter');
+    expect(memberStewardRequestReachable(memberStewardPresence(ok([]), 'member-a', true))).toBe(true);
+    // Ledger 1707: a failed or late availability read (null) keeps
+    // the request offered too; only the server's "nobody" gives the fallback.
+    expect(memberStewardPresence(ok([]), 'member-a', null)).toBe('unknown');
+    expect(memberStewardPresence(ok([steward('member-a')]), 'member-a', null)).toBe('unknown');
+    expect(memberStewardPresence(ok([steward('member-a')]), 'member-a', false)).toBe('onlySelf');
   });
 });

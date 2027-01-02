@@ -35,8 +35,8 @@ const VIEWS = [
     View: InvitationAcceptView,
     url: "/invite#invite=abcdefghijklmnopqrstuvwxyzABCDEFGH123456789",
     states: { unavailable: () => vi.fn().mockResolvedValue(response({}, 410)), retry: offline },
-    // REQ-UG-VERSIONED-TERMS-ACCEPTANCE-20261010, owner decision
-    // D-08: /invite now shows the versioned clickwrap first and exchanges
+    // REQ-UG-VERSIONED-TERMS-ACCEPTANCE-20261010:
+    // /invite now shows the versioned clickwrap first and exchanges
     // nothing until the person agrees, so the state blocks this file is about
     // only exist after that step. The fixture agrees the way a person does.
     // Everything the ring assertions check is unchanged.

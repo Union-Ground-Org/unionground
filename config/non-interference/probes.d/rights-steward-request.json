@@ -1,0 +1,16 @@
+{
+  "note": "#13794 (20261211231500): the Know your rights steward request, a member's write of their own request that returns its id and how many people its notice reached. Probed as save_member_emergency_checklist is: a write under the state controls, with the new row's id marked fresh in volatile.json.",
+  "functions": {
+    "request_member_steward(p_lesson_id text)": {
+      "reason": "A member asks for a steward from a rights guide. The request names no lesson, which the table allows, so the probe needs no lesson fixture; the reply is the new request's id and its notice count.",
+      "arguments": {
+        "p_lesson_id": null
+      }
+    }
+  },
+  "stateControls": {
+    "request_member_steward(p_lesson_id text)": {
+      "effect": "writes"
+    }
+  }
+}

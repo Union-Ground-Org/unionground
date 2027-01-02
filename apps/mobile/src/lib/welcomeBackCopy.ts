@@ -16,7 +16,7 @@ export function welcomeBackStepCopy(step: WelcomeBackStep, language: NativeLangu
     case 'updates':
       return {
         label: tr(step.count === 1 ? 'welcomeBack.ctaUpdatesOne' : 'welcomeBack.ctaUpdates', { count: step.count }),
-        detail: language === 'es' ? tr('welcomeBack.detailUpdates') : 'Your Activity list is the fastest way to see announcements, reminders and alerts meant for you.',
+        detail: tr('welcomeBack.detailUpdates'),
         href: '/notifications',
       };
     case 'poll':

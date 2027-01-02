@@ -22,7 +22,7 @@ function items() {
 
 async function rows(lang) {
   const client = { rpc: vi.fn().mockResolvedValue({ data: { enabled: true, items: items(), summary: { total: 8, urgent: 8 } }, error: null }) };
-  const view = render(<LanguageProvider lang={lang}><NextActionsPanel caseSignals={{ client, scopeKey: lang }} hat="committee member" /></LanguageProvider>);
+  const view = render(<LanguageProvider lang={lang}><NextActionsPanel caseSignals={{ client, scopeKey: lang }} hat="steward" /></LanguageProvider>);
   await screen.findAllByRole("listitem");
   const result = screen.getAllByRole("listitem").map((row) => {
     const [title, reason] = within(row).getAllByText(/./, { selector: "strong, small" }).map((node) => node.textContent);
@@ -50,26 +50,26 @@ describe("What to do next wording around a passed deadline", () => {
   it("reads as the record asks in English and Spanish", async () => {
     const en = await rows("en");
     expect(en.map((row) => row.title)).toEqual(expect.arrayContaining([
-      "Issue GR-4: deadline in 4 days (Nov 14)",
-      "Issue GR-0: deadline today (Nov 10)",
-      "Issue GR--3: deadline passed 3 days ago (Nov 7)",
-      "Issue GR--1: deadline passed 1 day ago (Nov 9)",
-      "Issue GR--3 has no evidence: deadline passed 3 days ago (Nov 7)",
+      "Issue GR-4: deadline in 4 days (Nov 14, 2026)",
+      "Issue GR-0: deadline today (Nov 10, 2026)",
+      "Issue GR--3: deadline passed 3 days ago (Nov 7, 2026)",
+      "Issue GR--1: deadline passed 1 day ago (Nov 9, 2026)",
+      "Issue GR--3 has no evidence: deadline passed 3 days ago (Nov 7, 2026)",
     ]));
     expect(en).toEqual(expect.arrayContaining([
-      { title: "Issue GR--3: deadline passed 3 days ago (Nov 7)", reason: "This deadline has passed. Act now, or record an extension or waiver." },
-      { title: "Issue GR--3 has no evidence: deadline passed 3 days ago (Nov 7)", reason: "Attach evidence now; the deadline has passed." },
-      { title: "Issue GR-0: deadline today (Nov 10)", reason: "Act before the deadline passes." },
+      { title: "Issue GR--3: deadline passed 3 days ago (Nov 7, 2026)", reason: "This deadline has passed. Act now, or record an extension or waiver." },
+      { title: "Issue GR--3 has no evidence: deadline passed 3 days ago (Nov 7, 2026)", reason: "Attach evidence now; the deadline has passed." },
+      { title: "Issue GR-0: deadline today (Nov 10, 2026)", reason: "Act before the deadline passes." },
     ]));
     const es = await rows("es");
     expect(es.map((row) => row.title)).toEqual(expect.arrayContaining([
-      "Asunto GR-4: el plazo vence en 4 días (14 nov)",
-      "Asunto GR-0: el plazo vence hoy (10 nov)",
-      "Asunto GR--3: el plazo venció hace 3 días (7 nov)",
+      "Asunto GR-4: el plazo vence en 4 días (14 nov 2026)",
+      "Asunto GR-0: el plazo vence hoy (10 nov 2026)",
+      "Asunto GR--3: el plazo venció hace 3 días (7 nov 2026)",
     ]));
     expect(es).toEqual(expect.arrayContaining([
-      { title: "Asunto GR--3: el plazo venció hace 3 días (7 nov)", reason: "Este plazo ya venció. Actúa ahora o registra una prórroga o una dispensa." },
-      { title: "El asunto GR--3 no tiene evidencia: el plazo venció hace 3 días (7 nov)", reason: "Adjunta evidencia ahora; el plazo ya venció." },
+      { title: "Asunto GR--3: el plazo venció hace 3 días (7 nov 2026)", reason: "Este plazo ya venció. Actúa ahora o registra una prórroga o una dispensa." },
+      { title: "El asunto GR--3 no tiene evidencia: el plazo venció hace 3 días (7 nov 2026)", reason: "Adjunta evidencia ahora; el plazo ya venció." },
     ]));
   });
 
@@ -98,7 +98,7 @@ describe("What to do next says a deadline item has no evidence", () => {
 
   it.each(["en", "es"])("on the deadline item only (%s)", async (lang) => {
     const client = { rpc: vi.fn().mockResolvedValue({ data: payload, error: null }) };
-    const view = render(<LanguageProvider lang={lang}><NextActionsPanel caseSignals={{ client, scopeKey: `no-evidence-${lang}` }} hat="committee member" /></LanguageProvider>);
+    const view = render(<LanguageProvider lang={lang}><NextActionsPanel caseSignals={{ client, scopeKey: `no-evidence-${lang}` }} hat="steward" /></LanguageProvider>);
     await screen.findAllByRole("listitem");
     const [bare, filed, late] = screen.getAllByRole("listitem");
     const line = copy(lang, "caseSignals.deadlineNoEvidence");

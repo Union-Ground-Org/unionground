@@ -2,6 +2,7 @@ import { pinnedSampleSupabaseOrigin } from "../src/lib/sampleBackend.js";
 import { productionBackendFromEnv, requestHostname, resolveSupabaseBackend } from "./_lib/backend.js";
 import { bearerToken, json, methodGuard, requireEnv, safeSecretEqual as safeEqual, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import { cronAuthorization, cronRefusalBody } from "./_lib/cronAuth.js";
+import { usableSecret } from "./_lib/secretStrength.js";
 
 // Case/task attachment reconciliation
 // (REQ-UNION-BASE-TASK-FILES-RECONCILIATION-20260805, G5 two-phase extension).
@@ -27,8 +28,8 @@ import { cronAuthorization, cronRefusalBody } from "./_lib/cronAuth.js";
 // public.configure_task_files_reconcile. The checked-in Vercel cron never
 // reaches SAMPLE.
 
-// Every private bucket. member-form-files and organization-knowledge carry only
-// rowless-object targets (SEC-UG-PRIVATE-BUCKET-ORPHAN-SWEEP-COVERAGE-20260920).
+// Every private bucket. Form and Knowledge targets also include expired
+// registrations that opted in to the 30-day upload window (#10403).
 const BUCKETS = new Set(["case-files", "chapter-task-files", "member-form-files", "organization-knowledge"]);
 const RPC_TIMEOUT_MS = 20_000;
 const DELETE_TIMEOUT_MS = 30_000;
@@ -215,7 +216,7 @@ function usableReconcileSecret(value) {
     const codePoint = character.codePointAt(0);
     return codePoint <= 0x1f || codePoint === 0x7f;
   });
-  return secret.length >= 32 && secret.length <= 512 && !hasControlCharacter;
+  return usableSecret(secret) && secret.length <= 512 && !hasControlCharacter;
 }
 
 // The demo-portal sweep deletes bytes with a service key, so it must prove the

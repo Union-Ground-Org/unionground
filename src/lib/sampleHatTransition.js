@@ -30,7 +30,10 @@ export function resolveSampleHatRollback({
   personas,
   hats,
 }) {
-  const authenticatedPersona = personas.find((persona) => persona.email === currentEmail);
+  // Letter case is ignored as admission ignores it.
+  const lowered = typeof currentEmail === "string" ? currentEmail.toLowerCase() : null;
+  const authenticatedPersona = personas.find((persona) =>
+    typeof persona?.email === "string" && persona.email.toLowerCase() === lowered);
   const previousHat = authenticatedPersona?.hat ?? selectedHat;
   const selectionMatchesSession = previousHat === selectedHat;
   const previousEntry = hats.find((item) => item.key === previousHat) ?? hats[0];

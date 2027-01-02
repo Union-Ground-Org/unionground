@@ -145,7 +145,7 @@ describe('a chart is seen', () => {
   });
 
   it('not while it sits behind the tab bar and system navigation at the bottom', () => {
-    expect(hiddenBottomBand('android')).toBe(64 + 48);
+    expect(hiddenBottomBand('android')).toBe(80 + 48);
     expect(hiddenBottomBand('ios')).toBe(49 + 34);
     expect(hiddenBottomBand('web')).toBe(0);
     const band = hiddenBottomBand('android');

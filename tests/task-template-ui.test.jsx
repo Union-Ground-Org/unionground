@@ -1,9 +1,15 @@
 import { useRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { t as translate } from "../src/lib/i18n.js";
 import { DEMO_TASK_TEMPLATES } from "../src/lib/taskTemplates.js";
 import { TaskTemplateDialog, TaskTemplatePanel } from "../src/views/TaskTemplateDialog.jsx";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+import { lateReply, timersBeforeReact } from "./helpers/timersBeforeReact.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const copy = {
   "taskTemplates.dialogTitle": "Use a task template",
@@ -57,6 +63,42 @@ function t(key, values = {}) {
 }
 
 describe("specialized task template UI", () => {
+  it.each([
+    ["en", "Document Request", "Record category", "Workplace record", "Unavailable"],
+    ["es", "Solicitud de documento", "Categoría del registro", "Registro del lugar de trabajo", "No disponible"],
+  ])("uses readable labels for unfamiliar template defaults and editable choices (%s)", (lang, name, category, known, unavailable) => {
+    const template = DEMO_TASK_TEMPLATES.find((item) => item.key === "document_request");
+    const revised = { ...template, defaultStatus: "future_initial_state", fields: template.fields.map((field) => field.key === "record_category"
+      ? { ...field, options: [...field.options, "future_record_category"] }
+      : field) };
+    render(<LanguageProvider lang={lang}>
+      <TaskTemplateDialog templates={[revised]} workstreams={["Representation"]} lang={lang} t={(key, vars) => translate(lang, key, vars)} />
+    </LanguageProvider>);
+    const choice = screen.getByRole("button", { name: new RegExp(name) });
+    expect(choice).toHaveTextContent(unavailable);
+    expect(choice).not.toHaveTextContent("tasks.status.future_initial_state");
+    fireEvent.click(choice);
+    const field = screen.getByRole("combobox", { name: category });
+    expect(within(field).getByRole("option", { name: known })).toHaveValue("workplace_record");
+    expect(within(field).getByRole("option", { name: unavailable })).toHaveValue("future_record_category");
+    expect(within(field).queryByRole("option", { name: /future[ _]record[ _]category/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Workplace record", "Unavailable"],
+    ["es", "Registro del lugar de trabajo", "No disponible"],
+  ])("shows a readable fallback for an unfamiliar saved template choice (%s)", (lang, known, unavailable) => {
+    const template = DEMO_TASK_TEMPLATES.find((item) => item.key === "document_request");
+    render(<LanguageProvider lang={lang}>
+      <TaskTemplatePanel task={{ id: "task-1", status: "to_do" }} template={template}
+        details={{ recordCategory: "workplace_record", recordSource: "archived_request_source" }}
+        lang={lang} t={(key, vars) => translate(lang, key, vars)} />
+    </LanguageProvider>);
+    expect(screen.getByText(known, { selector: "dd" })).toBeVisible();
+    expect(screen.getByText(unavailable, { selector: "dd" })).toBeVisible();
+    expect(screen.queryByText(/archived[ _]request[ _]source/)).not.toBeInTheDocument();
+  });
+
   it("previews every template's server-owned defaults, field count, checklist, and starting step", () => {
     render(
       <TaskTemplateDialog
@@ -99,7 +141,7 @@ describe("specialized task template UI", () => {
     render(<Host />);
     const trigger = screen.getByRole("button", { name: "Use a template" });
     fireEvent.click(trigger);
-    expect(screen.getByRole("status")).toHaveTextContent("not available");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("not available");
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
@@ -185,7 +227,7 @@ describe("specialized task template UI", () => {
     const reviewer = screen.getByLabelText(reviewerLabel);
     expect(reviewer).toHaveTextContent("Sam Steward");
     expect(reviewer).toHaveTextContent("Vivian VP");
-    expect(reviewer).not.toHaveTextContent("Ordinary Member");
+    expect(reviewer).not.toHaveTextContent("ordinary worker");
   });
 
   it("retains entered values when creation fails", async () => {
@@ -313,6 +355,35 @@ describe("specialized task template UI", () => {
     expect(screen.getByRole("button", { name: "Move to Await response" })).toBeInTheDocument();
     expect(trigger).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("region", { name: "Template flow" })).toHaveFocus());
+  });
+
+  // #15800: focus once moved from a zero timer, which on a slow computer ran
+  // before the new step was drawn, and fell to the page with the old button.
+  it("moves focus to the flow, and to Edit after Save, even when the new step is drawn late", async () => {
+    const template = DEMO_TASK_TEMPLATES.find((item) => item.key === "member_follow_up");
+    function Host() {
+      const [details, setDetails] = useState({ flowStep: "prepare", contactMethod: "phone", followUpOn: "2026-08-20" });
+      return <TaskTemplatePanel task={{ id: "task-1", status: "to_do" }} template={template} details={details} assignees={[]} lang="en" t={t}
+        onUpdate={async (request) => { await lateReply(); setDetails((current) => ({ ...current, ...request.fields, flowStep: request.nextFlowStep ?? current.flowStep })); }} />;
+    }
+    render(<Host />);
+    const slow = timersBeforeReact();
+    try {
+      const trigger = screen.getByRole("button", { name: "Move to Contact" });
+      trigger.focus();
+      fireEvent.click(trigger);
+      fireEvent.click(within(screen.getByRole("group", { name: /Also move the task/ })).getByRole("button", { name: "Move flow only" }));
+      await screen.findByText("Current step: Contact");
+      await waitFor(() => expect(screen.getByRole("region", { name: "Template flow" })).toHaveFocus());
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit template fields" }));
+      const save = screen.getByRole("button", { name: "Save template fields" });
+      save.focus();
+      fireEvent.click(save);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Edit template fields" })).toHaveFocus());
+    } finally {
+      slow.mockRestore();
+    }
   });
 
   it("keeps the next flow action disabled until the previous update settles", async () => {
@@ -503,4 +574,17 @@ describe("specialized task template UI", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be updated");
     expect(trigger).toHaveFocus();
   });
+});
+
+it.each([
+  ["en", "Meeting", "Plan a unit meeting or event without storing venue or participant details.", "Use the unit's local time."],
+  ["es", "Reunión", "Planifica una reunión o evento de la campaña sin guardar detalles del lugar ni de participantes.", "Usa la hora local de la campaña."],
+])("uses the reader's chapter wording in built-in meeting templates (%s)", (lang, name, description, hint) => {
+  render(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": "Unit" }}>
+    <TaskTemplateDialog templates={DEMO_TASK_TEMPLATES} workstreams={["Representation"]} lang={lang} t={t} />
+  </LanguageProvider>);
+  const choice = screen.getByRole("button", { name: new RegExp(name) });
+  expect(choice).toHaveTextContent(description);
+  fireEvent.click(choice);
+  expect(screen.getByText(hint)).toBeVisible();
 });

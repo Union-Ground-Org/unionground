@@ -68,7 +68,7 @@ live('invitation expiry predecessor guards on a disposable database',()=>{
   await db.query(block);
  });
  for(const {signature,definition} of definitions)it(`refuses newer source for ${signature} with 55000`,async()=>{
-  const drift=definition.replace(/(\$function\$\r?\n)/,'$1-- C304 later reviewed body\n');
+  const drift=definition.replace(/(\$function\$\r?\n)/,'$1-- A later reviewed body\n');
   assert.notEqual(drift,definition);
   await db.query(drift);
   await db.query('savepoint guard_attempt');

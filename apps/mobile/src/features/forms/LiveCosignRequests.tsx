@@ -1,11 +1,14 @@
+import { ReasonedPressable } from '../../components/ReasonedPressable';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 
+import { KeepsRoom } from '../../components/KeepsRoom';
 import { SignaturePad } from '../../components/SignaturePad';
-import { Body, Button, Card, Heading } from '../../components/ui';
+import { Body, Button, ButtonRow, Card, Heading } from '../../components/ui';
 import type { NativeUiKey } from '../../lib/nativeUiCopy';
 import { signatureIsSendable, type SignatureStrokes } from '../../lib/signatureStrokes';
+import { useAlertAnnouncement } from '../../lib/useAlertAnnouncement';
 import { useNativeUi } from '../../lib/useNativeUi';
 import { CosignChangedSincePreview, CosignRefusal, respondToCosign, withdrawCosign, type CosignRequest } from '../../services/formCosigners';
 import { haptics } from '../../services/haptics';
@@ -21,9 +24,9 @@ import { typeface } from '../../theme/typeface';
 // summary and the filer's name; accepting needs the member's own drawn
 // signature and consent; an accepted co-signature can be withdrawn.
 const LEAD: Record<CosignRequest['status'], NativeUiKey> = {
-  invited: '{name} invited you to co-sign an alliance grievance.',
-  reaffirm_needed: '{name} edited a grievance you co-signed. Re-affirm to keep your name on it.',
-  accepted: 'You co-signed {name}’s alliance grievance.',
+  invited: '{name} invited you to co-sign a group workplace issue.',
+  reaffirm_needed: '{name} edited an issue you co-signed. Re-affirm to keep your name on it.',
+  accepted: 'You co-signed {name}’s group workplace issue.',
 };
 
 export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChange, onChanged }: {
@@ -34,13 +37,15 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
   onChanged: () => void;
 }) {
   const theme = useTheme();
-  const { t } = useNativeUi();
+  const { locale, t } = useNativeUi();
   const [busy, setBusy] = useState<string | null>(null);
   const [signing, setSigning] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [strokes, setStrokes] = useState<SignatureStrokes>([]);
   const [consent, setConsent] = useState(false);
-  const [problem, setProblem] = useState<NativeUiKey | null>(null);
+  const [problem, setProblem] = useState<{ key: NativeUiKey; formID?: string } | null>(null);
+  const problemText = problem && requests.length > 0 ? t(problem.key) : null;
+  useAlertAnnouncement(problemText, problem);
   // Requests whose accept the server refused because the filer changed the
   // grievance after the preview (#8730); the row says so over the re-read
   // preview until the member answers it.
@@ -94,17 +99,23 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
       // longer open (an approved grievance, a withdrawn invitation), so the
       // list is read again; only an unanswered request asks for a retry.
       if (error instanceof CosignRefusal) {
-        setProblem(error.reason === 'not-withdrawable' ? 'This co-signature can no longer be withdrawn, so nothing changed.' : 'This invitation is no longer open, so nothing changed.');
+        setProblem({ key: error.reason === 'not-withdrawable' ? 'This co-signature can no longer be withdrawn, so nothing changed.' : 'This invitation is no longer open, so nothing changed.' });
         setSigning(null);
         onChanged();
       } else {
-        setProblem('Your answer was not sent. Check your connection and try again.');
+        setProblem({
+          formID: request.formID,
+          key: request.status === 'accepted'
+            ? 'We couldn’t confirm that your co-signature was withdrawn. Reopen Forms to check before trying again.'
+            : 'We couldn’t confirm your co-sign answer. Reopen Forms to check it before trying again.',
+        });
       }
     } finally {
       setBusy(null);
     }
   }
 
+  const problemNotice = problemText ? <View accessibilityRole="alert"><Body>{problemText}</Body></View> : null;
   return (
     <View style={styles.section}>
       <Heading level={2}>{t('Co-sign requests')}</Heading>
@@ -112,7 +123,7 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
         const template = templateFor(request);
         const disabled = busy !== null;
         // An open request whose preview did not load is never answered: it
-        // offers a retry instead (gate stage 185 on #8738, r1s1).
+        // offers a retry instead (#8738).
         const unanswerable = request.status !== 'accepted' && request.previewUnavailable;
         return (
           <Card key={request.formID}>
@@ -126,30 +137,32 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
             {unanswerable ? (
               <>
                 <Body>{t('This invitation could not be loaded, so it cannot be answered yet. Try again.')}</Body>
-                <Button label={t('Try again')} variant="secondary" disabled={disabled} onPress={onChanged} />
+                <Button label={t('Try again')} variant="secondary" disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={onChanged} />
               </>
             ) : null}
             {request.status !== 'accepted' ? <Body muted>{t('You’ll see the full issue report only after you accept.')}</Body> : null}
             {request.status === 'accepted' && !request.grievance ? <Body muted>{t('The issue report details couldn’t be loaded. Try again shortly.')}</Body> : null}
+            {/* #12808 (ios-advisor-248): the locked state comes before the action it explains. */}
+            {request.status === 'accepted' && request.grievance?.status === 'approved' ? (
+              <Body muted>{t('This issue was approved, so your co-signature can no longer be withdrawn.')}</Body>
+            ) : null}
             {request.status === 'accepted' && request.grievance && template ? (
               <>
                 <Button label={t('Review issue report')} variant="secondary" onPress={() => setReviewing(reviewing === request.formID ? null : request.formID)} />
                 {reviewing === request.formID ? template.steps.flatMap((step) => step.fields).map((field) => {
-                  const value = answerText(field, request.grievance?.answers[field.key], t('Checked'), t('Not checked'));
+                  const value = answerText(field, request.grievance?.answers[field.key], t('Checked'), t('Not checked'), locale);
                   return value ? <Body key={field.key}>{`${field.label}: ${value}`}</Body> : null;
                 }) : null}
               </>
             ) : null}
-            {request.status === 'accepted' && request.grievance?.status === 'approved' ? (
-              <Body muted>{t('This issue report was approved, so your co-signature can no longer be withdrawn.')}</Body>
-            ) : request.status === 'accepted' ? (
-              <Button label={t('Withdraw')} variant="secondary" disabled={disabled} onPress={() => { void act(request, () => withdrawCosign(request.formID, ownerID)); }} />
+            {request.status === 'accepted' && request.grievance?.status !== 'approved' ? (
+              <Button label={t('Withdraw')} variant="destructive" busy={busy === request.formID} disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => { void act(request, () => withdrawCosign(request.formID, ownerID)); }} />
             ) : null}
             {request.status !== 'accepted' && !unanswerable && signing !== request.formID ? (
-              <View style={styles.actions}>
-                <Button label={request.status === 'reaffirm_needed' ? t('Re-affirm') : t('Accept')} disabled={disabled} onPress={() => { setSigning(request.formID); setStrokes([]); setConsent(false); }} />
-                <Button label={t('Decline')} variant="secondary" disabled={disabled} onPress={() => { void act(request, () => respondToCosign(request.formID, false, null, ownerID)); }} />
-              </View>
+              <ButtonRow>
+                <Button label={request.status === 'reaffirm_needed' ? t('Re-affirm') : t('Accept')} disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => { setSigning(request.formID); setStrokes([]); setConsent(false); }} />
+                <Button label={t('Decline')} variant="secondary" busy={busy === request.formID} disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => { void act(request, () => respondToCosign(request.formID, false, null, ownerID)); }} />
+              </ButtonRow>
             ) : null}
             {signing === request.formID && !unanswerable ? (
               <View style={styles.section}>
@@ -162,13 +175,16 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
                   label={t('Draw your co-signature')}
                   instructions={t('Draw with one finger inside the box. With VoiceOver or TalkBack on, double-tap and hold, then draw.')}
                   clearLabel={t('Clear signature')}
+                  clearReason={t('Nothing to clear yet: draw your signature first.')}
+                  waitReason={t('Wait for the current action to finish.')}
                   capLabel={t('This co-signature cannot accept any more strokes or points.')}
+                  drawnLabel={t('Something is drawn in the box.')}
                 />
-                <Pressable
+                <ReasonedPressable
                   accessibilityRole="checkbox"
                   accessibilityLabel={t('I intend this drawing to be my signature on this version of the issue report.')}
                   accessibilityState={{ checked: consent, disabled }}
-                  disabled={disabled}
+                  disabled={disabled} disabledReason={t('Wait for the current action to finish.')}
                   onPress={() => { void haptics.select(); setConsent(!consent); }}
                   style={({ pressed }) => [styles.checkRow, { opacity: pressed ? 0.82 : 1 }]}
                 >
@@ -176,8 +192,8 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
                     {consent ? <Text style={[styles.checkMark, { color: theme.primaryForeground }]}>✓</Text> : null}
                   </View>
                   <Text style={[styles.checkLabel, { color: theme.foreground }]}>{t('I intend this drawing to be my signature on this version of the issue report.')}</Text>
-                </Pressable>
-                <View style={styles.actions}>
+                </ReasonedPressable>
+                <KeepsRoom style={styles.actions}>
                   <Button
                     label={busy === request.formID ? t('Signing…') : t('Sign and accept')}
                     disabled={disabled || !consent || !signatureIsSendable(strokes)}
@@ -190,18 +206,15 @@ export function LiveCosignRequests({ requests, templateFor, ownerID, drawingChan
                     // reading, names the version the co-signature covers.
                     onPress={() => { void act(request, () => respondToCosign(request.formID, true, strokes, ownerID, request.reviewDigest)); }}
                   />
-                  <Button label={t('Cancel')} variant="secondary" disabled={disabled} onPress={() => { setSigning(null); setStrokes([]); setConsent(false); }} />
-                </View>
+                  <Button label={t('Cancel')} variant="quiet" disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => { setSigning(null); setStrokes([]); setConsent(false); }} />
+                </KeepsRoom>
               </View>
             ) : null}
+            {problem?.formID === request.formID ? problemNotice : null}
           </Card>
         );
       })}
-      {problem ? (
-        <View accessibilityLiveRegion="polite" accessibilityRole="alert">
-          <Body>{t(problem)}</Body>
-        </View>
-      ) : null}
+      {!requests.some((request) => request.formID === problem?.formID) ? problemNotice : null}
     </View>
   );
 }

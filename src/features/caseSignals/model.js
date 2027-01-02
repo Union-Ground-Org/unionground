@@ -1,3 +1,5 @@
+import { deadlineDecisions } from "./deadlineDecisions.js";
+
 // Case queue next actions (REQ-UG-CASE-QUEUE-SIGNALS-AND-NEXT-ACTION-20261001)
 // and the steward attention queue (REQ-UG-STEWARD-ATTENTION-TREND-20261001).
 //
@@ -6,7 +8,7 @@
 // de7df4b57c^:lib/attention/trends.ts) and builds command-palette shortcuts
 // (old lib/dashboard/cmdk-resolver.ts:37-72).
 
-export const NEXT_ACTION_KINDS = Object.freeze(["deadline_risk", "missing_owner", "stale_contact", "missing_evidence", "weak_strength"]);
+export const NEXT_ACTION_KINDS = Object.freeze(["deadline_risk", "missing_owner", "no_deadline", "stale_contact", "missing_evidence", "weak_strength"]);
 const SEVERITIES = ["critical", "high", "medium", "low"];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const int = (value) => (Number.isInteger(value) ? value : null);
@@ -28,6 +30,7 @@ export function normalizeNextActions(payload) {
       reference: text(raw.reference, 120),
       memberId: text(raw.memberId, 64),
       memberName: text(raw.memberName, 200) || "",
+      chapterName: text(raw.chapterName),
       dueDate: typeof raw.dueDate === "string" && ISO_DATE.test(raw.dueDate) ? raw.dueDate : null,
       // Which deadline dueDate is (BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110):
       // an open step deadline with its label, or the case's own deadline.
@@ -147,10 +150,15 @@ export function attentionShortcutsEnabled(configuration, hat) {
 
 // The next-actions projection read (REQ-UG-CASE-QUEUE-SIGNALS-AND-NEXT-ACTION-20261001),
 // here rather than in CaseSignals.jsx so the shell can start it before the desk
-// mounts without loading the panel (#9840). The literal RPC name keeps the
+// mounts without loading the panel. The literal RPC name keeps the
 // read-RPC drift guard able to see the call.
+// A Grievance coordinator's list can span the organization, and the server
+// ranks every chapter together: the coordinator asks for the most it gives
+// (100), so the open chapter's cases are not crowded out by the others'.
 export async function readNextActions(client, hat) {
-  const { data, error } = await client.rpc("get_case_queue_next_actions", { p_selected_hat: hat, p_limit: 25 });
+  const { revision } = deadlineDecisions();
+  const { data, error } = await client.rpc("get_case_queue_next_actions", { p_selected_hat: hat, p_limit: hat === "coordinator" ? 100 : 25 });
   if (error) throw error;
-  return normalizeNextActions(data);
+  if (typeof data?.enabled !== "boolean" || (data.enabled && !Array.isArray(data.items))) throw new Error("Unreadable next actions");
+  return { ...normalizeNextActions(data), revision };
 }

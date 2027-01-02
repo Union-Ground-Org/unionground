@@ -11,6 +11,31 @@ import { legacySeedOrganization, retiredSeedFunctionDefinition } from './helpers
 const manifest = JSON.parse(readFileSync(new URL('../config/retired-pre-bot-seeds.json', import.meta.url)));
 const placeholders = JSON.parse(readFileSync(new URL('../config/retired-pre-bot-placeholders.json', import.meta.url)));
 const migration = loadMigrationSql('retire_pre_bot_seed_functions');
+// A later migration may re-emit a function this retirement retains (and keep
+// its lifecycle review). Replayed on today's schema, the retirement would put
+// back its own October body and expect the October hashes. For each function
+// named here (and only these) the replay keeps today's installed body and
+// hashes instead, so it restores nothing a later migration owns; every other
+// check in the retirement, including its drift check, runs unchanged.
+const LATER_REEMITTED = Object.freeze({
+  // #14011 (20261211071500): the accommodation staff-note branch needs coverage.
+  'require_sensitive_envelopes()': { signature: 'private.require_sensitive_envelopes()', before: 'dcfd913959f311dcce0824a16eda0ae6', after: '21566aeaa2a3b2cd0a807b3c7f266c08' },
+});
+const replayable = async (client) => {
+  let text = migration.replace(/\bbegin;\s*/i, '').replace(/commit;\s*$/i, '');
+  for (const [object, { signature, before, after }] of Object.entries(LATER_REEMITTED)) {
+    const today = (await client.query('select pg_get_functiondef($1::regprocedure) body', [signature])).rows[0].body;
+    const hash = (await client.query('select md5($1) h', [today])).rows[0].h;
+    if (hash === after) continue;
+    const start = text.indexOf(`create or replace function ${signature}`);
+    const end = text.indexOf('\n$$;', start);
+    const row = `'${object}', '${before}', '${after}'`;
+    if (start < 0 || end < 0 || !text.includes(row)) throw new Error(`retirement migration no longer re-creates ${object} as reviewed`);
+    text = text.slice(0, start) + today.trimEnd() + ';' + text.slice(end + '\n$$;'.length);
+    text = text.replace(row, `'${object}', '${hash}', '${hash}'`);
+  }
+  return text;
+};
 const identity = (signature) => signature.replace(/\b(?:in\s+)?p_\w+\s+/g, '');
 // Budgets are sized to the runner (scripts/lib/runner-timeout.mjs): three
 // cases replay the whole retirement migration, its body and then the
@@ -165,7 +190,7 @@ database('pre-bot retirement on a fully replayed disposable database', () => {
       await client.query(`update private.account_lifecycle_trigger_review set definition_hash=repeat('0',32)
         where kind='function' and schema_name='private' and table_name=''
           and object_name='guard_casework_restriction_update()'`);
-      await expect(client.query(migration.replace(/\bbegin;\s*/i, '').replace(/commit;\s*$/i, '')))
+      await expect(client.query(await replayable(client)))
         .rejects.toThrow('retained lifecycle review changed');
     } finally { await client.query('rollback'); }
   }, CASE_MS);
@@ -176,7 +201,7 @@ database('pre-bot retirement on a fully replayed disposable database', () => {
       await client.query(`insert into private.account_lifecycle_trigger_review
         (kind,schema_name,table_name,object_name,definition_hash)
         values ('function','private','','unrelated_retirement_probe()',repeat('0',32))`);
-      await expect(client.query(migration.replace(/\bbegin;\s*/i, '').replace(/commit;\s*$/i, '')))
+      await expect(client.query(await replayable(client)))
         .rejects.toThrow('unrelated lifecycle review drift');
     } finally { await client.query('rollback'); }
   }, CASE_MS);
@@ -189,7 +214,7 @@ database('pre-bot retirement on a fully replayed disposable database', () => {
       const targetPid = (await client.query('select pg_backend_pid() as pid')).rows[0].pid;
       await locker.query('begin; select private.lock_message_lifecycle()');
       const lockerPid = (await locker.query('select pg_backend_pid() as pid')).rows[0].pid;
-      pending = client.query(migration.replace(/\bbegin;\s*/i, '').replace(/commit;\s*$/i, ''))
+      pending = client.query(await replayable(client))
         .then(() => ({ passed: true }), error => ({ error }));
       const blocked = await until(async () =>
         (await locker.query('select $1::integer=any(pg_blocking_pids($2)) as blocked', [lockerPid, targetPid])).rows[0].blocked);
@@ -222,7 +247,7 @@ database('pre-bot retirement on a fully replayed disposable database', () => {
       // This edition dropped every public.demo_* table (20261014010000).
       // The migration owns its transaction; remove only the outer delimiters
       // so this upgrade probe rolls back all of its deliberately staged rows.
-      await client.query(migration.replace(/\bbegin;\s*/i, '').replace(/commit;\s*$/i, ''));
+      await client.query(await replayable(client));
       const credentials = await client.query(`select id, encrypted_password = '' disabled, banned_until = 'infinity'::timestamptz banned,
         (select count(*)::int from auth.sessions s where s.user_id=u.id) sessions,
         (select count(*)::int from auth.refresh_tokens t where t.user_id=u.id::text) tokens

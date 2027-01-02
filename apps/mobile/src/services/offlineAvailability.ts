@@ -45,9 +45,9 @@ import { Platform } from 'react-native';
 
 import {
   OFFLINE_LIMITS,
-  OFFLINE_STORAGE_PREFIX,
+  offlineStoragePrefix,
   OfflineAvailabilityError,
-  applyOfflineDraftDelete,
+  applyOfflineDraftLifecycle,
   applyOfflineDraftSave,
   asciiJSON,
   emptyOfflineRecord,
@@ -86,8 +86,10 @@ const MAX_CHUNKS = Math.ceil(OFFLINE_LIMITS.maxTotalBytes / CHUNK_CHARS) + 1;
 // Scopes whose storage this device tracks, so sign-out can find and remove
 // every one of them. SecureStore cannot enumerate its own keys.
 const MAX_TRACKED_SCOPES = 4;
-const AUTHORIZATION_KEY = `${OFFLINE_STORAGE_PREFIX}.authorization`;
-const REGISTRY_KEY = `${OFFLINE_STORAGE_PREFIX}.scopes`;
+// Read per call: the store demo keeps its own space (#11124), decided once
+// per run by lib/config before any session starts.
+const authorizationKey = () => `${offlineStoragePrefix()}.authorization`;
+const registryKey = () => `${offlineStoragePrefix()}.scopes`;
 
 type StorageSlot = 'a' | 'b';
 
@@ -387,8 +389,9 @@ function emptyRegistry(): ScopeRegistry {
 }
 
 async function readRegistry(): Promise<ScopeRegistry> {
+  const prefix = offlineStoragePrefix();
   let raw: string | null;
-  try { raw = await SecureStore.getItemAsync(REGISTRY_KEY); }
+  try { raw = await SecureStore.getItemAsync(registryKey()); }
   catch { fail('storage', 'This phone could not read the offline cleanup index. Try again after unlocking it.'); }
   if (raw === null) return emptyRegistry();
   let parsed: unknown;
@@ -403,8 +406,8 @@ async function readRegistry(): Promise<ScopeRegistry> {
   for (const candidate of registry.scopes as unknown[]) {
     if (!candidate || typeof candidate !== 'object') fail('storage', 'The offline cleanup index is damaged.');
     const entry = candidate as Record<string, unknown>;
-    if (typeof entry.key !== 'string' || !entry.key.startsWith(`${OFFLINE_STORAGE_PREFIX}.`)
-      || !/^a-[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.o-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(entry.key.slice(OFFLINE_STORAGE_PREFIX.length + 1))
+    if (typeof entry.key !== 'string' || !entry.key.startsWith(`${prefix}.`)
+      || !/^a-[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.o-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(entry.key.slice(prefix.length + 1))
       || typeof entry.lastUsedAt !== 'number' || !Number.isFinite(entry.lastUsedAt)) {
       fail('storage', 'The offline cleanup index is damaged.');
     }
@@ -418,12 +421,12 @@ async function readRegistry(): Promise<ScopeRegistry> {
 
 async function writeRegistry(registry: ScopeRegistry): Promise<void> {
   if (registry.scopes.length === 0) {
-    await SecureStore.deleteItemAsync(REGISTRY_KEY);
+    await SecureStore.deleteItemAsync(registryKey());
     return;
   }
   const payload = asciiJSON(registry);
-  await SecureStore.setItemAsync(REGISTRY_KEY, payload, writeOptions());
-  if (await SecureStore.getItemAsync(REGISTRY_KEY) !== payload) {
+  await SecureStore.setItemAsync(registryKey(), payload, writeOptions());
+  if (await SecureStore.getItemAsync(registryKey()) !== payload) {
     fail('storage', 'This phone could not keep the offline cleanup index. Nothing was saved.');
   }
 }
@@ -586,14 +589,15 @@ export function saveOfflineLearningDraft(
   });
 }
 
-/** Idempotent: deleting a note that already expired or is already gone is not an error. */
-export function deleteOfflineLearningDraft(
+/** Moves or erases one note atomically in its existing encrypted scope. */
+export function changeOfflineLearningDraft(
   scope: OfflineScope,
+  action: 'archive' | 'restore' | 'erase',
   id: string,
+  expectedRevision: number,
 ): Promise<OfflineAvailabilitySnapshot> {
-  return runScoped(scope, async ({ record, commit }) => {
-    if (!record.enabled) return emptyOfflineSnapshot();
-    const next = applyOfflineDraftDelete(record, id);
+  return runScoped(scope, async ({ record, now, commit }) => {
+    const next = applyOfflineDraftLifecycle(record, action, id, expectedRevision, now);
     await commit(next);
     return offlineSnapshot(next);
   });
@@ -639,7 +643,7 @@ export function activateOfflineScope(scope: OfflineScope | null, authorizationID
     await requireSecureStorage();
     const retainedKey = offlineScopeKey(next);
     const registry = await readRegistry();
-    const priorAuthorization = await SecureStore.getItemAsync(AUTHORIZATION_KEY);
+    const priorAuthorization = await SecureStore.getItemAsync(authorizationKey());
     // A new server session must never recover notes whose sign-out purge failed.
     // Persist only the non-secret session ID, never its access or refresh token.
     // Inspect persisted scopes even after a cold launch or suspend. In-memory
@@ -651,8 +655,8 @@ export function activateOfflineScope(scope: OfflineScope | null, authorizationID
     if (retained.length !== registry.scopes.length) {
       await writeRegistry({ version: 1, scopes: retained });
     }
-    await SecureStore.setItemAsync(AUTHORIZATION_KEY, authorizationID, writeOptions());
-    if (await SecureStore.getItemAsync(AUTHORIZATION_KEY) !== authorizationID) fail('storage', 'This phone could not preserve its note authorization.');
+    await SecureStore.setItemAsync(authorizationKey(), authorizationID, writeOptions());
+    if (await SecureStore.getItemAsync(authorizationKey()) !== authorizationID) fail('storage', 'This phone could not preserve its note authorization.');
     requireGeneration(captured);
     activeScope = next;
     activeAuthorization = authorizationID;
@@ -698,8 +702,8 @@ export function purgeOfflineAvailability(): Promise<void> {
       for (const entry of registry.scopes) {
         await deleteStoredScope(entry.key);
       }
-      await SecureStore.deleteItemAsync(REGISTRY_KEY);
-      await SecureStore.deleteItemAsync(AUTHORIZATION_KEY);
+      await SecureStore.deleteItemAsync(registryKey());
+      await SecureStore.deleteItemAsync(authorizationKey());
       activeAuthorization = null;
     } catch {
       fail('storage', 'Offline items could not be removed from this phone.');

@@ -4,7 +4,7 @@ import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 // into an empty list and rendered nothing, the same as a chapter with no bid
 // closing soon. A refusal for role or scope still shows nothing; any other
 // failure says so, with Try again. Fictional data.
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { BidDeadlines } from "../src/features/seniority/SeniorityPanel.jsx";
@@ -50,8 +50,9 @@ describe("the Steward desk's bid deadlines after a failed read", () => {
     const retry = screen.getByRole("button", { name: "Intentar de nuevo" });
     retry.focus();
     fireEvent.click(retry);
-    expect(await screen.findByText("Ninguna licitación cierra en los próximos 30 días.")).toHaveAttribute("role", "status");
-    expect(screen.getByRole("heading", { name: "Fechas límite de licitaciones" })).toHaveFocus();
+    expect(await screen.findByText("Ninguna licitación cierra en los próximos 30 días.")).toHaveAttribute("aria-live", "polite");
+    // Focus moves in an effect, after the commit that shows the line above.
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Fechas límite de licitaciones" })).toHaveFocus());
   });
 
   it("keeps the deadlines shown when a refresh after a bid change fails, and says they may be out of date", async () => {
@@ -85,7 +86,7 @@ describe("the Steward desk's bid deadlines after a failed read", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  // #9968, P1: the retry lock and pending state belong to one chapter.
+  // #9968: the retry lock and pending state belong to one chapter.
   it("lets a new chapter's Try again read while a retry for the previous chapter is still running", async () => {
     let releaseOld;
     const heldOld = new Promise((resolve) => { releaseOld = resolve; });
@@ -112,7 +113,7 @@ describe("the Steward desk's bid deadlines after a failed read", () => {
     expect(screen.getByRole("button", { name: "Try again" })).not.toHaveAttribute("aria-disabled");
   });
 
-  // #9968, P1: "none" is the server's answer, never the browser clock's.
+  // #9968: "none" is the server's answer, never the browser clock's.
   it("makes no claim and moves no focus when the server returned rows the clock filters out", async () => {
     const { read, next } = switchableRead(offline());
     const { container } = render(wrap(<BidDeadlines api={{ deadlines: read }} chapterId="chapter-cedar" now={Date.parse("2026-11-02T12:05:00Z")} />));
@@ -125,7 +126,7 @@ describe("the Steward desk's bid deadlines after a failed read", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  // #9968, P2: focus moves only when Try again still holds it.
+  // #9968: focus moves only when Try again still holds it.
   it("leaves focus where the steward moved it while the retry ran", async () => {
     let release;
     const held = new Promise((resolve) => { release = resolve; });
@@ -141,7 +142,7 @@ describe("the Steward desk's bid deadlines after a failed read", () => {
     expect(elsewhere).toHaveFocus();
   });
 
-  // #9968, P2: a second failure inserts the alert again, so it is announced.
+  // #9968: a second failure inserts the alert again, so it is announced.
   it("replaces the alert with a loading line while a retry runs and inserts it again when the retry fails", async () => {
     let release;
     const held = new Promise((resolve) => { release = resolve; });

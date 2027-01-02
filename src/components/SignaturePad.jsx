@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useLang } from "../lib/LanguageContext.jsx";
 import { BusyButton } from "./BusyControls.jsx";
+import { keepRoom } from "./keptRoom.js";
 
 const LIMIT = 1000;
 const KEY_STEP = 25;
@@ -70,6 +72,7 @@ export function SignaturePad({
 }) {
   // pending (#8435): the host's write is running. The pad keeps its place in
   // the tab order and refuses drawing and Clear until it settles.
+  const { t } = useLang();
   const blocked = disabled || pending;
   const canvasRef = useRef(null);
   const strokesRef = useRef(value);
@@ -200,9 +203,9 @@ export function SignaturePad({
   };
   return (
     <div className="form-signature">
-      <div className="form-signature__head">
+      <div className="form-signature__head" ref={keepRoom}>
         <strong>{label}</strong>
-        <BusyButton type="button" className="form-filing__quiet" pending={pending} disabled={disabled || strokeCount === 0} onClick={clear}>
+        <BusyButton type="button" className="form-filing__quiet" pending={pending} disabled={disabled || strokeCount === 0} disabledReason={disabled ? t("forms.filing.signatureLocked") : t("forms.filing.nothingToClear")} onClick={clear}>
           {clearLabel}
         </BusyButton>
       </div>

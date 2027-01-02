@@ -106,7 +106,7 @@ describe("two-step status on Security", () => {
     const alert = await within(confirm).findByRole("alert");
     await waitFor(() => expect(alert).toHaveFocus());
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(within(confirm).getByRole("button", { name: "Turn it off" })).toBeDisabled();
+    expect(within(confirm).getByRole("button", { name: "Turn it off" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("refocuses a repeated failure with the same words", async () => {

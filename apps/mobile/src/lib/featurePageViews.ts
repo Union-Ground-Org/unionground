@@ -6,8 +6,10 @@
 // still verifies the caller holds it). Kept free of expo-router so it can be
 // unit-tested; the focus hook lives in useFeaturePageView.ts.
 export const FEATURE_PAGE_VIEW_WINDOW_MS = 60_000;
-const FEATURE_KEY = /^[a-z0-9-]{1,60}$/;
-const HAT_FEATURE_KEYS = new Set(['steward', 'coordinator', 'advisor', 'admin', 'vp']);
+// #14923: the Regional desk's feature key is regional_rep (its hat's name), so
+// an underscore is allowed; the RPC accepts it in a page and as a hat.
+const FEATURE_KEY = /^[a-z0-9_-]{1,60}$/;
+const HAT_FEATURE_KEYS = new Set(['steward', 'organizer', 'coordinator', 'advisor', 'admin', 'vp']);
 
 export function featurePageKey(featureKey: string): string | null {
   return FEATURE_KEY.test(featureKey) ? `/native/${featureKey}` : null;

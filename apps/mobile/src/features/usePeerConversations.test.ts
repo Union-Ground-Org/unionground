@@ -51,7 +51,9 @@ vi.mock('@supabase/supabase-js', () => ({ processLock: vi.fn(), createClient: ()
   removeChannel: backend.removeChannel,
 }) }));
 
-import { taskDiscussionScope } from '../lib/taskDiscussions';
+import type { Session } from '@supabase/supabase-js';
+import { markMyPeerConversationRead } from '../services/peerConversations';
+import { peerConversationScope } from '../lib/peerConversationScope';
 import { pollIntervalMsFor, resolveLowDataPolicy, UNKNOWN_NETWORK_SIGNALS } from '../lib/lowDataPolicy';
 import { usePeerConversations } from './usePeerConversations';
 
@@ -61,9 +63,9 @@ const POLL = 30_000;
 const conversation = { id: 'pair', peerName: 'Rosa', peerInitials: 'RD', updatedAt: '2026-11-20T12:00:00Z', messages: [] };
 let root: Root;
 let container: HTMLDivElement;
-function Harness({ user = A, poll = POLL, connected = true }: { user?: string | null; poll?: number; connected?: boolean }) {
-  const state = usePeerConversations(taskDiscussionScope(user, 'org', 'chapter'), 0, poll, connected);
-  return createElement('div', null, state.items.map((item) => item.peerName).join(','));
+function Harness({ user = A, poll = POLL, connected = true, chapter = 'chapter', confirmed = false }: { user?: string | null; poll?: number; connected?: boolean; chapter?: string | null; confirmed?: boolean }) {
+  const state = usePeerConversations(peerConversationScope(user, 'org', chapter, confirmed ? [{ chapterID: chapter, organizationID: 'org' }] : null), 0, poll, connected);
+  return createElement('div', { 'data-unread': state.items[0]?.unreadCount }, state.items.map((item) => item.peerName).join(','));
 }
 const render = (user: string | null = A, poll = pollIntervalMsFor(resolveLowDataPolicy(backend.lowData ? 'on' : 'off', UNKNOWN_NETWORK_SIGNALS)), connected = true) => act(async () => { root.render(createElement(Harness, { user, poll, connected })); });
 const insert = (user = A) => act(async () => {
@@ -96,6 +98,50 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
+
+it('never starts a private list with unconfirmed null placement and retires the last campaign’s pending answer', async () => {
+  const switchTo = (chapter: string | null) => act(async () => { root.render(createElement(Harness, { chapter })); });
+  await switchTo(null);
+  await tick();
+  expect(backend.rpc).not.toHaveBeenCalled();
+  expect(backend.channels).toHaveLength(0);
+
+  let release!: () => void;
+  backend.rpc.mockImplementationOnce(() => new Promise((resolve) => {
+    release = () => resolve({ data: { conversations: [{ ...conversation, unreadCount: 1 }] }, error: null });
+  }));
+  await switchTo('first');
+  expect(backend.rpc).toHaveBeenCalledTimes(1);
+  await switchTo(null);
+  await act(async () => { release(); });
+  await insert();
+  await tick();
+  expect(container.textContent).toBe('');
+  expect(backend.rpc).toHaveBeenCalledTimes(1);
+  expect(backend.removeChannel).toHaveBeenCalledTimes(1);
+
+  backend.rpc.mockResolvedValueOnce({ data: { conversations: [{ ...conversation, peerName: 'New campaign' }] }, error: null });
+  await switchTo('second');
+  expect(backend.rpc).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe('New campaign');
+});
+
+it('reads retained chapterless history through the real adapter and refreshes it on the recipient notice', async () => {
+  backend.rpc.mockResolvedValue({ data: { conversations: [{ ...conversation, state: 'closed', unreadCount: 2 }] }, error: null });
+  await act(async () => { root.render(createElement(Harness, { chapter: null, confirmed: true })); });
+  expect(backend.rpc).toHaveBeenCalledWith('list_reward_peer_contact', undefined);
+  expect(container.textContent).toBe('Rosa');
+  expect(container.firstElementChild?.getAttribute('data-unread')).toBe('2');
+  backend.rpc.mockResolvedValueOnce({ data: { conversations: [{ ...conversation, unreadCount: 0 }] }, error: null });
+  await insert();
+  expect(container.firstElementChild?.getAttribute('data-unread')).toBe('0');
+  await act(async () => { root.render(createElement(Harness, { chapter: null })); });
+  expect(container.textContent).toBe('');
+  expect(backend.removeChannel).toHaveBeenCalledTimes(1);
+  const calls = backend.rpc.mock.calls.length;
+  await insert(); await tick();
+  expect(backend.rpc).toHaveBeenCalledTimes(calls);
+});
 
 describe('Ledger 530: recipient notices refresh the real peer list before its poll', () => {
   it('shows a new conversation immediately on its recipient INSERT without push opt-in or a timer tick', async () => {
@@ -336,4 +382,59 @@ describe('Ledger 530: recipient notices refresh the real peer list before its po
     expect(container.textContent).toBe('');
     expect(backend.rpc).toHaveBeenCalledTimes(reads);
   });
+});
+
+it.each<'read' | 'unread'>(['read', 'unread'])('isolates a late %s and cancels the queued mark across logout and replacement', async (action) => {
+  const session = { user: { id: A }, access_token: 'synthetic' } as Session;
+  backend.getSession.mockResolvedValue({ data: { session }, error: null });
+  backend.rpc.mockResolvedValueOnce({ data: { conversations: [{ ...conversation, unreadCount: 2 }] }, error: null });
+  await render();
+  const count = () => container.firstElementChild?.getAttribute('data-unread');
+  expect(count()).toBe('2');
+  let release!: (response: unknown) => void;
+  let started!: () => void;
+  const sent = new Promise<void>((resolve) => { started = resolve; });
+  backend.rpc.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; started(); }));
+  const response = markMyPeerConversationRead(session, 'pair', action);
+  await sent;
+  const queued = markMyPeerConversationRead(session, 'pair', action === 'unread' ? 'read' : 'unread');
+  await auth(null);
+  await render(null);
+  expect(container.textContent).toBe('');
+  expect(count()).toBeNull();
+  await auth(B);
+  backend.rpc.mockResolvedValueOnce({ data: { conversations: [{ ...conversation, peerName: 'Different reader', unreadCount: 7 }] }, error: null });
+  await render(B);
+  expect(count()).toBe('7');
+  const calls = backend.rpc.mock.calls.length;
+  const unreadCount = action === 'unread' ? 1 : 0;
+  await act(async () => {
+    release({ data: { unreadCount }, error: null });
+    await expect(response).resolves.toBe(unreadCount);
+    await expect(queued).rejects.toThrow();
+  });
+  expect(backend.rpc).toHaveBeenCalledTimes(calls);
+  expect(count()).toBe('7');
+  expect(container.textContent).toBe('Different reader');
+});
+
+it('keeps a confirmed unread mark through a stale list and a failed refresh, but not an account switch', async () => {
+  const session = { user: { id: A }, access_token: 'synthetic' } as Session;
+  backend.getSession.mockResolvedValue({ data: { session }, error: null });
+  const oldList = { data: { conversations: [conversation] }, error: null };
+  backend.rpc.mockResolvedValueOnce(oldList);
+  await render();
+  let release!: (answer: unknown) => void;
+  backend.rpc.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  await insert();
+  backend.rpc.mockResolvedValueOnce({ data: { unreadCount: 1 }, error: null });
+  await act(async () => { await markMyPeerConversationRead(session, 'pair', 'unread'); });
+  const count = () => container.firstElementChild?.getAttribute('data-unread');
+  expect(count()).toBe('1');
+  backend.rpc.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+  await act(async () => { release(oldList); });
+  expect(count()).toBe('1');
+  await render(B);
+  expect(count()).toBeNull();
+  expect(container.textContent).toBe('');
 });

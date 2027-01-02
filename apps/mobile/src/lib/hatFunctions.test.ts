@@ -1,11 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyWidgetLayout, deriveLiveStaffRoles, explicitLiveStaffHat, hatFunctionBlurb, narrowLiveStaffRoles, selectableLiveStaffRoles, featureGroupsForHat, featureGroupsForRoles, withMyCampaignGroup, functionsForHat, MEMBER_FEATURE_GROUPS, MEMBER_HAT_FUNCTIONS, MEMBER_WORK_WIDGETS, moveVisibleWidgetKey, moveWidgetKey, rightPaneKindForHat, STAFF_HAT_FUNCTIONS, toggleWidgetHidden, widgetSourceFor, WORK_WIDGET_KEYS, workItemsForHat, workItemsForRoles } from './hatFunctions';
-import type { HatFunction, LiveStaffRole, LiveStaffScopeInput, WidgetSource } from './hatFunctions';
+import { chapterHealthMembershipGrants, chapterMembershipRoleGrants, deriveLiveStaffRoles, explicitLiveStaffHat, hatFunctionBlurb, narrowLiveStaffRoles, selectableLiveStaffRoles, featureGroupsForRoles, MEMBER_FEATURE_GROUPS, MEMBER_HAT_FUNCTIONS, MEMBER_WORK_WIDGETS, STAFF_HAT_FUNCTIONS, WORK_WIDGET_KEYS, workItemsForRoles } from './hatFunctions';
+import type { HatFunction, LiveStaffRole, LiveStaffScopeInput } from './hatFunctions';
+import { canOpenFeature, FEATURE_TITLES } from './featureCatalog';
+import { compareLabels } from './compareText';
+import { nativeCatalogLabel } from './nativeUiCopy';
 import type { PreviewHatKey } from '../data/preview';
+import { applyWidgetLayout, featureGroupsForHat, functionsForHat, moveVisibleWidgetKey, moveWidgetKey, rightPaneKindForHat, toggleWidgetHidden, withMyCampaignGroup, workItemsForHat } from './hatFunctions';
+
+type RoleScopes = readonly [readonly LiveStaffRole[], readonly LiveStaffRole[]];
+const presidentScopes: RoleScopes[] = [[['vp'], []], [[], ['vp']]];
+const healthHats: LiveStaffRole[] = ['advisor', 'vp'];
+// Each desk's own name; the shared
+// health portfolio is Chapter health.
+const DESK_NAMES: Record<'en' | 'es', Record<string, string>> = {
+  en: { advisor: 'Advisor desk', vp: 'Campaign overview' },
+  es: { advisor: 'Escritorio de asesoría', vp: 'Panorama de liderazgo' },
+};
+const leadershipCopy: ['en' | 'es', string, string, string, string, string, string][] = [
+  ['en', 'Campaign health', 'Your own campaign\'s health scores and coaching notes first, and where you record a measurement.', 'Meetings', 'See upcoming meetings and your RSVP status.', 'Campaigns', 'See vote and pulse campaigns you can manage.'],
+  ['es', 'Salud de la campaña', 'Primero las puntuaciones de salud y las notas de acompañamiento de tu propio campaña, y el lugar para registrar una medición.', 'Reuniones', 'Consulta las próximas reuniones y tu confirmación de asistencia.', 'Campañas', 'Consulta las votaciones y encuestas rápidas que puedes gestionar.'],
+];
+
 
 describe('desktop hat function parity', () => {
-  it('puts My campaign first in All tools without changing the authorized destination groups', () => {
+  it('puts Guide and My campaign first in All tools without changing the authorized destination groups', () => {
     const hats: PreviewHatKey[] = ['member', 'organizer', 'steward', 'coordinator', 'advisor', 'admin', 'vp'];
     const sources = [
       ...hats.map(featureGroupsForHat),
@@ -13,10 +32,12 @@ describe('desktop hat function parity', () => {
     ];
     for (const source of sources) {
       const groups = withMyCampaignGroup(source);
-      expect(groups[0]).toEqual({ key: 'my-campaign', label: 'My campaign', items: [{ key: 'my-campaign', label: 'Campaign', href: '/campaign', icon: 'people' }] });
-      expect(groups.slice(1)).toEqual(source);
+      expect(groups[0]).toEqual({ key: 'compass', label: 'Guide', items: [{ key: 'compass', label: 'Ask the Guide', href: '/compass', icon: 'compass' }] });
+      expect(groups[1]).toEqual({ key: 'my-campaign', label: 'My campaign', items: [{ key: 'my-campaign', label: 'Campaign', href: '/campaign', icon: 'people' }] });
+      expect(groups.slice(2)).toEqual(source);
     }
   });
+
   it('lists the desktop worker rail on the left card, grouped like the site', () => {
     expect(MEMBER_FEATURE_GROUPS.map((group) => group.key)).toEqual(['me', 'union', 'account']);
     expect(functionsForHat('member').map((item) => item.label)).toEqual(MEMBER_HAT_FUNCTIONS.map((item) => item.label));
@@ -29,7 +50,7 @@ describe('desktop hat function parity', () => {
       'Workplace log',
       'My reports',
       'Pay tools',
-      'Votes',
+      'Voting',
       'Contributions',
       'Organizing rights',
       'Worker support',
@@ -65,34 +86,24 @@ describe('desktop hat function parity', () => {
   });
 
   it('lists the desktop rail functions for every staff hat', () => {
-    expect(STAFF_HAT_FUNCTIONS.organizer.map((item) => item.label)).toEqual([
-      'Organizing desk',
-      'Card drive',
-      'Committee coverage',
-      'Worker questions',
-      'Organization analytics',
-      // The shared campaign block leads with dated Campaign work, then the
-      // recognition plan and campaign tools, then the map and handshakes.
-      'Campaign work',
-      'Recognition paths',
-      'Campaign hub',
-      'Meetings desk',
-      'Issue campaigns',
-      'Collective actions',
-      'Power map',
-      'Campaign agreements',
-    ]);
     expect(STAFF_HAT_FUNCTIONS.steward.map((item) => item.label)).toEqual([
       'Committee desk',
       'Your issues',
       'Worker requests',
-      'One-on-ones',
+      'One-on-one desk',
       'Forms review',
       'Committee messages',
       'Scan check-ins',
       'Broadcasts',
+      // #14665 area 1: the Steward desk's Workload intelligence.
+      'Workload intelligence',
+      // #14666 S3: the workplace issue tracker, held until released.
+      'Workplace issues',
+      'Email intake',
+      'Workplace log',
       'Worker questions',
       'Organization analytics',
+      // The shared campaign block, then the organization-wide map and agreements.
       'Campaign work',
       'Recognition paths',
       'Campaign hub',
@@ -102,25 +113,22 @@ describe('desktop hat function parity', () => {
       'Power map',
       'Campaign agreements',
     ]);
-    expect(STAFF_HAT_FUNCTIONS.coordinator).toHaveLength(14);
+    expect(STAFF_HAT_FUNCTIONS.coordinator).toHaveLength(16);
+    expect(STAFF_HAT_FUNCTIONS.coordinator.some((item) => item.key === 'coordinator-people' && item.href === '/feature/coordinator-people')).toBe(true);
     expect(STAFF_HAT_FUNCTIONS.advisor).toHaveLength(16);
     // Four Admin rows that opened Chapter admin without their content left the
     // list (#7874).
     // Chapter notices (#9099 part 2) and Invitations (#9099 part 4) joined
-    // the Admin and President lists.
-    expect(STAFF_HAT_FUNCTIONS.admin).toHaveLength(18);
+    // the Admin and President lists; Organization groups (#9491) joined Admin.
+    expect(STAFF_HAT_FUNCTIONS.admin).toHaveLength(19);
     expect(STAFF_HAT_FUNCTIONS.vp).toHaveLength(20);
     expect(STAFF_HAT_FUNCTIONS.admin.some((item) => item.key === 'integrations')).toBe(true);
     expect(STAFF_HAT_FUNCTIONS.vp.some((item) => item.key === 'integrations')).toBe(true);
     expect(STAFF_HAT_FUNCTIONS.steward.some((item) => item.key === 'integrations')).toBe(false);
     expect(STAFF_HAT_FUNCTIONS.admin.some((item) => item.key === 'operations')).toBe(true);
     expect(STAFF_HAT_FUNCTIONS.vp.some((item) => item.key === 'operations')).toBe(false);
-    expect(functionsForHat('vp').some((item) => item.label === 'Needs chair attention')).toBe(true);
-    // Grievance-only desk rows are gone from every hat.
-    const everyLabel = Object.values(STAFF_HAT_FUNCTIONS).flat().map((item) => item.label);
-    for (const label of ['By article cited', 'Casework', 'Case queue', 'Escalation funnel', 'Dues']) {
-      expect(everyLabel).not.toContain(label);
-    }
+    expect(STAFF_HAT_FUNCTIONS.admin.some((item) => item.key === 'organization-groups')).toBe(true);
+    expect(STAFF_HAT_FUNCTIONS.vp.some((item) => item.key === 'organization-groups')).toBe(false);
   });
 
   it('gives the Advisor desk and shared health portfolio distinct accessible labels', () => {
@@ -163,26 +171,67 @@ describe('desktop hat function parity', () => {
   // way in. `admin-events` stays out: it opens the chapter Events desk.
   it('carries an organization-scoped administrator to the destinations their decisions live on', () => {
     const organizationAdmin = featureGroupsForRoles([], ['admin']).flatMap((group) => group.items);
-    for (const key of ['admin', 'admin-access', 'partners', 'chapter-memberships', 'operations']) {
+    for (const key of ['admin', 'admin-access', 'partners', 'chapter-memberships', 'operations', 'organization-groups']) {
       expect(organizationAdmin.some((item) => item.key === key)).toBe(true);
     }
     for (const key of ['admin-events', 'tasks', 'events-desk', 'campaigns']) {
       expect(organizationAdmin.some((item) => item.key === key)).toBe(false);
     }
-    expect(workItemsForRoles([], ['admin']).some((item) => item.key === 'chapter-memberships')).toBe(true);
+    for (const adminItems of [workItemsForRoles(['admin']), workItemsForRoles([], ['admin'])]) {
+      expect(adminItems.filter((item) => item.href === '/feature/chapter-memberships').map((item) => item.label)).toEqual(['Campaign memberships']);
+    }
     // The widening is the Admin hat's alone.
     const organizationAdvisor = featureGroupsForRoles([], ['advisor']).flatMap((group) => group.items);
     expect(organizationAdvisor.some((item) => item.key === 'partners')).toBe(false);
     // A chapter-scoped administrator keeps every destination they had.
     const chapterAdmin = featureGroupsForRoles(['admin']).flatMap((group) => group.items);
-    for (const key of ['admin', 'admin-events', 'partners', 'chapter-memberships', 'tasks']) {
+    for (const key of ['admin', 'admin-events', 'partners', 'chapter-memberships']) {
       expect(chapterAdmin.some((item) => item.key === key)).toBe(true);
     }
     expect(chapterAdmin.some((item) => item.key === 'operations')).toBe(false);
+    expect(chapterAdmin.some((item) => item.key === 'organization-groups')).toBe(false);
+  });
+
+  it.each<[LiveStaffRole, 'chapter-notices' | 'chapter-invitations', boolean]>([
+    ['admin', 'chapter-notices', true],
+    ['admin', 'chapter-invitations', true],
+    ['vp', 'chapter-notices', true],
+    ['vp', 'chapter-invitations', true],
+    ['advisor', 'chapter-notices', false],
+    ['advisor', 'chapter-invitations', false],
+  ])('matches the %s organization-only route gate for %s', (role, key, allowed) => {
+    const groups = featureGroupsForRoles([], [role]).flatMap((group) => group.items);
+    const work = workItemsForRoles([], [role]);
+
+    expect(canOpenFeature('authenticated', key, [], [role])).toBe(allowed);
+    for (const surface of [groups, work]) {
+      expect(surface.filter((item) => item.key === key).map((item) => item.href))
+        .toEqual(allowed ? [`/feature/${key}`] : []);
+    }
+  });
+
+  it('keeps desk sections on their desk instead of aliasing worker surfaces', () => {
+    const href = (hat: keyof typeof STAFF_HAT_FUNCTIONS, key: string) =>
+      STAFF_HAT_FUNCTIONS[hat].find((item) => item.key === key)?.href;
+    expect(href('steward', 'steward-caseload')).toBe('/feature/steward-caseload');
+    expect(href('steward', 'steward-requests')).toBe('/feature/steward-requests');
+    expect(href('steward', 'steward-forms')).toBe('/feature/steward-forms');
+    expect(href('steward', 'steward-broadcasts')).toBe('/feature/steward-broadcasts');
+    expect(href('steward', 'steward-forms')).not.toBe('/feature/forms');
+    expect(href('steward', 'steward-broadcasts')).not.toBe('/feature/voice');
+    expect(href('advisor', 'advisor-turnout')).toBe('/feature/advisor');
+    expect(href('advisor', 'advisor-workload')).toBe('/feature/advisor');
+    expect(href('vp', 'vp-events')).toBe('/feature/vp');
+    // Same-system-staff-side and shared-tool sections keep their destinations.
+    expect(href('steward', 'steward-messages')).toBe('/messages?show=steward');
+    expect(href('steward', 'steward-checkins')).toBe('/feature/events-desk');
+    expect(href('admin', 'admin-events')).toBe('/feature/events-desk');
+    expect(href('vp', 'vp-priorities')).toBe('/feature/campaigns');
   });
 
   it('exposes Dues on no hat', () => {
-    for (const hat of [null, 'member', 'organizer', 'steward', 'coordinator', 'advisor', 'admin', 'vp'] as const) {
+    const everyHat: Parameters<typeof functionsForHat>[0][] = [null, 'member', 'organizer', 'steward', 'coordinator', 'advisor', 'admin', 'vp'];
+    for (const hat of everyHat) {
       expect(functionsForHat(hat).filter((item) => item.key === 'dues'), String(hat)).toHaveLength(0);
     }
     expect(featureGroupsForRoles(['admin']).flatMap((group) => group.items).filter((item) => item.key === 'dues')).toHaveLength(0);
@@ -221,182 +270,12 @@ describe('desktop hat function parity', () => {
     expect(visible[1]).toBe('messages');
   });
 
-  it('keeps desk sections on their desk instead of aliasing worker surfaces', () => {
-    const href = (hat: keyof typeof STAFF_HAT_FUNCTIONS, key: string) =>
-      STAFF_HAT_FUNCTIONS[hat].find((item) => item.key === key)?.href;
-    expect(href('steward', 'steward-caseload')).toBe('/feature/steward-caseload');
-    expect(href('steward', 'steward-requests')).toBe('/feature/steward-requests');
-    expect(href('steward', 'steward-forms')).toBe('/feature/steward-forms');
-    expect(href('steward', 'steward-broadcasts')).toBe('/feature/steward-broadcasts');
-    expect(href('steward', 'steward-forms')).not.toBe('/feature/forms');
-    expect(href('steward', 'steward-broadcasts')).not.toBe('/feature/voice');
-    expect(href('advisor', 'advisor-turnout')).toBe('/feature/advisor');
-    expect(href('advisor', 'advisor-workload')).toBe('/feature/advisor');
-    expect(href('vp', 'vp-events')).toBe('/feature/vp');
-    // Same-system-staff-side and shared-tool sections keep their destinations.
-    expect(href('steward', 'steward-messages')).toBe('/messages?show=steward');
-    expect(href('steward', 'steward-checkins')).toBe('/feature/events-desk');
-    expect(href('admin', 'admin-events')).toBe('/feature/events-desk');
-    expect(href('vp', 'vp-priorities')).toBe('/feature/campaigns');
-  });
-
-  it('opens the committee member One-on-ones row on its own one-on-one desk, not the issue work desk', () => {
+  it('opens the committee one-on-ones row on its own one-on-one desk, not the issue work desk', () => {
     const item = STAFF_HAT_FUNCTIONS.steward.find((entry) => entry.key === 'steward-appointments');
     expect(item?.href).toBe('/feature/steward-appointments');
     const featureKey = item?.href.replace('/feature/', '') ?? '';
     expect(featureKey).toBe('steward-appointments');
     expect(featureKey).not.toBe('steward');
-  });
-
-  it('pins a distinct row source for every admin work widget', () => {
-    const sources = STAFF_HAT_FUNCTIONS.admin.map((item) => widgetSourceFor(item.key));
-    expect(widgetSourceFor('admin-access')).toBe('access');
-    expect(widgetSourceFor('admin-events')).toBe('events');
-    expect(new Set(sources).size).toBe(sources.length);
-    for (const [hat, items] of Object.entries(STAFF_HAT_FUNCTIONS)) {
-      for (const item of items) {
-        expect(widgetSourceFor(item.key), `${hat}:${item.key}`).not.toBeUndefined();
-      }
-    }
-  });
-
-  // Every key any Work drawer can render, with the row source it must resolve
-  // to. The table is the contract: a new widget key fails until it is listed
-  // here, and a listed key fails when the source map routes it elsewhere.
-  const EXPECTED_WIDGET_SOURCES: Record<string, WidgetSource> = {
-    messages: 'messages',
-    appointments: 'appointments',
-    cases: 'cases',
-    forms: 'forms',
-    workload: 'workload',
-    numbers: 'numbers',
-    actions: 'actions',
-    organizer: 'queue',
-    'organizer-cards': 'kpis',
-    'organizer-committee': 'leadership',
-    recognition: 'recognition',
-    steward: 'queue',
-    'steward-caseload': 'cases',
-    'steward-requests': 'messages',
-    'steward-appointments': 'appointments',
-    'steward-forms': 'forms',
-    'steward-messages': 'messages',
-    'steward-checkins': 'events',
-    'steward-broadcasts': 'broadcasts',
-    'chapter-notices': 'broadcasts',
-    'chapter-invitations': 'invitations',
-    coordinator: 'queue',
-    'coordinator-cases': 'cases',
-    'coordinator-deadlines': 'deadlines',
-    'coordinator-funnel': 'kpis',
-    advisor: 'kpis',
-    'advisor-workload': 'workload',
-    'advisor-turnout': 'ballots',
-    'advisor-risks': 'risks',
-    'advisor-leadership': 'leadership',
-    admin: 'kpis',
-    'admin-access': 'access',
-    'admin-events': 'events',
-    vp: 'kpis',
-    'vp-trend': 'trend',
-    'vp-attention': 'queue',
-    'vp-leadership': 'leadership',
-    'vp-priorities': 'campaigns',
-    'vp-events': 'events',
-    qa: 'qa',
-    analytics: 'analytics',
-    tasks: 'tasks',
-    'chapter-health': 'health',
-    'chapter-memberships': 'memberships',
-    hub: 'hub',
-    'events-desk': 'events',
-    campaigns: 'campaigns',
-    'organization-map': 'organization-map',
-    partners: 'handshakes',
-    operations: 'operations',
-    integrations: 'integrations',
-  };
-
-  // The noun a source's rows are made of. A widget's label or blurb has to
-  // name that noun, which is what a trend over ballot rows, follow-up dates
-  // over campaign tasks and "Broadcasts" over the campaign catalog would not.
-  const SOURCE_NOUN: Record<WidgetSource, RegExp> = {
-    messages: /\b(messages?|requests?|conversations?)\b/i,
-    appointments: /\b(appointments?|one-on-ones?)\b/i,
-    cases: /\bissues?\b/i,
-    forms: /\bforms?\b/i,
-    workload: /\b(workload|workplace log)\b/i,
-    numbers: /\breports?\b/i,
-    events: /\b(meetings?|check-ins?)\b/i,
-    campaigns: /\bcampaigns?\b/i,
-    tasks: /\bcampaign work\b/i,
-    queue: /\b(queue|attention|desk)\b/i,
-    kpis: /\b(health|admin|overview|progress|card drive)\b/i,
-    ballots: /\b(ballots?|votes?|turnout)\b/i,
-    rewards: /\bcontributions?\b/i,
-    access: /\baccess\b/i,
-    mfa: /\btwo-step\b/i,
-    audit: /\badmin (activity|actions)\b/i,
-    leadership: /\b(leadership|coverage)\b/i,
-    risks: /\brisks?\b/i,
-    hub: /\bhub\b/i,
-    pay: /\bpay\b/i,
-    qa: /\b(questions?|q&a)\b/i,
-    integrations: /\bconnected services\b/i,
-    operations: /\boperations\b/i,
-    analytics: /\banalytics\b/i,
-    'organization-map': /\bpower map\b/i,
-    actions: /\bactions?\b/i,
-    handshakes: /\bagreements?\b/i,
-    memberships: /\bmemberships?\b/i,
-    health: /\bhealth\b/i,
-    trend: /\btrend\b/i,
-    deadlines: /\bfollow-up dates?\b/i,
-    // A broadcast row is a chapter notice (member_broadcasts).
-    broadcasts: /\b(?:broadcasts?|notices?)\b/i,
-    invitations: /\binvitations?\b/i,
-    recognition: /\brecognition\b/i,
-  };
-
-  function everyWorkWidget(): HatFunction[] {
-    const byKey = new Map<string, HatFunction>();
-    for (const item of [...MEMBER_WORK_WIDGETS, ...Object.values(STAFF_HAT_FUNCTIONS).flat()]) byKey.set(item.key, item);
-    return [...byKey.values()];
-  }
-
-  it('resolves every work widget key to the row source the table names for it', () => {
-    const widgets = everyWorkWidget();
-    expect(widgets.map((item) => item.key).sort()).toEqual(Object.keys(EXPECTED_WIDGET_SOURCES).sort());
-    for (const item of widgets) {
-      expect(widgetSourceFor(item.key), item.key).toBe(EXPECTED_WIDGET_SOURCES[item.key]);
-    }
-    expect(widgetSourceFor('vp-trend')).not.toBe('ballots');
-    expect(widgetSourceFor('coordinator-deadlines')).not.toBe('tasks');
-    expect(widgetSourceFor('steward-broadcasts')).not.toBe('campaigns');
-  });
-
-  // No exceptions: a widget whose source is not its own noun fails here.
-  it('gives every work widget a source whose rows are the noun its label or blurb names', () => {
-    for (const item of everyWorkWidget()) {
-      const copy = `${item.label}. ${item.blurb ?? ''}`;
-      const agrees = SOURCE_NOUN[widgetSourceFor(item.key)].test(copy);
-      expect(agrees, `${item.key} -> ${widgetSourceFor(item.key)}: "${copy}"`).toBe(true);
-    }
-  });
-
-  it('shares a row source between two widgets on one desk only in the pairs listed here', () => {
-    const sharedOnOneDesk: string[] = [];
-    for (const [hat, items] of Object.entries(STAFF_HAT_FUNCTIONS)) {
-      const bySource = new Map<WidgetSource, string[]>();
-      for (const item of items) bySource.set(widgetSourceFor(item.key), [...(bySource.get(widgetSourceFor(item.key)) ?? []), item.key]);
-      for (const [source, keys] of bySource) if (keys.length > 1) sharedOnOneDesk.push(`${hat}:${source}:${keys.join('+')}`);
-    }
-    expect(sharedOnOneDesk).toEqual([
-      'steward:messages:steward-requests+steward-messages',
-      'steward:events:steward-checkins+events-desk',
-      'vp:campaigns:vp-priorities+campaigns',
-      'vp:events:vp-events+events-desk',
-    ]);
   });
 });
 
@@ -418,6 +297,14 @@ describe('deriveLiveStaffRoles', () => {
     populated,
     null,
   ];
+
+  it('keeps every role list empty outside an authenticated session, even when a leftover scope claims staffAuthorized', () => {
+    for (const mode of ['signedOut', 'booting', 'mfaRequired']) {
+      for (const organizationStaffScope of staffAuthorizedValues) {
+        expect(deriveLiveStaffRoles({ mode, previewRoles: [], organizationStaffScope })).toEqual(empty);
+      }
+    }
+  });
 
   it('keeps every role list empty while signed out, even when a leftover scope claims staffAuthorized', () => {
     for (const organizationStaffScope of staffAuthorizedValues) {
@@ -513,6 +400,64 @@ describe('Power map row while the Neuro Map is held', () => {
   it('leaves every other row as it is', () => {
     for (const item of workItemsForRoles([], ['admin']).filter((candidate) => candidate.key !== 'organization-map')) {
       expect(hatFunctionBlurb(item, false), item.key).toBe(item.blurb);
+    }
+  });
+});
+
+// #12837 (android-steward-182): the steward's caseload row described an empty
+// state ("Empty until a coordinator names them") above a list of dozens of cases.
+// W2B steward coherence: the steward logs time from the Casework desk. The row
+// opens the member Workload log screen, which All features and Work already
+// list once, so it stays a desk row only.
+describe('committee member workload row', () => {
+  it('opens the backed Workplace log from the Committee desk', () => {
+    const row = STAFF_HAT_FUNCTIONS.steward.find((item) => item.key === 'workload');
+    expect(row).toMatchObject({ label: 'Workplace log', href: '/feature/workload', icon: 'time' });
+    expect(nativeCatalogLabel('es', row!.blurb!)).not.toBe(row!.blurb);
+    expect(canOpenFeature('authenticated', 'workload', ['steward'], [])).toBe(true);
+  });
+
+  it('keeps one Workplace log entry in All tools and Work for a committee member', () => {
+    const drawer = featureGroupsForRoles(['steward']).flatMap((group) => group.items);
+    const work = workItemsForRoles(['steward']);
+    for (const items of [drawer, work]) {
+      expect(items.filter((item) => item.href === '/feature/workload').map((item) => item.key)).toEqual(['workload']);
+    }
+  });
+});
+
+describe('committee member caseload row', () => {
+  const caseload = STAFF_HAT_FUNCTIONS.steward.find((item) => item.key === 'steward-caseload')!;
+  it.each([
+    ['en', 'The issues assigned to you, active and resolved.'],
+    ['es', 'Los asuntos que tienes asignados, activos y resueltos.'],
+  ] satisfies ['en' | 'es', string][])('describes what the caseload holds in %s', (language, blurb) => {
+    expect(nativeCatalogLabel(language, caseload.blurb ?? '')).toBe(blurb);
+    expect(caseload.blurb).not.toMatch(/Empty until/);
+  });
+});
+
+// The chapter-key sorts build an authority key, so their order must not follow
+// the device locale: they compare code units (compareText.ts), never localeCompare.
+describe('campaign grant keys sort by code unit', () => {
+  const membership = (chapterID: string) => ({ chapterID, selected: false, chapterRoles: ['vp'] });
+  const uuids = ['c3f0a1e2-0000-4000-8000-000000000002', '0a9b8c7d-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-00000000000f', 'b0ffffff-0000-4000-8000-000000000010'];
+  const nonAscii = ['éclair-chapter', 'eclair-chapter', 'Zeta-chapter', 'ñandú-chapter', 'zeta-chapter'];
+  const keys = (ids: readonly string[]) => [
+    chapterHealthMembershipGrants({ chapterMemberships: ids.map(membership) }).map(([id]) => id),
+    chapterMembershipRoleGrants({ chapterMemberships: ids.map(membership), organizationID: null }).map(([id]) => id),
+  ];
+
+  it('keeps the order the locale sort gave for ASCII campaign ids', () => {
+    const before = [...uuids].sort((left, right) => compareLabels(left, right, 'en'));
+    expect(before).toEqual(['0a9b8c7d-0000-4000-8000-000000000001', 'b0ffffff-0000-4000-8000-000000000010', 'b1000000-0000-4000-8000-00000000000f', 'c3f0a1e2-0000-4000-8000-000000000002']);
+    for (const ids of [uuids, [...uuids].reverse()]) expect(keys(ids)).toEqual([before, before]);
+  });
+
+  it('gives one stable order for non-ASCII ids whatever the input order or locale', () => {
+    const expected = ['Zeta-chapter', 'eclair-chapter', 'zeta-chapter', 'éclair-chapter', 'ñandú-chapter'];
+    for (const ids of [nonAscii, [...nonAscii].reverse(), [nonAscii[2]!, nonAscii[0]!, nonAscii[4]!, nonAscii[1]!, nonAscii[3]!]]) {
+      expect(keys(ids)).toEqual([expected, expected]);
     }
   });
 });

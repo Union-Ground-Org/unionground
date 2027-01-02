@@ -7,21 +7,23 @@ import { FEATURE_TITLES } from './featureCatalog';
 // App-owned page names only. Member-authored record headings keep their text.
 // The English names are the headings shown on Main before ledger 543.
 const screens: Record<string, Record<string, readonly string[]>> = {
-  'src/features/StewardDeskSectionsScreen.tsx': { StewardDeskSectionsScreen: ['Your caseload', 'Worker requests', 'Forms review', 'Broadcasts'] },
-  'src/features/FeatureScreen.tsx': { UnbuiltFeatureScreen: Object.values(FEATURE_TITLES), LiveVotingFeature: ['Votes'], ChapterAdminScreen: ['Campaign admin'], LiveHealthFeature: ['Campaign health', 'Leadership overview', 'Health portfolio'], CasesFeature: ['My issues'], ChaptersFeature: ['Campaigns', 'Campaigns'] },
-  'src/features/LiveFeatureScreens.tsx': { LiveCampaignsScreen: ['Campaigns'], LiveBeHeardScreen: ['Be heard'], LiveSearchScreen: ['Search'], LiveCaseworkDeskScreen: ['Issue work'], LiveCaseQueueScreen: ['Issue queue'] },
-  'src/features/LiveLivedInScreens.tsx': { LiveEventsScreen: ['Meetings desk', 'Meetings'], LiveRewardsScreen: ['Contributions'], LiveWorkloadScreen: ['Workplace log'], LiveChapterScreen: ['My campaign'], LiveTasksScreen: ['Campaign work'], LiveReportsScreen: ['My reports'], LiveStewardAppointmentsScreen: ['One-on-one desk'] },
-  'src/features/mi1/OrganizationIntelligenceScreens.tsx': { OrganizationIntelligenceScreen: ['Power map'], CollectiveActionsScreen: ['Digital Picket Line'] },
-  'src/features/mi1/IntegrationControlsScreen.tsx': { IntegrationControlsScreen: ['Connected services'] },
-  'src/features/mi1/OperationsHealthScreen.tsx': { OperationsHealthScreen: ['Operations health'] },
+  'src/features/StewardDeskSectionsScreen.tsx': { StewardDeskSectionsScreen: ['Your issues', 'Worker requests', 'Forms review', 'Broadcasts'] },
+  'src/features/FeatureScreen.tsx': { UnbuiltFeatureScreen: Object.values(FEATURE_TITLES), LiveVotingFeature: ['Voting'], ChapterAdminScreen: ['Campaign admin'], LiveHealthFeature: ['Campaign health', 'Health portfolio'], CasesFeature: ['My issues'], ChaptersFeature: ['Campaigns'] },
+  'src/features/LiveFeatureScreens.tsx': {
+    LiveCampaignsScreen: ['Campaigns'], LiveBeHeardScreen: ['Be heard'], LiveSearchScreen: ['Search'], LiveCaseworkDeskScreen: ['Committee desk'],
+    ScopedCaseQueue: ['Active issues', 'Upcoming deadlines', 'Issue queue'],
+  },
+  'src/features/LiveLivedInScreens.tsx': { LiveEventsScreen: ['Meetings desk', 'Meetings'], LiveRewardsScreen: ['Contributions'], LiveWorkloadScreen: ['Workplace log'], LiveChapterScreen: ['My campaign'], LiveReportsScreen: ['My reports'], LiveStewardAppointmentsScreen: ['One-on-one desk'] },
+  'src/features/mi1/OrganizationIntelligenceScreens.tsx': { OrganizationIntelligenceScreen: ['Power map'], CollectiveActionsScreen: ['Collective actions'] },
+  'src/features/mi1/IntegrationControlsScreen.tsx': { IntegrationControlsScreen: ['Integrations'] },
+  'src/features/mi1/OperationsHealthScreen.tsx': { OperationsHealthScreen: ['Operations'] },
   'src/features/mi1/AnalyticsCoreScreen.tsx': { AnalyticsCoreScreen: ['Organization analytics'] },
-  'src/features/mi1/PayToolsScreen.tsx': { PayToolsScreen: ['Pay tools'] },
+  'src/features/mi1/PayToolsScreen.tsx': { PayToolsScreenBody: ['Pay tools'] },
   'src/features/LiveAppointmentsFeature.tsx': { LiveAppointmentsFeature: ['One-on-ones'] },
   'src/features/LeadershipPulseScreen.tsx': { LeadershipPulseContent: ['Pulse'] },
   'src/features/StewardPulseScreen.tsx': { StewardPulseContent: ['Pulse'] },
   'src/features/MemberSupportScreen.tsx': { MemberSupportScreen: ['Worker support'] },
-  'src/features/ChapterNoticesScreen.tsx': { ChapterNoticesScreen: ['Campaign notices'] },
-  // The Campaign tab's page heading is the campaign's own name (authored), so it is not walked here.
+  'src/features/ChapterNoticesScreen.tsx': { NoticeDesk: ['Campaign notices'] },
   'app/mentions.tsx': { MentionList: ['Your mentions'] },
   'app/mfa-challenge.tsx': { MfaChallengeForm: ["You're offline", 'Confirming account security', 'Enter your authenticator code'] },
   'app/task-conversation/[id].tsx': { TaskConversation: ['Task conversation'] },
@@ -50,9 +52,8 @@ function isSectionHeading(node: ts.JsxElement): boolean {
 
 it('walks desk page headings: complete Spanish titles, original English, and no new raw heading', () => {
   const gaps: string[] = [];
-  // 19 screens here: this edition has no Dues screen, and its Campaign tab heading is authored.
   expect(Object.keys(screens)).toHaveLength(19);
-  expect(Object.values(screens).reduce((count, functions) => count + Object.keys(functions).length, 0)).toBe(35);
+  expect(Object.values(screens).reduce((count, functions) => count + Object.keys(functions).length, 0)).toBe(34);
   const census = { headings: 0, labels: 0, authored: 0 };
   const distinct = new Set<string>();
   for (const [path, functions] of Object.entries(screens)) {
@@ -70,7 +71,17 @@ it('walks desk page headings: complete Spanish titles, original English, and no 
           let labels: readonly string[] | null = null;
           if (child && ts.isJsxText(child)) labels = [child.text.trim()];
           if (child && ts.isJsxExpression(child) && child.expression) {
-            const expression = child.expression;
+            let expression = child.expression;
+            if ((name === 'LiveChapterScreen' || name === 'ChapterAdminScreen' || name === 'ChaptersFeature') && ts.isCallExpression(expression)
+              && expression.expression.getText(ast) === 'chapterText' && expression.arguments.length === 1 && expression.arguments[0]) {
+              expression = expression.arguments[0];
+            }
+            // The configured English case menu name may replace the catalogue
+            // heading. The product's fallback still has to pass this census.
+            if (name === 'CasesFeature' && ts.isBinaryExpression(expression)
+              && expression.left.getText(ast) === 'organizationLabel' && expression.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+              expression = expression.right;
+            }
             if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && expression.expression.text === 'catalogLabel') {
               translated = true;
               labels = expression.arguments[0] ? titleValues(expression.arguments[0], original) : null;
@@ -108,7 +119,30 @@ it('walks desk page headings: complete Spanish titles, original English, and no 
       }
     }
   }
-  expect(census).toEqual({ headings: 37, labels: 84, authored: 1 });
-  expect(distinct.size).toBe(54);
+  // #12818: the ordinary and article-filtered queues each render the same
+  // translated page title, so the number of distinct titles stays the same;
+  // #9491 adds Organization groups and #13238 adds Coordinator People ("People" / "Personas").
+  // #14530 gives the coordinator queue's four focused views (Active cases,
+  // Upcoming deadlines, Escalation funnel, By article cited) their own
+  // translated page titles: one more heading and four more distinct titles;
+  // #14556 adds the Regional rep desk's resources card.
+  // #14665 area 1 adds the Steward desk's Workload intelligence page title.
+  // #14665 area 2 adds the steward desk's Email intake page title.
+  // #14665 area 5 adds the member's Contract clauses.
+  // #14651 adds the Advisor's Region delegation heading.
+  // #14665 area 3 adds the Casework hub's title ("Casework hub" / "Centro de casos").
+  // #14666 S3 adds the Workplace issues page title ("Asuntos del lugar de trabajo").
+  expect(census).toEqual({ headings: 36, labels: 89, authored: 1 });
+  // 54 since desks that shared a
+  // title (the Advisor and President desks were both Chapter health) now
+  // each carry their own; 53 since #13579 area 3 retired Chapter tasks;
+  // 55 with #9491's Organization groups and #13238's People titles; 59 with
+  // #14530's four focused coordinator queue views; 60 with #14556's Regional
+  // rep desk; 61 with #14665 area 1's Workload intelligence; 62 with area 2's Email intake;
+  // 63 with area 5's Contract clauses.
+  // 64 with #14651's Region delegation.
+  // 65 with #14665 area 3's Casework hub.
+  // 66 with #14666's Workplace issues.
+  expect(distinct.size).toBe(59);
   expect(gaps, gaps.join('\n')).toEqual([]);
 });

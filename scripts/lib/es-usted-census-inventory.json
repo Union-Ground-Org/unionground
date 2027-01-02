@@ -2,30 +2,10 @@
   "schema": 1,
   "record": "UX-UG-ES-USTED-CENSUS-TIER2-20260917",
   "measured_at_main": "09a7d949fdeab604a61b351254567d9d9fd0b513",
-  "history": "PR #2126 reported 24 tier-1 keys; the full union read 46 on its base and 60 at e8245e1d8b, when UX-UG-ES-USTED-TIER1-REMAINING-20260919 swept them (#3055). This inventory is re-measured after that sweep and after the casework/admin imperatives joined tests/i18nRegisterMarkers.js FORMAL_IMPERATIVES. Tier 2 was 80 keys (25 reader / 55 third) at e8245e1d8b in closed #2620's triage; admin.command.directorySub has since left it, workspace.overviewHelp moved up to tier 1 (its 'Elija' is now a marker), and 18 keys arrived, mostly access-history copy moved into the catalogue. UX-UG-ES-USTED-TIER2-READER-ADDRESSED-20260919 then moved 27 of the 35 reader-addressed keys to tú: 25 left tier 2, and the two mixed keys (procedure.settingsHelp, inbox.redacted.retention_expired) keep a third-person su/sus and moved to third_person. The 8 legal.* keys stay reader-addressed: every legal.* line feeds LEGAL_COPY_FINGERPRINT, so their register change belongs to a legal review. Later, with the dues copy (Union Ground leaves dues out; owner decision, 2026-10-15), dues.stripeNotConnectedNote left tier 1 and dues.reminderDelivery left the tier-2 third-person class.",
+  "history": "PR #2126 reported 24 tier-1 keys; the full union read 46 on its base and 60 at e8245e1d8b, when UX-UG-ES-USTED-TIER1-REMAINING-20260919 swept them (#3055). This inventory is re-measured after that sweep and after the casework/admin imperatives joined tests/i18nRegisterMarkers.js FORMAL_IMPERATIVES. Tier 2 was 80 keys (25 reader / 55 third) at e8245e1d8b in closed #2620's triage; admin.command.directorySub has since left it, workspace.overviewHelp moved up to tier 1 (its 'Elija' is now a marker), and 18 keys arrived, mostly access-history copy moved into the catalogue. UX-UG-ES-USTED-TIER2-READER-ADDRESSED-20260919 then moved 27 of the 35 reader-addressed keys to tú: 25 left tier 2, and the two mixed keys (procedure.settingsHelp, inbox.redacted.retention_expired) keep a third-person su/sus and moved to third_person. The 8 legal.* keys stay reader-addressed: every legal.* line feeds LEGAL_COPY_FINGERPRINT, so their register change belongs to a legal review. Later, with the dues copy (Union Ground leaves dues out; project decision, 2026-10-15), dues.stripeNotConnectedNote left tier 1 and dues.reminderDelivery left the tier-2 third-person class.",
   "tier1": {
     "note": "A null owner means no editor is assigned to the key.",
     "keys": {
-      "accessHistory.failure.catalog_unavailable": {
-        "disposition": "reader_addressed",
-        "owner": null,
-        "note": "added by #3050 after the tier-1 census base; no register record yet"
-      },
-      "accessHistory.failure.empty_organization": {
-        "disposition": "reader_addressed",
-        "owner": null,
-        "note": "added by #3050 after the tier-1 census base; no register record yet"
-      },
-      "accessHistory.mfaRequired": {
-        "disposition": "reader_addressed",
-        "owner": null,
-        "note": "added by #2918 after the tier-1 census base; no register record yet"
-      },
-      "accessHistory.retry": {
-        "disposition": "reader_addressed",
-        "owner": null,
-        "note": "added by #3050 after the tier-1 census base; no register record yet"
-      },
       "admin.retention.daysInvalid": {
         "disposition": "reader_addressed",
         "owner": null,
@@ -74,7 +54,7 @@
       "reset.recoveryHeld": {
         "disposition": "false_positive",
         "owner": null,
-        "note": "subject is la administración de tu capítulo ('cuando lo haga'); Pide/entra/elige/Escribe address the reader as tú. Full ES copy and the haga marker are pinned in tests/es-usted-tier1-register.test.jsx LATER_FALSE_POSITIVES; PK ruling October 20, 2026."
+        "note": "subject is tu Administrador/a de capítulo ('cuando lo haga'); Pide/entra/elige/Escribe address the reader as tú. Full ES copy and the haga marker are pinned in tests/es-usted-tier1-register.test.jsx LATER_FALSE_POSITIVES; PK ruling October 20, 2026."
       },
       "workspace.overviewHelp": {
         "disposition": "reader_addressed",
@@ -155,7 +135,6 @@
       "automation.pages.historicalSelectedSource",
       "admin.retention.refused.executionFailed",
       "rpcError.event_has_attendance",
-      "accessHistory.updateRecordFailed",
       "admin.chapterLifecycle.noChapter",
       "admin.retention.sub",
       "admin.retention.cause.execution_failed",
@@ -177,7 +156,6 @@
       "admin.retention.refused.executionFailed": "third-person: EN 'failed during execution'; ES 'durante su proceso' is the retention run's own execution, not the reader's.",
       "rpcError.event_has_attendance": "third-person: 'en su lugar' is the fixed adverbial for EN 'instead'. The su possesses nothing and addresses nobody; the rest of the string is already tú ('Cancélalo').",
       "civic.unavailable": "reader-addressed: EN 'find your officials'; the same string also carries the usted imperative 'Inicie sesión', which no marker list names yet.",
-      "accessHistory.updateRecordFailed": "third-person: EN 'its access-history entry' is the case's entry; the reader is already tú ('Inténtalo').",
       "admin.chapterLifecycle.noChapter": "third-person: EN 'its partnerships' belong to the chapter.",
       "admin.retention.sub": "third-person: EN 'their durable history' belongs to the deletion jobs.",
       "admin.retention.cause.execution_failed": "third-person: 'durante su proceso' is the run's own execution (same as admin.retention.refused.executionFailed).",

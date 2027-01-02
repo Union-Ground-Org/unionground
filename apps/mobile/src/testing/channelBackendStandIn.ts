@@ -34,14 +34,18 @@ export function createChannelBackend(seed: Record<string, Row[]>, viewerID = 'me
     const store = (row: Row): Row => {
       sequence += 1;
       const stored = table === 'chapter_threads'
-        ? { status: 'open', created_at: `2026-11-11T12:${String(sequence).padStart(2, '0')}:00.000Z`, ...row, id: `thread-${sequence}` }
+        ? { status: 'open', created_at: `2026-11-11T12:${String(sequence).padStart(2, '0')}:00.000Z`, ...row, id: row.id ?? `thread-${sequence}` }
         : table === 'chapter_thread_posts'
-          ? { author_id: viewerID, author_name: 'Worker A', author_initials: 'MA', author_role: null, body_es: null, created_at: `2026-11-11T12:${String(sequence).padStart(2, '0')}:30.000Z`, ...row, id: `post-${sequence}` }
+          ? { author_id: viewerID, author_name: 'Worker A', author_initials: 'MA', author_role: null, body_es: null, created_at: `2026-11-11T12:${String(sequence).padStart(2, '0')}:30.000Z`, ...row, id: row.id ?? `post-${sequence}` }
           : { ...row, id: row.id ?? `${table}-${sequence}` };
       (rows[table] ??= []).push(stored);
       writes.push({ table, row: stored });
       return stored;
     };
+    // As the primary key does: a row that names a stored id is refused.
+    const insert = (row: Row) => ((rows[table] ?? []).some((stored) => row.id !== undefined && stored.id === row.id)
+      ? { data: null, error: { code: '23505', message: `duplicate key value violates unique constraint "${table}_pkey"` } }
+      : { data: store(row), error: null });
     const builder = {
       select: () => builder,
       in: (column: string, values: unknown[]) => { ins.push({ column, values: new Set(values) }); return builder; },
@@ -54,8 +58,8 @@ export function createChannelBackend(seed: Record<string, Row[]>, viewerID = 'me
       upsert: (row: Row | Row[]) => { for (const one of Array.isArray(row) ? row : [row]) store(one); return builder; },
       update: () => builder,
       delete: () => builder,
-      single: async () => (inserted ? { data: store(inserted), error: null } : { data: read()[0] ?? null, error: null }),
-      maybeSingle: async () => (inserted ? { data: store(inserted), error: null } : { data: read()[0] ?? null, error: null }),
+      single: async () => (inserted ? insert(inserted) : { data: read()[0] ?? null, error: null }),
+      maybeSingle: async () => (inserted ? insert(inserted) : { data: read()[0] ?? null, error: null }),
       then: (resolve: (value: { data: unknown; error: null }) => unknown, reject?: (reason: unknown) => unknown) => {
         const data = inserted ? [store(inserted)] : read();
         return Promise.resolve({ data, error: null }).then(resolve, reject);
@@ -73,7 +77,7 @@ export function createChannelBackend(seed: Record<string, Row[]>, viewerID = 'me
       from: (table: string) => query(table),
       channel: () => realtime,
       removeChannel: async () => undefined,
-      rpc: async () => ({ data: null, error: null }),
+      rpc: async (..._args: unknown[]) => ({ data: null, error: null }),
     },
   };
 }

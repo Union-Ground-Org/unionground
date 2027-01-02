@@ -28,11 +28,12 @@ export function announceForAccessibility(message: string): void {
 type PendingAnnouncement = {
   message: string;
   attemptIdentity?: string | number;
+  onDispatch?: () => void;
   cancelled: boolean;
 };
 
 export type AnnouncementCoordinator = {
-  enqueue: (message: string, attemptIdentity?: string | number) => () => void;
+  enqueue: (message: string, attemptIdentity?: string | number, onDispatch?: () => void) => () => void;
 };
 
 export function createAnnouncementCoordinator({
@@ -47,12 +48,11 @@ export function createAnnouncementCoordinator({
 
   const flush = () => {
     flushScheduled = false;
-    const batch = pending;
+    const batch = pending.filter((item) => !item.cancelled);
     pending = [];
 
     const unique = new Map<string, PendingAnnouncement>();
     for (const item of batch) {
-      if (item.cancelled) continue;
       const previous = unique.get(item.message);
       if (!previous || previous.attemptIdentity !== item.attemptIdentity) {
         // One utterance per message still wins within a render batch. Keeping
@@ -66,15 +66,18 @@ export function createAnnouncementCoordinator({
     if (next.length === 0) return;
 
     announce(next.map(({ message }) => message).join(' '));
+    // Coalesced entries share the same dispatch confirmation.
+    for (const item of batch) item.onDispatch?.();
   };
 
   return {
-    enqueue(message, attemptIdentity) {
+    enqueue(message, attemptIdentity, onDispatch) {
       const normalized = message.trim();
       if (!normalized) return () => {};
       const item: PendingAnnouncement = {
         message: normalized,
         ...(attemptIdentity === undefined ? {} : { attemptIdentity }),
+        ...(onDispatch === undefined ? {} : { onDispatch }),
         cancelled: false,
       };
       pending.push(item);
@@ -94,8 +97,9 @@ const sharedAnnouncementCoordinator = createAnnouncementCoordinator({
 export function queueAccessibilityAnnouncement(
   message: string,
   attemptIdentity?: string | number,
+  onDispatch?: () => void,
 ): () => void {
-  return sharedAnnouncementCoordinator.enqueue(message, attemptIdentity);
+  return sharedAnnouncementCoordinator.enqueue(message, attemptIdentity, onDispatch);
 }
 
 /**
@@ -109,7 +113,7 @@ export function queueAccessibilityAnnouncement(
  */
 export function useAccessibilityAnnouncementQueue(
   ownerIdentity: string,
-): (message: string) => () => void {
+): (message: string, onDispatch?: () => void) => () => void {
   const currentOwner = useRef(ownerIdentity);
   const active = useRef(true);
   const attempt = useRef(0);
@@ -125,13 +129,14 @@ export function useAccessibilityAnnouncementQueue(
     };
   }, [ownerIdentity]);
 
-  return useCallback((message: string) => {
+  return useCallback((message: string, onDispatch?: () => void) => {
     if (!active.current || currentOwner.current !== ownerIdentity) return () => {};
 
     cancelPending.current?.();
     const cancelQueued = queueAccessibilityAnnouncement(
       message,
       `${ownerIdentity}:${++attempt.current}`,
+      onDispatch,
     );
     const cancel = () => {
       cancelQueued();

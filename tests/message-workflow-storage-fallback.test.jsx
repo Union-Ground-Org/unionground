@@ -2,18 +2,15 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MESSAGE_WORKFLOW_DEFAULT,
-  useMessageWorkflowOnboarding,
   useMessageWorkflowPreference,
 } from "../src/lib/messageWorkflow.js";
 
+// REQ-UG-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209
+// (#13571): a layout this browser cannot store is not applied. Messages stays
+// in the layout it had, and the setter reports the failure so Settings can
+// say why.
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
-
-function useWorkflow(memberId) {
-  const [workflow, choose] = useMessageWorkflowPreference(memberId);
-  const [onboarded, complete] = useMessageWorkflowOnboarding(memberId);
-  return { workflow, choose, onboarded, complete };
-}
 
 function refuseWrites() {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
@@ -21,64 +18,50 @@ function refuseWrites() {
   });
 }
 
-describe("messaging workflow without writable storage", () => {
-  it.each(["attention", "workstreams"])("keeps %s through the first-use completion and mirrors it only to the same member", (choice) => {
+describe("messaging layout without writable storage", () => {
+  it("keeps the layout it had, reports the failure and tells no other view", () => {
     refuseWrites();
-    const first = renderHook(() => useWorkflow("member-a"));
-    const mirror = renderHook(() => useWorkflow("member-a"));
-    const other = renderHook(() => useWorkflow("member-b"));
+    const first = renderHook(() => useMessageWorkflowPreference("member-a"));
+    const mirror = renderHook(() => useMessageWorkflowPreference("member-a"));
 
-    act(() => { first.result.current.choose(choice); first.result.current.complete(); });
+    let saved;
+    act(() => { saved = first.result.current[1]("newest"); });
 
-    expect(first.result.current.workflow).toBe(choice);
-    expect(first.result.current.onboarded).toBe(true);
-    expect(mirror.result.current.workflow).toBe(choice);
-    expect(mirror.result.current.onboarded).toBe(true);
-    expect(other.result.current.workflow).toBe(MESSAGE_WORKFLOW_DEFAULT);
-    expect(other.result.current.onboarded).toBe(false);
+    expect(saved).toBe(false);
+    expect(first.result.current[0]).toBe(MESSAGE_WORKFLOW_DEFAULT);
+    expect(mirror.result.current[0]).toBe(MESSAGE_WORKFLOW_DEFAULT);
   });
 
-  it("does not restore an older saved workflow after the new choice cannot be stored", () => {
-    localStorage.setItem("unionground:messaging-workflow:v1:member-a", "workstreams");
+  it("keeps an older stored layout when the new choice cannot be stored", () => {
+    localStorage.setItem("unionground:messaging-workflow:v1:member-a", "newest");
     refuseWrites();
-    const hook = renderHook(() => useWorkflow("member-a"));
+    const hook = renderHook(() => useMessageWorkflowPreference("member-a"));
 
-    act(() => { hook.result.current.choose("attention"); hook.result.current.complete(); });
+    let saved;
+    act(() => { saved = hook.result.current[1]("sections"); });
 
-    expect(hook.result.current.workflow).toBe("attention");
-    expect(localStorage.getItem("unionground:messaging-workflow:v1:member-a")).toBe("workstreams");
+    expect(saved).toBe(false);
+    expect(hook.result.current[0]).toBe("newest");
+    expect(localStorage.getItem("unionground:messaging-workflow:v1:member-a")).toBe("newest");
   });
 
-  it("keeps the choice when storage reads and writes both fail", () => {
+  it("opens in Sections when storage reads and writes both fail", () => {
     refuseWrites();
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Blocked storage"); });
-    const hook = renderHook(() => useWorkflow("member-a"));
+    const hook = renderHook(() => useMessageWorkflowPreference("member-a"));
 
-    act(() => { hook.result.current.choose("attention"); hook.result.current.complete(); });
+    let saved;
+    act(() => { saved = hook.result.current[1]("newest"); });
 
-    expect(hook.result.current.workflow).toBe("attention");
-    expect(hook.result.current.onboarded).toBe(true);
+    expect(saved).toBe(false);
+    expect(hook.result.current[0]).toBe(MESSAGE_WORKFLOW_DEFAULT);
   });
 
-  it("does not use one member's unstored choice after the mounted view changes accounts", () => {
-    refuseWrites();
-    const hook = renderHook(({ memberId }) => useWorkflow(memberId), { initialProps: { memberId: "member-a" } });
-    act(() => hook.result.current.choose("attention"));
-    hook.rerender({ memberId: "member-b" });
-
-    act(() => hook.result.current.complete());
-
-    expect(hook.result.current.workflow).toBe(MESSAGE_WORKFLOW_DEFAULT);
-    expect(hook.result.current.onboarded).toBe(true);
-  });
-
-  it("keeps the default when first-use is skipped with storage unavailable", () => {
-    refuseWrites();
-    const hook = renderHook(() => useWorkflow("member-a"));
-
-    act(() => { hook.result.current.choose(MESSAGE_WORKFLOW_DEFAULT); hook.result.current.complete(); });
-
-    expect(hook.result.current.workflow).toBe(MESSAGE_WORKFLOW_DEFAULT);
-    expect(hook.result.current.onboarded).toBe(true);
+  it("reports a stored choice as saved", () => {
+    const hook = renderHook(() => useMessageWorkflowPreference("member-a"));
+    let saved;
+    act(() => { saved = hook.result.current[1]("newest"); });
+    expect(saved).toBe(true);
+    expect(hook.result.current[0]).toBe("newest");
   });
 });

@@ -5,11 +5,13 @@
 // (the drift reader's shape) still connects and reads, but can no longer create
 // a temporary function or table, while postgres keeps enqueueing pg_net
 // requests and the API roles keep TEMP. The trigger hole that only
-// supabase_admin can close is pinned as still open, so the day it closes this
-// proof says so.
+// supabase_admin can close is pinned by database version: open below 17.12,
+// refused from there on. A 17.12 server on which Supabase's repair step did not
+// run fails here, on purpose.
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { NET_FIX_SERVER_VERSION_NUM } from "../scripts/lib/net-table-public-rights.mjs";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
 const databaseDescribe = process.env.SUPABASE_DB_URL ? describe : describe.skip;
@@ -98,14 +100,15 @@ databaseDescribe("PUBLIC TEMP revoked on database postgres", () => {
     }
   });
 
-  it("pins the residual: the login can still attach a built-in trigger function to the pg_net queue", async () => {
-    // Only supabase_admin can revoke PUBLIC TRIGGER on net tables (#8015 support
-    // request). When it does, this assertion flips and the record can close.
+  it("pins the residual by version: below 17.12 the login can attach a built-in trigger function to the pg_net queue, from 17.12 on it is refused", async () => {
+    // Only supabase_admin can revoke PUBLIC TRIGGER on net tables (#8015).
+    // Supabase's image brings that step from 17.12.0.009 on.
+    const { rows: [{ version }] } = await admin.query("select pg_catalog.current_setting('server_version_num')::int as version");
     await login.query("begin");
     try {
       const code = await refusal(login,
         "create trigger c74_residual_probe before update on net.http_request_queue for each row when (false) execute function pg_catalog.suppress_redundant_updates_trigger()");
-      expect(code).toBeNull();
+      expect(code).toBe(version >= NET_FIX_SERVER_VERSION_NUM ? "42501" : null);
     } finally {
       await login.query("rollback");
     }

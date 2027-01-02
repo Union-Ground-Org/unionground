@@ -42,7 +42,7 @@ function mountRoute(client) {
 
 it("shows a successful steward route, with or without conversations, without waiting for the deadline", async () => {
   vi.useFakeTimers();
-  for (const rows of [{}, { member_conversations: [{ id: "c1", user_id: "fictional-member" }] }]) {
+  for (const rows of [{}, { member_conversations: [{ id: "c1", user_id: "fictional-steward", updated_at: "2026-09-06T00:00:00Z" }], member_conversation_summaries: [{ conversation_id: "c1", unread_count: 0 }] }]) {
     const { loader, view } = mountRoute(stewardClient({ rows }));
     await vi.advanceTimersByTimeAsync(50);
     expect(view.shown.status).toBe("loaded");
@@ -112,7 +112,9 @@ it("disposing the loader clears every pending read deadline", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("keeps the loading logo, words and retry together as one centred group", () => {
+// #12799: the wait sits where the page draws (its words and any retry above a
+// page-shaped placeholder), not a centred logo splash; still one group.
+it("keeps the loading words, retry and placeholder together as one group at the page's top", () => {
   const css = readFileSync("src/styles.css", "utf8");
-  expect(css).toMatch(/\.view-loading \{[^}]*display: grid;[^}]*align-content: center;[^}]*min-height: 55vh;/);
+  expect(css).toMatch(/\.view-loading \{[^}]*display: grid;[^}]*align-content: start;[^}]*min-height: 55vh;/);
 });

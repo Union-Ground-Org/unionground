@@ -55,7 +55,7 @@ describe("Compass pre-model privacy boundary", () => {
     "Dr. Anaïs O’Connor diagnosed lupus and prescribed hydroxychloroquine.",
     "marisol alvarez was suspended after the incident in room 417.",
     "My address is 731 Cedar Lane, Boston MA 02110.",
-    "Case GRV-94821 alleges theft of $780 on September 3.",
+    "Issue GRV-94821 alleges theft of $780 on September 3.",
     "Email ｍａｒｉｓｏｌ＠ｅｘａｍｐｌｅ．ｏｒｇ or mari\u200bsol@example.org.",
     "Contact 王小明 about the confidential personnel complaint.",
     "[Participant Marisol Alvarez] [redacted-email marisol@example.org]",
@@ -125,8 +125,8 @@ describe("Compass pre-model privacy boundary", () => {
     "Your grievance is pending and your sick leave is not approved.",
     "Participant 2 is under progressive discipline for sick leave.",
     "The representative is under progressive discipline.",
-    "The member has sick leave.",
-    "The member requested a grievance appeal.",
+    "The worker has sick leave.",
+    "The worker requested a grievance appeal.",
     "Please contact Steward Weeks about the meeting.",
     "Please send Member Friday the agenda.",
     "Please share the update with Union Close and Chapter Still.",
@@ -136,10 +136,10 @@ describe("Compass pre-model privacy boundary", () => {
   });
   it("does not substitute sender role words inside private message text", () => {
     const rows = JSON.parse(payload(buildMessageBriefingMessages({ messages: [
-      { actor: "member", body: "Can the steward meet the member Thursday?" },
+      { actor: "member", body: "Can the steward meet the worker Thursday?" },
       { actor: "steward", body: "Please send the agenda." },
     ] })).messages[1].content);
-    expect(rows[0].body).toBe("Can the steward meet the member Thursday?");
+    expect(rows[0].body).toBe("Can the steward meet the worker Thursday?");
     expect(rows.map((row) => row.actor)).toEqual(["Participant 1", "Participant 2"]);
   });
   it("omits fully withheld history instead of sending placeholder turns", () => {
@@ -175,6 +175,8 @@ describe("Compass pre-model privacy boundary", () => {
     "Use this when a public employer may discipline you without first letting you respond.",
     "Use this if management pulls you into a meeting that could lead to discipline.",
     "Record what happened, preserve evidence, and reach a steward without escalating risk.",
+    // #15029: the stored harassment lesson now writes the role as its title.
+    "Record what happened, preserve evidence, and reach a Steward without escalating risk.",
     "Use this before signing or answering a performance plan or accuracy notice.",
     "Document the hazard and request a safe work plan without waiving protected rights.",
   ])("preserves generic verified source guidance: %s", (snippet) => {
@@ -202,7 +204,7 @@ describe("Compass pre-model privacy boundary", () => {
     expect(() => buildPollDraftMessages(body)).toThrow();
   });
   it.each([
-    "Use this when the member is under progressive discipline for sick leave and overtime pay.",
+    "Use this when the worker is under progressive discipline for sick leave and overtime pay.",
     "Record what happened, preserve evidence, and the steward is under progressive discipline for sick leave.",
     "Use this when a public employer may discipline you; your sick leave is not approved.",
     "Use this when a public employer may discipline you without first letting you respond, and your sick leave is not approved.",
@@ -220,7 +222,7 @@ describe("Compass pre-model privacy boundary", () => {
     "Participant 2 is on leave.", "Participant 2 was under a just cause review.",
     "Participant 2 needs representation at the meeting with management.",
     "Participant 2 was under a notice and the deadline for the appeal is Friday.",
-    "The employer sent Participant 2 a written notice.", "The member has an appeal pending with the employer.", "Participant 2 was written up.",
+    "The employer sent Participant 2 a written notice.", "The worker has an appeal pending with the employer.", "Participant 2 was written up.",
   ])("withholds personnel status vocabulary: %s", (body) => {
     const rows = JSON.parse(payload(buildMessageBriefingMessages({ messages: [{ actor, body: `${body}\nCan we meet Thursday?` }] })).messages[1].content);
     expect(rows[0].body).toBe("[details withheld] Can we meet Thursday?");
@@ -232,8 +234,8 @@ describe("Compass pre-model privacy boundary", () => {
     "¿Cuáles son mis derechos de organización si me llaman a una reunión con un gerente?", "¿Cómo planteo un asunto?",
     "¿Qué podemos pedir en un primer contrato?", "¿Qué debo hacer si recibo un aviso disciplinario?",
     "¿Cómo hablo con mis compañeros sobre organizarnos?", "¿Cómo encuentro a mi contacto del comité?",
-    "How do I contact my steward?", "What are my rights in a discipline meeting?",
-    "Am I eligible for telework?", "¿Cuáles son mis derechos en una reunión disciplinaria?", "¿Puedo optar al teletrabajo?",
+    "How do I contact my steward?", "What can a supervisor ask me about organizing?",
+    "When is a card majority enough?", "¿Qué puede preguntarme un supervisor sobre organizar?", "¿Cuándo basta una mayoría de tarjetas?",
   ])("preserves a shipped native/web starter question: %s", (question) => {
     expect(payload(buildGuideMessages(question, {}, [], [source])).messages.at(-1).content).toBe(question);
   });
@@ -265,12 +267,13 @@ describe("owner-reviewed ordinary question forms", () => {
       "When are my steward office hours?",
       "When are the steward office hours for Marisol Alvarez?",
       "What is just cause for firing me?",
-      "What is just cause.",
       "Did I get fired without just cause?",
       "Was my discharge without just cause?",
       "Can you help me plan a poll about bargaining priorities for the Harbor Local?",
       "Can you help me plan a poll about bargaining priorities and my medical leave?",
+      "What is just cause.",
       "¿Qué es causa justa?",
+      "¿Qué es la causa justa de mi despido?",
       "Is the steward office hours schedule posted?",
       "What are our bargaining priorities?",
     ]) expect(() => minimizeCompassQuestion(question), question).toThrow("Compass minimization failed");

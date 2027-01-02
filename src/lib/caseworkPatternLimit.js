@@ -1,0 +1,1 @@
+export const CASEWORK_PATTERN_LIMIT = 100;

@@ -13,6 +13,7 @@ const GLYPH_PATHS = {
   cases: <path d="M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 8l2-4h12l2 4M10 12h4" />,
   forms: <path d="M12 20h8M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4z" />,
   workload: <path d="M12 21a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-12v4l3 2M9 2h6" />,
+  "workload-history": <path d="M4.4 12a7.6 7.6 0 1 0 2.4-5.5M4.2 4.7v3.9h3.9M12 8.1v4.2l2.7 1.7" />,
   numbers: <path d="M4 20V4M4 20h16M8 16v-6M13 16V7M18 16v-4" />,
   appointments: <path d="M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 3v4M16 3v4M4 10h16" />,
   compass: <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zm3-12-2 4-4 2 2-4z" />,
@@ -55,6 +56,7 @@ const GLYPH_ALIASES = {
   "coordinator-deadlines": "appointments",
   "coordinator-funnel": "numbers",
   "coordinator-articles": "rights",
+  "coordinator-people": "profile",
   advisor: "compass",
   "advisor-workload": "workload",
   "advisor-turnout": "voting",
@@ -66,12 +68,15 @@ const GLYPH_ALIASES = {
   "admin-events": "events",
   "admin-form-templates": "forms",
   "admin-audit": "forms",
+  "admin-people-lists": "forms",
+  "admin-billing": "card",
   vp: "hub",
   "vp-trend": "numbers",
   "vp-attention": "rights",
   "vp-leadership": "profile",
   "vp-priorities": "forms",
   "vp-events": "events",
+  "vp-history": "workload",
 };
 
 export function NavGlyph({ name }) {

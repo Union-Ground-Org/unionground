@@ -5,7 +5,7 @@ vi.mock('react-native-url-polyfill/auto', () => ({}));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => backend, processLock: vi.fn() }));
 vi.mock('../lib/config', () => ({ mobileConfig: { backendConfigured: true, supabaseUrl: 'http://localhost', supabasePublishableKey: 'test' } }));
 vi.mock('../lib/secureSessionStorage', () => ({ createBackendScopedSessionStorage: () => ({}) }));
-import { loadConversationSummaries } from './supabase';
+import { loadConversationSummaries, loadMemberDirectPage } from './supabase';
 import { findNativeStewardConversation } from '../lib/messageWorkflow';
 
 const conversations = [
@@ -44,4 +44,49 @@ it('preserves named and general committee member routing after the foreground po
   expect(findNativeStewardConversation(refreshed)?.id).toBe('general');
   expect(findNativeStewardConversation(refreshed, 'steward-a')?.id).toBe('named');
   expect(findNativeStewardConversation(refreshed, 'steward-b')).toBeNull();
+});
+
+it('loads a bounded older worker page and projects only its own returned conversation IDs', async () => {
+  const updatedAt = '2025-12-09T17:00:00.123456Z';
+  const idAt = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+  const cursor = { id: idAt(202), updatedAt };
+  const older = Array.from({ length: 201 }, (_, index) => ({
+    ...conversations[0]!, id: idAt(201 - index), updated_at: updatedAt,
+  }));
+  const ownRead = {
+    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(),
+    order: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue({ data: older, error: null }),
+  };
+  const summaries = {
+    select: vi.fn().mockReturnThis(),
+    in: vi.fn().mockResolvedValue({ data: [{ conversation_id: idAt(201), unread_count: 1, latest_message: 'Older reply' }], error: null }),
+  };
+  backend.from.mockReset().mockReturnValueOnce(ownRead).mockReturnValueOnce(summaries);
+  const page = await loadMemberDirectPage('member', cursor, () => true);
+
+  expect(backend.from.mock.calls).toEqual([['member_conversations'], ['member_conversation_summaries']]);
+  expect(ownRead.eq).toHaveBeenCalledExactlyOnceWith('user_id', 'member');
+  const at = JSON.stringify(updatedAt);
+  expect(ownRead.or).toHaveBeenCalledExactlyOnceWith(`updated_at.lt.${at},and(updated_at.eq.${at},id.lt.${JSON.stringify(cursor.id)})`);
+  expect(ownRead.order.mock.calls).toEqual([['updated_at', { ascending: false }], ['id', { ascending: false }]]);
+  expect(ownRead.limit).toHaveBeenCalledExactlyOnceWith(201);
+  expect(summaries.in).toHaveBeenCalledExactlyOnceWith('conversation_id', older.slice(0, 200).map(({ id }) => id));
+  expect(page.rows).toHaveLength(200);
+  expect(page.rows[0]).toMatchObject({ id: idAt(201), stewardUserId: 'steward-a', unreadCount: 1, latestMessage: 'Older reply' });
+  expect(page.next).toEqual({ id: idAt(2), updatedAt });
+});
+
+it('stops the dependent summary read when the account changes during a worker page', async () => {
+  let ownsSession = true;
+  const query = {
+    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+    limit: vi.fn(async () => {
+      ownsSession = false;
+      return { data: [conversations[0]], error: null };
+    }),
+  };
+  backend.from.mockReset().mockReturnValueOnce(query);
+  await expect(loadMemberDirectPage('member', null, () => ownsSession))
+    .resolves.toEqual({ rows: [], next: null, total: null, refused: true });
+  expect(backend.from.mock.calls).toEqual([['member_conversations']]);
 });

@@ -8,10 +8,10 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { OrganizationNameProvider } from "../src/lib/organizationName.js";
 
 // UX-UG-ROLE-QUALIFIED-ORG-LINE-HARDCODED-IN-TWO-COMPONENTS-20260920.
-// DesktopRail and MobileTopBar used to write `a fixed organization name · ${role}` straight into
-// the markup whenever a role label existed, so that line never reached the
-// catalogue next to shell.orgLine. Both now read shell.orgLineRole.
-describe("role-qualified shell org line", () => {
+// DesktopRail and MobileTopBar used to write a real local's name straight into
+// the markup whenever a role label existed. Both use the catalogue. The
+// desktop line is organization-only (#9527 A-32), with a separate role marker.
+describe("shell organization lines", () => {
   it("has shell org lines driven by the organization's own name in every locale", () => {
     for (const lang of Object.keys(catalogue)) {
       expect(catalogue[lang]["shell.orgLineRole"], lang).toContain("{role}");
@@ -21,12 +21,15 @@ describe("role-qualified shell org line", () => {
     }
   });
 
-  it.each(["src/components/DesktopRail.jsx", "src/components/MobileTopBar.jsx"])(
+  it.each([
+    ["src/components/DesktopRail.jsx", "shell.orgLine"],
+    ["src/components/MobileTopBar.jsx", "shell.orgLineRole"],
+  ])(
     "%s reads the org line from the catalogue",
-    (file) => {
+    (file, label) => {
       const src = readFileSync(resolve(process.cwd(), file), "utf8");
       expect(src).not.toMatch(/a fixed organization name ·/);
-      expect(src).toContain('t("shell.orgLineRole"');
+      expect(src).toContain(`t("${label}"`);
     },
   );
 

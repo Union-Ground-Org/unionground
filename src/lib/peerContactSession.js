@@ -15,7 +15,7 @@ import { createSessionBoundWriter } from "./sessionBoundWriter.js";
 // through a client fixed to the token that same read returned
 // (createCapturedAppSessionRpcClient), so a change that starts after the check
 // cannot change the sender either. The binding is the person, not the token:
-// #9229 round 1 (r1s3) found that pinning the page's own token refused a
+// #9229 found that pinning the page's own token refused a
 // legitimate send after the same person's token was refreshed, so a refresh, a
 // new sign-in as the same person or another tab of theirs sends with the
 // current token, and only another person is refused. The same pinning as the
@@ -24,6 +24,8 @@ import { createSessionBoundWriter } from "./sessionBoundWriter.js";
 // answer that arrives for a session they no longer show.
 import {
   listRewardPeerContact,
+  markPeerConversationRead,
+  markPeerConversationUnread,
   requestRewardPeerContact,
   respondRewardPeerContact,
   sendCrossChapterPeerMessage,
@@ -61,8 +63,11 @@ export function createSessionPeerContactApi({ sharedClient, session, createSessi
     respond: async (requestId, accept) => respondRewardPeerContact(await writer(), requestId, accept),
     send: async (conversationId, body, operationId) => sendRewardPeerMessage(await writer(), conversationId, body, operationId),
     startOfficer: async (officerUserId, body, operationId) => startOfficerConversation(await writer(), officerUserId, body, operationId),
-    sendCrossChapter: async (recipientIds, body) => sendCrossChapterPeerMessage(await writer(), recipientIds, body),
+    sendCrossChapter: async (recipientIds, body, operationId) => sendCrossChapterPeerMessage(await writer(), recipientIds, body, operationId),
     // #9189: block or unblock the other person of one of this person's conversations.
     setBlock: async (conversationId, blocked) => setPeerConversationBlock(await writer(), conversationId, blocked),
+    // The read mark is a write, so it goes out under this session too.
+    markRead: async (conversationId) => markPeerConversationRead(await writer(), conversationId),
+    markUnread: async (conversationId) => markPeerConversationUnread(await writer(), conversationId),
   };
 }

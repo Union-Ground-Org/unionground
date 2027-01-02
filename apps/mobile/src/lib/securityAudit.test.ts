@@ -277,15 +277,17 @@ describe('build-tool advisories', () => {
   // advisories in glob, minimatch and node-forge (production graph, through
   // Expo's tooling) are fixed by pinned overrides, not excused. node-forge
   // moved to 1.4.3 for the four November 10 advisories (Dependabot #70-#73).
-  // December 20: glob 14.0.9, minimatch 11.0.12 and node-forge 1.4.5 for the
-  // advisories Aikido and npm audit reported against the older pins.
-  // January 1: minimatch 11.0.25 and node-forge 1.5.0 for the advisories
-  // published at the end of December.
+  // CVE-2026-140008 raised the minimatch floor to 11.0.7; the December
+  // advisories (Dependabot #77, #78, #82, #85) raise it to 11.0.10 and
+  // node-forge to 1.4.4. 
+  // moves glob to 14.0.9, minimatch to 11.0.14 and node-forge to 1.4.5.
+  // Dependabot #96 (#16594) raises the node-forge floor to 1.5.0.
+  // GHSA-p9q2-3w37-w9wr (December 29, 2026) raises the minimatch floor to 11.0.25.
   it('keeps glob, minimatch and node-forge on patched releases with nothing excused', () => {
     const config = JSON.parse(readFileSync(new URL('../../security-audit-exceptions.json', import.meta.url), 'utf8')) as { exceptions: AuditException[]; build_tool_advisories: BuildToolAdvisory[] };
     const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { overrides: Record<string, unknown> };
     const real = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8')) as { packages: Record<string, { version?: string }> };
-    const patched: Array<[string, string, [number, number, number]]> = [['glob', '14.0.9', [14, 0, 9]], ['minimatch', '11.0.25', [11, 0, 25]], ['node-forge', '1.5.0', [1, 5, 0]]];
+    const patched: Array<[string, string, [number, number, number]]> = [['glob', '15.0.21', [14, 0, 9]], ['minimatch', '11.0.25', [11, 0, 25]], ['node-forge', '1.5.0', [1, 5, 0]]];
     for (const [name, pin, floor] of patched) {
       expect(manifest.overrides[name], name).toBe(pin);
       const copies = Object.entries(real.packages).filter(([path]) => path.endsWith(`node_modules/${name}`));
@@ -301,9 +303,8 @@ describe('build-tool advisories', () => {
   });
 });
 
-// GHSA-rwwr-mcmf-whxp: simple-plist is CommonJS and plist 5 is ESM. Exercise
-// the actual .xccurrentversion reader resolved by Expo and by our Xcode
-// project tests (ported from 509dds #15336).
+// #15327: simple-plist is CommonJS and plist 5 is ESM. Exercise the actual
+// .xccurrentversion reader resolved by Expo and by our Xcode project tests.
 it('reads XML and binary model metadata with both Xcode dependency trees', () => {
   const mobile = createRequire(import.meta.url);
   const expo = createRequire(mobile.resolve('@expo/config-plugins'));

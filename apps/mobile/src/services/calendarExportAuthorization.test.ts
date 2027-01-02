@@ -165,7 +165,9 @@ describe('press-time calendar export authorization', () => {
       }),
     });
 
-    await expect(prepareEvent(EVENT_ID, NOW)).rejects.toThrow('Calendar export authorization changed.');
+    expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe(
+      'Your signed-in account changed before this meeting could be added. Reopen Meetings and try again.',
+    );
     expect(backend.auth.getUser).toHaveBeenCalledTimes(2);
     expect(backend.auth.mfa.getAuthenticatorAssuranceLevel).toHaveBeenCalledTimes(2);
   });
@@ -173,7 +175,9 @@ describe('press-time calendar export authorization', () => {
   it('refuses export when the fresh session is missing', async () => {
     backend.auth.getUser.mockResolvedValue({ data: { user: null }, error: null });
 
-    await expect(prepareEvent(EVENT_ID, NOW)).rejects.toThrow('Calendar export requires a current session.');
+    expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe(
+      'We couldn’t verify your sign-in to add this meeting to your calendar. Check your sign-in and connection, then try again.',
+    );
     expect(backend.auth.mfa.getAuthenticatorAssuranceLevel).not.toHaveBeenCalled();
     expect(backend.from).not.toHaveBeenCalled();
   });
@@ -183,13 +187,17 @@ describe('press-time calendar export authorization', () => {
       data: { currentLevel: 'aal1', nextLevel: 'aal2' },
       error: null,
     });
-    await expect(prepareEvent(EVENT_ID, NOW)).rejects.toThrow('Calendar export requires MFA revalidation.');
+    expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe(
+      'Complete two-step verification before adding this meeting to your calendar.',
+    );
 
     backend.auth.mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({
       data: null,
       error: new Error('assurance unavailable'),
     });
-    await expect(prepareEvent(EVENT_ID, NOW)).rejects.toThrow('Calendar export assurance could not be confirmed.');
+    expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe(
+      'We couldn’t verify your sign-in to add this meeting to your calendar. Check your sign-in and connection, then try again.',
+    );
     expect(backend.from).not.toHaveBeenCalled();
   });
 
@@ -256,8 +264,8 @@ describe('press-time calendar export authorization', () => {
       error: null,
     });
 
-    await expect(prepareAppointment(APPOINTMENT_ID, NOW)).rejects.toThrow(
-      'Calendar export requires MFA revalidation.',
+    expect(await failureText(prepareAppointment(APPOINTMENT_ID, NOW), 'appointment')).toBe(
+      'Complete two-step verification before adding this one-on-one to your calendar.',
     );
     expect(backend.rpc).toHaveBeenCalledOnce();
     expect(backend.auth.getUser).toHaveBeenCalledTimes(2);
@@ -292,7 +300,9 @@ describe('press-time calendar export authorization', () => {
     eventRead({ data: null, error: { code: '42501', message: 'permission denied for table member_events' } });
     expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe('The meeting could not be added to your calendar. Check your connection and try again.');
     backend.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { name: 'AuthRetryableFetchError', status: 0 } });
-    expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe('The meeting could not be added to your calendar. Check your connection and try again.');
+    expect(await failureText(prepareEvent(EVENT_ID, NOW), 'event')).toBe(
+      'We couldn’t verify your sign-in to add this meeting to your calendar. Check your sign-in and connection, then try again.',
+    );
   });
 
   it('tells a gone one-on-one apart from a one-on-one read that failed', async () => {
@@ -309,7 +319,7 @@ describe('press-time calendar export authorization', () => {
     expect(await failureText(prepareAppointment(APPOINTMENT_ID, NOW), 'appointment')).toBe('The one-on-one could not be added to your calendar. Check your connection and try again.');
   });
 
-  // Gate round 1 (r1s1): staff can turn a meeting into a deadline or a date-only
+  // Staff can turn a meeting into a deadline or a date-only
   // event (update_member_event_model), whose start time is null.
   it.each(['date_only', 'deadline'])('tells a meeting turned into a %s meeting with no start time as gone', async (kind) => {
     eventRead({ data: { id: EVENT_ID, title: 'Filing deadline', starts_at: null, ends_at: null, event_kind: kind, event_date: '2026-12-01', location: null, cancelled_at: null }, error: null });
@@ -332,15 +342,21 @@ describe('press-time calendar export authorization', () => {
     const historyText = async () => appointmentHistoryFailureText(
       await supabaseService.loadMobileAppointmentHistory(APPOINTMENT_ID).then(() => null, (error: unknown) => error),
     );
-    backend.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'history unavailable' } });
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 403, error: { code: '42501', message: 'history unavailable' } });
     expect(await historyText()).toBe('That one-on-one history is no longer available.');
-    backend.rpc.mockResolvedValueOnce({ data: null, error: { code: '', message: 'TypeError: Network request failed' } });
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 0, error: { code: '', message: 'TypeError: Network request failed' } });
     expect(await historyText()).toBe('That one-on-one history could not be loaded. Check your connection and try again.');
-    backend.rpc.mockResolvedValueOnce({ data: null, error: { code: '22023', message: 'history unavailable' } });
-    expect(await historyText()).toBe('That one-on-one history could not be loaded. Check your connection and try again.');
-    backend.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'permission denied for function get_appointment_history' } });
-    expect(await historyText()).toBe('That one-on-one history could not be loaded. Check your connection and try again.');
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 400, error: { code: '22023', message: 'history unavailable' } });
+    expect(await historyText()).toBe('The service couldn’t verify your sign-in. Sign in again to load this one-on-one’s history.');
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 403, error: { code: '42501', message: 'permission denied for function get_appointment_history' } });
+    expect(await historyText()).toBe('Access to one-on-one history was refused. Return to One-on-ones.');
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 503, error: { code: '42501', message: 'history unavailable' } });
+    expect(await historyText()).toBe('The service couldn’t load the one-on-one history. Try again in a moment.');
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 429, error: { message: 'Too Many Requests' } });
+    expect(await historyText()).toBe('The service is limiting one-on-one history requests. Wait a moment and try again.');
+    backend.rpc.mockResolvedValueOnce({ data: null, status: 401, error: { code: 'PGRST301', message: 'JWT expired' } });
+    expect(await historyText()).toBe('Sign in again to load this one-on-one’s history.');
     backend.rpc.mockResolvedValueOnce({ data: null, error: null });
-    expect(await historyText()).toBe('That one-on-one history could not be loaded. Check your connection and try again.');
+    expect(await historyText()).toBe('That one-on-one history could not be loaded. Try again.');
   });
 });

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 // (docs/contracts/staged-feature-releases.md, "Sections of the public pages").
 // A section is drawn only when /api/public-sections names it. Until the answer
 // arrives, and after a failed read, every section reads held.
-export const PUBLIC_SECTIONS = Object.freeze(["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d"]);
+export const PUBLIC_SECTIONS = Object.freeze(["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d", "catalog_fillable_forms_public"]);
 
 export async function loadReleasedPublicSections(signal) {
   const response = await fetch("/api/public-sections", { signal, cache: "no-store" });

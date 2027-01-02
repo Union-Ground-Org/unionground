@@ -46,7 +46,7 @@ describe("double-submit guards", () => {
     const onSendMessage = vi.fn(() => new Promise((resolve) => { release = resolve; }));
     renderMessages(onSendMessage);
 
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Chapter steward/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ })); });
     const composer = screen.getByPlaceholderText("Write a message…");
     fireEvent.change(composer, { target: { value: "Following up on my grievance" } });
 
@@ -56,7 +56,7 @@ describe("double-submit guards", () => {
     fireEvent.submit(form);
 
     expect(onSendMessage).toHaveBeenCalledTimes(1);
-    expect(onSendMessage).toHaveBeenCalledWith("c1", "Following up on my grievance");
+    expect(onSendMessage).toHaveBeenCalledWith("c1", "Following up on my grievance", false, null, expect.any(String));
 
     await act(async () => { release(); });
     // Once the write settles the composer accepts the next message again — the
@@ -69,7 +69,7 @@ describe("double-submit guards", () => {
   it("keeps the reply's send control focused while the reply is sent (#8435)", async () => {
     const onSendMessage = vi.fn(async () => ({}));
     renderMessages(onSendMessage);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Chapter steward/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ })); });
     const composer = screen.getByPlaceholderText("Write a message…");
     fireEvent.change(composer, { target: { value: "Following up" } });
     const send = composer.closest("form").querySelector('button[type="submit"], button:not([type])');
@@ -86,19 +86,20 @@ describe("double-submit guards", () => {
       </LanguageProvider>,
     );
 
-    // Wave 2b: the mobile cases screen opens NewCaseDialog from the "+ New"
+    // Wave 2b: the cases screen opens NewCaseDialog from "+ Start a new case" (#12758: the Fern cards in both looks)
     // header button (the desktop layout's is "+ Start a new case").
-    fireEvent.click(screen.getByRole("button", { name: "+ New" }));
-    const title = screen.getByRole("textbox", { name: /What happened/ });
+    fireEvent.click(screen.getByRole("button", { name: "+ Start a new issue" }));
+    const title = screen.getByRole("textbox", { name: "Title" });
     fireEvent.change(title, { target: { value: "Denied Weingarten rep" } });
 
     const form = title.closest("form");
+    for (let step = 0; step < 3; step++) fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.submit(form);
     fireEvent.submit(form);
 
     // A duplicated intake mints a SECOND grievance reference for one incident,
     // which a steward then has to reconcile by hand.
     expect(onCreateCase).toHaveBeenCalledTimes(1);
-    await act(async () => { release(); });
+    await act(async () => { release({ caseId: "confirmed-case" }); });
   });
 });

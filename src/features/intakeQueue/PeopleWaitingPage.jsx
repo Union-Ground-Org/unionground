@@ -4,6 +4,7 @@ import "../../lib/i18n/features/intakeQueueStrings.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
 import { caseExportFilename } from "../../lib/caseExport.js";
+import { useKeptAgain, useKeptForm } from "../../lib/keptDrafts.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { localeFor } from "../../lib/i18n/format.js";
 import { DATE_TIME_WITH_ZONE_OPTIONS, formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
@@ -36,6 +37,7 @@ import {
   vocabularyKey,
   withPass,
 } from "./intakeApi.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // People waiting (REQ-UG-INTAKE-QUEUE-PEOPLE-WAITING-ADMIN-PAGE-20261118):
 // the platform operator's view of everyone who asked Union Ground for updates,
@@ -103,9 +105,11 @@ function Summary({ summary, t, lang }) {
     {topics.length > 0 && <p className="xus-note">{t(`${P}.topicsLead`)} {topics.map((row) => t(`${P}.topicCount`, { topic: t(`${P}.topic.${row.topic}`), count: Number(row.count) || 0 })).join(" · ")}</p>}
     <figure className="xus-intake-trend">
       <figcaption className="xus-note">{t(`${P}.trendHeading`)}</figcaption>
-      <div className="xus-intake-bars" role="img" aria-label={trendLabel}>
+      {/* With no request in 90 days the empty
+          box and its dashed baseline said nothing the sentence below does not. */}
+      {total > 0 && <div className="xus-intake-bars" role="img" aria-label={trendLabel}>
         {days.map((row) => <span key={row.day} className="xus-intake-bar" style={{ blockSize: `${Math.round((row.total / max) * 100)}%` }} title={`${dayLabel(row.day, lang)}: ${row.total}`} />)}
-      </div>
+      </div>}
       <p className="xus-note">{trendLabel}</p>
       {total > 0 && <details className="xus-intake-days">
         <summary>{t(`${P}.trendTable`)}</summary>
@@ -171,7 +175,7 @@ function PassPanel({ row, passes, t, lang, dataLang, busy, onSearch, onPass, onP
         })}</li>)}
       </ul>
     </div>}
-    {!open && <button className="xus-btn" type="button" disabled={Boolean(busy)} onClick={() => setOpen(true)}>{t(`${P}.pass.open`)}</button>}
+    {!open && <BusyButton className="xus-btn" type="button" pending={Boolean(busy)} onClick={() => setOpen(true)}>{t(`${P}.pass.open`)}</BusyButton>}
     {open && <div className="xus-intake-passform">
       <p className="xus-note">{t(`${P}.pass.lead`)}</p>
       <form className="xus-verifier-toolbar" onSubmit={find}>
@@ -181,12 +185,12 @@ function PassPanel({ row, passes, t, lang, dataLang, busy, onSearch, onPass, onP
         <BusyButton className="xus-btn" type="submit" pending={found.state === "searching"}>{t(`${P}.pass.find`)}</BusyButton>
         <button className="xus-btn" type="button" onClick={close}>{t(`${P}.pass.cancel`)}</button>
       </form>
-      <p className="xus-note" role="status" aria-live="polite">
+      <SpokenMessage className="xus-note">
         {found.state === "short" && t(`${P}.pass.searchShort`)}
         {found.state === "failed" && t(`${P}.pass.refusal.other`)}
         {found.state === "ready" && found.organizations.length === 0 && t(`${P}.pass.noMatches`)}
         {found.state === "ready" && found.organizations.length >= PASS_SEARCH_LIMIT && t(`${P}.pass.matchesCapped`)}
-      </p>
+      </SpokenMessage>
       {found.state === "ready" && found.organizations.length > 0 && <fieldset className="xus-intake-passmatches">
         <legend id={listId}>{t(`${P}.pass.matches`)}</legend>
         {found.organizations.map((organization) => <label key={organization.id}>
@@ -196,13 +200,13 @@ function PassPanel({ row, passes, t, lang, dataLang, busy, onSearch, onPass, onP
       </fieldset>}
       {chosen && <div>
         <p className="xus-note">{t(`${P}.pass.confirm`, { name, organization: chosen.name })}</p>
-        <BusyButton className="xus-btn xus-btn--go" type="button" pending={busy === "pass"} disabled={Boolean(busy)} onClick={confirm}>{t(`${P}.pass.submit`)}</BusyButton>
+        <BusyButton className="xus-btn xus-btn--go" type="button" pending={Boolean(busy)} onClick={confirm}>{t(`${P}.pass.submit`)}</BusyButton>
       </div>}
     </div>}
   </section>;
 }
 
-function RequestItem({ row, t, lang, dataLang, onStatus, onNote, onSearch, onPass, onFounder, onSucceeded, busy }) {
+function RequestItem({ row, t, lang, dataLang, onStatus, onNote, onSearch, onPass, onFounder, onSucceeded, busy: writing }) {
   const [status, setStatus] = useState(row.status);
   const [note, setNote] = useState(row.operatorNote ?? "");
   const statusId = useId();
@@ -210,12 +214,28 @@ function RequestItem({ row, t, lang, dataLang, onStatus, onNote, onSearch, onPas
   // Take a newly saved status or note from the row only when it changes, in
   // render rather than in an effect, so a mount-time effect can never land
   // after (and undo) an edit the operator has just made.
+  const [changedSince, setChangedSince] = useState(false);
   const [seen, setSeen] = useState({ status: row.status, note: row.operatorNote ?? "" });
   if (seen.status !== row.status || seen.note !== (row.operatorNote ?? "")) {
     if (seen.status !== row.status) setStatus(row.status);
-    if (seen.note !== (row.operatorNote ?? "")) setNote(row.operatorNote ?? "");
+    const newer = row.operatorNote ?? "";
+    // A note being typed stays, with the newer one named beside it.
+    if (seen.note !== newer) { if (note.trim() === seen.note || note.trim() === newer) setNote(newer); else setChangedSince(true); }
     setSeen({ status: row.status, note: row.operatorNote ?? "" });
   }
+  const stored = row.operatorNote ?? "";
+  const kept = useKeptForm(`intake:${row.id}:note`, {
+    read: () => (note.trim() === stored ? null : { note, against: changedSince ? null : stored }),
+    restore: (value) => { setNote(value.note); setChangedSince(value.against !== stored); },
+    label: () => t("steward.leave.intakeNote", { name: row.name || row.email }),
+    reset: () => { setNote(stored); setChangedSince(false); },
+  });
+  const busy = writing || (kept.saving ? "note" : undefined);
+  const saveNote = async (event) => {
+    if (await kept.save(() => onNote(row, note, event)) !== true) return;
+    kept.forget((value) => value.note === note);
+    setChangedSince(false);
+  };
   const kind = vocabularyKey(INTAKE_KINDS, row.kind);
   const topic = vocabularyKey(INTAKE_TOPICS, row.topic);
   const known = vocabularyKey(INTAKE_STATUSES, row.status);
@@ -242,14 +262,15 @@ function RequestItem({ row, t, lang, dataLang, onStatus, onNote, onSearch, onPas
           {INTAKE_STATUSES.map((value) => <option key={value} value={value}>{t(`${P}.status.${value}`)}</option>)}
         </select>
       </label>
-      <BusyButton className="xus-btn" pending={busy === "status"} disabled={status === row.status || Boolean(busy)} onClick={(event) => onStatus(row, status, event)}>{t(`${P}.saveStatus`)}</BusyButton>
+      <BusyButton className="xus-btn" pending={Boolean(busy)} disabled={status === row.status} disabledReason={t("admin.statusUnchanged")} onClick={(event) => onStatus(row, status, event)}>{t(`${P}.saveStatus`)}</BusyButton>
       {href && <a className="xus-btn" href={href}>{t(`${P}.reply`)}</a>}
     </div>
     <label className="xus-field" htmlFor={noteId}>{t(`${P}.operatorNote`)}
       {/* Read-only while its save runs, so nothing typed then is replaced by the saved text. */}
       <textarea id={noteId} className="xus-input xus-input--area" maxLength={NOTE_MAX} value={note} readOnly={busy === "note"} aria-busy={busy === "note" || undefined} onChange={(event) => setNote(event.target.value)} />
     </label>
-    <BusyButton className="xus-btn" pending={busy === "note"} disabled={note.trim() === (row.operatorNote ?? "") || Boolean(busy)} onClick={(event) => onNote(row, note, event)}>{t(`${P}.saveNote`)}</BusyButton>
+    {changedSince && <p className="xus-note" role="status">{t("steward.leave.intakeNoteChanged", { text: stored || "—" })}</p>}
+    <BusyButton className="xus-btn" pending={Boolean(busy)} disabled={note.trim() === stored} disabledReason={t("admin.noteUnchanged")} onClick={(event) => void saveNote(event)}>{t(`${P}.saveNote`)}</BusyButton>
     {kind === "invite" && <PassPanel row={row} passes={Array.isArray(row.passes) ? row.passes : []} t={t} lang={lang} dataLang={dataLang} busy={busy} onSearch={onSearch} onPass={onPass} onPassed={onSucceeded} />}
     {kind === "join" && <FounderInvitationPanel row={row} t={t} busy={busy} onInvite={onFounder} onInvited={onSucceeded} />}
   </li>;
@@ -279,11 +300,13 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
   const [busy, setBusy] = useState({});
   // A success that removes the pressed control hands focus to the status line (ledger 621).
   const { targetRef: noticeRef, handOff } = useSuccessFocus();
+  const { targetRef: failureRef, handOff: handOffFailure } = useSuccessFocus();
   const [exporting, setExporting] = useState(false);
   // Bumped after a saved status so the counts are read again.
   const [summaryTick, setSummaryTick] = useState(0);
   // Bumped to read the current page again (after every row on it left it).
   const [listTick, setListTick] = useState(0);
+  useKeptAgain("intake:", () => setListTick((tick) => tick + 1));
   // Rows this page has saved, with when, so a list answer that was already on
   // its way during the save cannot paint the old values back.
   const savedRef = useRef(new Map());
@@ -425,6 +448,7 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
           setNotice(t(kind === "status" ? `${P}.statusSaved` : `${P}.noteSaved`, { name: row.name || row.email }));
           // Moves focus only when the saved status took the row out of the filter.
           handOff(started);
+          return true;
         } else if (result?.refusal === "not-found") {
           // Remembered as gone, so a list answer already on its way cannot bring it back.
           savedRef.current.set(row.id, { row: null, at: Date.now() });
@@ -441,6 +465,7 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
         } else {
           replaceRow(result?.request);
           setNotice(t(`${P}.unchanged`));
+          return true;
         }
       } catch (error) {
         if (!refuse(error)) setFailure(failureText(error));
@@ -531,16 +556,14 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
     return true;
   }
 
-  async function founderRow(row, fields, event) {
-    let invited = false;
-    await runBusyWrite(busyWriteRef, `founder:${row.id}`, async () => {
+  async function founderRow(row, fields, event, started) {
+    return runBusyWrite(busyWriteRef, `founder:${row.id}`, async () => {
       setBusy((current) => ({ ...current, [row.id]: "founder" }));
       setNotice(""); setFailure("");
       try {
         const result = await reviewRef.current("founder", { id: row.id, ...fields });
         if (!mountedRef.current) return;
         if (result?.invited === true) {
-          invited = true;
           if (result.request?.id) {
             savedRef.current.set(row.id, { row: result.request, at: Date.now() });
             replaceRow(result.request);
@@ -548,24 +571,24 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
           setSummaryTick((tick) => tick + 1);
           const delivery = ["sent", "failed", "unknown", "unchanged"].includes(result.delivery) ? result.delivery : "unknown";
           setNotice(t(`${P}.founder.delivery.${delivery}`, { invitationId: result.invitationId }));
-        } else {
-          const refusal = ["stopped", "not-found", "not-join", "closed", "email_unavailable", "name_unavailable"].includes(result?.refusal) ? result.refusal : "other";
-          if (refusal === "not-found") {
-            savedRef.current.set(row.id, { row: null, at: Date.now() }); dropRow(row.id);
-          }
-          setFailure(t(`${P}.founder.refusal.${refusal}`));
+          return { invited: true };
         }
+        const refusal = ["stopped", "not-found", "not-join", "closed", "email_unavailable", "name_unavailable"].includes(result?.refusal) ? result.refusal : "other";
+        if (refusal !== "not-found") return { refusal };
+        savedRef.current.set(row.id, { row: null, at: Date.now() });
+        dropRow(row.id);
+        setFailure(t(`${P}.founder.refusal.${refusal}`));
+        handOffFailure(started);
       } catch (error) {
         if (mountedRef.current && !refuse(error)) {
           const refusal = error?.reason === "legal-release-pending" ? "legal"
             : error?.reason === "organization-name-phone" ? "organization-name-phone" : "other";
-          setFailure(t(`${P}.founder.refusal.${refusal}`));
+          return { refusal };
         }
       } finally {
         if (mountedRef.current) setBusy((current) => { const next = { ...current }; delete next[row.id]; return next; });
       }
     }, event);
-    return invited;
   }
 
   async function exportCsv(event) {
@@ -577,7 +600,7 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
         const result = await reviewRef.current("export", filters);
         if (!mountedRef.current) return;
         const rows = Array.isArray(result?.requests) ? result.requests : [];
-        saveCsv(intakeCsv(rows));
+        saveCsv(intakeCsv(rows, lang));
         setNotice(t(result?.truncated === true ? `${P}.exportTruncated` : `${P}.exported`, { count: rows.length }));
       } catch (error) {
         if (mountedRef.current && !refuse(error)) setFailure(failureText(error));
@@ -587,25 +610,26 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
     }, event);
   }
 
-  // Without its intro the head holds only the title (ledger 815).
-  const header = (withIntro) => <WorkspaceCardHead title={withIntro ? null : t("intakeQueue.title")} id={headingId}><header className="xus-cardhead">
+  // Without an intro the head holds only the title. The page has
+  // no intro of its own: the About this page card above already says what the
+  // page is for, and each time carries its own zone.
+  const header = <WorkspaceCardHead title={t("intakeQueue.title")} id={headingId}><header className="xus-cardhead">
     <span className="xus-glyph" aria-hidden="true"><Inbox size={18} /></span>
     <div className="xus-cardhead__copy">
       <WorkspaceCardTitle outline className="xus-cardttl" id={headingId}>{t("intakeQueue.title")}</WorkspaceCardTitle>
-      {withIntro && <p className="xus-cardsub">{t(`${P}.intro`)}</p>}
     </div>
   </header></WorkspaceCardHead>;
 
   if (access) {
     const key = access === "demo" ? `${P}.demoUnavailable` : access === "mfa" ? `${P}.mfaRequired` : `${P}.forbidden`;
     return <article id={SECTION_ID} className={ROOT_CLASS} tabIndex="-1" aria-labelledby={headingId}>
-      {header(false)}
+      {header}
       <p className="xus-note xus-cardbody" role={access === "demo" ? "status" : "alert"}>{t(key)}</p>
     </article>;
   }
 
   return <article id={SECTION_ID} className={ROOT_CLASS} tabIndex="-1" aria-labelledby={headingId}>
-    {header(true)}
+    {header}
     <div className="xus-cardbody xus-verifier xus-form">
       {summary === null && <p className="xus-note" role="status">{t(`${P}.loading`)}</p>}
       {summary?.failed && <p className="xus-note xus-note--error">{t(`${P}.summaryFailed`)}</p>}
@@ -632,7 +656,7 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
       </form>
 
       <p ref={noticeRef} tabIndex={-1} className="xus-note xus-note--success" role="status" aria-live="polite">{notice}</p>
-      {failure && <p className="xus-note xus-note--error" role="alert">{failure}</p>}
+      {failure && <p ref={failureRef} tabIndex={-1} className="xus-note xus-note--error" role="alert">{failure}</p>}
 
       <section className="xus-verifier-list" aria-labelledby={listHeadingId}>
         <h3 className="xus-etitle" id={listHeadingId}>{t(`${P}.listHeading`)}</h3>
@@ -645,11 +669,13 @@ export function PeopleWaitingPage({ requestReview, requestTopicSend = null, save
             onStatus={(item, status, event) => write(item, "status", { status, expectedStatus: item.status }, event)}
             onNote={(item, note, event) => write(item, "note", { note }, event)} />)}
         </ul>}
-        <div className="xus-btnrow xus-verifier-pages">
-          <button className="xus-btn" type="button" disabled={page === 1} onClick={() => setCursors(cursors.slice(0, -1))}>{t(`${P}.newer`)}</button>
+        {/* One page of results, or none, has
+            nowhere to page to, so the pager shows only when there is another. */}
+        {(page > 1 || (list.state === "ready" && list.hasMore)) && <div className="xus-btnrow xus-verifier-pages">
+          <BusyButton className="xus-btn" type="button" disabled={page === 1} disabledReason={t("admin.firstPage")} onClick={() => setCursors(cursors.slice(0, -1))}>{t(`${P}.newer`)}</BusyButton>
           <span className="xus-note">{t(`${P}.page`, { page })}</span>
-          <button className="xus-btn" type="button" disabled={!list.hasMore || list.state !== "ready"} onClick={() => setCursors([...cursors, list.next])}>{t(`${P}.older`)}</button>
-        </div>
+          <BusyButton className="xus-btn" type="button" pending={list.state === "loading"} disabled={!list.hasMore || list.state !== "ready"} disabledReason={list.state === "failed" ? t(failureKey(list.failureKind)) : t("admin.lastPage")} onClick={() => setCursors([...cursors, list.next])}>{t(`${P}.older`)}</BusyButton>
+        </div>}
       </section>
 
       {/* Email an update to a topic's opt-ins (REQ-UG-INTAKE-QUEUE-EMAIL-THE-OPT-IN-LIST-20261118). */}

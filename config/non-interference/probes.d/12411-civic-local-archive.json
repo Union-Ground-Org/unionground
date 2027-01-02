@@ -1,0 +1,21 @@
+{
+  "functions": {
+    "list_archived_civic_local_items(p_org text, p_kind text, p_after_archived_at timestamp with time zone, p_after_id uuid, p_limit integer)": {
+      "reason": "#12411: the batch35 civic chapter, the place archive and an empty cursor pair. The chapter's own archived place (batch 35 fixture) is listed for its officers; tests/civic-local-archive-db.test.js proves another chapter's officer and a member are refused, the official kind and the paging.",
+      "arguments": {
+        "p_org": "@b35__chapter",
+        "p_kind": "place",
+        "p_after_archived_at": null,
+        "p_after_id": null,
+        "p_limit": 50
+      }
+    },
+    "restore_civic_local_item(p_kind text, p_id uuid)": {
+      "reason": "#12411: a chapter officer restores the archived local place of their chapter (batch 35 fixture); the restore is rolled back with the call. Another organization's or another chapter's archived place is refused as a missing one is (42501 officers only). tests/civic-local-archive-db.test.js proves the restore itself, the official kind and the name, place and archived-place refusals.",
+      "arguments": {
+        "p_kind": "place",
+        "p_id": "@b35__archivedPlace"
+      }
+    }
+  }
+}

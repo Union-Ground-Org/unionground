@@ -1,6 +1,7 @@
 import { createClient, processLock } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFailClosedAuthFetch } from './authFetch';
+import { readsAsNoAnswer } from '../lib/fetchNoAnswer';
+import { authRequestFailureKind, createFailClosedAuthFetch, REST_REQUEST_BOUND_MS, REST_REQUEST_TIMED_OUT } from './authFetch';
 
 const backend = 'https://auth-boundary.example.test';
 afterEach(() => vi.useRealTimers());
@@ -49,7 +50,7 @@ describe('real pinned Auth SDK HTTP boundary', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('does not start already-cancelled Auth work or time out non-Auth requests', async () => {
+  it('does not start already-cancelled Auth work or time out storage requests', async () => {
     vi.useFakeTimers();
     const caller = new AbortController();
     caller.abort();
@@ -58,8 +59,8 @@ describe('real pinned Auth SDK HTTP boundary', () => {
     await expect(guarded(`${backend}/auth/v1/user`, { signal: caller.signal })).rejects.toMatchObject({ name: 'AbortError' });
     expect(transport).not.toHaveBeenCalled();
     const init = { signal: new AbortController().signal };
-    await guarded(`${backend}/rest/v1/members`, init);
-    expect(transport).toHaveBeenCalledWith(`${backend}/rest/v1/members`, init);
+    await guarded(`${backend}/storage/v1/object/attachments/a.pdf`, init);
+    expect(transport).toHaveBeenCalledWith(`${backend}/storage/v1/object/attachments/a.pdf`, init);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -104,6 +105,20 @@ describe('real pinned Auth SDK HTTP boundary', () => {
     expect(revoked.error).not.toBeNull();
     expect(revoked.error?.name).not.toBe('AuthSessionMissingError');
   });
+  it.each(Array.from({ length: 100 }, (_, offset) => 400 + offset))(
+    'keeps unreadable HTTP %i out of the outage classification', async (status) => {
+      const transport = vi.fn(async () => new Response('{', { status }));
+      const client = createClient(backend, 'public-test-key', {
+        global: { fetch: createFailClosedAuthFetch(backend, transport) },
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      const { error } = await client.auth.getUser('captured-access-token');
+      expect(error?.name).toBe('AuthUnknownError');
+      expect(authRequestFailureKind(error)).toBe(status === 429 ? 'rate-limited' : null);
+      expect(transport).toHaveBeenCalledOnce();
+      await client.auth.dispose?.();
+    },
+  );
   it('keeps a genuine non-5xx missing-session answer definitive', async () => {
     expect((await clientWith(403, true).auth.getUser('captured-access-token')).error?.name).toBe('AuthSessionMissingError');
   });
@@ -112,5 +127,95 @@ describe('real pinned Auth SDK HTTP boundary', () => {
     const transport = vi.fn(async () => response);
     await expect(createFailClosedAuthFetch(backend, transport)(`${backend}/auth/v1/user`)).rejects.toMatchObject({ status: 507 });
     expect(response.bodyUsed).toBe(false);
+  });
+});
+
+// Record 15119: a database request that never answers ends as a lost answer
+// after a long bound, so a phone form that sent it shows its unconfirmed state
+// with Discard instead of Saving... until the app restarts.
+describe('bounded database requests', () => {
+  const hung = () => {
+    const seen: { signal?: AbortSignal | null } = {};
+    const transport = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      seen.signal = init?.signal;
+      return new Promise<Response>(() => undefined);
+    });
+    return { transport, seen };
+  };
+
+  it('ends a hung request at the bound as a no-answer TypeError and aborts the transport, even when it ignores abort', async () => {
+    vi.useFakeTimers();
+    const { transport, seen } = hung();
+    let outcome: unknown = 'pending';
+    void createFailClosedAuthFetch(backend, transport)(`${backend}/rest/v1/rpc/steward_add_case_note`, { method: 'POST' }).then(
+      () => { outcome = 'resolved'; },
+      (error: unknown) => { outcome = error; },
+    );
+    await vi.advanceTimersByTimeAsync(REST_REQUEST_BOUND_MS - 1);
+    expect(outcome).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBeInstanceOf(TypeError);
+    expect((outcome as Error).message).toBe(REST_REQUEST_TIMED_OUT);
+    expect(readsAsNoAnswer((outcome as Error).message)).toBe(true);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ends with the no-answer TypeError even when the transport rejects as soon as it is aborted', async () => {
+    vi.useFakeTimers();
+    const transport = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => { reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })); });
+    }));
+    let outcome: unknown = 'pending';
+    void createFailClosedAuthFetch(backend, transport)(`${backend}/rest/v1/rpc/add_task_comment`, { method: 'POST' }).then(
+      () => { outcome = 'resolved'; },
+      (error: unknown) => { outcome = error; },
+    );
+    await vi.advanceTimersByTimeAsync(REST_REQUEST_BOUND_MS);
+    expect(outcome).toBeInstanceOf(TypeError);
+    expect((outcome as Error).message).toBe(REST_REQUEST_TIMED_OUT);
+  });
+
+  it('passes a slow answer that comes before the bound through unchanged', async () => {
+    vi.useFakeTimers();
+    let respond!: (response: Response) => void;
+    const transport = vi.fn(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    const pending = createFailClosedAuthFetch(backend, transport)(`${backend}/rest/v1/rpc/open_member_case`, { method: 'POST' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    respond(new Response('{"id":"case-1"}', { status: 200 }));
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: 'case-1' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('forwards the caller\'s cancellation to the transport', async () => {
+    vi.useFakeTimers();
+    const { transport, seen } = hung();
+    const caller = new AbortController();
+    void createFailClosedAuthFetch(backend, transport)(`${backend}/rest/v1/members`, { signal: caller.signal }).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.signal?.aborted).toBe(false);
+    caller.abort();
+    expect(seen.signal?.aborted).toBe(true);
+  });
+
+  it('gives the pinned client a no-answer error, never a refusal, for a hung RPC', async () => {
+    vi.useFakeTimers();
+    const { transport } = hung();
+    const client = createClient(backend, 'public-test-key', {
+      global: { fetch: createFailClosedAuthFetch(backend, transport) },
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const pending = client.rpc('steward_add_case_note', { p_case_id: 'case-1', p_body: 'Called back.' }).then((reply) => reply);
+    // The client reads its session before it sends; start the clock at the send.
+    for (let turn = 0; turn < 100 && transport.mock.calls.length === 0; turn += 1) await vi.advanceTimersByTimeAsync(10);
+    expect(transport).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(REST_REQUEST_BOUND_MS);
+    const reply = await pending;
+    expect(reply).toMatchObject({ data: null, status: 0 });
+    expect(reply.error?.code ?? '').toBe('');
+    expect(readsAsNoAnswer(reply.error?.message ?? '')).toBe(true);
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 });

@@ -17,7 +17,7 @@ export type HandshakeWrites = {
 // same request, transition or share with the key of its first try, so a lost
 // response cannot file a second request or a second shared-document event
 // (SYS-UG-SHARED-RETRY-IDEMPOTENCY-GUARD-20261113). A kept key lasts
-// ten minutes, so a later identical request is a new one (review of #8648).
+// ten minutes, so a later identical request is a new one (#8648).
 export function createHandshakeOperations(writes: HandshakeWrites, randomUUID: () => string, options: OperationKeyOptions = {}) {
   const keys = createOperationKeys(randomUUID, options);
   return {

@@ -1,0 +1,88 @@
+/* Workload History, Stats and Reminders tabs. These rules lived in
+   src/styles.css, where every rule counts toward the full stylesheet's
+   120,000-byte gzip ceiling (scripts/lib/critical-full-styles.mjs); record
+   12881's history rules took Main to 120,043 bytes. A view's own stylesheet
+   ships with that view's chunk instead, so they live here, imported by
+   WorkloadView ahead of its the workspace layout overrides (fern-workload.css), which are more
+   specific and still win. A rule's desktop override moves with it, because
+   this sheet loads after the shared one. */
+
+/* ── History ── */
+.mwl-histhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mwl-histcount { font-size: 12.5px; line-height: 1.45; color: var(--sec); }
+.mwl-histlist { display: flex; flex-direction: column; gap: 11px; }
+.mwl-histrow { display: flex; flex-direction: column; gap: 5px; }
+/* Dates and the receipt in the body face, the
+   receipt named as one; each count a labelled number. */
+.mwl-histwhen, .mwl-histreceipt { font-size: 11.5px; color: var(--sec); }
+.mwl-histline { font-size: 13px; font-weight: 700; line-height: 1.45; color: var(--ink); }
+.mwl-histcounts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.mwl-histcounts__item { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.mwl-histcounts dt { font-size: 12px; font-weight: 500; color: var(--sec); }
+.mwl-histcounts dd { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.mwl-histmeta { font-size: 11.5px; color: var(--sec); }
+.mwl-histnote { font-size: 12px; line-height: 1.45; color: var(--ink); }
+
+/* ── Stats ── */
+.mwl-statshead { min-width: 0; }
+.mwl-statstitle { display: block; font-family: var(--display); font-weight: 800; font-size: 15.5px; color: var(--ink); }
+.mwl-statssub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--sec); }
+
+.mwl-barhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mwl-barhead .mwl-cardtitle { flex: 1 1 auto; }
+.mwl-legend { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--sec); }
+.mwl-bars { display: flex; flex-direction: column; gap: 10px; margin-top: 13px; }
+.mwl-bar { display: flex; align-items: center; gap: 10px; }
+.mwl-bar__label { width: 118px; flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--sec); }
+.mwl-bar__rail { flex: 1; min-width: 0; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.mwl-bar__fill { display: block; height: 100%; border-radius: 4px; background: var(--green-fill); }
+.mwl-bar__val { width: 88px; flex-shrink: 0; text-align: right; font-family: var(--utility); font-size: 11px; color: var(--sec); }
+
+.mwl-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mwl-tiles > :last-child { grid-column: 1 / -1; }
+.mwl-tile { padding: 12px 14px; }
+.mwl-tile__val { display: block; margin-top: 5px; font-family: var(--display); font-weight: 900; font-size: 24px; letter-spacing: var(--ug-fern-tight-tracking, -.02em); color: var(--ink); }
+
+.mwl-cmprow { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--divider); }
+.mwl-cmprow:last-child { border-bottom: 0; }
+.mwl-cmprow__label { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.mwl-cmprow__nums { font-family: var(--utility); font-size: 11px; color: var(--sec); }
+.mwl-cmprow__delta { width: 74px; flex-shrink: 0; text-align: right; font-size: 11.5px; font-weight: 800; }
+.mwl-cmprow__delta--up { color: var(--sg-color-danger); }
+.mwl-cmprow__delta--down { color: var(--success); }
+.mwl-cmprow__delta--par { color: var(--sec); }
+
+.mwl-period { margin: 0; text-align: center; font-size: 11px; color: var(--sec); }
+
+/* ── Reminders ── */
+.mwl-reminder { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.mwl-reminder :is(p, div:where([data-spoken])) { margin: 3px 0 0; color: var(--sec); font-size: 12.5px; line-height: 1.5; }
+.mwl-reminder__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mwl-reminder__sample { flex: none; padding: 4px 8px; border-radius: 99px; background: var(--sg-color-warn-soft); color: var(--amber-ink); font-size: 11px; font-weight: 800; letter-spacing: .06em; }
+.mwl-reminder :is(p, div:where([data-spoken])).mwl-reminder__state { margin: -8px 0 0 27px; }
+.mwl-reminder__grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.mwl-reminder__grid label { display: grid; gap: 6px; color: var(--sec); font-size: 11.5px; font-weight: 800; }
+.mwl-reminder__grid select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: 16px; }
+.mwl-reminder :is(p, div:where([data-spoken])).mwl-reminder__due { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--green-soft); color: var(--green-text); font-weight: 700; }
+.mwl-reminder :is(p, div:where([data-spoken])).mwl-success { margin: 0; color: var(--green-text); font-weight: 800; }
+.mwl-reminder :is(p, div:where([data-spoken])).mwl-error { margin: 0; color: var(--sg-color-danger); }
+
+/* ── Desktop (the reminder grid's two columns; moved with its base rule) ── */
+@media (min-width: 980px) {
+  .mwl-reminder__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* The Stats tab's two panels share their row's
+   height, so "Per-category load" ends level with "Your numbers vs chapter
+   average" instead of about 100px above it. */
+.mwl-body > .mwl-statsgrid { align-items: stretch; }
+
+/* A stepper's number flashes a brand tint for a
+   moment after each press, so the change is seen. Two identical keyframes
+   let each press restart it. Still under Reduce Motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .mwl-stepval[data-pressed="0"] { animation: mwl-stepval-flash-a var(--sg-motion-duration-moderate) var(--sg-motion-ease-standard); }
+  .mwl-stepval[data-pressed="1"] { animation: mwl-stepval-flash-b var(--sg-motion-duration-moderate) var(--sg-motion-ease-standard); }
+}
+@keyframes mwl-stepval-flash-a { from { border-radius: 8px; background: var(--sg-light-brand-tint); } }
+@keyframes mwl-stepval-flash-b { from { border-radius: 8px; background: var(--sg-light-brand-tint); } }

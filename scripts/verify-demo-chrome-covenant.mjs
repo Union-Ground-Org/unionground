@@ -78,7 +78,7 @@ const CHAPTER_TEXT_SELECTORS = Object.freeze([
   ".chapter-rail__meta",
 ]);
 const WORK_TAB_GROUP_SELECTOR = ".tasks-screen .kan-topbar [role='tablist']";
-const COORDINATOR_LABELS = Object.freeze({ en: "Coordinator", es: "Coordinador" });
+const COORDINATOR_LABELS = Object.freeze({ en: "Grievance coordinator", es: "Coordinador/a de quejas" });
 
 function appendDemoQuery() {
   const value = String(process.env.DEMO_COVENANT_APPEND_DEMO ?? "1").trim().toLowerCase();
@@ -482,7 +482,7 @@ export async function observeKeyboardHatActivation(page, { activationKey, timeou
   publishObservation("afterRetoggle", afterRetoggle);
   assertCurrent("keyboard sequence retoggle collection");
   const focusedLabels = [];
-  for (const [key, label] of [[null, "Steward"], ["ArrowDown", "Coordinator"], ["ArrowUp", "Steward"], ["ArrowDown", "Coordinator"]]) {
+  for (const [key, label] of [[null, "Steward"], ["ArrowDown", "Grievance coordinator"], ["ArrowUp", "Steward"], ["ArrowDown", "Grievance coordinator"]]) {
     if (key) {
       await page.keyboard.press(key);
       assertCurrent(`keyboard sequence ${key}`);
@@ -1036,7 +1036,7 @@ async function main() {
       await proveWelcomeSequence(browser, report, activationKey);
     }
     const geometryCases = demoChromeGeometryCases();
-    const personaOrder = new Map(["steward", "member", "coordinator", "advisor", "admin", "vp"]
+    const personaOrder = new Map(["steward", "member", "coordinator", "regional_rep", "advisor", "admin", "vp"]
       .map((hat, index) => [hat, index]));
     for (const language of DEMO_CHROME_COVENANT_LANGUAGES) {
       const languageCases = geometryCases.filter((entry) => entry.language === language)

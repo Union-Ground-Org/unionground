@@ -491,7 +491,7 @@ describe('lifecycle diagnostics wiring', () => {
 });
 
 describe('lifecycle diagnostics never disturb the observed path', () => {
-  // Round-2 Codex review, P2-2: recordLifecycleEvent runs before the member
+  // recordLifecycleEvent runs before the member
   // error handling in the sign-out and attachment paths. A throw here — from a
   // hostile error value, a malformed detail, or a sink that fails — would
   // suppress the failure UI. These prove it is strictly non-throwing.

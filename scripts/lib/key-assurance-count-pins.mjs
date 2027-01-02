@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 import { deriveRelations } from '../account-case-graph-inventory.mjs';
+import { readAccountCaseGraphFks } from './account-case-graph-fks.mjs';
 import { readRlsTableInventory } from './db-contract-tables.mjs';
 
 export function reviewedOwnershipIdentityKeys(fks) {
@@ -28,7 +29,7 @@ export function reviewedKeyAssuranceCounts(fks, graph) {
 }
 export function planKeyAssuranceCountPins(root) {
   const read = path => JSON.parse(readFileSync(join(root, path), 'utf8'));
-  const fks = read('scripts/account-case-graph-fks.json').foreign_keys;
+  const fks = readAccountCaseGraphFks(join(root, 'scripts/account-case-graph-fks.json')).foreign_keys;
   const graph = read('scripts/account-case-graph-review.json');
   const contract = read('scripts/db-contract.json');
   const counts = reviewedKeyAssuranceCounts(fks, graph);

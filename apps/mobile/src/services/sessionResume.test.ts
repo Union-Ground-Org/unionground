@@ -936,8 +936,7 @@ describe('AppProvider foreground boundary', () => {
         setMode('booting');
       }),
       setSession: vi.fn((value: Session) => { published.push({ session: value, rows: [...protectedRows] }); }),
-      lockEnabled: true,
-      setLocked: vi.fn(),
+      lockRestoredSession: vi.fn(),
       SESSION_UNAVAILABLE_ERROR: { offline: 'offline words', assurance: 'assurance words' },
       setError: vi.fn(),
       setAssuranceUnavailable: vi.fn(),
@@ -953,6 +952,7 @@ describe('AppProvider foreground boundary', () => {
     expect(environment.clearProtectedState).toHaveBeenCalledTimes(1);
     expect(environment.setSession).toHaveBeenCalledExactlyOnceWith(persistedSession);
     expect(published).toEqual([{ session: persistedSession, rows: [] }]);
+    expect(environment.lockRestoredSession).toHaveBeenCalledTimes(1);
     expect(environment.setAssuranceUnavailable).toHaveBeenCalledExactlyOnceWith(true, 'assurance');
     expect(mode).toBe('mfaRequired');
     expect(environment.coldReadBounded).toBe(true);
@@ -978,7 +978,9 @@ describe('AppProvider foreground boundary', () => {
     expect(restoreEnd).toBeGreaterThan(restoreStart);
     expect(revalidateStart).toBeGreaterThan(-1);
     expect(restore).toContain('setSession(data.session);');
-    expect(restore).toContain('if (lockEnabled) setLocked(true);');
+    // #14413: the restored session takes the stored lock (and a phone with no
+    // screen lock retires the preference after locking) before revalidation.
+    expect(restore).toContain('setSession(data.session);\n        lockRestoredSession();');
     expect(restore).toContain('await revalidateAuthenticatedSession(data.session);');
     expect(restore).not.toContain('establishSession(data.session');
     expect(restore.indexOf('setSession(data.session);')).toBeLessThan(
@@ -1108,28 +1110,28 @@ describe('AppProvider foreground boundary', () => {
       signOut.indexOf('const signOutTransition = ++sessionTransition.current;'),
     );
     expect(signOut.indexOf('activeUserID.current !== expectedUserID')).toBeLessThan(
-      signOut.indexOf('await purgeAttachmentCacheForSignOut(signOutStillCurrent);'),
+      signOut.indexOf('await server.wait(() => purgeAttachmentCacheForSignOut(signOutStillCurrent));'),
     );
     expect(signOut).toContain("if (mode === 'preview' && (session !== null");
     expect(signOut).toContain('|| observedAuthIdentity.current !== null)) return;');
     expect(signOut).toContain('const signOutStillCurrent = () =>');
     expect(signOut).toContain('sessionTransition.current === signOutTransition');
     expect(signOut).toContain('activeUserID.current === expectedUserID');
-    expect(signOut).toContain('await preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession));');
+    expect(signOut).toContain('await server.wait(() => preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession), (phase) => { requestPhase = phase; }));');
     expect(signOut).toContain('sessionSignOutAttempts.latestSessionFor(signOutAttempt)');
     expect(signOut).toContain('createCapturedSessionRpcClient(pushCleanupSession)');
     expect(signOut).toContain('createCapturedSessionRpcClient(serverCleanupSession)');
-    expect(signOut).toContain('await runLocalSignOutStep(() => revokeAndClearCapturedMobileSession(revocationSession, scope));');
+    expect(signOut).toContain('await runLocalSignOutStep(() => server.wait(() => (revocation = revokeAndClearCapturedMobileSession(revocationSession, scope))));');
     expect(signOut).not.toContain("supabase.auth.signOut({ scope: 'local' })");
 
     const guardedAwaits = [
-      'await purgeAttachmentCacheForSignOut(signOutStillCurrent);',
-      'await preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession));',
-      'await runLocalSignOutStep(() => pauseNativePushRegistration());',
-      'await deleteNativePushInstallationForSignOut(',
-      'await prepareMySignOut(serverCleanupClient, scope, expectedUserID);',
-      'await runLocalSignOutStep(() => clearNativePushPreferenceForSignOut(expectedUserID, signOutStillCurrent));',
-      'await runLocalSignOutStep(() => revokeAndClearCapturedMobileSession(revocationSession, scope));',
+      'await server.wait(() => purgeAttachmentCacheForSignOut(signOutStillCurrent));',
+      'await server.wait(() => preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession), (phase) => { requestPhase = phase; }));',
+      'await runLocalSignOutStep(() => server.wait(() => pauseNativePushRegistration()));',
+      'await server.wait(() => deleteNativePushInstallationForSignOut(',
+      'await server.wait(() => prepareMySignOut(serverCleanupClient, scope, expectedUserID));',
+      'await runLocalSignOutStep(() => server.wait(() => clearNativePushPreferenceForSignOut(expectedUserID, signOutStillCurrent)));',
+      'await runLocalSignOutStep(() => server.wait(() => (revocation = revokeAndClearCapturedMobileSession(revocationSession, scope))));',
       'await clearLocalNotificationPreference().catch(() => undefined);',
     ];
     let searchFrom = 0;
@@ -1322,7 +1324,7 @@ describe('resume attempt ownership between stages', () => {
 
   // The expiry handler closes the predicate itself. A held stage released in
   // the turns between that handler and the resume's own continuation must not
-  // start the next Auth request (G2-02).
+  // start the next Auth request.
   const expiryOffsets = [0, 1, 2, 3, 4, 5];
   const expiryStages: Array<'refresh' | 'user'> = ['refresh', 'user'];
   async function ticks(count: number) { for (let i = 0; i < count; i += 1) await Promise.resolve(); }

@@ -42,3 +42,26 @@ describe("Home has no rewards card for any office", () => {
     }
   });
 });
+
+describe("Home rewards card by office (#6578 finding 41)", () => {
+  it.each([
+    [["steward"], [], []],
+    [[], ["admin"], []],
+    [[], ["vp"], []],
+    [["coordinator"], [], []],
+    [["advisor"], [], []],
+    [[], [], ["admin"]],
+  ])("an officer or organizer gets Home without it (%j %j %j)", (chapterRoles, organizationRoles, roles) => {
+    for (const desktop of [false, true]) {
+      for (const lang of ["en", "es"]) {
+        const { container, unmount } = renderHome(withRoles(chapterRoles, organizationRoles, roles), { desktop, lang });
+        expect(screen.queryByRole("region", { name: catalogue[lang]["today.rewardsStatus"] })).toBeNull();
+        expect(container.querySelector(".home-hero, .home-mobile-overview, .home-chip--tier")).toBeNull();
+        expect(container.textContent).not.toContain(catalogue[lang]["today.weeklyGoal"]);
+        // The rest of Home still renders.
+        expect(container.querySelector(".screen--today")).not.toBeNull();
+        unmount();
+      }
+    }
+  });
+});

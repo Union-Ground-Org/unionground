@@ -9,7 +9,8 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Body, Button, Card, Heading } from '../../components/ui';
+import { Body, Card, Heading } from '../../components/ui';
+import { HomeAccountButton as Button } from '../HomeAccountButton';
 import { passwordIssuedAt } from '../../lib/passwordIssued';
 import { haptics } from '../../services/haptics';
 import { dismissPasswordPrompt, isPasswordPromptDismissed } from '../../services/homeNudges';
@@ -17,10 +18,12 @@ import { useApp } from '../../state/AppProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import { spacing } from '../../theme/tokens';
 import { NEW_PASSWORD_RULE } from '../../../../../src/lib/passwordPolicy.js';
+import { useNativeUi } from '../../lib/useNativeUi';
 
 export function ChoosePasswordNudge({ children = null }: { children?: ReactNode }) {
   const router = useRouter();
   const theme = useTheme();
+  const { t } = useNativeUi();
   const { mode, session } = useApp();
   const userID = mode === 'authenticated' ? session?.user.id ?? null : null;
   const issuedAt = userID ? passwordIssuedAt(session?.user.user_metadata) : null;
@@ -41,14 +44,14 @@ export function ChoosePasswordNudge({ children = null }: { children?: ReactNode 
     <Card>
       <View style={styles.head}>
         <Ionicons name="key-outline" size={18} color={theme.primary} accessibilityElementsHidden />
-        <Heading level={3}>Choose your own password</Heading>
+        <Heading level={3}>{t('Choose your own password')}</Heading>
       </View>
-      <Body muted>You are still signing in with the password we emailed you. Choose one only you know in Account.</Body>
-      <Body>{NEW_PASSWORD_RULE.en}</Body>
+      <Body muted>{t('You are still signing in with the password we emailed you. Choose one only you know in Account.')}</Body>
+      <Body>{t(NEW_PASSWORD_RULE.en as Parameters<typeof t>[0])}</Body>
       <View style={styles.actions}>
-        <Button label="Choose a password" onPress={() => { router.push('/account' as never); }} />
+        <Button label={t('Choose a password')} onPress={() => { router.push('/account' as never); }} />
         <Button
-          label="Not now"
+          label={t('Not now')}
           variant="secondary"
           onPress={() => { void haptics.select(); setAnswer({ userID, issuedAt, dismissed: true }); void dismissPasswordPrompt(userID, issuedAt); }}
         />

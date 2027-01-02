@@ -1,0 +1,236 @@
+.sg-app[data-fern-layout] .fern-forms {
+  --fern-forms-padding: clamp(16px, 3vw, 26px);
+  inline-size: min(100%, var(--ug-wrap));
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  color: var(--sg-light-ink);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.sg-app[data-fern-layout] .fern-forms .mforms-ph {
+  display: flex;
+  align-items: center;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  padding: var(--fern-forms-padding);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-forms .mforms-ph__copy { flex-basis: min(100%, 25rem); padding: 0; }
+.sg-app[data-fern-layout] .fern-forms .mforms-title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(28px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-sub {
+  margin-top: 8px;
+  color: var(--sg-light-brand-tint-2);
+  font: 500 14px/1.55 var(--sg-font-family-body);
+}
+
+.fern-forms .fern-forms__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fern-forms .fern-forms__count {
+  display: grid;
+  gap: 5px;
+  padding: 10px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.fern-forms .fern-forms__count strong {
+  font-size: 27px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.fern-forms .fern-forms__count-label { font-size: 12px; line-height: 1.3; font-weight: 700; }
+
+.sg-app[data-fern-layout] .fern-forms .mforms-assistant {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-assistant:hover { background: var(--sg-light-brand-tint-2); }
+
+.sg-app[data-fern-layout] .fern-forms .mforms-body {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  padding: 16px 0 0;
+}
+
+.sg-app[data-fern-layout] .fern-forms :is(.mforms-shell, .ohf-section, .mforms-editor) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+/* The organization's forms card keeps the same inner padding as the drafts card. */
+.sg-app[data-fern-layout] .fern-forms .ohf-section { padding: var(--fern-forms-padding); }
+.sg-app[data-fern-layout] .fern-forms .fern-forms__start {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.sg-app[data-fern-layout] .fern-forms__start > .mforms-grid:empty { display: none; }
+.fern-forms .fern-forms__drafts,
+.sg-app[data-fern-layout] .fern-forms__start > .mforms-grid {
+  min-width: 0;
+  margin: 0;
+  padding: var(--fern-forms-padding);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-forms .fern-forms__drafts { display: grid; gap: 12px; }
+.sg-app[data-fern-layout] .fern-forms__start > .mforms-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 10px;
+}
+.sg-app[data-fern-layout] .fern-forms__heading {
+  margin: 0 0 3px;
+  color: var(--sg-light-ink);
+  font: 800 18px/1.3 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.02em);
+}
+.fern-forms .fern-forms__start .fern-forms__heading { grid-column: 1 / -1; }
+
+.sg-app[data-fern-layout] .fern-forms :is(.mforms-draft, .mforms-tile, .mforms-svc) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-canvas);
+  color: var(--sg-light-ink);
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-tile {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 14px;
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-tile:hover,
+.sg-app[data-fern-layout] .fern-forms .mforms-tile:active { background: var(--sg-light-brand-tint); }
+.fern-forms .mforms-tile__title {
+  color: var(--sg-light-ink);
+  font: 800 15px/1.35 var(--sg-font-family-display);
+}
+.fern-forms .mforms-tile__blurb { color: var(--sg-light-ink-2); font-size: 13px; }
+.fern-forms :is(.mforms-tile__icon, .mforms-draft__icon, .mforms-row__icon, .mforms-svc__icon) {
+  display: grid;
+  inline-size: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-draft {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 9px 10px;
+  padding: 12px;
+}
+.fern-forms .mforms-draft > :nth-child(n + 3) { grid-column: 2; }
+.fern-forms .mforms-draft > .mforms-btn { justify-self: start; }
+.fern-forms .mforms-row-meta { color: var(--sg-light-ink-2); }
+.fern-forms .mforms-warn { color: var(--sg-light-due); }
+.fern-forms :is(.mforms-cardhead__title, .mforms-chip, .ftm-kicker) { text-transform: none; letter-spacing: normal; }
+
+.fern-forms .fern-forms__draft-meter {
+  display: block;
+  height: 6px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-fill-2);
+}
+.fern-forms .fern-forms__draft-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sg-light-brand);
+}
+
+.sg-app[data-fern-layout] .fern-forms .mforms-editor {
+  --mforms-close-min: 48px;
+  inline-size: min(100%, 58rem);
+  margin: 16px auto 0;
+  padding: var(--fern-forms-padding);
+}
+.fern-forms .mforms-editor__toolbar,
+.fern-forms .mforms-editor__footer { flex-wrap: wrap; }
+.fern-forms .mforms-editor__step {
+  padding: 12px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.fern-forms .mforms-step-heading { color: var(--sg-light-ink); }
+.sg-app[data-fern-layout] .fern-forms .mforms-step-track {
+  --track: var(--sg-light-card);
+  box-shadow: inset 0 0 0 1px var(--sg-light-brand);
+}
+.fern-forms .mforms-editor__fields { --border: var(--sg-light-line-strong); }
+
+.sg-app[data-fern-layout] .fern-forms :is(.mforms-btn, .outline-pill, .dialog-primary, .ftm-btn) {
+  max-width: 100%;
+  min-height: 48px;
+  white-space: normal;
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-btn--primary {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+.sg-app[data-fern-layout] .fern-forms :is(.mforms-tile, .mforms-btn, .outline-pill, .dialog-primary, .ftm-btn, .mforms-assistant, .mforms-title):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] .fern-forms .mforms-ph :is(.mforms-assistant, .mforms-title):focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+
+/* In progress (with Archived
+   drafts in it) and Start a form are one column at every width; the two-column
+   row left one column ending far above the other. */
+@media (prefers-reduced-motion: no-preference) {
+  .fern-forms :is(.mforms-ph, .fern-forms__drafts, .mforms-grid, .mforms-editor) { animation: fern-forms-rise 220ms ease-out backwards; }
+  .fern-forms .mforms-grid { animation-delay: 35ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fern-forms .mforms-tile { transition: none; }
+}
+@keyframes fern-forms-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* A form tile is a button, and a button centres its
+   content, so a tile with a two-line description lifted its title above its
+   neighbours'. Every tile's content starts at the top. Both themes. */
+.mforms-grid > .mforms-tile { display: grid; align-content: start; }
+
+/* In this theme a form
+   tile is a button that starts the form, so it keeps the strong line. */
+.sg-app[data-workspace-theme="union-ground"] .fern-forms .mforms-tile {
+  border-color: var(--sg-light-line-strong);
+}

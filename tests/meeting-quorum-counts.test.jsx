@@ -4,17 +4,20 @@
 // only; the live proof of the gate and the counts is
 // tests/meeting-quorum-counts-db.test.js.
 import { readdirSync, readFileSync } from "node:fs";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectHeldWriteFocus, expectPendingFocus } from "./helpers/busyWriteFocus.js";
 import { openPastEvents } from "./helpers/openPastEvents.js";
 import { EventAuthoringCard } from "../src/components/EventAuthoringCard.jsx";
-import { meetingUnderWay, nextQuorumBoundary, QUORUM_REFRESH_MS, QuorumEditor, QuorumLine, useEventQuorum } from "../src/components/EventQuorum.jsx";
+import { meetingUnderWay, nextQuorumBoundary, QUORUM_READ_DEADLINE_MS, QUORUM_REFRESH_MS, QuorumEditor, QuorumLine, useEventQuorum } from "../src/components/EventQuorum.jsx";
 import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { loadMemberEventQuorum, setMemberEventQuorum } from "../src/lib/memberApi.js";
 import { EventsView } from "../src/views/EventsView.jsx";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const MIGRATION = "supabase/migrations/20261030224500_meeting_quorum_counts.sql";
 const STARTS = "2026-07-30T18:00:00Z";
@@ -39,8 +42,8 @@ describe("quorum copy", () => {
   it("reads the count and the reached state in English and Spanish", () => {
     expect(t("en", "eventQuorum.count", { present: 12, quorum: 20 })).toBe("12 of 20 for quorum");
     expect(t("es", "eventQuorum.count", { present: 12, quorum: 20 })).toBe("12 de 20 para el quórum");
-    expect(t("en", "eventQuorum.reached", { present: 21, quorum: 20 })).toBe("Quorum reached: 21 of 20");
-    expect(t("es", "eventQuorum.reached", { present: 21, quorum: 20 })).toBe("Quórum alcanzado: 21 de 20");
+    expect(t("en", "eventQuorum.reached", { present: 21, quorum: 20 })).toBe("Quorum reached: 21 present, 20 needed");
+    expect(t("es", "eventQuorum.reached", { present: 21, quorum: 20 })).toBe("Quórum alcanzado: 21 presentes, se necesitaban 20");
     for (const key of ["label", "help", "save", "saveNamed", "saved", "cleared", "failed", "invalid"]) {
       const english = t("en", `eventQuorum.${key}`, { title: "X" });
       const spanish = t("es", `eventQuorum.${key}`, { title: "X" });
@@ -51,14 +54,14 @@ describe("quorum copy", () => {
 
   it("shows nothing without a quorum and the two numbers with one", () => {
     const { rerender } = render(inLang("en", <QuorumLine status={null} />));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(SPOKEN)).toBeNull();
     rerender(inLang("en", <QuorumLine status={{ quorum: null, checkedIn: 3 }} />));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(SPOKEN)).toBeNull();
     rerender(inLang("es", <QuorumLine status={{ quorum: 20, checkedIn: 12 }} />));
-    expect(screen.getByRole("status")).toHaveTextContent("12 de 20 para el quórum");
-    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("12 de 20 para el quórum");
+    expect(screen.getByText(SPOKEN)).toHaveAttribute("aria-live", "polite");
     rerender(inLang("en", <QuorumLine status={{ quorum: 20, checkedIn: 20 }} />));
-    expect(screen.getByRole("status")).toHaveTextContent("Quorum reached: 20 of 20");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Quorum reached: 20 present, 20 needed");
   });
 });
 
@@ -104,15 +107,15 @@ describe("useEventQuorum", () => {
     render(inLang(lang, <HookProbe load={load} events={[meeting, rally]} />));
     await act(async () => {});
     expect(load).toHaveBeenCalledWith([meeting.id]);
-    expect(screen.getByRole("status")).toHaveTextContent(previous);
-    expect(screen.getByRole("status")).not.toHaveTextContent(stale);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(previous);
+    expect(screen.getByText(SPOKEN)).not.toHaveTextContent(stale);
     await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_REFRESH_MS); });
     expect(load).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("status")).toHaveTextContent(previous);
-    expect(screen.getByRole("status")).toHaveTextContent(stale);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(previous);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(stale);
     await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_REFRESH_MS); });
-    expect(screen.getByRole("status")).toHaveTextContent(updated);
-    expect(screen.getByRole("status")).not.toHaveTextContent(stale);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(updated);
+    expect(screen.getByText(SPOKEN)).not.toHaveTextContent(stale);
   });
 
   it("starts live re-reads when a window opens on a desk left open, for the live meetings only, and stops when it closes", async () => {
@@ -130,12 +133,30 @@ describe("useEventQuorum", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_REFRESH_MS); });
     expect(load).toHaveBeenLastCalledWith([meeting.id]);
-    expect(screen.getByRole("status")).toHaveTextContent("7 of 20 for quorum");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("7 of 20 for quorum");
     await act(async () => { await vi.advanceTimersByTimeAsync(5 * hour); });
     await act(async () => {});
     const calls = load.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_REFRESH_MS * 4); });
     expect(load).toHaveBeenCalledTimes(calls);
+  });
+
+  // Tooling ledger 838: a refresh that hangs instead of failing ends at the
+  // read deadline and marks the shown count as possibly out of date.
+  it("marks the last count stale when a refresh hangs past its deadline", async () => {
+    vi.useFakeTimers({ now: Date.parse(STARTS) });
+    const load = vi.fn()
+      .mockResolvedValueOnce(new Map([[meeting.id, { quorum: 20, checkedIn: 12 }]]))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    render(inLang("en", <HookProbe load={load} events={[meeting]} />));
+    await act(async () => {});
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("12 of 20 for quorum");
+    await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_REFRESH_MS); });
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(SPOKEN)).not.toHaveTextContent("The count may be out of date.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_READ_DEADLINE_MS); });
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("12 of 20 for quorum");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("The count may be out of date.");
   });
 
   it("drops a meeting whose quorum a later read no longer returns", async () => {
@@ -145,9 +166,9 @@ describe("useEventQuorum", () => {
       .mockResolvedValue(new Map());
     render(inLang("en", <HookProbe load={load} events={[meeting]} />));
     await act(async () => {});
-    expect(screen.getByRole("status")).toHaveTextContent("12 of 20 for quorum");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("12 of 20 for quorum");
     await act(async () => { await vi.advanceTimersByTimeAsync(QUORUM_REFRESH_MS); });
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(SPOKEN)).toBeNull();
   });
 
   it("reads once when no meeting is under way, and not at all without a loader", async () => {
@@ -168,9 +189,9 @@ describe("useEventQuorum", () => {
       .mockResolvedValueOnce(new Map([[meeting.id, { quorum: 20, checkedIn: 15 }]]));
     const { rerender } = render(inLang("en", <HookProbe load={load} events={[meeting]} />));
     rerender(inLang("en", <HookProbe load={load} events={[meeting, { ...meeting, id: "second" }]} />));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("15 of 20 for quorum"));
+    await waitFor(() => expect(screen.getByText(SPOKEN)).toHaveTextContent("15 of 20 for quorum"));
     await act(async () => { resolveFirst(new Map([[meeting.id, { quorum: 20, checkedIn: 2 }]])); });
-    expect(screen.getByRole("status")).toHaveTextContent("15 of 20 for quorum");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("15 of 20 for quorum");
   });
 });
 
@@ -180,7 +201,8 @@ describe("QuorumEditor", () => {
     const { rerender } = render(inLang("en", <QuorumEditor event={meeting} quorum={null} onSave={onSave} />));
     const input = screen.getByLabelText("Quorum (workers needed present)");
     const save = screen.getByRole("button", { name: "Save quorum for Member meeting" });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("No changes to save.")).toBeInTheDocument();
     for (const bad of ["0", "2.5", "100001"]) {
       fireEvent.change(input, { target: { value: bad } });
       expect(input).toHaveAttribute("aria-invalid", "true");
@@ -190,12 +212,12 @@ describe("QuorumEditor", () => {
     fireEvent.change(input, { target: { value: "20" } });
     expect(input).not.toHaveAttribute("aria-invalid");
     fireEvent.click(save);
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith(meeting.id, 20));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(meeting.id, 20, expect.any(Function)));
     rerender(inLang("en", <QuorumEditor event={meeting} quorum={20} onSave={onSave} />));
     expect(input).toHaveValue(20);
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.click(save);
-    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(meeting.id, null));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(meeting.id, null, expect.any(Function)));
   });
 
   it("says so when the save fails", async () => {
@@ -208,9 +230,9 @@ describe("QuorumEditor", () => {
 });
 
 describe("staff Events desk", () => {
-  function renderDesk(api) {
+  function renderDesk(api, lang = "en") {
     const onNotice = vi.fn();
-    render(inLang("en", <EventAuthoringCard events={[meeting, rally, cancelled]} api={api} onNotice={onNotice} reload={vi.fn()} chapterName="Cedar Ridge Care Services" />));
+    render(inLang(lang, <EventAuthoringCard events={[meeting, rally, cancelled]} api={api} onNotice={onNotice} reload={vi.fn()} chapterName="Cedar Ridge Care Services" />));
     openPastEvents();
     return onNotice;
   }
@@ -220,7 +242,7 @@ describe("staff Events desk", () => {
   // quorum save bumps the event's version, so an open agenda editor adopts it
   // and the list is re-read; the next save is not refused as changed.
 
-  // Gate round 3 on #7029: after another tab's undo the open forms are
+  // #7029: after another tab's undo the open forms are
   // stale; a quorum save must not hand them a version that hides that.
   it.each([
     ["agenda", async () => {
@@ -242,6 +264,7 @@ describe("staff Events desk", () => {
     render(inLang("en", <EventAuthoringCard events={[{ ...meeting, version: 8 }]} api={api} onNotice={vi.fn()} reload={vi.fn()} chapterName="Cedar Ridge Care Services" />));
     openPastEvents();
     fireEvent.click(screen.getByRole("button", { name: open }));
+    fireEvent.click(screen.getByLabelText("Meeting tools for Member meeting"));
     fireEvent.change(screen.getByLabelText("Quorum (workers needed present)"), { target: { value: "15" } });
     fireEvent.click(screen.getByRole("button", { name: "Save quorum for Member meeting" }));
     await waitFor(() => expect(api.setEventQuorum).toHaveBeenCalled());
@@ -250,7 +273,67 @@ describe("staff Events desk", () => {
     else await waitFor(() => expect(api.setEventAgenda).toHaveBeenCalledWith(meeting.id, "1. Roll call", 8));
   });
 
+  it.each(["en", "es"])("confirms quorum changes beside Save in %s, before the count refresh finishes", async (lang) => {
+    let resolveCount;
+    const api = {
+      loadEventQuorum: vi.fn()
+        .mockResolvedValueOnce(new Map())
+        .mockImplementationOnce(() => new Promise(resolve => { resolveCount = resolve; }))
+        .mockResolvedValue(new Map()),
+      setEventQuorum: vi.fn().mockResolvedValue({ changed: true }),
+    };
+    const onNotice = renderDesk(api, lang);
+    await waitFor(() => expect(api.loadEventQuorum).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByLabelText(t(lang, "admin.eventToolsFor", { title: meeting.title })));
+    const input = screen.getByLabelText(t(lang, "eventQuorum.label"));
+    const save = screen.getByRole("button", { name: t(lang, "eventQuorum.saveNamed", { title: meeting.title }) });
+    const editor = within(save.closest("form"));
+    fireEvent.change(input, { target: { value: "15" } });
+    fireEvent.click(save);
+    expect(await editor.findByText(SPOKEN)).toHaveTextContent(t(lang, "eventQuorum.saved"));
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(api.setEventQuorum).toHaveBeenCalledWith(meeting.id, 15);
+    await act(async () => { resolveCount(new Map([[meeting.id, { quorum: 15, checkedIn: 12 }]])); });
+    expect(await screen.findByText(t(lang, "eventQuorum.count", { present: 12, quorum: 15 }))).toBeInTheDocument();
 
+    fireEvent.change(input, { target: { value: "" } });
+    expect(editor.queryByText(SPOKEN)).toBeNull();
+    fireEvent.click(save);
+    expect(await editor.findByText(SPOKEN)).toHaveTextContent(t(lang, "eventQuorum.cleared"));
+    expect(api.setEventQuorum).toHaveBeenLastCalledWith(meeting.id, null);
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("drops the count at once when a meeting is edited into a deadline, even if a late read still names it", async () => {
+    let resolveLate;
+    const api = {
+      loadEventQuorum: vi.fn()
+        .mockResolvedValueOnce(new Map([[meeting.id, { quorum: 20, checkedIn: 0 }]]))
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }))
+        .mockResolvedValue(new Map()),
+      setEventQuorum: vi.fn(),
+    };
+    const props = { api, onNotice: vi.fn(), reload: vi.fn(), chapterName: "Harborview Care United" };
+    const { rerender } = render(inLang("en", <EventAuthoringCard events={[meeting]} {...props} />));
+    openPastEvents();
+    expect(await screen.findByText("0 of 20 for quorum")).toBeInTheDocument();
+    // A second meeting starts a read that will answer late for both ids.
+    const second = { ...meeting, id: "second", title: "Second meeting" };
+    rerender(inLang("en", <EventAuthoringCard events={[meeting, second]} {...props} />));
+    await waitFor(() => expect(api.loadEventQuorum).toHaveBeenCalledTimes(2));
+    const deadline = { ...meeting, eventKind: "deadline", startsAt: null, eventDate: "2026-08-01" };
+    rerender(inLang("en", <EventAuthoringCard events={[deadline, second]} {...props} />));
+    expect(screen.queryByText("0 of 20 for quorum")).toBeNull();
+    await act(async () => { resolveLate(new Map([[meeting.id, { quorum: 20, checkedIn: 0 }]])); });
+    expect(screen.queryByText("0 of 20 for quorum")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save quorum for Worker meeting" })).toBeNull();
+  });
+
+  it("shows the count without a control when the desk cannot write the quorum", async () => {
+    renderDesk({ loadEventQuorum: vi.fn().mockResolvedValue(new Map([[meeting.id, { quorum: 20, checkedIn: 21 }]])) });
+    expect(await screen.findByText("Quorum reached: 21 present, 20 needed")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Quorum (workers needed present)")).toBeNull();
+  });
 
 });
 

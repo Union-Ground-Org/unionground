@@ -27,7 +27,7 @@ vi.mock('./ui', () => ({
 }));
 
 const { SupportLink } = await import('./SupportLink');
-const { supportEmail } = await import('../lib/supportContact');
+const { supportEmail, supportLinkCopy } = await import('../lib/supportContact');
 
 let container: HTMLDivElement;
 let root: Root;
@@ -102,6 +102,22 @@ describe.skipIf(supportEmail === null)('SupportLink', () => {
     expect(link().textContent).toBe('Help and support');
     await act(async () => { link().click(); });
     expect(mocks.openURL).toHaveBeenCalledWith('mailto:support@unionground.example');
+  });
+
+  // Audit g6-029 (record #12767): in the sign-in footer row the notice was
+  // drawn inside the link's row item and cut to "Union Ground could not". With
+  // onFailure the caller gets the whole sentence to show at full width, and
+  // nothing is drawn inside the row; a later success clears it.
+  it('hands the mail failure to a caller that places it, and draws none in the row', async () => {
+    const onFailure = vi.fn<(message: string | null) => void>();
+    mocks.openURL.mockRejectedValueOnce(new Error('no mail app'));
+    act(() => { root.render(createElement(SupportLink, { variant: 'footer', onFailure })); });
+    await act(async () => { link().click(); });
+    expect(onFailure).toHaveBeenLastCalledWith(supportLinkCopy.en.openFailure);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    mocks.openURL.mockResolvedValueOnce(true);
+    await act(async () => { link().click(); });
+    expect(onFailure).toHaveBeenLastCalledWith(null);
   });
 
   it('speaks Spanish copy when asked', () => {

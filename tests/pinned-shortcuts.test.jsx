@@ -82,8 +82,8 @@ describe("Pinned shortcuts", () => {
     expect(neutral).toBeTruthy();
     expect(glyphOf("My issues")).not.toBe(neutral);
     expect(glyphOf("Home")).not.toBe(neutral);
-    expect(glyphOf("Organization network")).not.toBe(neutral);
-    expect(glyphOf("Home")).not.toBe(glyphOf("Organization network"));
+    expect(glyphOf("Coordination and network")).not.toBe(neutral);
+    expect(glyphOf("Home")).not.toBe(glyphOf("Coordination and network"));
   });
 
   it("renders the steward persona defaults when the member has no saved shortcuts", () => {
@@ -98,7 +98,7 @@ describe("Pinned shortcuts", () => {
     ]);
     expect(within(nav).getByRole("button", { name: "Union Ground Guide" })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: "Voting" })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole("link", { name: "Know your rights" })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Know your rights guide" })).not.toBeInTheDocument();
   });
 
   it("seeds the editor and the saved array from the steward defaults", () => {

@@ -1,47 +1,47 @@
 {
   "private.mi1_write_tenant_audit": {
-    "source_sha256": "9031dfb6565334a75e3e846e83eb7aa846af7d30b924dab6ac63ae8ff10224d0",
-    "reason": "Append-only audit insert; guarded statement and row gates retain exclusive admission outside an already admitted reader."
+    "source_sha256": "9212fd903cce1a778941023180109697b2a7051ad8ec3b23a504a93285a0295f",
+    "reason": "Append-only audit insert; guarded statement and row gates retain exclusive admission outside an already admitted reader. #9687 unit 2 (20261202234440) compares the audit organization with private.current_mobile_staff_organization() (the same organization whenever the profile names a chapter); everything else is unchanged."
   },
   "public.get_organization_analytics_snapshot": {
-    "source_sha256": "ec4b980014f64a3418341d755a372ca16dc0756145b266a4a4a93d00bff7e61a",
-    "reason": "#4807 adds only a read-only organization-kind refusal after the existing shared read and full-session gates. The two reviewed audit INSERT targets and their guards remain byte-identical. #6665 adds only scope/identity predicates on case and member reads; the shared entry and audit mutation targets are unchanged. #9556 (20261123061000) reads the caller's readable cases once through private.organization_analytics_readable_cases (STABLE, same snapshot); the shared entry, gates and the two audit INSERT targets are unchanged."
+    "source_sha256": "1075df9243f19be2e390d7acc125ea3ebda964d5c7c51430fbc12bae6c39c906",
+    "reason": "#4807 adds only a read-only organization-kind refusal after the existing shared read and full-session gates. The two reviewed audit INSERT targets and their guards remain byte-identical. #6665 adds only scope/identity predicates on case and member reads; the shared entry and audit mutation targets are unchanged. #9556 (20261123061000) reads the caller's readable cases once through private.organization_analytics_readable_cases (STABLE, same snapshot); the shared entry, gates and the two audit INSERT targets are unchanged. #10095 (20261125160302) changes only the stewardCount expressions (exact, published when the member total rounded down to 5 less the stewards reaches the floor); the shared entry, gates and the two audit INSERT targets are unchanged. #9687 unit 2 (20261202234440) reads the organization through private.mi1_require_staff_organization() (private.mi1_require_selected_organization() on private.current_mobile_staff_organization()); the shared entry, gates and the two audit INSERT targets are unchanged. #14556 adds regional_rep to the accepted roles only; lock order and audit writes are unchanged. #15725 (20261221067139): the average engagement is sent in whole points; its reads and admission are unchanged. #15809 adds only the read-only membership key, with grouped chapter counts and overlap and 90-day complement checks inside the same statement; the shared entry, gates and the two audit INSERT targets are unchanged."
   },
   "public.get_organization_analytics_workspace": {
-    "source_sha256": "62da39632d17daa263f9a34153430a356ca0e8adf5c54027e1d9944d7f3191c4",
-    "reason": "#4807 adds only a read-only platform-kind refusal after the existing shared read/full-session gates. #6607 (20261030210000) reads the caller's organization advisor/admin/vp role and staff chapters once, after the same gates, so those callers skip the per-case predicate; both reads are pure functions of the caller. All authorization and audit writes remain unchanged. #6690 (20261101020040) excludes another person’s hidden Pulse score from the existing named member roster; self reads, read-admission locks and both tenant audit writes are unchanged. #6665 adds only scope/identity predicates on case and member reads, and keeps the #6607 organization-reader shortcut only for unscoped callers on cases without identity privacy; the shared entry and audit mutation targets are unchanged. #6774 (20261102180000) keeps a hidden-score member’s row and nulls only its activity-derived fields, and reads no engagement events for that member; the opening shared read/full-session gates, the case reads and both tenant audit writes are unchanged. #7010 (20261104073000) adds only predicates on chapter_health_snapshots.member_count to the chapter health score, drivers, trend and dataset reads; the opening gates, case reads and both tenant audit writes are unchanged. #8589 round 1 (20261113115000) limits the named member roster of a caller admitted only by an organization steward grant to the members their steward assignments cover, read from steward_assignment_scopes and unit/committee membership; the opening shared read/full-session gates, the case reads and both tenant audit writes are unchanged. #8589 round 2 counts only live, unscoped chapter-level higher roles as whole-chapter roster coverage and checks scoped coordinator and advisor grants per member; gates, case reads and audit writes are unchanged. #9446 part 4a (20261123104000) changes only the overdue count's day: a case is overdue once its deadline has passed in the zone it was set in (private.local_day(cs.time_zone, generated)), not on the session date; the opening shared read/full-session gates, the case reads and both tenant audit writes are unchanged."
+    "source_sha256": "4088a623b78e374f34ca02fe75de6a9585164514367a8354676de1076f8179b9",
+    "reason": "#4807 adds only a read-only platform-kind refusal after the existing shared read/full-session gates. #6607 (20261030210000) reads the caller's organization advisor/admin/vp role and staff chapters once, after the same gates, so those callers skip the per-case predicate; both reads are pure functions of the caller. All authorization and audit writes remain unchanged. #6690 (20261101020040) excludes another person’s hidden Pulse score from the existing named member roster; self reads, read-admission locks and both tenant audit writes are unchanged. #6665 adds only scope/identity predicates on case and member reads, and keeps the #6607 organization-reader shortcut only for unscoped callers on cases without identity privacy; the shared entry and audit mutation targets are unchanged. #6774 (20261102180000) keeps a hidden-score member’s row and nulls only its activity-derived fields, and reads no engagement events for that member; the opening shared read/full-session gates, the case reads and both tenant audit writes are unchanged. #7010 (20261104073000) adds only predicates on chapter_health_snapshots.member_count to the chapter health score, drivers, trend and dataset reads; the opening gates, case reads and both tenant audit writes are unchanged. #8589 (20261113115000) limits the named member roster of a caller admitted only by an organization steward grant to the members their steward assignments cover, read from steward_assignment_scopes and unit/committee membership; the opening shared read/full-session gates, the case reads and both tenant audit writes are unchanged. #8589 counts only live, unscoped chapter-level higher roles as whole-chapter roster coverage and checks scoped coordinator and advisor grants per member; gates, case reads and audit writes are unchanged. #9446 part 4a (20261123104000) changes only the overdue count's day: a case is overdue once its deadline has passed in the zone it was set in (private.local_day(cs.time_zone, generated)), not on the session date; the opening shared read/full-session gates, the case reads and both tenant audit writes are unchanged. Part 4c of #9446 reads the named roster's committee window on each committee's chapter day (private.chapter_local_day); the opening gates and both audit writes are unchanged. #12411 (20261206060000) adds only an archived_at is null predicate to the layout list; the opening gates, case reads and both tenant audit writes are unchanged. #9491 S3 (20261209112500) adds only the chapters a Steward group anchor reaches to the roster-limited carry-over chapter list, after the same gates; no write target changes. #13809 (20261211144500): reads full active chapter populations and steward assignments, then narrows named rows to chapters of at most 25 or covering stewardship. The opening shared read/full-session gates, case authorization, aggregate branches and tenant audit write target are unchanged. #14556 adds regional_rep to the accepted roles only; lock order and audit writes are unchanged. #14655 (20261218185000): the Advisor no longer clears a case restriction here (restricted_oversight / org_restricted_reader, Admin and VP; get_advisor_desk_trends adds the restrictedOpen count); still read admission first, then only reads. #14682: reads effective timed chapter authority under the same locks; no additional writes. #9491 10A (20261221034000) adds only the chapters a Coordinator's or President's group assignment reaches, after the same gates; no write target changes."
   },
   "public.get_organization_coordination_extensions": {
-    "source_sha256": "b1f4dc5c2b13d7618d8f74a7fcbe16506c89eaed63d464ecbf96851329e92831",
-    "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission."
+    "source_sha256": "de16f1e6921def30e3f81225daf9329cd7aac290530c324db19b44b8a58ba59c",
+    "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission. #9687 unit 2 (20261202234440) takes the organization from private.current_mobile_staff_organization(); authorization and the two audit INSERT targets are unchanged. #15743 (large_chapters_read_and_notify_in_time): works out which records the caller may read once through a read-only helper; the shared entry, authorization and the two audit INSERT targets are unchanged."
   },
   "public.get_member_message_actions": {
     "source_sha256": "147bdee040457a72081b68b89b96d47c887986290af813323e3301171c221058",
     "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission."
   },
   "public.get_member_message_reply_counts": {
-    "source_sha256": "efe4e59fe6693558815367310a4d224abd703315e90efac155d9be91670e1aa1",
-    "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission. Re-emitted by 20261104111500 (REQ-UG-LEARNING-PERIOD-MESSAGES-NOTICES-INVITES-EXPORTS-20261103) only to skip a message whose own-message removal is held during the learning period; the gate, authorization and admission are unchanged."
+    "source_sha256": "2767db6016ba432c6cd8b24ebc50db2b1b3429a78a1deb7ffa9f80c796469b4f",
+    "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission. Re-emitted by 20261104111500 (REQ-UNIONGROUND-LEARNING-PERIOD-MESSAGES-NOTICES-INVITES-EXPORTS-20261103) only to skip a message whose own-message removal is held during the learning period; the gate, authorization and admission are unchanged. Re-emitted by the block in chapter channels (#16465) only to leave the replies of people the reader blocked out of a channel count; it reads, and writes nothing."
   },
   "public.get_member_message_replies": {
-    "source_sha256": "7fc25378f85d502ad1cf440a135faed8d0b7f1f8fe6c9eb720845ea501559cc8",
-    "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission. Re-emitted by 20261104111500 (REQ-UG-LEARNING-PERIOD-MESSAGES-NOTICES-INVITES-EXPORTS-20261103) only to skip a message whose own-message removal is held during the learning period; the gate, authorization and admission are unchanged."
+    "source_sha256": "d82c07073c35b29f226912cdede27f08e7523c204c5972d4efb18ab5b0377f82",
+    "reason": "Reader with unchanged authorization; only the two reviewed audit INSERT targets may mutate under shared admission. Re-emitted by 20261104111500 (REQ-UNIONGROUND-LEARNING-PERIOD-MESSAGES-NOTICES-INVITES-EXPORTS-20261103) only to skip a message whose own-message removal is held during the learning period; the gate, authorization and admission are unchanged. Re-emitted by the channel post removal (#15919) only to add removed_at to a channel post and its replies. Re-emitted by the author of channel replies (#16428) only to add author_id to a channel post and its replies. Re-emitted by the block in chapter channels (#16465) only to mark a channel post whose author the reader blocked; it reads, and writes nothing."
   },
   "private.lock_case_graph_statement": {
-    "source_sha256": "21573f076da9f85351f5f24be9a4246b79824b25150cd188b56ec7fe4ce2f9f0",
-    "reason": "Existing audit INSERT exception retained. Tagged telemetry permits only inserts into the three telemetry targets and counter updates; every other statement remains exclusive."
+    "source_sha256": "fd4a4ffc36d8f3a41ee1351397c5522e9d10fb9ab52e486ead010902b5661800",
+    "reason": "Existing audit INSERT exception retained. Tagged telemetry permits only inserts into the three telemetry targets and counter updates; every other statement remains exclusive. #12895 (20261206104030) adds one exception: an admitted reader's INSERT or UPDATE on private.pulse_release_partitions and INSERT on private.pulse_member_action_months and private.pulse_activity_weeks skip the graph lock; DELETE and every other table keep it. #12684 (20261209122000) adds private.pulse_casework_frozen_weeks to the admitted reader's INSERT list. #14781 (20261218254000) adds an admitted reader's INSERT on private.workload_report_periods (anonymous frozen chapter periods, no account or case id) to the Pulse list. #13551 (20261221067139) adds an admitted reader's INSERT on private.pulse_answer_keys and private.pulse_answers (stored Pulse answers and their chapter salt, no account or case id)."
   },
   "private.lock_case_graph_row_keys": {
-    "source_sha256": "e9321817f68a0bccbf0ca6bf8266388316c3cba0d2656e37f777f947d21fa985",
-    "reason": "Existing audit INSERT exception retained. Tagged telemetry is limited to caller page events, unreviewed current service failure records and immutable-key +1 page counters. Every other row mutation takes the exclusive graph lock, then identity/case locks for bare and braced catalogue arguments (#6356), at most 256 per transaction."
+    "source_sha256": "33e6963811c0951dbf9ba9bda04242b57aea3633010d51f90f79a6875b2be6e5",
+    "reason": "Existing audit INSERT exception retained. Tagged telemetry is limited to caller page events, unreviewed current service failure records and immutable-key +1 page counters. Every other row mutation takes the exclusive graph lock, then identity/case locks for bare and braced catalogue arguments (#6356), at most 256 per transaction. #12895 (20261206104030) adds the same Pulse state exception as the statement gate: an admitted reader's INSERT or UPDATE on private.pulse_release_partitions and INSERT on the two Pulse period tables, whose row-key triggers name no columns, take no graph lock. #12684 (20261209122000) adds one more: an admitted reader's INSERT on private.pulse_casework_frozen_weeks whose one account key, reader_id, is the caller (already held against deletion by the shared admission) takes no graph or row-key lock. #14781 (20261218254000) adds an admitted reader's INSERT on private.workload_report_periods (no account or case keys) to the Pulse list. #13551 (20261221067139) adds an admitted reader's INSERT on private.pulse_answer_keys and private.pulse_answers (stored Pulse answers and their chapter salt, no account or case id)."
   },
   "public.record_failed_login_attempt": {
     "source_sha256": "fdc413e806ad0f7458410973fcede3b9f0765011f915161a3ec7995ad2d043c0",
     "reason": "Service-only hashed attribution unchanged. Fresh inserts share admission; actual expired-row pruning takes the existing exclusive queue. Admission and writer use one protected, deterministic identity/organization snapshot, re-resolved after any exclusive fallback."
   },
   "public.record_workspace_page_view": {
-    "source_sha256": "27b1e1e8bf7ecafee38c77ed5d7fe3513f3c577cb63b1716f2d30c64e54eeeab",
-    "reason": "#4807 adds only a read-only platform-kind check and a recorded=false early return after membership validation. The shared telemetry gate, per-member serialization, bounded idempotent producer and exact counter increment remain byte-identical."
+    "source_sha256": "621588f06f7d654675b5f626c34019ff5d8718e840dfcc59fb4acf6ddb7f52c3",
+    "reason": "#4807 adds only a read-only platform-kind check and a recorded=false early return after membership validation. The shared telemetry gate, per-member serialization, bounded idempotent producer and exact counter increment remain byte-identical. #14556 adds regional_rep to the accepted roles only; lock order and audit writes are unchanged."
   },
   "public.record_member_pin_failure": {
     "source_sha256": "2e4f4715010f1789db37a1ab362a62445cb779d2064923821ac505d18a79939d",
@@ -54,5 +54,224 @@
   "private.lock_lifecycle_telemetry": {
     "source_sha256": "2757ad6cfeed6bdf1c9150dc3ddf7ba0d5a625ad2f0d5a6fb8de9e450535ec52",
     "reason": "Shared entry before identity reads; bounded per-member page-view serialization. Expired failure retention rolls back provisional admission and joins the unchanged exclusive writer queue. Admission and writer use one protected, deterministic identity/organization snapshot, re-resolved after any exclusive fallback. Deleted identities are excluded; PIN follows the oldest live account, password prefers ordinary accounts, and passkey attribution binds a supplied live user id and email or refuses ambiguity."
+  },
+  "private.pulse_release_safe": {
+    "source_sha256": {
+      "2": "627267e6152f46654a2156a7624d7fbf54419c6e062ecc7e424cf1d1318a1567",
+      "3": "5fc9836414edb5d19c5582626373e75d0ccc7066dd86f167909dba1cab9a22d4"
+    },
+    "reason": "#12895 (20261206104030): the Pulse privacy guard and its organization-wide two-argument form take the shared read admission. Its only writes are the caller's own partition row (INSERT ... ON CONFLICT DO NOTHING, then SELECT ... FOR UPDATE and UPDATE), which the statement and row-key gates admit for an admitted reader; the row lock still serializes two reads of one partition. Floor, refinement and scopes are unchanged. #13252 (20261211041500): the three-argument guard is re-emitted only so its scope expression also accepts the staff desk trend partitions (desk-<desk>-<figure>-at:YYYY-MM-DD and -now:<Monday> for figures counted at an instant, desk-<desk>-<figure>-<unit>:YYYY-MM-DD for figures counted within a period); every other byte is the 20261206104030 definition, so its writes are unchanged. #13932 (20261211074500): re-emitted again only so the scope expression also accepts desk-coordinator-resolved-now:YYYY-MM-DD, the partition get_coordinator_kpis keeps its count of every resolved case in; every other byte is the 20261211041500 definition, so its writes are unchanged. #14811 (20261218225000): the three-argument form accepts one more partition, desk-advisor-restrictedOpen-now; its writes are unchanged. #14680: re-emitted again only so the scope expression also accepts the President desk's trend partitions (desk-vp-<figure>); every other byte but one comment is the earlier definition, so its writes are unchanged. #15725 (20261221067265): the three-argument form accepts one more partition, meeting:<md5 of the meeting id>; its writes are unchanged."
+  },
+  "public.get_pulse_open_overdue": {
+    "source_sha256": "28f38933954621d679c14f4faae19c7a08e5426376889e6026190dc1939ff0a5",
+    "reason": "#12895 (20261206104030): Casework chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe). #9446: the week and month being read are the chapter's report-clock ones (private.report_day, STABLE); admission, guards and writes are unchanged."
+  },
+  "public.get_pulse_resolution_rate": {
+    "source_sha256": "3cfb6dbaa91cc218e43ecb12aab5f242229b4d0a8c20beadce5fdb69b33fe9e8",
+    "reason": "#12895 (20261206104030): Casework chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe). #12684 (20261209122000): each completed week is served from private.pulse_casework_frozen_weeks once shown to this reader under the organization's current anonymity floor, and asks the guard nothing; a week not yet stored under that floor is computed as before, and the read itself INSERTs it (ON CONFLICT DO NOTHING) into private.pulse_casework_frozen_weeks as the caller's own reader_id row, an INSERT the statement and row-key gates admit for an admitted reader. the latest completed week is stored on its first served read too (no five-minute wait); the same INSERT, gates and admission, nothing else changed. #9446: the week and month being read are the chapter's report-clock ones (private.report_day, STABLE); admission, guards, stored rows and the INSERT are unchanged."
+  },
+  "public.get_pulse_days_to_resolve": {
+    "source_sha256": "bd14b0588a09ee484f3f40c6d091e5b584bfc6669978dc99ac3141e6926de2eb",
+    "reason": "#12895 (20261206104030): Casework chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe). #12684 (20261209122000): each completed week is served from private.pulse_casework_frozen_weeks once shown to this reader under the organization's current anonymity floor, and asks the guard nothing; a week not yet stored under that floor is computed as before, and the read itself INSERTs it (ON CONFLICT DO NOTHING) into private.pulse_casework_frozen_weeks as the caller's own reader_id row, an INSERT the statement and row-key gates admit for an admitted reader. the latest completed week is stored on its first served read too (no five-minute wait); the same INSERT, gates and admission, nothing else changed. owners are read only for weeks not served stored, through the read-only SQL helper private.pulse_days_to_resolve_owners (no row locks, no writes), once per week, band and owner; what is guarded, stored and served is unchanged. #9446: the week and month being read are the chapter's report-clock ones (private.report_day, STABLE); admission, guards, stored rows and the INSERT are unchanged."
+  },
+  "public.get_pulse_casework": {
+    "source_sha256": "2da267228aeee934f3d290d248c8274d1f5d2cdfed151905363f4e5e7dd35701",
+    "reason": "#12895 (20261206104030): Casework chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe). #12684 (20261209122000): each completed week is served from private.pulse_casework_frozen_weeks once shown to this reader under the organization's current anonymity floor, and still runs that week's own live guard, so the eight-weeks status is released only when every week's partition would release it now (#13554); a week not yet stored under that floor is computed as before, and the read itself INSERTs it (ON CONFLICT DO NOTHING) into private.pulse_casework_frozen_weeks as the caller's own reader_id row, an INSERT the statement and row-key gates admit for an admitted reader. the latest completed week is stored on its first served read too (no five-minute wait); the same INSERT, gates and admission, nothing else changed. #9446: the week and month being read are the chapter's report-clock ones (private.report_day, STABLE); admission, guards, stored rows and the INSERT are unchanged."
+  },
+  "public.get_pulse_notice_reach": {
+    "source_sha256": "ee8b75f77a4ba66037115dfe9dad4581a020ac589b38b58400c3e53636509496",
+    "reason": "#12895 (20261206104030): Notice reach chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe). #9491 S4 (20261211104500): a group notice (access_group_id) is checked by the one publisher rule private.notice_group_publisher_allows; the admission and every other byte are unchanged."
+  },
+  "public.get_pulse_meeting_poll": {
+    "source_sha256": "70a4d1a91f369d79ac249dabd6c7a1d8dfc3a8967f8dc8330f43fb1e2a553c91",
+    "reason": "#12895 (20261206104030): Meeting poll chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe)."
+  },
+  "public.get_pulse_meeting_turnout": {
+    "source_sha256": "f4199c1ff186edeafd1c11241bf558252999fb5003c948b8a2b54ba9ce96280b",
+    "reason": "#12895 (20261206104030): Meeting turnout chart read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe). #15725 (20261221067265): also passes each meeting through private.pulse_meetings_release_safe, the same kind of partition row; both checks run in one subtransaction, so a refused chart leaves no write."
+  },
+  "public.get_pulse_member_actions": {
+    "source_sha256": "1bd0ebcd04efbc20ee4bbae173414eacac4c18528d77f7f93fec050872403b5d",
+    "reason": "#12895 (20261206104030): Monthly member actions chart read; it also inserts its frozen month row (private.pulse_member_action_months, ON CONFLICT DO NOTHING). It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe)."
+  },
+  "public.get_pulse_weekly_activity": {
+    "source_sha256": "352a39dc4e158c5acc0165feded4e1325d37135a4129ae1bd185a6b88dd623e5",
+    "reason": "#12895 (20261206104030): Weekly activity chart read; it also inserts its frozen week rows (private.pulse_activity_weeks, ON CONFLICT DO NOTHING). It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its writes go only to the Pulse state rows the statement and row-key gates admit for an admitted reader (the privacy partition through private.pulse_release_safe)."
+  },
+  "public.get_compass_case_context": {
+    "source_sha256": "df425e6db2a439097c174d25684294a027ce577bf57cdb9a3d93b76191a2c1fc",
+    "reason": "#12895 area 2 (20261206104160): Compass case-help context read; it writes nothing. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition."
+  },
+  "public.get_compass_field_notes_packet_context": {
+    "source_sha256": "967d874ec39fb1597423bcdce59fa468c5113c5c95db0bb49382ba46d2d0c415",
+    "reason": "#12895 area 2 (20261206104160): Compass field-notes packet context read; it writes nothing. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition."
+  },
+  "public.get_compass_nudges": {
+    "source_sha256": "8d7954422107d029b1d944d3c565d03b4c8e8a24bf4019b71f1694c1bf97386e",
+    "reason": "#12895 area 2 (20261206104160): Compass action-offer nudges read; it writes nothing. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. #15855 (20261221067047): one more read-only check of who is asking; no write is added. #16131 (20261221067228): one more read-only question about who may read; no write and no lock is added."
+  },
+  "public.get_compass_staff_data_context": {
+    "source_sha256": "28e10885c16246cfade52e45dabac3b3bf69893202798e0272c51ae59f70d4df",
+    "reason": "#12895 area 2 (20261206104160): Compass staff-data context read; its only write is the audit row through private.mi1_write_tenant_audit, which takes no exclusive gate inside an admitted read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. #13932 (20261211074500): the outcomes topic now floors its recorded-outcome tally (a read of the same rows); the outcomes topic call to get_coordinator_kpis writes only that read privacy partition rows. No other write is added. #15855 (20261221067047): one more read-only check of who is asking; no write is added."
+  },
+  "public.get_my_compass_training_export": {
+    "source_sha256": "ef495b2f2175fb5f5a95aef4af95d4b93b427823f4d38ef28b41c840eb5891b3",
+    "reason": "#12895 area 2 (20261206104160): The caller's own Compass training export; it writes nothing. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition."
+  },
+  "public.list_compass_pinned_answers": {
+    "source_sha256": "9a68c22aff27bebd9e23435a74f4ee05855bdbc340e067bf69754fe24ffaba4d",
+    "reason": "#12895 area 2 (20261206104160): The caller's pinned Compass answers; it writes nothing. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition."
+  },
+  "public.get_knowledge_file_storage_target": {
+    "source_sha256": "c275b9e49e44ec8ff0f20e3bff2c901be717f0c386efde5ffd6fe8615b866121",
+    "reason": "#12895 area 2 (20261206104160), corrected in 20261206104240: an upload target only reads and takes the shared read admission. A steward or catalog download records its audit row through private.mi1_w2_download_knowledge_file and private.mi1_w2_write_audit, which begin with the exclusive gate (20260907151000 wrapper), so a download takes the exclusive gate first, as before 20261206104160. Only the gate line changes. #15805 (20261221067096): the steward download also accepts private.steward_may_read_knowledge_file(file.id), a stable read, after the exclusive gate a download takes first; the upload branch, its admission, the locking order and every write are unchanged."
+  },
+  "public.get_free_cosmetics": {
+    "source_sha256": "10a587b3dd65821b8075fedaa66cfa21109c0158f8ab44a6cefa81509031e5bd",
+    "reason": "#12895 area 3 (20261206104180): the member's free cosmetics page read; it writes nothing. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. #12754 (20261209111500) adds each item's price and website-only mark, the caller's points through private.free_cosmetic_points (a stable read of point events and awards) and each award's cost; it still writes nothing."
+  },
+  "public.get_member_invitations": {
+    "source_sha256": "6c4e9f2488929b0586bc3e206e71064cc6b0e2fa9444504c709f98f389e39e48",
+    "reason": "#12895 area 3 (20261206104180): the sent-invitations list read; it writes nothing. It takes the shared read admission in place of the exclusive gate and resolves its chapter through private.member_invitation_inviter_chapter_read() (the writers' gate without its locks) in place of private.require_member_invitation_inviter_chapter(); every other byte is its latest definition. #14087: append the existing replaces_id to each already-permitted row as replacesId; no authorization, cap, ordering, locking or mutation change. #14661: resolves its chapter through private.member_invitation_manager_chapter_read() (the same lock-free read gate, which calls private.member_invitation_inviter_chapter_read() unchanged for an Admin or President and adds an Advisor in reach), lists the chapters an Advisor reaches with grantableRoles, and their plain-member, Steward, Grievance coordinator and Advisor invitations; it still writes nothing. #15250 (20261220216000): adds to each listed chapter 'presides', the result of private.member_invitation_chapter_presided(c.id) (a stable read); no admission, chapter, row, cap, ordering, locking or mutation change."
+  },
+  "public.get_mobile_dues_context": {
+    "source_sha256": "643545009a6c9656f05a0c9352645523cbafdb1a0d8e4124f2359e78156f959a",
+    "reason": "#16022: a read; it writes nothing. It takes the shared read admission in place of the exclusive gate before any identity read. The former DELETE of a stored dues office that private.has_organization_role did not confirm is gone; the triggers on organization_role_grants and organization_memberships keep that row."
+  },
+  "public.get_organization_retention_engine": {
+    "source_sha256": "576bf22a45dda666cbb454cd49f45100d20f290b7b52a0d0fab1b402e0bdfa0f",
+    "reason": "#12895 area 4 (20261206104210): the organization retention engine view; it writes nothing. It takes the shared read admission in place of the exclusive gate and checks its caller through private.assert_retention_admin_read() in place of private.assert_retention_admin(); every other byte is its latest definition."
+  },
+  "public.list_public_interest_leads": {
+    "source_sha256": "3060ff4f2e85364deba6f1824c2843f70f73286e168840a077b7a7e776303137",
+    "reason": "#12895 area 4 (20261206104210): the public interest leads list; its only write is the audit row through private.mi1_write_tenant_audit, which takes no exclusive gate inside an admitted read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition."
+  },
+  "private.assert_retention_admin_read": {
+    "source_sha256": "01774b0e08d11dd9eed81b23180b3d6a6bc5d26cb823a0fee2c40ab89c7b55c8",
+    "reason": "#12895 area 4 (20261206104210): the retention view's caller check. It refuses outside the shared read admission, then makes the same checks and refusals as private.assert_retention_admin() and takes the same FOR KEY SHARE pin on the caller's admin grant, without the message-lifecycle gate; it writes nothing."
+  },
+  "public.get_staff_onboarding_guide": {
+    "source_sha256": "385bcd18020d6866b805e00a27cd988b203e030a3fc301f93aa40f68265d1cfc",
+    "reason": "#12895 closing slice (20261206104240): the staff onboarding guide read; it writes nothing, and its helpers take no gate. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition (20261206104020)."
+  },
+  "public.platform_announcement_request": {
+    "source_sha256": "237d11d7cc4caf034c1a13bb8b9d4d1188e0ec4e2bfc5b87d56c933ce00ecb0b",
+    "reason": "#12895 closing slice (20261206104240): the platform-update dispatcher. Its four read actions (list_my_platform_announcements, get_platform_announcement_follow_settings, get_platform_announcement_publisher_workspace, list_platform_follow_status), all STABLE and gate-free, take the shared read admission; every write action still takes the exclusive gate at the same point, before any other work. Only the gate line changes (20261206104020)."
+  },
+  "public.get_coordinator_desk_trends": {
+    "source_sha256": "dfaabd75e7fbf3bb29ef24403a6e39356b31b4b0cfc653dd3d3fd00fa227619e",
+    "reason": "#13252 (20261211041500): staff desk trend read. It takes the shared read admission first, as the Pulse Casework reads do, then only reads (the desk's own case and roster rules, the case history, the audit tables); its writes go only to the privacy partition rows private.pulse_release_safe keeps, through private.staff_desk_trend_figure, which the statement and row-key gates admit for an admitted reader. #14603 (20261215130000): re-emitted only to read member_cases in one materialized step before the union-organization bound; admission, reads, rules and writes are unchanged. #14655 (20261218185000): the Advisor no longer clears a case restriction here (restricted_oversight / org_restricted_reader, Admin and VP; get_advisor_desk_trends adds the restrictedOpen count); still read admission first, then only reads. #16112 (20261221067202): judges a case by private.coordinator_covers_case; admission and writes unchanged."
+  },
+  "public.get_advisor_desk_trends": {
+    "source_sha256": "cab4d93cf55998b0012aa98cb4f5425a32b62e8d6af694c074e02321e3879e59",
+    "reason": "#13252 (20261211041500): staff desk trend read. It takes the shared read admission first, as the Pulse Casework reads do, then only reads (the desk's own case and roster rules, the case history, the audit tables); its writes go only to the privacy partition rows private.pulse_release_safe keeps, through private.staff_desk_trend_figure, which the statement and row-key gates admit for an admitted reader. #14655 (20261218185000): the Advisor no longer clears a case restriction here (restricted_oversight / org_restricted_reader, Admin and VP; get_advisor_desk_trends adds the restrictedOpen count); still read admission first, then only reads. #14811 (20261218225000): restrictedOpen counts only restricted cases the caller cannot open and is released past the floor and its own guard partition; still read admission first, then only reads. #16328 (20261221067264): adds chapterId, chapterName and hasOtherChapters from existing read-only chapter rows; admission, scope and writes are unchanged."
+  },
+  "public.get_admin_desk_trends": {
+    "source_sha256": "b42fbb71c965c4cb00d0995717fb9ff414415674a541b6eb78683b4e245c0991",
+    "reason": "#13252 (20261211041500): staff desk trend read. It takes the shared read admission first, as the Pulse Casework reads do, then only reads (the desk's own case and roster rules, the case history, the audit tables); its writes go only to the privacy partition rows private.pulse_release_safe keeps, through private.staff_desk_trend_figure, which the statement and row-key gates admit for an admitted reader. it also reads private.role_grant_provenance_epoch, one row, read-only."
+  },
+  "public.get_vp_desk_trends": {
+    "source_sha256": "51c7b561d9e376bf94b0c1bface15f53ddbcd6d515df9fae3183f11388110c0d",
+    "reason": "#14680: the President desk trend read. It takes the shared read admission first, as the other desk trend reads do, then only reads (the overview's case rule, the case history, ballots and their anonymous choices, memberships, invitations and the audit tables); its writes go only to the privacy partition rows private.pulse_release_safe keeps, through private.staff_desk_trend_figure, which the statement and row-key gates admit for an admitted reader. #15611: it now also reads the monthly count of deleted accounts and takes its membership records from private.chapter_membership_records; it still writes nothing else."
+  },
+  "private.staff_desk_trend_figure": {
+    "source_sha256": "20b0779794e18b97c8a445620eed3e3444c1c8156be81061b87897ef3a9128f7",
+    "reason": "#13252 (20261211041500): one staff desk trend figure. It takes the shared read admission first; its only writes are the guard's own partition rows (private.pulse_release_safe, scope desk-<desk>-<figure>- then at:<end day>, now:<Monday> or <unit>:<first day>), which the statement and row-key gates admit for an admitted reader."
+  },
+  "public.list_member_message_task_cards": {
+    "source_sha256": "3790e0ecc731bc0baab072782830e8bafefbd4d9fa018ea82355ce4cb74cb004",
+    "reason": "#13649: bounded read of tasks linked to loaded, currently readable private messages, including task tombstones. Shared lifecycle admission precedes all permission and data reads; the function writes no rows, emits no audit and changes no existing read policy."
+  },
+  "public.get_conversation_named_item": {
+    "source_sha256": "028840aa42bcb01d7ca3bcf62dd4e242fdddcd14d2bb2d167a31ddd1e88c6a0b",
+    "reason": "#13649: read-only, current source and task/form authorization, behind full-session and shared lifecycle admission. No writer is called."
+  },
+  "public.list_conversation_named_items": {
+    "source_sha256": "c85c96b3f715faacffc0747f9f5f07e14961461f5744fd6773988d3bce298bb4",
+    "reason": "#13649: read-only, current source and task/form authorization, behind full-session and shared lifecycle admission. No writer is called. #15944 (20261221067050): a Steward finds the forms of the union they have open, asked by the form's own union, or, for a draft that has none yet, by the union its member has open; the shared read admission is unchanged."
+  },
+  "public.list_item_share_conversations": {
+    "source_sha256": "2b52909cdcda4fc4f8b92b7b058c0a796cfca05b95ea7e26ffdb222e782b62a3",
+    "reason": "#13649 / shared lifecycle read admission before current permission and selected-hat filtering; no writer or audit. Member default never exposes held Steward destinations. #15944 (20261221067050): a Steward's destinations are the conversations of the union they have open; the shared read admission is unchanged."
+  },
+  "public.read_conversation_named_items": {
+    "source_sha256": "ba456791a4b2608874a48d4245bb4611b95e0e11ac3fb51786792803e1e5ccdb",
+    "reason": "#13649: read-only, current source and task/form authorization, behind full-session and shared lifecycle admission. No writer is called."
+  },
+  "public.get_my_analytics_counted_events": {
+    "source_sha256": "4dd1765010b8db7c3137c430f7ae16a3432847a40d83539c5193eeb7be70c079",
+    "reason": "#13863: self-only bounded counted-event read. MFA refusal precedes shared admission; expected organization, active membership, PIN and quarterly gates precede the event projection. No writes or row locks, no raw source records; shared admission holds the account graph stable across authorization and the read. Ledger 1632 accepts positive-infinity cursors that the unchanged ledger eligibility can emit; no change to reads, admission, scope or writes."
+  },
+  "public.get_coordinator_kpis": {
+    "source_sha256": "9da9f137678e2614e0a9a67ced7af9d2aef56a577decf824af302d70ac9d1e2d",
+    "reason": "#13932 (20261211074500): Coordinator desk KPI read. It takes the shared read admission first, as the desk trend reads do, then only reads (the desk own case rules, unchanged); its writes go only to the privacy partition rows private.pulse_release_safe keeps for each released count, which the statement and row-key gates admit for an admitted reader. #14597 (20261215120000): re-emitted only to read member_cases in one materialized step before the union-organization bound; admission, reads, rules and writes are unchanged. #14655 (20261218185000): the Advisor no longer clears a case restriction here (restricted_oversight / org_restricted_reader, Admin and VP; get_advisor_desk_trends adds the restrictedOpen count); still read admission first, then only reads. #16112 (20261221067202): judges a case by private.coordinator_covers_case; admission and writes unchanged."
+  },
+  "public.get_steward_workload_intelligence": {
+    "source_sha256": "0942c65a5f7afdebaadc45ee673cc5c83f8058d77e68e0b105402bcd2da48327",
+    "reason": "#14781 (20261218254000): Steward desk workload read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its only writes are private.workload_report_periods rows through private.workload_calendar, serialized by that function's per-chapter workload-report key."
+  },
+  "private.workload_calendar": {
+    "source_sha256": "c33f3b6fdc8f41167739055ffc5b47c9c4c07985c752d58c6a79b6625c9f2f41",
+    "reason": "#14781 (20261218254000): takes the exclusive gate unless the caller is already admitted on the shared one (public.get_steward_workload_intelligence since 20261218254000, public.get_workload_stats since 20261218269000). Its check-then-insert of private.workload_report_periods is serialized by the per-chapter workload-report advisory key in both modes."
+  },
+  "public.preview_dues_assessment_batch": {
+    "source_sha256": "4b2f5637c22df5cd388b4c400a8a46ffe16094132540c2e64d23986792a44242",
+    "reason": "#14781 (20261218269000): dues assessment preview. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. It writes nothing anywhere in its call closure (stage 0 inventory, and the live pg_locks proof in tests/case-graph-shared-reads-slices-2-3-db.test.js); its shared organization-currency lock is unchanged."
+  },
+  "public.get_workload_stats": {
+    "source_sha256": "31c739ac4af92d3bf82d8840948bd61040f37b87d88ad4fd26915c85ecd8dcff",
+    "reason": "#14781 (20261218269000): quarterly workload read. It takes the shared read admission in place of the exclusive gate; every other byte is its latest definition. Its only writes are private.workload_report_periods quarter rows through private.workload_calendar, which keeps an admitted caller on the shared gate and whose inserts both gates exempt for an admitted reader (20261218254000), serialized by the per-chapter workload-report key."
+  },
+  "private.money_currency_require": {
+    "source_sha256": "cb21a36c3ad49b5c859642b7cde50fe4bedab0a963c9adcae883dc23e3a4fbb8",
+    "reason": "#14781 (20261218269000): the money-write currency check. It takes the exclusive gate unless its caller is already admitted on the shared one (public.preview_dues_assessment_batch, which writes nothing); every money write enters the exclusive gate itself first, so writers are unchanged. It only reads the organization currency, under the shared organization-currency lock, in both modes."
+  },
+  "public.list_acting_officers": {
+    "source_sha256": "be3bba85acfaa0b73ef6ff93f90124091a64f9420d1657f8f3b124207a22de96",
+    "reason": "#14682: read-only terms and current local role sources. No row locks or writes."
+  },
+  "public.prepare_problem_report": {
+    "source_sha256": "0c595b074b83f7815f92eab811c1779d7c29d6f5676da4b7b220a030249081b4",
+    "reason": "#12625: the availability check for Report a problem. It reads the session, the switch, the legal pack and the retention job and returns a random key. No row locks or writes. submit_problem_report calls it under its own write gate."
+  },
+  "public.dispatch_app_feedback": {
+    "source_sha256": "9981cc676ff1d13af6acc857deed48ee19b2f12711b71ebaae1ec21b16df58ee",
+    "reason": "#15572 (20261221028000): the App feedback dispatcher picks its gate by operation, before anything else. get_my_app_feedback_context, get_my_app_feedback and get_operator_app_feedback take the shared read admission: they write no graph table and take no other gate, and besides reading they only consume the call's own one-use ticket (private.feedback_dispatch, outside the graph) and share-lock the private release row. send_app_feedback, mark_operator_app_feedback_read and any unknown operation take the exclusive gate, as before. Live pg_locks proof in tests/app-feedback-reads-shared-lock-db.test.js."
+  },
+  "public.get_pulse_steward_coverage": {
+    "source_sha256": "264a1aed9f78f62b8ac9f5f56b0d8f604949fbe6c6ebaad4ad7978f8c3afc566",
+    "reason": "#13551 (20261221067139): Steward coverage chart read. It writes only through private.pulse_release_safe (the caller's privacy partition), which the statement and row-key gates admit for an admitted reader."
+  },
+  "public.get_pulse_engagement_score": {
+    "source_sha256": "66475280f4c4c9c94ef603323087b6841fd14cb931c4a41ec053ba9cf1ccde6e",
+    "reason": "#13551 (20261221067139): Engagement score chart read. It INSERTs only into private.pulse_answer_keys and private.pulse_answers (ON CONFLICT DO NOTHING), rows with no account or case id that the statement and row-key gates admit for an admitted reader; the chapter's key row (SELECT ... FOR UPDATE) serializes two first reads."
+  },
+  "private.pulse_answer_store": {
+    "source_sha256": "e7e528095d6d8c49e0c0b1129d9ea202374a556654bd8808adbfe33d23401bc6",
+    "reason": "#13551 (20261221067139): It INSERTs one stored answer into private.pulse_answers (ON CONFLICT DO NOTHING), a row with no account or case id that the statement and row-key gates admit for an admitted reader. Called only by the Engagement score read, after it holds the chapter's key row."
+  },
+  "public.get_advisor_local_overview": {
+    "source_sha256": "e1d4990945e150edd93646a3eab0bc4f92d25df6def899cc2599479d0c0a79a2",
+    "reason": "#15813 (20261221058000): the Advisor's view of every chapter. It takes the shared read admission first, then only reads. For one named chapter it calls private.workload_calendar, whose only writes are private.workload_report_periods quarter rows under its own per-chapter key, exactly as public.get_workload_stats does. #16328 (20261221067264): orders each chapter's latest closed vote by actual closing time (least(closed_at, closes_at)); admission, scope and writes are unchanged."
+  },
+  "private.pulse_chart_values": {
+    "source_sha256": "825b600292c71ceff5de63c337cfb89d37f7f926ecf2d9a349a12c1be32dd334",
+    "reason": "#15725 (20261221067265): it takes the shared read admission first and only reads, but for the privacy partition row private.pulse_release_safe keeps when a chart of meeting turnout is shown, which the statement and row-key gates admit for an admitted reader. Its declarations start from constants only. It writes only through private.pulse_meetings_release_safe."
+  },
+  "public.preview_pulse_chart": {
+    "source_sha256": "abb79ba8e4689fc99a6b50f7c6a3067c5a68b77087437b5290e39a532b1a04d7",
+    "reason": "#15725 (20261221067265): it takes the shared read admission first and only reads, but for the privacy partition row private.pulse_release_safe keeps when a chart of meeting turnout is shown, which the statement and row-key gates admit for an admitted reader. Its declarations start from constants only. Body unchanged; it reaches the partition through private.pulse_chart_values."
+  },
+  "public.read_pulse_chart": {
+    "source_sha256": "9b061fee568481b15b20eae537c2c867d7031f9ed89330aa3330c259e06f7212",
+    "reason": "#15725 (20261221067265): it takes the shared read admission first and only reads, but for the privacy partition row private.pulse_release_safe keeps when a chart of meeting turnout is shown, which the statement and row-key gates admit for an admitted reader. Its declarations start from constants only. Body unchanged; it reaches the partition through private.pulse_chart_values."
+  },
+  "public.list_pulse_charts": {
+    "source_sha256": "4811229d2fa16ad75e2c71f297f5eba1f85674c2f3869efa172fc7a89438e9a3",
+    "reason": "#15725 (20261221067265): it takes the shared read admission first and only reads, but for the privacy partition row private.pulse_release_safe keeps when a chart of meeting turnout is shown, which the statement and row-key gates admit for an admitted reader. Its declarations start from constants only. Body unchanged; it reaches the partition through public.read_pulse_chart, one row for every chart in the list."
+  },
+  "private.pulse_meetings_release_safe": {
+    "source_sha256": "809b9466424b59d0428083633d25c14b584e014a5622d14b7fd2009fbb76fcb1",
+    "reason": "#15725 (20261221067265): it takes the shared read admission first and only reads, but for the privacy partition row private.pulse_release_safe keeps when a chart of meeting turnout is shown, which the statement and row-key gates admit for an admitted reader. Its declarations start from constants only. When every meeting is exactly as remembered it only reads. Otherwise it takes one transaction advisory lock per organization before any row it writes, and its writes run in one subtransaction, so a refused chart leaves none."
   }
 }

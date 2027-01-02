@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { EASTERN_INSTANTS, atEasternInstant, inDeviceZone } from '../../../../tests/helpers/easternClock.js';
 import { easternDay, easternZoneLabel, formatEasternInstant, nextEasternMidnight } from './easternTime';
-import { easternDateTime } from './evidenceTimestamp';
+import { zoneDateTime } from './evidenceTimestamp';
 
 const { evening, daylightEvening, fallBack } = EASTERN_INSTANTS;
 
@@ -19,6 +19,6 @@ describe('native Eastern time is the shared module', () => {
   });
 
   it('keeps the evidence stamp on the same Eastern day', () => {
-    expect(easternDateTime(evening.at)).toBe('Nov 12, 2026 · 7:30 PM ET');
+    expect(zoneDateTime(evening.at, 'America/New_York')).toBe('Nov 12, 2026 · 7:30 PM ET');
   });
 });

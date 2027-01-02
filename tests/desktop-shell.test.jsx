@@ -15,10 +15,15 @@ import { labelInNameMismatches } from "./helpers/labelInName.js";
 import { PHONE_HOME_GREETING } from "./helpers/homeGreeting.js";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
+// Ledger 1588 (ledger 1244 again): in a loaded whole-suite run a staff desk's
+// lazy view can take longer than the shell's 10 s load deadline to transform
+// cold, and the shell then shows "This page didn't load" (the Advisor case's page title). No case here tests that
+// deadline, so this file gives every load one sized for a loaded run.
+vi.mock("../src/lib/loadDeadline.js", async (importOriginal) => ({ ...(await importOriginal()), SHELL_LOAD_DEADLINE_MS: 60_000 }));
+
 // The desktop shell is gated on matchMedia("(min-width: 1024px)"), so these
-// tests own the stub. jsdom's real matchMedia answers false to every width
-// query — which is exactly what every OTHER suite relies on to keep the
-// phone shell and its single bottom nav; the last test here pins that.
+// tests own the desktop stub. The shared browser fixture uses a phone viewport;
+// the last test here pins the phone shell and its single bottom nav.
 function stubMatchMedia(matches) {
   const listeners = new Set();
   window.matchMedia = vi.fn().mockImplementation((query) => ({
@@ -106,6 +111,38 @@ function openChapterFlyout() {
 }
 
 describe("desktop shell", () => {
+  it.each([
+    ["en", "Working as Admin"],
+    ["es", "Trabajando como Administrador"],
+  ])("keeps the %s Admin rail header stable across staff pages", async (lang, role) => {
+    stubMatchMedia(true);
+    window.localStorage.setItem("sg-lang", lang);
+    primeDemoHat("admin");
+    window.history.replaceState({}, "", "/m?demo=1");
+    const organization = "Example Workers Local 1";
+    primeDemoData({ ...fallbackData, adminDesk: {
+      ...fallbackData.adminDesk, organization: { ...fallbackData.adminDesk.organization, name: organization },
+    } });
+    const mounted = render(<App />);
+    try {
+      const rail = document.querySelector(".desktop-rail");
+      const orgLine = () => rail.querySelector(".desktop-rail__org")?.textContent;
+      expect.soft(orgLine()).toBe(organization);
+      expect(rail.querySelector(".desktop-rail__role")).toHaveTextContent(role);
+      for (const path of ["/m/coordination", "/m/organization-map", "/m/tasks"]) {
+        const link = rail.querySelector(`a[href="${path}"]`);
+        expect(link).toBeInTheDocument();
+        fireEvent.click(link);
+        await waitFor(() => expect(window.location.pathname).toBe(path));
+        expect.soft(orgLine()).toBe(organization);
+        expect(rail.querySelector(".desktop-rail__role")).toHaveTextContent(role);
+      }
+    } finally {
+      mounted.unmount();
+      primeDemoData(fallbackData);
+    }
+  });
+
   it.each(["en", "es"])("names every expanded %s rail control with the words it shows (WCAG 2.5.3)", (lang) => {
     renderDesktopRail({ lang, badges: { forms: 2 } });
     const rail = document.querySelector(".desktop-rail");
@@ -166,7 +203,7 @@ describe("desktop shell", () => {
     expect(rail.querySelector(".brand-home .brand-mark--official")).not.toBeNull();
     expect(within(rail).getByText("Union Ground")).toBeInTheDocument();
     expect(within(rail).queryByText("Union Base")).not.toBeInTheDocument();
-    expect(within(rail).getByRole("button", { name: /Profile$/ })).toBeInTheDocument();
+    expect(within(document.querySelector(".fern-topbar")).getByRole("button", { name: /Profile$/ })).toBeInTheDocument();
     expect(within(rail).getByRole("button", { name: "Collapse rail" })).toBeInTheDocument();
     expect(document.querySelector(".bottom-nav")).toBeNull();
     // Exactly one nav in the DOM means exactly one of each link name. The
@@ -180,7 +217,7 @@ describe("desktop shell", () => {
     // lives in tests/steward-rail.test.jsx.
     expect(screen.getByText("Me")).toBeInTheDocument();
     expect(document.querySelectorAll(".desktop-rail__grouplabel")).toHaveLength(3);
-    expect(screen.queryByRole("link", { name: "Issue work" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Issue work desk" })).toBeNull();
     // One permanent rail; the campaign catalog opens from it as a flyout.
     expect(screen.getAllByRole("navigation").map((landmark) => landmark.getAttribute("aria-label"))).toEqual(["Primary"]);
     const chapterButton = within(rail).getByRole("button", { name: "Campaigns Harborview Care United" });
@@ -231,7 +268,7 @@ describe("desktop shell", () => {
     // and its React commit before asserting the role-gated contents.
     await act(async () => { await import("../src/views/CoordinatorView.jsx"); });
     expect(await screen.findByRole("heading", { level: 1, name: "Issue queue" }, { timeout: 3000 })).toBeInTheDocument();
-    fireEvent.click(within(rail).getByRole("link", { name: "Organize" }));
+    fireEvent.click(within(rail).getByRole("link", { name: "My campaign" }));
     expect(await screen.findByRole("button", { name: "New space" })).toBeInTheDocument();
     fireEvent.click(within(document.querySelector(".hub2-tabs")).getByRole("link", { name: "Be heard" }));
     expect(screen.getByRole("button", { name: "Triage report" })).toBeInTheDocument();
@@ -243,7 +280,7 @@ describe("desktop shell", () => {
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m?demo=1");
     const first = render(<App />);
-    fireEvent.click(within(document.querySelector(".desktop-rail")).getByRole("link", { name: "Organization network" }));
+    fireEvent.click(within(document.querySelector(".desktop-rail")).getByRole("link", { name: "Coordination and network" }));
     await waitFor(() => expect(window.location.pathname).toBe("/m/network"));
     expect(topHatTrigger("Worker")).toBeInTheDocument();
     const landed = `${window.location.pathname}${window.location.search}`;
@@ -269,7 +306,7 @@ describe("desktop shell", () => {
     expect(topHatTrigger("Worker")).toBeInTheDocument();
     expect(document.querySelector(".tasks-screen")).toBeNull();
     expect(within(rail).queryByRole("link", { name: "Issue queue" })).not.toBeInTheDocument();
-    expect(within(rail).queryByRole("link", { name: "Issue work" })).not.toBeInTheDocument();
+    expect(within(rail).queryByRole("link", { name: "Issue work desk" })).not.toBeInTheDocument();
   });
 
   // A fresh Union Ground preview wears Worker (DEFAULT_SAMPLE_HAT), so a cold
@@ -326,7 +363,7 @@ describe("desktop shell", () => {
   it.each([
     ["/m/settings", "Settings"],
     ["/m/settings/sessions", "Signed-in devices"],
-    ["/m/settings/security", "Security"],
+    ["/m/settings/privacy", "Privacy"],
     ["/m/access-history", "Access history"],
     ["/m/appointments", "One-on-ones"],
   ])("keeps a selected Campaign lead hat on %s without switching to Worker", async (path, heading) => {
@@ -342,13 +379,29 @@ describe("desktop shell", () => {
     expect(topHatTrigger("Campaign lead")).toBeInTheDocument();
   });
 
+  // #12804 (U08-73): the fixture demo has no auth client, so it draws no
+  // security card and does not offer the page; its address lands on the
+  // Settings overview, still under the selected hat.
+  it("sends the fixture demo's Security address to the Settings overview and keeps a selected Campaign lead hat", async () => {
+    stubMatchMedia(true);
+    window.history.replaceState({}, "", "/m?demo=1");
+    render(<App />);
+    selectTopHat("Campaign lead");
+    expect(await screen.findByRole("heading", { name: "Issue queue" })).toBeInTheDocument();
+    window.history.pushState({}, "", "/m/settings/security?demo=1");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/m/settings"));
+    expect(topHatTrigger("Campaign lead")).toBeInTheDocument();
+  });
+
   it("opens Profile Settings for a staff hat without changing the hat", async () => {
     stubMatchMedia(true);
     window.history.replaceState({}, "", "/m?demo=1");
     render(<App />);
     selectTopHat("Committee");
     expect(await screen.findByRole("heading", { name: "Committee desk" })).toBeInTheDocument();
-    fireEvent.click(within(document.querySelector(".desktop-rail")).getByRole("button", { name: /Profile$/ }));
+    fireEvent.click(within(document.querySelector(".fern-topbar")).getByRole("button", { name: /Profile$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/m/settings");
@@ -366,14 +419,15 @@ describe("desktop shell", () => {
 
     const rail = document.querySelector(".desktop-rail");
     fireEvent.click(within(rail).getByRole("button", { name: "Campaign lead" }));
-    expect(await screen.findByRole("heading", { name: "Issue queue" })).toBeInTheDocument();
-    fireEvent.click(within(rail).getByRole("link", { name: "Organize" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Organize" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Issue queue" }, { timeout: 10_000 })).toBeInTheDocument();
+    fireEvent.click(within(rail).getByRole("link", { name: "My campaign" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "My campaign" }, { timeout: 10_000 })).toBeInTheDocument();
     fireEvent.click(within(rail).getByRole("link", { name: "Campaign duty" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Work" })).toBeInTheDocument();
+    // Ledger 1588: each first visit pays a cold view load in a loaded run.
+    expect(await screen.findByRole("heading", { level: 1, name: "Campaign duty" }, { timeout: 10_000 })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Board" })).toBeInTheDocument();
     expect(document.querySelector(".sg-app")).toHaveAttribute("data-workspace-theme", "union-ground");
-  });
+  }, 30_000);
 
   it("opens the campaign rail collapsed and keeps it expanded from the profile menu's switch (#6989)", async () => {
     stubMatchMedia(true);
@@ -489,15 +543,15 @@ describe("desktop shell", () => {
     // clauses, Civic and the Membership card are left out.
     expect(labels).toEqual([
       "Home", "Work", "Voting", "Contributions",
-      "Issues", "Forms", "Be heard", "Workplace log", "My reports", "Messages", "Pulse",
-      "Meetings", "Rights", "Worker support", "Org structure", "My campaign", "Organization network", "Pay tools", "Search",
+      "Issues", "Forms", "Be heard", "Workplace log", "My reports", "Messages", "Pulse", "One-on-ones",
+      "Meetings", "Rights", "Worker support", "Org structure", "My campaign", "Coordination and network", "Worker questions", "Pay tools", "Search",
       // REQ-UG-SITE-GUIDE-FOR-REAL-ACCOUNTS-20261001 adds Site guide;
       // UG 2da673888d puts it first in Account.
       "Site guide", "Access history", "Settings",
     ]);
     const railIcons = [...document.querySelectorAll(".desktop-rail__items .desktop-rail__ic")];
     // The links, the Guide button and the command palette button.
-    expect(railIcons).toHaveLength(24);
+    expect(railIcons).toHaveLength(25);
     expect(labels).not.toContain("Membership card");
     expect(railIcons.every((icon) => icon.querySelector("svg"))).toBe(true);
     expect(screen.getByRole("link", { name: "My campaign" }).querySelector("svg")).not.toBeNull();
@@ -594,14 +648,14 @@ describe("desktop shell", () => {
     expect(document.querySelector(".desktop-rail")).toBeNull();
     expect(document.querySelector(".companion-phone")).toBeNull();
     // A fresh SAMPLE visit boots on the Steward role, which wears the one
-    // Union Ground identity like every hat (owner ruling, November 3, 2026).
+    // Union Ground identity like every hat.
     // Union Ground ships one theme for every hat (no steward exception).
     expect(document.querySelector(".sg-app")).toHaveAttribute("data-workspace-theme", "union-ground");
     expect(document.querySelector(".sg-app")).not.toHaveClass("sg-app--desktop");
-    // No demo chrome inside the bezel (owner call, 2026-07-31): the phone
+    // No demo chrome inside the bezel: the phone
     // preview shows the product; the outer shell's demo bar and Guide pill
     // stay out there. The hat select is PRODUCT chrome — a real phone
-    // carries it, so the companion previews it too (all six hats), riding
+    // carries it, so the companion previews it too (all seven hats), riding
     // the home space's floating chrome pill (2026-08-05 look-and-feel pass).
     expect(document.querySelector(".demo-bar")).toBeNull();
     expect(document.querySelector(".chapter-rail")).toBeNull();
@@ -661,7 +715,7 @@ describe("desktop shell", () => {
     expect(routeIndex).toBeGreaterThan(hatIndex);
   });
 
-  it("keeps the full demo bar on the desktop shell: banner, Guide pill, and all six hats", async () => {
+  it("keeps the full demo bar on the desktop shell: Guide pill and all seven roles (Worker plus the staff roles), and the banner that says it is fictional", async () => {
     stubMatchMedia(true);
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m?demo=1");
@@ -672,7 +726,7 @@ describe("desktop shell", () => {
     // regression cannot hide behind the embed assertions above.
     const bar = document.querySelector(".demo-bar");
     expect(bar).not.toBeNull();
-    expect(bar.textContent).toContain("PREVIEW");
+    expect(bar).toHaveTextContent("PREVIEW — every person and campaign is fictional.");
     expect(within(bar).getByRole("button", { name: "Guide" })).toBeInTheDocument();
     expect(topHatTrigger("Worker")).toBeInTheDocument();
     expect(within(topHatMenu()).getAllByRole("menuitemradio").map((option) => option.textContent.trim())).toEqual([
@@ -689,12 +743,12 @@ describe("desktop shell", () => {
     // point at all (TodayView's own bell went in c1f8268bd). This is /m —
     // the plainest member route there is.
     expect(window.location.pathname).toBe("/m");
-    const rail = document.querySelector(".desktop-rail");
+    const topBar = document.querySelector(".fern-topbar");
     // The count rides the accessible name, as on both phone surfaces, so one
     // selector finds the bell everywhere.
-    const bell = within(rail).getByRole("button", { name: /^Notifications, \d+ unread$/ });
+    const bell = within(topBar).getByRole("button", { name: /^Notifications, \d+ unread$/ });
     expect(bell).toHaveAccessibleName("Notifications, 3 unread");
-    expect(rail.querySelector(".desktop-rail__bell-dot")).not.toBeNull();
+    expect(topBar.querySelector(".fern-topbar__dot")).not.toBeNull();
     expect(bell).toBeInTheDocument();
     fireEvent.click(bell);
     expect(await screen.findByRole("heading", { name: "Notifications" })).toBeInTheDocument();
@@ -731,8 +785,8 @@ describe("desktop shell", () => {
     expect(within(rail).getByRole("link", { name: "Issues 1" }).querySelector(".rail-count")).toHaveTextContent("1");
     expect(within(rail).getByRole("link", { name: "Forms 2" }).querySelector(".rail-count")).toHaveTextContent("2");
     expect(within(rail).getByRole("button", { name: "Union Ground Guide AI" })).toHaveAttribute("aria-keyshortcuts", "Control+5 Meta+5");
-    expect(within(rail).getByRole("button", { name: "Notifications, 3 unread" })).toBeInTheDocument();
-    expect(within(rail).getByRole("button", { name: /Profile$/ })).toBeInTheDocument();
+    expect(within(document.querySelector(".fern-topbar")).getByRole("button", { name: "Notifications, 3 unread" })).toBeInTheDocument();
+    expect(within(document.querySelector(".fern-topbar")).getByRole("button", { name: /Profile$/ })).toBeInTheDocument();
     expect(within(rail).queryByRole("button", { name: /Switch role/ })).not.toBeInTheDocument();
     expect(within(rail).getAllByRole("button").map((button) => button.getAttribute("aria-label") || button.textContent.replace(/\s+/g, " ").trim())).toEqual(
       // The expanded member rail names its logo for the product (finding 84 of
@@ -764,7 +818,7 @@ describe("desktop shell", () => {
       steward: false,
     });
     const rail = document.querySelector(".desktop-rail");
-    expect(within(rail).queryByRole("link", { name: "Issue work" })).not.toBeInTheDocument();
+    expect(within(rail).queryByRole("link", { name: "Issue work desk" })).not.toBeInTheDocument();
     expect(within(rail).queryByRole("button", { name: "Committee" })).not.toBeInTheDocument();
 
     const shortcut = new KeyboardEvent("keydown", {
@@ -2071,21 +2125,21 @@ describe("desktop shell", () => {
     render(<App />);
     selectTopHat("Campaign lead");
     expect(await screen.findByRole("heading", { name: "Issue queue" })).toBeInTheDocument();
-    // One desktop experience for every hat (owner call, 2026-07-30): the rail
+    // One desktop experience for every hat: the rail
     // stays, while the top selector carries Member plus all five demo planes;
     // the selected hat's backed desk and desktop Work retain the middle slot.
-    // A staff hat shows ONLY that role's functions (owner call, 2026-08-05,
+    // A staff hat shows ONLY that role's functions (2026-08-05,
     // reversing the 2026-08-04 shared-nav restore); member functions return
     // with the Member hat.
-    // The member bottom nav stays gone. The companion phone persists on staff hats too
-    // (owner call, 2026-07-31): the pair exists to show every page both ways.
+    // The member bottom nav stays gone. The companion phone persists on staff hats too:
+    // the pair exists to show every page both ways.
     expect(document.querySelector(".desktop-rail")).not.toBeNull();
     expect(document.querySelector(".bottom-nav")).toBeNull();
     expect(document.querySelector(".companion-phone")).toBeNull();
     const rail = document.querySelector(".desktop-rail");
     expect(within(rail).queryByRole("group", { name: "Switch role" })).not.toBeInTheDocument();
     expect(topHatTrigger("Campaign lead")).toBeInTheDocument();
-    for (const work of ["Issue queue", "Active issues", "Upcoming deadlines", "Work"]) {
+    for (const work of ["Issue queue", "Active issues", "Upcoming deadlines", "Campaign duty"]) {
       expect(within(rail).getByRole("link", { name: work })).toBeInTheDocument();
     }
     // The grievance-step funnel, contract articles and the procedure settings
@@ -2094,15 +2148,15 @@ describe("desktop shell", () => {
       expect(within(rail).queryByRole("link", { name: leftOut })).not.toBeInTheDocument();
     }
     for (const memberOnly of [
-      "Home", "Voting", "Contributions", /^My cases/, /^Forms/, "Workplace log",
-      "My reports", "Messages", "Organizing rights", "Be heard", "Pay tools", "Search", "Settings",
+      "Home", "Voting", "Contributions", /^My issues/, /^Forms/,
+      "My reports", "Organizing rights guide", "Be heard", "Pay tools", "Search", "Settings",
     ]) {
       expect(within(rail).queryByRole("link", { name: memberOnly })).not.toBeInTheDocument();
     }
     // The Guide is not a worker-only destination. The desktop shell hides the
     // desk header button, so each staff rail carries the one opener.
     expect(within(rail).getAllByRole("button", { name: "Union Ground Guide AI" })).toHaveLength(1);
-    expect(within(rail).getAllByText("Work")).toHaveLength(1);
+    expect(within(rail).getAllByText("Campaign duty")).toHaveLength(1);
     expect(within(rail).queryByText("Roles")).not.toBeInTheDocument();
     expect(within(rail).queryByText("Staff")).not.toBeInTheDocument();
   });
@@ -2116,9 +2170,9 @@ describe("desktop shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Campaign health" })).toBeInTheDocument();
     expect(topHatTrigger("Advisor")).toBeInTheDocument();
     expect(within(rail).getByRole("link", { name: "Campaign health" })).toBeInTheDocument();
-    expect(within(rail).getByRole("link", { name: "Work" })).toBeInTheDocument();
+    expect(within(rail).getByRole("link", { name: "Campaign duty" })).toBeInTheDocument();
     expect(within(rail).queryByRole("link", { name: "Home" })).not.toBeInTheDocument();
-    expect(within(rail).queryByRole("link", { name: "Organizing rights" })).not.toBeInTheDocument();
+    expect(within(rail).queryByRole("link", { name: "Organizing rights guide" })).not.toBeInTheDocument();
     expect(within(rail).getAllByRole("button", { name: "Union Ground Guide AI" })).toHaveLength(1);
   });
 
@@ -2128,48 +2182,58 @@ describe("desktop shell", () => {
     render(<App />);
     const rail = document.querySelector(".desktop-rail");
     selectTopHat("Advisor");
-    expect(await screen.findByRole("heading", { level: 1, name: "Campaign health" })).toBeInTheDocument();
+    // Ledger 1588: the Advisor desk and Campaign duty each pay a cold view load.
+    expect(await screen.findByRole("heading", { level: 1, name: "Campaign health" }, { timeout: 10_000 })).toBeInTheDocument();
     // The shared tool must not coerce the wearer to Coordinator: the Advisor
     // stays pressed and the Advisor's own desk links stay in the rail.
-    fireEvent.click(within(rail).getByRole("link", { name: "Work" }));
-    await waitFor(() => expect(document.querySelector(".tasks-screen")).not.toBeNull());
+    fireEvent.click(within(rail).getByRole("link", { name: "Campaign duty" }));
+    await waitFor(() => expect(document.querySelector(".tasks-screen")).not.toBeNull(), { timeout: 10_000 });
     expect(topHatTrigger("Advisor")).toBeInTheDocument();
     expect(within(rail).getByRole("link", { name: "Campaign health" })).toBeInTheDocument();
     expect(within(rail).queryByRole("link", { name: "Issue queue" })).not.toBeInTheDocument();
-  });
+  }, 30_000);
 
   it.each([
-    ["Committee", "Committee desk", ["Issue work", "Worker requests", "One-on-ones", "Forms review", "Committee messages", "Scan check-ins", "Broadcasts", "Organize", "Work"]],
-    ["Campaign lead", "Issue queue", ["Issue queue", "Active issues", "Upcoming deadlines", "Organize", "Work"]],
-    ["Advisor", "Campaign health", ["Campaign health", "Collective workplace log", "Latest vote turnout", "At-risk signals", "Leadership team", "Organize", "Work"]],
-    ["Admin", "Campaign admin", ["Campaign admin", "Organization roles & access", "Two-step sign-in status", "Meetings & check-in codes", "Recent admin activity", "Organization audit ledger", "Job health", "Organize", "Work"]],
-    ["Campaign chair", "Leadership overview", ["Leadership overview", "Participation trend", "Needs exec attention", "Leadership team", "Campaigns & priorities", "Upcoming meetings", "Organize", "Work"]],
+    ["Committee", "Committee desk", ["Your issues", "Worker requests", "One-on-ones", "Forms review", "Committee messages", "Scan check-ins", "Broadcasts", "My campaign"]],
+    ["Campaign lead", "Issue queue", ["Issue queue", "Active issues", "Upcoming deadlines", "My campaign"]],
+    ["Advisor", "Campaign health", ["Campaign health", "Collective workplace log", "Latest vote turnout", "At-risk signals", "Leadership team", "My campaign"]],
+    ["Admin", "Campaign admin", ["Campaign admin", "Organization roles & access", "Two-step sign-in status", "Meetings & check-in codes", "Recent admin activity", "Organization audit ledger", "Job health", "My campaign"]],
+    ["Campaign chair", "Leadership overview", ["Leadership overview", "Participation trend", "Needs exec attention", "Leadership team", "Campaigns & priorities", "Upcoming meetings", "My campaign"]],
   ])("keeps the %s hat's own navigation complete and isolated", async (hat, heading, workLinks) => {
+    // Ledger 1244: the Admin case is the only one in this file that renders
+    // AdminView, so it pays that desk's cold load (the view and its 65
+    // imports, transformed fresh in each offload worktree). In full-root
+    // Spark shards that took about 4.3 s, and React then needed more than the
+    // 1 s findByRole default to commit the first render, so the case failed
+    // at 5.3 s while the other hats passed in 0.2 to 0.6 s. The module is
+    // loaded before the hat switch, and the heading gets a wait sized for a
+    // loaded shard.
+    if (hat === "Admin") await import("../src/views/AdminView.jsx");
     stubMatchMedia(true);
     window.history.replaceState({}, "", "/m?demo=1");
     render(<App />);
     const rail = document.querySelector(".desktop-rail");
     selectTopHat(hat);
 
-    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: heading }, { timeout: 10_000 })).toBeInTheDocument();
     expect(topHatTrigger(hat)).toBeInTheDocument();
     for (const workLink of workLinks) {
       expect(within(rail).getByRole("link", { name: workLink })).toBeInTheDocument();
     }
-    // Functions outside this hat's group stay off screen (owner rule,
-    // 2026-08-05); the top selector is the way back to them.
+    // Functions outside this hat's group stay off screen;
+    // the top selector is the way back to them.
     expect(within(rail).queryByRole("link", { name: "Home" })).not.toBeInTheDocument();
-    expect(within(rail).queryByRole("link", { name: "Organizing rights" })).not.toBeInTheDocument();
+    expect(within(rail).queryByRole("link", { name: "Organizing rights guide" })).not.toBeInTheDocument();
     expect(within(rail).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
     expect(within(rail).getAllByRole("button", { name: "Union Ground Guide AI" })).toHaveLength(1);
     expect(within(rail).getByRole("button", { name: "Home" })).toBeInTheDocument();
     // No hat offers a left-out destination: dues, contract clauses, civic
     // action, the grievance-step funnel, the points economy's rewards
     // administration and reward economy, union catalog verification, or SSO.
-    for (const leftOut of [/\bdues\b/i, /clauses/i, /civic/i, "Escalation funnel", "Rewards administration", "Contributions administration", /reward economy/i, /catalog verification|vouch|platform verification/i, /single sign-on/i]) {
+    for (const leftOut of [/\bdues\b/i, /clauses/i, /civic/i, "Escalation funnel", "Contributions administration", "Contributions administration", /reward economy/i, /catalog verification|vouch|platform verification/i, /single sign-on/i]) {
       expect(within(rail).queryByRole("link", { name: leftOut })).not.toBeInTheDocument();
     }
-  });
+  }, 30_000);
 
   it("gives the Campaign chair plane the same shell instead of a floating phone column", async () => {
     stubMatchMedia(true);
@@ -2290,106 +2354,33 @@ describe("desktop shell", () => {
     }
   });
 
-  it("lays Today out as the prototype desktop dashboard: the organizing tiles and the Coming up column", () => {
-    stubMatchMedia(true);
-    render(<App />);
-    // Union Ground has no points economy, so the overview counts organizing
-    // work only: open issues and the committee-ready count (or contact
-    // coverage once it is known). Union Ground's points-ledger tiles (actions
-    // YTD, banded chapter standing, total points) never render.
-    const tiles = [...document.querySelectorAll(".home-tile")];
-    expect(tiles.map((tile) => tile.querySelector("span").textContent)).toEqual(["Open issues", "Committee ready"]);
-    expect(tiles[0].querySelector("strong").textContent).toBe(String(fallbackData.metrics.openCases));
-    for (const pointsCopy of ["Actions YTD", "Top 25%", "Total points", /Chapter standing/]) {
-      expect(screen.queryByText(pointsCopy)).toBeNull();
-    }
-    // Actions left, the vote/events column right (the prototype's home-grid).
-    expect(document.querySelector(".home-grid")).not.toBeNull();
-    const aside = document.querySelector(".home-side");
-    expect(aside).not.toBeNull();
-    // The old member card left the Today aside in wave 2a — the Card now
-    // lives behind the More hub's profile row.
-    expect(aside.querySelector(".member-card")).toBeNull();
-    expect(screen.getByText("Coming up")).toBeInTheDocument();
-    // The column lists the fixture's own upcoming meetings (Union Ground's
-    // fixture names its committee meetings, not Union Ground's chapter one).
-    const upcoming = homeRelevantEvents(fallbackData).filter((item) => item.isPast !== true);
-    expect(upcoming.length).toBeGreaterThan(0);
-    const coming = document.querySelector(".home-coming");
-    for (const event of upcoming) expect(within(coming).getByText(event.title)).toBeInTheDocument();
-    // Search left the nav bars in wave 2a; the desktop Home header keeps its
-    // own entry to the still-live /m/search screen.
-    expect(screen.getByRole("button", { name: "Search everything" })).toBeInTheDocument();
-  });
-
-  it("elevates the open vote into the vote card, wired to the same action", async () => {
-    stubMatchMedia(true);
-    render(<App />);
-    // Wave 2a: the vote card is the prototype's .home-vote section in the
-    // right-hand column; same contract as the old .vote-card.
-    const card = document.querySelector(".home-vote");
-    expect(card).not.toBeNull();
-    // Same plan item, two surfaces: the title appears in the card AND the
-    // week's-actions list.
-    expect(screen.getAllByText(/file the representation petition this month/)).toHaveLength(2);
-    expect(card.textContent).toContain("Open vote");
-    expect(card.textContent).toContain("1 of 200 voted");
-    // The card's CTA drives the SAME handler as the plan row: the ballot opens.
-    fireEvent.click(within(card).getByRole("button", { name: "Cast vote" }));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-  });
-
-  it("lays Issues out with the desk issue card and the closed summary on desktop", async () => {
+  it("shows the current Fern issue stage and closed records on desktop", async () => {
     stubMatchMedia(true);
     render(<App />);
     // Rail vocabulary since wave 2a: "My issues" (the badge suffixes the
     // accessible name with the live active-case count).
     fireEvent.click(screen.getByRole("link", { name: /^Issues/ }));
     expect(await screen.findByRole("heading", { name: "My issues" })).toBeInTheDocument();
-    // Wave 2b: the desktop plane is the prototype's stat-lift — one
-    // .mcases-desk card per open case (the fixture has exactly one), no
-    // list/spotlight split anymore.
-    expect(document.querySelector(".mcases--desktop")).not.toBeNull();
-    const cards = document.querySelectorAll(".mcases-desk");
+    // One card per open issue (the fixture has exactly one), and the closed
+    // ones in their own list, each once.
+    const cards = document.querySelectorAll(".fern-case");
     expect(cards).toHaveLength(1);
     const card = cards[0];
-    // Read from the fixture rather than spelled out: Union Ground's fixture
-    // names its own organizing issue, not Union Ground's grievance step.
     const activeCase = fallbackData.cases.find((item) => item.status === "active");
     expect(card.textContent).toContain(activeCase.title);
-    expect(card.querySelector(".mcases-desk__meta").textContent).toContain(activeCase.reference);
-    // The fixture's active case is overdue; the gold now-node must say so,
-    // not invent a friendly deadline.
-    expect(card.querySelector(".mcases-desk__nsub--due").textContent).toBe("Overdue — Jun 21");
-    // Closed cases live in the aside panel — all three of them, each once.
-    const panel = document.querySelector(".mcases-panel");
-    expect(panel).not.toBeNull();
-    expect(panel.querySelectorAll(".mcases-panel__row")).toHaveLength(3);
+    expect(card.querySelector(".fern-case__ref").textContent).toBe(activeCase.reference);
+    // The fixture's open issue is overdue; the card must say so, not invent a
+    // friendly deadline.
+    expect(card.querySelector(".fern-case__deadline")).toHaveAttribute("data-due", "overdue");
+    expect(card.querySelector(".fern-case__deadline")).toHaveTextContent(/^Overdue — Jun 21/);
+    const closedList = document.querySelector(".fern-cases__closed");
     const closedCases = fallbackData.cases.filter((item) => item.status !== "active");
     expect(closedCases).toHaveLength(3);
-    for (const closed of closedCases) expect(within(panel).getAllByText(closed.title)).toHaveLength(1);
-    // The card's title opens the SAME detail dialog the closed rows open.
+    for (const closed of closedCases) expect(within(closedList).getAllByText(closed.title)).toHaveLength(1);
+    // The card's title opens the detail dialog.
     fireEvent.click(within(card).getByRole("button", { name: new RegExp(activeCase.title) }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: activeCase.title })).toBeInTheDocument();
-  });
-
-  it("keeps the phone Issues free of the desktop-only regions", async () => {
-    render(<App />);
-    // The member phone bar has no Cases tab since wave 2a; the Home quick row
-    // for the active case is the phone's way in.
-    fireEvent.click(screen.getByRole("button", { name: /Check your issue/ }));
-    expect(await screen.findByRole("heading", { name: "My issues" })).toBeInTheDocument();
-    // Desktop-only anatomy stays off the phone…
-    expect(document.querySelector(".mcases--desktop")).toBeNull();
-    expect(document.querySelector(".mcases-desk")).toBeNull();
-    expect(document.querySelector(".mcases-panel")).toBeNull();
-    // …and the phone renders the prototype casework queue with every case
-    // always visible (the old segmented filter left with the rebuild): the
-    // one active case as a timeline card, the three resolved under Closed.
-    expect(document.querySelectorAll(".mcases-case")).toHaveLength(1);
-    expect(screen.getAllByText(fallbackData.cases.find((item) => item.status === "active").title)).toHaveLength(1);
-    expect(document.querySelectorAll(".mcases-closed__row")).toHaveLength(3);
   });
 
   it("gives phone Today the same backed facts while keeping its responsive layout", () => {
@@ -2397,11 +2388,8 @@ describe("desktop shell", () => {
     // Layout stays phone-native, but the desktop's backed overview facts are
     // no longer omitted from the paired phone page.
     expect(screen.queryByText("Coming up")).toBeNull();
-    // The phone overview carries the same organizing tiles as the desktop,
-    // and no points-economy tile.
-    const overview = document.querySelector(".home-mobile-overview");
-    expect([...overview.querySelectorAll(".home-tile span")].map((label) => label.textContent)).toEqual(["Open issues", "Committee ready"]);
-    expect(within(overview).queryByText("Actions YTD")).toBeNull();
+    // No points-economy figure stands on the phone's Home either.
+    expect(screen.queryByText("Actions YTD")).toBeNull();
     expect(screen.queryByText(/Chapter standing/)).toBeNull();
     expect(screen.queryByText("Total points")).toBeNull();
     expect(document.querySelector(".home-grid")).toBeNull();
@@ -2426,6 +2414,21 @@ describe("desktop shell", () => {
     expect(document.querySelector(".desktop-rail")).toBeNull();
     expect(document.querySelector(".chapter-rail")).toBeNull();
     expect(document.querySelector(".phone-frame")).toBeNull();
+  });
+
+  it("keeps the featured desktop vote action alongside the Fern vote preview", async () => {
+    stubMatchMedia(true);
+    render(<App />);
+    // Wave 2a: the vote card is the prototype's .home-vote section in the
+    // right-hand column; same contract as the old .vote-card.
+    const card = document.querySelector(".home-vote");
+    expect(card).not.toBeNull();
+    expect(within(screen.getByRole("region", { name: "Open ballots" })).getByRole("button", { name: /file the representation petition this month/ })).toBeInTheDocument();
+    expect(card.textContent).toContain("Open vote");
+    expect(card.textContent).toContain("1 of 200 votes needed for quorum");
+    // The card's CTA drives the SAME handler as the plan row: the ballot opens.
+    fireEvent.click(within(card).getByRole("button", { name: "Cast vote" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });
 

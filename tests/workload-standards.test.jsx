@@ -15,7 +15,7 @@ function renderWorkload(lang) {
 }
 
 // BUG-UG-WORKLOAD-SHOWS-ONE-OFFICES-PERFORMANCE-STANDARDS-TO-EVERY-UNION-20261122
-// (#9497): the Stats tab used to end with a fixed "DDS performance standards"
+// (#9497): the Stats tab used to end with a fixed "performance standards"
 // card written for one state disability office (SSA program rules, an 87%
 // accuracy minimum, PER ratings), shown to every organization with no setting
 // behind it. It is retired, and the Submit tab's "performance review (PER)"

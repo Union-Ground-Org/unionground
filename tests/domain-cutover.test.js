@@ -1,7 +1,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { siblingIdentityIn } from "../scripts/lib/sibling-deny-list.mjs";
+
+vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
+
+function redirectFor(host) {
+  return config.redirects.find((rule) =>
+    rule.source === "/(.*)" && rule.has?.some((condition) =>
+      condition.type === "host" && condition.value === host));
+}
 
 const config = JSON.parse(readFileSync(join(process.cwd(), "vercel.json"), "utf8"));
 const indexHtml = readFileSync(join(process.cwd(), "index.html"), "utf8");
@@ -32,7 +41,7 @@ describe("Union Ground has no production-domain cutover", () => {
 
   it("names no sibling-product or retired domain anywhere in the deployment config or entry page", () => {
     for (const text of [JSON.stringify(config), indexHtml]) {
-      expect(text).not.toMatch(/unionground\.net|demo\.unionground/i);
+      expect(text).not.toMatch(/demo\.?unionground|unionground\.(?!org\b|app\b)[a-z]/i);
       expect(siblingIdentityIn(text)).toEqual([]);
     }
   });
@@ -41,5 +50,27 @@ describe("Union Ground has no production-domain cutover", () => {
     expect(indexHtml).not.toMatch(/<link[^>]+rel="canonical"/);
     expect(indexHtml).not.toMatch(/property="og:(url|image)"/);
     expect(indexHtml).toContain('<meta property="og:site_name" content="Union Ground" />');
+  });
+});
+
+describe("Union Ground production-domain cutover", () => {
+  it("keeps the demo host on this deployment as the pinned SAMPLE origin", () => {
+    expect(redirectFor("demo.example.com")).toBeUndefined();
+  });
+
+  it("contains no operational rule for the deprecated demo host", () => {
+    expect(JSON.stringify(config)).not.toContain("demo.unionground");
+  });
+
+  it("has no redirect away from the Union Ground apex", () => {
+    expect(redirectFor("Union Ground public site")).toBeUndefined();
+  });
+
+  it("contains no operational rule for the deprecated demo host", () => {
+    expect(JSON.stringify(config)).not.toContain("demo.unionground");
+  });
+
+  it("has no redirect away from the Union Ground apex", () => {
+    expect(redirectFor("Union Ground public site")).toBeUndefined();
   });
 });

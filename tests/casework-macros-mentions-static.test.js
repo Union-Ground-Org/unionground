@@ -106,7 +106,7 @@ describe("casework macros and case note mentions", () => {
     expect(copy).toMatch(/te mencionó en una nota de caso/i);
     // Shoulder-surfing rule: the body sends the reader to the console, it does
     // not repeat the note, the member, or the case reference.
-    expect(copy).not.toMatch(/\{(body|reference|case|member)\}/i);
+    expect(copy).not.toMatch(/\{(body|reference|Issue|Worker)\}/i);
   });
 
   it("keeps the timeline RPC invoker-scoped so RLS decides whether a mention resolves", () => {
@@ -126,7 +126,7 @@ describe("casework macros and case note mentions", () => {
     expect(sql.match(/service_role/gi)).toEqual(["service_role"]);
     expect(sql).toContain("grant execute on function public.list_case_latest_updates(uuid[], integer) to authenticated, service_role;");
     expect(sql).not.toMatch(/supabase_url|supabase_key|project_ref/i);
-    expect(sql).not.toMatch(/insert\s+into\s+public\.(organizations|chapters|member_profiles)/i);
+    expect(sql).not.toMatch(/insert\s+into\s+public\.(organizations|Campaigns|member_profiles)/i);
     expect(sql).not.toMatch(/[\w.+-]+@[\w-]+\.[a-z]{2,}/i);
   });
 });

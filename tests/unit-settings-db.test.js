@@ -203,7 +203,7 @@ live("unit defaults, delegated overrides and live boundaries", () => {
     await owner();
     expect(await one("select settings_scope v from public.chapter_tasks where id=$1", [made.task.id])).toEqual({ chapterId: f.chapter, unitId: f.a, unitName: "Team A" });
   });
-  it("lets a unit's records switch narrow its assigned steward's scoped records (gate stage 153 r1s1)", async () => {
+  it("lets a unit's records switch narrow its assigned steward's scoped records", async () => {
     await as("steward");
     expect(await one("select private.chapter_record_manageable($1,$2,null) v", [f.chapter, f.a])).toBe(true);
     await policy(); await as("steward"); await save({ capabilities: { "steward:records": false } });
@@ -211,7 +211,7 @@ live("unit defaults, delegated overrides and live boundaries", () => {
     await denied("select public.save_scoped_institutional_record(null,'minutes','Fictional unit minutes','Fictional body',now(),'staff','save',false,null,null,'[]'::jsonb,$1,null)", [f.a]);
     await as("admin"); expect(await one("select private.chapter_record_manageable($1,$2,null) v", [f.chapter, f.a])).toBe(true);
   });
-  it("lets a unit's documents switch narrow its steward's document writes there (gate stage 184 r3s1)", async () => {
+  it("lets a unit's documents switch narrow its steward's document writes there", async () => {
     // The product-identity trigger stamps chapter_id from the author's session.
     await owner(); const admin = f.people.admin, doc = randomUUID();
     await db.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: admin.id, session_id: admin.session, role: "authenticated", aal: "aal2" })]);
@@ -226,14 +226,14 @@ live("unit defaults, delegated overrides and live boundaries", () => {
     expect(await seen()).toBe(0);
     await as("admin"); expect((await one(edit, [doc, "Fictional edit three"])).title).toBe("Fictional edit three");
   });
-  it("lets a unit's records switch remove its steward's staff route to members it covers (gate stage 184 r3s2)", async () => {
+  it("lets a unit's records switch remove its steward's staff route to members it covers", async () => {
     await as("steward");
     expect(await one("select private.chapter_records_member_allowed($1,$2) v", [f.chapter, f.people.single.id])).toBe(true);
     await policy(); await as("steward"); await save({ capabilities: { "steward:records": false } });
     expect(await one("select private.chapter_records_member_allowed($1,$2) v", [f.chapter, f.people.single.id])).toBe(false);
     await as("lead"); expect(await one("select private.chapter_records_member_allowed($1,$2) v", [f.chapter, f.people.single.id])).toBe(true);
   });
-  it("lets a unit's notices switch narrow its steward's notices to that unit (gate stage 153 ruling)", async () => {
+  it("lets a unit's notices switch narrow its steward's notices to that unit", async () => {
     // No API role may run the private notice-scope helper: read it as the
     // owner with the person's claims, as the publish functions do.
     const notices = async (name) => {
@@ -255,9 +255,9 @@ live("unit defaults, delegated overrides and live boundaries", () => {
   });
   // A second role assigned to the same unit restores nothing its own role does
   // not hold there: the role must carry the capability, the chapter must leave
-  // it on and the unit must leave it on (gate stage 188 r5s1, r6s1).
+  // it on and the unit must leave it on.
   for (const second of ["secretary", "records"]) {
-    it(`counts a ${second} assignment beside a narrowed unit steward only where ${second} holds the capability (gate stage 188 r5s1, r6s1)`, async () => {
+    it(`counts a ${second} assignment beside a narrowed unit steward only where ${second} holds the capability`, async () => {
       await owner(); const dual = await enrol("dual");
       await db.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values($1,$2,$3)", [f.a, f.chapter, dual.id]);
       await as("admin");
@@ -290,7 +290,7 @@ live("unit defaults, delegated overrides and live boundaries", () => {
       ]);
     });
   }
-  it("keeps a shared unit document behind its unit's documents switch for its own chapter's staff (gate stage 188 r5s2)", async () => {
+  it("keeps a shared unit document behind its unit's documents switch for its own chapter's staff", async () => {
     await owner(); const ridge = await enrol("ridge", f.other);
     await db.query("insert into public.member_roles(user_id,role,chapter_id) values($1,'coordinator',$2)", [ridge.id, f.other]);
     await db.query("insert into public.member_role_chapters(user_id,role,chapter_id) values($1,'coordinator',$2)", [ridge.id, f.other]);
@@ -308,7 +308,7 @@ live("unit defaults, delegated overrides and live boundaries", () => {
     // The receiving chapter keeps its read of what was shared with it.
     expect(await sees("ridge", chapterDoc)).toBe(1);
   });
-  it("binds a draft from before units to the unit chosen when it is prepared, so the separate sealed write succeeds (r1s4)", async () => {
+  it("binds a draft from before units to the unit chosen when it is prepared, so the separate sealed write succeeds", async () => {
     await owner();
     const draft = await one("insert into public.member_forms(user_id,template_key,template_version,answers,step,organization_id) values($1,'fmla_self',1,'{}',0,$2) returning id v", [f.people.member.id, f.org]);
     await db.query("update public.member_forms set settings_scope='{}'::jsonb where id=$1", [draft]);
@@ -321,7 +321,7 @@ live("unit defaults, delegated overrides and live boundaries", () => {
     await db.query("update public.member_forms set step=1 where id=$1", [draft]);
     await owner(); expect(await one("select step v from public.member_forms where id=$1", [draft])).toBe(1);
   });
-  it("validates a new unit workload entry against what the unit shows, not the organization's required fields (r2s3)", async () => {
+  it("validates a new unit workload entry against what the unit shows, not the organization's required fields", async () => {
     await owner(); const current = await one("select private.workload_configuration_payload($1) v", [f.org]);
     const categories = current.definition.fields.filter((field) => field.kind === "category");
     const hidden = categories[0].key, kept = categories[1].key;
@@ -365,7 +365,7 @@ live("unit defaults, delegated overrides and live boundaries", () => {
     expect(after.scope).toMatchObject({ chapterId: f.empty, unitId: null });
     expect(after.values).toEqual({ [key]: 3 });
   });
-  it("keeps a unit's overrides with the unit when it moves to another chapter (r2s5)", async () => {
+  it("keeps a unit's overrides with the unit when it moves to another chapter", async () => {
     const moved = randomUUID();
     await owner(); await db.query("insert into private.chapter_units(id,organization_id,chapter_id,name) values($1,$2,$3,'Team C')", [moved, f.org, f.chapter]);
     await policy(); await as("admin");

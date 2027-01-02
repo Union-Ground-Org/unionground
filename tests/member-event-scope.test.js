@@ -88,7 +88,7 @@ describe("member event query scope", () => {
     });
 
     await expect(fetchMemberEventsForChapter(harness.client, "home"))
-      .resolves.toEqual({ data: [current, organization], error: null });
+      .resolves.toEqual({ data: [current, organization], error: null, refreshFailure: { message: "regional timeout" } });
     warn.mockRestore();
   });
 
@@ -103,7 +103,7 @@ describe("member event query scope", () => {
     });
 
     await expect(fetchMemberEventsForChapter(harness.client, "home"))
-      .resolves.toEqual({ data: [current, future], error: null });
+      .resolves.toEqual({ data: [current, future], error: null, refreshFailure: { message: "organization timeout" } });
     warn.mockRestore();
   });
 

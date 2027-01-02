@@ -31,7 +31,7 @@ describe("rankWhatMattersNow", () => {
   it("ranks an issue deadline within three days above everything else", () => {
     const urgent = { ...quietCase, id: "c-urgent", reference: "IS-2", deadlineValue: day(FILING_DEADLINE_RISK_DAYS) };
     const result = rankWhatMattersNow({
-      cases: [quietCase, urgent, { id: "c-ulp", status: "active", ulpDeadline: day(2), retaliationFlagged: true }],
+      cases: [quietCase, urgent, { id: "c-ulp", status: "active", timeZone: "America/New_York", ulpDeadline: day(2), retaliationFlagged: true }],
       ballots: [ballot], events: [event], now: NOW,
     });
     expect(result).toMatchObject({ kind: "filing_deadline", urgency: "warning", days: 3, case: { id: "c-urgent", reference: "IS-2" }, action: { kind: "open_case", caseId: "c-urgent" } });
@@ -46,7 +46,7 @@ describe("rankWhatMattersNow", () => {
   });
 
   // Union Ground has no unfair labor practice deadline and no staff
-  // retaliation flag (owner decision, 2026-10-13): neither ranks, and neither
+  // retaliation flag: neither ranks, and neither
   // constant is exported.
   it("exports no ULP threshold", () => {
     expect(whatMattersNow).not.toHaveProperty("ULP_ATTENTION_DAYS");
@@ -55,14 +55,14 @@ describe("rankWhatMattersNow", () => {
 
   it("never ranks a ULP deadline, even a passed or imminent one, above a quiet issue", () => {
     for (const offset of [-3, 0, 1, 7, 30]) {
-      const result = rankWhatMattersNow({ cases: [{ ...quietCase, ulpDeadline: day(offset), ulpSource: "law" }], now: NOW });
+      const result = rankWhatMattersNow({ cases: [{ ...quietCase, timeZone: "America/New_York", ulpDeadline: day(offset), ulpSource: "law" }], now: NOW });
       expect(result, `ULP in ${offset} days`).toMatchObject({ kind: "case_in_progress", case: { id: "c-quiet" }, deadline: day(20), action: { kind: "open_case", caseId: "c-quiet" } });
     }
   });
 
   it("never surfaces a retaliation flag or a ULP date without an active issue", () => {
     const pending = rankWhatMattersNow({
-      cases: [{ id: "c-flag", reference: "IS-9", status: "pending", retaliationFlagged: true, ulpDeadline: day(2) }],
+      cases: [{ id: "c-flag", reference: "IS-9", status: "pending", retaliationFlagged: true, timeZone: "America/New_York", ulpDeadline: day(2) }],
       ballots: [ballot], now: NOW,
     });
     expect(pending).toMatchObject({ kind: "open_vote", ballot: { id: "b1" } });

@@ -237,18 +237,17 @@ describe("member voting desktop layout at 1440", () => {
 // badges. --morehub-alert is a hard-coded brick red (2.77:1 on the night
 // panel) and --morehub-draft resolves var(--amber-ink) at :root, so it kept
 // the LIGHT bronze (2.83:1) no matter what the theme repointed --amber-ink to.
-// Both badges were data-driven. Union Ground has no points economy, so the
-// Contributions row carries no points badge even when stale reward data is
-// present; the draft-forms badge still renders once a member has a draft form.
+// Both badges are data-driven, so the page only fails once a member has reward
+// points or a form in progress.
 describe("member settings shortcuts", () => {
   const data = { member: { initials: "MV", fullName: "Fictional Member" }, roles: [],
     rewards: { totalPoints: 240 }, events: [{ id: "event-1" }, { id: "event-2" }],
-    forms: [{ id: "form-1", status: "draft" }] };
-  async function shortcutsMarkup() {
+    forms: [{ id: "form-1", status: "draft" }, { id: "form-2", status: "returned" }] };
+  async function shortcutsMarkup(lang = "en") {
     window.history.pushState({}, "", "/m/settings/shortcuts");
-    const view = render(<LanguageProvider lang="en"><main className="app-column">
+    const view = render(<LanguageProvider lang={lang}><main className="app-column">
       <WorkspacePages view="settings" location="/m/settings/shortcuts" navigate={vi.fn()} hat="member">
-        <SettingsView data={data} lang="en" onLanguage={vi.fn()} onProfile={vi.fn()} onAssistant={vi.fn()} onNavigate={vi.fn()} />
+        <SettingsView data={data} lang={lang} onLanguage={vi.fn()} onProfile={vi.fn()} onAssistant={vi.fn()} onNavigate={vi.fn()} />
       </WorkspacePages>
     </main></LanguageProvider>);
     await waitFor(() => expect(view.container.querySelector(".morehub-row__badge--gold")).toBeTruthy());
@@ -258,10 +257,40 @@ describe("member settings shortcuts", () => {
     view.unmount();
     return markup;
   }
+  it.each([
+    ["en", "Forms", "2 in progress"],
+    ["es", "Formularios", "2 en curso"],
+  ])("keeps the Forms label and in-progress count visible at each width (%s)", async (lang, label, count) => {
+    const markup = await shortcutsMarkup(lang);
+    for (const width of [320, 768, 1024, 1440]) {
+      const page = await pageFor(markup, width, "light");
+      try {
+        const row = page.getByRole("button", { name: `${label} ${count}` });
+        const visibleText = await row.evaluate((element) => {
+          const rowBox = element.getBoundingClientRect();
+          return [...element.querySelectorAll(".morehub-row__label, .morehub-row__badge")].map((child) => {
+            const range = document.createRange();
+            range.selectNodeContents(child);
+            const bounds = range.getBoundingClientRect();
+            return {
+              text: child.textContent,
+              fits: child.scrollWidth <= child.clientWidth && bounds.left >= rowBox.left
+                && bounds.right <= Math.min(rowBox.right, innerWidth) && bounds.top >= rowBox.top && bounds.bottom <= rowBox.bottom,
+            };
+          });
+        });
+        expect(visibleText, `${width} CSS px`).toEqual([{ text: label, fits: true }, { text: count, fits: true }]);
+      } finally {
+        await page.close();
+      }
+    }
+  }, 60000);
+
   for (const theme of ["light"]) {
     it.each([390, 768, 1280])(`sweeps the shortcuts page clean in ${theme} at %i px`, async (width) => {
       await expectPageClean(await shortcutsMarkup(), width, theme, {
-        ".morehub-row__badge--gold": "draft forms badge",
+        ".morehub-row__meta": "row details",
+        ".morehub-row__badge--gold": "forms in progress badge",
       });
     }, 60000);
   }

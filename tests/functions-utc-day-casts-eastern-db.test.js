@@ -29,6 +29,11 @@ live("the Eastern calendar in the functions #8876 moved", () => {
     await db.query(`create or replace function private.eastern_day(p_at timestamptz default pg_catalog.now())
       returns date language sql stable set search_path = ''
       as $$ select (p_at at time zone 'America/New_York')::date - ${Number(days)} $$`);
+    // #9446 part 4b reads some of these days on the record's own zone; the
+    // same clock moves there too.
+    await db.query(`create or replace function private.local_day(p_time_zone text, p_at timestamptz default pg_catalog.now())
+      returns date language sql stable set search_path = ''
+      as $$ select (p_at at time zone p_time_zone)::date - ${Number(days)} $$`);
   }
   async function scoped(work) {
     await db.query("savepoint utc_day_casts");
@@ -108,7 +113,7 @@ live("the Eastern calendar in the functions #8876 moved", () => {
         pg_catalog.to_char(pg_catalog.date_trunc('quarter', ((now() at time zone 'America/New_York')::date - 120)::timestamp) - interval '3 months', 'YYYY"Q"Q') as key,
         (pg_catalog.date_trunc('quarter', ((now() at time zone 'America/New_York')::date - 120)::timestamp) - interval '3 months') at time zone 'America/New_York' as starts_at,
         pg_catalog.date_trunc('quarter', ((now() at time zone 'America/New_York')::date - 120)::timestamp) at time zone 'America/New_York' as ends_at`);
-      const quarter = await one("select period_key, starts_at, ends_at from private.chapter_connection_previous_quarter()");
+      const quarter = await one("select period_key, starts_at, ends_at from private.chapter_connection_previous_quarter((select organization_id from public.chapters where id = $1), $1)", [CHAPTER]);
       expect(quarter.period_key).toBe(expected.key);
       expect(quarter.starts_at.toISOString()).toBe(expected.starts_at.toISOString());
       expect(quarter.ends_at.toISOString()).toBe(expected.ends_at.toISOString());
@@ -119,13 +124,13 @@ live("the Eastern calendar in the functions #8876 moved", () => {
     // 02:00 UTC on Monday November 16 is 9 PM EST on Sunday November 15: the
     // Eastern week is still running, so the newest complete week is Nov 2 to 8.
     const rows = (await db.query(
-      "select bucket_start::text, bucket_end::text from private.usage_digest_windows('weekly', '2026-11-16T02:00:00Z') order by bucket_start",
+      "select bucket_start::text, bucket_end::text from private.usage_digest_windows('weekly', private.report_day(null, null, '2026-11-16T02:00:00Z')) order by bucket_start",
     )).rows;
     expect(rows.at(-1)).toEqual({ bucket_start: "2026-11-02", bucket_end: "2026-11-08" });
     expect(rows).toHaveLength(4);
   });
 
-  // Gate round 1 of #9031 (r2s1): a weekly bucket stored before #8876 was
+  // #9031: a weekly bucket stored before #8876 was
   // counted on UTC bounds. The month Oct 5 to Nov 1, 2026 holds one person
   // whose only check-in, 10 PM EDT on Sunday Oct 18 (02:00 UTC Oct 19), is in
   // Eastern week Oct 12-18 but in the stored UTC week Oct 19-25, and 24 others

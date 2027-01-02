@@ -10,6 +10,8 @@ const CONTACT_CODE = /^PSG-[0-9A-F]{20}$/;
 const REQUEST_STATUSES = new Set(["pending", "accepted", "declined", "expired"]);
 // #9189: whether the viewer may still write. Absent (an older server) means open.
 const CONVERSATION_STATES = new Set(["open", "closed", "blocked_by_viewer"]);
+// Why the end of a region's coverage closed it. Any other word is left out, never a reason to refuse the row.
+const CLOSED_REASONS = new Set(["rep_coverage_ended", "own_coverage_ended"]);
 
 export const PEER_CONTACT_DOWN = "sg-peer-contact-data";
 export const PEER_CONTACT_UP = "sg-peer-contact-data-up";
@@ -60,7 +62,9 @@ function sanitizeMessage(value) {
   const body = boundedString(value.body, 4000);
   const createdAt = timestamp(value.createdAt);
   if (!id || !body || !createdAt || typeof value.sentByMe !== "boolean") return null;
-  return { id, sentByMe: value.sentByMe, body, createdAt };
+  if (value.unread !== undefined && typeof value.unread !== "boolean") return null;
+  return { id, sentByMe: value.sentByMe, body, createdAt,
+    ...(value.unread !== undefined ? { unread: !value.sentByMe && value.unread } : {}) };
 }
 
 function sanitizeConversation(value) {
@@ -72,7 +76,8 @@ function sanitizeConversation(value) {
   const messages = value.messages.map(sanitizeMessage);
   if (!id || !peerName || peerInitials === null || !updatedAt || messages.some((item) => item === null)) return null;
   if (value.state !== undefined && !CONVERSATION_STATES.has(value.state)) return null;
-  return { id, peerName, peerInitials, updatedAt, ...(value.state !== undefined ? { state: value.state } : {}), messages };
+  if (value.unreadCount !== undefined && (!Number.isSafeInteger(value.unreadCount) || value.unreadCount < 0)) return null;
+  return { id, peerName, peerInitials, updatedAt, ...(value.unreadCount !== undefined ? { unreadCount: value.unreadCount } : {}), ...(value.state !== undefined ? { state: value.state } : {}), ...(CLOSED_REASONS.has(value.closedReason) ? { closedReason: value.closedReason } : {}), messages };
 }
 
 function sanitizeArray(value, max, sanitizer) {

@@ -49,19 +49,26 @@ const DEMO_THRESHOLD_SETTINGS = [
 ];
 
 const DEMO_DATE_ANCHOR = new Date();
+// Dates already counted from today. demoDates.js, which moves the written
+// dates to today, leaves these where they are.
+export const relativeDemoDates = new Set();
+function keepRelative(value) {
+  relativeDemoDates.add(value);
+  return value;
+}
 function relativeDemoTimestamp(dayOffset, utcHour, utcMinute = 0) {
   const value = new Date(DEMO_DATE_ANCHOR);
   value.setUTCDate(value.getUTCDate() + dayOffset);
   value.setUTCHours(utcHour, utcMinute, 0, 0);
-  return value.toISOString();
+  return keepRelative(value.toISOString());
 }
 
 function relativeDemoDate(dayOffset) {
-  return relativeDemoTimestamp(dayOffset, 12).slice(0, 10);
+  return keepRelative(relativeDemoTimestamp(dayOffset, 12).slice(0, 10));
 }
 
 function recentDemoTimestamp(hoursAgo) {
-  return new Date(DEMO_DATE_ANCHOR.getTime() - (hoursAgo * 60 * 60 * 1000)).toISOString();
+  return keepRelative(new Date(DEMO_DATE_ANCHOR.getTime() - (hoursAgo * 60 * 60 * 1000)).toISOString());
 }
 
 const DEMO_EVENT_TIME_ZONE = "America/New_York";
@@ -241,9 +248,9 @@ export const fallbackData = {
         chartKind: "union",
         nodes: [
           { id: "un-1", parentId: null, chapterId: null, nodeKind: "organization", label: "Statewide council", subtitle: "Elected leadership", positionX: 0, positionY: 0, sortOrder: 1 },
-          { id: "un-2", parentId: "un-1", chapterId: "wor", nodeKind: "chapter", label: "Harborview Care United", subtitle: "Chapter", positionX: 0, positionY: 1, sortOrder: 2 },
-          { id: "un-3", parentId: "un-2", chapterId: "wor", nodeKind: "person", label: "Sam Okafor", subtitle: "Steward", positionX: 0, positionY: 2, sortOrder: 3 },
-          { id: "un-4", parentId: "un-2", chapterId: "wor", nodeKind: "person", label: "Priya Chandran", subtitle: "Steward", positionX: 1, positionY: 2, sortOrder: 4 },
+          { id: "un-2", parentId: "un-1", chapterId: "wor", nodeKind: "chapter", label: "Harborview Care United", subtitle: "Campaign", positionX: 0, positionY: 1, sortOrder: 2 },
+          { id: "un-3", parentId: "un-2", chapterId: "wor", nodeKind: "person", label: "Sam Okafor", subtitle: "Committee member", positionX: 0, positionY: 2, sortOrder: 3 },
+          { id: "un-4", parentId: "un-2", chapterId: "wor", nodeKind: "person", label: "Priya Chandran", subtitle: "Committee member", positionX: 1, positionY: 2, sortOrder: 4 },
         ],
         edges: [
           { id: "rel-1", sourceId: "un-3", targetId: "un-2", kind: "reports_to" },
@@ -286,17 +293,17 @@ export const fallbackData = {
   // box ticked so the card badge reads 1/2 and the modal has something to
   // toggle.
   tasks: [
-    { id: "task-demo-1", chapterId: "wor", taskNumber: 1, title: "Prepare August campaign meeting", description: "Confirm room, agenda, Zoom host, and member notices.", status: "backlog", priority: "high", workstream: "Chapter", assigneeId: "11111111-1111-4111-8111-111111111111", assigneeName: "Darnell Foster", startDate: "2026-07-27", dueDate: "2026-08-31", progress: 40, blocked: false, milestone: true, orderIndex: 10, createdBy: "22222222-2222-4222-8222-222222222222", createdAt: "2026-07-24T13:00:00Z", updatedAt: "2026-08-20T13:00:00Z" },
+    { id: "task-demo-1", chapterId: "wor", taskNumber: 1, title: "Prepare August campaign meeting", description: "Confirm room, agenda, Zoom host, and member notices.", status: "backlog", priority: "high", workstream: "Campaign", assigneeId: "11111111-1111-4111-8111-111111111111", assigneeName: "Darnell Foster", startDate: "2026-07-27", dueDate: "2026-08-31", progress: 40, blocked: false, milestone: true, orderIndex: 10, createdBy: "22222222-2222-4222-8222-222222222222", createdAt: "2026-07-24T13:00:00Z", updatedAt: "2026-08-20T13:00:00Z" },
     { id: "task-demo-2", chapterId: "wor", taskNumber: 2, title: "Translate bargaining pulse", description: "Complete Spanish copy review before publishing.", status: "to_do", priority: "medium", taskType: "document_request", workstream: "Communications", assigneeId: "22222222-2222-4222-8222-222222222222", assigneeName: "Maria Santos", startDate: null, dueDate: null, progress: 0, blocked: false, milestone: false, orderIndex: 20, createdBy: "11111111-1111-4111-8111-111111111111", createdAt: "2026-07-24T14:00:00Z", updatedAt: "2026-07-24T14:00:00Z" },
     { id: "task-demo-3", chapterId: "wor", taskNumber: 3, title: "Coworker outreach calls", description: "Reach the coworkers who have not completed the issue survey.\n- [x] Pull the list of coworkers who have not answered\n- [ ] Call the second shift before Thursday", status: "in_progress", priority: "high", workstream: "Organizing", assigneeId: "33333333-3333-4333-8333-333333333333", assigneeName: "Priya Shah", startDate: "2026-08-17", dueDate: "2026-08-28", progress: 45, blocked: false, milestone: false, orderIndex: 10, createdBy: "11111111-1111-4111-8111-111111111111", updatedBy: "33333333-3333-4333-8333-333333333333", createdAt: "2026-07-22T12:00:00Z", updatedAt: "2026-08-20T12:00:00Z" },
     { id: "task-demo-4", chapterId: "wor", taskNumber: 4, title: "Clear issue intake backlog", description: "Triage the remaining intake notes and assign next actions.", status: "in_progress", priority: "high", workstream: "Issues", assigneeId: "44444444-4444-4444-8444-444444444444", assigneeName: "Jordan Lee", startDate: "2026-07-21", dueDate: "2026-07-25", progress: 65, blocked: true, milestone: false, orderIndex: 20, createdBy: "33333333-3333-4333-8333-333333333333", createdAt: "2026-07-21T09:00:00Z", updatedAt: "2026-07-25T16:00:00Z" },
-    { id: "task-demo-5", chapterId: "wor", taskNumber: 5, title: "Review chapter newsletter", description: "Final fact check and officer approval.", status: "needs_review", priority: "medium", workstream: "Communications", assigneeId: "11111111-1111-4111-8111-111111111111", assigneeName: "Darnell Foster", startDate: "2026-07-23", dueDate: "2026-07-27", progress: 90, blocked: false, milestone: true, orderIndex: 10, createdBy: "44444444-4444-4444-8444-444444444444", updatedBy: "11111111-1111-4111-8111-111111111111", createdAt: "2026-07-23T10:00:00Z", updatedAt: "2026-07-26T15:00:00Z" },
+    { id: "task-demo-5", chapterId: "wor", taskNumber: 5, title: "Review campaign newsletter", description: "Final fact check and officer approval.", status: "needs_review", priority: "medium", workstream: "Communications", assigneeId: "11111111-1111-4111-8111-111111111111", assigneeName: "Darnell Foster", startDate: "2026-07-23", dueDate: "2026-07-27", progress: 90, blocked: false, milestone: true, orderIndex: 10, createdBy: "44444444-4444-4444-8444-444444444444", updatedBy: "11111111-1111-4111-8111-111111111111", createdAt: "2026-07-23T10:00:00Z", updatedAt: "2026-07-26T15:00:00Z" },
     { id: "task-demo-6", chapterId: "wor", taskNumber: 6, title: "Approve workplace safety checklist", description: "Confirm the checklist matches the posted safety policy.", status: "needs_review", priority: "low", workstream: "Safety", assigneeId: "22222222-2222-4222-8222-222222222222", assigneeName: "Maria Santos", startDate: "2026-07-24", dueDate: "2026-07-29", progress: 85, blocked: false, milestone: false, orderIndex: 20, createdBy: "11111111-1111-4111-8111-111111111111", createdAt: "2026-07-24T11:00:00Z", updatedAt: "2026-07-26T16:00:00Z" },
     // Completed fixture dates roll together from the module-load anchor. This
     // preserves their original four-day lifecycles and one-day ordering while
     // keeping both cards inside the production board's 60-day Done window.
     { id: "task-demo-7", chapterId: "wor", taskNumber: 7, title: "Publish bargaining priorities poll", description: "Poll published and member link distributed.", status: "done", priority: "high", workstream: "Bargaining", assigneeId: "33333333-3333-4333-8333-333333333333", assigneeName: "Priya Shah", startDate: relativeDemoDate(-18), dueDate: relativeDemoDate(-14), progress: 100, blocked: false, milestone: true, orderIndex: 10, createdBy: "11111111-1111-4111-8111-111111111111", updatedBy: "33333333-3333-4333-8333-333333333333", doneAt: relativeDemoTimestamp(-14, 18), createdAt: relativeDemoTimestamp(-18, 10), updatedAt: relativeDemoTimestamp(-14, 18) },
-    { id: "task-demo-8", chapterId: "wor", taskNumber: 8, title: "Update committee contact roster", description: "Roster checked and current contact channels confirmed.", status: "done", priority: "low", workstream: "Chapter", assigneeId: "44444444-4444-4444-8444-444444444444", assigneeName: "Jordan Lee", startDate: relativeDemoDate(-19), dueDate: relativeDemoDate(-15), progress: 100, blocked: false, milestone: false, orderIndex: 20, createdBy: "22222222-2222-4222-8222-222222222222", doneAt: relativeDemoTimestamp(-15, 17), createdAt: relativeDemoTimestamp(-19, 11), updatedAt: relativeDemoTimestamp(-15, 17) },
+    { id: "task-demo-8", chapterId: "wor", taskNumber: 8, title: "Update committee contact roster", description: "Roster checked and current contact channels confirmed.", status: "done", priority: "low", workstream: "Campaign", assigneeId: "44444444-4444-4444-8444-444444444444", assigneeName: "Jordan Lee", startDate: relativeDemoDate(-19), dueDate: relativeDemoDate(-15), progress: 100, blocked: false, milestone: false, orderIndex: 20, createdBy: "22222222-2222-4222-8222-222222222222", doneAt: relativeDemoTimestamp(-15, 17), createdAt: relativeDemoTimestamp(-19, 11), updatedAt: relativeDemoTimestamp(-15, 17) },
   ],
   taskTemplates: DEMO_TASK_TEMPLATES,
   taskTemplateDetails: [
@@ -399,11 +406,11 @@ export const fallbackData = {
   recognition: { totalVerified: 8, recentVerified: 3, currentRung: "organize", retiredPointsHidden: true },
   recognitionCatalog: {
     rules: [
-      { recognitionKind: "training_complete", label: "Completed training", description: "A facilitator verified completion of a chapter-approved training.", weeklyCap: 2 },
+      { recognitionKind: "training_complete", label: "Completed training", description: "A facilitator verified completion of a campaign-approved training.", weeklyCap: 2 },
       { recognitionKind: "orientation_complete", label: "Completed orientation", description: "A facilitator verified completion of member or volunteer orientation.", weeklyCap: 1 },
       { recognitionKind: "peer_outreach_complete", label: "Completed peer outreach", description: "An assigned, consensual outreach commitment was completed and verified.", weeklyCap: 5 },
       { recognitionKind: "committee_commitment_complete", label: "Completed committee commitment", description: "A voluntary committee commitment was completed and verified.", weeklyCap: 2 },
-      { recognitionKind: "commitment_complete", label: "Completed voluntary commitment", description: "A specific, voluntary chapter commitment was completed and verified.", weeklyCap: 5 },
+      { recognitionKind: "commitment_complete", label: "Completed voluntary commitment", description: "A specific, voluntary campaign commitment was completed and verified.", weeklyCap: 5 },
     ],
     events: [
       { id: "recognition-demo-1", recognitionKind: "training_complete", sourceLabel: "Organizing foundations", occurredAt: "2026-07-20T18:00:00Z", verifiedAt: "2026-07-20T20:00:00Z" },
@@ -560,17 +567,17 @@ export const fallbackData = {
   savedMessages: [{ id: "preview-saved-1", sourceKind: "private", available: true, preview: "Write down what they asked. We will go over it before Thursday's huddle.", targetId: "bfd2c08d-384c-4fd1-85e1-5a746ccd63b7", savedAt: "2026-08-12T13:00:00Z" }],
   messageReminders: [{ id: "preview-reminder-1", sourceKind: "private", available: true, preview: "Write down what they asked. We will go over it before Thursday's huddle.", targetId: "bfd2c08d-384c-4fd1-85e1-5a746ccd63b7", remindAt: "2026-08-13T14:00:00Z" }],
   broadcasts: [
-    ["2024Q3", "card conversations"],
-    ["2025Q1", "evening-shift outreach"],
-    ["2024Q2", "card conversations"],
-    ["2025Q3", "evening-shift outreach"],
-    ["2026Q1", "evening-shift outreach"],
-    ["2026Q2", "evening-shift outreach"],
-  ].map(([quarter, focus], index) => ({
+    "card conversations",
+    "evening-shift outreach",
+    "day-shift outreach",
+    "new-hire welcomes",
+    "the break-room map",
+    "the next committee huddle",
+  ].map((focus, index) => ({
     id: `announcement-${index + 1}`,
     sender: "Committee",
-    title: `Harborview Care United ${quarter} update`,
-    body: `Campaign update for ${quarter}: the committee is tracking ${focus}, upcoming huddles, and next steps.`,
+    title: `Harborview Care United update: ${focus}`,
+    body: `The committee is working on ${focus} this month. Ask a committee member how you can help.`,
     publishedAt: "2026-07-18T14:00:00Z",
     // Demo content is written in English; the flag keeps the es demo honest.
     locale: "en",
@@ -750,8 +757,8 @@ export const fallbackData = {
     upcoming: [
       { id: "sappt-demo-1", place: "Boston office · Room 204", memberName: "Jordan Mills", type: "grievance_followup", durationMinutes: 30, startsAt: "2026-08-06T13:30:00Z", endsAt: "2026-08-06T14:00:00Z", status: "confirmed", reasonCategory: "discipline", routedVia: "steward" },
       { id: "sappt-demo-2", memberName: "Ava Ramos", type: "office_hours", durationMinutes: 20, startsAt: "2026-08-07T15:00:00Z", endsAt: "2026-08-07T15:20:00Z", status: "confirmed", reasonCategory: "scheduling", routedVia: "chapter" },
-      // Third row so the demo's 2-per-page appointments pager actually shows
-      // (sol  F9), same reason the thread list carries thr-demo-3.
+      // Third row so the demo's 2-per-page appointments pager actually shows,
+      // same reason the thread list carries thr-demo-3.
       { id: "sappt-demo-5", memberName: "Marisol Vega", type: "contract_questions", durationMinutes: 45, startsAt: "2026-08-11T17:00:00Z", endsAt: "2026-08-11T17:45:00Z", status: "confirmed", reasonCategory: "pay", routedVia: "chapter" },
     ],
     recent: [
@@ -998,6 +1005,50 @@ export const fallbackData = {
       { userId: "staff-ec", fullName: "Elena Cruz", initials: "EC", memberSince: 2024, roles: ["organizer"] },
     ],
   },
+  // REQ-UNIONGROUND-REGIONAL-REP-DEMO-PERSONA-20261218 (#14649): the Regional
+  // rep desk of the in-memory demo. Central region, Pine Hollow Care Services and every
+  // person here are fictional; the demo's member chapter (Harborview Care United) is
+  // in the region and Eastgate Warehouse Workers is not, so its Civic stays with its own
+  // officers. Text a visitor reads carries English and Spanish.
+  regionalDesk: {
+    region: { id: "region-central", name: { en: "Central region", es: "Región central" } },
+    chapters: [{ id: "wor", name: "Harborview Care United" }, { id: "pine-hollow", name: "Pine Hollow Care Services" }],
+    peopleLists: [{
+      id: "regional-checkins",
+      revision: 1,
+      name: { en: "Central region check-ins", es: "Seguimiento de la región central" },
+      timeZone: "America/New_York",
+      stages: [{ id: "reached", en: "Reached", es: "Contactado" }, { id: "meeting", en: "Meeting set", es: "Reunión fijada" }],
+    }],
+    people: [
+      { id: "regional-person-1", revision: 1, name: "Renata Solis", chapterId: "wor", stageId: "reached", needsFollowUp: true, lastContactAt: "2026-12-14T15:00:00Z", nextStep: { en: "Ask about the stewards' meeting on Thursday", es: "Preguntar por la reunión de delegados del jueves" } },
+      { id: "regional-person-2", revision: 1, name: "Owen Gallagher", chapterId: "pine-hollow", stageId: "meeting", needsFollowUp: false, lastContactAt: "2026-12-11T19:30:00Z", nextStep: { en: "Confirm the chapter visit date", es: "Confirmar la fecha de la visita al capítulo" } },
+      { id: "regional-person-3", revision: 1, name: "Keisha Abernathy", chapterId: "pine-hollow", stageId: "reached", needsFollowUp: true, lastContactAt: "2026-12-09T14:15:00Z", nextStep: { en: "Share the new overtime notice", es: "Compartir el nuevo aviso de horas extra" } },
+      { id: "regional-person-4", revision: 1, name: "Tomás Herrera", chapterId: "wor", stageId: "meeting", needsFollowUp: false, lastContactAt: null, nextStep: { en: "Introduce the chapter's steward", es: "Presentar al delegado del capítulo" } },
+    ],
+    history: {
+      "regional-person-1": [
+        { id: "regional-history-1", kind: "contact", recordedAt: "2026-12-14T15:00:00Z" },
+        { id: "regional-history-2", kind: "next_step", recordedAt: "2026-12-07T16:00:00Z", nextStep: { en: "Invite to the region's welcome call", es: "Invitar a la llamada de bienvenida de la región" } },
+      ],
+      "regional-person-2": [
+        { id: "regional-history-3", kind: "contact", recordedAt: "2026-12-11T19:30:00Z" },
+      ],
+    },
+    candidates: [
+      { userId: "regional-candidate-1", fullName: "Lena Marsh", chapterId: "pine-hollow" },
+      { userId: "regional-candidate-2", fullName: "Marcus Ellery", chapterId: "wor" },
+    ],
+    notices: [
+      { id: "regional-notice-1", publishedAt: "2026-12-15T14:00:00Z", readCount: 31, audienceCount: 58, title: { en: "Central region stewards' meeting moved to Thursday", es: "La reunión de delegados de la región central pasa al jueves" }, body: { en: "We meet Thursday at 6 PM ET in the Pine Hollow Care Services break room and by video.", es: "Nos reunimos el jueves a las 6 PM ET en la sala de descanso de Pine Hollow Care Services y por video." } },
+      { id: "regional-notice-2", publishedAt: "2026-12-02T17:30:00Z", readCount: 47, audienceCount: 58, title: { en: "Holiday schedule: report overtime changes", es: "Horario de fiestas: informa los cambios de horas extra" }, body: { en: "Tell your chapter steward about any overtime change before December 20.", es: "Avisa a tu delegado del capítulo de cualquier cambio de horas extra antes del 20 de diciembre." } },
+    ],
+    civic: [
+      { chapterId: "wor", chapterName: "Harborview Care United", inRegion: true, campaigns: [{ id: "regional-civic-1", status: "active", title: { en: "Fund day program staffing", es: "Financiar el personal de los programas de día" } }] },
+      { chapterId: "pine-hollow", chapterName: "Pine Hollow Care Services", inRegion: true, campaigns: [{ id: "regional-civic-2", status: "draft", title: { en: "Safe caseloads at the area office", es: "Cargas de casos seguras en la oficina del área" } }] },
+      { chapterId: "ma-dta", chapterName: "Eastgate Warehouse Workers", inRegion: false, campaigns: [{ id: "regional-civic-3", status: "active", title: { en: "Keep the benefits office open on Saturdays", es: "Mantener abierta los sábados la oficina de beneficios" } }] },
+    ],
+  },
   // Seeded admin plane in loadAdminDesk's exact output shape.
   adminDesk: {
     formTemplates: ADMIN_FORM_TEMPLATE_ROWS,
@@ -1047,7 +1098,7 @@ export const fallbackData = {
       attentionThreshold: 3,
       items: [
         { id: "30000000-0000-4000-8000-000000000001", memberName: "Jordan Bell", memberReference: "A91F2C", method: "password", source: "web-saas", userAgent: "Safari on iPhone", status: "open", dispositionNote: null, occurredAt: recentDemoTimestamp(2), reviewedAt: null },
-        { id: "30000000-0000-4000-8000-000000000002", memberName: "Maria Fonseca", memberReference: "7D40B8", method: "passkey", source: "web-saas", userAgent: "Chrome on Android", status: "open", dispositionNote: null, occurredAt: recentDemoTimestamp(5), reviewedAt: null },
+        { id: "30000000-0000-4000-8000-000000000002", memberName: "Maria Fonseca", memberReference: "7D40B8", method: "password", source: "web-saas", userAgent: "Chrome on Android", status: "open", dispositionNote: null, occurredAt: recentDemoTimestamp(5), reviewedAt: null },
         { id: "30000000-0000-4000-8000-000000000003", memberName: "Darnell Brooks", memberReference: "E38A61", method: "password", source: "native-ios", userAgent: "Union Ground iOS", status: "open", dispositionNote: null, occurredAt: recentDemoTimestamp(9), reviewedAt: null },
         { id: "30000000-0000-4000-8000-000000000004", memberName: "Former member", memberReference: "10C5D4", method: "password", source: "web-saas", userAgent: "Firefox on macOS", status: "reviewed", dispositionNote: "Confirmed address typo during assisted sign-in.", occurredAt: recentDemoTimestamp(30), reviewedAt: recentDemoTimestamp(29) },
       ],
@@ -1093,9 +1144,9 @@ export const fallbackData = {
       ],
     },
     audit: [
-      { id: "audit-1", action: "grant_role", actorName: "Alex Rivera", targetName: "Jordan Patel", detail: { role: "coordinator" }, createdLabel: "Jul 20" },
-      { id: "audit-2", action: "create_event", actorName: "Alex Rivera", targetName: null, detail: { eventId: "evt-2026-relief-rally", title: "Caseload-relief rally" }, createdLabel: "Jul 18" },
-      { id: "audit-3", action: "revoke_role", actorName: "Alex Rivera", targetName: "Jordan Bell", detail: { role: "steward" }, createdLabel: "Jul 12" },
+      { id: "audit-1", action: "grant_role", actorName: "Alex Rivera", targetName: "Jordan Patel", detail: { role: "coordinator" }, createdAt: "2026-07-20T15:00:00Z", createdLabel: "Jul 20" },
+      { id: "audit-2", action: "create_event", actorName: "Alex Rivera", targetName: null, detail: { eventId: "evt-2026-relief-rally", title: "Caseload-relief rally" }, createdAt: "2026-07-18T15:00:00Z", createdLabel: "Jul 18" },
+      { id: "audit-3", action: "revoke_role", actorName: "Alex Rivera", targetName: "Jordan Bell", detail: { role: "steward" }, createdAt: "2026-07-12T15:00:00Z", createdLabel: "Jul 12" },
     ],
     // Pending requests in list_member_requests' shape: what this admin may
     // decide (BUG-UG-INVITATION-SUGGESTIONS-HIDDEN-FROM-ADMIN-DESK-20261102).

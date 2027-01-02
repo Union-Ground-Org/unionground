@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpers/migration.js";
+import { foldLanguageRegistry, LANGUAGE_REGISTRY_MIGRATION } from "./helpers/languageRegistryFold.js";
 
 const NAME = "20260925550500_welcome_campaign_mutation_audit";
 const sql = loadMigrationSql(NAME);
@@ -79,10 +80,27 @@ function auditPayload(body) {
 describe("welcome campaign mutation audit migration", () => {
   it("is the last definition of all three RPCs and runs as one transaction", () => {
     for (const name of Object.keys(EVENTS)) {
-      const last = [...migrationFiles()].reverse().find(({ sql: text }) => (
+      const definers = [...migrationFiles()].reverse().filter(({ sql: text }) => (
         stripComments(text).toLowerCase().includes(`function ${name}(`)
       ));
-      expect(last.name).toBe(`${NAME}.sql`);
+      // #15730 re-emits the step save and the transition with a check of what
+      // the person saw; every other line of the previous body is still there.
+      if (definers[0].name.endsWith("_staff_saves_refuse_what_changed_meanwhile.sql")) {
+        const lines = (text) => fnBody(stripComments(text), name).split("$function$")[1].split("\n").map((line) => line.trim()).filter(Boolean);
+        const now = lines(definers[0].sql);
+        const gone = lines(definers.slice(1).find(({ sql: text }) => fnBody(stripComments(text), name)).sql).filter((line) => !now.includes(line));
+        expect(gone).toEqual(name === TRANSITION ? ["select enrollment.state, enrollment.campaign_id", "into prior_state, enrollment_campaign"] : []);
+        expect(now.join("\n")).toContain("private.assert_saw_current(stored, p_expected,");
+        definers.shift();
+      }
+      // #9520 re-emits save_welcome_campaign_step with the language registry in
+      // place of the pair; the fold proves nothing else changed.
+      if (definers[0].name === `${LANGUAGE_REGISTRY_MIGRATION}.sql`) {
+        expect(name).toBe("public.save_welcome_campaign_step");
+        expect(foldLanguageRegistry(fnBody(stripComments(definers[0].sql), name))).toBe(foldLanguageRegistry(fnBody(stripComments(definers[1].sql), name)));
+        definers.shift();
+      }
+      expect(definers[0].name).toBe(`${NAME}.sql`);
     }
     expect(code).toMatch(/^\s*begin;/);
     expect(code).toMatch(/commit;\s*$/);

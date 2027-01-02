@@ -142,9 +142,8 @@ describe("the rail's identity", () => {
   });
 
   // REQ-UG-DESKTOP-RAIL-GREEN-THEME-GUIDE-20261112 replaced the white
-  // paper rail of #6796 with the theme guide's green rail (Suggestions item 2,
-  // option A), which the owner decided on Nov 13, 2026 ("Proceed with a
-  // recommendation"; the Desktop rail contract in src/AGENTS.md). The
+  // paper rail of #6796 with the theme guide's green rail (the
+  // Desktop rail contract in src/AGENTS.md). The
   // chapter flyout keeps its paper surface.
   const railTokens = () => {
     const tokens = readFileSync("src/sg-tokens.css", "utf8");

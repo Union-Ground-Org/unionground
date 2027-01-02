@@ -1,11 +1,12 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { authenticateCaller, bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { authenticateCaller, bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
 import { requestNetworkBucket } from "./_lib/networkAddress.js";
-import { grantHeaders } from "./auth-password-signin.js";
+import { requestPasswordGrant } from "./auth-password-signin.js";
 import { emailFromAccessToken } from "../src/lib/exactSessionStorage.js";
 import { isSamplePersonaEmail } from "../src/lib/sampleBackend.js";
 import {
   ACCOUNT_DELETION_DELETE_TIMEOUT_MS,
+  ACCOUNT_DELETION_NOTICE_TIMEOUT_MS,
   ACCOUNT_DELETION_REAUTH_TIMEOUT_MS,
   ACCOUNT_DELETION_RPC_TIMEOUT_MS,
 } from "../src/lib/accountLifecycleBudget.js";
@@ -76,7 +77,20 @@ async function markAuthDeletedQuietly(config, authorization) {
   }
 }
 
-// BUG-UG-ACCOUNT-DELETION-REQUIRES-TWO-STEP-20261016: a member with
+// #15744: the screen the person confirmed on said that their Steward and their
+// chapter's leaders will be told. Without this mark the database tells nobody,
+// so a failure here is on the safe side and never stops the deletion. It ends
+// before the claim starts, since both change the same row.
+async function markNoticeShownQuietly(config, authorization) {
+  try {
+    await supabaseRpc(config.url, config.serviceKey, config.serviceKey,
+      "mark_member_account_deletion_notice_shown",
+      { p_request_id: authorization.requestId },
+      { timeoutMs: ACCOUNT_DELETION_NOTICE_TIMEOUT_MS });
+  } catch { /* nobody is told */ }
+}
+
+// BUG-UNIONGROUND-ACCOUNT-DELETION-REQUIRES-TWO-STEP-20261016: a member with
 // no TOTP factor proves it is them by re-entering their password. The
 // grant runs for the caller's own email only, is charged to the same durable
 // throttle as sign-in, and must name the caller's own user. Its fresh session
@@ -107,12 +121,7 @@ async function reauthenticateWithPassword(backend, request, token, password) {
 
   let upstream;
   try {
-    upstream = await fetch(`${backend.url}/auth/v1/token?grant_type=password`, {
-      method: "POST",
-      headers: grantHeaders(backend, request),
-      body: JSON.stringify({ email, password }),
-      signal: AbortSignal.timeout(ACCOUNT_DELETION_RPC_TIMEOUT_MS),
-    });
+    upstream = await requestPasswordGrant(backend, request, { email, password }, ACCOUNT_DELETION_RPC_TIMEOUT_MS);
   } catch {
     return { status: 502, error: "account-lifecycle-unavailable" };
   }
@@ -164,7 +173,7 @@ export default async function handler(request, response) {
     return;
   }
   // The demo entry's persona accounts are shared by every SAMPLE visitor and
-  // carry the permanent Tamarack history; no visitor may delete one
+  // carry the permanent demo history; no visitor may delete one
   // (UB-UG-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107). Refused on the
   // token's own claim before any upstream call, on every surface.
   if (isSamplePersonaEmail(emailFromAccessToken(token))) {
@@ -206,10 +215,24 @@ export default async function handler(request, response) {
       authorizationToken,
       "authorize_member_account_deletion",
       { p_confirmation: confirmation },
-      { timeoutMs: ACCOUNT_DELETION_RPC_TIMEOUT_MS },
+      { timeoutMs: ACCOUNT_DELETION_RPC_TIMEOUT_MS, knownRefusal: { code: "55000", message: "deletion already in progress" } },
     );
-  } catch {
+  } catch (error) {
     if (reauthenticated) await endSessionQuietly(backend, authorizationToken);
+    // The database says this only after every check on the caller has passed,
+    // so it tells nobody else anything. An earlier try whose reply was lost
+    // leaves such a request open for up to ten minutes.
+    if (error?.knownRefusal) {
+      json(response, 409, { error: "deletion-in-progress" });
+      return;
+    }
+    // A check that never answered denied nothing, and nothing was deleted. Any
+    // other 55000 is the function's own key or contract missing, which is an
+    // outage too. A password already refused above keeps its own answer.
+    if (withoutVerdict(error) || error?.code === "55000") {
+      json(response, 502, { error: "account-lifecycle-unavailable" });
+      return;
+    }
     // Flat on purpose: no hint about whether the member, session, second
     // factor, confirmation, or another active request caused the denial.
     json(response, 403, { error: "not-permitted" });
@@ -225,6 +248,8 @@ export default async function handler(request, response) {
     json(response, 502, { error: "account-lifecycle-unavailable" });
     return;
   }
+
+  if (body?.leadersNoticeShown === true) await markNoticeShownQuietly(config, authorization);
 
   let claim;
   try {
@@ -264,7 +289,9 @@ export default async function handler(request, response) {
       },
     );
     if (!result.ok) {
-      deleteFailureCode = result.status >= 500
+      // 404: Auth no longer knows the account, so an earlier request of this kind
+      // got through. 408: no verdict. Neither says that the account stays.
+      deleteFailureCode = result.status >= 500 || result.status === 404 || result.status === 408
         ? "auth-service-unavailable"
         : "auth-delete-refused";
     }
@@ -277,7 +304,7 @@ export default async function handler(request, response) {
   }
 
   if (deleteFailureCode) {
-    // A provider 4xx is an explicit refusal. A 5xx cannot prove that an
+    // Any other provider 4xx is an explicit refusal. A 5xx cannot prove that an
     // irreversible deletion did not complete before the provider failed, so
     // the browser must not offer a blind retry and the durable request must
     // remain processing for that outcome.

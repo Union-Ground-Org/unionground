@@ -1,0 +1,4 @@
+{
+  "key": "src/lib/i18n.js#en:legal.changelog.note.release.20261210140000.accessibility-statement",
+  "value": "Says that the screen-reader evaluation covered the iPhone app, that the Android app has had only TalkBack spot checks so far and no full evaluation, and that exceptions on Android with TalkBack are not yet known. The evaluation already described is unchanged."
+}

@@ -9,7 +9,7 @@
 import type { Session } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { useIsFocused } from 'expo-router';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { createPreviewLearningRpcClient, previewLearningStore } from '../../data/learningContentPreview';
@@ -17,6 +17,7 @@ import { PREVIEW_ORGANIZATION_ID } from '../../data/preview';
 import type { LearningLocale, LearningPolicy, LearningScope } from '../../lib/learningContentModel';
 import { learningCopy, type LearningCopy } from '../../lib/learningContentCopy';
 import { createLearningContentApi, learningApiForSession } from '../../services/learningContent';
+import { useNativeGroupClock } from '../../lib/useNativeGroupClock';
 import { useApp } from '../../state/AppProvider';
 import {
   EMPTY_LEARNING_HOME,
@@ -134,6 +135,10 @@ const emptyLibrary = () => EMPTY_LEARNING_LIBRARY;
 export function useLearningHome(): { scope: LearningScopeContext | null; controller: LearningHomeController | null; snapshot: LearningHomeSnapshot } {
   const scope = useLearningScope();
   const controller = useMemo(() => (scope && scope.chapterId !== null ? createLearningHomeController(scope) : null), [scope]);
+  const { viewerZone } = useNativeGroupClock(Boolean(controller));
+  useLayoutEffect(() => {
+    controller?.setViewerZone(viewerZone);
+  }, [controller, viewerZone]);
   const snapshot = useSyncExternalStore(controller ? controller.subscribe : noopSubscribe, controller ? controller.getSnapshot : emptyHome);
   useEffect(() => {
     if (!controller) return undefined;

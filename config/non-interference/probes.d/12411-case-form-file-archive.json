@@ -1,0 +1,33 @@
+{
+  "note": "#12411: archived case and form files. Each list shows exactly what its restore accepts; another world's case or form answers an empty page, as a missing one does, and its archived file is refused \"archived file unavailable\", as a missing one is.",
+  "functions": {
+    "list_archived_member_case_files(p_case_id uuid, p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "The variant's member case and its archived file (tests/non-interference-db.test.js filesAndInvitationFor, member_case_files__archived). The case's member or a coordinator who may see the case is shown it; another world's case answers an empty page.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_before": null,
+        "p_before_id": null
+      }
+    },
+    "list_archived_member_form_files(p_form_id uuid, p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "The variant's draft form and its archived file (member_form_files__archived). Only the filer is shown it; another world's form answers an empty page.",
+      "arguments": {
+        "p_form_id": "@member_forms",
+        "p_before": null,
+        "p_before_id": null
+      }
+    },
+    "restore_member_case_file(p_file_id uuid)": {
+      "reason": "The variant's archived case file with its stored bytes (member_case_files__archived). Restored by the case's member or a coordinator who may see the case; another world's archived file must be refused as a missing one is.",
+      "arguments": {
+        "p_file_id": "@member_case_files__archived"
+      }
+    },
+    "restore_member_form_file(p_file_id uuid)": {
+      "reason": "The variant's archived form file with its stored bytes (member_form_files__archived), restored by its filer only; another world's archived file must be refused as a missing one is.",
+      "arguments": {
+        "p_file_id": "@member_form_files__archived"
+      }
+    }
+  }
+}

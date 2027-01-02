@@ -40,7 +40,7 @@ describe("conflict refusal codes", () => {
     fireEvent.change(row.getByRole("spinbutton"), { target: { value: "7" } });
     fireEvent.click(row.getByRole("button", { name: "Save Messages per day" }));
     await waitFor(() => expect(setOrganizationSetting).toHaveBeenCalledWith("limits.messages.per_day", 7, "2026-11-06T19:00:00.000Z"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Another administrator changed this setting, so nothing was saved.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Another Admin changed this setting, so nothing was saved.");
     expect(reload).toHaveBeenCalled();
   });
 });

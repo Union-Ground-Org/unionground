@@ -88,7 +88,7 @@ describe("the story side of designs 2 and 4", () => {
     expect(document.documentElement).not.toHaveAttribute("data-sgauth-tab-hidden");
   });
 
-  it("follows a change to the motion setting made while the page is open (gate round 1, r1s1 and r2s1)", () => {
+  it("follows a change to the motion setting made while the page is open", () => {
     let reduced = false;
     let onChange = null;
     const removed = vi.fn();
@@ -114,7 +114,7 @@ describe("the story side of designs 2 and 4", () => {
     expect(removed).toHaveBeenCalled();
   });
 
-  it("starts stopped when it mounts in a tab that is already hidden (gate round 1, r1s2)", () => {
+  it("starts stopped when it mounts in a tab that is already hidden", () => {
     vi.stubGlobal("matchMedia", mediaQueries());
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     try {
@@ -156,7 +156,7 @@ describe("design details from the pre-push read of #9038 PR 2", () => {
   });
 });
 
-describe("from the gate final of #9067", () => {
+describe("accents and releases (#9067)", () => {
 
   it("styles the accent words by their class, never a bare em, so no route rule is pinned into the critical sheet", () => {
     const source = readFileSync("src/components/signInDesigns.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -168,8 +168,7 @@ describe("from the gate final of #9067", () => {
   });
 });
 
-// a review note and 492: the two repairs the last gate final of #9067
-// (stage 443, r7 and r8) asks for before designs 2 to 4 are released. The
+// Two repairs #9067 needs before designs 2 to 4 are released. The
 // designs stay held; these tests force them on through the release read.
 describe("before designs 2 to 4 are released", () => {
   // A release read that answers only when the test says so.

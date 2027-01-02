@@ -1,11 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { learningContentCopy } from "../../lib/i18n/learningContent.js";
+// The words this component names come from the learningContent
+// catalogue, which must be registered here, not by another screen.
+import "../../lib/i18n/features/learningContentStrings.js";
 import { LEARNING_LIMITS, LEARNING_MAX_OFFSET, LEARNING_PAGE_SIZE, learningErrorKind, learningPublicationState } from "./model.js";
 import { LearningChoicePicker } from "./LearningChoicePicker.jsx";
 import { LearningEditor } from "./LearningEditor.jsx";
-import { formatLearningInstant } from "./time.js";
+import { formatLearningInstant, learningItemZone } from "./time.js";
+import { useGroupTimeZones } from "../../lib/groupTimeZones.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { prepareBusyWrite, useBusyScope } from "../../lib/busyWrite.js";
+import { usePageExplainerAccess } from "../pageExplainers/access.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const EMPTY = Object.freeze([]);
 
@@ -35,7 +42,9 @@ function sameSettings(left, right) {
 // chapter-only administrator), and the platform library only to a
 // provisioned platform owner. Nothing here grants a role.
 export function LearningManager({ api, scope, policyState, onBack, backLabel = null }) {
-  const tr = useMemo(() => learningContentCopy(scope.locale), [scope.locale]);
+  const zones = useGroupTimeZones()?.zones;
+  const organizationTranslate = useOrganizationTranslator(scope.locale);
+  const tr = useMemo(() => learningContentCopy(scope.locale, organizationTranslate), [scope.locale, organizationTranslate]);
   const policy = policyState.status === "ready" ? policyState.policy : null;
   const scopes = useMemo(() => (policy ? [
     ...(policy.canManage ? ["chapter", "organization"] : []),
@@ -206,6 +215,11 @@ export function LearningManager({ api, scope, policyState, onBack, backLabel = n
     </>
   );
 
+  // About this page lists the editor's tools only once the policy read says
+  // this person may manage something here.
+  const policyAnswered = policyState.status !== "loading" && policyState.status !== "error";
+  usePageExplainerAccess({ learningManage: policyAnswered ? scopes.length > 0 : undefined });
+
   if (policyState.status === "loading") {
     return <section className="lc-manage" aria-labelledby={titleId}>{header}<p className="lc-status" role="status">{tr("manage.checking")}</p></section>;
   }
@@ -300,12 +314,12 @@ export function LearningManager({ api, scope, policyState, onBack, backLabel = n
             </fieldset>
           )}
           <div className="lc-actions">
-            <BusyButton type="submit" className="lc-button" pending={savingSettings} disabled={!settingsDirty}>
+            <BusyButton type="submit" className="lc-button" pending={savingSettings} disabledReason={tr("settings.noChanges")} disabled={!settingsDirty}>
               {savingSettings ? tr("settings.saving") : tr("settings.save")}
             </BusyButton>
             {settingsDirty ? <span className="lc-status">{tr("editor.unsaved")}</span> : null}
           </div>
-          {settingsStatus.kind === "saved" ? <p className="lc-status" role="status">{tr("settings.saved")}</p> : null}
+          {settingsStatus.kind === "saved" ? <SpokenMessage className="lc-status">{tr("settings.saved")}</SpokenMessage> : null}
           {settingsStatus.kind === "tooMany" ? <p className="lc-error" role="alert">{tr("settings.tooMany", { limit: LEARNING_LIMITS.selectedIds })}</p> : null}
           {settingsStatus.kind === "error" ? <div className="lc-error" role="alert"><p>{tr(`error.${settingsStatus.errorKind}`)}</p>
             {settingsStatus.errorKind === "conflict" ? <button type="button" className="lc-button" onClick={() => { setSettingsDraft(null); setSettingsStatus({ kind: "idle" }); setReloadCount((value) => value + 1); }}>{tr("settings.reload")}</button> : null}
@@ -327,8 +341,8 @@ export function LearningManager({ api, scope, policyState, onBack, backLabel = n
                 const title = item.title || tr("items.untitled");
                 const state = learningPublicationState(item, nowMs);
                 const stateText = state === "upcoming"
-                  ? tr("state.upcoming", { start: formatLearningInstant(item.starts_at, scope.locale) })
-                  : state === "live" && item.ends_at ? tr("state.liveUntil", { end: formatLearningInstant(item.ends_at, scope.locale) }) : tr(`state.${state}`);
+                  ? tr("state.upcoming", { start: formatLearningInstant(item.starts_at, scope.locale, learningItemZone(zones, item)) })
+                  : state === "live" && item.ends_at ? tr("state.liveUntil", { end: formatLearningInstant(item.ends_at, scope.locale, learningItemZone(zones, item)) }) : tr(`state.${state}`);
                 return (
                   <li key={item.id} className="lc-item">
                     <div className="lc-item__copy">
@@ -349,7 +363,7 @@ export function LearningManager({ api, scope, policyState, onBack, backLabel = n
               })}
             </ul>
           )}
-          {current.hasMore ? <button type="button" className="lc-button lc-button--quiet" disabled={current.loadingMore} onClick={loadMore}>{tr("items.loadMore")}</button> : null}
+          {current.hasMore ? <BusyButton type="button" className="lc-button lc-button--quiet" pending={current.loadingMore} onClick={loadMore}>{tr("items.loadMore")}</BusyButton> : null}
           {current.moreError ? <p className="lc-error" role="alert">{tr(`error.${current.moreError}`)}</p> : null}
         </section>
       ) : null}

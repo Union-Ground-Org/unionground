@@ -84,9 +84,9 @@ function archiveText(bytes, extension) {
 // discovered during an incident.
 export const KNOWLEDGE_CONVERTERS = Object.freeze({
   pdf: Object.freeze({ name: "unpdf", version: "1.9.1" }),
-  docx: Object.freeze({ name: "fflate", version: "0.8.3" }),
-  pptx: Object.freeze({ name: "fflate", version: "0.8.3" }),
-  xlsx: Object.freeze({ name: "fflate-saxes", version: "0.8.3+6.0.0" }),
+  docx: Object.freeze({ name: "fflate", version: "0.8.4" }),
+  pptx: Object.freeze({ name: "fflate", version: "0.8.4" }),
+  xlsx: Object.freeze({ name: "fflate-saxes", version: "0.8.4+6.0.0" }),
   rtf: Object.freeze({ name: "union-ground-rtf", version: "2" }),
   txt: Object.freeze({ name: "union-ground-text", version: "1" }),
   csv: Object.freeze({ name: "union-ground-text", version: "1" }),

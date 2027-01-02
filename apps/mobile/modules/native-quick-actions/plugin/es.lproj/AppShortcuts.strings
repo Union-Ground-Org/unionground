@@ -6,5 +6,5 @@
 "Go to Guide in ${applicationName}" = "Ir a la Guía en ${applicationName}";
 "Open Messages in ${applicationName}" = "Abrir Mensajes en ${applicationName}";
 "Go to Messages in ${applicationName}" = "Ir a Mensajes en ${applicationName}";
-"Open ${applicationName} Work" = "Abrir Trabajo de ${applicationName}";
-"Go to Work in ${applicationName}" = "Ir a Trabajo en ${applicationName}";
+"Open ${applicationName} My work" = "Abrir Mi trabajo de ${applicationName}";
+"Go to My work in ${applicationName}" = "Ir a Mi trabajo en ${applicationName}";

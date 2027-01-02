@@ -40,22 +40,22 @@ const COPY = {
     title: "You are unsubscribed / Suscripción cancelada",
     announcements: [
       "Union announcement emails are off. You can turn them back on in Settings.",
-      "Los correos de anuncios del sindicato están desactivados. Puedes volver a activarlos en Configuración.",
+      "Los correos de anuncios del sindicato están desactivados. Puedes volver a activarlos en Ajustes.",
     ],
     surveys: [
       "Survey emails are off. You can turn them back on in Settings.",
-      "Los correos de encuestas están desactivados. Puedes volver a activarlos en Configuración.",
+      "Los correos de encuestas están desactivados. Puedes volver a activarlos en Ajustes.",
     ],
     welcome: [
       "Welcome emails are off. You can turn them back on in Settings.",
-      "Los correos de bienvenida están desactivados. Puedes volver a activarlos en Configuración.",
+      "Los correos de bienvenida están desactivados. Puedes volver a activarlos en Ajustes.",
     ],
   },
   invalid: {
     title: "This link does not work / Este enlace no funciona",
     body: [
       "This unsubscribe link is not valid or has expired. You can change your email choices in Settings.",
-      "Este enlace para cancelar la suscripción no es válido o ya venció. Puedes cambiar tus opciones de correo en Configuración.",
+      "Este enlace para cancelar la suscripción no es válido o ya venció. Puedes cambiar tus opciones de correo en Ajustes.",
     ],
   },
 };
@@ -70,7 +70,7 @@ function page(title, paragraphs, extra = "") {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title></head>`
     + `<body style="margin:0;background:#f2f2f2;color:#14201c;font-family:Arial,Helvetica,sans-serif"><main style="max-width:560px;margin:32px auto;padding:32px;background:#ffffff;border:1px solid #d1d1d1;border-radius:16px">`
     + `<p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.08em;color:#4b5851">${escapeHtml(brandText("UNION GROUND"))}</p><h1 style="margin:0 0 14px;font-size:24px;line-height:1.25">${escapeHtml(title)}</h1>`
-    + `${body}${extra}<p><a href="/m/settings" rel="noreferrer" style="color:#14201c">Settings / Configuración</a></p></main></body></html>`;
+    + `${body}${extra}<p><a href="/m/settings" rel="noreferrer" style="color:#14201c">Settings / Ajustes</a></p></main></body></html>`;
 }
 
 function tokenFrom(request) {

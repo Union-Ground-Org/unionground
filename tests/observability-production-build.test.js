@@ -52,6 +52,7 @@ it.each([
   // Exercise the real SDK and production optimizer: an unconfigured build
   // never initializes a client. (This edition's root error boundary is its own
   // RootErrorBoundary and the Sentry namespace is private to observability.js.)
-  expect(modules.some((id) => id.includes("/@sentry/core/") && id.endsWith("/client.js"))).toBe(configured);
+  // The SDK's core ships as numbered chunks, so the browser client stands for it.
+  expect(modules.some((id) => id.includes("/@sentry/browser/") && id.endsWith("/client.js"))).toBe(configured);
   expect(modules.some((id) => id.includes("/@sentry/browser/") && id.endsWith("/sdk.js"))).toBe(configured);
 });

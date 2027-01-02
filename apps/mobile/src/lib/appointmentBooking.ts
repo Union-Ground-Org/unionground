@@ -5,13 +5,14 @@
 // check below only refuses what set_appointment_windows would refuse anyway,
 // and every open time on screen came from get_appointment_slots.
 import { appointmentWindowsError as webAppointmentWindowsError } from '../../../../src/lib/stewardAvailability.js';
-import { groupTimeZone, zoneDay, zoneLabel } from '../../../../src/lib/zoneTime.js';
-import { deviceDateTime, deviceTimeZoneLabel, parseDatabaseTimestamp } from './evidenceTimestamp';
+import { addDays, zoneDay, zoneLabel } from '../../../../src/lib/zoneTime.js';
+import { deviceTimeZoneLabel, parseDatabaseTimestamp } from './evidenceTimestamp';
 import type { NativeUiKey } from './nativeUiCopy';
+import { mobileRegionalFormatter, mobileScreenFormatter, type OrganizationRegionalFormats } from './organizationRegionalFormats';
 
 export const APPOINTMENT_TYPES = ['office_hours', 'grievance_followup', 'onboarding', 'contract_questions'] as const;
 export type AppointmentType = typeof APPOINTMENT_TYPES[number];
-export const APPOINTMENT_DURATIONS = [20, 30, 45] as const;
+export const APPOINTMENT_DURATIONS: readonly [20, 30, 45] = [20, 30, 45];
 export type AppointmentDuration = typeof APPOINTMENT_DURATIONS[number];
 
 export const APPOINTMENT_TYPE_LABELS = {
@@ -40,13 +41,18 @@ export function appointmentWindowsProblem(windows: readonly AppointmentWindow[])
   return key ? 'invalid' : null;
 }
 
-/** 540 -> "9:00 AM"; 1440 -> "12:00 AM" (end of day). */
-export function minuteLabel(minute: number): string {
+/**
+ * A minute of the day as a clock time in the reader's language: 540 -> "9:00 AM"
+ * ("9:00 a. m." in Spanish); 1440 -> "12:00 AM" (end of day). Record 14768:
+ * through the app's formatter, so booking hours no longer write AM/PM in
+ * every language and follow an organization's 24-hour clock.
+ */
+export function minuteLabel(minute: number, locale = 'en-US', formats?: OrganizationRegionalFormats | null): string {
   const wrapped = ((minute % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
-  const hours = Math.floor(wrapped / 60);
-  const minutes = wrapped % 60;
-  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
-  return `${hour12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
+  const at = new Date(Date.UTC(2026, 0, 1, Math.floor(wrapped / 60), wrapped % 60));
+  // An organization on the 24-hour clock ends a day at 24:00, never 00:00.
+  if (wrapped === 0 && minute === DAY_MINUTES && formats?.clock === 'h23') return '24:00';
+  return mobileScreenFormatter(locale, { timeZone: 'UTC', hour: 'numeric', minute: '2-digit', hour12: true }, formats).format(at).replace(/[\u00A0\u2009\u202F]/g, ' '); // zone-labelled: a weekly wall-clock minute; the hours card names the schedule's zone
 }
 
 /** Moves one end of a window by a step, staying inside the server's bounds. */
@@ -74,58 +80,48 @@ export function sortWindows<T extends AppointmentWindow>(windows: readonly T[]):
   return [...windows].sort((a, b) => a.weekday - b.weekday || a.startMinute - b.startMinute);
 }
 
-/** YYYY-MM-DD in the device's own zone: what get_appointment_slots reads p_from/p_to as (the website sends the same). */
-export function deviceDateKey(value: Date): string {
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+/** The website's two-week span: today on the member's own group clock through 13 days later, so next week is always inside it. */
+export function slotSearchSpan(now: Date, timeZone: string): { from: string; to: string } {
+  const from = String(zoneDay(now, timeZone));
+  return { from, to: String(addDays(from, 13)) };
 }
 
-/** The website's two-week span: today through 13 days later, so next week is always inside it. */
-export function slotSearchSpan(now: Date): { from: string; to: string } {
-  const to = new Date(now);
-  to.setDate(to.getDate() + 13);
-  return { from: deviceDateKey(now), to: deviceDateKey(to) };
+// Open times are shown on the member's own group clock, with its label (#9446).
+const plain = (value: string) => value.replace(/[\u00A0\u2009\u202F]/g, ' ');
+
+export function zoneDayLabel(iso: string, timeZone: string, locale: string, formats?: OrganizationRegionalFormats | null): string {
+  return plain(mobileScreenFormatter(locale, { timeZone, weekday: 'short', month: 'short', day: 'numeric' }, formats).format(new Date(iso)));
 }
 
-const EASTERN = 'America/New_York';
-
-function easternParts(iso: string, locale: string, options: Intl.DateTimeFormatOptions): string | null {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  // A Hermes build without the Eastern zone data throws on construction; the
-  // caller falls back to the device's own clock rather than losing the slot.
-  try {
-    return new Intl.DateTimeFormat(locale, { timeZone: EASTERN, ...options }).format(date).replace(/ | /g, ' ');
-  } catch {
-    return null; // swallow-ok: no Eastern zone data on this build; the caller labels the slot with the device clock instead
-  }
+export function zoneTimeLabel(iso: string, timeZone: string, locale: string, formats?: OrganizationRegionalFormats | null): string {
+  const at = new Date(iso);
+  const time = mobileScreenFormatter(locale, { timeZone, hour: 'numeric', minute: '2-digit', hour12: true }, formats).format(at); // zone-labelled: the zone's label follows
+  return `${plain(time)} ${deviceTimeZoneLabel(at, timeZone) ?? zoneLabel(at, timeZone)}`;
 }
 
-export function easternDayKey(iso: string): string {
-  return easternParts(iso, 'en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }) ?? iso.slice(0, 10);
+/**
+ * The calendar day an appointment starts on, on the same clock the card labels
+ * it in (#9446), so "Today" agrees with the date the card paints.
+ */
+export function appointmentDay(value: string | number | Date, timeZone: string): string | null {
+  return zoneDay(typeof value === 'string' ? parseDatabaseTimestamp(value) : value, timeZone);
 }
 
-export function easternDayLabel(iso: string, locale: 'en-US' | 'es-US'): string {
-  return easternParts(iso, locale, { weekday: 'short', month: 'short', day: 'numeric' }) ?? new Date(iso).toDateString();
-}
-
-export function easternTimeLabel(iso: string, locale: 'en-US' | 'es-US'): string {
-  const time = easternParts(iso, locale, { hour: 'numeric', minute: '2-digit', hour12: true }); // zone-labelled: ET follows
-  return time ? `${time} ET` : new Date(iso).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
-}
-
-// Booked rows do not carry a group zone yet . Use the shared
-// starting zone, as the booking picker does, for both card endpoints.
-export function appointmentRangeLabel(startsAt: string, endsAt: string | null, locale: 'en-US' | 'es-US'): string | null {
+// Booked rows carry no group zone of their own (#9446): both endpoints read on
+// the reader's own group clock, as the open times do.
+export function appointmentRangeLabel(startsAt: string, endsAt: string | null, timeZone: string, locale: string, formats?: OrganizationRegionalFormats | null): string | null {
   const start = parseDatabaseTimestamp(startsAt);
   if (!start) return null;
   const end = parseDatabaseTimestamp(endsAt);
-  const timeZone: string = groupTimeZone(null);
   try {
-    const date = new Intl.DateTimeFormat(locale, { timeZone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-    const clock = new Intl.DateTimeFormat(locale, { timeZone, hour: 'numeric', minute: '2-digit', hour12: true }); // zone-labelled: labels appended below
+    const date = mobileScreenFormatter(locale, { timeZone, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }, formats);
+    // Record 14768: the open-time choices' locale (plain es for Spanish on the
+    // US profile or none), so a row and a choice spell the same "p. m.". A
+    // real Intl formatter keeps formatRange ("10:00 – 10:30 a. m.").
+    const clockLocale = locale.startsWith('es') && (!formats || formats.country === 'US') ? 'es' : locale;
+    const clock = new Intl.DateTimeFormat(clockLocale, { timeZone, hour: 'numeric', minute: '2-digit', hourCycle: formats?.clock === 'h23' ? 'h23' : 'h12' }); // zone-labelled: labels appended below
     const startZone: string = zoneLabel(start, timeZone) ?? timeZone;
     const label = deviceTimeZoneLabel(start, timeZone) ?? startZone;
-    const plain = (value: string) => value.replace(/[\u00A0\u2009\u202F]/g, ' ');
     const fullStamp = (value: Date, zone: string) => `${plain(date.format(value))}, ${plain(clock.format(value))} ${zone}`;
     if (!end || end <= start) return fullStamp(start, label);
 
@@ -138,21 +134,17 @@ export function appointmentRangeLabel(startsAt: string, endsAt: string | null, l
     const times = clock.formatRange?.(start, end) ?? `${clock.format(start)} – ${clock.format(end)}`;
     return `${plain(date.format(start))}, ${plain(times)} ${label}`;
   } catch {
-    // Older engines can lack the group zone data while still formatting device times.
-    const startLabel = deviceDateTime(startsAt, locale);
-    if (!startLabel || !end || end <= start) return startLabel;
-    const endLabel = deviceDateTime(endsAt, locale);
-    return endLabel ? `${startLabel} – ${endLabel}` : startLabel;
+    return null; // swallow-ok: an engine without the zone's data; the card says the time is unavailable, never the phone's clock
   }
 }
 
 export type AppointmentSlot = { startsAt: string; stewardCount: number };
 
-/** Open times grouped by Eastern day, in server order. */
-export function slotsByEasternDay(slots: readonly AppointmentSlot[]): { key: string; firstStartsAt: string; slots: AppointmentSlot[] }[] {
+/** Open times grouped by their day on the member's own group clock, in server order. */
+export function slotsByZoneDay(slots: readonly AppointmentSlot[], timeZone: string): { key: string; firstStartsAt: string; slots: AppointmentSlot[] }[] {
   const groups = new Map<string, { key: string; firstStartsAt: string; slots: AppointmentSlot[] }>();
   for (const slot of slots) {
-    const key = easternDayKey(slot.startsAt);
+    const key = zoneDay(slot.startsAt, timeZone) ?? slot.startsAt;
     const group = groups.get(key) ?? { key, firstStartsAt: slot.startsAt, slots: [] };
     group.slots.push(slot);
     groups.set(key, group);
@@ -178,10 +170,10 @@ export function bookingRefusal(error: unknown): BookingRefusal {
   const failure = (error ?? {}) as { code?: unknown; message?: unknown };
   const text = typeof failure.message === 'string' ? failure.message.toLowerCase() : '';
   if (failure.code === '42501') return 'signin';
-  if (text.includes('upcoming one-on-ones')) return 'cap';
+  if (text.includes('upcoming appointments')) return 'cap';
   if (text.includes('no longer available') || text.includes('out of range')) return 'taken';
-  if (text.includes('one-on-one place')) return 'place';
-  if (text.includes('worker campaign required')) return 'chapter';
+  if (text.includes('appointment place')) return 'place';
+  if (text.includes('member chapter required')) return 'chapter';
   return 'other';
 }
 
@@ -202,4 +194,19 @@ export type ScheduleZoneName = typeof SCHEDULE_ZONE_NAMES[keyof typeof SCHEDULE_
 
 export function scheduleZoneName(zone: string): ScheduleZoneName | null {
   return Object.hasOwn(SCHEDULE_ZONE_NAMES, zone) ? SCHEDULE_ZONE_NAMES[zone as keyof typeof SCHEDULE_ZONE_NAMES] : null;
+}
+
+/**
+ * Record 14771: the phone offers Cancel only on an appointment the person
+ * booked themselves, still confirmed and not yet started, as the website's
+ * Upcoming list does. cancel_appointment re-checks every rule on the server.
+ */
+export function canCancelOwnAppointment(
+  item: { id: string; status: string; startsAt: string },
+  ownIDs: ReadonlySet<string>,
+  now: number,
+): boolean {
+  if (!ownIDs.has(item.id) || item.status !== 'confirmed') return false;
+  const start = Date.parse(item.startsAt);
+  return Number.isFinite(start) && start > now;
 }

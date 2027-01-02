@@ -1,11 +1,7 @@
 // BUG-UG-LOCAL-PROFILE-IS-READ-BY-NOTHING-AND-EVERY-UNION-SHARES-ONE-FOOTER-ADDRESS-20261122
 // (#9507): an email footer that carries a postal address carries the sending
 // organization's own address; an organization with no address on file sends
-// none rather than another's. The deployment-wide ORG_POSTAL_ADDRESS stands in
-// only for a claimed row with no postalAddress key at all (a database the
-// migration has not reached yet), so nothing changes between the merge and the
-// apply. The dispatcher reads it once at import, so each test sets it first
-// and imports the modules fresh.
+// none rather than another's, even if a claim omits postalAddress.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
@@ -44,7 +40,7 @@ function installFetch(emailRows) {
       if (name === "record_notification_delivery_results") return reply({ applied: body.p_results.length, ignored: 0 });
       if (name === "expire_notification_deliveries") return reply({ expired: 0, exhausted: 0, ineligible: 0 });
       if (name === "get_notification_dispatch_health") return reply({ queue: { pending_email: 0, pending_push: 0 } });
-      if (name === "prune_stale_native_push_installations") return reply(0);
+      if (name === "prune_stale_native_push_installations" || name === "drain_collective_action_notices" || name === "drain_waiting_notification_deliveries") return reply(0);
       return reply([]);
     }
     if (new URL(target).hostname === "api.resend.com") {
@@ -109,21 +105,22 @@ describe("member notification email footers (#9507)", () => {
       expect(mail.text).not.toContain("Shared Street");
       expect(mail.html).not.toContain("Shared Street");
     }
-    expect(byRecipient.none.text.endsWith("/m/settings")).toBe(true);
-    expect(byRecipient.empty.text.endsWith("/m/settings")).toBe(true);
+    expect(byRecipient.none.text.endsWith("/m/settings/notifications")).toBe(true);
+    expect(byRecipient.empty.text.endsWith("/m/settings/notifications")).toBe(true);
     expect(byRecipient.unusable.text).not.toContain("Cedar");
     expect(byRecipient.unusable.html).not.toContain("Cedar");
   });
 
-  it("keeps today's deployment-wide line for a row from a database not yet migrated (no postalAddress key)", async () => {
-    const sent = installFetch([emailRow("unmigrated")]);
+  it("omits the postal line when a delivery has no postalAddress key", async () => {
+    const sent = installFetch([emailRow("missing-address")]);
     const { default: handler } = await import("../api/notifications-dispatch.js");
     const res = response();
     await handler({ method: "POST", headers: { authorization: `Bearer ${CRON}` } }, res);
     expect(res.out.status).toBe(200);
     expect(sent).toHaveLength(1);
-    expect(sent[0].text.endsWith(SHARED)).toBe(true);
-    expect(sent[0].html).toContain(SHARED);
+    expect(sent[0].text.endsWith("/m/settings/notifications")).toBe(true);
+    expect(sent[0].text).not.toContain(SHARED);
+    expect(sent[0].html).not.toContain(SHARED);
   });
 });
 
@@ -136,5 +133,18 @@ describe("organizationFooterAddress", () => {
       expect(organizationFooterAddress(value)).toBe("");
     }
     expect(organizationFooterAddress("x".repeat(300))).toBe("x".repeat(300));
+  });
+
+  // Tooling ledger 802: the database bounds office_address by char_length
+  // (code points); a 300-character address with one character outside the
+  // basic plane is 301 UTF-16 units and must still print.
+  it("counts the 300-character bound in characters, as the database does", async () => {
+    const { organizationFooterAddress } = await import("../api/_lib/emailTemplate.js");
+    const atLimit = `${"x".repeat(298)} \u{20000}`;
+    expect([...atLimit]).toHaveLength(300);
+    expect(atLimit.length).toBe(301);
+    expect(organizationFooterAddress(atLimit)).toBe(atLimit);
+    expect(organizationFooterAddress(`${atLimit}y`)).toBe("");
+    expect(organizationFooterAddress("😀".repeat(300))).toBe("😀".repeat(300));
   });
 });

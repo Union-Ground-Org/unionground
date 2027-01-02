@@ -32,7 +32,7 @@ let analyticsMember: { userID: string; organizationID: string | null } | null = 
 let analyticsIdentity: Omit<AnalyticsIdentity, 'generation'> | null = null;
 let analyticsRequest = 0;
 // A screen opened while the identity digest is still running is held for that
-// identity only, and dropped if the member changes first (#6432 round 3).
+// identity only, and dropped if the member changes first (#6432).
 let pendingScreen: string | null = null;
 
 // OPS-UG-POSTHOG-FLAGS-EXPERIMENTS-SURVEYS-HEATMAPS-20261027 (#6248):
@@ -141,7 +141,7 @@ export function reportNativeFlagExposure(key: AnalyticsFlagKey, view: string): b
 
 // One screen view with its feature label; nothing else about the screen. The
 // page-view recorder hands over its page key (/native/<feature>); only the
-// feature label leaves (#6247 round 1).
+// feature label leaves (#6247).
 export function captureNativeScreen(page: string): boolean {
   if (!posthogClient) return false;
   const identity = currentNativeAnalyticsIdentity();
@@ -289,11 +289,15 @@ export function initNativeObservability(): boolean {
     enableNativeCrashHandling: false,
     enableAutoSessionTracking: false,
     enableAutoPerformanceTracing: false,
+    // Keep v8's app-start and hang diagnostics out of the error-only client.
+    enableAppStartTracking: false,
+    enableJsHangTracking: false,
+    enableAutoBreadcrumbTracking: false,
     attachScreenshot: false,
     attachViewHierarchy: false,
     defaultIntegrations: false,
     // Unhandled rejections reach Sentry through the shared Hermes dispatcher.
-    integrations: [Sentry.reactNativeErrorHandlersIntegration({ onunhandledrejection: false })],
+    integrations: [Sentry.reactNativeErrorHandlersIntegration({ onerror: true, onunhandledrejection: false, patchGlobalPromise: false })],
     transport: privateSentryTransport(makeFetchTransport, { environment, surface: Platform.OS }),
     transportOptions: { fetchOptions: { credentials: 'omit', referrerPolicy: 'no-referrer' } },
   });

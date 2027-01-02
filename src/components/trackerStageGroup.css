@@ -3,3 +3,26 @@
 .sg-tracker-stage__show{font-size:13px;font-weight:700}
 .sg-tracker-stage__toggle,.sg-tracker-stage__show{min-width:48px;min-height:48px}
 .sg-app--desktop .tasks-screen--desktop-work .kan-list--desktop .sg-tracker-stage .sg-tracker-stage__toggle{min-width:48px;min-height:48px}
+/* Folding a group removed or inserted its rows in one frame and everything
+   below jumped. Once a group has been folded, its rows grow open and shrink
+   shut over the base duration, where the browser can animate to the rows'
+   natural height and keep them shown while they shrink; elsewhere they still
+   switch at once. The rows clip only vertically, with room for focus rings.
+   Still under Reduce Motion. The keyboard ring now draws around the whole
+   group header, not tight around the small label. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+    .sg-tracker-stage[data-fold-motion] > [id] {
+      interpolate-size: allow-keywords;
+      overflow-y: clip;
+      overflow-clip-margin: 8px;
+      transition: height var(--sg-motion-duration-base) var(--sg-motion-ease-standard), opacity var(--sg-motion-duration-base) var(--sg-motion-ease-standard), display var(--sg-motion-duration-base) allow-discrete;
+    }
+    .sg-tracker-stage[data-fold-motion] > [id][hidden] { height: 0; opacity: 0; }
+    @starting-style {
+      .sg-tracker-stage[data-fold-motion] > [id]:not([hidden]) { height: 0; opacity: 0; }
+    }
+  }
+}
+.sg-tracker-stage > header:has(> .sg-tracker-stage__toggle:focus-visible) { outline: 3px solid var(--ring); outline-offset: -3px; border-radius: 10px; }
+.sg-tracker-stage > header > .sg-tracker-stage__toggle:focus-visible { outline: none; }

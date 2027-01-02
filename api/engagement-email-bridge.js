@@ -5,8 +5,7 @@
 // bearer and the delivery uuid as Idempotency-Key
 // .
 // This endpoint of the same deployment checks that bearer, accepts only that
-// request shape, and hands one message to Resend. Owner word "webhook ok",
-// Sat Nov 21, 2026.
+// request shape, and hands one message to Resend.
 //
 // Its answer drives the route's retry rules: 2xx records the row sent; 429
 // retries in 15 minutes; any other status retries in 5 minutes with the SAME
@@ -22,6 +21,7 @@ import {
   unsubscribeHeaders,
 } from "./_lib/engagementEmail.js";
 import { organizationFooterAddress } from "./_lib/emailTemplate.js";
+import { languageForCopy, languageOrDefault } from "./_lib/languageCopy.js";
 import { json, methodGuard, requestHostname } from "./_lib/http.js";
 import { serverCaller } from "./_lib/serverCaller.js";
 
@@ -103,9 +103,6 @@ export function bridgeConfig(env = process.env) {
     // existing key is never accepted in its place.
     resendKey: resendKey && resendKey !== envValue(env, "RESEND_API_KEY") ? resendKey : "",
     from,
-    // Only for a request with no postalAddress key (a database the #9507
-    // migration has not reached yet); removed in a later cleanup.
-    postalAddress: envValue(env, "ORG_POSTAL_ADDRESS"),
   };
 }
 
@@ -169,7 +166,7 @@ export function bridgeMessage(body, idempotencyKey, origin) {
     deliveryId,
     kind,
     category: classification.category,
-    locale: body.locale === "es" ? "es" : "en",
+    locale: languageOrDefault(body.locale),
     to,
     subject,
     text,
@@ -179,7 +176,7 @@ export function bridgeMessage(body, idempotencyKey, origin) {
     // #9507: the sending organization's own office address as the delivery
     // route forwards it; "" (no line) when it has none on file. Undefined
     // only when the request carries no key at all.
-    postalAddress: Object.hasOwn(body, "postalAddress") ? organizationFooterAddress(body.postalAddress) : undefined,
+    postalAddress: organizationFooterAddress(body.postalAddress),
   };
 }
 
@@ -187,6 +184,7 @@ const COPY = Object.freeze({
   en: {
     eyebrow: { announcements: "UNION ANNOUNCEMENT", surveys: "SURVEY", welcome: "WELCOME" },
     action: { broadcast: "Read it in Union Ground", welcome: "Open Union Ground", survey_invitation: "Answer the survey", survey_reminder: "Answer the survey" },
+    surveyBody: { survey_invitation: "A survey is ready for you in Union Ground.", survey_reminder: "A survey is still waiting for your response in Union Ground." },
     why: {
       announcements: "You get this because union announcement emails are on in your Union Ground settings.",
       surveys: "You get this because survey emails are on in your Union Ground settings.",
@@ -199,6 +197,7 @@ const COPY = Object.freeze({
   es: {
     eyebrow: { announcements: "ANUNCIO DEL SINDICATO", surveys: "ENCUESTA", welcome: "BIENVENIDA" },
     action: { broadcast: "Leerlo en Union Ground", welcome: "Abrir Union Ground", survey_invitation: "Responder la encuesta", survey_reminder: "Responder la encuesta" },
+    surveyBody: { survey_invitation: "Hay una encuesta lista para que la respondas en Union Ground.", survey_reminder: "Aún tienes una encuesta pendiente en Union Ground." },
     why: {
       announcements: "Recibes esto porque los correos de anuncios del sindicato están activados en tus ajustes de Union Ground.",
       surveys: "Recibes esto porque los correos de encuestas están activados en tus ajustes de Union Ground.",
@@ -219,12 +218,16 @@ function escapeHtml(value) {
 // recipient's language. Raw hex values: email clients drop CSS variables (the
 // same audited pairs as api/_lib/emailTemplate.js and intakeTopicEmail.js).
 export function engagementEmail(message, { origin, postalAddress = "", sample = false }) {
-  const copy = COPY[message.locale];
+  const lang = languageForCopy(COPY, message.locale);
+  const copy = COPY[lang];
   const subject = sample ? `[SAMPLE] ${message.subject}` : message.subject;
   const action = copy.action[message.kind];
-  const settingsUrl = `${origin}/m/settings`;
+  // The two survey bodies are system copy. Their title, and the bodies of
+  // announcements and welcome messages, still come from the authorized payload.
+  const body = copy.surveyBody[message.kind] ?? message.text;
+  const settingsUrl = `${origin}/m/settings/notifications`;
   const text = [
-    message.text,
+    body,
     "",
     `${action}: ${message.link}`,
     "",
@@ -235,12 +238,12 @@ export function engagementEmail(message, { origin, postalAddress = "", sample = 
     ...(sample ? [copy.sample] : []),
     ...(postalAddress ? [postalAddress] : []),
   ].join("\n");
-  const paragraphs = message.text.split(/\n{2,}/).map((block) => block.trim()).filter(Boolean)
+  const paragraphs = body.split(/\n{2,}/).map((block) => block.trim()).filter(Boolean)
     .map((block) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.55;color:#3d4a44">${escapeHtml(block).replace(/\n/g, "<br>")}</p>`)
     .join("");
   const footer = (content) => `<p style="margin:0 0 6px">${content}</p>`;
   const link = (href, label) => `<a href="${escapeHtml(href)}" rel="noreferrer" style="color:#14201c;font-weight:700;text-decoration:underline">${escapeHtml(label)}</a>`;
-  const html = `<!doctype html><html lang="${message.locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head>`
+  const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head>`
     + `<body style="margin:0;background:#f2f2f2;color:#14201c;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #d1d1d1;border-radius:16px"><tr><td style="padding:32px">`
     + `<p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.08em;color:#4b5851">UNION GROUND · ${escapeHtml(copy.eyebrow[message.category])}</p>`
@@ -280,7 +283,7 @@ export default async function handler(request, response) {
   }
   const email = engagementEmail(message, {
     origin: surface.origin,
-    postalAddress: message.postalAddress ?? config.postalAddress,
+    postalAddress: message.postalAddress,
     sample: surface.name === "sample",
   });
   let resend;

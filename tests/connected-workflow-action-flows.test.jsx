@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectedRecordActions } from '../src/features/connectedWorkflows/ConnectedRecordActions.jsx';
 import { ConnectedReminders } from '../src/features/connectedWorkflows/ConnectedReminders.jsx';
+import { LanguageProvider } from '../src/lib/LanguageContext.jsx';
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from '../src/lib/workspaceTheme.js';
+import { connectedWorkflowsT } from '../src/lib/i18n/connectedWorkflows.js';
 
 const selectedTime = vi.hoisted(() => new Date(Date.now() + 7 * 86400000).toISOString());
 vi.mock('../src/components/ReminderTimePicker.jsx', () => ({ ReminderTimePicker: ({ onConfirm, onCancel, busy }) => <div><button disabled={busy} onClick={() => onConfirm(selectedTime)}>Confirm selected time</button><button onClick={onCancel}>Dismiss time chooser</button></div> }));
@@ -12,14 +15,49 @@ async function click(name, root = screen) { const button = await root.findByRole
 async function open() { await click('Actions'); }
 
 describe('connected actions across task, reminder and source handoffs', () => {
-  it('creates one linked task and subsequently opens that exact task', async () => {
+  it.each(['en', 'es'])('confirms the linked task beside its action and then opens that exact task in %s', async (lang) => {
     const api = client({ ...base, canCreateTask: true }); const openTask = vi.fn();
     api.createTask.mockImplementation(async () => { api.context.mockResolvedValue({ ...base, linkedTask: { id: 'linked' } }); return { task: { id: 'linked' } }; });
-    render(<ConnectedRecordActions reference={reference} api={api} staffAccess onOpenTask={openTask} />);
-    await open(); await click('Create follow-up task');
-    await click('Open linked task');
+    const notice = vi.fn();
+    const label = (key) => connectedWorkflowsT(lang, 'connectedWorkflows.actions.' + key);
+    render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={reference} api={api} staffAccess onOpenTask={openTask} onNotice={notice} /></LanguageProvider>);
+    await click(label('actions'));
+    const create = await screen.findByRole('button', { name: label('createTask') });
+    create.focus();
+    fireEvent.click(create);
+    const receipt = await screen.findByText(label('taskReady'));
+    const openLinked = screen.getByRole('button', { name: label('openTask') });
+    expect(receipt).toHaveAttribute('aria-live', 'polite');
+    expect(receipt.previousElementSibling).toContainElement(openLinked);
+    expect(openLinked).toBe(create);
+    expect(openLinked).toHaveFocus();
+    expect(notice).not.toHaveBeenCalled();
+    await click(label('openTask'));
     expect(api.createTask).toHaveBeenCalledTimes(1); await waitFor(() => expect(openTask).toHaveBeenCalledWith({ id: 'linked' }, reference));
-    await click('Actions'); expect(screen.queryByRole('button', { name: 'Open linked task' })).not.toBeInTheDocument();
+    expect(screen.queryByText(label('taskReady'))).not.toBeInTheDocument();
+    await click(label('actions'));
+    expect(screen.queryByRole('button', { name: label('openTask') })).not.toBeInTheDocument();
+    await click(label('actions'));
+    expect(await screen.findByRole('button', { name: label('openTask') })).toBeInTheDocument();
+    expect(screen.queryByText(label('taskReady'))).not.toBeInTheDocument();
+  });
+  it('uses the page notice once when Meeting tools folds while a linked task is being created', async () => {
+    const event = { kind: 'event', id: 'meeting' };
+    const api = client({ ...base, reference: event, canCreateTask: true });
+    const pending = Promise.withResolvers();
+    api.createTask.mockReturnValue(pending.promise);
+    const notice = vi.fn();
+    const fixture = (open) => <details open={open}><summary>Meeting tools</summary><ConnectedRecordActions reference={event} api={api} staffAccess onNotice={notice} /></details>;
+    const view = render(fixture(true));
+    await click('Actions');
+    await click('Create follow-up task');
+    await waitFor(() => expect(api.createTask).toHaveBeenCalledExactlyOnceWith(event));
+    view.rerender(fixture(false));
+    await act(async () => pending.resolve({ task: { id: 'linked' } }));
+    view.rerender(fixture(true));
+    expect(screen.getByRole('button', { name: 'Open linked task' })).toBeVisible();
+    expect(screen.queryByText('Linked task ready.')).not.toBeInTheDocument();
+    expect(notice).toHaveBeenCalledExactlyOnceWith('Linked task ready.');
   });
   it('rechecks an original source before navigation and refuses a removed source', async () => {
     const source = { kind: 'private_message', id: 'message' };
@@ -44,20 +82,66 @@ describe('connected actions across task, reminder and source handoffs', () => {
     await waitFor(() => expect(api.eventMessages).toHaveBeenCalledWith('event', null));
     await screen.findByText('No messages in this discussion.');
   });
+  it('keeps Fern task Actions limited to the server-authorized choices', async () => {
+    const api = client({ ...base, canMessage: false });
+    render(<WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+      <ConnectedRecordActions reference={reference} api={api} />
+    </WorkspaceThemeContext.Provider>);
+    const trigger = screen.getByRole('button', { name: 'Actions' });
+    expect(trigger.closest('.fern-work-actions')).not.toBeNull();
+    await open();
+    expect(screen.queryByRole('button', { name: 'Message…' })).not.toBeInTheDocument();
+    await click('Remind me…');
+    await click('Confirm selected time');
+    await waitFor(() => expect(api.remind).toHaveBeenCalledExactlyOnceWith(reference, selectedTime));
+    expect(await screen.findByText('Reminder set.')).toHaveAttribute('aria-live', 'polite');
+  });
   it('requires time confirmation, permits dismissal and refuses a reminder after permission is lost', async () => {
     const api = client(); const notice = vi.fn(); render(<ConnectedRecordActions reference={reference} api={api} onNotice={notice} />);
     await open(); await click('Remind me…'); expect(api.remind).not.toHaveBeenCalled(); await click('Dismiss time chooser');
     await click('Remind me…'); await click('Confirm selected time');
-    await waitFor(() => expect(api.remind).toHaveBeenCalledWith(reference, selectedTime)); await waitFor(() => expect(notice).toHaveBeenCalledWith('Reminder set.'));
+    await waitFor(() => expect(api.remind).toHaveBeenCalledWith(reference, selectedTime));
+    expect(await screen.findByText('Reminder set.')).toHaveAttribute('aria-live', 'polite');
+    expect(notice).not.toHaveBeenCalled();
     await click('Remind me…'); api.context.mockResolvedValue({ ...base, canRemind: false }); await click('Confirm selected time');
     await screen.findByText('This item is no longer available.'); expect(api.remind).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Reminder set.')).not.toBeInTheDocument();
+  });
+  it.each(['en', 'es'])('confirms the event reminder beside its action only after success in %s', async (lang) => {
+    const event = { kind: 'event', id: 'meeting' };
+    const api = client({ ...base, reference: event, canMessage: false });
+    const pending = Promise.withResolvers();
+    api.remind.mockReturnValue(pending.promise);
+    const onNotice = vi.fn();
+    const label = (key) => connectedWorkflowsT(lang, 'connectedWorkflows.actions.' + key);
+    render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={event} api={api} onNotice={onNotice} /></LanguageProvider>);
+    await click(label('actions'));
+    await click(label('remind'));
+    const confirm = await screen.findByRole('button', { name: 'Confirm selected time' });
+    confirm.focus();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api.remind).toHaveBeenCalledExactlyOnceWith(event, selectedTime));
+    expect(screen.queryByText(label('reminderSet'))).not.toBeInTheDocument();
+
+    await act(async () => pending.resolve({}));
+
+    const trigger = screen.getByRole('button', { name: label('remind') });
+    const receipt = screen.getByText(label('reminderSet'));
+    expect(receipt).toHaveAttribute('aria-live', 'polite');
+    expect(receipt.previousElementSibling).toContainElement(trigger);
+    expect(trigger).toHaveFocus();
+    expect(confirm).not.toBeInTheDocument();
+    expect(onNotice).not.toHaveBeenCalled();
+    await click(label('actions'));
+    await click(label('actions'));
+    expect(screen.queryByText(label('reminderSet'))).not.toBeInTheDocument();
   });
   it('shows cancelled or unavailable actions without falling back to a default action', async () => {
     const api = client({ available: true, cancelled: true }); const view = render(<ConnectedRecordActions reference={reference} api={api} />);
     await open(); await screen.findByText('This meeting is cancelled.'); expect(screen.getByText('No actions are available.')).toBeInTheDocument();
     view.rerender(<ConnectedRecordActions reference={reference} api={null} />); expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
-  it('clears a draft on an authorization error and offers a fresh retry', async () => {
+  it('keeps the composer closed after a refused audience read and offers a fresh retry', async () => {
     const api = client(); api.recipients.mockRejectedValueOnce({ code: 'organizer_changed' });
     render(<ConnectedRecordActions reference={reference} api={api} />); await open(); await click('Message…');
     await screen.findByRole('alert'); expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
@@ -68,6 +152,107 @@ describe('connected actions across task, reminder and source handoffs', () => {
     const api = client(); api.recipients.mockResolvedValue({ status: 'unavailable', items: [] });
     render(<ConnectedRecordActions reference={reference} api={api} />); await open(); await click('Message…');
     await screen.findByText('This item is no longer available.'); expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+  describe.each([
+    {
+      lang: 'en', actions: 'Actions', message: 'Message…', send: 'Send message', retry: 'Try again',
+      recipient: 'One or more recipients are no longer available. Refresh the list and choose recipients again.',
+      source: 'This item is no longer available.',
+      scope: 'This item’s organization or campaign no longer matches this view. Refresh the page and try again.',
+    },
+    {
+      lang: 'es', actions: 'Acciones', message: 'Enviar mensaje…', send: 'Enviar mensaje', retry: 'Reintentar',
+      recipient: 'Uno o más destinatarios ya no están disponibles. Actualiza la lista y vuelve a elegir destinatarios.',
+      source: 'Este elemento ya no está disponible.',
+      scope: 'La organización o la campaña de este elemento ya no coincide con esta vista. Actualiza la página y vuelve a intentarlo.',
+    },
+  ])('message refusals in $lang', ({ lang, actions, message, send, retry, recipient, source, scope }) => {
+    it.each([
+      ['recipient_unavailable', recipient],
+      ['source_unavailable', source],
+      ['scope_changed', scope],
+    ])('explains %s and restores the draft with a fresh audience', async (code, notice) => {
+      const api = client();
+      api.recipients.mockResolvedValueOnce({ items: [{ id: 'old', label: 'Old recipient' }], nextCursor: null })
+        .mockResolvedValue({ items: [{ id: 'fresh', label: 'Fresh recipient' }], nextCursor: null });
+      api.send.mockRejectedValueOnce({ code });
+      render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={reference} api={api} /></LanguageProvider>);
+      await click(actions);
+      await click(message);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Old recipient' }));
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep this draft' } });
+      await click(send);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(notice);
+      expect(screen.queryByRole('checkbox', { name: 'Old recipient' })).not.toBeInTheDocument();
+      await click(retry);
+      expect(await screen.findByRole('textbox')).toHaveValue('Keep this draft');
+      expect(screen.getByRole('checkbox', { name: 'Fresh recipient' })).not.toBeChecked();
+      expect(screen.getByRole('button', { name: send })).toHaveAttribute('aria-disabled', 'true');
+      expect(api.send).toHaveBeenCalledTimes(1);
+    });
+  });
+  describe.each([
+    {
+      lang: 'en', actions: 'Actions', remind: 'Remind me…', saveContact: 'Save contact preference',
+      rate: 'The scheduled reminder limit has been reached. Complete or cancel an existing reminder to make room.',
+      organizer: 'This meeting needs an organizer before you can allow contact.',
+      selfOrganizer: 'Meeting organizers cannot allow contact for their own meeting.',
+      organizerUnavailable: 'That person is no longer eligible to organize this meeting.',
+    },
+    {
+      lang: 'es', actions: 'Acciones', remind: 'Recordarme…', saveContact: 'Guardar preferencia de contacto',
+      rate: 'Se alcanzó el límite de recordatorios programados. Completa o cancela un recordatorio para liberar espacio.',
+      organizer: 'Esta reunión necesita una persona organizadora para que puedas permitir el contacto.',
+      selfOrganizer: 'Las personas organizadoras no pueden permitir el contacto sobre su propia reunión.',
+      organizerUnavailable: 'Esa persona ya no puede organizar esta reunión.',
+    },
+  ])('reminder and organizer refusals in $lang', ({ lang, actions, remind, saveContact, rate, organizer, selfOrganizer, organizerUnavailable }) => {
+    it('explains the scheduled reminder limit', async () => {
+      const api = client();
+      api.remind.mockRejectedValueOnce({ code: 'rate_limited', reason: 'limit_reached' });
+      render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={reference} api={api} /></LanguageProvider>);
+      await click(actions);
+      await click(remind);
+      await click('Confirm selected time');
+      expect(await screen.findByRole('alert')).toHaveTextContent(rate);
+    });
+
+    it('explains why the contact preference needs an organizer', async () => {
+      const event = { kind: 'event', id: 'event' };
+      const api = client({ ...base, reference: event, organizer: { id: 'old', label: 'Organizer' }, canContactOptIn: true });
+      api.setEventContactOptIn = vi.fn().mockRejectedValueOnce({ code: 'organizer_required', reason: 'organizer_required' });
+      render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={event} api={api} /></LanguageProvider>);
+      await click(actions);
+      fireEvent.click(await screen.findByRole('checkbox'));
+      await click(saveContact);
+      expect(await screen.findByRole('alert')).toHaveTextContent(organizer);
+    });
+
+    it('explains why an event organizer cannot opt in to their own meeting', async () => {
+      const event = { kind: 'event', id: 'event' };
+      const api = client({ ...base, reference: event, organizer: { id: 'self', label: 'Organizer' }, canContactOptIn: true });
+      api.setEventContactOptIn = vi.fn().mockRejectedValueOnce({ code: 'capability_unavailable', reason: 'organizer_cannot_opt_in' });
+      render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={event} api={api} /></LanguageProvider>);
+      await click(actions);
+      fireEvent.click(await screen.findByRole('checkbox'));
+      await click(saveContact);
+      expect(await screen.findByRole('alert')).toHaveTextContent(selfOrganizer);
+    });
+
+    it('explains when the selected event organizer is no longer eligible', async () => {
+      const event = { kind: 'event', id: 'event' };
+      const label = (key) => connectedWorkflowsT(lang, 'connectedWorkflows.eventContact.' + key);
+      const api = client({ ...base, reference: event, organizer: { id: 'old', label: 'Old organizer' }, canManageOrganizer: true });
+      api.eventOrganizerCandidates = vi.fn().mockResolvedValue({ items: [{ id: 'new', label: 'New organizer' }], nextCursor: null });
+      api.setEventOrganizer = vi.fn().mockRejectedValueOnce({ code: 'invalid_input', reason: 'organizer_unavailable' });
+      render(<LanguageProvider lang={lang}><ConnectedRecordActions reference={event} api={api} staffAccess /></LanguageProvider>);
+      await click(actions);
+      await click(label('edit'));
+      fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'new' } });
+      await click(label('save'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(organizerUnavailable);
+    });
   });
   it('drops a late context after leaving the selected record', async () => {
     let finish; const api = client(); api.context.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -112,6 +297,19 @@ describe('reminder owner actions and paging', () => {
     const api = { listReminders: vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue({ items: [row('one', 'private_message')], nextCursor: null }), updateReminder: vi.fn().mockRejectedValue(new Error('network')) };
     render(<ConnectedReminders api={api} scopeKey="a" />); await click('Load reminders'); await screen.findByRole('alert'); await click('Load reminders');
     await click('Cancel reminder'); await screen.findByRole('alert'); expect(screen.getByRole('heading', { name: 'Message' })).toBeInTheDocument();
+  });
+  it('keeps a failed snooze beside the open picker and clears it when the picker is dismissed', async () => {
+    const api = { listReminders: vi.fn().mockResolvedValue({ items: [row('one')], nextCursor: null }), updateReminder: vi.fn().mockRejectedValue(new Error('network')) };
+    render(<ConnectedReminders api={api} scopeKey="a" />);
+    await click('Load reminders'); await click('Snooze…'); await click('Confirm selected time');
+    const card = screen.getByRole('article');
+    const local = within(card);
+    const alert = await local.findByRole('alert');
+    expect(alert.previousElementSibling).toContainElement(local.getByRole('button', { name: 'Confirm selected time' }));
+    expect(alert).toHaveTextContent('We could not confirm that the reminder was snoozed. Refresh reminders before trying again.');
+    expect(card.querySelector('time')).toHaveAttribute('dateTime', row('one').remindAt);
+    await click('Dismiss time chooser', local);
+    expect(local.queryByRole('alert')).not.toBeInTheDocument();
   });
   it('ignores a late list after the acting scope is replaced', async () => {
     let finish; const api = { listReminders: vi.fn().mockImplementation(() => new Promise(resolve => { finish = resolve; })) };

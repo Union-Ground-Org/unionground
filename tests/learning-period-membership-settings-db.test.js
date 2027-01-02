@@ -100,7 +100,10 @@ describe("learning period membership, roles and settings migration (offline)", (
     const revoke = parseFunctions(reconcile).find((fn) => fn.name === "public.revoke_member_chapter_membership").source;
     expect(latest.get("public.revoke_member_chapter_membership")).toBe(revoke);
     const undo = latest.get("private.learning_undo_chapter_membership");
-    expect(undo).toBe(parseFunctions(reconcile).find((fn) => fn.name === "private.learning_undo_chapter_membership").source);
+    // REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 (#14531) re-emits the
+    // take-back with the roster office's own checks; its role cleanup is unchanged.
+    const rosterOfficer = readFileSync("supabase/migrations/20261218221000_chapter_roster_officer.sql", "utf8");
+    expect(undo).toBe(parseFunctions(rosterOfficer).find((fn) => fn.name === "private.learning_undo_chapter_membership").source);
     expect(helperFirst(undo)).toBe(true);
     const flat = (text) => text.replace(/\s+/g, " ");
     const cleanup = [/delete from public\.member_role_chapters\b[^;]*;/, /perform private\.reconcile_legacy_member_roles\([^;]*;/]
@@ -255,7 +258,7 @@ live("learning period membership, roles and settings on a disposable database", 
     expect(await chapterRole(w.member, "steward", w.a)).toEqual({ role: "steward", unit_id: w.unit });
   });
 
-  // #8589 gate round 1: an undo never puts back a steward without a unit.
+  // #8589: an undo never puts back a steward without a unit.
   it("refuses to undo an organization-wide steward removal, which today's rule never grants", async () => {
     const orgSteward = await person([w.a], { orgRoles: ["steward"] });
     await start();
@@ -518,7 +521,7 @@ live("learning period membership, roles and settings on a disposable database", 
     expect((await q("select deleted_at is not null as deleted from public.chapter_tasks where id = $1", [task.id]))[0].deleted).toBe(true);
   });
   // Round 2 repairs (#7026): each case below failed on the round 2 head.
-  it("lets an organization administrator with no chapter undo their own chapter grant (r2s1)", async () => {
+  it("lets an organization administrator with no chapter undo their own chapter grant", async () => {
     const chapterlessAdmin = await person([], { orgRoles: ["admin"] });
     await start();
     await one("select public.grant_member_chapter_membership($1, $2) as r", [w.member.id, w.b], chapterlessAdmin);
@@ -529,7 +532,7 @@ live("learning period membership, roles and settings on a disposable database", 
     expect((await q("select organization_id from public.member_admin_audit where actor = $1 and action = 'revoke_chapter_membership'", [chapterlessAdmin.id]))).toEqual([{ organization_id: null }]);
   });
 
-  it("restores a budget office the removal cleared in a chapter the administrator has not selected (r2g1)", async () => {
+  it("restores a budget office the removal cleared in a chapter the administrator has not selected", async () => {
     await c.query("update public.member_chapter_memberships set budget_office = 'treasurer' where user_id = $1 and chapter_id = $2", [w.both.id, w.b]);
     await start();
     await one("select public.revoke_member_chapter_membership($1, $2) as r", [w.both.id, w.b], w.admin);
@@ -538,7 +541,7 @@ live("learning period membership, roles and settings on a disposable database", 
     expect(await membership(w.both, w.b)).toMatchObject({ status: "active", budget_office: "treasurer" });
   });
 
-  it("refuses a profile save for an account the session no longer belongs to (r2s2)", async () => {
+  it("refuses a profile save for an account the session no longer belongs to", async () => {
     const before = (await q("select full_name, language from public.member_profiles where id = $1", [w.admin.id]))[0];
     expect(await call("select public.update_my_member_profile($1, '{\"full_name\": \"Account A\", \"language\": \"es\"}'::jsonb) as r", [w.member.id], w.admin))
       .toMatchObject({ ok: false, code: "42501" });

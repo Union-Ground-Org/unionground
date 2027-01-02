@@ -15,7 +15,7 @@ type Project = {
 const { project: openProject } = require('xcode') as { project(path: string): Project };
 const { addWidgetTarget, writeWidgetFiles, extensionBundleIdFor, appGroupIdFor } = require('../../modules/home-widgets/app.plugin.js') as {
   addWidgetTarget(project: Project, version: string, build: string, bundle: string): void;
-  writeWidgetFiles(root: string, version: string, build: string, group: string): void;
+  writeWidgetFiles(root: string, version: string, build: string, group: string, productName: string): void;
   extensionBundleIdFor(applicationId: string): string;
   appGroupIdFor(applicationId: string): string;
 };
@@ -34,7 +34,7 @@ describe('native home-screen widget packaging', () => {
       const appId = 'org.example.unionground';
       addWidgetTarget(project, '0.1.1', '52', extensionBundleIdFor(appId));
       addWidgetTarget(project, '0.1.1', '52', extensionBundleIdFor(appId));
-      writeWidgetFiles(root, '0.1.1', '52', appGroupIdFor(appId));
+      writeWidgetFiles(root, '0.1.1', '52', appGroupIdFor(appId), 'Harbor Workspace');
       expect(Object.values(project.pbxNativeTargetSection()).filter((entry) => entry.name === '"UnionGroundWidgets"')).toHaveLength(1);
       const files = Object.values(project.pbxFileReferenceSection());
       expect(files.filter((entry) => entry.path === '"UnionGroundWidgets.swift"')).toHaveLength(1);
@@ -45,6 +45,14 @@ describe('native home-screen widget packaging', () => {
       expect(serialized).toContain('org.example.unionground.home-widgets');
       expect(readFileSync(join(root, 'UnionGroundWidgets/Info.plist'), 'utf8')).toContain('com.apple.widgetkit-extension');
       expect(readFileSync(join(root, 'UnionGroundWidgets/Info.plist'), 'utf8')).toContain('<string>52</string>');
+      // The extension's name and its links are the build's own.
+      expect(readFileSync(join(root, 'UnionGroundWidgets/Info.plist'), 'utf8')).toContain('<string>Harbor Workspace widgets</string>');
+      const built = readFileSync(join(root, 'UnionGroundWidgets/UnionGroundWidgets.swift'), 'utf8');
+      expect(built.match(/harborworkspace:\/\/os-quick-action\//g)).toHaveLength(2);
+      expect(built).not.toContain('unionground://');
+      writeWidgetFiles(root, '0.1.1', '52', appGroupIdFor(appId), 'Union Ground');
+      expect(readFileSync(join(root, 'UnionGroundWidgets/Info.plist'), 'utf8')).toContain('<string>Union Ground widgets</string>');
+      expect(readFileSync(join(root, 'UnionGroundWidgets/UnionGroundWidgets.swift'), 'utf8')).toContain('unionground://os-quick-action/work');
       expect(readFileSync(join(root, 'UnionGroundWidgets/UnionGroundWidgets.entitlements'), 'utf8')).toContain('group.org.example.unionground.home-widgets');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -61,9 +69,13 @@ describe('native home-screen widget packaging', () => {
       expect(xml).toContain('android:updatePeriodMillis="0"');
     }
     const kotlin = readFileSync(join(widgetRoot, 'android/src/main/java/expo/modules/homewidgets/HomeWidgetsModule.kt'), 'utf8');
+    // The Android widget reads the build's link scheme from the manifest.
+    expect(kotlin).not.toContain('unionground:');
+    const plugin = readFileSync(join(widgetRoot, 'app.plugin.js'), 'utf8');
+    for (const side of [kotlin, plugin]) expect(side).toContain('expo.modules.homewidgets.LINK_SCHEME');
     for (const native of [swift, kotlin]) {
-      expect(native).toContain('unionground://os-quick-action/work');
-      expect(native).toContain('unionground://os-quick-action/messages');
+      expect(native).toContain('://os-quick-action/work"');
+      expect(native).toContain('://os-quick-action/messages"');
       expect(native).not.toMatch(/access_token|refresh_token|supabase|https:\/\//);
     }
   });

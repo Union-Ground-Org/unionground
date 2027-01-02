@@ -14,6 +14,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { spacing } from '../../theme/tokens';
 import { LearningLinkButton } from './LearningControls';
 import { LearningItemView } from './LearningItemView';
+import { LearningPreferenceError } from './LearningPreferenceError';
 import { useLearningCopy, useLearningLibrary } from './useLearningContent';
 
 import { typeface } from '../../theme/typeface';
@@ -44,7 +45,7 @@ export function LearningLibrarySection({ onManage }: { onManage: () => void }) {
         <Card>
           <Text style={[styles.cardTitle, { color: theme.cardForeground }]}>{copy.homeHiddenTitle}</Text>
           <Body muted>{copy.homeHiddenBody}</Body>
-          {snapshot.restoreError ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: theme.destructive }]}>{copy.restoreError}</Text> : null}
+          {snapshot.restoreError ? <LearningPreferenceError reason={snapshot.restoreError} /> : null}
           <Button label={copy.restore} busy={snapshot.restoring} onPress={() => { void controller?.restoreHome(); }} />
         </Card>
       ) : snapshot.restoredJustNow ? (
@@ -109,7 +110,9 @@ export function LearningLibrarySection({ onManage }: { onManage: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: spacing.md },
+  // Record 12862 (ios-steward-394): the screen's own gap (Screen, spacing.lg),
+  // as the rights lesson and article cards below use.
+  section: { gap: spacing.lg },
   cardTitle: { fontSize: 17, lineHeight: 23, ...typeface.heading },
   error: { fontSize: 14, lineHeight: 19, ...typeface.control },
 });

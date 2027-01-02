@@ -13,6 +13,8 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { expect, it } from "vitest";
+import { quarterlyPulseDraft } from "../src/features/engagement/quarterlyPulseTemplate.js";
+import { localizeSurvey, surveyChoices, visibleQuestions } from "../src/features/engagement/surveyModel.js";
 
 const live = process.env.RUN_SURVEY_PUBLISH_ATOMICITY_DB_TESTS === "1" ? it : it.skip;
 
@@ -72,6 +74,79 @@ async function refuses(c, sql, args, code) {
   await expect(c.query(sql, args)).rejects.toMatchObject({ code });
   await c.query("rollback to refuse");
 }
+
+live("bilingual survey answers share a branch and a report tally", async () => {
+  const db = await connect();
+  await db.query("begin");
+  try {
+    const fixture = await tenant(db);
+    const steward = await person(db, fixture);
+    await staff(db, fixture, steward, "steward");
+    await actAs(db, steward);
+
+    const bilingual = {
+      title: "Tamarack shifts", authoredLanguage: "en",
+      translations: { es: { title: "Turnos en Tamarack" } },
+      questions: [
+        {
+          clientKey: "shift", type: "radio", label: "Which shift?", required: true,
+          translations: { es: { label: "¿En qué turno?" } },
+          options: [
+            { value: "night", label: "Night", translations: { es: { label: "Nocturno" } } },
+            { value: "day", label: "Day", translations: { es: { label: "Diurno" } } },
+          ],
+        },
+        { clientKey: "detail", type: "text", label: "What would help?", required: true, branchParentKey: "shift", branchValue: "night" },
+      ],
+    };
+    const { rows: [{ survey: saved }] } = await db.query("select public.save_organization_survey_draft($1) as survey", [JSON.stringify(bilingual)]);
+    expect(saved).toMatchObject({ authoredLanguage: "en", translations: bilingual.translations });
+    expect(saved.questions[0]).toMatchObject({ translations: bilingual.questions[0].translations, options: bilingual.questions[0].options });
+    await db.query("select public.publish_organization_survey_with_operations($1,$2)", [JSON.stringify({ ...bilingual, id: saved.id }), QUARTERLY_READY]);
+
+    for (let index = 0; index < 25; index++) {
+      const respondent = await person(db, fixture);
+      // One worksite shared with admins, so the worksite split can release.
+      await db.query("insert into public.member_profile_details(user_id,worksite,details_visibility) values ($1,'North garage','admins')", [respondent]);
+      await actAs(db, respondent);
+      const language = index % 2 === 0 ? "en" : "es";
+      const { rows: [{ snapshot }] } = await db.query("select public.get_member_engagement_snapshot() as snapshot");
+      const display = localizeSurvey(snapshot.surveys.find(({ id }) => id === saved.id), language);
+      const [choice, followUp] = display.questions;
+      const answer = surveyChoices(choice)[0];
+      expect(answer).toEqual({ value: "night", label: language === "es" ? "Nocturno" : "Night" });
+      const answers = { [choice.id]: answer.value };
+      expect(visibleQuestions(display, answers).map(({ id }) => id)).toEqual([choice.id, followUp.id]);
+      if (index === 0) {
+        await refuses(db, "select public.submit_organization_survey_session($1,$2)", [saved.id, JSON.stringify(answers)], "22023");
+      }
+      await db.query("select public.submit_organization_survey_session($1,$2)", [saved.id, JSON.stringify({ ...answers, [followUp.id]: "More notice" })]);
+    }
+
+    await actAs(db, steward);
+    const { rows: [{ report }] } = await db.query("select public.get_organization_survey_report($1) as report", [saved.id]);
+    expect(report).toMatchObject({ available: true, responseCount: 25 });
+    expect(report.questions[0].distribution).toEqual([{ value: "Night", answerValue: "night", count: 25 }]);
+
+    // #12429: response review and the worksite
+    // split show the authored label, not the stored choice value.
+    const { rows: [{ id: firstSession }] } = await db.query(
+      "select id from public.organization_survey_sessions where survey_id=$1 and status='submitted' order by submitted_at, id limit 1", [saved.id]);
+    const { rows: [{ detail }] } = await db.query("select public.get_organization_survey_review_detail($1) as detail", [firstSession]);
+    expect(detail).toMatchObject({ available: true, state: "ready" });
+    expect(detail.answers[0].value).toBe("Night");
+    expect(detail.answers[1].value).toBe("More notice");
+    await staff(db, fixture, steward, "admin");
+    await actAs(db, steward);
+    const { rows: [{ split }] } = await db.query("select public.get_organization_survey_worksites($1) as split", [saved.id]);
+    expect(split.groups).toHaveLength(1);
+    expect(split.groups[0]).toMatchObject({ worksite: "North garage", responseCount: 25 });
+    expect(split.groups[0].questions[0].distribution).toEqual([{ value: "Night", count: 25 }]);
+  } finally {
+    await db.query("rollback");
+    await db.end();
+  }
+});
 
 live("a quarterly publish commits status, configuration, and readiness task together, and a second publish for the same period changes nothing", async () => {
   const c = await connect();
@@ -233,11 +308,49 @@ live("a draft with every choice type and three options saves, and a one-option c
       });
       await c.query("savepoint refuse");
       await expect(c.query("select public.save_organization_survey_draft($1)", [runTogether]))
-        .rejects.toMatchObject({ code: "22023", message: "choice questions require 2 to 20 options" });
+        .rejects.toMatchObject({ code: "22023", message: type === "dropdown" ? "dropdown questions require 2 to 50 options" : "choice questions require 2 to 20 options" });
       await c.query("rollback to refuse");
     }
     const surveys = await c.query("select count(*)::int as n from public.organization_surveys where organization_id = $1", [t.org]);
     expect(surveys.rows[0].n).toBe(1);
+  } finally {
+    await c.query("rollback");
+    await c.end();
+  }
+});
+
+live("saves and publishes the full quarterly template with bounded dropdowns and resolved branches", async () => {
+  const c = await connect();
+  await c.query("begin");
+  try {
+    const t = await tenant(c);
+    const steward = await person(c, t);
+    await staff(c, t, steward, "steward");
+    await actAs(c, steward);
+
+    const worksite = Array.from({ length: 50 }, (_, i) => `Worksite ${i + 1}`);
+    const payload = { ...quarterlyPulseDraft("es", { worksite }), privacyMinResponses: 25 };
+    const invalidCount = { ...payload, questions: [...payload.questions, { type: "text", label: "One too many" }] };
+    await refuses(c, "select public.save_organization_survey_draft($1)", [JSON.stringify(invalidCount)], "22023");
+    const invalidDropdown = { ...payload, questions: [{ ...payload.questions[0], options: [...worksite, "One too many"] }, ...payload.questions.slice(1)] };
+    await refuses(c, "select public.save_organization_survey_draft($1)", [JSON.stringify(invalidDropdown)], "22023");
+    expect((await c.query("select count(*)::int as n from public.organization_surveys where organization_id = $1", [t.org])).rows[0].n).toBe(0);
+
+    const saved = (await c.query("select public.save_organization_survey_draft($1) as r", [JSON.stringify(payload)])).rows[0].r;
+    expect(saved.questions).toHaveLength(85);
+    expect(saved.questions[0].options).toEqual(worksite);
+    expect(saved.questions[5]).toMatchObject({ options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], scaleMaxLabel: "Totalmente de acuerdo" });
+    const published = (await c.query("select public.publish_organization_survey_with_operations($1,$2) as r", [JSON.stringify({ ...payload, id: saved.id }), QUARTERLY_READY])).rows[0].r;
+    expect(published).toMatchObject({ id: saved.id, status: "open", cadence: "quarterly" });
+    const branches = await c.query(`select distinct q.section_key, parent.client_key, q.branch_value
+      from public.organization_survey_questions q join public.organization_survey_questions parent on parent.id = q.branch_parent_id
+      where q.survey_id = $1 order by q.section_key`, [saved.id]);
+    expect(branches.rows).toEqual([
+      { section_key: "outside-opportunities", client_key: "quarterly-pulse-job-search", branch_value: "Sí" },
+      { section_key: "representation-process", client_key: "quarterly-pulse-grievance", branch_value: "Sí" },
+      { section_key: "steward-access", client_key: "quarterly-pulse-steward-contact", branch_value: "No" },
+      { section_key: "steward-experience", client_key: "quarterly-pulse-steward-contact", branch_value: "Sí" },
+    ]);
   } finally {
     await c.query("rollback");
     await c.end();

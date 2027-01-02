@@ -1,5 +1,8 @@
 import type { MobileHandshake } from '../services/supabase';
 
+// Both phone readers use this cap, as do the website Admin selectors.
+export const HANDSHAKE_LIST_LIMIT = 100;
+
 type ChapterLifecycleCopy = {
   title: string;
   subtitle: string;
@@ -42,7 +45,9 @@ type ChapterLifecycleCopy = {
   loadingBody: string;
   emptyTitle: string;
   emptyBody: string;
+  handshakeListLimit: string;
   requestError: string;
+  requestRefusals: ReadonlyMap<string, string>;
   transitionError: string;
   working: string;
   accept: string;
@@ -56,9 +61,11 @@ type ChapterLifecycleCopy = {
   confirmCloseBody: string;
   confirmDecline: string;
   confirmClose: string;
-  confirmAnnouncement(action: 'decline' | 'close', title: string): string;
+  /** Said aloud with the question on the page, without the title a chapter gave it. */
+  confirmAnnouncement(action: 'decline' | 'close'): string;
   documentTitle: string;
   documentBody: string;
+  documentListLimit: string;
   documentEmpty: string;
   documentSelected(title: string): string;
   shareDocument: string;
@@ -75,7 +82,7 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     staleSuffix: ' Showing the last confirmed requests.',
     refreshError: 'Partnership requests could not be refreshed through this campaign.',
     bindingTitle: 'Union organization binding',
-    bindingBody: 'A campaign admin requests the real organization record. Union Ground confirms that the campaign is that union office before sister-campaign requests open; your organization\'s administrators cannot verify it.',
+    bindingBody: 'A campaign Admin requests the real organization record. Union Ground confirms that the campaign is that union office before sister-campaign requests open; your organization\'s Admins cannot verify it.',
     bindingEmpty: 'No binding has been requested for this campaign.',
     bindingSearchLabel: 'Find the real union organization',
     bindingSearchPlaceholder: 'Union, local number, or city',
@@ -87,12 +94,12 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     bindingRequest: 'Request binding review',
     bindingRequesting: 'Requesting…',
     bindingRequested: 'Binding review requested.',
-    bindingRequestError: 'The binding request was not confirmed. Refresh your admin authorization and try again.',
+    bindingRequestError: 'The binding request was not confirmed. Refresh your Admin authorization and try again.',
     status: { requested: 'Requested', verified: 'Verified', rejected: 'Rejected' },
     cancelRequest: 'Cancel new request',
     startRequest: 'Start agreement request',
     noPartnersTitle: 'No verified sister campaigns',
-    noPartnersBody: 'An organization-wide administrator must verify both real campaign bindings before a two-sided request can be sent.',
+    noPartnersBody: 'Union Ground must confirm that each campaign is the union office it names before a two-sided request can be sent.',
     partnerLabel: 'Verified sister campaign',
     requestTitleLabel: 'Request title',
     requestTitleA11y: 'Agreement request title',
@@ -110,7 +117,17 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     loadingBody: 'Checking both participating campaign scopes.',
     emptyTitle: 'No partnership requests',
     emptyBody: 'Only a verified, onboarded sister campaign can receive a two-sided request.',
+    handshakeListLimit: `This list shows the ${HANDSHAKE_LIST_LIMIT} most recently updated partnerships you can access.`,
     requestError: 'The partnership request was not confirmed.',
+    // Exact replies from request_chapter_handshake (20261218227000_chapter_handshake_direct_request_admin_only.sql);
+    // the staff reply is kept for a build that meets the earlier database.
+    requestRefusals: new Map([
+      ['42501:admin role required', 'The request was not sent. Only the campaign Admin can send it; a campaign chair asks the Admin from the website.'],
+      ['42501:staff role required', 'The request was not sent. Sending it requires a staff role in the active campaign.'],
+      ['22023:invalid request', 'The request was not sent. Check the title, purpose, and data-sharing choice.'],
+      ['22023:partner is not onboarded for two-sided requests', 'The request was not sent. This partnership is unavailable for two-sided requests.'],
+      ['22023:idempotency key already used', 'The request was not sent because it conflicted with an earlier request. Refresh and check your requests.'],
+    ]),
     transitionError: 'The request was not changed.',
     working: 'Working…',
     accept: 'Accept request',
@@ -124,9 +141,10 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     confirmCloseBody: 'Both campaigns will keep the audit history, but no further exchange can occur.',
     confirmDecline: 'Confirm decline',
     confirmClose: 'Confirm close',
-    confirmAnnouncement: (action, title) => `${action === 'decline' ? 'Decline' : 'Close'} ${title}? Confirmation required.`,
+    confirmAnnouncement: (action) => `${action === 'decline' ? 'Decline this request' : 'Close this agreement'}? Confirmation required.`,
     documentTitle: 'Published document exchange',
     documentBody: 'Choose one published campaign document, then share it only through an active documents-only agreement.',
+    documentListLimit: `This list offers your campaign's ${HANDSHAKE_LIST_LIMIT} most recently updated published documents.`,
     documentEmpty: 'No published campaign document is available to share.',
     documentSelected: (title) => `Selected document: ${title}`,
     shareDocument: 'Share selected document',
@@ -141,7 +159,7 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     staleSuffix: ' Se muestran las últimas solicitudes confirmadas.',
     refreshError: 'No se pudieron actualizar las solicitudes de alianza de esta campaña.',
     bindingTitle: 'Vínculo con la organización sindical',
-    bindingBody: 'Un administrador de la campaña solicita el registro real. Union Ground confirma que la campaña es esa oficina sindical antes de habilitar solicitudes; los administradores de su organización no pueden verificarlo.',
+    bindingBody: 'Quien sea Administrador/a de la campaña solicita el registro real. Union Ground confirma que la campaña es esa oficina sindical antes de habilitar solicitudes; quienes son Administradores/as de su organización no pueden verificarlo.',
     bindingEmpty: 'No se ha solicitado un vínculo para esta campaña.',
     bindingSearchLabel: 'Buscar la organización sindical real',
     bindingSearchPlaceholder: 'Sindicato, número de local o ciudad',
@@ -149,16 +167,16 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     bindingSearching: 'Buscando…',
     bindingResults: 'Organizaciones coincidentes',
     bindingSearchEmpty: 'Ninguna organización sindical coincide con esa búsqueda.',
-    bindingSearchFailed: 'No se pudo completar la búsqueda. Inténtelo de nuevo.',
+    bindingSearchFailed: 'No se pudo completar la búsqueda. Inténtalo de nuevo.',
     bindingRequest: 'Solicitar revisión del vínculo',
     bindingRequesting: 'Solicitando…',
     bindingRequested: 'Se solicitó la revisión del vínculo.',
-    bindingRequestError: 'No se confirmó la solicitud del vínculo. Actualice su autorización e inténtelo de nuevo.',
+    bindingRequestError: 'No se confirmó la solicitud del vínculo. Actualiza tu autorización e inténtalo de nuevo.',
     status: { requested: 'Solicitado', verified: 'Verificado', rejected: 'Rechazado' },
     cancelRequest: 'Cancelar nueva solicitud',
     startRequest: 'Iniciar acuerdo',
     noPartnersTitle: 'No hay campañas hermanas verificadas',
-    noPartnersBody: 'Union Ground debe confirmar los vínculos de ambos campañas con su oficina sindical antes de enviar una solicitud bilateral.',
+    noPartnersBody: 'Union Ground debe confirmar que cada campaña es la oficina sindical que indica antes de que se pueda enviar una solicitud bilateral.',
     partnerLabel: 'Campaña hermana verificada',
     requestTitleLabel: 'Título de la solicitud',
     requestTitleA11y: 'Título de la solicitud de acuerdo',
@@ -176,7 +194,15 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     loadingBody: 'Comprobando el alcance de ambas campañas participantes.',
     emptyTitle: 'No hay solicitudes de alianza',
     emptyBody: 'Solo una campaña hermana verificada e incorporada puede recibir una solicitud bilateral.',
+    handshakeListLimit: `Esta lista muestra los ${HANDSHAKE_LIST_LIMIT} acuerdos accesibles actualizados más recientemente.`,
     requestError: 'No se confirmó la solicitud de alianza.',
+    requestRefusals: new Map([
+      ['42501:admin role required', 'No se envió la solicitud. Solo un/a Administrador/a de la campaña puede enviarla; la presidencia de campaña se la pide desde el sitio web.'],
+      ['42501:staff role required', 'No se envió la solicitud. Para enviarla, necesitas un rol de personal en la campaña activa.'],
+      ['22023:invalid request', 'No se envió la solicitud. Revisa el título, el propósito y la opción de intercambio de datos.'],
+      ['22023:partner is not onboarded for two-sided requests', 'No se envió la solicitud. Esta alianza no está disponible para solicitudes bilaterales.'],
+      ['22023:idempotency key already used', 'No se envió la solicitud porque entró en conflicto con una solicitud anterior. Actualiza la lista y revisa tus solicitudes.'],
+    ]),
     transitionError: 'No se cambió la solicitud.',
     working: 'Procesando…',
     accept: 'Aceptar solicitud',
@@ -190,14 +216,15 @@ export const chapterLifecycleCopy: Record<'en' | 'es', ChapterLifecycleCopy> = {
     confirmCloseBody: 'Ambas campañas conservarán el historial de auditoría, pero no podrá haber más intercambios.',
     confirmDecline: 'Confirmar rechazo',
     confirmClose: 'Confirmar cierre',
-    confirmAnnouncement: (action, title) => `¿${action === 'decline' ? 'Rechazar' : 'Cerrar'} ${title}? Se requiere confirmación.`,
+    confirmAnnouncement: (action) => `¿${action === 'decline' ? 'Rechazar esta solicitud' : 'Cerrar este acuerdo'}? Se requiere confirmación.`,
     documentTitle: 'Intercambio de documentos publicados',
-    documentBody: 'Elija un documento publicado y compártalo solo mediante un acuerdo activo limitado a documentos.',
+    documentBody: 'Elige un documento publicado y compártelo solo mediante un acuerdo activo limitado a documentos.',
+    documentListLimit: `Esta lista ofrece los ${HANDSHAKE_LIST_LIMIT} documentos publicados de tu campaña actualizados más recientemente.`,
     documentEmpty: 'No hay ningún documento publicado disponible para compartir.',
     documentSelected: (title) => `Documento seleccionado: ${title}`,
     shareDocument: 'Compartir documento seleccionado',
     sharingDocument: 'Compartiendo…',
     documentShared: 'Documento compartido mediante el acuerdo activo.',
-    documentError: 'No se compartió el documento. Actualice el estado del acuerdo y del documento.',
+    documentError: 'No se compartió el documento. Actualiza el estado del acuerdo y del documento.',
   },
 };

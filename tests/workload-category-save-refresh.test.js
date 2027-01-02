@@ -57,7 +57,7 @@ it("reloads the saved order and visibility after a save instead of the cached co
   loader.dispose();
 });
 
-// Gate finding r3s1: a saved organization label (a workload category name
+// A saved organization label (a workload category name
 // among them) must survive the next page load in the admin's own session.
 it("reloads a saved organization label after a save instead of the cached configuration", async () => {
   const { liveOrganizationLabelApi, MEMBER_ORGANIZATION_CONFIGURATION_RESOURCE } = await import("../src/lib/organizationSettingsAdmin.js");

@@ -6,6 +6,7 @@ import {
   authUserIsBanned, authUserRecoveryLock, getAuthUser, logoutAuthUser, normalizeRecoveryEmail,
   recoveryEmailDigest, RECOVERY_UUID, setAuthUserRecoveryBan, updateAuthEmail,
 } from "./_lib/memberSigninRecovery.js";
+import { answerPracticeOnly, isSharedDemoVisitor } from "./_lib/sharedDemo.js";
 
 const REASONS = new Set(["lost_inbox", "address_retired"]);
 
@@ -45,6 +46,8 @@ export default async function handler(request, response) {
   if (methodGuard(request, ["POST"], () => json(response, 405, { error: "method-not-allowed" }))) return;
   const token = bearerToken(request);
   if (!token) return json(response, 401, { error: "unauthenticated" });
+  // The new address is stored with the server's key, on a person the next visitor also sees (#16388).
+  if (isSharedDemoVisitor(token)) return answerPracticeOnly(response);
 
   const backend = resolveSupabaseBackend(request);
   const config = {
@@ -142,6 +145,10 @@ export default async function handler(request, response) {
     }
     if (!updated.ok) {
       if ([400, 409, 422].includes(updated.status)) {
+        // A resumed operation may already have installed an incorrect
+        // address. A rejected correction does not make that inbox safe.
+        // Keep the reservation and ban for another verified attempt.
+        if (operation.retry === true) return json(response, 409, { error: "recovery-unavailable" });
         let released;
         try {
           released = await setAuthUserRecoveryBan(config.supabaseUrl, config.serviceRoleKey, userId, operationId, false);

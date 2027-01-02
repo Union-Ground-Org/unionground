@@ -1,8 +1,8 @@
 // @vitest-environment node
 // REQ-UG-PRIVACY-FLOOR-25-SERVER-SIDE-20261104 (#7010): the server
-// holds the aggregate privacy floor at 25. The organization setting refuses
-// 24 at the RPC and at the table, stored values under 25 are raised by the
-// migration, the floor helper returns 25 whatever is stored, and one dataset
+// holds the aggregate privacy floor at 25. lets the weekly
+// check-in use an organization setting of 10..24. The original migration
+// raised older values; the general helper still enforces 25. One dataset
 // (analytics workspace chapter health trend), one chart (Pulse preview) and
 // one export (Pulse CSV read) are each proved at 24 and at 25 people. A
 // chapter health snapshot recorded at 24 people stays dark after the
@@ -124,34 +124,38 @@ live("privacy floor 25 on an owned disposable database", () => {
   afterEach(async () => { await db.query("reset role"); await db.query("rollback to savepoint scenario"); });
   afterAll(async () => { if (db) { await db.query("rollback").catch(() => {}); await db.end(); } });
 
-  it("registers 25 as both floors' minimum and default, and the RPC and the table refuse 24", async () => {
+  it("accepts 10 for weekly check-ins, keeps 25 for other analytics and enforces both storage minima", async () => {
     const { rows } = await db.query(
       "select key, (default_value #>> '{}')::integer as fallback, minimum from public.platform_setting_definitions where key = any($1::text[]) order by key",
       [[ANONYMITY, HEALTH]],
     );
     expect(rows).toEqual([
-      { key: ANONYMITY, fallback: 25, minimum: 25 },
+      { key: ANONYMITY, fallback: 25, minimum: 10 },
       { key: HEALTH, fallback: 25, minimum: 25 },
     ]);
-    for (const key of [ANONYMITY, HEALTH]) {
-      expect(await as(admin, "select public.set_organization_setting($1,$2::jsonb,null) v", [key, "24"])).toMatchObject({ code: "22023" });
-      expect(await raw("insert into public.organization_setting_values(organization_id,setting_key,value,updated_by) values($1,$2,'24'::jsonb,$3)", [org, key, admin]))
-        .toMatchObject({ code: "23514", constraint: "organization_setting_values_privacy_floor_25" });
+    for (const [key, below] of [[ANONYMITY, "9"], [HEALTH, "24"]]) {
+      expect(await as(admin, "select public.set_organization_setting($1,$2::jsonb,null) v", [key, below])).toMatchObject({ code: "22023" });
+      expect(await raw("insert into public.organization_setting_values(organization_id,setting_key,value,updated_by) values($1,$2,$4::jsonb,$3)", [org, key, admin, below]))
+        .toMatchObject({ code: "23514", constraint: "organization_setting_values_privacy_floors" });
       expect(await raw("insert into public.organization_setting_values(organization_id,setting_key,value,updated_by) values($1,$2,'\"25\"'::jsonb,$3)", [org, key, admin]))
-        .toMatchObject({ code: "23514", constraint: "organization_setting_values_privacy_floor_25" });
+        .toMatchObject({ code: "23514", constraint: "organization_setting_values_privacy_floors" });
       const saved = await as(admin, "select public.set_organization_setting($1,$2::jsonb,null) v", [key, "25"]);
       expect(saved, saved.message).toMatchObject({ code: "", value: { key, value: 25, overridden: true } });
-      expect(await as(admin, "select public.update_organization_setting($1,$2::jsonb) v", [key, "10"])).toMatchObject({ code: "22023" });
+      expect(await as(admin, "select public.update_organization_setting($1,$2::jsonb) v", [key, below])).toMatchObject({ code: "22023" });
       const reset = await as(admin, "select public.reset_organization_setting($1,$2::timestamptz) v", [key, saved.value.updatedAt]);
       expect(reset, reset.message).toMatchObject({ code: "", value: { value: 25, overridden: false } });
       expect(await limit(key)).toBe(25);
     }
+    const weekly = await as(admin, "select public.set_organization_setting($1,$2::jsonb,null) v", [ANONYMITY, "10"]);
+    expect(weekly, weekly.message).toMatchObject({ code: "", value: { value: 10, overridden: true } });
+    expect(await limit(ANONYMITY)).toBe(25);
+    expect(await preview()).toMatchObject({ code: "", value: { withheld: true, rows: [], privacyFloor: 25 } });
     await store(ANONYMITY, 40);
     expect(await limit(ANONYMITY)).toBe(40);
   });
 
   it("raises stored values under 25 with an audit row, leaves higher values alone, and the check then validates", async () => {
-    await db.query("alter table public.organization_setting_values drop constraint organization_setting_values_privacy_floor_25");
+    await db.query("alter table public.organization_setting_values drop constraint organization_setting_values_privacy_floors");
     await store(ANONYMITY, 10);
     await store(HEALTH, 40);
     await db.query(RAISE);
@@ -170,7 +174,7 @@ live("privacy floor 25 on an owned disposable database", () => {
   });
 
   it("answers at 25 whatever is stored or registered, and so does the floor the workspace reports", async () => {
-    await db.query("alter table public.organization_setting_values drop constraint organization_setting_values_privacy_floor_25");
+    await db.query("alter table public.organization_setting_values drop constraint organization_setting_values_privacy_floors");
     await db.query("update public.platform_setting_definitions set minimum=5, default_value='10'::jsonb where key = any($1::text[])", [[ANONYMITY, HEALTH]]);
     expect(await limit(ANONYMITY)).toBe(25);
     expect(await limit(HEALTH)).toBe(25);

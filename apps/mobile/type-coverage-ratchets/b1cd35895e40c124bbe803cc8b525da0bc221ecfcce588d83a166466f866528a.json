@@ -1,0 +1,21 @@
+{
+  "key": "sha256:c8bc91ed5ece3f9e914a5b85d6ef3278366a97b29e87954008402144b1c61efa",
+  "value": {
+    "schema": 1,
+    "minimum_coverage_percent": 99.29,
+    "maximum_suppressions": {
+      "tsNoCheck": 0,
+      "tsIgnore": 0,
+      "tsExpectError": 0,
+      "explicitAny": 26,
+      "asAny": 6,
+      "doubleAssertion": 14
+    },
+    "files": {
+      "src/features/previewBlockedReasons.screen.test.tsx": 99.06,
+      "src/features/PreviewFeatureScreen.tsx": 99.97,
+      "src/lib/notificationPreferences.ts": 99.43,
+      "src/services/casePacket.test.ts": 99.61
+    }
+  }
+}

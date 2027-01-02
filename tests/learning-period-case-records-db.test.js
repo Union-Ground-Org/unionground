@@ -65,7 +65,7 @@ live("learning period case records on a disposable database", () => {
     } catch (error) {
       await c.query("rollback to savepoint call");
       await c.query("release savepoint call");
-      return { ok: false, code: error.code, message: error.message };
+      return { ok: false, code: error.code, message: error.message, detail: error.detail };
     }
   }
   const one = async (...args) => {
@@ -154,7 +154,7 @@ live("learning period case records on a disposable database", () => {
     expect(await byNote(world.coordinator)).toBe(0);
   });
 
-  // #7000 round 1 (r1g1, r1s1, r1s2, r1g2/r1s4, r1s5, r1g3/r1s6, r1s7).
+  // #7000.
   it("leaves an undone case and an undone note out of the member's own export and the staff helper", async () => {
     await start();
     const id = await openCase(world.member, "Exported practice");
@@ -222,7 +222,7 @@ live("learning period case records on a disposable database", () => {
     }
   });
 
-  // #7000 round 2 (r2s1, r2s2, r2g1, r2s3).
+  // #7000.
   it("sends no ULP notice about an undone case", async () => {
     await start();
     await c.query("insert into public.organization_setting_values(organization_id, setting_key, value) values ($1, 'features.casework.ulp_deadline', 'true'::jsonb) on conflict (organization_id, setting_key) do update set value = excluded.value", [world.org.id]);
@@ -236,7 +236,7 @@ live("learning period case records on a disposable database", () => {
     expect((await c.query("select count(*)::int as n from public.member_notifications where user_id = $1 and kind = 'deadlines'", [world.member.id])).rows[0].n).toBe(0);
   });
 
-  // #7000 round 3 (r3s1/r3g2, r3s2, r3s3).
+  // #7000.
   it("never lets undone cases fill the ULP batch: a live case still gets its notice", async () => {
     await start();
     await c.query("insert into public.organization_setting_values(organization_id, setting_key, value) values ($1, 'features.casework.ulp_deadline', 'true'::jsonb) on conflict (organization_id, setting_key) do update set value = excluded.value", [world.org.id]);
@@ -289,6 +289,32 @@ live("learning period case records on a disposable database", () => {
     expect(await caseRow(id)).toMatchObject({ undone: false });
   });
 
+  // #16232: the renewal used to overwrite the other President's name, the only
+  // sign that somebody else had worked on the case.
+  it("still refuses when the President who opened the case has reviewed it after another President", async () => {
+    const opener = await person(world.org, "vp");
+    const other = await person(world.org, "vp");
+    const review = (user, id) => one("select public.mark_vp_case_reviewed($1) as r", [id], user);
+    await start();
+    const overdue = async () => (await one("select public.create_member_case('Overdue practice', current_date - 3, 'Pay', '') as r", [], opener)).caseId;
+    const id = await overdue();
+    const [created] = await caseEntries(id);
+    await review(other, id);
+    await c.query("set local session_replication_role = replica");
+    await c.query("update public.member_vp_case_reviews set reviewed_at = now() - interval '9 days' where case_id = $1", [id]);
+    await c.query("set local session_replication_role = origin");
+    expect(await review(opener, id)).toMatchObject({ reviewedBy: opener.id });
+    expect((await c.query("select reviewed_by from public.member_vp_case_reviews where case_id = $1 order by reviewed_at", [id])).rows.map((row) => row.reviewed_by)).toEqual([other.id, opener.id]);
+    expect(await undo(opener, created.id)).toMatchObject({ ok: false, code: "PT409" });
+    expect(await caseRow(id)).toMatchObject({ undone: false });
+    // The opener's own review alone does not stand in the way.
+    const alone = await overdue();
+    const [own] = await caseEntries(alone);
+    await review(opener, alone);
+    expect(await undo(opener, own.id)).toMatchObject({ ok: true });
+    expect(await caseRow(alone)).toMatchObject({ undone: true });
+  });
+
   it("refuses to undo a case once its assigned steward set its identity privacy", async () => {
     const steward = await person(world.org, "steward");
     await start();
@@ -322,6 +348,52 @@ live("learning period case records on a disposable database", () => {
     expect(journal.map((entry) => entry.action_kind)).toEqual(["case_create", "case_edit"]);
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [journal[0].id], world.member)).toMatchObject({ status: "undone", undoneCount: 2 });
     expect(await caseRow(made.caseId)).toMatchObject({ undone: true });
+  });
+
+  // Ledger 1215 (#12737): another person's archived upload still
+  // counts, so undoing the case's creation cannot strand it beyond restore.
+  it("refuses to undo a case while someone else's archived upload is on it", async () => {
+    await start();
+    const id = await openCase(world.member);
+    const [created] = await caseEntries(id);
+    const file = randomUUID();
+    await c.query(`insert into public.member_case_files(id,case_id,user_id,bucket_id,object_name,filename,mime_type,size_bytes,uploaded_by,confirmed_at,archived_at,archived_by)
+      values ($1,$2,$3,'case-files',$4,'theirs.txt','text/plain',9,$5,now(),now(),$5)`, [file, id, world.member.id, `${id}/${file}.txt`, world.coordinator.id]);
+    expect(await undo(world.member, created.id)).toMatchObject({ ok: false, code: "PT409" });
+    expect(await caseRow(id)).toMatchObject({ undone: false });
+  });
+
+  // #13080 (20261206104270): the sequence itself. A coordinator uploads to the
+  // member's case and undoes that upload, which archives it; the member's undo
+  // of the case's creation is still refused, with the file named in the
+  // refusal's detail. The member's own archived upload does not block it.
+  it("refuses the case undo after a coordinator undoes their own upload, naming the file, and not for the member's own", async () => {
+    await start();
+    const upload = async (caseId, user, name) => {
+      const file = randomUUID();
+      await c.query(`insert into public.member_case_files(id,case_id,user_id,bucket_id,object_name,filename,mime_type,size_bytes,uploaded_by,confirmed_at)
+        values ($1,$2,$3,'case-files',$4,$5,'text/plain',9,$6,now())`, [file, caseId, world.member.id, `${caseId}/${file}.txt`, name, user.id]);
+      // The confirm path's own journal call, with the uploader's claims.
+      const entry = await one(`select private.learning_journal_append('case_file_upload', 'public.member_case_files', $1::text, null,
+        private.learning_fingerprint(private.learning_case_file_state($1::uuid)), null, '{}'::jsonb) as r`, [file], user, true);
+      return { file, entry };
+    };
+    const theirsCase = await openCase(world.member, "Coordinator upload");
+    const [theirsCreated] = await caseEntries(theirsCase);
+    const theirs = await upload(theirsCase, world.coordinator, "coordinator-notes.txt");
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [theirs.entry], world.coordinator)).toMatchObject({ status: "undone" });
+    expect((await c.query("select archived_at is not null as archived, archived_by from public.member_case_files where id = $1", [theirs.file])).rows[0]).toEqual({ archived: true, archived_by: world.coordinator.id });
+    expect(await undo(world.member, theirsCreated.id)).toMatchObject({
+      ok: false, code: "PT409", message: "someone else has changed this since", detail: "archived file: coordinator-notes.txt",
+    });
+    expect(await caseRow(theirsCase)).toMatchObject({ undone: false });
+
+    const mineCase = await openCase(world.member, "Own upload");
+    const [mineCreated] = await caseEntries(mineCase);
+    const mine = await upload(mineCase, world.member, "mine.txt");
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [mine.entry], world.member)).toMatchObject({ status: "undone" });
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [mineCreated.id], world.member)).toMatchObject({ status: "undone" });
+    expect(await caseRow(mineCase)).toMatchObject({ undone: true });
   });
 
   it("refuses to undo a case once someone else has worked on it, and changes nothing", async () => {
@@ -371,16 +443,16 @@ live("learning period case records on a disposable database", () => {
     const first = await openCase(world.member, "One");
     const second = await openCase(world.other, "Two");
     await start();
-    expect(await call("select public.casework_bulk_update_cases($1::uuid[], 'active', 'resolved', null, $2) as r", [[first, second], randomUUID()], world.admin)).toMatchObject({ ok: true });
+    expect(await call("select public.casework_bulk_update_cases($1::uuid[], 'active', 'resolved', null, $2) as r", [[first, second], randomUUID()], world.coordinator)).toMatchObject({ ok: true });
     const [child] = await caseEntries(first);
     expect(child.parent_entry_id).toBeTruthy();
-    expect(await one("select public.undo_my_learning_action($1, 1) as r", [child.id], world.admin)).toMatchObject({ status: "undone", undoneCount: 3 });
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [child.id], world.coordinator)).toMatchObject({ status: "undone", undoneCount: 3 });
     expect([(await caseRow(first)).status, (await caseRow(second)).status]).toEqual(["active", "active"]);
     // A second bulk update, then someone else changes one case: nothing is undone.
-    expect(await call("select public.casework_bulk_update_cases($1::uuid[], 'active', 'resolved', null, $2) as r", [[first, second], randomUUID()], world.admin)).toMatchObject({ ok: true });
+    expect(await call("select public.casework_bulk_update_cases($1::uuid[], 'active', 'resolved', null, $2) as r", [[first, second], randomUUID()], world.coordinator)).toMatchObject({ ok: true });
     await c.query("update public.member_cases set title = 'Changed since' where id = $1", [second]);
     const next = (await caseEntries(first)).at(-1);
-    expect(await undo(world.admin, next.id)).toMatchObject({ ok: false, code: "PT409" });
+    expect(await undo(world.coordinator, next.id)).toMatchObject({ ok: false, code: "PT409" });
     expect([(await caseRow(first)).status, (await caseRow(second)).status]).toEqual(["resolved", "resolved"]);
   });
 
@@ -399,7 +471,7 @@ live("learning period case records on a disposable database", () => {
     expect((await c.query("select learning_undone_at is not null as undone from public.member_case_updates where id = $1", [note.id])).rows[0].undone).toBe(true);
   });
 
-  it("undoes your own upload by requesting removal, refuses once you could no longer remove it, and keeps removals permanent", async () => {
+  it("undoes your own upload by archiving it, refuses once you could no longer remove it, keeps removals, and undoes a restore", async () => {
     const id = await openCase(world.member);
     await start();
     const upload = async (user, name) => {
@@ -413,17 +485,27 @@ live("learning period case records on a disposable database", () => {
     };
     const mine = await upload(world.member, "mine.txt");
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [mine.entry], world.member)).toMatchObject({ status: "undone" });
-    expect((await c.query("select removal_id is not null as requested, removal_requested_by from public.member_case_files where id = $1", [mine.file])).rows[0]).toEqual({ requested: true, removal_requested_by: world.member.id });
+    // #12411 (20261206094920): Undo archives the upload; nothing is destroyed.
+    expect((await c.query("select archived_at is not null as archived, archived_by, removal_id from public.member_case_files where id = $1", [mine.file])).rows[0]).toEqual({ archived: true, archived_by: world.member.id, removal_id: null });
     // A coordinator's upload on the member's case, then the coordinator loses the role.
     const theirs = await upload(world.coordinator, "theirs.txt");
     await demote(world.coordinator);
     expect(await undo(world.coordinator, theirs.entry)).toMatchObject({ ok: false, code: "42501" });
-    expect((await c.query("select removal_id is null as kept from public.member_case_files where id = $1", [theirs.file])).rows[0]).toEqual({ kept: true });
-    // Removing a file is permanent.
+    expect((await c.query("select removal_id is null and archived_at is null as kept from public.member_case_files where id = $1", [theirs.file])).rows[0]).toEqual({ kept: true });
+    // Removing a file archives it; the removal itself is not undone (Restore brings the file back).
     await one("select public.request_member_case_file_removal($1, $2) as r", [theirs.file, randomUUID()], world.member);
     const [removed] = (await entries("public.member_case_files", theirs.file)).filter((entry) => entry.action_kind === "case_file_remove");
     expect(removed).toMatchObject({ state: "kept" });
     expect(await undo(world.member, removed.id)).toMatchObject({ ok: false, code: "55000" });
+    // A restore is journalled, and undoing it archives the file again. A
+    // restore needs the stored bytes, which this fixture never uploaded.
+    await c.query(`insert into storage.objects (bucket_id, name, owner, version, metadata)
+      values ('case-files', $1, $2, 'v1', '{"size":9,"mimetype":"text/plain"}'::jsonb)`, [`${id}/${theirs.file}.txt`, world.coordinator.id]);
+    expect(await one("select public.restore_member_case_file($1) as r", [theirs.file], world.member)).toMatchObject({ restored: true, id: theirs.file });
+    const [restored] = (await entries("public.member_case_files", theirs.file)).filter((entry) => entry.action_kind === "case_file_restore");
+    expect(restored).toBeTruthy();
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [restored.id], world.member)).toMatchObject({ status: "undone" });
+    expect((await c.query("select archived_at is not null as archived, archived_by from public.member_case_files where id = $1", [theirs.file])).rows[0]).toEqual({ archived: true, archived_by: world.member.id });
   });
 
   it("takes away the direct client writes, and the RPCs keep the owner rule with no period", async () => {

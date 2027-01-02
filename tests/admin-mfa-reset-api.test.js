@@ -272,11 +272,40 @@ function routes(overrides = {}) {
         : Object.keys(table).find((route) => route.startsWith("/") && target.endsWith(route));
     if (!key || !table[key]) throw new Error(`unexpected ${method} ${target}`);
     seen.push(key);
-    return table[key](init.body ? JSON.parse(init.body) : null);
+    return table[key](init.body ? JSON.parse(init.body) : null, init.headers);
   });
   vi.stubGlobal("fetch", fetchStub);
   return seen;
 }
+
+describe("a higher-ranked Admin target (#15208)", () => {
+  it("reports an Auth outage without attempting any reset RPC", async () => {
+    const seen = routes({ "/auth/v1/user": () => upstream({}, 503) });
+    expect(await run()).toMatchObject({ status: 503, body: { error: "auth-service-unavailable" } });
+    expect(seen).toEqual(["/auth/v1/user"]);
+  });
+
+  it("only prompts for approval after authorization, before touching any factor", async () => {
+    for (const route of ["/rpc/authorize_mfa_reset", "/rpc/begin_mfa_reset"]) {
+      const seen = routes({ [route]: () => upstream({ code: "42501", hint: "admin-approval-required" }, 403) });
+      expect(await run()).toMatchObject({ status: 403, body: {
+        error: route === "/rpc/begin_mfa_reset" ? "admin-approval-required" : "not-permitted",
+      } });
+      expect(seen.at(-1)).toBe(route);
+    }
+  });
+
+  it.each(["/rpc/authorize_mfa_reset", "/rpc/begin_mfa_reset"])(
+    "answers the existing not-permitted 403 and touches no factor when %s refuses with 42501",
+    async (route) => {
+      // PostgREST answers the database's 42501 rank refusal with 403.
+      const seen = routes({ [route]: () => upstream({ code: "42501", message: "admin rank insufficient" }, 403) });
+      expect(await run()).toMatchObject({ status: 403, body: { error: "not-permitted" } });
+      expect(seen.at(-1)).toBe(route);
+      expect(seen).not.toContain("factors-list");
+    },
+  );
+});
 
 describe("member notice", () => {
   it("marks the notice owed and drains it when a factor delete fails partway", async () => {
@@ -505,6 +534,49 @@ describe("inventory failure after the reset boundary", () => {
     });
     const out = await run();
     expect(out.body).toMatchObject({ error: "auth-service-unavailable", notified: true, pendingNotice: false });
+  });
+
+  it.each([
+    [503, {}, false, true],
+    [200, null, false, true],
+    [200, { notified: false }, false, true],
+    [200, { notified: false, duplicate: false, pending: false }, false, false],
+    [200, { notified: true }, true, false],
+    [200, { duplicate: true }, true, false],
+  ])("commits the incomplete notice before delivery (%i, %j)", async (status, reply, notified, pendingNotice) => {
+    const resetAt = "2026-12-20T18:02:03.123456+00:00";
+    const headers = [];
+    const seen = routes({
+      "/rpc/begin_mfa_reset": () => upstream({ staleSessionsBlocked: true, resetAt }),
+      "factors-list": () => upstream({}, 503),
+      "/rpc/notify_member_mfa_reset_incomplete": (_, h) => {
+        headers.push(h);
+        return headers.length === 1 ? upstream({ pending: true }) : upstream(reply, status);
+      },
+    });
+    const out = await run();
+    expect(out.status).toBe(502);
+    expect(out.body).toMatchObject({ removed: 0, staleSessionsBlocked: true, notified, pendingNotice });
+    const caller = { Authorization: "Bearer admin-aal2-token", apikey: "publishable-key", "x-ug-reset-at": resetAt };
+    expect(headers).toEqual([
+      expect.objectContaining({ ...caller, "x-ug-queue-only": "1" }),
+      expect.objectContaining(caller),
+    ]);
+    expect(headers[1]["x-ug-queue-only"]).toBeUndefined();
+    for (const writer of REMOVED_COPY_WRITERS) expect(seen).not.toContain(writer);
+  });
+
+  it.each([true, false])("tries immediate delivery even if the mark is unavailable (delivered: %s)", async delivered => {
+    const seen = routes({
+      "/rpc/begin_mfa_reset": () => upstream({ resetAt: "2026-12-20T18:02:03.123456+00:00" }),
+      "factors-list": () => upstream({}, 503),
+      "/rpc/notify_member_mfa_reset_incomplete": (_, headers) => {
+        if (headers["x-ug-queue-only"] || !delivered) throw new Error("unavailable");
+        return upstream({ notified: true });
+      },
+    });
+    expect((await run()).body).toMatchObject({ notified: delivered, pendingNotice: false });
+    expect(seen.slice(-2)).toEqual(Array(2).fill("/rpc/notify_member_mfa_reset_incomplete"));
   });
 
   it("reports not-notified, and still does not fall back to the removed copy, when the notice cannot be written", async () => {

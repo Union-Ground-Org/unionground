@@ -28,6 +28,15 @@ const repairFiles = readdirSync(directory).filter(name => name.endsWith('_seven_
 const functions = readMigrationFunctions(directory.pathname);
 const latest = name => functions.filter(f => f.name === name);
 const UNIT_DOCUMENTS_LINE = "         and private.unit_staff_capability_allows(d.chapter_id, d.access_unit_id, 'documents')\n";
+const PRIVATE_KEY_MIGRATION = '20261203094230_connected_send_scoped_receipts.sql';
+const SCOPED_HANDSHAKE_RECEIPT = `  -- Unknown and foreign keys use the same scope-qualified operation mapping.
+  -- A legacy key is retained only after proving that this scope owns it.
+  if not exists (select 1 from public.chapter_handshake_events used
+    where used.idempotency_key = p_idempotency_key and used.actor = caller and used.actor_chapter_id = chapter) then
+    p_idempotency_key := private.scoped_operation_key('chapter-handshake', chapter || ':' || caller::text, p_idempotency_key, (select c.organization_id from public.chapters c where c.id=chapter), caller);
+  end if;
+
+`;
 const staffGrantBody = name => functions.historical
   .find(f => f.name === name && f.file === '20261109060229_unit_stewards_join_chapter_collaboration.sql').source;
 
@@ -51,8 +60,18 @@ describe('seven case graph writers keep their first lock gate (static)', () => {
     // #7667 (per_unit_settings) re-emits the share with one added line: a unit's
     // documents switch narrows sharing a unit document. Apart from that line
     // it is the same wrapped body.
-    const source = definition.file === SAME_REFUSALS_MIGRATION ? beforeSameRefusals(name, definition.source)
+    let source = definition.file === SAME_REFUSALS_MIGRATION ? beforeSameRefusals(name, definition.source)
       : definition.file.endsWith('_per_unit_settings.sql') ? definition.source.replace(UNIT_DOCUMENTS_LINE, '') : definition.source;
+    if (definition.file === PRIVATE_KEY_MIGRATION) {
+      // #9276 changes only the receipt namespace and its lookup. Keep the
+      // complete pre-existing staff authorization, unit switch and first gate
+      // comparison, rather than repinning a new body that could have lost one.
+      expect(source.split(SCOPED_HANDSHAKE_RECEIPT)).toHaveLength(2);
+      const scopedLookup = 'where idempotency_key = p_idempotency_key and actor = caller and actor_chapter_id = chapter;';
+      expect(source.split(scopedLookup)).toHaveLength(2);
+      source = source.replace(SCOPED_HANDSHAKE_RECEIPT, '')
+        .replace(scopedLookup, 'where idempotency_key = p_idempotency_key;').replace(UNIT_DOCUMENTS_LINE, '');
+    }
     expect(source).toBe(caseGraphWrappedSource(staffGrantBody(name)));
     expect(definition.source).toContain('private.member_has_chapter_staff_grant(');
     expect(definition.source).not.toMatch(/private\.member_has_chapter_role\s*\(/);

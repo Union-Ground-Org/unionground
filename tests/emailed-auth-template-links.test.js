@@ -110,6 +110,19 @@ describe("delivered account-access email links", () => {
       expect(JSON.stringify(message)).not.toContain(recoveryToken);
     });
 
+    // Ledger 67 (b): sent is true, a refusal is false, and a send cut short by
+    // a time limit or the caller's abort is null: the provider may have it.
+    it(`${locale} recovery mail reports a timed-out send as unconfirmed (null), a refusal as false`, async () => {
+      const message = { resendKey: "test-only-mail-key", from: "test@example.invalid", to: "member@example.invalid", locale, link: resetLink(origin, ticket), token: recoveryToken };
+      const timedOut = vi.fn().mockRejectedValue(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+      await expect(sendPasswordResetEmail(message, timedOut)).resolves.toBeNull();
+      const caller = new AbortController();
+      caller.abort();
+      await expect(sendPasswordResetEmail({ ...message, signal: caller.signal }, vi.fn().mockRejectedValue(new DOMException("aborted", "AbortError")))).resolves.toBeNull();
+      await expect(sendPasswordResetEmail(message, vi.fn().mockResolvedValue({ ok: false }))).resolves.toBe(false);
+      await expect(sendPasswordResetEmail(message, vi.fn().mockRejectedValue(new TypeError("fetch failed")))).resolves.toBe(false);
+    });
+
     it(`${locale} first-password and reissued-password emails carry only public navigation links`, () => {
       for (const reissuedAt of [null, new Date("2026-10-31T13:00:00-04:00")]) {
         const message = signInPasswordEmail(locale, "test-only-temporary-password", origin, { reissuedAt });

@@ -6,6 +6,8 @@ import { isCaseworkMacroAudienceRefusal } from "../lib/caseworkApi.js";
 import { rpcErrorTextStrict } from "../lib/rpcErrorText.js";
 import "../lib/i18n/features/caseNotesStrings.js";
 import { WorkspaceCardTitle } from "./WorkspacePages.jsx";
+import { countKey } from "../lib/i18n.js";
+import { CaseNoteReaders } from "./CaseNoteReaders.jsx";
 
 // The coordinator-side editor for organization macros. A macro is an ordered
 // list of the actions a coordinator already performs one case at a time; the
@@ -16,8 +18,7 @@ import { WorkspaceCardTitle } from "./WorkspacePages.jsx";
 // private.casework_macro_actions_valid exactly. Where they would drift, the
 // server refuses the save with 22023 and the message lands in the error line
 // rather than a silently truncated macro. The server's advance_step kind is not
-// offered: Union Ground issues have no grievance procedure (owner decision,
-// 2026-10-13).
+// offered: Union Ground issues have no grievance procedure.
 const ACTION_KINDS = ["set_status", "assign", "add_note", "add_alert"];
 const ALERT_KINDS = ["deadline", "safety", "retaliation", "legal", "stalled", "custom"];
 const SEVERITIES = ["info", "warning", "critical"];
@@ -87,6 +88,7 @@ export function CaseMacroEditor({ api, chapterId = null, onNotice = () => {} }) 
   // the empty-organization sentence, and a save refusal cannot grow a retry
   // that re-runs the list. `failure` stays the save path only.
   const [macros, setMacros] = useState({ state: "idle", rows: [] });
+  const offGroupId = useId();
   // The save failure line is stored as a descriptor -- a catalogue key plus,
   // for a server refusal, the error itself -- and translated during render.
   // Storing the resolved sentence would freeze it in the language that was
@@ -270,6 +272,19 @@ export function CaseMacroEditor({ api, chapterId = null, onNotice = () => {} }) 
   }, [actionCount]);
 
   if (!api?.listMacros) return null;
+  const activeMacros = macros.rows.filter((macro) => macro.active);
+  const offMacros = macros.rows.filter((macro) => !macro.active);
+  const macroRow = (macro) => (
+    <li key={macro.id}>
+      <div className="case-macros__copy">
+        <b className="case-macros__name">{macro.name}</b>
+        <small className="case-macros__meta">{macro.chapterId ? t("caseMacros.chapterScoped") : t("caseMacros.organizationScoped")}</small>
+        <small className="case-macros__meta">{t(countKey("caseBulk.macroActionCount", macro.actions.length), { count: macro.actions.length })}</small>
+        {!macro.active && <small className="case-macros__meta case-macros__off">{t("caseMacros.inactive")}</small>}
+      </div>
+      <button type="button" className="cwk-btn cwk-btn--soft" data-macro-edit={macro.id} onClick={() => edit(macro)}>{t("caseMacros.edit")}</button>
+    </li>
+  );
   const failureText = failure
     ? rpcErrorTextStrict(t, failure.error, t(failure.key))
     : "";
@@ -290,23 +305,15 @@ export function CaseMacroEditor({ api, chapterId = null, onNotice = () => {} }) 
       {macros.state === "loading" && <p role="status">{t("caseMacros.loading")}</p>}
       {macros.state === "ready" && macros.rows.length === 0 && !draft && <p className="cwk-panel__empty">{t("caseMacros.empty")}</p>}
 
-      {macros.state === "ready" && !draft && (
-        <ul className="case-macros__list">
-          {macros.rows.map((macro) => (
-            <li key={macro.id}>
-              <div>
-                <b>{macro.name}</b>
-                <small>{macro.chapterId ? t("caseMacros.chapterScoped") : t("caseMacros.organizationScoped")}</small>
-                <small>{t("caseBulk.macroActionCount", { count: macro.actions.length })}</small>
-                {!macro.active && <small className="case-macros__off">{t("caseMacros.inactive")}</small>}
-              </div>
-              <button type="button" data-macro-edit={macro.id} onClick={() => edit(macro)}>{t("caseMacros.edit")}</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {macros.state === "ready" && !draft && activeMacros.length > 0 && <ul className="case-macros__list">{activeMacros.map(macroRow)}</ul>}
+      {/* A turned-off macro sits under its own label
+          below the live ones, muted and tagged, so it does not read as live. */}
+      {macros.state === "ready" && !draft && offMacros.length > 0 && <>
+        <p className="case-macros__group" id={offGroupId}>{t("caseMacros.inactiveGroup")}</p>
+        <ul className="case-macros__list case-macros__list--off" aria-labelledby={offGroupId}>{offMacros.map(macroRow)}</ul>
+      </>}
 
-      {!draft && <button type="button" className="case-macros__new" onClick={() => edit(null)}>{t("caseMacros.new")}</button>}
+      {!draft && <button type="button" className="cwk-btn cwk-btn--green case-macros__new" onClick={() => edit(null)}>{t("caseMacros.new")}</button>}
 
       {draft && (
         <form className="case-macros__form" onSubmit={save}>
@@ -370,7 +377,10 @@ export function CaseMacroEditor({ api, chapterId = null, onNotice = () => {} }) 
                   <p id={`${hintPrefix}-assign-${index}`} className="case-macros__hint">{t("caseMacros.assignHint")}</p>
                 </>)}
                 {action.kind === "add_note" && (
-                  <label>{t("caseNotes.staffNoteLabel")}<textarea value={action.body} maxLength={4000} required onChange={(event) => patch(index, { body: event.target.value })} /></label>
+                  <>
+                    <label>{t("caseNotes.staffNoteLabel")}<textarea value={action.body} maxLength={4000} required onChange={(event) => patch(index, { body: event.target.value })} /></label>
+                    <CaseNoteReaders t={t} many />
+                  </>
                 )}
                 {action.kind === "add_alert" && (<>
                   <label>{t("caseMacros.alertKind")}
@@ -386,7 +396,7 @@ export function CaseMacroEditor({ api, chapterId = null, onNotice = () => {} }) 
                   <label>{t("caseMacros.alertMessage")}<textarea value={action.message} minLength={3} maxLength={1000} required onChange={(event) => patch(index, { message: event.target.value })} /></label>
                 </>)}
                 {draft.actions.length > 1 && (
-                  <button type="button" className="case-macros__drop" onClick={() => {
+                  <button type="button" className="cwk-btn cwk-btn--ghost cwk-btn--destructive case-macros__drop" onClick={() => {
                     // The row that takes this one's place still carries a
                     // Remove button while two actions remain; below that the
                     // Add-action control is the nearest survivor.

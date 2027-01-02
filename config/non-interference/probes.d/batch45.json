@@ -1,0 +1,12 @@
+{
+  "note": "#9491. A populated steward subtree stays the same when a separate tenant has a group with the same parent UUID.",
+  "functions": {
+    "list_nested_organization_group_children(p_parent_id uuid, p_after_id uuid, p_limit integer)": {
+      "reason": "The caller has an explicit group anchor and reads its immediate child.",
+      "arguments": {
+        "p_parent_id": "94910000-0000-4000-8000-000000000001",
+        "p_limit": 25
+      }
+    }
+  }
+}

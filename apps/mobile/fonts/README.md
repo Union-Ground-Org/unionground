@@ -62,6 +62,7 @@ files, the plugin list and the roles against each other and the theme.
   CC0 and the combined font is used under the SIL Open Font License 1.1.
   sha256: 82f0d3cad45f264192db156360b4a710fe7060885f6aa261e6539f13cb9eb0d9
 
+
 ## What was checked
 
 - Each file is a static TrueType font (sfnt version 1.0, `glyf` outlines, no

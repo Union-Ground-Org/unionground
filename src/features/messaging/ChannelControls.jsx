@@ -22,8 +22,13 @@ import {
   normalizeKeywords,
   segmentChannelText,
 } from "./channelControls.js";
-import { formatDateTimeWithZone } from "../../lib/i18n.js";
+import { formatDateTimeWithZone, formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../../lib/groupTimeZones.js";
 import { inReaderLanguage } from "../../lib/bilingualContent.js";
+import { postAuthorName } from "../../lib/postAuthor.js";
+import { sharedDemoPracticeRefusalKey } from "../../lib/rpcErrorText.js";
+import { SharedChart } from "../pulse/ui/SharedChart.jsx";
+import { chartReference, messageWords } from "./sharedChart.js";
 
 function errorCopy(t, error, fallbackKey) {
   if (isChannelControlDisabled(error)) return t("channelControls.turnedOff");
@@ -167,7 +172,7 @@ export function ChannelSettingsDialog({ t, lang, space, controls, api, onSaved, 
             <form className="channel-controls__row" onSubmit={addKeyword}>
               <label htmlFor={keywordInputId}>{t("channelControls.addKeywordLabel")}</label>
               <BusyInput id={keywordInputId} value={keywordDraft} maxLength={48} onChange={(event) => setKeywordDraft(event.target.value)} pending={Boolean(busy)} />
-              <BusyButton type="submit" className="hub2-btn hub2-btn--ghost" pending={Boolean(busy)} disabled={!keywordDraft.trim()}>{t("channelControls.addKeyword")}</BusyButton>
+              <BusyButton type="submit" className="hub2-btn hub2-btn--ghost" pending={Boolean(busy)} disabledReason={t("channelControls.keywordNeeded")} disabled={!keywordDraft.trim()}>{t("channelControls.addKeyword")}</BusyButton>
             </form>
           </section>
         )}
@@ -182,20 +187,21 @@ export function ChannelSettingsDialog({ t, lang, space, controls, api, onSaved, 
 // A post body with keyword and @here highlights. The text is never changed;
 // <mark> carries the emphasis and a screen reader hears it as highlighted.
 export function ChannelPostBody({ body, keywords = [], here = false, mentionsMe = false, t }) {
+  const chart = chartReference(body);
   const segments = segmentChannelText(body || "", { keywords, here });
   return (
     <>
       {mentionsMe && <span className="channel-mention-chip"><AtSign size={12} aria-hidden="true" />{t("channelControls.mentionsYou")}</span>}
-      <p>{segments.map((segment, index) => segment.highlight
+      {chart ? <SharedChart id={chart} /> : <p>{segments.map((segment, index) => segment.highlight
         ? <mark key={index} className={`channel-highlight channel-highlight--${segment.highlight}`}>{segment.text}</mark>
-        : <span key={index}>{segment.text}</span>)}</p>
+        : <span key={index}>{segment.text}</span>)}</p>}
     </>
   );
 }
 
 // Pick people to mention. Candidates come from the server, which only offers
 // people who can read this channel and never a member directory. An empty list
-// says so (owner ruling, October 7, 2026: the candidate rule stays as it is), and
+// says so (the candidate rule stays as it is), and
 // `onAddPeople`, passed only to someone who already manages this space's
 // members, opens that existing control.
 // Record 8435: pending is the thread's post in progress (the opener keeps
@@ -237,6 +243,8 @@ export function MentionPicker({ t, api, spaceId, onPick, pending = false, onAddP
           <li key={person.id}>
             <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => { onPick(person); setOpen(false); setQuery(""); }}>
               {t("channelControls.mentionPerson", { name: rows.some((other) => other.id !== person.id && other.name === person.name) ? `${person.name} (${person.id})` : person.name })}
+              {/* A covered Regional rep is told only who mentioned it and where. */}
+              {person.nameOnly === true && <span className="channel-mention-picker__name-only"> {t("channelControls.mentionNameOnly")}</span>}
             </button>
           </li>
         ))}
@@ -260,7 +268,8 @@ export function MentionPicker({ t, api, spaceId, onPick, pending = false, onAddP
 // mention into the reader's own reminder on that post, through the existing
 // channel message reminder (create_member_message_reminder, owner-only, at most
 // 20 pending per message and 500 in all). Without it no control is offered.
-export function MentionSearchPanel({ t, lang, api, onOpenPost, onRemind = null }) {
+export function MentionSearchPanel({ t, lang, api, onOpenPost, onRemind = null, timeZone = undefined }) {
+  const viewerZone = useViewerTimeZone();
   const [query, setQuery] = useState("");
   const [reminding, setReminding] = useState(null);
   const [remindBusy, setRemindBusy] = useState(false);
@@ -292,8 +301,8 @@ export function MentionSearchPanel({ t, lang, api, onOpenPost, onRemind = null }
       await onRemind(hit, remindAt);
       setReminding(null);
       setRemindNote({ postId: hit.postId, text: t("inbox.reminderSet"), failed: false });
-    } catch {
-      setRemindNote({ postId: hit.postId, text: t("inbox.actionFailed"), failed: true });
+    } catch (error) {
+      setRemindNote({ postId: hit.postId, text: t(sharedDemoPracticeRefusalKey(error) ?? "inbox.actionFailed"), failed: true });
     } finally {
       setRemindBusy(false);
     }
@@ -318,10 +327,10 @@ export function MentionSearchPanel({ t, lang, api, onOpenPost, onRemind = null }
             <span className="hub2-rowbtn__main">
               <span className="hub2-rowbtn__title">{hit.threadTitle}</span>
               <span className="hub2-rowbtn__meta">
-                {t(hit.reason === "here" ? "channelControls.reasonHere" : "channelControls.reasonMention", { name: hit.authorName || "" })}
-                {" · "}{inReaderLanguage(lang, hit.spaceName, hit.spaceNameEs)}{" · "}{formatDateTimeWithZone(hit.createdAt, lang)}
+                {t(hit.reason === "here" ? "channelControls.reasonHere" : "channelControls.reasonMention", { name: postAuthorName(hit.authorName, t) || "" })}
+                {" · "}{inReaderLanguage(lang, hit.spaceName, hit.spaceNameEs)}{" · "}{formatGroupMoment(hit.createdAt, lang, timeZone ?? viewerZone)}
               </span>
-              <span className="hub2-rowbtn__meta">{inReaderLanguage(lang, hit.body, hit.bodyEs)}</span>
+              <span className="hub2-rowbtn__meta">{messageWords(inReaderLanguage(lang, hit.body, hit.bodyEs), t)}</span>
             </span>
           </button>
           {onRemind && reminding !== hit.postId && (

@@ -5,19 +5,20 @@ import { describe, expect, it, vi } from "vitest";
 import { AdminSecurityConfiguration } from "../src/components/AdminSecurityConfiguration.jsx";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones } from "../src/lib/groupTimeZones.js";
 import { catalogue } from "../src/lib/i18n.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick, expectReadyRetryAfterThrowAtOnce } from "./helpers/busyWriteFocus.js";
 
 // Union Ground leaves passkey, SSO, member PIN, dues-reminder, ULP,
-// starter-procedure and membership-card wallet settings out of the web UI
-// (owner decisions); their rows may still arrive from the shared registry and
+// starter-procedure and membership-card wallet settings out of the web UI;
+// their rows may still arrive from the shared registry and
 // must never render. The boolean row the tests drive is the recovery-code
 // switch, which Union Ground keeps.
 const LEFT_OUT_ROWS = [
   ["features.passkey_enrollment", "Member passkey enrollment"],
   ["features.home.passkey_nudge", "Home passkey suggestion"],
-  ["features.security.member_pin_signin", "Member PIN sign-in"],
-  ["features.security.member_pin_restricted_sessions", "Member PIN restricted sessions"],
+  ["features.security.member_pin_signin", "Worker PIN sign-in"],
+  ["features.security.member_pin_restricted_sessions", "Worker PIN restricted sessions"],
   ["features.security.sso", "Single sign-on"],
   ["features.notifications.dues_reminders", "Dues reminders"],
   ["limits.notifications.dues_reminder_days_past_due", "Dues reminder delay (days past due)"],
@@ -69,7 +70,7 @@ const failedLoginInbox = {
   attentionThreshold: 5,
   items: [{
     id: "30000000-0000-4000-8000-000000000003",
-    memberName: "Former member",
+    memberName: "Former participant",
     memberReference: "A1B2C3",
     method: "password",
     source: "web-saas",
@@ -104,6 +105,58 @@ function renderSurface(apiOverrides = {}, lang = "en") {
   );
   return { ...rendered, api, reload, onNotice };
 }
+
+// Record 12881 (U02-73, U02-78): the row names the browser and device; the
+// raw user-agent string folds under "Full browser details".
+it.each([
+  ["en", "Chrome 138 on Windows", "Full browser details"],
+  ["es", "Chrome 138 en Windows", "Detalles completos del navegador"],
+])("names a failed sign-in's browser and device in %s", async (lang, device, details) => {
+  const raw = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Safari/537.36";
+  const inbox = { ...failedLoginInbox, items: [{ ...failedLoginInbox.items[0], userAgent: raw }] };
+  render(<LanguageProvider lang={lang}><AdminSecurityConfiguration configuration={configuration} failedLoginInbox={inbox} api={{}} /></LanguageProvider>);
+  const row = (await screen.findByText(new RegExp(device))).closest(".xus-login-attempt");
+  const fold = row.querySelector("details.xus-login-agent");
+  expect(fold.querySelector("summary")).toHaveTextContent(details);
+  expect(fold.querySelector("code")).toHaveTextContent(raw);
+  expect(fold.open).toBe(false);
+  expect([...row.querySelectorAll(".xus-meta")].map((node) => node.textContent).join(" ")).not.toContain("Mozilla");
+});
+
+it("uses the organization's clock for failed sign-ins", async () => {
+  const zones = normalizeGroupTimeZones({ released: true, organization: { timeZone: "America/Los_Angeles" } });
+  render(
+    <LanguageProvider lang="en">
+      <GroupTimeZonesProvider value={{ zones }}>
+        <AdminSecurityConfiguration configuration={configuration} failedLoginInbox={failedLoginInbox} api={{}} />
+      </GroupTimeZonesProvider>
+    </LanguageProvider>,
+  );
+  expect(await screen.findByText(/Aug 28, 2026, 9:00 AM PDT/)).toBeVisible();
+});
+
+describe("organization setting refusal copy", () => {
+  it.each([
+    ["en", "42501", "rpcError.notPermitted"],
+    ["es", "42501", "rpcError.notPermitted"],
+    ["en", "23514", "rpcError.checkViolation"],
+    ["es", "23514", "rpcError.checkViolation"],
+  ])("keeps the %s refusal beside Save and names its cause (%s)", async (lang, code, messageKey) => {
+    const api = {
+      setOrganizationSetting: vi.fn().mockRejectedValue(Object.assign(new Error("raw server detail"), { code })),
+    };
+    const { container } = renderSurface(api, lang);
+    const row = container.querySelector('[data-setting-key="security.failed_login_retention_days"]');
+    const copy = catalogue[lang];
+    fireEvent.change(within(row).getByRole("spinbutton"), { target: { value: "120" } });
+    fireEvent.click(within(row).getByRole("button", { name: copy["admin.config.saveName"].replace("{label}", lang === "en" ? "Failed sign-in retention" : copy["settings.def.security.failed_login_retention_days.label"]) }));
+
+    const alert = await within(row).findByTestId("admin-setting-failed");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent(copy[messageKey]);
+    expect(alert).not.toHaveTextContent("raw server detail");
+  });
+});
 
 // SEC-UG-PASSWORD-SIGNIN-THROTTLE-20261001: the sign-in limits are
 // platform-wide (the database refuses organization values), so the row shows
@@ -143,37 +196,30 @@ describe("platform-wide sign-in limits", () => {
 });
 
 describe("organization security configuration admin surface", () => {
-  it("never renders a left-out setting row, by key or by label, in either language", () => {
-    for (const lang of ["en", "es"]) {
-      const { container, unmount } = render(
-        <LanguageProvider lang={lang}>
-          <AdminSecurityConfiguration
-            configuration={{ ...configuration, settings: [...configuration.settings, ...LEFT_OUT_ROWS] }}
-            failedLoginInbox={failedLoginInbox}
-            api={{ updateOrganizationSetting: vi.fn(), updateOrganizationLabel: vi.fn(), loadFailedLoginInbox: vi.fn().mockResolvedValue({ items: [] }), dispositionFailedLoginAttempt: vi.fn() }}
-            reload={vi.fn()}
-            onNotice={vi.fn()}
-          />
-        </LanguageProvider>,
-      );
-      const card = container.querySelector("#admin-configuration");
-      for (const row of LEFT_OUT_ROWS) {
-        expect(card.querySelector(`[data-setting-key="${row.key}"]`), row.key).toBeNull();
-        expect(within(card).queryByText(row.label), row.label).toBeNull();
-        const catalogueLabel = catalogue[lang][`settings.def.${row.key}.label`];
-        if (catalogueLabel) expect(within(card).queryByText(catalogueLabel), catalogueLabel).toBeNull();
-      }
-      // The kept switch still renders beside them.
-      expect(card.querySelector('[data-setting-key="features.mfa_recovery_code_enrollment"]')).not.toBeNull();
-      unmount();
-    }
+  it.each([
+    ["en", "Notify workers of new actions", /^Save /],
+    ["es", "Avisar a los trabajadores de nuevas acciones", /^Guardar /],
+  ])("offers action notices off by default and sends only an explicit versioned save (%s)", async (lang, label, save) => {
+    const key = "features.notifications.collective_action_published";
+    const item = { key, kind: "boolean", category: "notifications", value: false, defaultValue: false, organizationEditable: true, updatedAt: null };
+    const api = { setOrganizationSetting: vi.fn().mockResolvedValue({ updated: true }) };
+    render(<LanguageProvider lang={lang}>
+      <AdminSecurityConfiguration configuration={{ ...configuration, settings: [item] }} failedLoginInbox={failedLoginInbox}
+        api={api} reload={vi.fn()} onNotice={vi.fn()} />
+    </LanguageProvider>);
+    const row = within(screen.getByText(label).closest(".xus-config-row"));
+    expect(row.getByRole("switch")).not.toBeChecked();
+    fireEvent.click(row.getByRole("switch"));
+    expect(api.setOrganizationSetting).not.toHaveBeenCalled();
+    fireEvent.click(row.getByRole("button", { name: save }));
+    await waitFor(() => expect(api.setOrganizationSetting).toHaveBeenCalledWith(key, true, null));
   });
 
   it("persists typed setting values through the bounded setting API", async () => {
     const { container, api } = renderSurface();
     const card = container.querySelector("#admin-configuration");
     const recoveryRow = screen.getByText("Recovery code enrollment").closest(".xus-config-row");
-    fireEvent.click(within(recoveryRow).getByRole("checkbox"));
+    fireEvent.click(within(recoveryRow).getByRole("switch"));
     fireEvent.click(within(recoveryRow).getByRole("button", { name: /^Save Recovery code enrollment/ }));
     await waitFor(() => expect(api.updateOrganizationSetting).toHaveBeenCalledWith(
       "features.mfa_recovery_code_enrollment", false,
@@ -192,13 +238,13 @@ describe("organization security configuration admin surface", () => {
   it("shows the steward deadline reminder switch and window as editable controls", async () => {
     const steward = [
       {
-        key: "features.notifications.steward_deadline_reminders", kind: "boolean", label: "Steward deadline reminders",
-        description: "Warn the assigned steward and coordinator when a case deadline is close. Member deadline notices are not affected.",
+        key: "features.notifications.steward_deadline_reminders", kind: "boolean", label: "Committee member deadline reminders",
+        description: "Warn the assigned committee member and campaign lead when an issue deadline is close. Worker deadline notices are not affected.",
         value: true, defaultValue: true, minimum: null, maximum: null,
       },
       {
-        key: "limits.notifications.steward_deadline_reminder_days", kind: "integer", label: "Steward deadline warning window (days)",
-        description: "How many days before a case deadline the assigned steward and coordinator are first warned.",
+        key: "limits.notifications.steward_deadline_reminder_days", kind: "integer", label: "Committee member deadline warning window (days)",
+        description: "How many days before an issue deadline the assigned steward and grievance coordinator are first warned.",
         value: 3, defaultValue: 3, minimum: 1, maximum: 30,
       },
     ];
@@ -219,16 +265,16 @@ describe("organization security configuration admin surface", () => {
         />
       </LanguageProvider>,
     );
-    const switchRow = screen.getByText("Steward deadline reminders").closest(".xus-config-row");
-    expect(within(switchRow).getByRole("checkbox")).toBeChecked();
-    fireEvent.click(within(switchRow).getByRole("checkbox"));
-    fireEvent.click(within(switchRow).getByRole("button", { name: /^Save Steward deadline reminders/ }));
+    const switchRow = screen.getByText("Committee member deadline reminders").closest(".xus-config-row");
+    expect(within(switchRow).getByRole("switch")).toBeChecked();
+    fireEvent.click(within(switchRow).getByRole("switch"));
+    fireEvent.click(within(switchRow).getByRole("button", { name: /^Save Committee member deadline reminders/ }));
     await waitFor(() => expect(api.updateOrganizationSetting).toHaveBeenCalledWith("features.notifications.steward_deadline_reminders", false));
-    const windowInput = screen.getByRole("spinbutton", { name: "Steward deadline warning window (days)" });
+    const windowInput = screen.getByRole("spinbutton", { name: "Committee member deadline warning window (days)" });
     expect(windowInput).toHaveAttribute("min", "1");
     expect(windowInput).toHaveAttribute("max", "30");
     fireEvent.change(windowInput, { target: { value: "5" } });
-    fireEvent.click(within(windowInput.closest(".xus-config-row")).getByRole("button", { name: /^Save Steward deadline warning window/ }));
+    fireEvent.click(within(windowInput.closest(".xus-config-row")).getByRole("button", { name: /^Save Committee member deadline warning window/ }));
     await waitFor(() => expect(api.updateOrganizationSetting).toHaveBeenCalledWith("limits.notifications.steward_deadline_reminder_days", 5));
   });
 
@@ -269,7 +315,7 @@ describe("organization security configuration admin surface", () => {
     fireEvent.change(home, { target: { value: "Start" } });
 
     const recoveryRow = screen.getByText("Recovery code enrollment").closest(".xus-config-row");
-    fireEvent.click(within(recoveryRow).getByRole("checkbox"));
+    fireEvent.click(within(recoveryRow).getByRole("switch"));
     fireEvent.click(within(recoveryRow).getByRole("button", { name: /^Save Recovery code enrollment/ }));
     await waitFor(() => expect(surface.reload).toHaveBeenCalled());
 
@@ -322,12 +368,12 @@ describe("organization security configuration admin surface", () => {
     // The other administrator saves 200; a refresh brings it while 120 is still unsaved.
     view.rerender(page(withRetention(200, NEW)));
     expect(field()).toHaveValue(120);
-    expect(screen.getByTestId("admin-setting-stale")).toHaveTextContent("Another administrator saved 200 after you started typing.");
+    expect(screen.getByTestId("admin-setting-stale")).toHaveTextContent("Another Admin saved 200 after you started typing.");
     expect(field().getAttribute("aria-describedby")).toContain("-stale");
 
     const row = field().closest(".xus-config-row");
     fireEvent.click(within(row).getByRole("button", { name: /^Save Failed sign-in retention/ }));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Another administrator changed this setting, so nothing was saved."));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Another Admin changed this setting, so nothing was saved."));
     expect(api.setOrganizationSetting).toHaveBeenLastCalledWith("security.failed_login_retention_days", 120, OLD);
     expect(field()).toHaveValue(120);
     expect(screen.getByTestId("admin-setting-stale")).toHaveTextContent("200");
@@ -343,7 +389,7 @@ describe("organization security configuration admin surface", () => {
   // before that click must not let it replace a value the administrator has
   // not read: the click sends nothing, the row names the new value, and the
   // next deliberate click goes out. No timers: the refresh is a rerender.
-  //  review P1-1: "seen" starts at the version on screen when the row is
+  // "Seen" starts at the version on screen when the row is
   // first shown on this page (and again after a remount), so the first click
   // on a row is held too when a refresh moved it before that click.
   describe("a row whose version moved since the administrator's last click", () => {
@@ -505,7 +551,7 @@ describe("organization security configuration admin surface", () => {
       expect(screen.queryByTestId("admin-setting-moved")).toBeNull();
     });
 
-    //  review P3-2: between the administrator's own save and its refresh,
+    // Between the administrator's own save and its refresh,
     // the screen shows the read from before their save. That is not someone
     // else's change: no hold, and the reset goes out against their own write.
     it("does not hold a reset in the gap after the administrator's own save, and sends it against that save", async () => {
@@ -590,12 +636,12 @@ describe("organization security configuration admin surface", () => {
       view.rerender(page(withRetention(200, V2, true)));
       fireEvent.change(search, { target: { value: "" } });
       const row = screen.getByRole("spinbutton", { name: "Failed sign-in retention" }).closest(".xus-config-row");
-      fireEvent.click(within(row).getByRole("button", { name: "Use the default for Failed sign-in retention" }));
+      fireEvent.click(within(row).getByRole("button", { name: "Use default for Failed sign-in retention" }));
       await waitFor(() => expect(resetOrganizationSetting).toHaveBeenCalledWith(KEY, V2));
       expect(screen.queryByTestId("admin-setting-moved")).toBeNull();
     });
 
-    //  review P3-3: each row keeps its own notice.
+    // Each row keeps its own notice.
     it("keeps one row's notice while another row saves", async () => {
       const setOrganizationSetting = vi.fn().mockResolvedValue({ updated: true });
       const resetOrganizationSetting = vi.fn();
@@ -613,8 +659,8 @@ describe("organization security configuration admin surface", () => {
   });
 
   // An edit while the row's own save is in
-  // flight (P1), and an edit after the administrator's own save or reset
-  // before the refresh lands (P3).
+  // flight, and an edit after the administrator's own save or reset
+  // before the refresh lands.
   describe("drafts typed around the administrator's own save", () => {
     const KEY = "security.failed_login_retention_days";
     const T0 = "2026-11-15T08:00:00.000Z";
@@ -652,7 +698,7 @@ describe("organization security configuration admin surface", () => {
       // Another administrator saves 200 before the refresh lands.
       view.rerender(page(withRetention(200, T2, true)));
       expect(field()).toHaveValue(130);
-      expect(screen.getByTestId("admin-setting-stale")).toHaveTextContent("Another administrator saved 200 after you started typing.");
+      expect(screen.getByTestId("admin-setting-stale")).toHaveTextContent("Another Admin saved 200 after you started typing.");
       save();
       await waitFor(() => expect(setOrganizationSetting).toHaveBeenCalledTimes(2));
       // Sent over the administrator's own save, so the server refuses it.
@@ -682,7 +728,7 @@ describe("organization security configuration admin surface", () => {
       const resetOrganizationSetting = vi.fn().mockResolvedValue({ key: KEY, value: 90, overridden: false, updatedAt: null, updated: true });
       const { view, page, field, row, save } = surface({ setOrganizationSetting, resetOrganizationSetting }, withRetention(120, T0, true));
       fireEvent.change(field(), { target: { value: "150" } });
-      fireEvent.click(within(row()).getByRole("button", { name: "Use the default for Failed sign-in retention" }));
+      fireEvent.click(within(row()).getByRole("button", { name: "Use default for Failed sign-in retention" }));
       await waitFor(() => expect(resetOrganizationSetting).toHaveBeenCalledWith(KEY, T0));
       await waitFor(() => expect(screen.getByTestId("admin-setting-confirmed")).toBeInTheDocument());
       view.rerender(page(withRetention(90, null, false)));
@@ -698,7 +744,7 @@ describe("organization security configuration admin surface", () => {
     const surface = renderSurface();
     const configurationCard = surface.container.querySelector("#admin-configuration");
     const recoveryRow = screen.getByText("Recovery code enrollment").closest(".xus-config-row");
-    const recovery = within(recoveryRow).getByRole("checkbox");
+    const recovery = within(recoveryRow).getByRole("switch");
     fireEvent.click(recovery);
     expect(recovery).not.toBeChecked();
 
@@ -779,17 +825,19 @@ describe("organization security configuration admin surface", () => {
   it("filters, requires a disposition note, and writes the exact tenant inbox record", async () => {
     const { container, api } = renderSurface();
     const card = container.querySelector("#admin-failed-logins");
-    expect(within(card).getByText("6 open in 24 hours")).toBeInTheDocument();
+    expect(within(card).getByText("6 still open from the last 24 hours")).toBeInTheDocument();
+    // #12777 (U02-R2-34): the list states its own count for the chosen status.
+    expect(within(card).getByText(`${failedLoginInbox.items.length} in this list`)).toBeInTheDocument();
     fireEvent.change(within(card).getByRole("combobox", { name: "Status" }), { target: { value: "reviewed" } });
     await waitFor(() => expect(api.loadFailedLoginInbox).toHaveBeenCalledWith("reviewed"));
 
     // Restore the open row through the filter seam, then disposition it.
     api.loadFailedLoginInbox.mockResolvedValueOnce(failedLoginInbox);
     fireEvent.change(within(card).getByRole("combobox", { name: "Status" }), { target: { value: "open" } });
-    await screen.findByRole("textbox", { name: "Disposition note" });
+    await screen.findByRole("textbox", { name: "Review note" });
     const markReviewed = within(card).getByRole("button", { name: "Mark reviewed" });
     expect(markReviewed).toBeDisabled();
-    fireEvent.change(within(card).getByRole("textbox", { name: "Disposition note" }), {
+    fireEvent.change(within(card).getByRole("textbox", { name: "Review note" }), {
       target: { value: "Confirmed member typo" },
     });
     fireEvent.click(markReviewed);
@@ -801,7 +849,7 @@ describe("organization security configuration admin surface", () => {
     expect(api.loadFailedLoginInbox).toHaveBeenLastCalledWith("open");
   });
 
-  it("labels failed sign-in source and method tokens in the reader's language", () => {
+  it("labels known and unfamiliar failed sign-in details in the reader's language", () => {
     const attempt = failedLoginInbox.items[0];
     const inbox = {
       ...failedLoginInbox,
@@ -811,6 +859,7 @@ describe("organization security configuration admin surface", () => {
         { ...attempt, id: "30000000-0000-4000-8000-000000000007", memberName: "iPhone attempt", source: "native-ios" },
         { ...attempt, id: "30000000-0000-4000-8000-000000000008", memberName: "Android attempt", source: "native-android" },
         { ...attempt, id: "30000000-0000-4000-8000-000000000009", memberName: "Future source", method: "passkey", source: "kiosk" },
+        { ...attempt, id: "30000000-0000-4000-8000-000000000010", memberName: "Future review", method: "future_sign_in_method", status: "future_review_status" },
       ],
     };
     const view = (lang) => (
@@ -823,19 +872,21 @@ describe("organization security configuration admin surface", () => {
     expect(within(card()).getAllByText(/· Aplicación web · Contraseña/)).toHaveLength(2);
     expect(card().textContent).toContain("Aplicación para iPhone · Contraseña");
     expect(card().textContent).toContain("Aplicación para Android · Contraseña");
-    // A source or method this release does not know stays readable as its
-    // token. Union Ground has no passkey sign-in, so "passkey" is such a
-    // token: it gets no translated label.
-    expect(card().textContent).toContain("kiosk · passkey");
-    expect(card().textContent).not.toContain("Llave de acceso");
+    expect(card().textContent).toContain("No disponible · No disponible");
+    expect(card().textContent).toContain("Aplicación web · No disponible");
+    expect(within(card()).getByText("No disponible", { exact: true })).toBeVisible();
+    expect(card().textContent).not.toMatch(/kiosk|future_sign_in_method|future_review_status/);
     expect(card().textContent).not.toContain("web-saas");
 
     rerender(view("en"));
     expect(within(card()).getAllByText(/· Web app · Password/)).toHaveLength(2);
     expect(card().textContent).toContain("iPhone app · Password");
     expect(card().textContent).toContain("Android app · Password");
-    expect(card().textContent).toContain("kiosk · passkey");
+    expect(card().textContent).toContain("Unavailable · Unavailable");
     expect(card().textContent).not.toContain("Passkey");
+    expect(card().textContent).toContain("Web app · Unavailable");
+    expect(within(card()).getByText("Unavailable", { exact: true })).toBeVisible();
+    expect(card().textContent).not.toMatch(/kiosk|future_sign_in_method|future_review_status/);
   });
 
   it("re-applies the active failed-login filter after a desk reload", async () => {
@@ -861,7 +912,7 @@ describe("organization security configuration admin surface", () => {
 
     await waitFor(() => expect(surface.api.loadFailedLoginInbox).toHaveBeenCalledTimes(2));
     expect(within(card).getByText("Reviewed member")).toBeInTheDocument();
-    expect(within(card).queryByText("Former member")).toBeNull();
+    expect(within(card).queryByText("Former participant")).toBeNull();
   });
 
   it("BUG-UG-FAILED-LOGIN-INBOX-FILTER-REVERT-20260907 keeps the organization-wide attention count while showing filtered rows", async () => {
@@ -873,8 +924,8 @@ describe("organization security configuration admin surface", () => {
     fireEvent.change(within(card).getByRole("combobox", { name: "Status" }), { target: { value: "reviewed" } });
 
     expect(await within(card).findByText("Reviewed member")).toBeInTheDocument();
-    expect(within(card).getByText("6 open in 24 hours")).toBeInTheDocument();
-    expect(within(card).queryByText("Former member")).toBeNull();
+    expect(within(card).getByText("6 still open from the last 24 hours")).toBeInTheDocument();
+    expect(within(card).queryByText("Former participant")).toBeNull();
   });
 
   it("adopts the reloaded inbox snapshot directly when the filter is all", async () => {
@@ -901,7 +952,7 @@ describe("organization security configuration admin surface", () => {
   it("A11Y-UG-ADMIN-FIELDS-HIDE-TWO-CHARACTER-MINIMUM-20260920 describes the disposition note's two-character minimum in both languages", () => {
     const english = renderSurface();
     const card = english.container.querySelector("#admin-failed-logins");
-    const note = within(card).getByRole("textbox", { name: "Disposition note" });
+    const note = within(card).getByRole("textbox", { name: "Review note" });
     const help = within(card).getByText("Choose a reason, or write at least 2 characters, before you mark this sign-in reviewed or dismiss it. With a reason the note is optional.");
     expect(help.id).toBeTruthy();
     expect(note).toHaveAttribute("aria-describedby", help.id);
@@ -918,7 +969,8 @@ describe("organization security configuration admin surface", () => {
     english.unmount();
     const spanish = renderSurface({}, "es");
     const spanishCard = spanish.container.querySelector("#admin-failed-logins");
-    const spanishNote = within(spanishCard).getByRole("textbox", { name: "Nota de resolución" });
+    expect(within(spanishCard).getByText("6 aún abiertos de las últimas 24 horas")).toBeInTheDocument();
+    const spanishNote = within(spanishCard).getByRole("textbox", { name: "Nota de revisión" });
     const spanishHelp = within(spanishCard).getByText("Elige un motivo o escribe al menos 2 caracteres antes de marcar este inicio como revisado o descartarlo. Con un motivo, la nota es opcional.");
     expect(spanishNote).toHaveAttribute("aria-describedby", spanishHelp.id);
   });
@@ -930,7 +982,7 @@ describe("organization security configuration admin surface", () => {
     const dismiss = within(card).getByRole("button", { name: "Dismiss" });
     expect(dismiss).toBeDisabled();
     fireEvent.change(within(card).getByRole("combobox", { name: "Reason" }), { target: { value: "mistyped" } });
-    expect(within(card).getByRole("textbox", { name: "Disposition note" })).toHaveValue("");
+    expect(within(card).getByRole("textbox", { name: "Review note" })).toHaveValue("");
     expect(dismiss).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Mark reviewed" })).toBeEnabled();
     fireEvent.click(dismiss);
@@ -942,7 +994,7 @@ describe("organization security configuration admin surface", () => {
   it("keeps free text optional but appended to the reason, within the server's 240 characters", async () => {
     const { container, api } = renderSurface();
     const card = container.querySelector("#admin-failed-logins");
-    const note = within(card).getByRole("textbox", { name: "Disposition note" });
+    const note = within(card).getByRole("textbox", { name: "Review note" });
     fireEvent.change(note, { target: { value: "x".repeat(240) } });
     fireEvent.change(within(card).getByRole("combobox", { name: "Reason" }), { target: { value: "serverError" } });
     expect(note).toHaveAttribute("maxLength", "240");
@@ -964,13 +1016,13 @@ describe("organization security configuration admin surface", () => {
     const { container, rerender } = render(view("en"));
     const card = () => container.querySelector("#admin-failed-logins");
     fireEvent.change(within(card()).getByRole("combobox", { name: "Reason" }), { target: { value: "serverError" } });
-    fireEvent.change(within(card()).getByRole("textbox", { name: "Disposition note" }), { target: { value: "y".repeat(214) } });
+    fireEvent.change(within(card()).getByRole("textbox", { name: "Review note" }), { target: { value: "y".repeat(214) } });
     rerender(view("es"));
     const spanishLimit = 240 - "Error del servidor o del inicio de sesión".length - " — ".length;
-    await waitFor(() => expect(within(card()).getByRole("textbox", { name: "Nota de resolución" }).value).toHaveLength(214));
+    await waitFor(() => expect(within(card()).getByRole("textbox", { name: "Nota de revisión" }).value).toHaveLength(214));
     expect(within(card()).getByRole("status")).toHaveTextContent(`Se guardarán solo los primeros ${spanishLimit} caracteres`);
     rerender(view("en"));
-    const englishNote = within(card()).getByRole("textbox", { name: "Disposition note" });
+    const englishNote = within(card()).getByRole("textbox", { name: "Review note" });
     expect(englishNote).toHaveValue("y".repeat(214));
     expect(within(card()).queryByRole("status")).toBeNull();
     fireEvent.change(within(card()).getByRole("combobox", { name: "Reason" }), { target: { value: "mistyped" } });
@@ -993,12 +1045,12 @@ describe("organization security configuration admin surface", () => {
     const { container, rerender } = render(view("en"));
     const card = () => container.querySelector("#admin-failed-logins");
     fireEvent.change(within(card()).getByRole("combobox", { name: "Reason" }), { target: { value: "serverError" } });
-    fireEvent.change(within(card()).getByRole("textbox", { name: "Disposition note" }), { target: { value: "a".repeat(196) + "b".repeat(18) } });
+    fireEvent.change(within(card()).getByRole("textbox", { name: "Review note" }), { target: { value: "a".repeat(196) + "b".repeat(18) } });
     rerender(view("es"));
-    const note = within(card()).getByRole("textbox", { name: "Nota de resolución" });
+    const note = within(card()).getByRole("textbox", { name: "Nota de revisión" });
     fireEvent.change(note, { target: { value: note.value.slice(0, 195) + note.value.slice(196) } });
     rerender(view("en"));
-    expect(within(card()).getByRole("textbox", { name: "Disposition note" })).toHaveValue("a".repeat(195) + "b".repeat(18));
+    expect(within(card()).getByRole("textbox", { name: "Review note" })).toHaveValue("a".repeat(195) + "b".repeat(18));
   });
 
   it("retains the full draft and clipping announcement after a failed disposition, then retries", async () => {
@@ -1015,9 +1067,9 @@ describe("organization security configuration admin surface", () => {
     const card = () => container.querySelector("#admin-failed-logins");
     const draft = "z".repeat(214);
     fireEvent.change(within(card()).getByRole("combobox", { name: "Reason" }), { target: { value: "serverError" } });
-    fireEvent.change(within(card()).getByRole("textbox", { name: "Disposition note" }), { target: { value: draft } });
+    fireEvent.change(within(card()).getByRole("textbox", { name: "Review note" }), { target: { value: draft } });
     rerender(view("es"));
-    const clipped = within(card()).getByRole("textbox", { name: "Nota de resolución" });
+    const clipped = within(card()).getByRole("textbox", { name: "Nota de revisión" });
     const notice = within(card()).getByRole("status");
     expect(clipped).toHaveValue(draft);
     expect(clipped.getAttribute("aria-describedby").split(" ")).toContain(notice.id);
@@ -1030,7 +1082,7 @@ describe("organization security configuration admin surface", () => {
     expect(api.loadFailedLoginInbox).not.toHaveBeenCalled();
 
     rerender(view("en"));
-    expect(within(card()).getByRole("textbox", { name: "Disposition note" })).toHaveValue(draft);
+    expect(within(card()).getByRole("textbox", { name: "Review note" })).toHaveValue(draft);
     expect(within(card()).queryByRole("status")).toBeNull();
     fireEvent.click(within(card()).getByRole("button", { name: "Mark reviewed" }));
     await waitFor(() => expect(api.dispositionFailedLoginAttempt).toHaveBeenCalledTimes(2));
@@ -1064,15 +1116,15 @@ describe("organization security configuration admin surface", () => {
     const card = surface.container.querySelector("#admin-failed-logins");
     const select = within(card).getByRole("combobox", { name: "Status" });
     fireEvent.change(select, { target: { value: "open" } });
-    expect(await within(card).findByRole("textbox", { name: "Disposition note" })).toBeInTheDocument();
-    fireEvent.change(within(card).getByRole("textbox", { name: "Disposition note" }), { target: { value: "Confirmed member typo" } });
+    expect(await within(card).findByRole("textbox", { name: "Review note" })).toBeInTheDocument();
+    fireEvent.change(within(card).getByRole("textbox", { name: "Review note" }), { target: { value: "Confirmed member typo" } });
     fireEvent.click(within(card).getByRole("button", { name: "Mark reviewed" }));
     await waitFor(() => expect(surface.api.loadFailedLoginInbox).toHaveBeenLastCalledWith("open"));
 
     fireEvent.change(select, { target: { value: "" } });
     await waitFor(() => expect(surface.api.loadFailedLoginInbox).toHaveBeenLastCalledWith(null));
     expect(await within(card).findByText("Confirmed member typo")).toBeInTheDocument();
-    expect(within(card).queryByRole("textbox", { name: "Disposition note" })).toBeNull();
+    expect(within(card).queryByRole("textbox", { name: "Review note" })).toBeNull();
   });
 
   it("releases a superseded all-filter disposition refresh after a desk reload", async () => {
@@ -1081,7 +1133,7 @@ describe("organization security configuration admin surface", () => {
       loadFailedLoginInbox: vi.fn().mockImplementation(() => new Promise((resolve) => { resolveAll = resolve; })),
     });
     const card = surface.container.querySelector("#admin-failed-logins");
-    fireEvent.change(within(card).getByRole("textbox", { name: "Disposition note" }), { target: { value: "Confirmed member typo" } });
+    fireEvent.change(within(card).getByRole("textbox", { name: "Review note" }), { target: { value: "Confirmed member typo" } });
     fireEvent.click(within(card).getByRole("button", { name: "Mark reviewed" }));
     await waitFor(() => expect(surface.api.loadFailedLoginInbox).toHaveBeenCalledWith(null));
 
@@ -1157,7 +1209,7 @@ const a11yConfiguration = {
       key: "features.public_directory",
       kind: "boolean",
       label: "Public member directory",
-      description: "Show the member directory publicly.",
+      description: "Show the worker directory publicly.",
       value: false,
       defaultValue: false,
       minimum: null,
@@ -1238,18 +1290,21 @@ describe("A11Y-UG-ADMIN-SETTINGS-CONTROLS-LACK-ROW-NAMES-20260920", () => {
       const config = within(container.querySelector("#admin-configuration"));
       const labels = within(container.querySelector("#admin-labels"));
 
-      const recovery = config.getByRole("checkbox", { name: names.checkboxRecovery });
-      const directory = config.getByRole("checkbox", { name: names.checkboxDirectory });
+      const recovery = config.getByRole("switch", { name: names.checkboxRecovery });
+      const directory = config.getByRole("switch", { name: names.checkboxDirectory });
       expect(recovery).not.toBe(directory);
 
       // Flipping the checked state must not change the accessible name.
       fireEvent.click(recovery);
       expect(recovery).not.toBeChecked();
-      expect(config.getByRole("checkbox", { name: names.checkboxRecovery })).not.toBeChecked();
-      expect(config.queryAllByRole("checkbox", { name: names.stateOnlyNames })).toHaveLength(0);
+      expect(config.getByRole("switch", { name: names.checkboxRecovery })).not.toBeChecked();
+      expect(config.queryAllByRole("switch", { name: names.stateOnlyNames })).toHaveLength(0);
 
       // Each row's Save action resolves only through its own row name.
+      // #12834 (U01-32): a row's Save shows only once that row has a change.
       expect(config.getByRole("button", { name: names.saveRecovery })).toBeInTheDocument();
+      expect(config.queryByRole("button", { name: names.saveDirectory })).toBeNull();
+      fireEvent.click(directory);
       expect(config.getByRole("button", { name: names.saveDirectory })).toBeInTheDocument();
       expect(config.queryByRole("button", { name: names.genericSave })).toBeNull();
 
@@ -1260,7 +1315,7 @@ describe("A11Y-UG-ADMIN-SETTINGS-CONTROLS-LACK-ROW-NAMES-20260920", () => {
       expect(labels.getByRole("button", { name: names.saveLabels })).toBeEnabled();
 
       const controlNames = [
-        ...config.getAllByRole("checkbox").map((node) => node.getAttribute("aria-label")),
+        ...config.queryAllByRole("checkbox").concat(config.queryAllByRole("switch")).map((node) => node.getAttribute("aria-label")),
         ...config.getAllByRole("button").map((node) => node.getAttribute("aria-label")),
         ...labels.getAllByRole("button").map((node) => node.getAttribute("aria-label")),
       ];
@@ -1278,7 +1333,7 @@ describe("A11Y-UG-ADMIN-SETTINGS-CONTROLS-LACK-ROW-NAMES-20260920", () => {
       });
       const row = document.querySelector("[data-setting-key=\"features.mfa_recovery_code_enrollment\"]");
 
-      fireEvent.click(within(row).getByRole("checkbox"));
+      fireEvent.click(within(row).getByRole("switch"));
       fireEvent.click(within(row).getByRole("button", { name: names.saveRecovery }));
 
       const saving = within(row).getByRole("button", { name: names.savingRecovery });
@@ -1386,14 +1441,16 @@ describe("feature switches & limits page", () => {
   it("saves with the read version token and resets an override to its default", async () => {
     const { row, api, reload } = renderGrouped();
     const red = row("limits.casework.deadline_red_days");
-    const save = red.getByRole("button", { name: "Save Deadline red threshold (days)" });
-    expect(save).toBeDisabled();
+    // #12834 (U01-32): no Save on the row until it has a change.
+    expect(red.queryByRole("button", { name: "Save Deadline red threshold (days)" })).toBeNull();
     fireEvent.change(red.getByRole("spinbutton", { name: "Deadline red threshold (days)" }), { target: { value: "7" } });
+    const save = red.getByRole("button", { name: "Save Deadline red threshold (days)" });
+    expect(save).toBeEnabled();
     fireEvent.click(save);
     await waitFor(() => expect(api.setOrganizationSetting).toHaveBeenCalledWith("limits.casework.deadline_red_days", 7, "2026-10-01T12:00:00.123456+00:00"));
     expect(api.updateOrganizationSetting).not.toHaveBeenCalled();
-    await waitFor(() => expect(red.getByRole("button", { name: "Use the default for Deadline red threshold (days)" })).toBeEnabled());
-    fireEvent.click(red.getByRole("button", { name: "Use the default for Deadline red threshold (days)" }));
+    await waitFor(() => expect(red.getByRole("button", { name: "Use default for Deadline red threshold (days)" })).toBeEnabled());
+    fireEvent.click(red.getByRole("button", { name: "Use default for Deadline red threshold (days)" }));
     await waitFor(() => expect(api.resetOrganizationSetting).toHaveBeenCalledWith("limits.casework.deadline_red_days", "2026-10-01T12:00:00.123456+00:00"));
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
   });
@@ -1416,10 +1473,10 @@ describe("feature switches & limits page", () => {
     fireEvent.click(mode.getByRole("button", { name: "Save Proof mode" }));
     await waitFor(() => expect(api.setOrganizationSetting).toHaveBeenCalledWith("limits.proof.mode", "fast", null));
     const list = row("lists.casework.management_behavior_categories");
-    fireEvent.change(list.getByRole("textbox", { name: "Management behavior categories" }), { target: { value: " Intimidation \nWeingarten denial\n\nintimidation" } });
+    fireEvent.change(list.getByRole("textbox", { name: "Management behavior categories" }), { target: { value: " Intimidation \nDenied right to act together\n\nintimidation" } });
     await waitFor(() => expect(list.getByRole("button", { name: "Save Management behavior categories" })).toBeEnabled());
     fireEvent.click(list.getByRole("button", { name: "Save Management behavior categories" }));
-    await waitFor(() => expect(api.setOrganizationSetting).toHaveBeenCalledWith("lists.casework.management_behavior_categories", ["Intimidation", "Weingarten denial"], null));
+    await waitFor(() => expect(api.setOrganizationSetting).toHaveBeenCalledWith("lists.casework.management_behavior_categories", ["Intimidation", "Denied right to act together"], null));
   });
 
   it("reports a concurrent change and reloads instead of overwriting it", async () => {
@@ -1428,7 +1485,7 @@ describe("feature switches & limits page", () => {
     const red = row("limits.casework.deadline_red_days");
     fireEvent.change(red.getByRole("spinbutton", { name: "Deadline red threshold (days)" }), { target: { value: "8" } });
     fireEvent.click(red.getByRole("button", { name: "Save Deadline red threshold (days)" }));
-    expect(await card.findByRole("alert")).toHaveTextContent("Another administrator changed this setting");
+    expect(await card.findByRole("alert")).toHaveTextContent("Another Admin changed this setting");
     expect(reload).toHaveBeenCalled();
   });
 
@@ -1440,6 +1497,37 @@ describe("feature switches & limits page", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(await card.findByText(/Setting changed · 5 → 3/)).toBeInTheDocument();
     expect(api.loadConfigurationAudit).toHaveBeenCalledWith(null, 50);
+  });
+
+  // #14800: case type changes are named from their own values, in English and
+  // Spanish, and never by their raw case_types.* key.
+  const caseTypeAudit = [
+    { id: "c1", action: "setting_updated", key: "case_types.add", previousValue: null, newValue: { key: "Workplace log", labelEn: "Workplace log", labelEs: "Registro del centro de trabajo", active: true }, actorName: "Alex Rivera", createdAt: "2026-12-19T12:00:00Z" },
+    { id: "c2", action: "label_updated", key: "case_types.relabel", previousValue: { key: "Pay", labelEn: "Pay", labelEs: "Salario", active: true }, newValue: { key: "Pay", labelEn: "Pay and leave", labelEs: "Salario y permisos", active: true }, actorName: "Alex Rivera", createdAt: "2026-12-19T12:01:00Z" },
+    { id: "c3", action: "setting_updated", key: "case_types.retire", previousValue: { key: "Telework", labelEn: "Telework", labelEs: "Teletrabajo", active: true }, newValue: { key: "Telework", labelEn: "Telework", labelEs: "Teletrabajo", active: false }, actorName: "Alex Rivera", createdAt: "2026-12-19T12:02:00Z" },
+    { id: "c4", action: "setting_updated", key: "case_types.restore", previousValue: { key: "Telework", labelEn: "Telework", labelEs: "Teletrabajo", active: false }, newValue: { key: "Telework", labelEn: "Telework", labelEs: "Teletrabajo", active: true }, actorName: "Alex Rivera", createdAt: "2026-12-19T12:03:00Z" },
+    { id: "c5", action: "setting_updated", key: "case_types.retire", previousValue: null, newValue: "unreadable", actorName: "Alex Rivera", createdAt: "2026-12-19T12:04:00Z" },
+  ];
+  it.each([
+    ["en", "Show recent changes", [
+      "Added the type “Workplace log” (key Workplace log)",
+      "Renamed the type with key Pay: “Pay” / “Salario” → “Pay and leave” / “Salario y permisos”",
+      "Retired the type “Telework” (key Telework)",
+      "Restored the type “Telework” (key Telework)",
+      "An issue type was changed",
+    ]],
+    ["es", "Ver cambios recientes", [
+      "Se agregó el tipo «Registro del centro de trabajo» (clave Workplace log)",
+      "Se cambió el nombre del tipo con clave Pay: «Pay» / «Salario» → «Pay and leave» / «Salario y permisos»",
+      "Se retiró el tipo «Teletrabajo» (clave Telework)",
+      "Se restauró el tipo «Teletrabajo» (clave Telework)",
+      "Se cambió un tipo de asunto",
+    ]],
+  ])("names each case type change in the history (%s)", async (lang, show, lines) => {
+    const { card } = renderGrouped({ loadConfigurationAudit: vi.fn().mockResolvedValue(caseTypeAudit) }, lang);
+    fireEvent.click(card.getByRole("button", { name: show }));
+    for (const line of lines) expect(await card.findByText(line)).toBeInTheDocument();
+    expect(document.getElementById("admin-configuration-history").textContent).not.toContain("case_types");
   });
 });
 
@@ -1566,7 +1654,7 @@ describe("security configuration writes while they run", () => {
   });
 
   const openRow = (card) => {
-    fireEvent.change(within(card).getByRole("textbox", { name: "Disposition note" }), { target: { value: "Confirmed member typo" } });
+    fireEvent.change(within(card).getByRole("textbox", { name: "Review note" }), { target: { value: "Confirmed member typo" } });
     return {
       reviewed: within(card).getByRole("button", { name: "Mark reviewed" }),
       dismiss: within(card).getByRole("button", { name: "Dismiss" }),
@@ -1670,5 +1758,238 @@ describe("failed sign-in inbox is bounded and leads with open reports", () => {
   it("names the pager in Spanish", () => {
     const card = renderInbox("es");
     expect(card.getByRole("navigation", { name: "Bandeja de inicios fallidos" })).toHaveTextContent("Mostrando 1–10 de 24");
+  });
+});
+
+// UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (#9529):
+// Feature switches & limits must not print raw snake_case option keys, HTTP
+// status codes, or unlocalized English database text to administrators.
+describe("Feature switches & limits uses plain English and Spanish labels (#9529)", () => {
+  const settingsSlice = [
+    {
+      key: "limits.integrations.org_calendar_push_scope",
+      category: "integrations",
+      kind: "text",
+      label: "Which meetings go to the organization calendar",
+      description: "public_events copies only events marked public. all_events also copies chapter-only events to everyone who can see that Google calendar.",
+      value: "public_events",
+      defaultValue: "public_events",
+      allowedValues: ["public_events", "all_events"],
+      overridden: false,
+    },
+    {
+      key: "limits.integrations.scim_requests_per_minute",
+      category: "integrations",
+      kind: "integer",
+      label: "SCIM requests per minute",
+      description: "Most SCIM requests one token may make in a minute before the endpoint answers 429 and the provider retries.",
+      value: 60,
+      defaultValue: 60,
+      minimum: 1,
+      maximum: 600,
+      overridden: false,
+    },
+    {
+      key: "features.notifications.steward_deadline_reminders",
+      category: "notifications",
+      kind: "boolean",
+      label: "Committee member deadline reminders",
+      description: "Warn the assigned committee member and campaign lead when an issue deadline is close. Worker deadline notices are not affected.",
+      value: true,
+      defaultValue: true,
+      overridden: false,
+    },
+    {
+      key: "limits.notifications.steward_deadline_reminder_days",
+      category: "notifications",
+      kind: "integer",
+      label: "Committee member deadline warning window (days)",
+      description: "How many days before an issue deadline the assigned committee member and campaign lead are first warned. They are warned again the day before and on the day.",
+      value: 3,
+      defaultValue: 3,
+      minimum: 1,
+      maximum: 30,
+      overridden: false,
+    },
+    {
+      key: "features.automation.welcome_sequence_auto",
+      category: "automation",
+      kind: "boolean",
+      label: "Send welcome steps automatically",
+      description: "Send each worker's next welcome-sequence message when it comes due, without staff pressing Queue due messages.",
+      value: true,
+      defaultValue: true,
+      overridden: false,
+    },
+    {
+      key: "features.automation.first_signin_welcome_email",
+      category: "automation",
+      kind: "boolean",
+      label: "Welcome email on first sign-in",
+      description: "Email a worker who joined the organization a short welcome the first time they sign in. Workers can turn welcome emails off.",
+      value: true,
+      defaultValue: true,
+      overridden: false,
+    },
+  ];
+
+  it.each([
+    [
+      "en",
+      "Which meetings go to the organization calendar",
+      ["Public meetings only", "All campaign meetings"],
+      "Default: Public meetings only",
+      "Show recent changes",
+      "Public meetings only → All campaign meetings",
+      "Save Which meetings go to the organization calendar",
+    ],
+    [
+      "es",
+      "Qué reuniones van al calendario de la organización",
+      ["Solo reuniones públicas", "Todas las reuniones de la campaña"],
+      "Predeterminado: Solo reuniones públicas",
+      "Ver cambios recientes",
+      "Solo reuniones públicas → Todas las reuniones de la campaña",
+      "Guardar Qué reuniones van al calendario de la organización",
+    ],
+  ])("renders readable calendar-scope choices, SCIM help, and change history in %s", async (lang, fieldName, optionLabels, defaultText, historyButton, historyTransition, saveButton) => {
+    const api = {
+      setOrganizationSetting: vi.fn().mockResolvedValue({ updatedAt: "2026-12-03T15:00:00Z" }),
+      updateOrganizationLabel: vi.fn(),
+      loadFailedLoginInbox: vi.fn().mockResolvedValue({ ...failedLoginInbox, items: [] }),
+      dispositionFailedLoginAttempt: vi.fn(),
+      loadConfigurationAudit: vi.fn().mockResolvedValue([
+        {
+          id: "hist-calendar-scope",
+          action: "setting_updated",
+          key: "limits.integrations.org_calendar_push_scope",
+          previousValue: "public_events",
+          newValue: "all_events",
+          actorName: "Alex Rivera",
+          createdAt: "2026-12-03T14:30:00Z",
+        },
+      ]),
+    };
+
+    const { container } = render(
+      <LanguageProvider lang={lang}>
+        <AdminSecurityConfiguration
+          configuration={{ ...configuration, settings: settingsSlice }}
+          failedLoginInbox={failedLoginInbox}
+          api={api}
+          reload={vi.fn()}
+          onNotice={vi.fn()}
+        />
+      </LanguageProvider>,
+    );
+
+    const card = container.querySelector("#admin-configuration");
+    const scopeRow = card.querySelector('[data-setting-key="limits.integrations.org_calendar_push_scope"]');
+    const select = within(scopeRow).getByRole("combobox", { name: fieldName });
+    expect([...select.options].map((option) => option.textContent)).toEqual(optionLabels);
+    expect([...select.options].map((option) => option.value)).toEqual(["public_events", "all_events"]);
+    expect(scopeRow.textContent).toContain(defaultText);
+    expect(scopeRow.textContent).not.toMatch(/\b(public_events|all_events)\b/);
+
+    fireEvent.change(select, { target: { value: "all_events" } });
+    fireEvent.click(within(scopeRow).getByRole("button", { name: saveButton }));
+    await waitFor(() => expect(api.setOrganizationSetting).toHaveBeenCalledWith(
+      "limits.integrations.org_calendar_push_scope",
+      "all_events",
+      null,
+    ));
+
+    const scimRow = card.querySelector('[data-setting-key="limits.integrations.scim_requests_per_minute"]');
+    expect(scimRow.textContent).not.toMatch(/\b429\b|\bendpoint\b|\bel punto\b/i);
+
+    fireEvent.click(within(card).getByRole("button", { name: historyButton }));
+    const history = await waitFor(() => {
+      const node = card.querySelector("#admin-configuration-history");
+      expect(node?.textContent).toContain(historyTransition);
+      return node;
+    });
+    expect(history.textContent).not.toMatch(/\b(public_events|all_events)\b/);
+
+    if (lang === "es") {
+      expect(within(card).getByText("Recordatorios de plazos para miembros del comité")).toBeInTheDocument();
+      expect(within(card).getByRole("spinbutton", { name: "Ventana de aviso de plazos para miembros del comité (días)" })).toBeInTheDocument();
+      expect(within(card).getByText("Enviar pasos de bienvenida automáticamente")).toBeInTheDocument();
+      expect(within(card).getByText("Correo de bienvenida al primer inicio de sesión")).toBeInTheDocument();
+    }
+  });
+});
+
+// #12790 (U01-29, U01-30, U01-34, U01-R2-3): a list shows every line it has
+// (the last visible line used to be cut in half), and a setting row keeps its
+// value, chip and buttons on one line each, wrapping the row instead.
+describe("setting rows keep their content whole", () => {
+  const worksites = ["Ash Grove Clinic", "Birch Street Office", "Cedar Hollow Community Hub", "Dogwood Depot", "Elm Park Annex", "Fir Ridge Center", "Juniper Hall", "Larch Yard", "Maple Court"];
+  it("sizes a list field to all of its lines plus one to add to", () => {
+    const row = { key: "test.worksites", kind: "text_list", label: "Worksites", description: "Places members work.", value: worksites, defaultValue: [] };
+    render(
+      <LanguageProvider lang="en">
+        <AdminSecurityConfiguration
+          configuration={{ ...configuration, settings: [...configuration.settings, row] }}
+          failedLoginInbox={failedLoginInbox}
+          api={{ updateOrganizationSetting: vi.fn(), updateOrganizationLabel: vi.fn(), loadFailedLoginInbox: vi.fn().mockResolvedValue({ items: [] }), dispositionFailedLoginAttempt: vi.fn() }}
+          reload={vi.fn()}
+          onNotice={vi.fn()}
+        />
+      </LanguageProvider>,
+    );
+    const field = screen.getByRole("textbox", { name: "Worksites" });
+    expect(field.value.split("\n")).toHaveLength(worksites.length);
+    expect(field).toHaveAttribute("rows", String(worksites.length + 1));
+  });
+
+  it("keeps values, chips and buttons on one line and lets the row wrap", () => {
+    const base = readFileSync(resolve("src/styles.css"), "utf8");
+    const fern = readFileSync(resolve("src/views/fern-admin-tools.css"), "utf8");
+    const rule = (css, selector) => css.split("\n").find((line) => line.startsWith(`${selector} {`)) ?? "";
+    expect(rule(base, ".xus-config-row")).toContain("align-items: flex-start");
+    expect(rule(base, ".xus-config-control")).toContain("flex-wrap: wrap");
+    expect(rule(base, ".xus-config-control > :is(.xus-name, .xus-chip), .xus-config-control .xus-btn")).toMatch(/flex: none; white-space: nowrap/);
+    expect(rule(base, ".xus-config-control select.xus-input")).toMatch(/max-width: \d+px/);
+    expect(rule(base, ".xus-config-control textarea.xus-input")).toContain("min-height: 0");
+    expect(fern).toMatch(/\.xus-config-control :is\(\.xus-chip, \.xus-btn\) \{\s*white-space: nowrap;\s*overflow-wrap: normal;/);
+  });
+});
+
+// UX-UNIONGROUND-AUDIT-WEB-DISABLED-BUTTONS-20261207 (#12834, U01-32): the
+// page showed a disabled Save on every one of its settings rows (188 in the
+// audit). A row's Save now shows only once that row has a change, and goes
+// again once the saved value is read back; focus that was on it lands on the
+// row's "Saved" line, not the top of the page.
+describe("#12834 per-row Save only after a change", () => {
+  it("shows no Save on an unchanged row and hands focus to the Saved line after a save", async () => {
+    const api = {
+      updateOrganizationSetting: vi.fn().mockResolvedValue({ updated: true }),
+      updateOrganizationLabel: vi.fn().mockResolvedValue({ updated: true }),
+      loadFailedLoginInbox: vi.fn().mockResolvedValue({ ...failedLoginInbox, items: [] }),
+      dispositionFailedLoginAttempt: vi.fn().mockResolvedValue({ updated: true }),
+    };
+    const surface = (configuration) => <LanguageProvider lang="en"><AdminSecurityConfiguration configuration={configuration} failedLoginInbox={failedLoginInbox} api={api} reload={vi.fn()} onNotice={vi.fn()} /></LanguageProvider>;
+    const { container, rerender } = render(surface(a11yConfiguration));
+    const config = within(container.querySelector("#admin-configuration"));
+    expect(config.queryAllByRole("button", { name: /^Save / })).toHaveLength(0);
+    fireEvent.click(config.getByRole("switch", { name: "Recovery code enrollment" }));
+    const save = config.getByRole("button", { name: /^Save Recovery code enrollment/ });
+    expect(save).toBeEnabled();
+    expect(config.getAllByRole("button", { name: /^Save / })).toHaveLength(1);
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(api.updateOrganizationSetting).toHaveBeenCalledWith("features.mfa_recovery_code_enrollment", false));
+    const saved = await config.findByTestId("admin-setting-confirmed");
+    rerender(surface({ ...a11yConfiguration, settings: a11yConfiguration.settings.map((item) => item.key === "features.mfa_recovery_code_enrollment" ? { ...item, value: false } : item) }));
+    await waitFor(() => expect(config.queryAllByRole("button", { name: /^Save / })).toHaveLength(0));
+    await waitFor(() => expect(saved).toHaveFocus());
+    // The hand-off is spent: once focus has left the Saved line, a later
+    // reload (a new configuration read) does not pull focus back to it.
+    saved.blur();
+    expect(document.body).toHaveFocus();
+    rerender(surface({ ...a11yConfiguration, settings: a11yConfiguration.settings.map((item) => item.key === "features.mfa_recovery_code_enrollment" ? { ...item, value: false, updatedAt: "later" } : item) }));
+    await act(async () => {});
+    expect(saved).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
   });
 });

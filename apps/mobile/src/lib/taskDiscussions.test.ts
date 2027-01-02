@@ -3,16 +3,17 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { taskKey } from '../../../../src/lib/kanban.js';
+import { chapterTasksHref } from './myWorkFilters';
 import { nativeTaskConversationRoute, nativeTaskRoute } from './connectedWorkflowRoutes';
 import { notificationDestination } from './notificationKinds';
 import { appRouteFromRouterPath } from './routes';
 import { countMessageFilters, filterMessageInbox, type MessageInboxItem } from './messageInbox';
 import {
   TASK_DISCUSSION_MESSAGE_LIMIT,
-  countWithTaskDiscussions,
   taskDiscussionScope,
   buildTaskDiscussions,
   filterTaskDiscussions,
+  taskDiscussionChapterNames,
   nativeTaskReference,
   taskDiscussionsFromRows,
   type TaskDiscussionEmbeddedRow,
@@ -43,7 +44,8 @@ describe('task references match the web', () => {
   });
 
   it('shows TASK when either half is missing, never UG- or a broken key', () => {
-    for (const [chapter, number] of [[null, 6], ['', 6], ['fleet', null], ['fleet', 0], ['fleet', 'x'], ['fleet', 1.5]] as const) {
+    const halves: ReadonlyArray<readonly [string | null, number | string | null]> = [[null, 6], ['', 6], ['fleet', null], ['fleet', 0], ['fleet', 'x'], ['fleet', 1.5]];
+    for (const [chapter, number] of halves) {
       expect(nativeTaskReference(chapter, number)).toBe('TASK');
     }
   });
@@ -71,12 +73,12 @@ describe('task discussions in Messages', () => {
       message(goneTask, 12, coordinator, 'removed task'),
     ];
     expect(buildTaskDiscussions(messages, tasks, me)).toEqual([
-      { taskID: harrowTask, title: 'Harrow Bay posting', reference: 'HARROW-BAY-34', latestAt: '2026-11-11T14:09:00.000Z', latestPreview: 'Could you check the posting?', latestFromYou: false },
-      { taskID: fleetTask, title: 'Fleet bay rota', reference: 'FLEET-MAINTENANCE-6', latestAt: '2026-11-11T14:05:00.000Z', latestPreview: 'On it', latestFromYou: true },
+      { taskID: harrowTask, title: 'Harrow Bay posting', chapterID: 'harrow-bay', taskNumber: 34, reference: 'HARROW-BAY-34', latestAt: '2026-11-11T14:09:00.000Z', latestPreview: 'Could you check the posting?', latestFromYou: false },
+      { taskID: fleetTask, title: 'Fleet bay rota', chapterID: 'fleet-maintenance', taskNumber: 6, reference: 'FLEET-MAINTENANCE-6', latestAt: '2026-11-11T14:05:00.000Z', latestPreview: 'On it', latestFromYou: true },
     ]);
   });
 
-  it('reads messages with their task embedded and drops a deleted task row by row (gate G6-8264-2)', () => {
+  it('reads messages with their task embedded and drops a deleted task row by row', () => {
     const embedded = (task: string, minute: number, deleted: string | null, title = 'Harrow Bay posting'): TaskDiscussionEmbeddedRow => ({
       ...message(task, minute, coordinator),
       chapter_tasks: { id: task, title, chapter_id: 'harrow-bay', task_number: 34, deleted_at: deleted },
@@ -102,12 +104,27 @@ describe('task discussions in Messages', () => {
   it('search finds a task discussion by title or reference', () => {
     const items = buildTaskDiscussions([message(harrowTask, 9, coordinator), message(fleetTask, 5, me)], tasks, me);
     expect(filterTaskDiscussions(items, 'posting').map((item) => item.taskID)).toEqual([harrowTask]);
+    expect(filterTaskDiscussions(items, 'Task 6', 'en-US').map((item) => item.taskID)).toEqual([fleetTask]);
+    expect(filterTaskDiscussions(items, 'Tarea 34', 'es-US').map((item) => item.taskID)).toEqual([harrowTask]);
     expect(filterTaskDiscussions(items, 'fleet-maintenance-6').map((item) => item.taskID)).toEqual([fleetTask]);
     expect(filterTaskDiscussions(items, '  ')).toHaveLength(2);
     expect(filterTaskDiscussions(items, 'grievance')).toEqual([]);
   });
 
-  // One search rule for the Messages tab. A task
+  // Tooling ledger 917: the row shows its chapter's name, so typing that name
+  // finds the row; a chapter the person has no membership name for adds nothing.
+  it('search finds a task discussion by the campaign name its row shows', () => {
+    const items = buildTaskDiscussions([message(harrowTask, 9, coordinator), message(fleetTask, 5, me)], tasks, me);
+    const names = taskDiscussionChapterNames([{ chapterID: 'fleet-maintenance', name: ' Cedar Yard Drivers ' }, { chapterID: 'harrow-bay', name: 'Lakeshore Clínicas' }]);
+    expect(names.get('fleet-maintenance')).toBe('Cedar Yard Drivers');
+    expect(filterTaskDiscussions(items, 'cedar yard', 'en-US', names).map((item) => item.taskID)).toEqual([fleetTask]);
+    expect(filterTaskDiscussions(items, 'clinicas', 'es-US', names).map((item) => item.taskID)).toEqual([harrowTask]);
+    expect(filterTaskDiscussions(items, 'cedar yard')).toEqual([]);
+    expect(taskDiscussionChapterNames(null).size).toBe(0);
+    expect(taskDiscussionChapterNames([{ chapterID: 'fleet-maintenance' }]).get('fleet-maintenance')).toBe('');
+  });
+
+  // Tooling ledger 50 (record 9042): one search rule for the Messages tab. A task
   // titled like a channel is found by the same unaccented word, and by its
   // latest message as a direct or channel row is by its preview.
   it('search folds accents and reads the latest message, as the inbox search does', () => {
@@ -121,10 +138,11 @@ describe('task discussions in Messages', () => {
     expect(inbox).toHaveLength(1);
   });
 
-  it('a task notification clears the Messages filter and search once', () => {
+  it('a task notification opens the task filter and clears search once', () => {
     const messages = source('../../app/messages.tsx');
     expect(messages).toContain("const { show } = useLocalSearchParams<{ show?: string }>();");
-    expect(messages).toMatch(/if \(show !== 'tasks'\) return;\s+setFilter\('all'\);\s+setQuery\(''\);\s+router\.setParams\(\{ show: undefined \}\);/);
+    // #13571: the alert lands on the Tasks list in Newest first, whatever layout the person keeps.
+    expect(messages).toMatch(/if \(show !== 'tasks'\) return;\s+setFilter\('task'\);\s+setQuery\(''\);[\s\S]{0,200}?setTaskLanding\(true\);\s+router\.setParams\(\{ show: undefined \}\);/);
   });
 
   it('each row opens the task conversation screen, which checks access itself', () => {
@@ -135,9 +153,8 @@ describe('task discussions in Messages', () => {
     expect(section).toContain('accessibilityRole="button"');
     const messages = source('../../app/messages.tsx');
     expect(messages).toContain('const taskDiscussions = useTaskDiscussions(');
-    expect(messages).toMatch(/const taskSection = mode === 'authenticated' && filter === 'all'\s+\? <TaskDiscussionsSection items=\{shownTaskDiscussions\} failed=\{taskDiscussions.failed\} \/> : null;/);
-    expect(messages).toContain('{!hasStewardDirectGroup ? taskSection : null}');
-    expect(messages).toContain('{hasStewardDirectGroup ? taskSection : null}');
+    expect(messages).toContain('<TaskDiscussionsSection items={shownTaskDiscussions} failed={taskDiscussions.failed} onOpen={openResult} />');
+    expect(messages.indexOf('<TaskDiscussionsSection')).toBeGreaterThan(messages.indexOf('style={styles.feedHead}'));
     expect(messages).toContain('setTaskDiscussionsReload((value) => value + 1);');
   });
 
@@ -155,32 +172,30 @@ describe('task discussions in Messages', () => {
     expect(messages).toContain("mode === 'authenticated' ? taskDiscussionScope(session?.user.id, organizationID, dashboard?.member?.chapterID) : null,");
   });
 
-  it('counts task discussions in the All filter and its spoken count (gate G6-8264 FINAL P2)', () => {
+  it('counts task discussions in both All and their own filter', () => {
     const inbox: MessageInboxItem[] = [
       { key: 'd1', id: 'd1', kind: 'direct', title: 'Alex', meta: '', preview: '', initials: null, unread: 1, timestamp: 0, fallbackTime: '' },
       { key: 'c1', id: 'c1', kind: 'channel', title: 'General', meta: '', preview: '', initials: null, unread: 0, timestamp: 0, fallbackTime: '' },
     ];
-    const counts = countWithTaskDiscussions(countMessageFilters(inbox), 3);
-    expect(counts.all).toBe(5);
+    const counts = countMessageFilters(inbox, 3);
+    expect(counts.task).toBe(3);
+    expect(counts.all).toBe(counts.direct + counts.channel + counts.task);
     expect(counts.direct).toBe(1);
     expect(counts.channel).toBe(1);
     expect(counts.unread).toBe(countMessageFilters(inbox).unread);
-    const messages = source('../../app/messages.tsx');
-    expect(messages).toContain('() => countWithTaskDiscussions(countMessageFilters(inboxItems), taskDiscussions.items.length),');
-    // The badge text and the chip's accessibility value both read filterCounts.
-    expect(messages).toContain('accessibilityValue={{ text: copy.filterCount(key, copy.filters[key], filterCounts[key], selected) }}');
+    expect(filterMessageInbox(inbox, 'task', '')).toEqual([]);
   });
 
-  it('counts task matches in the Messages search result and shows no empty state over them (gate G6-8264-3)', () => {
+  it('counts task matches in the Messages search result and shows no empty state over them', () => {
     const messages = source('../../app/messages.tsx');
-    expect(messages).toContain("() => (filter === 'all' ? filterTaskDiscussions(taskDiscussions.items, query, locale) : []),");
-    expect(messages).toContain('const resultCount = visibleItems.length + shownTaskDiscussions.length;');
-    expect(messages).toContain('{copy.resultCount(resultCount)}</Text>');
-    // The count is announced after the worker's own filter or search change
-    // only (useResultCountAnnouncement.test.ts covers the behaviour).
-    expect(messages).toContain('useResultCountAnnouncement(JSON.stringify([filter, query]), copy.resultCount(resultCount))');
+    expect(messages).toContain('if (filter === \'task\' || filter === \'all\' || view === \'sections\')');
+    expect(messages).toContain("const resultCount = (view === 'sections' ? searchedItems : visibleItems).length + shownTaskDiscussions.length;");
+    expect(messages).toContain('{resultLabel}</Text>');
+    // The count is announced after the worker's own filter, search or layout
+    // change only (useResultCountAnnouncement.test.ts covers the behaviour).
+    expect(messages).toContain('useResultCountAnnouncement(JSON.stringify([filter, activeStripFilter, query, layoutChoices]), resultLabel)');
     expect(messages).toContain('<Text accessibilityLiveRegion={resultCountLiveRegion}');
-    expect(messages).toContain(') : shownTaskDiscussions.length > 0 ? null : (');
+    expect(messages).toContain(') : shownTaskDiscussions.length > 0 || !countKnown ? null : (');
     expect(messages).not.toContain('copy.resultCount(visibleItems.length)');
   });
 });
@@ -192,27 +207,36 @@ describe('task notifications and task titles open what they name', () => {
     expect(notificationDestination('tasks', 'task.assigned')).toBe('/work');
     expect(notificationDestination('tasks')).toBe('/work');
     const service = source('../services/supabase.ts');
-    expect(service.match(/\.select\('id,title,body,kind,copy_key,peer_conversation_id,read_at,created_at'\)/g)).toHaveLength(2);
+    const expectedColumns = 'id,title,body,kind,copy_key,peer_conversation_id,member_conversation_id,organization_id,source_chapter_id,read_at,created_at';
+    const sharedColumns = service.match(/\bconst NOTIFICATION_COLUMNS\s*=\s*'([^']+)'/u)?.[1];
+    const notificationReads = Array.from(
+      service.matchAll(/\.from\('member_notifications'\)\s*\.select\(\s*(?:NOTIFICATION_COLUMNS|'([^']+)')\s*\)/gu),
+      ([, columns]) => columns ?? sharedColumns,
+    );
+    expect(notificationReads).toEqual([expectedColumns, expectedColumns]);
+
+    // Marking a notice read or unread also returns its routing fields.
+    const updatedNotification = service.match(/\.from\('member_notifications'\)\s*\.update\([^;]+?\.select\(\s*(?:NOTIFICATION_COLUMNS|'([^']+)')\s*\)/u);
+    expect(updatedNotification && (updatedNotification[1] ?? sharedColumns)).toBe(expectedColumns);
   });
 
-  it('a task title in the task list opens that task, and is plain text on the task itself', () => {
-    expect(nativeTaskRoute(fleetTask)).toBe(`/feature/tasks?source=${fleetTask}`);
-    const screen = source('../features/LiveLivedInScreens.tsx');
-    expect(screen).toContain('onOpen={sourceID || !onOpenTask ? undefined : () => onOpenTask(task.id)}');
-    expect(screen).toContain('accessibilityHint="Opens this task."');
-    const feature = source('../features/FeatureScreen.tsx');
-    expect(feature).toContain('const openTask = (taskID: string) => { const href = nativeTaskRoute(taskID); if (href) router.push(href as never); };');
-    expect(feature).toContain('<LiveLivedInScreen key={partnerScope} featureKey={featureKey} sourceID={sourceID} onOpenTask={openTask} />');
+  // #13579 area 3: the Chapter tasks list is retired. A link that named one
+  // task on it (/feature/tasks?source=<id>) opens that task's own screen.
+  it('a link to one task on the retired Campaign tasks list opens that task', () => {
+    expect(nativeTaskRoute(fleetTask)).toBe(`/task/${fleetTask}`);
+    expect(chapterTasksHref(fleetTask)).toBe(`/task/${fleetTask}`);
+    expect(chapterTasksHref()).toEqual({ pathname: '/work', params: { scope: 'chapter' } });
+    expect(source('../features/LiveLivedInScreens.tsx')).not.toContain('function LiveTasksScreen');
   });
 
   it('staff Issue work and Issue queue rows open the issue', () => {
-    // #8630: each desk has its own live screen, and every issue card there opens the issue.
-    const feature = source('../features/FeatureScreen.tsx');
+    // #8630: each desk has its own live screen, and every case card there opens the case.
+    const feature = (source('../features/PreviewFeatureScreen.tsx') + source('../features/FeatureScreen.tsx'));
     expect(feature).toContain("if (featureKey === 'steward') return <LiveCaseworkDeskScreen key={partnerScope} />;");
     expect(feature).toContain("if (featureKey === 'coordinator') return <LiveCaseQueueScreen key={partnerScope} />;");
     const live = source('../features/LiveFeatureScreens.tsx');
-    expect(live).toContain('<CaseRowPressable reference={item.reference} visible={[item.status, item.title, item.meta]} onPress={() => { void haptics.select(); onOpen(item.id); }}>');
-    expect(live).toContain('cases.map((item) => <ChapterCaseCard key={item.id} item={item} onOpen={(id) => router.push(`/issue/${id}` as never)} />)');
+    expect(live).toContain('<CaseRowPressable reference={item.reference} visible={[status, title, meta]} onPress={() => { void haptics.select(); onOpen(item.id); }}>');
+    expect(live).toContain('cases.map((item) => <ChapterCaseCard key={item.id} item={item} zone={viewerZone} onOpen={(id) => router.push(`/issue/${id}` as never)} />)');
     expect(live).toContain('const open = (id: string) => router.push(`/issue/${id}` as never);');
   });
 });

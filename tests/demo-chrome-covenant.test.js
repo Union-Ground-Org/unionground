@@ -447,8 +447,8 @@ describe("demo-chrome covenant live-path regressions", () => {
           const [profile] = await response.json();
           document.documentElement.lang = profile.language;
           const labels = profile.language === 'es'
-            ? { member: 'Miembro', coordinator: 'Coordinador' }
-            : { member: 'Member', coordinator: 'Coordinator' };
+            ? { member: 'Miembro', coordinator: 'Coordinador/a de quejas' }
+            : { member: 'Member', coordinator: 'Grievance coordinator' };
           document.querySelector('#profile').textContent = labels[persona];
           return { language: profile.language, label: labels[persona] };
         };
@@ -521,15 +521,15 @@ describe("demo-chrome covenant live-path regressions", () => {
       expect(sequence.secondaryErrors.map((error) => error.phase))
         .toEqual(["failure-screenshot", "context-unroute", "context-close", ...(fault === "menu-stuck" ? ["browser-close"] : [])]);
       expect(report.executionFailure.error).toEqual(sequence.error);
-      expect(report.coverage).toEqual({ missingRows: 126, unrunRows: 126, invalidRows: 0, unexpectedRows: 0 });
-      expect(report.findings.filter((row) => row.rule === "covenant-matrix-incomplete")).toHaveLength(126);
+      expect(report.coverage).toEqual({ missingRows: 144, unrunRows: 144, invalidRows: 0, unexpectedRows: 0 });
+      expect(report.findings.filter((row) => row.rule === "covenant-matrix-incomplete")).toHaveLength(144);
       expect(report.surfaces).toEqual([]);
       const output = log.mock.calls.flat().join("\n");
       expect(output).toContain("STOP welcome Enter");
-      expect(output).toContain("unrun-after-abort=126");
+      expect(output).toContain("unrun-after-abort=144");
       expect(output).not.toContain("observed 0");
       const markdown = await readFile(join(artifactDir, "demo-chrome-covenant.md"), "utf8");
-      expect(markdown).toContain("unrun-after-abort=126");
+      expect(markdown).toContain("unrun-after-abort=144");
       expect(markdown).not.toContain("observed 0");
     } finally {
       process.exitCode = previousExitCode;
@@ -589,8 +589,8 @@ describe("demo-chrome covenant live-path regressions", () => {
   it("exercises member_profiles interception in both languages across persona switches without writes", async () => {
     upstreamProfileMethods.length = 0;
     for (const [language, expectedLabels] of [
-      ["en", ["Member", "Coordinator"]],
-      ["es", ["Miembro", "Coordinador"]],
+      ["en", ["Member", "Grievance coordinator"]],
+      ["es", ["Miembro", "Coordinador/a de quejas"]],
     ]) {
       const context = await newCovenantContext(browser, { viewport, language });
       try {
@@ -1141,16 +1141,16 @@ describe("classifyWelcomeSequence", () => {
     expect(classifyWelcomeSequence(passing(), { viewport })).toEqual([]);
   });
 
-  it("mutation: six duplicate Member hats fail on identity even though the count is six", () => {
+  it("mutation: seven duplicate Member hats fail on identity even though the count is seven", () => {
     const observation = passing();
-    observation.afterDismissal.optionLabels = ["Member", "Member", "Member", "Member", "Member", "Member"];
+    observation.afterDismissal.optionLabels = ["Member", "Member", "Member", "Member", "Member", "Member", "Member"];
     expect(rules(classifyWelcomeSequence(observation, { viewport })))
       .toEqual([DEMO_CHROME_COVENANT_RULES.HAT_OPTIONS_WRONG_IDENTITY]);
   });
 
-  it("mutation: a wrong sixth hat fails on identity", () => {
+  it("mutation: a wrong seventh hat fails on identity", () => {
     const observation = passing();
-    observation.afterDismissal.optionLabels = ["Member", "Steward", "Coordinator", "Advisor", "Admin", "Organizer"];
+    observation.afterDismissal.optionLabels = ["Member", "Steward", "Grievance coordinator", "Regional rep", "Advisor", "Admin", "Organizer"];
     expect(rules(classifyWelcomeSequence(observation, { viewport })))
       .toEqual([DEMO_CHROME_COVENANT_RULES.HAT_OPTIONS_WRONG_IDENTITY]);
   });
@@ -1218,7 +1218,7 @@ describe("classifyWelcomeSequence", () => {
   it("fails an invisible trigger, a short hat list, and a rejected Coordinator selection", () => {
     const observation = passing();
     observation.afterDismissal.triggerOpacity = 0.2;
-    observation.afterDismissal.optionLabels = ["Member", "Steward", "Coordinator"];
+    observation.afterDismissal.optionLabels = ["Member", "Steward", "Grievance coordinator"];
     observation.afterCoordinator = { path: "/m", selected: false };
     expect(rules(classifyWelcomeSequence(observation, { viewport }))).toEqual([
       DEMO_CHROME_COVENANT_RULES.HAT_OPTIONS_INCOMPLETE,
@@ -1285,7 +1285,7 @@ describe("covenant reporting", () => {
 
   it.each(["missing", "duplicate", "wrong-sha", "unattested", "unexpected"])("keeps %s coverage evidence failing independently of abort presentation", (mutant) => {
     const report = { expectedSha: "a".repeat(40), surfaces: completeCoverage() };
-    expect(report.surfaces).toHaveLength(126);
+    expect(report.surfaces).toHaveLength(144);
     expect(classifyCovenantCoverage(report)).toEqual([]);
     if (mutant === "missing") report.surfaces.shift();
     if (mutant === "duplicate") report.surfaces.push({ ...report.surfaces[0] });
@@ -1307,7 +1307,7 @@ describe("covenant reporting", () => {
   it("distinguishes missing rows in an attempted case from cases never started after an abort", () => {
     const first = completeCoverage()[0];
     const report = { surfaces: [], executionFailure: { kind: "geometry" }, geometryCasesStarted: [first] };
-    expect(summarizeCovenantCoverage(report)).toEqual({ missingRows: 126, unrunRows: 124, invalidRows: 0, unexpectedRows: 0 });
+    expect(summarizeCovenantCoverage(report)).toEqual({ missingRows: 144, unrunRows: 142, invalidRows: 0, unexpectedRows: 0 });
   });
 
   it("still closes the context after unroute fails and fails a previously successful attempt", async () => {
@@ -1330,7 +1330,7 @@ describe("covenant reporting", () => {
     ]);
     const markdown = renderCovenantMarkdown({
       status: "failed",
-      baseUrl: "https://app.example.org",
+      baseUrl: "https://demo.example.com",
       expectedSha: "a".repeat(40),
       surfaces: [{ viewport, route: "/m/tasks", language: "en", railState: "expanded", railLabelCount: 20,
         chapterRowCount: 20, chapterNameCount: 20, chapterMetaCount: 20 }],
@@ -1346,7 +1346,7 @@ describe("covenant reporting", () => {
   it("renders a clean pass without a findings table", () => {
     const markdown = renderCovenantMarkdown({
       status: "passed",
-      baseUrl: "https://app.example.org",
+      baseUrl: "https://demo.example.com",
       expectedSha: null,
       surfaces: [],
       findings: [],

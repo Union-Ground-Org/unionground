@@ -9,7 +9,7 @@ const ready = { version: COMPASS_DOCUMENT_RULE_VERSION, status: "ready", rule: "
 const filing = { identity: "Synthetic LM-2 filing", source: "https://example.invalid/filing", year: 2024 };
 const embedding = () => ({ ...ready, body_sha256: sha(body), text: body, text_sha256: sha(body) });
 const source = () => {
-  const value = { source_id: "kb:synthetic-contract", kind: "contract", title: "Artículo 12", ref: "Convenio colectivo", snippet: body };
+  const value = { source_id: "kb:synthetic-contract", kind: "contract", title: "Artículo 12", ref: "Biblioteca de referencia de la campaña", snippet: body };
   value.document_classification = { ...ready, payload_sha256: sha([value.title, value.ref, value.snippet].join("\u001f")) };
   return value;
 };
@@ -17,7 +17,7 @@ const source = () => {
 describe("Compass document receipt boundary", () => {
   it("preserves accented document text for embedding and chat", () => {
     expect(classifiedEmbeddingText(body, embedding())).toBe(body);
-    expect(classifiedCompassSource(source())).toEqual({ title: "Artículo 12", ref: "Convenio colectivo", snippet: body, provenance: "" });
+    expect(classifiedCompassSource(source())).toEqual({ title: "Artículo 12", ref: "Biblioteca de referencia de la campaña", snippet: body, provenance: "", whole: true });
   });
 
   it.each([undefined, null, {}, { ...ready, version: "unrecognized" }, { ...ready, status: "review-required" }, { ...ready, rule: "member-record" }])("refuses unavailable or unknown assurance: %j", (receipt) => {
@@ -44,7 +44,7 @@ describe("Compass document receipt boundary", () => {
     expect(classifiedCompassSource(value)).toBeNull();
   });
 
-  for (const [field, limit] of [["title", 160], ["ref", 120], ["snippet", 400]]) {
+  for (const [field, limit] of [["title", 160], ["ref", 120], ["snippet", 1800]]) {
     it.each([undefined, null, 7, "", "   ", "x".repeat(limit + 1), "text\nwith control", "changed text"])(`refuses malformed or changed source ${field}`, (value) => {
       expect(classifiedCompassSource({ ...source(), [field]: value })).toBeNull();
     });

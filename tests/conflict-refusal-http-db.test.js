@@ -35,7 +35,12 @@ databaseIt("applies under the hosted apply runner's empty search_path", async ()
   const db = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL) });
   await db.connect();
   try {
-    await db.query(`begin isolation level read committed;\nset local search_path='';set local lock_timeout='5s';set local statement_timeout='60s';\n${body}\nrollback;`);
+    // #16131 (20261221067228): today the retaliation scan asks who can open a case, and five read-only helpers stand in
+    // the reviewed trigger inventory through it alone. The body below puts the scan's text of November back, which
+    // reaches none of them, so their entries go first; everything here rolls back.
+    const reachedByTheScan = `delete from private.account_lifecycle_trigger_review where kind='function' and schema_name='private' and table_name=''
+      and pg_catalog.split_part(object_name,'(',1) = any(array['case_words_open','chapter_case_readable','member_case_row_visible','chapter_grievance_steward_scope','engagement_user_in_organization']);`;
+    await db.query(`begin isolation level read committed;\nset local search_path='';set local lock_timeout='5s';set local statement_timeout='60s';\n${reachedByTheScan}\n${body}\nrollback;`);
   } catch (error) {
     await db.query("rollback").catch(() => {});
     throw error;
@@ -147,6 +152,7 @@ databaseIt("refuses a stale RSVP switch and agenda save at once with HTTP 409 ev
     await clean(() => db.query("delete from public.organizations where id=$1", [org]));
     if (userId) await clean(async () => { const removed = await admin.auth.admin.deleteUser(userId); if (removed.error) throw removed.error; });
     await db.end();
+    // eslint-disable-next-line no-unsafe-finally -- a failed cleanup must fail the proof
     if (failures.length) throw new AggregateError(failures, "stale event HTTP proof cleanup failed");
   }
 });

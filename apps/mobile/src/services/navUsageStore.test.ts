@@ -144,7 +144,7 @@ describe('REQ-UG-USAGE-BASED-NAVIGATION-20261001 native ranking', () => {
     const account = readFileSync(join(__dirname, '../../app/(tabs)/account.tsx'), 'utf8');
     expect(account).toContain('<NavUsageResetCard />');
     const component = readFileSync(join(__dirname, '../features/home/NavUsage.tsx'), 'utf8');
-    expect(component).toContain('label="Reset most used"');
+    expect(component).toContain('label={copy.reset}');
     expect(component).toContain('accessibilityRole="button"');
   });
 });

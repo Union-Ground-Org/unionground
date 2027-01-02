@@ -1,36 +1,68 @@
+import { ChannelReplyReader } from '../features/messaging/ReplyThreads.jsx';
+import { TrackAsWorkplaceIssue } from "../features/workplaceIssues/TrackAsWorkplaceIssue.jsx";
 import { useRoutedTab, RoutedTabLink } from "../components/WorkspacePages.jsx";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/Button.jsx";
+import { ArrivalCount, ChartArrival } from "../components/ChartArrival.jsx";
 import { BusyButton, BusyInput } from "../components/BusyControls.jsx";
+import { KeptClashes } from "../components/KeptClashes.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
-import { Bell, BellOff, BookOpen, Bot, Download, Handshake, Landmark, MessageSquareText, Pin, Plus, Scale, ShieldCheck, Trash2 } from "lucide-react";
+import { useDropForms, useFormDoubts, useFormSends, useKeptAgain, useKeptForm } from "../lib/keptDrafts.jsx";
+import { useKeptFields } from "../lib/keptFields.js";
+import { useKeptSharedEdit } from "../lib/keptSharedEdit.js";
+import { Bell, BellOff, BookOpen, Bot, ChevronRight, Download, FileText, Handshake, Landmark, MessageSquareText, Pin, Plus, Scale, ShieldCheck, Trash2 } from "lucide-react";
 import { Dialog } from "../components/Dialog.jsx";
 import { MessageActions } from "../components/MessageActions.jsx";
 import { EmptyState } from "../components/Primitives.jsx";
+import { ChapterSetupLink } from "../components/NoChapterYetNotice.jsx";
+import { Pager } from "../components/Pager.jsx";
 import { StaffAuthoringHint } from "../components/StaffAuthoringHint.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { EARLIER_HISTORY_RECONCILE_MS, useEarlierHistory } from "../features/messaging/earlierHistory.js";
 import { EarlierThreadHistory, usePrependAnchor, withCreatedAt } from "../features/messaging/EarlierThreadHistory.jsx";
 import { withLoadDeadline } from "../lib/loadDeadline.js";
+import { loadOlderChapterDocuments } from "../lib/chapterDocumentHistory.js";
+import { loadOlderChapterThreads } from "../lib/chapterThreadHistory.js";
+import { usePagedList } from "../lib/usePagedQueue.js";
 import { countKey } from "../lib/i18n.js";
-import { formatEasternTimestamp } from "../lib/easternTimestamp.js";
+import { groupEntryZone, useGroupTimeZones, zoneForGroup, zonePlaceLabel } from "../lib/groupTimeZones.js";
+import { UNSET_GROUP_TIME_ZONE, groupTimeZone } from "../lib/zoneTime.js";
+import { SharedEditClashes, ignoreHeldKey, ignoreSecondClick, sharedEditDescription, useStopHold } from "../components/SharedEditClashes.jsx";
+import { sentFor, stamped } from "../lib/sharedFormEdit.js";
+import { SharedEditStop, readStored, sharedEditKeptText, sharedEditStopText, useSharedFormEdit } from "../lib/useSharedFormEdit.js";
+import { loadAccessibleKnowledgeArticles } from "../features/knowledge/knowledgeArticlesApi.js";
+import { checkDocument, documentValues, readDocumentNow } from "../lib/chapterDocumentEdit.js";
 import { postBody, spaceDescription, spaceName, spanishSpaceEdit, spanishValue } from "../lib/bilingualContent.js";
-import { rpcErrorKeyStrict, rpcErrorTextAtRender } from "../lib/rpcErrorText.js";
+import { isSignInRefusal, rpcErrorKeyStrict, rpcErrorTextAtRender, rpcRefusalKey, sharedDemoAccountRefusalKey, sharedDemoPracticeRefusalKey } from "../lib/rpcErrorText.js";
+import { isConfirmedRefusal, isOfflineError, isRequestTimeoutError, isUnansweredWrite, isUnconfirmedWrite } from "../lib/outbox.js";
 import { STAFF_TOOL_ROLES } from "../lib/staffPlanes.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import { KnowledgeWorkspacePanel } from "../features/knowledge/KnowledgeWorkspacePanel.jsx";
+import { ArchivedSpacesPanel } from "../features/messaging/ArchivedSpacesPanel.jsx";
+import { overlayDemoMessages } from "../features/messaging/demoPractice.js";
+import { ChannelMarkUnread } from "../features/messaging/ChannelMarkUnread.jsx";
+import { GuideReader } from "../features/knowledge/GuideReader.jsx";
 import { useAccessibleKnowledgeArticles } from "../features/knowledge/useAccessibleKnowledgeArticles.js";
 import { ChapterFinancePanel } from "../features/finance/ChapterFinancePanel.jsx";
 import { ChapterBudgetPanel } from "../components/ChapterBudgetPanel.jsx";
+import { RecordPartFocus } from "../components/RecordPartFocus.jsx";
 import { OfficerMemberDirectory } from "../components/OfficerMemberDirectory.jsx";
 import { InstitutionalRecordsPanel } from "../features/institutionalRecords/InstitutionalRecordsPanel.jsx";
 import { ChapterAccessPanel } from "../features/chapterAccess/ChapterAccessPanel.jsx";
+import { AdminChapterAccess } from "../features/chapterAccess/FormsWithoutSteward.jsx";
 import { NoticeGlowControl } from "../features/chapterNotices/NoticeGlow.jsx";
 import { ChapterOfficePanel } from "../features/chapterAccess/ChapterOfficePanel.jsx";
 import { ChapterOfficeRoleChoice } from "../features/chapterAccess/ChapterOfficeRoleChoice.jsx";
-import { selectedChapterOfficeRole } from "../lib/chapterOfficeRoles.js";
+import { RosterOfficeGrants, RosterOfficeSend } from "../features/chapterAccess/RosterOffice.jsx";
+import { rosterOfficeEnabled, selectedChapterOfficeRole } from "../lib/chapterOfficeRoles.js";
+import { IntakeByTypeCard } from "../components/charts/IntakeByTypeCard.jsx";
+import { AppFeedbackEntry } from "../features/appFeedback/AppFeedbackEntry.jsx";
+import { useFeedbackOwner } from "../features/appFeedback/useFeedbackOwner.js";
+import { readFeedbackDestination, useFeedbackDestination } from "../features/appFeedback/feedbackDestination.js";
 import { ChapterLeadershipRecoveryCard } from "../features/governance/ChapterLeadershipRecoveryCard.jsx";
-import { localDateTimeInputToIso, localDateTimeInputValue } from "../lib/localDateTime.js";
+import { minuteInstant } from "../lib/localDateTime.js";
+import { typedTimeText } from "../lib/i18n/typedTime.js";
+import { GroupClockNote, GroupInstantInput, unresolvedTime } from "../components/GroupTimeInput.jsx";
 import { ConnectionSuggestions } from "../features/connectionSuggestions/ConnectionSuggestions.jsx";
 import { PartnerOffices } from "../features/connectionSuggestions/PartnerOffices.jsx";
 import { createConnectionAdapter } from "../features/connectionSuggestions/adapter.js";
@@ -38,20 +70,37 @@ import { UnionNetworkNav } from "../features/unionCatalog/UnionNetworkNav.jsx";
 import { unionNetworkCopy } from "../features/unionCatalog/unionNetworkCopy.js";
 import { isDeliveredMessage } from "../features/messaging/sourceTask.js";
 import { useLandOnMessage } from "../features/messaging/useLandOnMessage.js";
+import { ChannelPostModeration, RemovedChannelPost, RemovedTopicTitle, RemoveTopicTitle } from "../features/messaging/ChannelPostModeration.jsx";
+import { ReportedPosts } from "../features/messaging/ReportedPosts.jsx";
+import { channelPostingErrorKey, channelPostingRefusalKey, isRemovedChannelPost, spacesOpenForPosting } from "../features/messaging/channelModeration.js";
+import { useChannelPostRights, useChannelPostingCheck, useChannelRemovals } from "../features/messaging/useChannelModeration.js";
+import { BlockedPostLine } from "../features/messaging/BlockedPostLine.jsx";
+import { followChannelBlocks, officesUnknown, openWithheldPost, shownChannelPosts } from "../features/messaging/blockedChannelPosts.js";
 import { isPermissionRefusal, isSourceGone, mergeLandedMessage } from "../features/connectedWorkflows/landing.js";
 import { ContextualPulseSlot } from "../features/engagement/ContextualPulseSlot.jsx";
 import { PULSE_HUB_THREAD_KINDS } from "../features/engagement/contextualPulse.js";
 import { parseRemindCommand } from "../features/messaging/remindCommand.js";
 import { REMIND_HERE_SWITCH, remindHereRefusal } from "../features/messaging/remindHere.js";
 import { isFeatureEnabled } from "../lib/featureSwitches.js";
-import { formatDateTimeWithZone } from "../lib/i18n/zonedDates.js";
-import { channelSettingFor, isMuteActive, mentionIdsForBody, appendMentionText, orderThreadsForChannel } from "../features/messaging/channelControls.js";
+import { DATE_TIME_WITH_ZONE_OPTIONS, formatDateTimeWithZone, formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { handshakeCounterparty } from "../lib/handshakeCounterparty.js";
+import { channelSettingFor, isChannelControlDisabled, isMuteActive, mentionIdsForBody, nameOnlyMentionsInDraft, appendMentionText, orderThreadsForChannel } from "../features/messaging/channelControls.js";
 import { createChannelControlsApi, useChannelControls } from "../features/messaging/channelControlsApi.js";
 import { ChannelPostBody, ChannelSettingsDialog, MentionPicker, MentionSearchPanel, PinToggle, channelHasAnyControl } from "../features/messaging/ChannelControls.jsx";
 import { ChannelPollCard } from "../components/ChannelPollCard.jsx";
 import AltChapterPage from "../alt/record/AltChapterPage.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
 import "../lib/i18n/features/bilingualContentStrings.js";
 import "../lib/i18n/features/rightsQuestionsStrings.js";
+import "./fern-product-hub.css";
+import "./organizeButtons.css";
+// A thread's status is a chip (Open blue, Resolved
+// green) beside its kind, not a grey word after it.
+import { Chip } from "../components/Chip.jsx";
+import { statusTone } from "../lib/statusTone.js";
+import { duringTypedTextWrite, useStepUpText } from "../lib/stepUpText.js";
+import { operationIntent } from "../lib/operationKey.js";
+import { failSend, formWords } from "../features/messaging/draftSends.js";
 
 const TAB_ICONS = {
   organize: MessageSquareText,
@@ -124,6 +173,11 @@ const HUB_ENUM_KEY = {
     private: "hub.visibility.private",
     organization: "hub.visibility.organization",
   },
+  spaceMemberRole: {
+    creator: "hub.spaceMemberRole.creator",
+    moderator: "hub.spaceMemberRole.moderator",
+    member: "hub.spaceMemberRole.member",
+  },
   threadKind: {
     topic: "hub.kind.topic",
     issue: "hub.kind.issue",
@@ -137,6 +191,11 @@ const HUB_ENUM_KEY = {
     draft: "records.status.draft",
     published: "records.status.published",
     archived: "records.status.archived",
+  },
+  knowledgeStatus: {
+    draft: "hub.knowledge.draft",
+    published: "hub.knowledge.published",
+    retired: "hub.knowledge.retiredStatus",
   },
   intakeCategory: {
     workplace_issue: "hub.category.workplace_issue",
@@ -165,6 +224,20 @@ const HUB_ENUM_KEY = {
     no_member_data: "hub.dataScope.no_member_data",
     aggregate_only: "hub.dataScope.aggregate_only",
   },
+  governanceType: {
+    access: "admin.governanceType.access",
+    correction: "admin.governanceType.correction",
+    export: "admin.governanceType.export",
+    deletion: "admin.governanceType.deletion",
+    retention_question: "admin.governanceType.retention_question",
+  },
+  governanceStatus: {
+    submitted: "admin.governanceStatus.submitted",
+    reviewing: "admin.governanceStatus.reviewing",
+    fulfilled: "admin.governanceStatus.fulfilled",
+    denied: "admin.governanceStatus.denied",
+    cancelled: "admin.governanceStatus.cancelled",
+  },
 };
 
 function hubEnumLabel(t, family, value) {
@@ -172,10 +245,31 @@ function hubEnumLabel(t, family, value) {
   return labelKey ? t(labelKey) : String(value ?? "");
 }
 
+// Hub moments (posts, voice items, record entries) show on the open
+// chapter's clock: the reader's unit clock when it belongs to that chapter,
+// else the chapter's, else the organization's. The hub reads it once and every
+// stamp, including those in its dialogs, takes it from here.
+const HubClockContext = createContext(undefined);
+
+function useHubClock(chapterId) {
+  const zones = useGroupTimeZones()?.zones;
+  const memberClock = zones?.memberClock;
+  return memberClock && memberClock.chapterId === chapterId
+    ? groupTimeZone(memberClock.timeZone) : zoneForGroup(zones, { chapterId });
+}
+
+// The clock a time typed in the hub is read on: the one its stamps show, and
+// null until it is known. In the dialogs it comes through the same context.
+const HubEntryClockContext = createContext(UNSET_GROUP_TIME_ZONE);
+
+function useHubEntryClock(chapterId, shown) {
+  return groupEntryZone(useGroupTimeZones(), chapterId ? { chapterId } : null) && shown;
+}
+
 function HubTimestamp({ value }) {
-  const { lang } = useLang();
-  const stamp = formatEasternTimestamp(value, lang);
-  return stamp ? <time dateTime={stamp.dateTime}>{stamp.text}</time> : null;
+  const { lang, regionalFormats } = useLang();
+  const text = formatGroupMoment(value, lang, useContext(HubClockContext), regionalFormats);
+  return text ? <time dateTime={new Date(value).toISOString()}>{text}</time> : null;
 }
 
 // Renders one <option> per known enum value, in catalogue order, keeping the
@@ -207,30 +301,52 @@ function StatusChip({ status, label }) {
 // shell the hub draws the prototype's chapter page
 // (src/alt/record/AltChapterPage.jsx) around the same sections, staff
 // controls and dialogs; the classic page is unchanged.
+// Whose question to the server an answer belongs to: another person, union or
+// chapter never sees the last one's rights.
+const moderationScopeOf = (data) => JSON.stringify([data.member?.id, data.member?.organizationId, data.member?.chapterId, data.roles || []]);
+
 export function ProductHubView({
+  recordPartRequest = 0,
+  feedbackLogin,
   alt = false,
   onOpenHome = null,
   data,
   chapterSwitch = null,
+  chapterWrite = (start) => start(),
   onAssistant,
   onCreateSpace,
   onCreateThread,
   onSendPost,
+  practicePosts = null,
   onReadSpace = null,
+  onUnreadSpace = null,
   onCreateIntake,
+  intakePractice = false,
+  intakePracticeVisit = null,
   onTriageIntake,
   onConvertIntake,
+  onTrackIntakeAsWorkplaceIssue = null,
+  onOpenWorkplaceIssue = null,
   onCreateDocument,
   onSaveKnowledge,
   onRetireKnowledge,
   onCreateRecord,
   onUpdateSpace,
+  // The stored space and document, read just before an edit is saved.
+  onLoadSpace = null,
+  onLoadDocument = null,
+  onLoadRecord = null,
+  onRestoreArchivedSpace,
   onUpdateDocument,
+  onRestoreDocument,
+  // Ledger 1142 (3): reads the Library again after a stale-row restore refusal.
+  onDocumentsStale = null,
   onUpdateRecord,
   onCreateHandshake,
   onUpdateHandshake = null,
   onCreateGovernance,
   onRetryGovernance = null,
+  onRetryIntake = null,
   onGenerateDataExport = unavailableLifecycleAction,
   onDeleteAccount = unavailableLifecycleAction,
   onDeleteIndeterminateClose = () => {},
@@ -241,10 +357,16 @@ export function ProductHubView({
   onSetSpaceMember,
   messagingApi = null,
   renderConnectedActions = null,
+  // The member, organization and chapter this page reads for, and the
+  // live chapter switch (null, "loading" or "error"), as the events desk gets
+  // them. The older-threads list and its pending opening follow both.
+  scope = "",
+  chapterTransition = null,
   onNotice = () => {},
   notificationOpenIntent = null,
   staffAccess,
   triageAccess,
+  groupStepApi = null,
   knowledgeClient = null,
   knowledgeAdminAccess = false,
   knowledgeHealthAccess = false,
@@ -252,25 +374,39 @@ export function ProductHubView({
   // reads need an organization-wide grant; App says whether the worn role has
   // one. Absent, the library follows the page's staff access as before.
   knowledgeStaffAccess = null,
+  // The worn role is a chapter Steward's, without an organization-wide grant.
+  knowledgeStewardFiles = false,
   onKnowledgeChanged = null,
   institutionalClient = null,
   leadershipApi = null,
   onOpenSettings = null,
   connectionClient = null,
   connectionActor = null,
+  noticePractice = false,
   connectionPreview = false,
   onSelectOfficeRole = null,
+  rosterInvite = null,
   preview = false,
   focus = null,
   // REQ-UG-CONTEXTUAL-PULSE-PRODUCT-TRIGGERS-20261001: { client,
   // configuration } for the quick check on topic, issue and decision threads.
   pulse = null,
   channelControlsClient = null,
+  replyThreadsClient = null,
 }) {
+  // What this page has sent for each item, for the forms opened again on it.
+  const [sentHere] = useState(() => new Map());
   const { t, lang } = useLang();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const hubClock = useHubClock(data.member?.chapterId || null);
+  const hubEntryClock = useHubEntryClock(data.member?.chapterId || null, hubClock);
+  const replyScopeKey = JSON.stringify([data.member?.id, data.member?.organizationId, data.member?.chapterId, data.roles, scope]);
   const network = unionNetworkCopy(lang);
   const [tab, setTab] = useRoutedTab("hub", "organize");
   const [knowledgeRefreshEpoch, setKnowledgeRefreshEpoch] = useState(0);
+  // Counts saves and archives made from the Library editor, so the Knowledge
+  // workspace reloads its separately fetched review list after them.
+  const [libraryKnowledgeWrites, setLibraryKnowledgeWrites] = useState(0);
   const [knowledgeReviewScope, setKnowledgeReviewScope] = useState({ scopeKey: "", chapterId: "" });
   // Destructive-operation lock. While this tree's account-deletion request is
   // unresolved (in flight, or returned indeterminate), nothing above the
@@ -302,6 +438,31 @@ export function ProductHubView({
     // incoming === current); foreign values are refused while locked.
     acceptApplied: (incoming, current) => !destructiveDialogLockRef.current || Object.is(incoming, current),
   });
+  // Tooling ledger 430: track the active Hub mount and a
+  // monotonic dialog visit token so a late write completion or refusal from a
+  // departed mount, changed scope, replaced dialog, or reopened same-ID dialog
+  // never calls setDialog (which broadcasts its own ref even when unchanged)
+  // or announces over the current view.
+  const hubMountedRef = useRef(false);
+  const dialogVisitRef = useRef(0);
+  const lastDialogVisitKeyRef = useRef(null);
+  const chapterTransitionRef = useRef(chapterTransition);
+  chapterTransitionRef.current = chapterTransition;
+  const dialogIdentity = dialog ? `${dialog.type}:${hubDialogTarget(dialog) ?? ""}` : null;
+  useLayoutEffect(() => {
+    if (lastDialogVisitKeyRef.current !== dialogIdentity) {
+      lastDialogVisitKeyRef.current = dialogIdentity;
+      dialogVisitRef.current += 1;
+    }
+  }, [dialogIdentity]);
+  // Said after the save, once the dialog has closed.
+  const announceKept = (kept) => { if (kept) onNotice(`${t("hub.saved")}. ${kept}`, null, { stay: true }); };
+  const closeDialogFor = (opened) => () => {
+    if (!hubMountedRef.current || !sameHubDialog(selectionRef.current.dialog, opened)) return;
+    dialogVisitRef.current += 1;
+    setPinError(null);
+    setDialog(null);
+  };
   // Every panel-driven open funnels through this guard, so a future opener
   // cannot bypass the lock by construction. The dialogs' own onClose handlers
   // keep the raw setter: while the lock is held the only mounted dialog is
@@ -320,8 +481,34 @@ export function ProductHubView({
   const [landing, setLanding] = useState(null);
   const [landed, setLanded] = useState(null);
   const [landingStatus, setLandingStatus] = useState(null);
+  const [dialogNotice, setDialogNotice] = useState(null);
+  const [pinError, setPinError] = useState(null);
   const landingRun = useRef(0);
   const landingTarget = useRef(null);
+  const channelScope = `${data.member?.id || ""}:${data.member?.organizationId || ""}:${data.member?.chapterId || ""}`;
+  const hubScope = scope ? `${scope}\u001f${channelScope}` : channelScope;
+  const feedbackKey = JSON.stringify([hubScope, feedbackLogin, connectionActor?.selectedHat || "member"]);
+  const feedbackClient = useFeedbackOwner(institutionalClient, data.member?.id, feedbackLogin, tab === "voice" ? feedbackKey : null);
+  const readDestination = useCallback(() => readFeedbackDestination(institutionalClient), [institutionalClient]);
+  const routed = useFeedbackDestination(tab === "voice" && institutionalClient ? feedbackKey : null, readDestination);
+  const { checking, settled, retry } = routed;
+  // The fixture preview has no server, so its topic never moves.
+  const destination = institutionalClient ? routed.destination : "chapter";
+  useEffect(() => {
+    if (tab !== "voice") return undefined;
+    const active = () => { if (!document.hidden) retry(); };
+    window.addEventListener("focus", active);
+    window.addEventListener("pageshow", active);
+    document.addEventListener("visibilitychange", active);
+    return () => {
+      window.removeEventListener("focus", active);
+      window.removeEventListener("pageshow", active);
+      document.removeEventListener("visibilitychange", active);
+    };
+  }, [tab, retry]);
+  const scopeNow = useRef(hubScope);
+  scopeNow.current = hubScope;
+  const [landingCopy, setLandingCopy] = useState("linkedSource");
   const linkedThreadHandled = useRef(null);
   const cancelLanding = useCallback(() => {
     landingRun.current += 1;
@@ -331,14 +518,16 @@ export function ProductHubView({
   const openDialog = useCallback((next) => {
     if (destructiveDialogLockRef.current) return;
     cancelLanding();
+    dialogVisitRef.current += 1;
+    setDialogNotice(null);
+    setPinError(null);
     setDialog(next);
   }, [cancelLanding, setDialog]);
   // REQ-UG-CHANNEL-CONTROLS-RESTORED-20261001: per-channel notification
   // choices, pinning, mentions and mention search. No client (preview, or no
   // organization) means no control is offered at all.
   const channelApi = useMemo(() => createChannelControlsApi(channelControlsClient), [channelControlsClient]);
-  const channelScope = `${data.member?.id || ""}:${data.member?.organizationId || ""}:${data.member?.chapterId || ""}`;
-  const { controls: channelControls, applySetting: applyChannelSetting } = useChannelControls(channelApi, channelScope);
+  const { controls: channelControls, applySetting: applyChannelSetting, reload: reloadChannelControls } = useChannelControls(channelApi, channelScope);
   // Server-confirmed pin changes, applied over the loaded snapshot until the
   // next refresh carries them.
   const [pinOverrides, setPinOverrides] = useState({});
@@ -346,10 +535,11 @@ export function ProductHubView({
   const sourceProduct = data.product;
   const product = useMemo(() => {
     if (!sourceProduct) return {};
-    if (Object.keys(pinOverrides).length === 0) return sourceProduct;
+    const activeSpaces = (sourceProduct.spaces || []).filter((space) => !space.archived_at);
+    if (Object.keys(pinOverrides).length === 0 && activeSpaces.length === (sourceProduct.spaces || []).length) return sourceProduct;
     return {
       ...sourceProduct,
-      spaces: (sourceProduct.spaces || []).map((space) => ({
+      spaces: activeSpaces.map((space) => ({
         ...space,
         threads: (space.threads || []).map((thread) => Object.prototype.hasOwnProperty.call(pinOverrides, thread.id)
           ? { ...thread, pinned_at: pinOverrides[thread.id] }
@@ -357,24 +547,52 @@ export function ProductHubView({
       })),
     };
   }, [pinOverrides, sourceProduct]);
-  const toggleThreadPin = useCallback(async (thread, pinned) => {
-    if (!channelApi || pinBusy) return;
-    setPinBusy(true);
-    try {
-      const result = await channelApi.setPinned(thread.id, pinned);
-      setPinOverrides((current) => ({ ...current, [thread.id]: result?.pinnedAt ?? null }));
-      onNotice(t(pinned ? "channelControls.pinned" : "channelControls.unpinned"));
-    } catch {
-      onNotice(t("channelControls.pinFailed"));
-    } finally {
-      setPinBusy(false);
-    }
-  }, [channelApi, onNotice, pinBusy, t]);
   const loadedThreads = useMemo(() => (product.spaces || []).flatMap((space) => space.threads || []), [product.spaces]);
-  const selectedThread = dialog?.type === "threadDetail"
-    ? loadedThreads.find((thread) => thread.id === dialog.thread.id)
-      || (landed?.threadId === dialog.thread.id ? landed.thread : null)
-      || dialog.thread
+  const readerId = data.member?.id ?? null;
+  const prevHubScopeRef = useRef({ hubScope, readerId });
+  const hubScopeChanged = prevHubScopeRef.current.hubScope !== hubScope;
+  const hubScopeFenced = Boolean(chapterTransition) || hubScopeChanged;
+  // &: fence thread and document dialogs in the same render as a
+  // chapter/scope switch or live chapterTransition, and reconcile non-hydrated
+  // threads and documents against fresh product refreshes so omitted rows close
+  // cleanly while routine refreshes preserve open dialogs and unsaved input.
+  const olderFenced = (stamp) => stamp !== undefined && (Boolean(chapterTransition) || stamp !== hubScope);
+  const threadDialogFenced = dialog?.type === "threadDetail" && (hubScopeFenced || olderFenced(dialog.thread?.olderScope));
+  const shownLanded = landed && !hubScopeFenced && !olderFenced(landed.olderScope) ? landed : null;
+  const rawSpaces = sourceProduct?.spaces ?? null;
+  const rawDocuments = sourceProduct?.documents ?? null;
+  const itemDialogKey = dialog?.type === "threadDetail"
+    ? `thread:${dialog.thread?.id ?? ""}`
+    : dialog?.type === "documentDetail"
+      ? `documentDetail:${dialog.document?.id ?? ""}`
+      : dialog?.type === "documentEdit"
+        ? `documentEdit:${dialog.item?.id ?? ""}`
+        : null;
+  const dialogBaselineRef = useRef({ key: null, spaces: null, documents: null });
+  const sameDialogBaseline = itemDialogKey !== null && dialogBaselineRef.current.key === itemDialogKey;
+  const liveThread = dialog?.type === "threadDetail" && !threadDialogFenced
+    ? loadedThreads.find((thread) => thread.id === dialog.thread?.id) || null
+    : null;
+  const isHydratedThread = dialog?.type === "threadDetail" && Boolean(shownLanded?.threadId && shownLanded.threadId === dialog.thread?.id);
+  const threadOmittedOnRefresh = dialog?.type === "threadDetail"
+    && !threadDialogFenced
+    && sameDialogBaseline
+    && rawSpaces !== dialogBaselineRef.current.spaces
+    && !liveThread
+    && !isHydratedThread;
+  const selectedThread = dialog?.type === "threadDetail" && !threadDialogFenced && !threadOmittedOnRefresh
+    ? liveThread || (isHydratedThread ? shownLanded.thread : null) || dialog.thread
+    : null;
+  const liveDocument = (dialog?.type === "documentDetail" || dialog?.type === "documentEdit") && !hubScopeFenced
+    ? (product.documents || []).find((item) => item.id === (dialog.type === "documentDetail" ? dialog.document?.id : dialog.item?.id)) || null
+    : null;
+  const documentOmittedOnRefresh = (dialog?.type === "documentDetail" || dialog?.type === "documentEdit")
+    && !hubScopeFenced
+    && sameDialogBaseline
+    && rawDocuments !== dialogBaselineRef.current.documents
+    && !liveDocument;
+  const selectedDocument = (dialog?.type === "documentDetail" || dialog?.type === "documentEdit") && !hubScopeFenced && !documentOmittedOnRefresh
+    ? liveDocument || (dialog.type === "documentDetail" ? dialog.document : dialog.item)
     : null;
   const readSpaceId = selectedThread?.space_id;
   useEffect(() => {
@@ -383,10 +601,20 @@ export function ProductHubView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readSpaceId]);
 
-  const selectedIntake = dialog?.type === "intakeTriage"
-    ? (product.intake || []).find((item) => item.id === dialog.reportId) || dialog.report
-    : null;
   const canStaff = staffAccess ?? (data.roles || []).some((role) => STAFF_ROLES.has(role));
+  // A channel that takes nothing from this person is offered nowhere a
+  // new topic is started; the thread says why before they type.
+  const moderationScope = moderationScopeOf(data);
+  const postingCheck = useChannelPostingCheck(messagingApi, product.spaces,
+    JSON.stringify([moderationScope, messagingApi?.pollScope]), selectedThread?.space_id);
+  const postingRules = postingCheck.rules;
+  const openSpaces = spacesOpenForPosting(product.spaces, postingRules);
+  // Only the chapter's Admin may send a two-sided handshake request;
+  // a President asks the Admin from their own desk page instead.
+  const canRequestHandshake = canStaff && (data.roles || []).includes("admin");
+  // The insert stamps the current chapter even for a private space.
+  const spaceNeedsChapter = data.member?.chapterId === "" || data.member?.chapterId === null;
+  const canSetUpChapter = connectionActor?.selectedHat === "admin" && data.member?.organizationRoles?.includes("admin");
   const knowledgeDriveOperationAccess = canStaff
     && (data.member?.organizationRoles || []).some((role) => DRIVE_OPERATION_ROLES.has(role));
   const knowledgeStaff = knowledgeStaffAccess ?? canStaff;
@@ -426,12 +654,18 @@ export function ProductHubView({
     ? product
     : { ...product, compassKnowledge: knowledgeArticles };
   const canTriageIntake = triageAccess ?? (data.roles || []).some((role) => ["steward", "coordinator"].includes(role));
+  const selectedIntake = dialog?.type === "intakeTriage" && canTriageIntake && !product.intakeUnavailable
+    ? (product.intake || []).find((item) => item.id === dialog.reportId)
+    : null;
+  useEffect(() => {
+    if (dialog?.type === "intakeTriage" && !selectedIntake) setDialog(null);
+  }, [dialog, selectedIntake, setDialog]);
   const focusDeepLinkHandled = useRef(null);
   const documentDeepLinkHandled = useRef(null);
   const intakeDeepLinkHandled = useRef(null);
   const driveCallbackHandled = useRef(false);
   const [driveOutcome, setDriveOutcome] = useState("");
-  const tabs = ["organize", "voice", "library", "record", "partners", ...(canStaff && connectionActor ? ["connections"] : []), "governance"];
+  const tabs = ["organize", "voice", "library", "record", "partners", ...(canStaff && connectionActor && connectionActor.selectedHat !== "regional_rep" ? ["connections"] : []), "governance"];
   // The handshake screen also lists catalogue offices with no chapter yet.
   const partnerChapterId = connectionActor?.chapterId || null;
   const partnerAdapter = useMemo(() => connectionClient ? createConnectionAdapter(connectionClient, connectionActor?.selectedHat) : null,
@@ -468,8 +702,8 @@ export function ProductHubView({
     const reader = data.member?.id ?? null;
     setPendingFocus((current) => current?.intent === intent
       ? current
-      : { intent, threadId: focus.threadId, postId: focus.postId ?? null, reader, dialog: selectionRef.current.dialog, tab: selectionRef.current.tab });
-  }, [data.member?.id, focus]);
+      : { intent, threadId: focus.threadId, postId: focus.postId ?? null, replyRootId: focus.replyRootId ?? null, replyScope: replyScopeKey, readyToReply: Boolean(focus.readyToReply), reader, dialog: selectionRef.current.dialog, tab: selectionRef.current.tab });
+  }, [data.member?.id, focus, replyScopeKey]);
 
   // What is open right now, readable from an async answer: a dialog opened, or a
   // tab chosen, by hand while a hydration was in flight supersedes it.
@@ -477,28 +711,189 @@ export function ProductHubView({
   selectionRef.current = { dialog, tab };
   const landedRef = useRef(null);
   landedRef.current = landed;
-  useEffect(() => () => { landingRun.current += 1; }, []);
-  // Hydrated rows are read under one reader's row security. When the signed-in
-  // member changes, whatever is in flight is void, and nothing hydrated for the
-  // previous reader may be shown to the next: not the rows, and not the thread
-  // dialog that was opened from them.
-  const readerId = data.member?.id ?? null;
-  const readerRef = useRef(readerId);
   useEffect(() => {
-    if (readerRef.current === readerId) return;
-    readerRef.current = readerId;
+    hubMountedRef.current = true;
+    return () => {
+      hubMountedRef.current = false;
+      dialogVisitRef.current += 1;
+      landingRun.current += 1;
+    };
+  }, []);
+  // Hydrated rows and item-bound thread/document dialogs belong to one scope
+  // and reader. When the member, organization, or chapter changes, or a live
+  // chapterTransition starts, cancel in-flight hydration and close open
+  // thread/document dialogs so stale chapter content cannot stay clickable.
+  const announceHubDialogClosed = useCallback((key, role = "alert") => {
+    setDialogNotice({ key, role });
+    onNotice(t(key));
+  }, [onNotice, t]);
+  const closeDialogOnStaleRefusal = useCallback((visit, startedScope, opened, unavailableKey, permissionKey, cause) => {
+    if (
+      !hubMountedRef.current
+      || dialogVisitRef.current !== visit
+      || scopeNow.current !== startedScope
+      || Boolean(chapterTransitionRef.current)
+      || !sameHubDialog(selectionRef.current.dialog, opened)
+    ) return false;
+    if (!isStaleScopeRefusal(cause)) return false;
+    // The channel's own posting rule refused the post. The person still
+    // reads the thread, so it stays open with what they typed.
+    if (channelPostingErrorKey(cause)) return false;
+    const key = String(cause?.code) === "42501" ? permissionKey : unavailableKey;
+    dialogVisitRef.current += 1;
+    if (opened?.type === "threadDetail" && landedRef.current?.threadId === opened.thread?.id) {
+      setLanded(null);
+      setLanding(null);
+    }
+    setDialog(null);
+    announceHubDialogClosed(key, "alert");
+    return true;
+  }, [announceHubDialogClosed, setDialog]);
+  const sendsOf = useFormSends();
+  // A new channel, topic, report, document or data request sent again after a
+  // lost answer is the same one.
+  const createOnce = async (kind, create, fields) => {
+    const sends = sendsOf(`hub:${kind}:new`);
+    const intent = operationIntent(kind, fields);
+    // A channel is found again by its name, a topic by its id, the rest by a key.
+    const again = sends.canRepeat(intent);
+    const key = sends.begin(intent);
+    try {
+      const created = await create(fields, kind === "space" ? again : key);
+      sends.confirm(intent);
+      return created;
+    } catch (error) {
+      if (failSend(sends, intent, error)) throw Object.assign(error, { sendAgain: true });
+      throw error;
+    }
+  };
+  // `keepsWords`: the dialog hears of the refusal too, so what was typed in it
+  // is not taken for sent.
+  const wrapStaleWrite = (opened, unavailableKey, permissionKey, fn, { keepsWords = false } = {}) => (...args) => {
+    const writeVisit = dialogVisitRef.current;
+    const startedScope = scopeNow.current;
+    try {
+      const result = fn(...args);
+      if (result && typeof result.then === "function") {
+        return result.catch((cause) => {
+          if (closeDialogOnStaleRefusal(writeVisit, startedScope, opened, unavailableKey, permissionKey, cause) && !keepsWords) return undefined;
+          throw cause;
+        });
+      }
+      return result;
+    } catch (cause) {
+      if (closeDialogOnStaleRefusal(writeVisit, startedScope, opened, unavailableKey, permissionKey, cause) && !keepsWords) return undefined;
+      throw cause;
+    }
+  };
+  // `kept` is said only once the write went through: a refusal that closes the
+  // dialog says its own sentence, and nothing was saved.
+  const documentWrite = (opened, id, action) => wrapStaleWrite(opened, "hub.documentClosedUnavailable", "hub.documentClosedPermission", async (fields, kept = "") => {
+    const saved = await onUpdateDocument(id, fields, action);
+    announceKept(kept);
+    return saved;
+  });
+  const toggleThreadPin = useCallback(async (thread, pinned, opened = selectionRef.current.dialog) => {
+    if (!channelApi || pinBusy) return;
+    const writeVisit = dialogVisitRef.current;
+    const startedScope = scopeNow.current;
+    setPinBusy(true);
+    setPinError(null);
+    try {
+      const result = await channelApi.setPinned(thread.id, pinned);
+      if (!hubMountedRef.current || scopeNow.current !== startedScope) return;
+      setPinOverrides((current) => ({ ...current, [thread.id]: result?.pinnedAt ?? null }));
+      if (dialogVisitRef.current === writeVisit && sameHubDialog(selectionRef.current.dialog, opened)) {
+        onNotice(t(pinned ? "channelControls.pinned" : "channelControls.unpinned"));
+      }
+    } catch (cause) {
+      if (
+        !hubMountedRef.current
+        || scopeNow.current !== startedScope
+        || dialogVisitRef.current !== writeVisit
+        || !sameHubDialog(selectionRef.current.dialog, opened)
+      ) return;
+      if (!isThreadPinServerError(cause)) {
+        if (isThreadPinPermissionRefusal(cause)) {
+          if (closeDialogOnStaleRefusal(writeVisit, startedScope, opened, "hub.threadClosedUnavailable", "channelControls.pinPermissionClosed", cause)) {
+            void reloadChannelControls();
+          }
+          return;
+        }
+        if (isThreadPinUnavailableRefusal(cause)) {
+          closeDialogOnStaleRefusal(writeVisit, startedScope, opened, "hub.threadClosedUnavailable", "hub.threadClosedUnavailable", { code: "22023" });
+          return;
+        }
+        if (isChannelControlDisabled(cause)) {
+          void reloadChannelControls();
+        }
+      }
+      const key = threadPinErrorKey(cause);
+      setPinError({ threadId: thread.id, key });
+      onNotice(t(key));
+    } finally {
+      if (hubMountedRef.current) setPinBusy(false);
+    }
+  }, [channelApi, closeDialogOnStaleRefusal, onNotice, pinBusy, reloadChannelControls, t]);
+  const prevTransitionRef = useRef(chapterTransition);
+  useEffect(() => {
+    const before = prevHubScopeRef.current;
+    const prevTransition = prevTransitionRef.current;
+    prevHubScopeRef.current = { hubScope, readerId };
+    prevTransitionRef.current = chapterTransition;
+    const scopeDidChange = before.hubScope !== hubScope;
+    const readerDidChange = before.readerId !== readerId;
+    const transitionStarted = Boolean(chapterTransition) && prevTransition !== chapterTransition;
+    if (!scopeDidChange && !transitionStarted) return;
+    dialogVisitRef.current += 1;
     landingRun.current += 1;
-    const open = selectionRef.current.dialog;
-    if (open?.type === "threadDetail" && landedRef.current?.threadId === open.thread?.id) setDialog(null);
+    landingTarget.current = null;
     setLanding(null);
     setLanded(null);
     setLandingStatus(null);
-    // A handoff latched for the previous reader is void with everything else
-    // that was read under her row security.
-    setPendingFocus(null);
-  }, [readerId, setDialog]);
-  const hydrateThread = useCallback((threadTarget, postTarget) => {
-    landingTarget.current = { threadId: threadTarget, postId: postTarget };
+    setPinError(null);
+    if (scopeDidChange || transitionStarted) setPendingFocus(null);
+    const open = selectionRef.current.dialog;
+    if (readerDidChange) {
+      setDialogNotice(null);
+      if (isHubScopedItemDialog(open) && !destructiveDialogLockRef.current) {
+        setDialog((current) => (isHubScopedItemDialog(current) ? null : current));
+      }
+      return;
+    }
+    if (isHubScopedItemDialog(open) && !destructiveDialogLockRef.current) {
+      setDialog((current) => (isHubScopedItemDialog(current) ? null : current));
+      announceHubDialogClosed("hub.dialogClosedChapterSwitch", "status");
+    }
+  }, [announceHubDialogClosed, chapterTransition, hubScope, readerId, setDialog]);
+  useEffect(() => {
+    if (!itemDialogKey || hubScopeFenced) {
+      dialogBaselineRef.current = { key: null, spaces: null, documents: null };
+      return;
+    }
+    if (threadOmittedOnRefresh) {
+      if (!destructiveDialogLockRef.current) {
+        setDialog((current) => (sameHubDialog(current, dialog) ? null : current));
+        announceHubDialogClosed("hub.threadClosedUnavailable", "alert");
+      }
+      return;
+    }
+    if (documentOmittedOnRefresh) {
+      if (!destructiveDialogLockRef.current) {
+        setDialog((current) => (sameHubDialog(current, dialog) ? null : current));
+        announceHubDialogClosed("hub.documentClosedUnavailable", "alert");
+      }
+      return;
+    }
+    dialogBaselineRef.current = { key: itemDialogKey, spaces: rawSpaces, documents: rawDocuments };
+  }, [announceHubDialogClosed, dialog, documentOmittedOnRefresh, hubScopeFenced, itemDialogKey, rawDocuments, rawSpaces, setDialog, threadOmittedOnRefresh]);
+  // copy: the notice's wording family. A link names "the linked
+  // conversation"; an older thread opened from Organize names "the thread".
+  const hydrateThread = useCallback((threadTarget, postTarget, copy = "linkedSource", replyIntent = null) => {
+    // An older thread is stamped with the scope it was asked for in.
+    const olderScope = copy === "hub.organize.olderThread" ? scopeNow.current : undefined;
+    landingTarget.current = { threadId: threadTarget, postId: postTarget, copy, replyIntent };
+    setLandingCopy(copy);
     const run = ++landingRun.current;
     const startedWith = selectionRef.current;
     setLandingStatus("loading");
@@ -520,11 +915,12 @@ export function ProductHubView({
         setLandingStatus(null);
         return;
       }
-      setLanded({ threadId: thread.id, thread, post: result.post ?? null });
+      setLanded({ threadId: thread.id, thread, post: result.post ?? null, olderScope });
       setLandingStatus(null);
       setTab("organize");
       // The shared dialog value carries only the thread's frame, never its posts.
-      setDialog({ type: "threadDetail", thread: { id: thread.id, space_id: thread.space_id, title: thread.title, kind: thread.kind, status: thread.status } });
+      setDialog({ type: "threadDetail", replyRootId: replyIntent?.replyRootId, replyScope: replyIntent?.replyScope, readyToReply: replyIntent?.readyToReply, thread: { id: thread.id, space_id: thread.space_id, title: thread.title, kind: thread.kind, status: thread.status,
+        ...(olderScope === undefined ? {} : { olderScope }) } });
       if (postTarget) setLanding({ threadId: thread.id, postId: postTarget });
     }).catch((error) => {
       if (run !== landingRun.current) return;
@@ -533,7 +929,7 @@ export function ProductHubView({
   }, [messagingApi, setDialog, setTab]);
   const retryLanding = useCallback(() => {
     const target = landingTarget.current;
-    if (target && messagingApi?.loadChannelLanding) hydrateThread(target.threadId, target.postId);
+    if (target && messagingApi?.loadChannelLanding) hydrateThread(target.threadId, target.postId, target.copy, target.replyIntent);
   }, [hydrateThread, messagingApi]);
   // The latched handoff, resolved. The snapshot wins when it carries the thread;
   // otherwise the hub asks the server for that one thread, exactly as the
@@ -562,13 +958,13 @@ export function ProductHubView({
     focusDeepLinkHandled.current = pendingFocus.intent;
     setPendingFocus(null);
     if (!known) {
-      hydrateThread(pendingFocus.threadId, pendingFocus.postId);
+      hydrateThread(pendingFocus.threadId, pendingFocus.postId, "linkedSource", pendingFocus);
       return;
     }
     // This opening supersedes any link still being hydrated.
     cancelLanding();
     setTab("organize");
-    setDialog({ type: "threadDetail", thread: known });
+    setDialog({ type: "threadDetail", thread: known, replyRootId: pendingFocus.replyRootId, replyScope: pendingFocus.replyScope, readyToReply: pendingFocus.readyToReply });
     setLanding(pendingFocus.postId ? { threadId: known.id, postId: pendingFocus.postId } : null);
   }, [cancelLanding, dialog, focus, hydrateThread, loadedThreads, messagingApi, pendingFocus, readerId, setDialog, setTab, tab]);
   // `?thread=<id>&post=<id>` (the channel-post source link) opens that exact
@@ -630,7 +1026,7 @@ export function ProductHubView({
     intakeDeepLinkHandled.current = reportId;
     if (destructiveDialogLockRef.current) return;
     setTab("voice");
-    if (canTriageIntake) setDialog({ type: "intakeTriage", reportId, report });
+    if (canTriageIntake) setDialog({ type: "intakeTriage", reportId });
   }, [canTriageIntake, product.intake, setDialog, setTab]);
 
   useEffect(() => {
@@ -661,18 +1057,27 @@ export function ProductHubView({
       <div className="hub2-tabs" role="group" aria-label={t("hub.sections")}>
         {tabs.map((id) => {
           const Icon = TAB_ICONS[id];
-          return <RoutedTabLink group="hub" value={id} type="button" className="hub2-tab" aria-pressed={tab === id} key={id} onClick={() => setTab(id)}><Icon size={15} />{id === "connections" ? network("connections") : t(`hub.tab.${id}`)}</RoutedTabLink>;
+          return <RoutedTabLink group="hub" value={id} type="button" className="hub2-tab" aria-pressed={tab === id} key={id} onClick={() => { setDialogNotice(null); setTab(id); }}><Icon size={15} />{id === "connections" ? network("connections") : t(`hub.tab.${id}`)}</RoutedTabLink>;
         })}
       </div>
     </>
   );
   const sections = (
     <>
+      {dialogNotice && (
+        <div className="hub2-landing-notice" role={dialogNotice.role}>
+          <strong>{t(dialogNotice.key)}</strong>
+          <div className="hub2-landing-notice__actions">
+            <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => setDialogNotice(null)}>{t("linkedMessage.dismiss")}</button>
+          </div>
+        </div>
+      )}
+
       {/* A link that names a thread or post this hub cannot show says so, instead
           of leaving the ordinary hub up as if the link had worked. */}
       {landingStatus && (
         <div className="hub2-landing-notice" role={landingStatus === "loading" ? "status" : "alert"}>
-          <strong>{t(`linkedSource.${landingStatus}`)}</strong>
+          <strong>{t(landingCopy === "linkedSource" ? `linkedSource.${landingStatus}` : `${landingCopy}.${landingStatus}`)}</strong>
           {landingStatus !== "loading" && (
             <div className="hub2-landing-notice__actions">
               {landingStatus === "failed" && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={retryLanding}>{t("linkedMessage.retry")}</button>}
@@ -684,7 +1089,7 @@ export function ProductHubView({
 
       <div className="hub2-body">
         {tab === "organize" && channelApi && channelControls.switches.mentionSearch && (
-          <MentionSearchPanel t={t} lang={lang} api={channelApi}
+          <MentionSearchPanel timeZone={hubClock} t={t} lang={lang} api={channelApi}
             onRemind={messagingApi?.remind ? (hit, remindAt) => messagingApi.remind("channel", hit.postId, remindAt) : null}
             onOpenPost={(hit) => {
             const known = loadedThreads.find((thread) => thread.id === hit.threadId);
@@ -696,11 +1101,24 @@ export function ProductHubView({
             }
           }} />
         )}
-        {tab === "organize" && <>{leadershipApi && <ChapterLeadershipRecoveryCard api={leadershipApi} onOpenSettings={onOpenSettings} />}<OrganizePanel product={product} canStaff={canStaff} canCreateThread={canStaff} t={t} onOpen={openDialog} channelControls={channelApi ? channelControls : null} /></>}
-        {tab === "voice" && <VoicePanel product={product} canTriage={canTriageIntake} t={t} onOpen={openDialog} />}
+        {tab === "organize" && canStaff && !preview && <ReportedPosts api={messagingApi} scope={moderationScope} onNotice={onNotice} onDecided={() => messagingApi?.refreshChannels?.()} />}
+        {tab === "organize" && <>
+          {leadershipApi && <ChapterLeadershipRecoveryCard api={leadershipApi} onOpenSettings={onOpenSettings} />}
+          <OrganizePanel key={channelScope} product={product} canStaff={canStaff} spaceNeedsChapter={spaceNeedsChapter}
+            canSetUpChapter={canSetUpChapter} canCreateThread={canStaff} postingRules={postingRules} t={t} onOpen={openDialog}
+            channelControls={channelApi ? channelControls : null} archiveClient={channelControlsClient}
+            chapterId={data.member?.chapterId} archivedPreviewRows={preview ? sourceProduct?.archivedSpaces || [] : null}
+            onRestoreArchivedSpace={onRestoreArchivedSpace}
+            olderThreadScope={chapterTransition ? null : scope}
+            onOpenOlderThread={messagingApi?.loadChannelLanding ? (older) => hydrateThread(older.id, null, "hub.organize.olderThread") : null} />
+        </>}
+        {tab === "voice" && <VoicePanel key={feedbackKey} onRetryIntake={onRetryIntake} product={product} canTriage={canTriageIntake} countClient={institutionalClient} groupStepApi={groupStepApi} t={t} onOpen={openDialog} destination={destination} checking={checking} settled={settled} retry={retry} intakePractice={intakePractice}
+          feedbackClient={feedbackClient} feedbackScope={{ organizationId: data.member?.organizationId || null, chapterId: data.member?.chapterId || null, role: connectionActor?.selectedHat || "member" }} />}
         {tab === "library" && <>
           <UnionNetworkNav current="resources" staff={canStaff} admin={connectionActor?.selectedHat === "admin"} />
-          <LibraryPanel product={libraryProduct} canStaff={canStaff} knowledgePhase={knowledgePhase} t={t} onOpen={openDialog} />
+          <LibraryPanel key={`${channelScope}:${canStaff}:${connectionActor?.selectedHat || ""}`}
+            product={libraryProduct} canStaff={canStaff} knowledgePhase={knowledgePhase} t={t} onOpen={openDialog}
+            documentClient={knowledgeClient} chapterId={data.member?.chapterId} />
           {(knowledgeClient || preview) && <KnowledgeWorkspacePanel
             key={`knowledge-workspace:${knowledgeIdentityScope}`}
             client={knowledgeClient}
@@ -709,39 +1127,50 @@ export function ProductHubView({
             canAdmin={knowledgeAdminAccess}
             canDriveOperate={knowledgeDriveOperationAccess}
             canHealth={knowledgeHealthAccess}
+            canReadStewardFiles={knowledgeStewardFiles}
             articles={knowledgeArticles}
             driveOutcome={driveOutcome}
             onKnowledgeChanged={refreshKnowledgeSurfaces}
+            libraryWrites={libraryKnowledgeWrites}
             collectionChapterId={knowledgeChapterId}
             reviewChapterId={selectedKnowledgeChapterId}
             onReviewChapterChange={selectKnowledgeReviewChapter}
+            onNotice={onNotice}
           />}
         </>}
+        {/* /m/organize/record?part=roles or part=budget opens The record at that part. */}
+        {tab === "record" && <RecordPartFocus request={recordPartRequest} part={new URLSearchParams(window.location.search).get("part")} />}
         {tab === "record" && (institutionalClient
           ? <>
-              <InstitutionalRecordsPanel key={`records:${data.member?.id}:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient} fallbackRecords={product.records || []} canStaff={canStaff || ["secretary", "records"].includes(selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat))} onNotice={onNotice} openIntent={notificationOpenIntent} />
-              {["admin", "vp"].includes(connectionActor?.selectedHat) && <ChapterAccessPanel key={`access:${data.member?.id}:${channelScope}`} client={institutionalClient} chapterId={data.member?.chapterId} />}
-              <ChapterOfficeRoleChoice roles={data.roles} selectedHat={connectionActor?.selectedHat} onSelect={onSelectOfficeRole} />
+              <InstitutionalRecordsPanel key={`records:${data.member?.id}:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient} fallbackRecords={product.records || []} canStaff={canStaff || ["secretary", "records"].includes(selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat))} chapterWrite={chapterWrite} onNotice={onNotice} openIntent={notificationOpenIntent} timeZone={hubClock} entryZone={hubEntryClock} />
+              {/* The Admin's panel also says where forms wait that no Steward can read; a President cannot assign a new one. */}
+              {connectionActor?.selectedHat === "admin" && <AdminChapterAccess key={`access:${data.member?.id}:${channelScope}`} client={institutionalClient} chapterId={data.member?.chapterId} chapterName={data.member?.chapterName === data.member?.chapterId ? "" : data.member?.chapterName} chapterWrite={chapterWrite} onNotice={onNotice} />}
+              {connectionActor?.selectedHat === "vp" && <ChapterAccessPanel key={`access:${data.member?.id}:${channelScope}`} client={institutionalClient} chapterId={data.member?.chapterId} chapterName={data.member?.chapterName === data.member?.chapterId ? "" : data.member?.chapterName} chapterWrite={chapterWrite} onNotice={onNotice} />}
+              {/* The roster officer, only while its held switch is on. Administrators name one; the officer sends roster invitations into this chapter. */}
+              {/* Off (held, or turned off by the organization) it shows only people still holding the office, to remove them. */}
+              {connectionActor?.selectedHat === "admin" && <RosterOfficeGrants key={`roster-office:${data.member?.id}:${channelScope}`} client={institutionalClient} chapterId={data.member?.chapterId} switchOn={rosterOfficeEnabled(data.organizationConfiguration)} />}
+              <ChapterOfficeRoleChoice roles={data.roles} selectedHat={connectionActor?.selectedHat} onSelect={onSelectOfficeRole} configuration={data.organizationConfiguration} />
+              {rosterOfficeEnabled(data.organizationConfiguration) && selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat) === "roster" && <RosterOfficeSend key={`roster-send:${data.member?.id}:${channelScope}`} inviteMember={rosterInvite} chapterId={data.member?.chapterId} chapterName={data.member?.chapterName} />}
               {/* REQ-UG-CHAPTER-NOTICE-GLOW-COLOURS-20261113 (#8627): the chapter's notice colour, offered
                   only when the server says this person can publish the chapter's announcements. */}
               {(canStaff || ["secretary", "records"].includes(selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat))) && <NoticeGlowControl key={`notice-glow:${data.member?.id}:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient} chapterId={data.member?.chapterId} />}
-              {(canStaff || ["secretary", "records"].includes(selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat))) && <ChapterOfficePanel key={`office:${data.member?.id}:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient} chapterId={data.member?.chapterId} role={selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat)} onNotice={onNotice} />}
+              {(canStaff || ["secretary", "records"].includes(selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat))) && <ChapterOfficePanel key={`office:${data.member?.id}:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient} chapterId={data.member?.chapterId} role={selectedChapterOfficeRole(data.roles, connectionActor?.selectedHat)} practice={noticePractice} chapterWrite={chapterWrite} onNotice={onNotice} />}
               <ChapterFinancePanel key={`finance:${data.member?.id}:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient}
                 scope={{ organizationId: data.member?.organizationId, chapterId: data.member?.chapterId }} memberId={data.member?.id}
                 canAuthor={["admin", "treasurer"].includes(connectionActor?.selectedHat)} />
               <ChapterBudgetPanel key={`budget:${channelScope}:${connectionActor?.selectedHat}`} client={institutionalClient}
                 canAuthor={["admin", "vp", "treasurer"].includes(connectionActor?.selectedHat)}
+                writerHat={["admin", "treasurer"].includes(connectionActor?.selectedHat)}
                 scope={{ organizationId: data.member?.organizationId, chapterId: data.member?.chapterId }} />
               {/* Secretary-Treasurers hold no staff hat: their member directory
-                  and export sit beside the budget their office opens. Renders
-                  nothing unless the database grants the read. */}
-              <OfficerMemberDirectory key={`directory:${channelScope}`} client={institutionalClient} />
+                  sits beside the budget their office opens, without the export. Renders nothing unless the database grants the read. */}
+              <OfficerMemberDirectory key={`directory:${channelScope}`} client={institutionalClient} rosterOffice={rosterOfficeEnabled(data.organizationConfiguration)} />
             </>
           : <RecordPanel product={product} canStaff={canStaff} t={t} onOpen={openDialog} />)}
-        {tab === "partners" && <><UnionNetworkNav current="handshakes" staff={canStaff} admin={connectionActor?.selectedHat === "admin"} /><PartnersPanel product={product} canStaff={canStaff} currentChapterId={data.member?.chapterId} preview={preview} t={t} onOpen={openDialog} onUpdateHandshake={onUpdateHandshake} />
+        {tab === "partners" && <><UnionNetworkNav current="handshakes" staff={canStaff} admin={connectionActor?.selectedHat === "admin"} /><PartnersPanel product={product} canStaff={canStaff} canRequest={canRequestHandshake} currentChapterId={data.member?.chapterId} preview={preview} t={t} onOpen={openDialog} onUpdateHandshake={onUpdateHandshake} />
           {canStaff && partnerChapterId && (partnerAdapter || connectionPreview) && <PartnerOffices key={partnerChapterId} adapter={partnerAdapter} chapterId={partnerChapterId} selectedHat={connectionActor?.selectedHat} lang={lang} preview={connectionPreview} />}</>}
         {tab === "connections" && canStaff && connectionActor && <ConnectionSuggestions client={connectionClient} actor={connectionActor} preview={connectionPreview} lang={lang} organizationConfiguration={data?.organizationConfiguration ?? null} />}
-        {tab === "governance" && <GovernancePanel product={product} t={t} onOpen={openDialog} onGenerateDataExport={onGenerateDataExport} onRetry={onRetryGovernance} />}
+        {tab === "governance" && <GovernancePanel product={product} preview={preview} t={t} onOpen={openDialog} onGenerateDataExport={onGenerateDataExport} onRetry={onRetryGovernance} />}
       </div>
     </>
   );
@@ -750,38 +1179,58 @@ export function ProductHubView({
       {dialog?.type === "channelSettings" && channelApi && (
         <ChannelSettingsDialog t={t} lang={lang} space={dialog.space} controls={channelControls} api={channelApi} onSaved={applyChannelSetting} onClose={() => setDialog(null)} />
       )}
-      {dialog?.type === "space" && <SpaceDialog t={t} onClose={() => setDialog(null)} onSave={onCreateSpace} />}
-      {dialog?.type === "spaceEdit" && <SpaceDialog t={t} item={dialog.item} onClose={() => setDialog(null)} onSave={(fields) => onUpdateSpace(dialog.item.id, spanishSpaceEdit(fields, dialog.item), false)} onArchive={() => onUpdateSpace(dialog.item.id, dialog.item, true)} />}
+      {dialog?.type === "space" && !spaceNeedsChapter && <SpaceDialog t={t} chapterWrite={chapterWrite} onClose={() => setDialog(null)} onSave={(fields) => createOnce("space", onCreateSpace, fields)} />}
+      {dialog?.type === "spaceEdit" && <SpaceDialog memory={sentHere} key={dialog.item?.id} t={t} item={dialog.item} chapterWrite={chapterWrite} onLoad={onLoadSpace} onKept={announceKept} onNotice={onNotice} onClose={closeDialogFor(dialog)} onSave={(fields, seen) => onUpdateSpace(dialog.item.id, { ...fields, seen }, false)} onArchive={(fields, seen) => onUpdateSpace(dialog.item.id, { ...fields, seen }, true)} />}
       {dialog?.type === "spaceMembers" && <SpaceMembersOpen t={t} space={dialog.space} onClose={() => setDialog(null)} onList={onListSpaceMembers} onSearch={onSearchSpaceMembers} onSet={onSetSpaceMember} />}
-      {dialog?.type === "thread" && <ThreadDialog t={t} spaces={product.spaces || []} initialSpaceId={dialog.spaceId} onClose={() => setDialog(null)} onSave={onCreateThread} />}
+      {dialog?.type === "thread" && <ThreadDialog t={t} spaces={openSpaces} initialSpaceId={dialog.spaceId} onClose={() => setDialog(null)} onSave={(fields) => createOnce("thread", onCreateThread, fields)} onEmptied={() => sendsOf("hub:thread:new").clear()} />}
       {/* onCreateTask is passed only to staff. Chapter tasks are a staff-only
-          surface (owner decision, 2026-07-27) and the insert policy behind it
+          surface and the insert policy behind it
           is staff-only too, so an ungated button offered every member an action
           the database would refuse — and refused it AFTER they had written a
           thread reply and pressed it. Gating at the prop rather than inside the
           dialog keeps the check in one place with the other five. */}
-      {dialog?.type === "threadDetail" && (
+      {dialog?.type === "threadDetail" && !threadDialogFenced && dialog.replyRootId && replyThreadsClient && selectedThread && !chapterTransition && dialog.replyScope === replyScopeKey && (
+        <ChannelReplyReader client={replyThreadsClient}
+          scope={replyScopeKey}
+          rootId={dialog.replyRootId} channelId={selectedThread.space_id} threadId={selectedThread.id}
+          title={selectedThread.title} readyToReply={dialog.readyToReply} practicePosts={practicePosts?.get(selectedThread.id)}
+          messagingApi={messagingApi} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.type === "threadDetail" && !threadDialogFenced && selectedThread && !(dialog.replyRootId && replyThreadsClient) && (
         <ThreadDetail
           key={selectedThread?.id}
           t={t}
           thread={selectedThread}
+          practicePosts={practicePosts?.get(selectedThread?.id)}
           currentUserId={data.member?.id}
-          onClose={() => setDialog(null)}
-          onSend={onSendPost}
-          onCreateTask={canStaff ? onCreateTask : null}
+          onClose={closeDialogFor(dialog)}
+          markUnread={<ChannelMarkUnread key={`${scope}:${data.member?.id}`} client={connectionClient} thread={selectedThread} viewerId={data.member?.id}
+            refreshToken={product} channelBlocks={product.channelBlocks}
+            onMarkUnread={onUnreadSpace} onMarked={() => setDialog((current) => current?.thread?.id === selectedThread?.id ? null : current)} />}
+          onSend={onSendPost ? wrapStaleWrite(dialog, "hub.threadClosedUnavailable", "hub.threadClosedPermission", onSendPost, { keepsWords: true }) : onSendPost}
+          onCreateTask={canStaff && onCreateTask ? wrapStaleWrite(dialog, "hub.threadClosedUnavailable", "hub.threadClosedPermission", onCreateTask) : null}
           workstream={(data.workstreams || [])[0]?.name || FALLBACK_WORKSTREAM}
           messagingApi={messagingApi}
+          moderationScope={moderationScope}
+          postingCheck={postingCheck}
+          mayRemoveTitle={Boolean(postingRules[selectedThread?.space_id]?.maySet)}
+          titleRemoval={postingRules[selectedThread?.space_id]?.removedTitles?.[selectedThread?.id]}
           renderConnectedActions={renderConnectedActions}
           focusPostId={landing?.threadId === selectedThread?.id ? landing.postId : null}
-          landedPost={landed?.threadId === selectedThread?.id ? landed.post : null}
+          landedPost={shownLanded?.threadId === selectedThread?.id ? shownLanded.post : null}
+          channelBlocks={product.channelBlocks}
+          channelBlocksUnknown={Boolean(product.channelBlocksUnknown) || officesUnknown(product.channelBlocks, selectedThread?.chapter_id)}
           onNotice={onNotice}
           actorId={data.member?.id}
           pulse={preview ? null : pulse}
           remindHereHint={canStaff && Boolean(messagingApi?.remindHere) && isFeatureEnabled(data?.organizationConfiguration, REMIND_HERE_SWITCH, true)}
           channelApi={channelApi}
           channelControls={channelControls}
-          onTogglePin={channelApi && channelControls.canPin ? toggleThreadPin : null}
+          channelSpace={(product.spaces || []).find((space) => space.id === selectedThread?.space_id)}
+          onChannelSetting={applyChannelSetting}
+          onTogglePin={channelApi && channelControls.canPin ? (thread, pinned) => toggleThreadPin(thread, pinned, dialog) : null}
           pinBusy={pinBusy}
+          pinError={pinError?.threadId === selectedThread?.id ? pinError.key : ""}
           mentionStaffScope={(data.roles || []).some((role) => MENTION_STAFF_ROLES.has(role))}
           membersSpace={canStaff ? (product.spaces || []).find((space) => space.id === selectedThread?.space_id && space.visibility === "private") || null : null}
           onListSpaceMembers={onListSpaceMembers}
@@ -789,65 +1238,99 @@ export function ProductHubView({
           onSetSpaceMember={onSetSpaceMember}
         />
       )}
-      {dialog?.type === "intake" && <IntakeDialog t={t} onClose={() => setDialog(null)} onSave={onCreateIntake} />}
+      {dialog?.type === "intake" && <IntakeDialog key={intakePractice ? `practice:${intakePracticeVisit}:${hubScope}:${connectionActor?.selectedHat}` : feedbackKey}
+        t={t} practice={intakePractice} onClose={() => { sendsOf("hub:intake:new").clear(); setDialog(null); }} onSave={(fields) => createOnce("intake", onCreateIntake, fields)} onEmptied={() => sendsOf("hub:intake:new").clear()} destination={destination} checking={checking} retry={retry} />}
       {dialog?.type === "intakeTriage" && selectedIntake && (
         <IntakeTriageDialog
           report={selectedIntake}
           owners={data.intakeOwners || []}
-          spaces={product.spaces || []}
+          spaces={openSpaces}
+          hasSpaces={Boolean(product.spaces?.length)}
           t={t}
-          onClose={() => setDialog(null)}
+          onClose={closeDialogFor(dialog)}
           onTriage={onTriageIntake}
           onConvert={onConvertIntake}
+          onTrackWorkplaceIssue={onTrackIntakeAsWorkplaceIssue}
+          onOpenWorkplaceIssue={onOpenWorkplaceIssue}
         />
       )}
-      {dialog?.type === "document" && <DocumentDialog t={t} onClose={() => setDialog(null)} onSave={onCreateDocument} />}
-      {dialog?.type === "documentDetail" && <DocumentDetail document={dialog.document} t={t} canStaff={canStaff} onEdit={() => setDialog({ type: "documentEdit", item: dialog.document })} onClose={() => setDialog(null)} />}
-      {dialog?.type === "documentEdit" && <DocumentDialog t={t} item={dialog.item} onClose={() => setDialog(null)} onSave={(fields) => onUpdateDocument(dialog.item.id, fields, "save")} onRepublish={(fields) => onUpdateDocument(dialog.item.id, fields, "republish")} onArchive={(fields) => onUpdateDocument(dialog.item.id, fields, "archive")} />}
-      {dialog?.type === "knowledge" && <KnowledgeDialog
+      {dialog?.type === "document" && <DocumentDialog t={t} chapterWrite={chapterWrite} onClose={() => setDialog(null)} onSave={(fields) => createOnce("document", onCreateDocument, fields)} onEmptied={() => sendsOf("hub:document:new").clear()} />}
+      {dialog?.type === "documentDetail" && selectedDocument && <DocumentDetail
+        key={selectedDocument.id}
+        document={selectedDocument}
+        t={t}
+        canStaff={canStaff}
+        onEdit={() => setDialog({ type: "documentEdit", item: selectedDocument })}
+        onRestore={onRestoreDocument ? wrapStaleWrite(dialog, "hub.documentRestoreUnavailable", "hub.documentRestoreForbidden", () => onRestoreDocument(selectedDocument)) : null}
+        onStale={onDocumentsStale}
+        onClose={closeDialogFor(dialog)}
+      />}
+      {dialog?.type === "documentEdit" && selectedDocument && <DocumentDialog memory={sentHere}
+        key={selectedDocument.id}
+        t={t}
+        item={selectedDocument}
+        chapterWrite={chapterWrite}
+        onLoad={onLoadDocument}
+        onNotice={onNotice}
+        onClose={closeDialogFor(dialog)}
+        onSave={documentWrite(dialog, selectedDocument.id, "save")}
+        onRepublish={documentWrite(dialog, selectedDocument.id, "republish")}
+        onArchive={documentWrite(dialog, selectedDocument.id, "archive")}
+      />}
+      {dialog?.type === "knowledge" && <KnowledgeDialog memory={sentHere}
+        key={dialog.article?.id || "new"}
         article={dialog.article || null}
         chapterId={dialog.article?.chapterId || knowledgeChapterId || null}
         preview={preview}
         t={t}
-        onClose={() => setDialog(null)}
+        onLoad={knowledgeClient ? async (id) => (await loadAccessibleKnowledgeArticles(knowledgeClient, { chapterId: dialog.article?.chapterId || null })).find((article) => article.id === id) ?? null : null}
+        onKept={announceKept}
+        onNotice={onNotice}
+        onClose={closeDialogFor(dialog)}
         onSave={async (fields) => {
           const saved = await onSaveKnowledge(fields);
           invalidateKnowledgeSnapshot();
+          setLibraryKnowledgeWrites((count) => count + 1);
           return saved;
         }}
         onRetire={async (articleId, chapterId) => {
           const retired = await onRetireKnowledge(articleId, chapterId);
           invalidateKnowledgeSnapshot();
+          setLibraryKnowledgeWrites((count) => count + 1);
           return retired;
         }}
       />}
       {dialog?.type === "record" && <RecordDialog t={t} onClose={() => setDialog(null)} onSave={onCreateRecord} />}
-      {dialog?.type === "recordEdit" && <RecordDialog t={t} item={dialog.item} onClose={() => setDialog(null)} onSave={(fields) => onUpdateRecord(dialog.item.id, fields, false)} onArchive={() => onUpdateRecord(dialog.item.id, { recordType: dialog.item.record_type, title: dialog.item.title, body: dialog.item.body, occurredAt: dialog.item.occurred_at }, true)} />}
+      {dialog?.type === "recordEdit" && <RecordDialog key={dialog.item?.id} t={t} item={dialog.item} onLoad={onLoadRecord} onKept={announceKept} onNotice={onNotice} onClose={closeDialogFor(dialog)} onSave={(fields) => onUpdateRecord(dialog.item.id, fields, false)} onArchive={(fields) => onUpdateRecord(dialog.item.id, fields, true)} />}
       {dialog?.type === "handshake" && <HandshakeDialog t={t} orgs={product.partnerOrgs || []} onClose={() => setDialog(null)} onSave={onCreateHandshake} />}
-      {dialog?.type === "governance" && <GovernanceDialog t={t} onClose={() => setDialog(null)} onSave={onCreateGovernance} />}
+      {dialog?.type === "governance" && <GovernanceDialog t={t} onClose={() => setDialog(null)} onSave={(fields) => createOnce("data-request", onCreateGovernance, fields)} onEmptied={() => sendsOf("hub:data-request:new").clear()} />}
+      {dialog?.type === "guide" && <GuideReader article={dialog.article} onClose={closeDialogFor(dialog)} />}
       {dialog?.type === "deleteAccount" && <DeleteAccountDialog t={t} onClose={() => setDialog(null)} onDelete={onDeleteAccount} passwordReauth={deletionPasswordReauth} onIndeterminateClose={onDeleteIndeterminateClose} onDestructiveLockChange={setDestructiveDialogLock} sessionHold={sessionHold} />}
     </>
   );
 
   if (alt) {
+    const chapterPage = <AltChapterPage
+      data={data}
+      product={product}
+      chapterSwitch={chapterSwitch}
+      onOpenThread={(thread) => openDialog({ type: "threadDetail", thread })}
+      onOpenDocument={(document) => openDialog({ type: "documentDetail", document })}
+      onAssistant={onAssistant}
+      onOpenHome={onOpenHome}
+      workspace={<div className="hub2 ug-rec-hub">{sectionTabs}{sections}</div>}
+      fern={fern}
+    />;
     return (
-      <>
-        <AltChapterPage
-          data={data}
-          product={product}
-          chapterSwitch={chapterSwitch}
-          onOpenThread={(thread) => openDialog({ type: "threadDetail", thread })}
-          onOpenDocument={(document) => openDialog({ type: "documentDetail", document })}
-          onAssistant={onAssistant}
-          onOpenHome={onOpenHome}
-          workspace={<div className="hub2 ug-rec-hub">{sectionTabs}{sections}</div>}
-        />
+      <HubClockContext.Provider value={hubClock}><HubEntryClockContext.Provider value={hubEntryClock}>
+        {fern ? <div className="fern-alt-chapter">{chapterPage}</div> : chapterPage}
         <div className="ug-legacy">{dialogs}</div>
-      </>
+      </HubEntryClockContext.Provider></HubClockContext.Provider>
     );
   }
 
   return (
+    <HubClockContext.Provider value={hubClock}><HubEntryClockContext.Provider value={hubEntryClock}>
     <div className="screen hub2">
       <header className="hub2-ph">
         <div className="hub2-ph__copy">
@@ -857,16 +1340,23 @@ export function ProductHubView({
           <p className="hub2-ph__sub">{t("hub2.sub")}</p>
         </div>
         {onAssistant && (
-          <button type="button" className="hub2-ph__assist" aria-label={t("header.assistant")} onClick={onAssistant}>
+          <button type="button" className="hub2-ph__assist" aria-label={t("header.assistant")} title={t("header.assistant")} onClick={onAssistant}>
             <Bot size={18} />
           </button>
         )}
       </header>
       {chapterSwitch}
       {sectionTabs}
+      {fern && tab === "organize" && product.spaces?.length > 0 && (
+        <ChartArrival as="dl" name="fern-hub-topics" className="fern-hub-figures" aria-label={t("hub.fern.figures")}>
+          <div><dt>{t("hub.fern.spaces")}</dt><dd><ArrivalCount value={product.spaces.length} /></dd></div>
+          <div><dt>{t("hub.fern.threads")}</dt><dd><ArrivalCount value={loadedThreads.length} index={1} /></dd></div>
+        </ChartArrival>
+      )}
       {sections}
       {dialogs}
     </div>
+    </HubEntryClockContext.Provider></HubClockContext.Provider>
   );
 }
 
@@ -882,43 +1372,84 @@ function PanelHead({ title, sub, action, onAction }) {
   );
 }
 
-function OrganizePanel({ product, canStaff, canCreateThread, t, onOpen, channelControls = null }) {
+function OrganizePanel({ product, canStaff, spaceNeedsChapter, canSetUpChapter, canCreateThread, postingRules = {}, t, onOpen, channelControls = null,
+  archiveClient, chapterId, archivedPreviewRows, onRestoreArchivedSpace, onOpenOlderThread = null, olderThreadScope = null }) {
   const { lang } = useLang();
-  const pinningOn = Boolean(channelControls?.switches.channelPinning);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const spaces = usePagedList(product.spaces || [], 4);
+  const canCreateSpace = canStaff && !spaceNeedsChapter;
+  const showChapterGuidance = canStaff && spaceNeedsChapter;
+  const hasArchive = canCreateSpace && chapterId && onRestoreArchivedSpace && (archiveClient || archivedPreviewRows);
+  const showingArchive = Boolean(hasArchive && archiveOpen);
   return <section className="hub2-panel">
-    <PanelHead title={t("hub.organize.title")} sub={t("hub.organize.sub")} action={t("hub.newSpace")} onAction={canStaff ? () => onOpen({ type: "space" }) : null} />
+    <PanelHead title={t("hub.organize.title")} sub={t("hub.organize.sub")} action={t("hub.newSpace")} onAction={canCreateSpace && !showingArchive ? () => onOpen({ type: "space" }) : null} />
+    {hasArchive && <button type="button" className="hub2-btn hub2-btn--ghost" aria-expanded={showingArchive}
+      onClick={() => setArchiveOpen(!archiveOpen)}>{t(showingArchive ? "hub.spaceArchiveBack" : "hub.spaceArchive")}</button>}
+    {showingArchive ? <ArchivedSpacesPanel client={archiveClient} chapterId={chapterId} previewRows={archivedPreviewRows}
+      onRestore={onRestoreArchivedSpace} t={t} lang={lang} /> : <>
+    {showChapterGuidance && <EmptyState>
+      <strong>{t("hub.spaceNeedsChapter")}</strong>
+      {canSetUpChapter ? <ChapterSetupLink /> : <p>{t("hub.spaceChapterHelp")}</p>}
+    </EmptyState>}
+    {spaces.total > 0 && product.chapterThreadLimit > 0 && <p className="hub2-panel-head__sub" role="status">{t("hub.organize.threadLimit", { limit: product.chapterThreadLimit })}</p>}
+    {/* Hidden while a chapter switch is unresolved, and keyed by the scope and
+        every thread of this visit's window, so a switch or any change in the
+        window's membership clears the older rows, their cursors and a read
+        still on its way. The ids are sorted (a fresh array from map), so a
+        reply that only reorders the window keeps the open page. */}
+    {spaces.total > 0 && archiveClient && onOpenOlderThread && olderThreadScope !== null && product.chapterThreadWindow?.length > 0
+      && <OlderChapterThreads key={`${olderThreadScope}|${product.chapterThreadWindow.map((row) => row.id).sort().join(",")}`}
+        client={archiveClient} window={product.chapterThreadWindow} spaces={product.spaces || []} t={t} onOpenThread={onOpenOlderThread} />}
     {/* REQ-UG-FIRST-CLICK-AND-DEAD-CONTROLS-20261030: an officer
         acting as Member saw New space and New thread vanish once spaces
         existed, with no way back; the switch stays offered above the list. */}
-    {(product.spaces || []).length > 0 && !canStaff && <StaffAuthoringHint item="spaces" buttonClassName="hub2-btn hub2-btn--ghost" wearableOnly />}
-    {(product.spaces || []).length === 0 ? <EmptyState><strong>{t("hub.emptySpaces")}</strong><p>{t("hub.emptySpacesBody")}</p>{!canStaff && <StaffAuthoringHint item="spaces" buttonClassName="hub2-btn hub2-btn--ghost" />}</EmptyState> :
-      product.spaces.map((space) => <article className="hub2-card hub2-card--flush" key={space.id}>
-        <div className="hub2-card__head">
-          <span className="hub2-card__headtitle">{spaceName(space, lang)}</span>
-          <span className="hub2-chip hub2-chip--neutral">{hubEnumLabel(t, "visibility", space.visibility)}</span>
-          {channelControls && isMuteActive(channelSettingFor(channelControls, space.id)) && <span className="hub2-chip hub2-chip--neutral"><BellOff size={12} aria-hidden="true" />{t("channelControls.mutedChip")}</span>}
-          <span className="hub2-card__headmeta">{t(countKey("hub2.threads", space.threads?.length || 0), { n: space.threads?.length || 0 })}</span>
-        </div>
-        {spaceDescription(space, lang) && <p className="hub2-card__desc">{spaceDescription(space, lang)}</p>}
-        {/* A space opens through its threads; an empty one says so instead
-            of looking like a card that ignores clicks. */}
-        {!(space.threads || []).length && <p className="hub2-card__desc">{t("hub.spaceNoThreads")}</p>}
-        {orderThreadsForChannel(space.threads || [], pinningOn).map((thread) =>
-          <button type="button" className="hub2-rowbtn" key={thread.id} onClick={() => onOpen({ type: "threadDetail", thread })}>
-            <span className="hub2-rowbtn__main">
-              <span className="hub2-rowbtn__title">{pinningOn && thread.pinned_at && <span className="hub2-chip hub2-chip--amber"><Pin size={11} aria-hidden="true" />{t("channelControls.pinnedChip")}</span>}{thread.title}</span>
-              <span className="hub2-rowbtn__meta">{hubEnumLabel(t, "threadKind", thread.kind)} · {hubEnumLabel(t, "threadStatus", thread.status)}</span>
-            </span>
-            <b className="hub2-rowbtn__count">{thread.posts?.length || 0}</b>
-          </button>)}
-        <div className="hub2-card__foot">
-          {canCreateThread && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "thread", spaceId: space.id })}>{t("hub.newThread")}</button>}
-          {channelHasAnyControl(channelControls) && <button type="button" className="hub2-btn hub2-btn--ghost" aria-label={t("channelControls.openFor", { name: spaceName(space, lang) })} onClick={() => onOpen({ type: "channelSettings", space: { id: space.id, name: space.name } })}><Bell size={14} aria-hidden="true" />{t("channelControls.open")}</button>}
-          {canStaff && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "spaceEdit", item: space })}>{t("hub.edit")}</button>}
-          {canStaff && space.visibility === "private" && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "spaceMembers", space })}>{t("hub.manageMembers")}</button>}
-        </div>
-      </article>)}
+    {spaces.total > 0 && !canStaff && <StaffAuthoringHint item="spaces" buttonClassName="hub2-btn hub2-btn--ghost" wearableOnly />}
+    {spaces.total === 0 && !showChapterGuidance && (
+      <EmptyState><strong>{t("hub.emptySpaces")}</strong>{canStaff ? <p>{t("hub.emptySpacesBody")}</p> : <StaffAuthoringHint item="spaces" buttonClassName="hub2-btn hub2-btn--ghost" />}</EmptyState>
+    )}
+    {spaces.rows.map((space) => <OrganizeSpace key={space.id} space={space} canStaff={canStaff} canCreateThread={canCreateThread} postingRefusal={channelPostingRefusalKey(postingRules[space.id])} t={t} onOpen={onOpen} channelControls={channelControls} />)}
+    {spaces.total > spaces.pageSize && <Pager total={spaces.total} page={spaces.page} pageSize={spaces.pageSize}
+      onPageChange={spaces.setPage} labels={{ navigation: t("hub.organize.title") }} />}
+    </>}
   </section>;
+}
+
+// The inline pinned chip is followed by a space, so the row's
+// accessible name reads "Pinned Door lock …", not "PinnedDoor lock …".
+export function OrganizeSpace({ space, canStaff, canCreateThread, postingRefusal = "", t, onOpen, channelControls }) {
+  const { lang } = useLang();
+  const pinningOn = Boolean(channelControls?.switches.channelPinning);
+  const topics = usePagedList(orderThreadsForChannel(space.threads || [], pinningOn), 6);
+  const name = spaceName(space, lang);
+  return <article className="hub2-card hub2-card--flush">
+    <div className="hub2-card__head">
+      <span className="hub2-card__headtitle">{name}</span>
+      <span className="hub2-chip hub2-chip--neutral">{hubEnumLabel(t, "visibility", space.visibility)}</span>
+      {channelControls && isMuteActive(channelSettingFor(channelControls, space.id)) && <span className="hub2-chip hub2-chip--neutral"><BellOff size={12} aria-hidden="true" />{t("channelControls.mutedChip")}</span>}
+      <span className="hub2-card__headmeta">{t(countKey("hub2.threads", topics.total), { n: topics.total })}</span>
+    </div>
+    {spaceDescription(space, lang) && <p className="hub2-card__desc">{spaceDescription(space, lang)}</p>}
+    {/* A space opens through its threads; an empty one says so instead
+        of looking like a card that ignores clicks. */}
+    {topics.total === 0 && <p className="hub2-card__desc">{t("hub.spaceNoThreads")}</p>}
+    {topics.rows.map((thread) =>
+      <button type="button" className="hub2-rowbtn" key={thread.id} onClick={() => onOpen({ type: "threadDetail", thread })}>
+        <span className="hub2-rowbtn__main">
+          <span className="hub2-rowbtn__title">{pinningOn && thread.pinned_at && <><span className="hub2-chip hub2-chip--amber"><Pin size={11} aria-hidden="true" />{t("channelControls.pinnedChip")}</span>{" "}</>}{thread.title}</span>
+          <span className="hub2-rowbtn__meta">{hubEnumLabel(t, "threadKind", thread.kind)} <Chip tone={statusTone(thread.status)} size="compact" data-status={thread.status}>{hubEnumLabel(t, "threadStatus", thread.status)}</Chip></span>
+        </span>
+        <b className="hub2-rowbtn__count">{shownChannelPosts(thread.posts).length}</b>
+      </button>)}
+    {topics.total > topics.pageSize && <Pager total={topics.total} page={topics.page} pageSize={topics.pageSize}
+      onPageChange={topics.setPage} labels={{ navigation: name }} />}
+    {postingRefusal && <p className="hub2-card__desc" role="note">{t(postingRefusal)}</p>}
+    <div className="hub2-card__foot">
+      {canCreateThread && !postingRefusal && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "thread", spaceId: space.id })}>{t("hub.newThread")}</button>}
+      {channelHasAnyControl(channelControls) && <button type="button" className="hub2-btn hub2-btn--ghost" aria-label={t("channelControls.openFor", { name })} onClick={() => onOpen({ type: "channelSettings", space: { id: space.id, name: space.name } })}><Bell size={14} aria-hidden="true" />{t("channelControls.open")}</button>}
+      {canStaff && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "spaceEdit", item: space })}>{t("hub.edit")}</button>}
+      {canStaff && space.visibility === "private" && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "spaceMembers", space })}>{t("hub.manageMembers")}</button>}
+    </div>
+  </article>;
 }
 
 function intakeOutcome(item, t) {
@@ -928,9 +1459,24 @@ function intakeOutcome(item, t) {
   return "";
 }
 
-function VoicePanel({ product, canTriage, t, onOpen }) {
+function VoicePanel({ product, onRetryIntake, canTriage, countClient = null, groupStepApi = null, feedbackClient, feedbackScope = null, destination, checking, settled, retry, intakePractice, t, onOpen }) {
+  const clock = useContext(HubClockContext);
   return <section className="hub2-panel">
-    <PanelHead title={t("hub.voice.title")} sub={t("hub.voice.sub")} action={t("hub.report")} onAction={() => onOpen({ type: "intake" })} />
+    <PanelHead title={t("hub.voice.title")} sub={intakePractice ? t("hub.intake.practice") : t("hub.voice.sub")} action={t("hub.report")} onAction={() => onOpen({ type: "intake" })} />
+    {/* area 3: App feedback to Union Ground's developers, shown only
+        while the server says it is released for this scope. */}
+    {feedbackScope?.organizationId && <AppFeedbackEntry key={`${feedbackScope.organizationId}:${feedbackScope.chapterId ?? ""}:${feedbackScope.role}`}
+      client={feedbackClient} scope={feedbackScope} timeZone={clock} destination={destination} settled={settled} recheck={retry} />}
+    {destination === "unknown" && !checking && <TopicRetry t={t} retry={retry} />}
+    {product.intakeUnavailable ? <HubListFailure t={t} onRetry={onRetryIntake} />
+      : product.intakePending ? <p className="hub2-panel-head__sub" role="status">{t("app.loading")}</p> : <>
+    {/* The chapter desk's reports by type, for the stewards and
+        coordinators who triage them; a type under the floor of 25 is Hidden. */}
+    {canTriage && (product.intake || []).length > 0 && (
+      <article className="hub2-thread">
+        <IntakeByTypeCard client={countClient} intake={product.intake} label={(key) => hubEnumLabel(t, "intakeCategory", key)} groupStepApi={groupStepApi} />
+      </article>
+    )}
     {(product.intake || []).map((item) => <article className={`hub2-thread${chipTone(item.status) === "terra" ? " hub2-thread--hot" : ""}`} key={item.id}>
       <div className="hub2-thread__top">
         <span className={`hub2-chip hub2-chip--${chipTone(item.status)}`}>{t(`hub.intake.status.${item.status}`)}</span>
@@ -941,23 +1487,34 @@ function VoicePanel({ product, canTriage, t, onOpen }) {
       <p className="hub2-thread__body">{item.details}</p>
       {(canTriage || intakeOutcome(item, t)) && <div className="hub2-intake__actions">
         {intakeOutcome(item, t) && <span className="hub2-intake__outcome">{intakeOutcome(item, t)}</span>}
-        {canTriage && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "intakeTriage", reportId: item.id, report: item })}>{t("hub.intake.triage")}</button>}
+        {canTriage && <button type="button" className="hub2-btn hub2-btn--ghost" onClick={() => onOpen({ type: "intakeTriage", reportId: item.id })}>{t("hub.intake.triage")}</button>}
       </div>}
     </article>)}
     {(product.intake || []).length === 0 && <EmptyState><strong>{t("hub.emptyIntake")}</strong><p>{t("hub.emptyIntakeBody")}</p></EmptyState>}
+    </>}
   </section>;
 }
 
-function IntakeTriageDialog({ report, owners, spaces, t, onClose, onTriage, onConvert }) {
+// One sentence for every report that already became something else. It
+// fits a report a colleague handled meanwhile, so it does not say that a case
+// stands behind a report shown without one.
+const ALREADY_HANDLED = /intake report already converted to another target$/u;
+
+function IntakeTriageDialog({ report, owners, spaces, hasSpaces = spaces.length > 0, t, onClose, onTriage, onConvert, onTrackWorkplaceIssue = null, onOpenWorkplaceIssue = null }) {
   const [status, setStatus] = useState(report.status || "new");
   const [assignedTo, setAssignedTo] = useState(report.assigned_to || "");
-  const [spaceId, setSpaceId] = useState(spaces[0]?.id || "");
+  const [chosenSpaceId, setSpaceId] = useState(spaces[0]?.id || "");
+  const spaceId = spaces.some((space) => space.id === chosenSpaceId) ? chosenSpaceId : spaces[0]?.id || "";
   const [busy, setBusy] = useState("");
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const [error, setError] = useState("");
   const outcome = intakeOutcome(report, t);
+  // A unit steward's owner list omits a current owner outside their
+  // units. Keep that owner selectable as itself, so the picker never reads
+  // Unassigned while saving would keep the owner.
+  const hiddenOwner = report.assigned_to && !owners.some((owner) => owner.id === report.assigned_to) ? report.assigned_to : "";
 
   useEffect(() => {
     setStatus(report.status || "new");
@@ -975,7 +1532,7 @@ function IntakeTriageDialog({ report, owners, spaces, t, onClose, onTriage, onCo
     try {
       await onTriage(report.id, { status, assignedTo: assignedTo || null });
     } catch (nextError) {
-      setError(rpcErrorKeyStrict(nextError, "hub.intake.error"));
+      setError(isUnconfirmedWrite(nextError) ? "offline.unconfirmed" : rpcErrorKeyStrict(nextError, "hub.intake.error"));
     } finally {
       setBusy("");
       unlock();
@@ -993,7 +1550,7 @@ function IntakeTriageDialog({ report, owners, spaces, t, onClose, onTriage, onCo
       await onConvert(report.id, target, target === "thread" ? spaceId : null);
       onClose();
     } catch (nextError) {
-      setError(rpcErrorKeyStrict(nextError, "hub.intake.error"));
+      setError(isUnconfirmedWrite(nextError) ? "offline.unconfirmed" : rpcErrorKeyStrict(nextError, ALREADY_HANDLED.test(nextError?.message) ? "hub.intake.handled" : "hub.intake.error"));
     } finally {
       setBusy("");
       unlock();
@@ -1011,6 +1568,7 @@ function IntakeTriageDialog({ report, owners, spaces, t, onClose, onTriage, onCo
       <label>{t("hub.intake.owner")}
         <select value={assignedTo} onChange={(event) => setAssignedTo(event.target.value)}>
           <option value="">{t("hub.intake.unassigned")}</option>
+          {hiddenOwner && <option value={hiddenOwner}>{t("hub.intake.ownerOutsideScope")}</option>}
           {owners.map((owner) => <option value={owner.id} key={owner.id}>{owner.fullName}</option>)}
         </select>
       </label>
@@ -1029,35 +1587,237 @@ function IntakeTriageDialog({ report, owners, spaces, t, onClose, onTriage, onCo
             {spaces.map((space) => <option value={space.id} key={space.id}>{space.name}</option>)}
           </select>
         </label>
+        {/* blocked-control: the hint under it says there is no space to post the thread in */}
         <BusyButton type="button" className="hub2-btn hub2-btn--primary" pending={Boolean(busy)} disabled={!spaceId} onClick={() => convert("thread")}>{busy === "thread" ? t("hub.intake.converting") : t("hub.intake.toThread")}</BusyButton>
-        {!spaces.length && <p className="hub2-intake__hint">{t("hub.intake.noSpaces")}</p>}
+        {!spaces.length && <p className="hub2-intake__hint">{t(hasSpaces ? "channelModeration.posting.nowhere" : "hub.intake.noSpaces")}</p>}
       </>}
     </section>
+    {/* The chapter's workplace issues, linked, not merged. */}
+    <TrackAsWorkplaceIssue report={report} onTrack={onTrackWorkplaceIssue}
+      onOpenIssue={onOpenWorkplaceIssue ? (issueId) => { onClose(); onOpenWorkplaceIssue(issueId); } : null} />
     {error && <p className="form-error" role="alert">{rpcErrorTextAtRender(t, error)}</p>}
   </Dialog>;
 }
 
-function LibraryPanel({ product, canStaff, knowledgePhase = "fallback", t, onOpen }) {
-  const groups = useMemo(() => (product.documents || []).reduce((result, item) => {
-    (result[item.document_type] ||= []).push(item);
-    return result;
-  }, {}), [product.documents]);
-  const knowledge = product.compassKnowledge || [];
+// One list of documents, each row a file with its
+// type, version and status and an open chevron, filtered by type when the
+// chapter has more than one, instead of a full card around every type that
+// usually held one document with no sign it opens.
+function ChapterDocumentGroups({ documents, chapterId, t, onRead }) {
+  const [filter, setFilter] = useState(null);
+  if (documents.length === 0) return null;
+  const types = [...new Set(documents.map((item) => item.document_type))];
+  const shown = types.includes(filter) ? filter : null;
+  const rows = shown ? documents.filter((item) => item.document_type === shown) : documents;
+  const filterButton = (type, label) => (
+    <button type="button" key={type ?? "all"} aria-pressed={shown === type}
+      className={`hub2-btn ${shown === type ? "hub2-btn--primary" : "hub2-btn--ghost"}`} onClick={() => setFilter(type)}>{label}</button>
+  );
+  return <>
+    {types.length > 1 && <div className="hub2-docfilter" role="group" aria-label={t("hub.library.filterLabel")}>
+      {filterButton(null, t("hub.library.filterAll"))}
+      {types.map((type) => filterButton(type, hubEnumLabel(t, "documentType", type)))}
+    </div>}
+    <article className="hub2-card hub2-card--flush" aria-label={t("hub.library.listLabel")}>
+      {rows.map((document) =>
+        <button type="button" className="hub2-rowbtn hub2-docrow" key={document.id} onClick={() => onRead(document)}>
+          <span className="hub2-docrow__icon" aria-hidden="true"><FileText size={18} /></span>
+          <span className="hub2-rowbtn__main">
+            <span className="hub2-rowbtn__title">{document.title}</span>
+            <span className="hub2-rowbtn__meta">{hubEnumLabel(t, "documentType", document.document_type)} · v{document.version} · {hubEnumLabel(t, "documentStatus", document.status)}</span>
+            {chapterId && document.chapter_id && document.chapter_id !== chapterId && <span className="hub2-rowbtn__meta">{document.chapters?.name
+              ? t("hub.library.sharedBy", { chapter: document.chapters.name }) : t("hub.library.sharedByOther")}</span>}
+            {document.summary && <span className="hub2-rowbtn__sum">{document.summary}</span>}
+          </span>
+          <ChevronRight className="hub2-docrow__open" size={18} aria-hidden="true" />
+        </button>)}
+    </article>
+  </>;
+}
+
+function chapterHistoryFailure(error) {
+  if (error?.code === "SESSION_CHANGED" || isSignInRefusal(error)) return "hub.library.historySignIn";
+  if (error?.code === "42501") return "hub.library.historyForbidden";
+  if (!isRequestTimeoutError(error) && isOfflineError(error)) return "hub.library.historyOffline";
+  return "hub.library.historyError";
+}
+
+// Organize, Spaces past its newest-threads window, as the phone reads
+// every thread. Same toggle, pages and focus as the Library's older documents;
+// a thread opens through the hub's thread reader, so it opens with its posts.
+function OlderChapterThreads({ client, window: shownWindow, spaces, t, onOpenThread }) {
+  const { lang } = useLang();
+  const region = useId();
+  const status = useRef(null);
+  const [request, setRequest] = useState(null);
+  const [result, setResult] = useState(null);
+  const current = result?.request === request && result.client === client ? result : null;
+  const loading = Boolean(request && !current);
+  // This visit's window, frozen when the list mounted: the hub rebuilds its
+  // product on each render, which must not restart a read.
+  const frozenWindow = useRef(shownWindow);
+
+  useEffect(() => {
+    if (!request) return undefined;
+    const controller = new AbortController();
+    withLoadDeadline(loadOlderChapterThreads(client, { window: frozenWindow.current, cursor: request.trail.at(-1) }, { signal: controller.signal }))
+      .then((page) => {
+        if (!controller.signal.aborted) setResult({ request, client, page });
+      }, (error) => {
+        if (!controller.signal.aborted) setResult({ request, client, error: chapterThreadHistoryFailure(error) });
+        controller.abort();
+      });
+    return () => controller.abort();
+  }, [client, request]);
+
+  function go(trail) {
+    if (trail) status.current?.focus();
+    setRequest(trail ? { trail } : null);
+  }
+  const trail = request?.trail ?? [];
+  const rows = current?.page?.rows ?? [];
+  const next = current?.page?.nextCursor;
+  const groups = spaces.map((space) => ({ space, threads: rows.filter((thread) => thread.space_id === space.id) }))
+    .filter((group) => group.threads.length > 0);
+  return <>
+    <div className="xus-btnrow">
+      <Button variant="secondary" size="small" aria-expanded={Boolean(request)} aria-controls={region}
+        onClick={() => go(request ? null : [null])}>
+        {t(request ? "hub.organize.threadHistoryHide" : "hub.organize.threadHistoryOpen")}
+      </Button>
+    </div>
+    <div id={region} hidden={!request}>
+      {request && <div className="hub2-panel">
+        <p ref={status} tabIndex={-1} role="status">
+          {loading ? t("hub.organize.threadHistoryLoading") : t("workspace.pageOrdinal", { page: trail.length })}
+        </p>
+        {/* The window above ranks by last update; this walk keeps the
+            start date so a reply between pages cannot skip or repeat a thread.
+            Say so, so the two lists do not read as one chronology. */}
+        <p className="hub2-panel-head__sub">{t("hub.organize.threadHistoryOrder")}</p>
+        {current?.error && <p className="form-error" role="alert">{t(current.error)}</p>}
+        {current?.page && groups.length === 0 && <p>{t("hub.organize.threadHistoryEmpty")}</p>}
+        {groups.map(({ space, threads }) => <article className="hub2-card hub2-card--flush" key={space.id}>
+          <div className="hub2-card__head"><span className="hub2-card__headtitle">{spaceName(space, lang)}</span></div>
+          {threads.map((thread) => <button type="button" className="hub2-rowbtn" key={thread.id} onClick={() => onOpenThread(thread)}>
+            <span className="hub2-rowbtn__main">
+              <span className="hub2-rowbtn__title">{thread.title}</span>
+              <span className="hub2-rowbtn__meta">{hubEnumLabel(t, "threadKind", thread.kind)} <Chip tone={statusTone(thread.status)} size="compact" data-status={thread.status}>{hubEnumLabel(t, "threadStatus", thread.status)}</Chip></span>
+            </span>
+          </button>)}
+        </article>)}
+        {current && (trail.length > 1 || next || current.error) && <div className="xus-btnrow">
+          {trail.length > 1 && <Button variant="secondary" size="small" onClick={() => go(trail.slice(0, -1))}>{t("workspace.previous")}</Button>}
+          {current.error && <Button variant="secondary" size="small" onClick={() => go(trail)}>{t("hub.organize.threadHistoryRetry")}</Button>}
+          {next && <Button variant="secondary" size="small" onClick={() => go([...trail, next])}>{t("workspace.next")}</Button>}
+        </div>}
+      </div>}
+    </div>
+  </>;
+}
+
+function chapterThreadHistoryFailure(error) {
+  // The bound client refuses a changed account with WriterSessionChanged
+  // (details writer_session_changed, no code); MemberApiError keeps details.
+  if (error?.code === "SESSION_CHANGED" || error?.details === "writer_session_changed"
+    || isSignInRefusal(error)) return "hub.organize.threadHistorySignIn";
+  if (error?.code === "42501") return "hub.organize.threadHistoryForbidden";
+  if (!isRequestTimeoutError(error) && isOfflineError(error)) return "hub.organize.threadHistoryOffline";
+  return "hub.organize.threadHistoryError";
+}
+
+function OlderChapterDocuments({ client, chapterId, boundary, staffAccess, t }) {
+  const region = useId();
+  const status = useRef(null);
+  const [request, setRequest] = useState(null);
+  const [result, setResult] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const current = result?.request === request && result.client === client ? result : null;
+  const loading = Boolean(request && !current);
+
+  useEffect(() => {
+    if (!request) return undefined;
+    const controller = new AbortController();
+    withLoadDeadline(loadOlderChapterDocuments(client, chapterId, request.trail.at(-1), { staffAccess, signal: controller.signal }))
+      .then((page) => {
+        if (!controller.signal.aborted) setResult({ request, client, page });
+      }, (error) => {
+        if (!controller.signal.aborted) setResult({ request, client, error: chapterHistoryFailure(error) });
+        controller.abort();
+      });
+    return () => controller.abort();
+  }, [client, chapterId, request, staffAccess]);
+
+  function go(trail) {
+    if (trail) status.current?.focus();
+    setSelection(null);
+    setRequest(trail ? { trail } : null);
+  }
+  const trail = request?.trail ?? [];
+  const rows = current?.page?.rows ?? [];
+  const next = current?.page?.nextCursor;
+  return <>
+    <div className="xus-btnrow">
+      <Button variant="secondary" size="small" aria-expanded={Boolean(request)} aria-controls={region}
+        onClick={() => go(request ? null : [boundary])}>
+        {t(request ? "hub.library.historyHide" : "hub.library.historyOpen")}
+      </Button>
+    </div>
+    <div id={region} hidden={!request}>
+      {request && <div className="hub2-panel">
+        <p ref={status} tabIndex={-1} role="status">
+          {loading ? t("hub.library.historyLoading") : t("workspace.pageOrdinal", { page: trail.length })}
+        </p>
+        {current?.error && <p className="form-error" role="alert">{t(current.error)}</p>}
+        {current?.page && rows.length === 0 && <p>{t("hub.library.historyEmpty")}</p>}
+        {rows.length > 0 && <ChapterDocumentGroups chapterId={chapterId} documents={rows} t={t} onRead={(document) => setSelection({ result: current, document })} />}
+        {current && (trail.length > 1 || next || current.error) && <div className="xus-btnrow">
+          {trail.length > 1 && <Button variant="secondary" size="small" onClick={() => go(trail.slice(0, -1))}>{t("workspace.previous")}</Button>}
+          {current.error && <Button variant="secondary" size="small" onClick={() => go(trail)}>{t("hub.library.historyRetry")}</Button>}
+          {next && <Button variant="secondary" size="small" onClick={() => go([...trail, next])}>{t("workspace.next")}</Button>}
+        </div>}
+        {current?.page && selection?.result === current && <DocumentDetail document={selection.document} t={t}
+          canStaff={false} onClose={() => setSelection(null)} />}
+      </div>}
+    </div>
+  </>;
+}
+
+function LibraryPanel({ product, canStaff, knowledgePhase = "fallback", t, onOpen, documentClient, chapterId }) {
+  const documents = product.documents || [];
+  const boundary = documents.at(-1);
+  const canBrowse = documentClient && chapterId && product.chapterDocumentLimit > 0
+    && documents.length >= product.chapterDocumentLimit && boundary?.updated_at && boundary.id;
+  const knowledge = (product.compassKnowledge || []).filter((article) => article.status !== "retired");
+  // Archived sources leave
+  // the live list but stay here for chapter staff, so whoever can archive a
+  // source in this chapter can reopen it and restore it as a draft without
+  // the organization-wide Knowledge workspace.
+  const archivedKnowledge = canStaff
+    ? (product.compassKnowledge || []).filter((article) => article.status === "retired" && !article.isSample)
+    : [];
+  const knowledgeRow = (article) => {
+    const content = <>
+      <span className="hub2-rowbtn__main">
+        <span className="hub2-rowbtn__title">{article.title}</span>
+        <span className="hub2-rowbtn__meta">{article.ref} · {t("hub.version", { n: article.version })}</span>
+      </span>
+      {article.isSample && <span className="hub2-chip hub2-chip--neutral">{t("hub.knowledge.sample")}</span>}
+      <StatusChip status={article.status} label={hubEnumLabel(t, "knowledgeStatus", article.status)} />
+    </>;
+    // Staff open the editor; a member reads the published text.
+    return canStaff || (article.status === "published" && article.body)
+      ? <button type="button" className="hub2-rowbtn" key={article.id} onClick={() => onOpen({ type: canStaff ? "knowledge" : "guide", article })}>{content}</button>
+      : <div className="hub2-rowbtn hub2-rowbtn--static" key={article.id}>{content}</div>;
+  };
   const publishedCount = knowledge.filter((article) => article.status === "published" && !article.isSample).length;
   return <section className="hub2-panel">
     <PanelHead title={t("hub.library.title")} sub={t("hub.library.sub")} action={t("hub.newDocument")} onAction={canStaff ? () => onOpen({ type: "document" }) : null} />
-    {Object.entries(groups).map(([type, docs]) => <article className="hub2-card hub2-card--flush" key={type}>
-      <div className="hub2-card__head"><span className="hub2-card__headtitle hub2-cap">{hubEnumLabel(t, "documentType", type)}</span></div>
-      {docs.map((document) =>
-        <button type="button" className="hub2-rowbtn" key={document.id} onClick={() => onOpen({ type: "documentDetail", document })}>
-          <span className="hub2-rowbtn__main">
-            <span className="hub2-rowbtn__title">{document.title}</span>
-            <span className="hub2-rowbtn__meta">v{document.version} · {hubEnumLabel(t, "documentStatus", document.status)}</span>
-            {document.summary && <span className="hub2-rowbtn__sum">{document.summary}</span>}
-          </span>
-        </button>)}
-    </article>)}
-    {(product.documents || []).length === 0 && <EmptyState><strong>{t("hub.emptyLibrary")}</strong><p>{t("hub.emptyLibraryBody")}</p>{!canStaff && <StaffAuthoringHint item="library" buttonClassName="hub2-btn hub2-btn--ghost" />}</EmptyState>}
+    {documents.length > 0 && product.chapterDocumentLimit > 0 && <p className="hub2-panel-head__sub" role="status">{t("hub.library.documentLimit", { limit: product.chapterDocumentLimit })}</p>}
+    {canBrowse && <OlderChapterDocuments key={`${boundary.updated_at}:${boundary.id}`}
+      client={documentClient} chapterId={chapterId} boundary={boundary} staffAccess={canStaff} t={t} />}
+    <ChapterDocumentGroups chapterId={chapterId} documents={documents} t={t} onRead={(document) => onOpen({ type: "documentDetail", document })} />
+    {documents.length === 0 && <EmptyState><strong>{t("hub.emptyLibrary")}</strong>{canStaff ? <p>{t("hub.emptyLibraryBody")}</p> : <StaffAuthoringHint item="library" buttonClassName="hub2-btn hub2-btn--ghost" />}</EmptyState>}
     <div className="hub2-panel-head hub2-knowledge-head">
       <div className="hub2-panel-head__copy">
         <h2 className="hub2-panel-head__title">{t("hub.knowledge.title")}</h2>
@@ -1072,21 +1832,14 @@ function LibraryPanel({ product, canStaff, knowledgePhase = "fallback", t, onOpe
         <span className="hub2-card__headtitle">{t("hub.knowledge.sources")}</span>
         <span className="hub2-card__headmeta">{t("hub.knowledge.publishedCount", { n: publishedCount })}</span>
       </div>
-      {knowledge.map((article) => {
-        const content = <>
-          <span className="hub2-rowbtn__main">
-            <span className="hub2-rowbtn__title">{article.title}</span>
-            <span className="hub2-rowbtn__meta">{article.ref} · {t("hub.version", { n: article.version })}</span>
-          </span>
-          {article.isSample && <span className="hub2-chip hub2-chip--neutral">{t("hub.knowledge.sample")}</span>}
-          <StatusChip status={article.status} />
-        </>;
-        return canStaff
-          ? <button type="button" className="hub2-rowbtn" key={article.id} onClick={() => onOpen({ type: "knowledge", article })}>{content}</button>
-          : <div className="hub2-rowbtn hub2-rowbtn--static" key={article.id}>{content}</div>;
-      })}
+      {knowledge.map(knowledgeRow)}
     </article>}
     {knowledge.length === 0 && knowledgePhase !== "loading" && knowledgePhase !== "error" && <EmptyState><strong>{t("hub.knowledge.empty")}</strong><p>{t(canStaff ? "hub.knowledge.emptyStaff" : "hub.knowledge.emptyMember")}</p></EmptyState>}
+    {archivedKnowledge.length > 0 && <details className="hub2-card hub2-card--flush">
+      <summary className="hub2-card__head"><span className="hub2-card__headtitle">{t("hub.knowledge.archivedSources", { n: archivedKnowledge.length })}</span></summary>
+      <p className="hub2-panel-head__sub">{t("hub.knowledge.archivedSourcesHelp")}</p>
+      {archivedKnowledge.map(knowledgeRow)}
+    </details>}
   </section>;
 }
 
@@ -1153,7 +1906,7 @@ function RecordPanel({ product, canStaff, t, onOpen }) {
   </section>;
 }
 
-function PartnersPanel({ product, canStaff, currentChapterId, preview, t, onOpen, onUpdateHandshake }) {
+function PartnersPanel({ product, canStaff, canRequest, currentChapterId, preview, t, onOpen, onUpdateHandshake }) {
   const [busyId, setBusyId] = useState(null);
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
@@ -1176,7 +1929,7 @@ function PartnersPanel({ product, canStaff, currentChapterId, preview, t, onOpen
     }
   }
   return <section className="hub2-panel">
-    <PanelHead title={t("hub.partners.title")} sub={t("hub.partners.sub")} action={t("hub.newHandshake")} onAction={canStaff ? () => onOpen({ type: "handshake" }) : null} />
+    <PanelHead title={t("hub.partners.title")} sub={t("hub.partners.sub")} action={t("hub.newHandshake")} onAction={canRequest ? () => onOpen({ type: "handshake" }) : null} />
     {(product.handshakes || []).map((item) => {
       const actions = canStaff && onUpdateHandshake
         ? preview ? (HANDSHAKE_ACTIONS[item.status] || []) : liveHandshakeActions(item, currentChapterId)
@@ -1185,9 +1938,10 @@ function PartnersPanel({ product, canStaff, currentChapterId, preview, t, onOpen
       <div className="hub2-thread__top">
         <StatusChip status={item.status} label={t(`hub.handshake.status.${item.status}`)} />
         <span className="hub2-thread__title">{item.title}</span>
-        <span className="hub2-thread__spacer" />
-        <span className="hub2-thread__meta">{item.union_orgs?.name || item.partner_org_id} · {hubEnumLabel(t, "dataScope", item.data_scope)}</span>
       </div>
+      {/* The partner and data scope sit on their own
+          line under the title, not pushed to the far end of the title's line. */}
+      <p className="hub2-thread__meta">{handshakeCounterparty(item, currentChapterId)} · {hubEnumLabel(t, "dataScope", item.data_scope)}</p>
       <p className="hub2-thread__body">{item.purpose}</p>
       {item.status === "requested" && <p className="hub2-thread__meta">{t(requestedHandshakeLineKey(item, currentChapterId, preview))}</p>}
       {item.status === "draft" && <p className="hub2-thread__meta">{t("hub.handshake.draftHint")}</p>}
@@ -1208,8 +1962,20 @@ function PartnersPanel({ product, canStaff, currentChapterId, preview, t, onOpen
   </section>;
 }
 
-function GovernancePanel({ product, t, onOpen, onGenerateDataExport, onRetry }) {
+function HubListFailure({ t, onRetry }) {
   const [retrying, setRetrying] = useState(false);
+  return <div className="view-error" role="alert">
+      <p>{t("app.loadFailed")}</p>
+      {onRetry && <BusyButton type="button" className="dialog-primary" pending={retrying} onClick={async () => {
+        if (retrying) return;
+        setRetrying(true);
+        try { await onRetry(); } catch { /* The read's failure state remains visible. */ }
+        finally { setRetrying(false); }
+      }}>{t(retrying ? "app.loading" : "app.tryAgain")}</BusyButton>}
+    </div>;
+}
+
+function GovernancePanel({ product, preview, t, onOpen, onGenerateDataExport, onRetry }) {
   const [exporting, setExporting] = useState(false);
   // Record 8435: a synchronous lock for the export, refused before React
   // commits busy. It ends in the same finally as exporting, so a callback that
@@ -1223,15 +1989,15 @@ function GovernancePanel({ product, t, onOpen, onGenerateDataExport, onRetry }) 
     if (exporting) return;
     setExporting(true);
     setExportError("");
-    try { await onGenerateDataExport(); } catch { setExportError(t("hub.lifecycle.exportFailed")); } finally { setExporting(false); unlock(); }
+    try { await onGenerateDataExport(); } catch { setExportError(t(preview ? "hub.lifecycle.demoExportFailed" : "hub.lifecycle.exportFailed")); } finally { setExporting(false); unlock(); }
   }
   return <section className="hub2-panel">
     <PanelHead title={t("hub.governance.title")} sub={t("hub.governance.sub")} action={t("hub.newDataRequest")} onAction={() => onOpen({ type: "governance" })} />
     <div className="hub2-lifecycle" aria-label={t("hub.lifecycle.actions")}>
       <article className="hub2-lifecycle__card">
         <Download aria-hidden="true" size={20} />
-        <div><h3>{t("hub.lifecycle.exportTitle")}</h3><p>{t("hub.lifecycle.exportBody")}</p></div>
-        <BusyButton type="button" className="hub2-btn hub2-btn--primary" pending={exporting} onClick={generateExport}>{exporting ? t("hub.lifecycle.exporting") : t("hub.lifecycle.export")}</BusyButton>
+        <div><h3>{t("hub.lifecycle.exportTitle")}</h3><p>{t(preview ? "hub.lifecycle.demoExportBody" : "hub.lifecycle.exportBody")}</p></div>
+        <BusyButton type="button" className="hub2-btn hub2-btn--primary" pending={exporting} onClick={generateExport}>{exporting ? t("hub.lifecycle.exporting") : t(preview ? "hub.lifecycle.demoExport" : "hub.lifecycle.export")}</BusyButton>
       </article>
       <article className="hub2-lifecycle__card hub2-lifecycle__card--danger">
         <Trash2 aria-hidden="true" size={20} />
@@ -1240,19 +2006,11 @@ function GovernancePanel({ product, t, onOpen, onGenerateDataExport, onRetry }) 
       </article>
     </div>
     {exportError && <p className="hub2-lifecycle__error" role="alert">{exportError}</p>}
-    {product.governanceUnavailable && <div className="view-error" role="alert">
-      <p>{t("app.loadFailed")}</p>
-      {onRetry && <BusyButton type="button" className="dialog-primary" pending={retrying} onClick={async () => {
-        if (retrying) return;
-        setRetrying(true);
-        try { await onRetry(); } catch { /* The read's failure state remains visible. */ }
-        finally { setRetrying(false); }
-      }}>{t(retrying ? "app.loading" : "app.tryAgain")}</BusyButton>}
-    </div>}
+    {product.governanceUnavailable && <HubListFailure t={t} onRetry={onRetry} />}
     {(product.governance || []).map((item) => <article className="hub2-thread" key={item.id}>
       <div className="hub2-thread__top">
-        <StatusChip status={item.status} />
-        <span className="hub2-thread__title">{item.request_type}</span>
+        <StatusChip status={item.status} label={hubEnumLabel(t, "governanceStatus", item.status)} />
+        <span className="hub2-thread__title">{hubEnumLabel(t, "governanceType", item.request_type)}</span>
         <span className="hub2-thread__spacer" />
       </div>
       <p className="hub2-thread__body">{item.details}</p>
@@ -1270,17 +2028,101 @@ function GovernancePanel({ product, t, onOpen, onGenerateDataExport, onRetry }) 
   </section>;
 }
 
-function FormDialog({ t, eyebrow, title, onClose, onSave, children, submitLabel }) {
-  const [busy, setBusy] = useState(false);
+// The same hub dialog: the same kind, opened for the same item (a parity copy
+// from the paired screen is a different object for the same dialog).
+function hubDialogTarget(value) {
+  return value?.thread?.id ?? value?.reportId ?? value?.article?.id ?? value?.item?.id ?? value?.document?.id ?? value?.space?.id ?? null;
+}
+
+function sameHubDialog(current, opened) {
+  return Boolean(current && opened) && current.type === opened.type && hubDialogTarget(current) === hubDialogTarget(opened);
+}
+
+function isHubScopedItemDialog(value) {
+  return value?.type === "threadDetail" || value?.type === "documentDetail" || value?.type === "documentEdit";
+}
+
+function isStaleScopeRefusal(error) {
+  const code = error?.code == null ? "" : String(error.code);
+  if (code !== "22023" && code !== "42501") return false;
+  if (sharedDemoPracticeRefusalKey(error) || sharedDemoAccountRefusalKey(error)) return false;
+  if (isSignInRefusal(error)) return false;
+  return true;
+}
+
+function threadPinMessageTail(error) {
+  return typeof error?.message === "string" ? error.message.split(": ").at(-1) : "";
+}
+
+function isThreadPinServerError(error) {
+  return Number(error?.status) >= 500;
+}
+
+function isThreadPinPermissionRefusal(error) {
+  if (isUnconfirmedWrite(error) || isRequestTimeoutError(error) || isThreadPinServerError(error)) return false;
+  if (String(error?.code ?? "") !== "42501") return false;
+  if (isChannelControlDisabled(error)) return false;
+  if (sharedDemoPracticeRefusalKey(error) || sharedDemoAccountRefusalKey(error)) return false;
+  if (isSignInRefusal(error)) return false;
+  return true;
+}
+
+function isThreadPinUnavailableRefusal(error) {
+  if (isThreadPinServerError(error)) return false;
+  const code = String(error?.code ?? "");
+  const tail = threadPinMessageTail(error);
+  return (code === "P0002" && tail === "thread unavailable")
+    || (code === "22023" && tail === "space unavailable");
+}
+
+function threadPinErrorKey(error) {
+  if (isUnconfirmedWrite(error)) return "offline.unconfirmed";
+  if (isThreadPinServerError(error)) return rpcErrorKeyStrict(error, "channelControls.pinFailed");
+  if (isChannelControlDisabled(error)) return "channelControls.turnedOff";
+  if (isSignInRefusal(error)) return rpcRefusalKey(error, "");
+  if (String(error?.code ?? "") === "22023" && threadPinMessageTail(error) === "a channel pins at most 10 threads") {
+    return "channelControls.pinLimitReached";
+  }
+  return rpcErrorKeyStrict(error, "channelControls.pinFailed");
+}
+
+// `draft` names what is typed: a menu press keeps it for the next time this
+// window opens, and closing the window asks first (keptDrafts.jsx). A window on
+// useSharedFormEdit brings its own `shared` keeper (keptSharedEdit.js).
+function FormDialog({ t, eyebrow, title, onClose, onSave, children, submitLabel, practice, draft = null, draftLabel = null, shared = null, clashLabel = null, clashShow = undefined, onEmptied = null }) {
+  const { lang } = useLang();
+  const [running, setBusy] = useState(false);
+  const own = useKeptFields(shared ? null : draft, { label: ({ title: typed, name }) => {
+    const text = String(typed ?? name ?? "").trim();
+    return text ? t("leave.quoted", { text }) : draftLabel ?? t("leave.quoted", { text: title });
+  } });
+  const kept = shared ?? own;
+  useKeptAgain(draft ?? "none", ({ done }) => { if (done) onClose(); });
+  const busy = running || kept.saving;
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const [error, setError] = useState("");
+  // What was sent when no answer came: only that can go again as the same save.
+  const [sentAgain, setSentAgain] = useState(null);
+  const hold = useStopHold();
+  const errorRef = useRef(null);
+  const formElRef = useRef(null);
+  const hadSubmit = useRef(Boolean(submitLabel));
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  // If a colleague published the document, Save leaves the form
+  // and focus would fall to document.body; move it to the alert or Publish.
+  useEffect(() => {
+    const hasSubmit = Boolean(submitLabel);
+    if (hadSubmit.current && !hasSubmit && (!document.activeElement || document.activeElement === document.body)) {
+      (errorRef.current ?? formElRef.current?.querySelector("button:not(:disabled)"))?.focus();
+    }
+    hadSubmit.current = hasSubmit;
+  }, [submitLabel, error]);
   function submit(event) {
     return runBusyWrite(busyWriteRef, "form", (unlock) => submitNow(event, unlock), event);
   }
@@ -1291,18 +2133,33 @@ function FormDialog({ t, eyebrow, title, onClose, onSave, children, submitLabel 
     // all (SOL-20260813-03: a published document). The primary button is then
     // not rendered, but a form can still submit implicitly, so the handler
     // refuses as well instead of trusting the absent button.
-    if (busy || !onSave) return;
+    if (busy || !onSave || hold.held()) { unlock(); return; }
     const form = event.currentTarget;
+    if (practice && !practice.validate(form)) { unlock(); return; }
     const values = Object.fromEntries(new FormData(form));
+    const submitted = formWords(form);
     setBusy(true);
     setError("");
+    setSentAgain(null);
     try {
-      await onSave(values);
+      await kept.send(() => onSave(values));
       // A departed form's close callback still writes shared hub parity state.
       // Do not let its late completion dismiss a newer mounted hub's dialog.
       if (mounted.current) onClose();
     } catch (cause) {
+      if (cause instanceof SharedEditStop) hold.start();
       if (!mounted.current) return;
+      if (cause?.hint === "chapter-feedback-retired") { setError(""); return; }
+      if (practice) {
+        setError(sharedDemoPracticeRefusalKey(cause) ?? practice.failureKey);
+        return;
+      }
+      const stopped = sharedEditStopText(lang, cause);
+      if (stopped) { setError(stopped); return; }
+      // The fields stay open while the save is on its way: other words by now
+      // are not the ones that were sent.
+      if (cause?.sendAgain) { setSentAgain(submitted); setError(formWords(form) === submitted ? "offline.unconfirmedSave" : "offline.unconfirmed"); return; }
+      if (isUnconfirmedWrite(cause)) { setError("offline.unconfirmed"); return; }
       // SOL-20260813-03: DocumentDialog remaps a 55000 refusal to this exact
       // catalogue sentence before rethrowing. Preserve that explanation by
       // matching the remapped message only — do not treat every 55000 from
@@ -1312,29 +2169,121 @@ function FormDialog({ t, eyebrow, title, onClose, onSave, children, submitLabel 
         : rpcErrorKeyStrict(cause, "hub.saveFailed"));
     } finally { if (mounted.current) setBusy(false); unlock(); }
   }
-  return <Dialog eyebrow={eyebrow} title={title} onClose={onClose} wide><form className="stack-form" onSubmit={submit}>{children}{error&&<p className="tasks-error" role="alert">{rpcErrorTextAtRender(t, error)}</p>}{submitLabel&&<BusyButton className="dialog-primary" pending={busy}>{busy ? t("dialogs.saving") : submitLabel}</BusyButton>}</form></Dialog>;
+  return <Dialog eyebrow={eyebrow} title={title} describedBy={practice?.descriptionId} onClose={onClose} leave={kept.leave} wide>
+    <form ref={(node) => { formElRef.current = node; own.formRef.current = node; }} className="stack-form" onKeyDown={ignoreHeldKey} onSubmit={submit} onInput={(event) => {
+      // An emptied required field ends that save: the same words are a new one.
+      const emptied = event.target.required && !event.target.value.trim();
+      if (emptied) onEmptied?.();
+      if (!sentAgain) return;
+      if (emptied) { setSentAgain(null); setError("offline.unconfirmed"); return; }
+      setError(formWords(event.currentTarget) === sentAgain ? "offline.unconfirmedSave" : "offline.unconfirmed");
+    }}>
+      {children}
+      {!shared && clashLabel && <KeptClashes className="tasks-error" kept={own} label={clashLabel} show={clashShow} />}
+      {error && <p ref={errorRef} tabIndex={-1} className="tasks-error" role="alert">{rpcErrorTextAtRender(t, error)}</p>}
+      {submitLabel && <BusyButton className="dialog-primary" pending={busy} onClick={ignoreSecondClick}>
+        {busy ? practice?.busyLabel ?? t("dialogs.saving") : submitLabel}
+      </BusyButton>}
+    </form>
+  </Dialog>;
+}
+
+function useMountedRef() {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return mounted;
 }
 
 function ArchiveButton({ t, onArchive, onDone }) {
+  const { lang } = useLang();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
-  return <><button type="button" className="outline-pill" onClick={async (event) => {
+  const mounted = useMountedRef();
+  return <><button type="button" className="outline-pill outline-pill--destructive" onClick={async (event) => {
     if (!confirming) { setConfirming(true); return; }
     setError("");
-    try { await onArchive(event); onDone(); } catch (cause) { setError(rpcErrorKeyStrict(cause, "hub.saveFailed")); }
+    try { await onArchive(event); if (mounted.current) onDone(); } catch (cause) { if (mounted.current) setError(sharedEditStopText(lang, cause) ?? (isUnconfirmedWrite(cause) ? "offline.unconfirmed" : rpcErrorKeyStrict(cause, "hub.saveFailed"))); }
   }}>{t(confirming ? "hub.confirmArchive" : "hub.archive")}</button>{error&&<span role="alert">{rpcErrorTextAtRender(t, error)}</span>}</>;
 }
 
-function RepublishButton({ t, onRepublish, onDone }) {
+// Each refusal says why in place; an unconfirmed write is never shown
+// as done.
+const DOCUMENT_RESTORE_REFUSALS = { "42501": "hub.documentRestoreForbidden", PT409: "hub.documentRestoreChanged", "55000": "hub.documentRestoreNotArchived", "22023": "hub.documentRestoreUnavailable" };
+// restore_chapter_document answers a lapsed session (MFA or PIN)
+// with 42501 "authentication required" as well as an out-of-scope document;
+// the first asks the person to sign in again. "Not archived any more" and
+// "changed" mean the Library's row is stale, so the Library is read again.
+const DOCUMENT_RESTORE_STALE = new Set(["55000", "PT409"]);
+function documentRestoreRefusalKey(cause) {
+  if (isSignInRefusal(cause)) return rpcRefusalKey(cause, "");
+  return DOCUMENT_RESTORE_REFUSALS[cause?.code] || rpcErrorKeyStrict(cause, "hub.documentRestoreFailed");
+}
+function RestoreDocumentButton({ t, onRestore, onDone, onStale = null }) {
+  const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  const busyWriteRef = useRef(new Set());
+  const mounted = useMountedRef();
+  return <><BusyButton type="button" className="outline-pill" pending={busy} onClick={(event)=>runBusyWrite(busyWriteRef,"restore-document",async()=>{setBusy(true);setError("");try{await onRestore(event);if(mounted.current)onDone();}catch(cause){if(!mounted.current)return;setError(isUnconfirmedWrite(cause) ? "offline.unconfirmed" : documentRestoreRefusalKey(cause));if(DOCUMENT_RESTORE_STALE.has(String(cause?.code))&&onStale)Promise.resolve(onStale()).catch(()=>{ /* swallow-ok: the shell reports its own failed read; the refusal is already shown here */ });}finally{if(mounted.current)setBusy(false);}},event)}>{t("hub.documentRestore")}</BusyButton>{error&&<span role="alert">{rpcErrorTextAtRender(t, error)}</span>}</>;
+}
+
+function RepublishButton({ t, onRepublish, onDone, entered = 0 }) {
+  const { lang } = useLang();
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
-  return <><BusyButton type="button" pending={busy} onClick={(event)=>runBusyWrite(busyWriteRef,"republish",async(unlock)=>{setBusy(true);setError("");try{await onRepublish(event);onDone();}catch(cause){setError(rpcErrorKeyStrict(cause, "hub.saveFailed"));}finally{setBusy(false);unlock();}})}>{t("hub.republish")}</BusyButton>{error&&<span role="alert">{rpcErrorTextAtRender(t, error)}</span>}</>;
+  const mounted = useMountedRef();
+  const hold = useStopHold();
+  // A stop names who can read what would be published. Once the person changes
+  // a field, that is no longer what the next press publishes.
+  const enteredNow = useRef(entered);
+  enteredNow.current = entered;
+  const [erredAt, setErredAt] = useState(0);
+  return <><BusyButton type="button" pending={busy} onKeyDown={ignoreHeldKey} onClick={(event)=>event.detail>1||hold.held()?undefined:runBusyWrite(busyWriteRef,"republish",async(unlock)=>{setBusy(true);setError("");try{await onRepublish(event);if(mounted.current)onDone();}catch(cause){if(cause instanceof SharedEditStop)hold.start();if(mounted.current){setErredAt(enteredNow.current);setError(sharedEditStopText(lang, cause) ?? (isUnconfirmedWrite(cause) ? "offline.unconfirmed" : rpcErrorKeyStrict(cause, "hub.saveFailed")));}}finally{if(mounted.current)setBusy(false);unlock();}})}>{t("hub.republish")}</BusyButton>{error&&erredAt===entered&&<span role="alert">{rpcErrorTextAtRender(t, error)}</span>}</>;
 }
 
-function SpaceDialog({ t, onClose, onSave, onArchive=null, item=null }) {
-  return <FormDialog t={t} eyebrow={t("hub.organize.title")} title={item?t("hub.editSpace"):t("hub.newSpace")} onClose={onClose} onSave={onSave} submitLabel={t("hub.save")}><label>{t("hub.name")}<input name="name" defaultValue={item?.name} maxLength="80" required /></label><label>{t("hub.description")}<textarea name="description" defaultValue={item?.description} maxLength="1000" /></label><fieldset className="hub2-spanish"><legend>{t("bilingualContent.spaceSpanishHint")}</legend><label>{t("bilingualContent.spaceNameEs")}<input name="nameEs" lang="es" defaultValue={item?.name_es ?? ""} maxLength="80" /></label><label>{t("bilingualContent.spaceDescriptionEs")}<textarea name="descriptionEs" lang="es" defaultValue={item?.description_es ?? ""} maxLength="1000" /></label></fieldset><label>{t("hub.visibility")}<select name="visibility" defaultValue={item?.visibility||"chapter"}><HubEnumOptions t={t} family="visibility" omit={["organization"]} />{item?.visibility === "organization" && <option value="organization">{t(HUB_ENUM_KEY.visibility.organization)}</option>}</select></label>{onArchive&&<ArchiveButton t={t} onArchive={onArchive} onDone={onClose}/>}</FormDialog>;
+const spaceValues = (item) => ({ name: item?.name ?? "", description: item?.description ?? "", nameEs: item?.name_es ?? "", descriptionEs: item?.description_es ?? "", visibility: item?.visibility || "chapter", archived: Boolean(item?.archived_at) });
+const SPACE_LABELS = { name: "hub.name", description: "hub.description", nameEs: "bilingualContent.spaceNameEs", descriptionEs: "bilingualContent.spaceDescriptionEs", visibility: "hub.visibility" };
+
+const spaceChecked = ({ values: { archived: _archived, ...values }, ...checked }) => ({ ...checked, values });
+
+// update_chapter_space_content replaces the whole space and takes it
+// out of the archive. So an edit first reads the stored space, sends the stored
+// value of what the person left alone, who can see it included, and stops when
+// somebody else archived it. Archiving sends the stored values only.
+function SpaceDialog({ memory, t, chapterWrite = (start) => start(), onClose, onSave, onArchive=null, onLoad=null, onKept=()=>{}, onNotice=()=>{}, item=null }) {
+  const { lang } = useLang();
+  const clashId = useId();
+  const read = useMemo(() => spaceValues(item), [item]);
+  const edit = useSharedFormEdit(read, { memory, id: item?.id });
+  const draft = `hub:space:${item?.id ?? "new"}`;
+  const shared = useKeptSharedEdit(draft, edit, ({ name }) => t("leave.quoted", { text: name.trim() || t(item ? "hub.editSpace" : "hub.newSpace") }));
+  const done = useDraftDone(draft, onClose);
+  const label = (name) => t(SPACE_LABELS[name]);
+  const field = (name) => ({ name, value: edit.values[name], onChange: (event) => edit.enter(name, event.target.value), "aria-describedby": sharedEditDescription(edit, clashId, name) });
+  // The demo has no stored copy to read, and a new space has none yet.
+  const reads = Boolean(item && onLoad);
+  const loadNow = async () => {
+    const row = await readStored(() => onLoad(item.id));
+    return [stamped(spaceValues(row), row.updated_at), row];
+  };
+  // An archived space stays archived whatever is pressed here and however
+  // often. When the person's own Archive got no answer, nobody is named.
+  const archivedHere = useRef(false);
+  const isOwnArchive = () => (archivedHere.current ||= sentFor(memory, item.id).sent.some(({ values }) => values.archived));
+  // `seen`: the stored space, so the database refuses the save when it has changed since.
+  const write = (now, seen) => {
+    const checked = spaceChecked(edit.check(now, { watch: "archived" }));
+    const sent = onSave(item ? spanishSpaceEdit(checked.values, { name_es: spanishValue(checked.stored.nameEs), description_es: spanishValue(checked.stored.descriptionEs) }) : checked.values, seen);
+    return Promise.resolve(sent).then(checked.answered).then(() => onKept(sharedEditKeptText(lang, checked.kept, label)));
+  };
+  const told = (error) => edit.tellIfClosed(error, lang, edit.stored.name, onNotice);
+  const save = () => chapterWrite(() => (reads ? loadNow().then(([now, row]) => { if (now.archived) throw new SharedEditStop(isOwnArchive() ? "spaceArchivedNow" : "spaceArchived"); return write(now, row); }) : Promise.resolve(write(edit.stored)))).catch(told);
+  const archiveStored = ({ name, description, visibility }, seen) => onArchive({ ...item, name, description, visibility }, seen);
+  const archive = () => chapterWrite(() => (reads ? loadNow().then(([now, row]) => { if (now.archived && !isOwnArchive()) throw new SharedEditStop("spaceArchived"); const { answered } = edit.act(now, { archived: true }, "archived", "spaceArchived"); return Promise.resolve(archiveStored(now, row)).then(answered); }) : Promise.resolve(archiveStored(edit.stored)))).catch(told);
+  return <FormDialog t={t} eyebrow={t("hub.organize.title")} draft={draft} shared={shared} title={item?t("hub.editSpace"):t("hub.newSpace")} onClose={onClose} onSave={save} submitLabel={t("hub.save")}><label>{t("hub.name")}<input {...field("name")} maxLength="80" required /></label><label>{t("hub.description")}<textarea {...field("description")} maxLength="1000" /></label><fieldset className="hub2-spanish"><legend>{t("bilingualContent.spaceSpanishHint")}</legend><label>{t("bilingualContent.spaceNameEs")}<input {...field("nameEs")} lang="es" maxLength="80" /></label><label>{t("bilingualContent.spaceDescriptionEs")}<textarea {...field("descriptionEs")} lang="es" maxLength="1000" /></label></fieldset><label>{t("hub.visibility")}<select {...field("visibility")}><HubEnumOptions t={t} family="visibility" omit={["organization"]} />{edit.values.visibility === "organization" && <option value="organization">{t(HUB_ENUM_KEY.visibility.organization)}</option>}</select></label><SharedEditClashes edit={edit} id={clashId} label={label} show={(name, value) => (name === "visibility" ? hubEnumLabel(t, "visibility", value) : value)} className="tasks-error" />{onArchive&&<ArchiveButton t={t} onArchive={archive} onDone={done}/>}</FormDialog>;
 }
 
 // Record 8435 (slice 10 review): the paired desktop and phone screens can
@@ -1371,21 +2320,28 @@ function SpaceMembersDialog({ t, space, onClose, onList, onSearch, onSet, return
   async function changeNow(person,add,unlock){if(changing)return;setChanging(true);setError("");try{await onSet(space.id,person.userId,add);changes.current.push({userId:person.userId,add});if(add){setMembers(current=>[...current.filter(row=>row.userId!==person.userId), {...person,role:"member"}]);}else setMembers(current=>current.filter(row=>row.userId!==person.userId));}catch(cause){setError(rpcErrorKeyStrict(cause, "hub.membersError"));}finally{setChanging(false);unlock();}}
   const latestChange=new Map(changes.current.slice(searched.since).map(change=>[change.userId,change.add]));
   const results=searched.rows.filter(row=>latestChange.get(row.userId)!==true);
-  return <Dialog eyebrow={t("hub.privateSpace")} title={space.name} onClose={onClose} wide returnFocusRef={returnFocusRef}><div className="stack-form"><h3>{t("hub.currentMembers")}</h3>{members.length===0&&<p>{t("hub.membersEmpty")}</p>}{members.map(person=><div className="hub2-rowbtn" key={`member:${person.userId}`}><span>{person.fullName} · {person.role}</span>{person.role!=="creator"&&<BusyButton type="button" pending={changing} onClick={()=>change(person,false)}>{t("hub.removeMember")}</BusyButton>}</div>)}<form onSubmit={search}><label>{t("hub.findMember")}<input value={query} onChange={event=>setQuery(event.target.value)} minLength={2} required /></label><BusyButton type="submit" pending={searching} disabled={query.trim().length<2} disabledReason={t("hub.searchMinCharacters")}>{t("hub.searchMembers")}</BusyButton></form>{/* #9923: a search that found no one to add says so (the search leaves out people already in the space), in a status region present before it fills. */}<p className="hub2-search-status" role="status">{searched.query&&searched.rows.length===0?t("hub.membersNoMatch",{query:searched.query}):""}</p>{results.map(person=><div className="hub2-rowbtn" key={`result:${person.userId}`}><span>{person.fullName}</span><BusyButton type="button" pending={changing} onClick={()=>change(person,true)}>{t("hub.addMember")}</BusyButton></div>)}{error&&<p role="alert">{rpcErrorTextAtRender(t, error)}</p>}{searchError&&<p role="alert">{rpcErrorTextAtRender(t, searchError)}</p>}</div></Dialog>;
+  return <Dialog eyebrow={t("hub.privateSpace")} title={space.name} onClose={onClose} wide returnFocusRef={returnFocusRef}><div className="stack-form"><h3>{t("hub.currentMembers")}</h3>{members.length===0&&<p>{t("hub.membersEmpty")}</p>}{members.map(person=><div className="hub2-rowbtn" key={`member:${person.userId}`}><span>{person.fullName} · {hubEnumLabel(t, "spaceMemberRole", person.role)}</span>{person.role!=="creator"&&<BusyButton type="button" className="hub2-btn--destructive" pending={changing} onClick={()=>change(person,false)}>{t("hub.removeMember")}</BusyButton>}</div>)}<form onSubmit={search}><label>{t("hub.findMember")}<input value={query} onChange={event=>setQuery(event.target.value)} minLength={2} required /></label><BusyButton type="submit" pending={searching} disabled={query.trim().length<2} disabledReason={t("hub.searchMinCharacters")}>{t("hub.searchMembers")}</BusyButton></form>{/* #9923: a search that found no one to add says so (the search leaves out people already in the space), in a status region present before it fills. */}<p className="hub2-search-status" role="status">{searched.query&&searched.rows.length===0?t("hub.membersNoMatch",{query:searched.query}):""}</p>{results.map(person=><div className="hub2-rowbtn" key={`result:${person.userId}`}><span>{person.fullName}</span><BusyButton type="button" pending={changing} onClick={()=>change(person,true)}>{t("hub.addMember")}</BusyButton></div>)}{error&&<p role="alert">{rpcErrorTextAtRender(t, error)}</p>}{searchError&&<p role="alert">{rpcErrorTextAtRender(t, searchError)}</p>}</div></Dialog>;
 }
 
-function ThreadDialog({ t, spaces, initialSpaceId, onClose, onSave }) {
-  return <FormDialog t={t} eyebrow={t("hub.organize.title")} title={t("hub.newThread")} onClose={onClose} onSave={(v) => onSave({ ...v, spaceId: v.spaceId })} submitLabel={t("hub.create")}><label>{t("hub.space")}<select name="spaceId" defaultValue={initialSpaceId} required>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label><label>{t("hub.titleField")}<input name="title" maxLength="160" required /></label><label>{t("hub.kind")}<select name="kind"><HubEnumOptions t={t} family="threadKind" /></select></label></FormDialog>;
+function ThreadDialog({ t, spaces, initialSpaceId, onClose, onSave, onEmptied }) {
+  const { lang } = useLang();
+  return <FormDialog t={t} eyebrow={t("hub.organize.title")} draft="hub:thread:new" onEmptied={onEmptied} title={t("hub.newThread")} onClose={onClose} onSave={(v) => onSave({ ...v, spaceId: v.spaceId })} submitLabel={t("hub.create")}>{!spaces.length && <p role="note" className="hub2-panel-head__sub">{t("channelModeration.posting.nowhere")}</p>}<label>{t("hub.space")}<select name="spaceId" defaultValue={initialSpaceId} required>{spaces.map((space) => <option key={space.id} value={space.id}>{spaceName(space, lang)}</option>)}</select></label><label>{t("hub.titleField")}<input name="title" maxLength="160" required /></label><label>{t("hub.kind")}<select name="kind"><HubEnumOptions t={t} family="threadKind" /></select></label></FormDialog>;
 }
+
+const EMPTY_REPLY = Object.freeze({ draft: "", draftEs: "", spanishOpen: false, picked: [] });
+const REPLY_RECEIPT = Object.freeze({ key: "hub.done.replyPosted", values: {} });
 
 // renderConnectedActions(kind, record) gives each post the common connected control
 // for that exact row; focusPostId / landedPost are the exact post a link named and,
 // when the hub already hydrated it, its row. A post older than the posts the hub
 // loaded is asked of the server (messagingApi.loadChannelLanding), once.
-function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onClose, onSend, onCreateTask, workstream, messagingApi, onNotice, actorId, renderConnectedActions = null, focusPostId = null, landedPost: hydratedPost = null, pulse = null, remindHereHint = false, channelApi = null, channelControls = null, onTogglePin = null, pinBusy = false, membersSpace = null, onListSpaceMembers = null, onSearchSpaceMembers = null, onSetSpaceMember = null }) {
+function ThreadDetail({ t, thread, practicePosts = null, currentUserId, mentionStaffScope = false, moderationScope = "", postingCheck, mayRemoveTitle = false, titleRemoval = null, onClose, onSend, onCreateTask, workstream, messagingApi, onNotice, actorId, renderConnectedActions = null, focusPostId = null, landedPost: hydratedPost = null, channelBlocks = null, channelBlocksUnknown = false, pulse = null, remindHereHint = false, channelApi = null, channelControls = null, channelSpace = null, onChannelSetting = null, onTogglePin = null, pinBusy = false, pinError = "", membersSpace = null, onListSpaceMembers = null, onSearchSpaceMembers = null, onSetSpaceMember = null, markUnread = null }) {
+  const hubClock = useContext(HubClockContext);
   // The same gate as the space card's Manage members button (staff, private
   // space). The members dialog opens over the thread, so a typed reply stays.
   const [membersOpen, setMembersOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const canSetAlerts = channelApi && channelSpace && onChannelSetting && channelHasAnyControl(channelControls);
   const canAddPeople = Boolean(membersSpace && onListSpaceMembers && onSearchSpaceMembers && onSetSpaceMember);
   // Closing the members dialog returns the caret to the reply being written.
   const replyBoxRef = useRef(null);
@@ -1395,17 +2351,85 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
+  // A reply outlives this dialog, as the other boxes of the topic do: its words,
+  // the key of a send without an answer, and what became of that send.
+  const keptName = `hub:topic:${thread.id}:reply`;
   // The text of the reply that failed. The notice says that text is still in
   // the box, so it shows only while the box holds exactly that text.
-  const [replyNotSent, setReplyNotSent] = useState("");
+  const failed = useFormDoubts(keptName);
+  const replyFailure = failed.current;
+  const [, redraw] = useState(0);
+  const setReplyFailure = (failure) => { failed.current = failure; redraw((count) => count + 1); };
   const replyFormRef = useRef(null);
   const [remindFeedback, setRemindFeedback] = useState("");
+  const [remindPractice, setRemindPractice] = useState(false);
+  const reminderAttempt = useFormDoubts(`${keptName}:remind`);
   const [draft, setDraft] = useState("");
   // The optional Spanish version stays closed until asked for. Closing it
   // keeps what was typed but sends nothing; a sent reply clears and closes it.
   const [draftEs, setDraftEs] = useState("");
   const [spanishOpen, setSpanishOpen] = useState(false);
   const [picked, setPicked] = useState([]);
+  // What the box holds now, for an answer that arrives after more was typed.
+  const written = useRef(null);
+  written.current = { draft, draftEs, spanishOpen, picked };
+  const replyKey = `channel-thread:${thread.id}`;
+  // The id a reply gives its post, kept until one is accepted or the box is
+  // emptied, so sending again after a lost answer is the same post.
+  const sends = useFormSends()(keptName);
+  const writeDraft = (value) => { if (!value.trim()) sends.clear(); setDraft(value); };
+  // Only what was sent leaves the box: words typed while it was on its way stay.
+  const clearSent = (sent = draft) => {
+    if (written.current.draft !== sent) return;
+    writeDraft("");
+    setPicked([]);
+  };
+  const fillBox = (box) => {
+    written.current = box;
+    setDraft(box.draft);
+    setDraftEs(box.draftEs);
+    setSpanishOpen(box.spanishOpen);
+    setPicked(box.picked);
+  };
+  // A channel reminder without an answer, while its command still stands in the box.
+  const sayReminderLost = () => {
+    if (reminderAttempt.current?.body === written.current.draft.trim()) setRemindFeedback(t("remindHere.unconfirmed"));
+  };
+  const kept = useKeptForm(keptName, {
+    read: () => (written.current.draft.trim() || written.current.draftEs.trim() ? written.current : null),
+    restore: (box) => {
+      fillBox(box);
+      sayReminderLost();
+    },
+    label: () => t("leave.message"),
+    reset: () => { fillBox(EMPTY_REPLY); setRemindFeedback(""); },
+    canDiscard: () => !busy,
+  });
+  const sending = busy || kept.saving;
+  // A send whose topic was left ends in the topic opened again.
+  useKeptAgain(keptName, ({ stored, answer }) => {
+    if (stored && answer?.sent) arrived(answer);
+    else if (!stored) sayReminderLost();
+  });
+  const shownAs = useRef({}).current;
+  useEffect(() => {
+    failed.shownBy = shownAs;
+    return () => { if (failed.shownBy === shownAs) failed.shownBy = null; };
+  }, [failed, shownAs]);
+  const discardReply = () => {
+    kept.gone();
+    sends.clear();
+    fillBox(EMPTY_REPLY);
+    setReplyFailure(null);
+    replyBoxRef.current?.focus();
+  };
+  const postNow = (box = { draft, draftEs, spanishOpen, picked }) => {
+    const body = box.draft.trim();
+    const mentionIds = channelApi && switches.mentions ? mentionIdsForBody(body, box.picked) : [];
+    const spanish = box.spanishOpen ? spanishValue(box.draftEs) : null;
+    return { body, mentionIds, spanish, intent: operationIntent("post", { threadId: thread.id, body, mentionIds, spanish }) };
+  };
+  useStepUpText(replyKey, () => (draft.trim() ? { draft, draftEs, spanishOpen, picked } : null), fillBox);
   const switches = channelControls?.switches || {};
   const highlightKeywords = channelApi && switches.keywordAlerts ? channelSettingFor(channelControls, thread.space_id).keywords : [];
   const highlightHere = Boolean(channelApi && switches.hereMentions);
@@ -1453,8 +2477,18 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
   // MessageActions copy of the row, like any other; a re-read brings the
   // server's copy.
   const shownPosts = newestPage && history.started ? history.messages : posts;
+  // What the reader may do with the posts on screen, as the server says.
+  // Removing or reporting one asks again; a removal elsewhere reads the channel
+  // again while the thread is open.
   const threadListRef = useRef(null);
   const showEarlier = usePrependAnchor(threadListRef, shownPosts, history);
+  // Posts by a person the reader blocked that this visit opened.
+  const [openedPosts, setOpenedPosts] = useState(() => new Set());
+  const toggleOpenedPost = (id) => setOpenedPosts((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const [fetchedPost, setFetchedPost] = useState(null);
   const [postLanding, setPostLanding] = useState(null);
   const [postRetry, setPostRetry] = useState(0);
@@ -1463,7 +2497,39 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
   const landedPost = fetchedPost ?? hydratedPost;
   // The posts on screen: the loaded ones plus the exact post, in chronological
   // position. Same array when the post is already among them.
-  const visiblePosts = useMemo(() => mergeLandedMessage(shownPosts, landedPost), [shownPosts, landedPost]);
+  // A post the reader removed here is laid over every copy of it: an earlier
+  // page still holds its words until that page is read again.
+  const [removedHere, setRemovedHere] = useState({});
+  const visiblePosts = useMemo(() => {
+    // Earlier pages and a linked post come as written: the page's one list puts them away here.
+    const landed = mergeLandedMessage(shownPosts, landedPost);
+    // A practice post is in no read, so it is laid over each one. The copy on
+    // screen stands: it can carry a later change, such as a reaction.
+    const merged = overlayDemoMessages(landed, practicePosts?.filter((post) => !landed.some((row) => row.practice && row.id === post.id)));
+    const rows = channelBlocks ? followChannelBlocks(merged, channelBlocks) : merged;
+    return rows.some((row) => removedHere[row.id] && !isRemovedChannelPost(row))
+      ? rows.map((row) => removedHere[row.id] && !isRemovedChannelPost(row) ? { ...row, ...removedHere[row.id] } : row) : rows;
+  }, [shownPosts, landedPost, practicePosts, removedHere, channelBlocks]);
+  // The title and the actions of a removed post go away with the focus on them.
+  const [titleHere, setTitleHere] = useState(null);
+  const titleRemoved = Boolean(thread.title_removed_at || titleHere);
+  const focusAfterRemoval = useRef("");
+  useEffect(() => {
+    if (!focusAfterRemoval.current) return;
+    const place = document.getElementById(focusAfterRemoval.current);
+    if (place) { focusAfterRemoval.current = ""; place.focus(); }
+  }, [visiblePosts, titleHere]);
+  const noteTitle = (result) => { if (result?.titleRemovedAt) setTitleHere(result.title || thread.title); };
+  const [postRights, askRights] = useChannelPostRights(messagingApi, visiblePosts, `${moderationScope}:${thread.id}`);
+  const removedCount = visiblePosts.filter(isRemovedChannelPost).length;
+  const firstRemovedCount = useRef(removedCount);
+  useEffect(() => { if (firstRemovedCount.current !== removedCount) { firstRemovedCount.current = removedCount; askRights(); } }, [removedCount, askRights]);
+  const refreshChannels = messagingApi?.refreshChannels;
+  useChannelRemovals(messagingApi, thread.chapter_id, thread.id, () => refreshChannels?.());
+  const threadClosed = Boolean(thread.status) && thread.status !== "open";
+  const rule = postingCheck.rules[thread.space_id];
+  const postingRefusal = channelPostingRefusalKey(rule);
+  const cannotReply = postingRefusal || (threadClosed ? "channelModeration.posting.closed" : "");
   useEffect(() => () => { postRun.current += 1; }, []);
   // The hydrated copy belongs to the reader it was fetched for.
   const dialogReader = useRef(actorId);
@@ -1504,7 +2570,7 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
   // starts without a previous session's tally or selected option.
   const [pollRead, setPollRead] = useState(null);
   const [pollRetry, setPollRetry] = useState(0);
-  const pollPostKey = visiblePosts.map((post) => post.id).join(",");
+  const pollPostKey = visiblePosts.filter((post) => !post.practice).map((post) => post.id).join(",");
   const loadThreadPolls = messagingApi?.loadThreadPolls;
   const loadThreadPollsRef = useRef(loadThreadPolls);
   loadThreadPollsRef.current = loadThreadPolls;
@@ -1529,25 +2595,68 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
       .catch(() => { if (live) setPollRead({ scope: pollScope, request: pollRequest, phase: "failed" }); });
     return () => { live = false; };
   }, [canLoadPolls, pollScope, pollRequest, thread.space_id, pollPostKey]);
+  const remindZone = useContext(HubEntryClockContext);
+  const mayRemind = Boolean(pollActorScope) && postingCheck.status === "ready"
+    && rule?.refusal === null && (rule.mode === "members" || rule.mode === "staff_only");
+  const command = !cannotReply && !mayRemind && !messagingApi?.practiceMessageAction && messagingApi?.remindHere
+    ? parseRemindCommand(draft.trim(), new Date(), remindZone) : null;
+  const needsRule = command?.kind === "reminder" && command.target === "here";
+  const replyBlock = cannotReply || (needsRule && (postingCheck.status === "pending"
+    ? "channelModeration.posting.checking" : "channelModeration.posting.unconfirmed"));
   // REQ-UG-REMIND-HERE-20261001: a draft that starts with /remind is a
   // command, never a chat post. The server decides who may remind the
-  // channel staff; this only parses the time on the member's own clock.
-  // Called only from reply(), whose lock already covers it (record 8435).
+  // channel staff; this only parses the time, on the clock the hub shows.
+  // Called only from reply, whose lock already covers it.
   async function remind(body, unlock) {
-    const parsed = parseRemindCommand(body, new Date());
-    if (parsed.kind === "help") { setRemindFeedback(t("remindHere.usage")); return; }
+    const now = new Date();
+    const key = JSON.stringify([pollActorScope, thread.space_id, body]);
+    const attempt = reminderAttempt.current;
+    const retryAt = attempt?.key === key ? attempt.remindAt : null;
+    // The server coalesces only an exact future time. After it passes, the
+    // sender needs to check Reminders before scheduling another.
+    if (retryAt && Date.parse(retryAt) <= now.getTime()) {
+      setRemindFeedback(t("remindHere.retryExpired"));
+      return;
+    }
+    const parsed = parseRemindCommand(body, now, remindZone);
+    if (parsed.kind === "help") {
+      setRemindFeedback(`${t("remindHere.usage")} ${remindZone ? typedTimeText(lang, "clock", { zone: zonePlaceLabel(remindZone, lang) }) : typedTimeText(lang, "unavailable")}`);
+      return;
+    }
     if (parsed.kind === "error") { setRemindFeedback(t(`remindHere.error.${parsed.code}`, { detail: parsed.detail || "" })); return; }
     if (parsed.target !== "here") { setRemindFeedback(t("remindHere.error.me_not_here")); return; }
     if (!messagingApi?.remindHere || !thread.space_id) { setRemindFeedback(t("remindHere.refusal.unavailable")); return; }
+    if (messagingApi.practiceMessageAction) {
+      if (!remindHereHint) { setRemindFeedback(t("remindHere.refusal.unavailable")); return; }
+      reminderAttempt.current = null;
+      setRemindFeedback("");
+      writeDraft("");
+      setPicked([]);
+      setRemindPractice(true);
+      return;
+    }
+    if (!mayRemind) return;
+    const remindAt = retryAt ?? parsed.remindAt.toISOString();
     setBusy(true);
     try {
-      await messagingApi.remindHere(thread.space_id, parsed.remindAt.toISOString(), parsed.note);
+      await kept.save(() => messagingApi.remindHere(thread.space_id, remindAt, parsed.note));
+      kept.forget((box) => box.draft === draft);
+      reminderAttempt.current = null;
       setRemindFeedback("");
-      setDraft("");
-      setPicked([]);
-      onNotice?.(t("remindHere.set", { when: formatDateTimeWithZone(parsed.remindAt.toISOString(), lang), note: parsed.note }));
+      clearSent();
+      onNotice?.(t("remindHere.set", { when: formatDateTimeWithZone(remindAt, lang, remindZone ? { ...DATE_TIME_WITH_ZONE_OPTIONS, timeZone: remindZone } : undefined), note: parsed.note }));
     } catch (error) {
-      setRemindFeedback(t(`remindHere.refusal.${remindHereRefusal(error)}`));
+      const postingError = channelPostingErrorKey(error);
+      if (isConfirmedRefusal(error)) kept.told();
+      if (postingError) {
+        setRemindFeedback(t(postingError));
+        postingCheck.again();
+        return;
+      }
+      const refusal = remindHereRefusal(error);
+      const unconfirmed = refusal === "failed" && (!error?.code || isRequestTimeoutError(error) || isUnconfirmedWrite(error));
+      reminderAttempt.current = unconfirmed ? { key, remindAt, body } : null;
+      setRemindFeedback(t(sharedDemoPracticeRefusalKey(error) ? "rpcError.sharedDemoPracticeOnly" : unconfirmed ? "remindHere.unconfirmed" : `remindHere.refusal.${refusal}`));
     } finally {
       setBusy(false);
       unlock();
@@ -1557,27 +2666,54 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
     return runBusyWrite(busyWriteRef, "thread", (unlock) => replyNow(event, unlock), event);
   }
 
+  // A stored reply leaves the box of the topic on screen, or the box it was left in.
+  function arrived(answer) {
+    if (answer.settled) return;
+    answer.settled = true;
+    const { created, sent } = answer;
+    // With other words in the box only this send is over, not the draft: a reply
+    // whose answer was lost keeps its key.
+    const held = written.current.draft === sent.draft ? "" : written.current.draft.trim();
+    if (!held) sends.confirm(sent.intent);
+    else if (held === sent.body) sends.arrived(sent.intent);
+    else sends.confirmOnly(sent.intent);
+    if (created) setPosts((current) => current.some((post) => post.id === created.id) ? current : [...current, created]);
+    reminderAttempt.current = null;
+    clearSent(sent.draft);
+    // The Spanish version goes with its post. An earlier post written again with
+    // it, whose answer never came, still needs it to be the same post.
+    const now = postNow(written.current);
+    const earlier = held !== sent.body && now.spanish && sends.holds(now.intent);
+    if (held !== sent.body && !earlier && written.current.draftEs === sent.draftEs && (sent.spanishOpen || !written.current.spanishOpen)) {
+      setDraftEs("");
+      if (sent.spanishOpen) setSpanishOpen(false);
+    }
+  }
+
   async function replyNow(event, unlock) {
     event.preventDefault();
-    const body = draft.trim();
-    if (!body || busy) return;
+    const { body, mentionIds, spanish, intent } = postNow();
+    if (!body || sending || replyBlock) return;
     // Any new attempt, a /remind command included, replaces the old failure.
-    setReplyNotSent("");
+    setReplyFailure(null);
+    setRemindPractice(false);
     if (parseRemindCommand(body)) { await remind(body, unlock); return; }
     setRemindFeedback("");
     setBusy(true);
     try {
-      const mentionIds = channelApi && switches.mentions ? mentionIdsForBody(body, picked) : [];
-      const created = await onSend(thread.id, body, mentionIds, spanishOpen ? spanishValue(draftEs) : null);
-      if (created) setPosts((current) => current.some((post) => post.id === created.id) ? current : [...current, created]);
-      setDraft("");
-      setDraftEs("");
-      setSpanishOpen(false);
-      setPicked([]);
-    } catch {
-      // The app already toasted the reason; the reply stays in the box and
-      // the composer says it was not posted until the next attempt.
-      setReplyNotSent(body);
+      const postId = sends.begin(intent);
+      const sent = { draft, draftEs, spanishOpen, body, intent };
+      const answer = await kept.save(() => duringTypedTextWrite(replyKey, () => onSend(thread.id, body, mentionIds, spanish, postId),
+        { sent: (typed) => typed.draft.trim() === body }).then((created) => ({ sent, created })), { receipt: REPLY_RECEIPT });
+      kept.forget((box) => box.draft === draft);
+      arrived(answer);
+    } catch (error) {
+      failSend(sends, intent, error);
+      const key = isUnansweredWrite(error) ? "offline.unconfirmed" : channelPostingErrorKey(error) || rpcRefusalKey(error, "");
+      if (channelPostingErrorKey(error)) postingCheck.again();
+      setReplyFailure({ body, key });
+      // Said once: by the topic if it is open again, and a refusal by its reason.
+      if (failed.shownBy || isConfirmedRefusal(error)) kept.told();
     } finally {
       setBusy(false);
       unlock();
@@ -1598,23 +2734,33 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
       await onCreateTask({ title, description: `Created from organizing thread ${thread.id}`, status: "backlog", priority: "medium", workstream, assigneeId: null, startDate: null, dueDate: taskDraft.dueDate || null, progress: 0, blocked: false, milestone: false });
       setTaskDraft(null);
     } catch (error) {
-      // The shell toast sits behind this dialog, so the draft says why itself
-      // and keeps the person's entries for another try or Cancel.
-      setTaskDraft((current) => current && ({ ...current, error: rpcErrorKeyStrict(error, "hub.taskDraftFailed") }));
+      const key = isUnconfirmedWrite(error) ? "offline.unconfirmed" : rpcErrorKeyStrict(error, "hub.taskDraftFailed");
+      setTaskDraft((current) => current && ({ ...current, error: key }));
     } finally {
       creatingTaskRef.current = false;
       setCreatingTask(false);
     }
   }
-  return <><Dialog eyebrow={hubEnumLabel(t, "threadKind", thread.kind)} title={thread.title} onClose={onClose} wide>
+  return <><Dialog eyebrow={hubEnumLabel(t, "threadKind", thread.kind)} title={titleHere ?? thread.title} onClose={onClose} wide>
+    {titleRemoved && <RemovedTopicTitle id={`${threadDomId}-title-gone`} lang={lang} removedNow={Boolean(titleHere)} removal={titleRemoval} />}
+    {mayRemoveTitle && !titleRemoved && messagingApi?.removeChannelTitle && thread.created_by !== currentUserId && <RemoveTopicTitle key={thread.id} lang={lang} thread={thread} api={messagingApi} onNotice={onNotice} onRemoved={(result) => {
+      focusAfterRemoval.current = `${threadDomId}-title-gone`;
+      noteTitle(result);
+      refreshChannels?.();
+    }} />}
+    {markUnread}
     {/* Case and intake threads carry casework and reports: never a quick check. */}
     <ContextualPulseSlot pulse={pulse} contextKey="issue-thread.detail" active={PULSE_HUB_THREAD_KINDS.includes(thread.kind)} />
-    {(onTogglePin || (switches.channelPinning && thread.pinned_at)) && (
+    {(canSetAlerts || onTogglePin || (switches.channelPinning && thread.pinned_at)) && (
       <div className="thread-pin-bar">
+        {canSetAlerts && <button type="button" className="hub2-btn hub2-btn--ghost" aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>
+          <Bell size={14} aria-hidden="true" />{t("channelControls.openFor", { name: spaceName(channelSpace, lang) })}
+        </button>}
         {switches.channelPinning && thread.pinned_at && <span className="hub2-chip hub2-chip--amber"><Pin size={11} aria-hidden="true" />{t("channelControls.pinnedChip")}</span>}
         {onTogglePin && <PinToggle t={t} thread={thread} busy={pinBusy} onToggle={onTogglePin} />}
       </div>
     )}
+    {pinError && <p className="hub2-panel-head__sub" role="alert">{t(pinError)}</p>}
     {postLanding && (
       <p className="hub2-panel-head__sub" role={postLanding === "loading" ? "status" : "alert"}>
         {t(`linkedMessage.${postLanding}`)}
@@ -1627,25 +2773,133 @@ function ThreadDetail({ t, thread, currentUserId, mentionStaffScope = false, onC
       {pollPhase === "failed" && <p className="hub2-panel-head__sub">{t("channelPoll.loadFailed")}</p>}
     </div>
     {pollPhase === "failed" && <Button variant="secondary" size="small" onClick={() => setPollRetry((value) => value + 1)}>{t("app.tryAgain")}</Button>}
-    <div className="thread-list" ref={threadListRef}>{visiblePosts.map((post) => {
+    {channelBlocksUnknown && <p role="status" className="hub2-panel-head__sub">{t("channelBlocks.unknown")}</p>}
+    <div className="thread-list" ref={threadListRef}>{visiblePosts.map((row) => {
+      const opened = Boolean(row.withheld) && openedPosts.has(row.id);
+      const post = opened ? openWithheldPost(row) : row;
       // The common connected-workflow control for THIS exact post. A callback that
       // returns nothing for it leaves the post on its standalone controls.
+      if (isRemovedChannelPost(post)) {
+        return <article id={`${threadDomId}-message-${post.id}`} tabIndex={-1} className="thread-message" key={post.id}>
+          <RemovedChannelPost lang={lang} post={post} removal={postRights[post.id]?.removal} />
+        </article>;
+      }
       const connected = renderConnectedActions && isDeliveredMessage(post) ? renderConnectedActions("channel_post", post) : null;
       const mentionsMe = Boolean(currentUserId && Array.isArray(post.mentioned_user_ids) && post.mentioned_user_ids.includes(currentUserId));
-      return <article id={`${threadDomId}-message-${post.id}`} tabIndex={post.id === focusPostId ? -1 : undefined} className={`thread-message${currentUserId && post.author_id === currentUserId ? " thread-message--member" : ""}${mentionsMe ? " thread-message--mentioned" : ""}`} key={post.id}><ChannelPostBody t={t} body={postBody(post, lang)} keywords={highlightKeywords} here={highlightHere} mentionsMe={mentionsMe} /><HubTimestamp value={post.created_at} /><MessageActions sourceKind="channel" message={post} actorId={actorId} api={messagingApi} onNotice={onNotice} connectedActions={connected} onMessageChange={(next) => {
-        setPosts((rows) => rows.map((row) => row.id === next.id ? next : row));
+      return <article id={`${threadDomId}-message-${post.id}`} tabIndex={post.id === focusPostId ? -1 : undefined} className={`thread-message${currentUserId && post.author_id === currentUserId ? " thread-message--member" : ""}${mentionsMe ? " thread-message--mentioned" : ""}`} key={post.id}>{row.withheld && <BlockedPostLine t={t} open={opened} onToggle={() => toggleOpenedPost(row.id)} />}{(!row.withheld || opened) && <><ChannelPostBody t={t} body={postBody(post, lang)} keywords={highlightKeywords} here={highlightHere} mentionsMe={mentionsMe} />{post.practice && <small>{t("inbox.demoMessageLabel")}</small>}<HubTimestamp value={post.created_at} /><MessageActions sourceKind="channel" conversationId={thread.id} replyRefusal={cannotReply} message={post} actorId={actorId} api={messagingApi} onNotice={onNotice} connectedActions={connected} onMessageChange={(changed) => {
+        const next = row.withheld ? { ...changed, withheld: row.withheld } : changed;
+        setPosts((rows) => rows.map((item) => item.id === next.id ? next : item));
         // A hydrated post lives outside the loaded posts: keep its own copy current too.
         if (next.id === landedPost?.id) setFetchedPost(next);
-      }} onReply={(reply) => setPosts((rows) => [...rows.filter((row) => row.id !== reply.id), reply].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)))} />{messagingApi?.voteChannelPoll && polls.filter((poll) => poll.postId === post.id).map((poll) => <ChannelPollCard key={poll.pollId} poll={poll} onVote={messagingApi.voteChannelPoll} />)}</article>;
-    })}</div><form ref={replyFormRef} className="thread-composer" onSubmit={reply}><textarea ref={replyBoxRef} name="body" aria-label={t("hub.reply")} maxLength="8000" required value={draft} onChange={(event) => setDraft(event.target.value)} aria-describedby={remindHereHint || remindFeedback ? `${threadDomId}-remind` : undefined} />{channelApi && switches.mentions && <MentionPicker t={t} api={channelApi} spaceId={thread.space_id} pending={busy} staffScope={mentionStaffScope} onAddPeople={canAddPeople ? () => setMembersOpen(true) : null} onPick={(person) => {
+      }} onReply={(reply) => setPosts((rows) => [...rows.filter((row) => row.id !== reply.id), reply].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)))} /><ChannelPostModeration lang={lang} post={post} rights={postRights[post.id]} titleRemoved={titleRemoved} ownTitle={!titleRemoved && Boolean(currentUserId) && thread.created_by === currentUserId} api={messagingApi} onNotice={onNotice} onReported={askRights} onRemoved={(next, result) => {
+        focusAfterRemoval.current = `${threadDomId}-message-${next.id}`;
+        setRemovedHere((rows) => ({ ...rows, [next.id]: { body: next.body, body_es: next.body_es, removed_at: next.removed_at, mentioned_user_ids: [] } }));
+        noteTitle(result);
+        refreshChannels?.();
+      }} />{messagingApi?.voteChannelPoll && polls.filter((poll) => poll.postId === post.id).map((poll) => <ChannelPollCard timeZone={hubClock} key={poll.pollId} poll={poll} onVote={messagingApi.voteChannelPoll} />)}</>}</article>;
+    })}</div>{cannotReply && <p role="note" className="hub2-panel-head__sub">{t(cannotReply)}</p>}{(!cannotReply || draft.trim()) && <form ref={replyFormRef} className="thread-composer" onSubmit={reply}><textarea ref={replyBoxRef} name="body" aria-label={t("hub.reply")} maxLength="8000" required value={draft} onChange={(event) => writeDraft(event.target.value)} aria-describedby={remindHereHint || remindFeedback ? `${threadDomId}-remind` : undefined} />{channelApi && switches.mentions && <MentionPicker t={t} api={channelApi} spaceId={thread.space_id} pending={busy} staffScope={mentionStaffScope} onAddPeople={canAddPeople ? () => setMembersOpen(true) : null} onPick={(person) => {
       setPicked((current) => current.some((item) => item.id === person.id) ? current : [...current, person]);
       setDraft((current) => appendMentionText(current, person));
-    }} />}<button type="button" className="outline-pill" aria-expanded={spanishOpen} aria-controls={`${threadDomId}-spanish`} onClick={() => setSpanishOpen((open) => !open)}>{t("bilingualContent.postSpanishToggle")}</button>{spanishOpen && <div id={`${threadDomId}-spanish`} className="thread-composer__spanish"><label>{t("bilingualContent.postBodyEs")}<textarea name="bodyEs" lang="es" maxLength="8000" value={draftEs} onChange={(event) => setDraftEs(event.target.value)} aria-describedby={`${threadDomId}-spanish-hint`} /></label><p id={`${threadDomId}-spanish-hint`} className="hub2-panel-head__sub">{t("bilingualContent.postSpanishHint")}</p></div>}<BusyButton className="dialog-primary" pending={busy}>{t("hub.reply")}</BusyButton></form>{replyNotSent && !busy && draft.trim() === replyNotSent && <p role="alert" className="composer-not-sent">{t("inbox.notSent")} <button type="button" className="composer-not-sent__retry" onClick={() => replyFormRef.current?.requestSubmit()}>{t("inbox.notSentRetry")}</button></p>}{(remindHereHint || remindFeedback) && <p id={`${threadDomId}-remind`} className="hub2-panel-head__sub" role={remindFeedback ? "alert" : undefined}>{remindFeedback || t("remindHere.hint")}</p>}{onCreateTask && !taskDraft && <button ref={taskOpenRef} type="button" className="outline-pill" onClick={() => setTaskDraft({ title: [...String(thread.title || "")].slice(0, 160).join(""), dueDate: "", error: "" })}>{t("hub.createTask")}</button>}{onCreateTask && taskDraft && <form className="stack-form" aria-labelledby={`${threadDomId}-task-draft`} onSubmit={task}><h3 id={`${threadDomId}-task-draft`}>{t("hub.taskDraftHeading")}</h3><p className="hub2-panel-head__sub">{t("hub.taskDraftHelp")}</p><label>{t("hub.taskDraftTitle")}<BusyInput ref={taskTitleRef} value={taskDraft.title} required pending={creatingTask} onChange={(event) => setTaskDraft((current) => ({ ...current, title: [...event.target.value].slice(0, 160).join("") }))} /></label><label>{t("hub.taskDraftDue")}<BusyInput type="date" value={taskDraft.dueDate} pending={creatingTask} onChange={(event) => setTaskDraft((current) => ({ ...current, dueDate: event.target.value }))} /></label>{taskDraft.error && <p className="hub2-panel-head__sub" role="alert">{rpcErrorTextAtRender(t, taskDraft.error)}</p>}<BusyButton className="dialog-primary" pending={creatingTask} disabled={!taskDraft.title.trim()}>{creatingTask ? t("hub.taskDraftCreating") : t("hub.taskDraftCreate")}</BusyButton><BusyButton type="button" className="dialog-secondary" pending={creatingTask} onClick={() => setTaskDraft(null)}>{t("hub.taskDraftCancel")}</BusyButton></form>}</Dialog>
+    }} />}{channelApi && switches.mentions && nameOnlyMentionsInDraft(draft, picked).map((person) => (
+      <p key={person.id} role="note" className="hub2-panel-head__sub">{t("channelControls.mentionNameOnlyNotice", { name: person.name })}</p>
+    ))}<button type="button" className="outline-pill" aria-expanded={spanishOpen} aria-controls={`${threadDomId}-spanish`} onClick={() => setSpanishOpen((open) => !open)}>{t("bilingualContent.postSpanishToggle")}</button>{spanishOpen && <div id={`${threadDomId}-spanish`} className="thread-composer__spanish"><label>{t("bilingualContent.postBodyEs")}<textarea name="bodyEs" lang="es" maxLength="8000" value={draftEs} onChange={(event) => setDraftEs(event.target.value)} aria-describedby={`${threadDomId}-spanish-hint`} /></label><p id={`${threadDomId}-spanish-hint`} className="hub2-panel-head__sub">{t("bilingualContent.postSpanishHint")}</p></div>}<BusyButton className="dialog-primary" pending={sending} disabled={Boolean(replyBlock)} disabledReason={replyBlock ? t(replyBlock) : undefined}>{t("hub.reply")}</BusyButton>
+      {needsRule && postingCheck.status !== "pending" && (
+        <button type="button" className="outline-pill" onClick={() => { replyBoxRef.current?.focus(); postingCheck.again(); }}>{t("channelModeration.list.retry")}</button>
+      )}
+    </form>}{replyFailure && !sending && draft.trim() === replyFailure.body && (
+      <p role="alert" className="composer-not-sent">
+        {replyFailure.key && <span>{t(replyFailure.key === "offline.unconfirmed" && sends.canRepeat(postNow().intent) ? "offline.unconfirmedMessage" : replyFailure.key)} </span>}
+        {(replyFailure.key !== "offline.unconfirmed" || sends.canRepeat(postNow().intent)) && <>{replyFailure.key !== "offline.unconfirmed" && `${t("inbox.notSent")} `}<button type="button" className="composer-not-sent__retry" onClick={() => replyFormRef.current?.requestSubmit()}>{t("inbox.notSentRetry")}</button></>}
+        <button type="button" className="composer-not-sent__retry" onClick={discardReply}>{t("leave.discardText")}</button>
+      </p>
+    )}{remindHereHint && messagingApi?.practiceMessageAction && <p aria-live="polite" className={remindPractice ? "hub2-panel-head__sub" : "sr-only"}>{remindPractice && t("rpcError.sharedDemoPracticeOnly")}</p>}
+    {(remindHereHint || remindFeedback) && <p id={`${threadDomId}-remind`} className="hub2-panel-head__sub" role={remindFeedback ? "alert" : undefined}>{remindFeedback || t("remindHere.hint")}</p>}{onCreateTask && !taskDraft && <button ref={taskOpenRef} type="button" className="outline-pill" onClick={() => setTaskDraft({ title: [...String(thread.title || "")].slice(0, 160).join(""), dueDate: "", error: "" })}>{t("hub.createTask")}</button>}{onCreateTask && taskDraft && <form className="stack-form" aria-labelledby={`${threadDomId}-task-draft`} onSubmit={task}><h3 id={`${threadDomId}-task-draft`}>{t("hub.taskDraftHeading")}</h3><p className="hub2-panel-head__sub">{t("hub.taskDraftHelp")}</p><label>{t("hub.taskDraftTitle")}<BusyInput ref={taskTitleRef} value={taskDraft.title} required pending={creatingTask} onChange={(event) => setTaskDraft((current) => ({ ...current, title: [...event.target.value].slice(0, 160).join("") }))} /></label><label>{t("hub.taskDraftDue")}<BusyInput type="date" value={taskDraft.dueDate} pending={creatingTask} onChange={(event) => setTaskDraft((current) => ({ ...current, dueDate: event.target.value }))} /></label>{taskDraft.error && <p className="hub2-panel-head__sub" role="alert">{rpcErrorTextAtRender(t, taskDraft.error)}</p>}<BusyButton className="dialog-primary" pending={creatingTask} disabled={!taskDraft.title.trim()} disabledReason={t("hub.taskDraftNeedsTitle")}>{creatingTask ? t("hub.taskDraftCreating") : t("hub.taskDraftCreate")}</BusyButton><BusyButton type="button" className="dialog-secondary" pending={creatingTask} onClick={() => setTaskDraft(null)}>{t("hub.taskDraftCancel")}</BusyButton></form>}</Dialog>
+    {settingsOpen && canSetAlerts && (
+      <ChannelSettingsDialog key={channelSpace.id} t={t} lang={lang}
+        space={{ id: channelSpace.id, name: spaceName(channelSpace, lang) }}
+        controls={channelControls} api={channelApi} onSaved={onChannelSetting} onClose={() => setSettingsOpen(false)} />
+    )}
     {membersOpen && canAddPeople && <SpaceMembersDialog key={membersSpace.id} t={t} space={membersSpace} returnFocusRef={replyBoxRef} onClose={() => setMembersOpen(false)} onList={onListSpaceMembers} onSearch={onSearchSpaceMembers} onSet={onSetSpaceMember} />}</>;
 }
 
-function IntakeDialog({ t, onClose, onSave }) {
-  return <FormDialog t={t} eyebrow={t("hub.voice.title")} title={t("hub.report")} onClose={onClose} onSave={onSave} submitLabel={t("hub.submit")}><label>{t("hub.category")}<select name="category"><HubEnumOptions t={t} family="intakeCategory" /></select></label><label>{t("hub.titleField")}<input name="title" maxLength="160" required /></label><label>{t("hub.details")}<textarea name="details" maxLength="10000" required /></label></FormDialog>;
+function TopicRetry({ t, retry }) {
+  return <p role="status">{t("hub.intake.checkTopic")} <Button type="button" variant="secondary" onClick={retry}>{t("appFeedback.retry")}</Button></p>;
+}
+
+function IntakeDialog({ t, onClose, onSave, onEmptied, practice, destination, checking, retry }) {
+  const id = useId();
+  const [category, setCategory] = useState("workplace_issue");
+  // The server refused the topic as retired: that settles it for this dialog,
+  // whatever the next read of the destination says.
+  const [closed, setClosed] = useState(false);
+  const omitFeedback = closed || destination !== "chapter";
+  const retired = omitFeedback && category === "app_feedback";
+  const [invalid, setInvalid] = useState({});
+  const [lengths, setLengths] = useState({});
+  const topicField = useRef(null);
+  const reportKey = "hub-report-new";
+  useStepUpText(practice ? null : reportKey, () => {
+    const typed = topicField.current ? Object.fromEntries(new FormData(topicField.current.form)) : {};
+    return typed.title?.trim() || typed.details?.trim() ? { ...typed, category } : null;
+  }, (kept) => {
+    setCategory(kept.category);
+    for (const name of ["title", "details"]) topicField.current.form.elements.namedItem(name).value = kept[name];
+  });
+  async function save(values) {
+    if (retired || (omitFeedback && values.category === "app_feedback")) throw new Error();
+    try {
+      await duringTypedTextWrite(reportKey, () => onSave(values), { sent: (typed) => typed.details === values.details });
+    } catch (error) {
+      if (error?.hint === "chapter-feedback-retired") { setClosed(true); retry(); }
+      throw error;
+    }
+  }
+  // No server validation in practice. Keep the words in the mounted controls only.
+  function validate(form) {
+    const blank = ["title", "details"].filter((name) => !form.elements.namedItem(name).value.trim());
+    if (!blank.length) return true;
+    setInvalid(Object.fromEntries(blank.map((name) => [name, true])));
+    form.elements.namedItem(blank[0]).focus();
+    return false;
+  }
+  function field(Control, name, label, maxLength) {
+    const hint = `${id}-${name}`;
+    const practiceProps = practice ? {
+      autoComplete: "off",
+      "aria-describedby": hint,
+      "aria-invalid": Boolean(invalid[name]),
+      onBlur: (event) => {
+        // An untouched field has no spaces to name; `required` covers it on submit.
+        const { value } = event.target;
+        setInvalid((current) => ({ ...current, [name]: value !== "" && !value.trim() }));
+      },
+      onChange: (event) => {
+        const { value } = event.target;
+        setLengths((current) => ({ ...current, [name]: value.length }));
+        if (invalid[name] && value.trim()) setInvalid((current) => ({ ...current, [name]: false }));
+      },
+    } : {};
+    return <>
+      <label>{label}<Control name={name} maxLength={maxLength} required {...practiceProps} /></label>
+      {practice && <div id={hint}>
+        <small>{t("forms.required")} · {t("forms.charCount", { count: lengths[name] ?? 0, max: maxLength })}</small>
+        {invalid[name] && <p className="tasks-error" role="alert">{t("hub.intake.blank")}</p>}
+      </div>}
+    </>;
+  }
+  return <FormDialog t={t} eyebrow={t("hub.voice.title")} title={t("hub.report")} onEmptied={onEmptied} onClose={onClose} onSave={onSave ? save : null}
+    practice={practice ? { validate, descriptionId: id, busyLabel: t("hub.intake.practicing"), failureKey: "hub.intake.practiceFailed" } : null}
+    submitLabel={practice ? t("hub.intake.practiceAction") : t("hub.submit")}>
+    {practice && <p id={id}>{t("hub.intake.practice")}</p>}
+    <label>{t("hub.category")}<select ref={topicField} name="category" autoComplete={practice ? "off" : undefined} required value={retired ? "" : category} onChange={(event) => setCategory(event.target.value)}>
+      {retired && <option value="" disabled>{t("hub.intake.chooseTopic")}</option>}
+      <HubEnumOptions t={t} family="intakeCategory" omit={omitFeedback ? ["app_feedback"] : []} />
+    </select></label>
+    {destination === "unknown" && !checking && <TopicRetry t={t} retry={retry} />}
+    {retired && (closed || destination === "developers") && <p role="alert">{t("hub.intake.retired")}</p>}
+    {field("input", "title", t("hub.titleField"), 160)}
+    {field("textarea", "details", t("hub.details"), 10000)}
+  </FormDialog>;
 }
 
 // SOL-20260813-03: a document with status 'published' is the copy members read
@@ -1653,19 +2907,49 @@ function IntakeDialog({ t, onClose, onSave }) {
 // would change that text without moving either field, so the editor for a
 // published document offers only the two honest exits — publish a new version,
 // or archive — and says why. Drafts and archived documents keep plain save.
-export function DocumentDialog({ t, onClose, onSave, onRepublish=null, onArchive=null, item=null }) {
-  const published=item?.status==="published";
+// Publishing again and archiving store or end what the window shows.
+function useDraftDone(draft, onClose) {
+  const dropForms = useDropForms();
+  return () => { dropForms(draft); onClose(); };
+}
+
+// update_chapter_document_content replaces the whole document, so each
+// of the three actions first reads the stored one and sends the stored value of
+// what the person left alone, who can read it included. It stops when somebody
+// else published or archived the document meanwhile.
+export function DocumentDialog({ memory, t, chapterWrite = (start) => start(), onClose, onSave, onRepublish=null, onArchive=null, onLoad=null, onNotice=()=>{}, onEmptied=null, item=null }) {
+  const { lang } = useLang();
+  const clashId = useId();
+  const read = useMemo(() => (item ? documentValues(item) : { ...documentValues(null), documentType: "contract" }), [item]);
+  const edit = useSharedFormEdit(read, { memory, id: item?.id });
+  const draft = `hub:document:${item?.id ?? "new"}`;
+  const shared = useKeptSharedEdit(draft, edit, ({ title }) => t("leave.quoted", { text: title.trim() || t(item ? "hub.editDocument" : "hub.newDocument") }));
+  const done = useDraftDone(draft, onClose);
+  const published=edit.stored.status==="published";
+  const label = (name) => t(DOCUMENT_LABELS[name]);
+  const show = (name, value) => name === "documentType" ? hubEnumLabel(t, "documentType", value) : name === "visibility" ? hubEnumLabel(t, "visibility", value) : value;
+  const field = (name) => ({ name, value: edit.values[name], onChange: (event) => edit.enter(name, event.target.value), "aria-describedby": sharedEditDescription(edit, clashId, name) });
+  const checkedWrite = (write, status = null) => () => {
+    const send = (now) => {
+      const { values, kept, answered } = checkDocument(edit, now, status);
+      const text = sharedEditKeptText(lang, kept, label);
+      return Promise.resolve(text ? write?.(values, text) : write?.(values)).then((saved) => { answered(); return saved; });
+    };
+    return chapterWrite(() => (item && onLoad ? readDocumentNow(onLoad, item.id).then(send) : Promise.resolve(send(edit.stored))))
+      .catch((error) => edit.tellIfClosed(error, lang, edit.stored.title, onNotice));
+  };
   // The tab that opened this dialog can be older than the row. If the document
   // was published elsewhere since, `published` is stale, Save is still on
   // screen, and the RPC is what stops the write — raising 55000. Translate that
   // one code so the member-facing surface never shows raw Postgres English.
-  const save=published?null:async(values)=>{
-    try { return await onSave(values); }
+  const save=published?null:async()=>{
+    try { return await checkedWrite(onSave)(); }
     catch (cause) { throw cause?.code==="55000" ? new Error(t("hub.publishedSaveBlocked")) : cause; }
   };
-  const fields=<><label>{t("hub.titleField")}<input name="title" defaultValue={item?.title} maxLength="200" required /></label><label>{t("hub.documentType")}<select name="documentType" defaultValue={item?.document_type||"contract"}><HubEnumOptions t={t} family="documentType" /></select></label><label>{t("hub.summary")}<textarea name="summary" defaultValue={item?.summary} maxLength="1000" /></label><label>{t("hub.body")}<textarea name="body" defaultValue={item?.body} maxLength="100000" required /></label><label>{t("rightsQuestions.documentVisibility")}<select name="visibility" defaultValue={item?.visibility||"chapter"}><option value="chapter">{t("hub.visibility.chapter")}</option><option value="staff">{t("hub.visibility.staff")}</option></select></label><p className="hub2-published-note">{t("rightsQuestions.documentVisibilityHelp")}</p></>;
-  return <FormDialog t={t} eyebrow={t("hub.library.title")} title={item?t("hub.editDocument"):t("hub.newDocument")} onClose={onClose} onSave={save} submitLabel={published?null:t("hub.save")}>{fields}{published&&<p className="hub2-published-note">{t("hub.publishedEditNote")}</p>}{item&&<div className="xus-btnrow"><RepublishButton t={t} onDone={onClose} onRepublish={(event)=>onRepublish?.(Object.fromEntries(new FormData(event.currentTarget.closest("form"))))}/><ArchiveButton t={t} onDone={onClose} onArchive={(event)=>onArchive?.(Object.fromEntries(new FormData(event.currentTarget.closest("form"))))}/></div>}</FormDialog>;
+  const fields=<><label>{t("hub.titleField")}<input {...field("title")} maxLength="200" required /></label><label>{t("hub.documentType")}<select {...field("documentType")}><HubEnumOptions t={t} family="documentType" /></select></label><label>{t("hub.summary")}<textarea {...field("summary")} maxLength="1000" /></label><label>{t("hub.body")}<textarea {...field("body")} maxLength="100000" required /></label><label>{t("rightsQuestions.documentVisibility")}<select {...field("visibility")}><option value="chapter">{t("hub.visibility.chapter")}</option><option value="staff">{t("hub.visibility.staff")}</option></select></label><p className="hub2-published-note">{t("rightsQuestions.documentVisibilityHelp")}</p><SharedEditClashes edit={edit} id={clashId} label={label} show={show} className="tasks-error" /></>;
+  return <FormDialog t={t} eyebrow={t("hub.library.title")} draft={draft} shared={shared} onEmptied={onEmptied} title={item?t("hub.editDocument"):t("hub.newDocument")} onClose={onClose} onSave={save} submitLabel={published?null:t("hub.save")}>{fields}{published&&<p className="hub2-published-note">{t("hub.publishedEditNote")}</p>}{item&&<div className="xus-btnrow"><RepublishButton t={t} entered={edit.entered} onDone={done} onRepublish={checkedWrite(onRepublish, "published")}/><ArchiveButton t={t} onDone={done} onArchive={checkedWrite(onArchive, "archived")}/></div>}</FormDialog>;
 }
+const DOCUMENT_LABELS = { title: "hub.titleField", documentType: "hub.documentType", summary: "hub.summary", body: "hub.body", visibility: "rightsQuestions.documentVisibility" };
 
 // REQ-UG-RIGHTS-CONTRACT-AND-LIBRARY-CONTENT-20261030: the body keeps
 // its paragraph breaks, and a draft (readable by the chapter's stewards,
@@ -1675,9 +2959,12 @@ export function documentShareLink(documentId, origin = globalThis.location?.orig
   return `${origin}/m/organize?document=${encodeURIComponent(documentId)}`;
 }
 
-export function DocumentDetail({ document, t, onClose, canStaff, onEdit }) {
+export function DocumentDetail({ document, t, onClose, canStaff, onEdit, onRestore = null, onStale = null }) {
   const [shared, setShared] = useState(null);
   const draft = document.status === "draft";
+  // An archived document stays in the staff Library; restoring it
+  // returns it as a draft at the same version and publishes nothing.
+  const restorable = canStaff && document.status === "archived" && onRestore;
   async function share() {
     try {
       await globalThis.navigator.clipboard.writeText(documentShareLink(document.id));
@@ -1686,17 +2973,44 @@ export function DocumentDetail({ document, t, onClose, canStaff, onEdit }) {
       setShared("failed");
     }
   }
-  return <Dialog eyebrow={hubEnumLabel(t, "documentType", document.document_type)} title={document.title} onClose={onClose} wide><article className="hub-document">{draft&&canStaff&&<p className="hub2-published-note">{t("rightsQuestions.documentDraftNote")}</p>}<p style={{ whiteSpace: "pre-wrap" }}>{document.summary}</p><div style={{ whiteSpace: "pre-wrap" }}>{document.body}</div><small>{t("hub.version", { n: document.version })}</small>{canStaff&&<button type="button" className="outline-pill" onClick={onEdit}>{t("hub.edit")}</button>}{draft&&canStaff&&<button type="button" className="outline-pill" onClick={share}>{t("rightsQuestions.documentShare")}</button>}{shared&&<p role="status">{t(shared==="ok"?"rightsQuestions.documentShared":"rightsQuestions.documentShareFailed")}</p>}</article></Dialog>;
+  return <Dialog eyebrow={hubEnumLabel(t, "documentType", document.document_type)} title={document.title} onClose={onClose} wide><article className="hub-document">{draft&&canStaff&&<p className="hub2-published-note">{t("rightsQuestions.documentDraftNote")}</p>}<p style={{ whiteSpace: "pre-wrap" }}>{document.summary}</p><div style={{ whiteSpace: "pre-wrap" }}>{document.body}</div><small>{t("hub.version", { n: document.version })}</small>{restorable&&<p className="hub2-published-note">{t("hub.documentArchivedNote")}</p>}{restorable&&<RestoreDocumentButton t={t} onRestore={onRestore} onDone={onClose} onStale={onStale} />}{canStaff&&<button type="button" className="outline-pill" onClick={onEdit}>{t("hub.edit")}</button>}{draft&&canStaff&&<button type="button" className="outline-pill" onClick={share}>{t("rightsQuestions.documentShare")}</button>}{shared&&<p role="status">{t(shared==="ok"?"rightsQuestions.documentShared":"rightsQuestions.documentShareFailed")}</p>}</article></Dialog>;
 }
 
-function KnowledgeDialog({ article, chapterId, preview, t, onClose, onSave, onRetire }) {
-  const [status, setStatus] = useState(article?.status === "published" ? "published" : "draft");
+// `state` is the stored status, which the form shows but does not hold: an
+// archived source is saved as a draft.
+const sourceValues = (article) => ({ kind: article?.kind || "contract", title: article?.title || "", ref: article?.ref || "", body: article?.body || "", keywords: (article?.keywords || []).join(", "),
+  status: article?.status === "published" ? "published" : "draft", state: article?.status ?? "draft" });
+const SOURCE_LABELS = { kind: "hub.knowledge.kind", title: "hub.titleField", ref: "hub.knowledge.ref", body: "hub.knowledge.body", keywords: "hub.knowledge.keywords", status: "hub.knowledge.status" };
+// The server keeps each keyword once and sorts them.
+const SOURCE_PLAIN = { keywords: (text) => [...new Set(text.split(",").map((word) => word.trim()).filter(Boolean))].sort().join(",") };
+const SOURCE_KINDS = { contract: "hub.knowledge.kindContract", rights: "hub.knowledge.kindRights", faq: "hub.knowledge.kindFaq" };
+const SOURCE_STATE_STOPS = { retired: "sourceArchived", published: "sourcePublished", draft: "sourceDraft" };
+
+// save_chapter_kb_article replaces the whole source and its status, so
+// a save first reads the stored one. Publishing says "I verified this source":
+// when somebody else changed anything in it, the save stops and asks again.
+function KnowledgeDialog({ memory, article, chapterId, preview, t, onClose, onSave, onRetire, onLoad=null, onKept=()=>{}, onNotice=()=>{} }) {
+  const { lang } = useLang();
+  const clashId = useId();
+  const read = useMemo(() => sourceValues(article), [article]);
+  const edit = useSharedFormEdit(read, { plain: SOURCE_PLAIN, memory, id: article?.id });
+  const archived = edit.stored.state === "retired";
+  const status = archived ? "draft" : edit.values.status;
+  const label = (name) => t(SOURCE_LABELS[name]);
+  const show = (name, value) => name === "kind" ? t(SOURCE_KINDS[value] ?? "hub.knowledge.kindFaq") : name === "status" ? t(value === "published" ? "hub.knowledge.published" : "hub.knowledge.draft") : value;
+  const field = (name, formName = name) => ({ name: formName, value: edit.values[name], onChange: (event) => edit.enter(name, event.target.value), "aria-describedby": sharedEditDescription(edit, clashId, name) });
   const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [running, setBusy] = useState(false);
+  // The tick that says the text was checked is asked for again.
+  const draft = `hub:knowledge:${article?.id ?? "new"}`;
+  const kept = useKeptSharedEdit(draft, edit, ({ title }) => (title.trim() ? t("leave.quoted", { text: title.trim() }) : t("leave.article")));
+  useKeptAgain(draft, ({ done }) => { if (done) onClose(); });
+  const busy = running || kept.saving;
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const [error, setError] = useState(false);
+  const hold = useStopHold();
 
   function submit(event) {
     return runBusyWrite(busyWriteRef, "knowledge", () => submitNow(event), event);
@@ -1704,25 +3018,52 @@ function KnowledgeDialog({ article, chapterId, preview, t, onClose, onSave, onRe
 
   async function submitNow(event) {
     event.preventDefault();
-    if (busy || (status === "published" && !confirmed)) return;
-    const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (busy || hold.held() || (status === "published" && !confirmed)) return;
     setBusy(true);
     setError(false);
     try {
-      await onSave({
-        articleId: article?.id || null,
-        chapterId: chapterId || null,
-        kind: values.kind,
-        title: values.title,
-        articleRef: values.articleRef,
-        body: values.body,
-        keywords: String(values.keywords || "").split(",").map((keyword) => keyword.trim()).filter(Boolean),
-        status,
-        confirmVerified: status === "published" && confirmed,
+      let left;
+      await kept.send(async () => {
+        let checked, seen = null;
+        try {
+          if (article?.id && onLoad) seen = await readStored(() => onLoad(article.id));
+          checked = edit.check(seen ? stamped(sourceValues(seen), seen.version) : edit.stored, {
+            outcome: { state: status },
+            watch: "state", stopFor: (state) => SOURCE_STATE_STOPS[state],
+            unseen: status === "published" ? ["kind", "title", "ref", "body", "keywords"] : [],
+            // The person's own Archive, whose answer never came, is there after all:
+            // this save would restore the source, so it stops once to say so.
+            lastStop: ({ stored }) => (!archived && stored.state === "retired" ? "unclear" : null),
+          });
+        } catch (stopped) {
+          // What was confirmed is no longer what would be published.
+          setConfirmed(false);
+          edit.tellIfClosed(stopped, lang, edit.stored.title, onNotice);
+        }
+        const { values } = checked;
+        await onSave({
+          articleId: article?.id || null,
+          chapterId: chapterId || null,
+          kind: values.kind,
+          title: values.title,
+          articleRef: values.ref,
+          body: values.body,
+          keywords: values.keywords.split(",").map((keyword) => keyword.trim()).filter(Boolean),
+          status: archived ? "draft" : values.status,
+          confirmVerified: !archived && values.status === "published" && confirmed,
+          ...(seen ? { seenVersion: seen.version } : {}),
+        }).catch((stopped) => {
+          if (stopped instanceof SharedEditStop) setConfirmed(false);
+          edit.tellIfClosed(stopped, lang, edit.stored.title, onNotice);
+        });
+        checked.answered();
+        left = checked.kept;
       });
+      onKept(sharedEditKeptText(lang, left.filter((name) => SOURCE_LABELS[name]), label));
       onClose();
     } catch (saveError) {
-      setError(rpcErrorKeyStrict(saveError, "hub.knowledge.saveFailed"));
+      if (saveError instanceof SharedEditStop) hold.start();
+      setError(sharedEditStopText(lang, saveError) ?? (isUnconfirmedWrite(saveError) ? "offline.unconfirmed" : rpcErrorKeyStrict(saveError, "hub.knowledge.saveFailed")));
     } finally {
       setBusy(false);
     }
@@ -1737,44 +3078,87 @@ function KnowledgeDialog({ article, chapterId, preview, t, onClose, onSave, onRe
     setBusy(true);
     setError("");
     try {
-      await onRetire(article.id, article.chapterId || chapterId || null);
+      const { answered } = edit.act(edit.stored, { state: "retired" }, "state", "sourceArchived");
+      try { await onRetire(article.id, article.chapterId || chapterId || null); } catch (refused) { throw edit.named(refused); }
+      answered();
+      kept.gone();
       onClose();
     } catch (retireError) {
-      setError(rpcErrorKeyStrict(retireError, "hub.knowledge.retireFailed"));
+      setError(isUnconfirmedWrite(retireError) ? "offline.unconfirmed" : rpcErrorKeyStrict(retireError, "hub.knowledge.retireFailed"));
     } finally {
       setBusy(false);
     }
   }
 
   const publishBlocked = status === "published" && !confirmed;
-  return <Dialog eyebrow={t("hub.knowledge.title")} title={article ? t("hub.knowledge.edit") : t("hub.knowledge.add")} onClose={onClose} wide>
-    <form className="stack-form" onSubmit={submit}>
-      <label>{t("hub.knowledge.kind")}<select name="kind" defaultValue={article?.kind || "contract"}><option value="contract">{t("hub.knowledge.kindContract")}</option><option value="rights">{t("hub.knowledge.kindRights")}</option><option value="faq">{t("hub.knowledge.kindFaq")}</option></select></label>
-      <label>{t("hub.titleField")}<input name="title" maxLength="200" defaultValue={article?.title || ""} required /></label>
-      <label>{t("hub.knowledge.ref")}<input name="articleRef" maxLength="120" defaultValue={article?.ref || ""} required /></label>
-      <label>{t("hub.knowledge.body")}<textarea name="body" maxLength="100000" defaultValue={article?.body || ""} required /></label>
-      <label>{t("hub.knowledge.keywords")}<input name="keywords" maxLength="1000" defaultValue={(article?.keywords || []).join(", ")} /></label>
-      <label>{t("hub.knowledge.status")}<select name="status" value={status} onChange={(event) => { setStatus(event.target.value); setConfirmed(false); }}><option value="draft">{t("hub.knowledge.draft")}</option><option value="published">{t("hub.knowledge.published")}</option></select></label>
+  // An archived source restores only as a draft; publishing it again is a
+  // separate, verified save after the restore.
+  return <Dialog eyebrow={t("hub.knowledge.title")} title={article ? t("hub.knowledge.edit") : t("hub.knowledge.add")} onClose={onClose} leave={kept.leave} wide>
+    <form className="stack-form" onKeyDown={ignoreHeldKey} onSubmit={submit}>
+      <label>{t("hub.knowledge.kind")}<select {...field("kind")}><option value="contract">{t("hub.knowledge.kindContract")}</option><option value="rights">{t("hub.knowledge.kindRights")}</option><option value="faq">{t("hub.knowledge.kindFaq")}</option></select></label>
+      <label>{t("hub.titleField")}<input {...field("title")} maxLength="200" required /></label>
+      <label>{t("hub.knowledge.ref")}<input {...field("ref", "articleRef")} maxLength="120" required /></label>
+      <label>{t("hub.knowledge.body")}<textarea {...field("body")} maxLength="100000" required /></label>
+      <label>{t("hub.knowledge.keywords")}<input {...field("keywords")} maxLength="1000" /></label>
+      {archived
+        ? <p className="hub2-panel-head__sub" role="note">{t("hub.knowledge.archivedNotice")}</p>
+        : <label>{t("hub.knowledge.status")}<select {...field("status")} onChange={(event) => { edit.enter("status", event.target.value); setConfirmed(false); }}><option value="draft">{t("hub.knowledge.draft")}</option><option value="published">{t("hub.knowledge.published")}</option></select></label>}
       {status === "published" && <label className="hub2-knowledge-confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />{t(preview ? "hub.knowledge.confirmPreview" : "hub.knowledge.confirm")}</label>}
+      <SharedEditClashes edit={edit} id={clashId} label={label} show={show} className="hub2-knowledge-error" />
       {error && <p className="hub2-knowledge-error" role="alert">{rpcErrorTextAtRender(t, error)}</p>}
       <div className="hub2-knowledge-dialog-actions">
-        {article && article.status !== "retired" && <BusyButton type="button" className="outline-pill" pending={busy} onClick={retire}>{t("hub.knowledge.retire")}</BusyButton>}
-        <BusyButton className="dialog-primary" pending={busy} disabled={publishBlocked}>{busy ? t("hub.knowledge.saving") : status === "published" ? t("hub.knowledge.publish") : t("hub.knowledge.saveDraft")}</BusyButton>
+        {article && !archived && <BusyButton type="button" className="outline-pill outline-pill--destructive" pending={busy} onClick={retire}>{t("hub.knowledge.retire")}</BusyButton>}
+        <BusyButton className="dialog-primary" pending={busy} disabled={publishBlocked} disabledReason={t("hub.knowledge.verifyBeforePublish")} onClick={ignoreSecondClick}>{busy ? t("hub.knowledge.saving") : status === "published" ? t("hub.knowledge.publish") : archived ? t("hub.knowledge.restoreDraft") : t("hub.knowledge.saveDraft")}</BusyButton>
       </div>
     </form>
   </Dialog>;
 }
 
-function RecordDialog({ t, onClose, onSave, onArchive=null, item=null }) {
-  return <FormDialog t={t} eyebrow={t("hub.record.title")} title={item?t("hub.editRecord"):t("hub.newRecord")} onClose={onClose} onSave={(values) => onSave({ ...values, occurredAt: localDateTimeInputToIso(values.occurredAt) })} submitLabel={t("hub.save")}><label>{t("hub.recordType")}<select name="recordType" defaultValue={item?.record_type||"minutes"}><HubEnumOptions t={t} family="recordType" /></select></label><label>{t("hub.titleField")}<input name="title" defaultValue={item?.title} maxLength="200" required /></label><label>{t("hub.body")}<textarea name="body" defaultValue={item?.body} maxLength="20000" required /></label><label>{t("hub.date")}<input type="datetime-local" name="occurredAt" defaultValue={item?.occurred_at ? localDateTimeInputValue(item.occurred_at) : ""} required /></label>{onArchive&&<ArchiveButton t={t} onArchive={onArchive} onDone={onClose}/>}</FormDialog>;
+const recordValues = (item) => ({ recordType: item?.record_type || "minutes", title: item?.title ?? "", body: item?.body ?? "", occurredAt: item?.occurred_at ? minuteInstant(item.occurred_at) : "" });
+const RECORD_LABELS = { recordType: "hub.recordType", title: "hub.titleField", body: "hub.body", occurredAt: "hub.date" };
+
+// update_chapter_record_content replaces the whole record and takes it
+// out of the archive, so this form follows the space's rules (SpaceDialog).
+function RecordDialog({ t, onClose, onSave, onArchive=null, onLoad=null, onKept=()=>{}, onNotice=()=>{}, item=null }) {
+  const { lang } = useLang();
+  const clashId = useId();
+  const zone = useContext(HubEntryClockContext);
+  const clockNoteId = useId();
+  const read = useMemo(() => recordValues(item), [item]);
+  const edit = useSharedFormEdit(read);
+  // No clock yet: a stored time nobody touched goes back as stored, so other words can be saved.
+  const timeKept = !zone && Boolean(read.occurredAt) && edit.values.occurredAt === read.occurredAt;
+  const label = (name) => t(RECORD_LABELS[name]);
+  const show = (name, value) => name === "recordType" ? hubEnumLabel(t, "recordType", value) : name === "occurredAt" && value && !unresolvedTime(value) ? formatDateTimeWithZone(value, lang, zone ? { ...DATE_TIME_WITH_ZONE_OPTIONS, timeZone: zone } : undefined) : value;
+  const field = (name) => ({ name, value: edit.values[name], onChange: (event) => edit.enter(name, event.target.value), "aria-describedby": sharedEditDescription(edit, clashId, name) });
+  const draft = `hub:record:${item?.id ?? "new"}`;
+  const shared = useKeptSharedEdit(draft, edit, ({ title }) => t("leave.quoted", { text: title.trim() || t(item ? "hub.editRecord" : "hub.newRecord") }));
+  const done = useDraftDone(draft, onClose);
+  const reads = Boolean(item && onLoad);
+  const loadNow = async () => {
+    const row = await readStored(() => onLoad(item.id));
+    if (row.archived_at) throw new SharedEditStop("recordArchived");
+    return row;
+  };
+  // An untouched time goes back as the instant stored, not cut to the minute.
+  const sent = (values, row) => ({ ...values, occurredAt: row?.occurred_at && values.occurredAt === minuteInstant(row.occurred_at) ? row.occurred_at : values.occurredAt });
+  const write = (row) => {
+    const checked = edit.check(reads ? recordValues(row) : edit.stored);
+    return Promise.resolve(onSave(sent(checked.values, row))).then(() => onKept(sharedEditKeptText(lang, checked.kept, label)));
+  };
+  const told = (error) => edit.tellIfClosed(error, lang, edit.stored.title, onNotice);
+  const save = () => (reads ? loadNow().then(write).catch(told) : write(item));
+  const archiveStored = (row) => onArchive({ recordType: row.record_type, title: row.title, body: row.body, occurredAt: row.occurred_at });
+  const archive = () => (reads ? loadNow().then(archiveStored).catch(told) : archiveStored(item));
+  return <FormDialog t={t} eyebrow={t("hub.record.title")} draft={draft} shared={shared} title={item?t("hub.editRecord"):t("hub.newRecord")} onClose={onClose} onSave={save} submitLabel={t("hub.save")}><label>{t("hub.recordType")}<select {...field("recordType")}><HubEnumOptions t={t} family="recordType" /></select></label><label>{t("hub.titleField")}<input {...field("title")} maxLength="200" required /></label><label>{t("hub.body")}<textarea {...field("body")} maxLength="20000" required /></label><label>{t("hub.date")}<GroupInstantInput name="occurredAt" value={edit.values.occurredAt} onChange={(value) => edit.enter("occurredAt", value)} zone={zone} noteId={[clockNoteId, sharedEditDescription(edit, clashId, "occurredAt")].filter(Boolean).join(" ")} disabled={timeKept} required /></label><GroupClockNote id={clockNoteId} zone={zone} kept={timeKept} /><SharedEditClashes edit={edit} id={clashId} label={label} show={show} className="tasks-error" />{onArchive&&<ArchiveButton t={t} onArchive={archive} onDone={done}/>}</FormDialog>;
 }
 
 function HandshakeDialog({ t, orgs, onClose, onSave }) {
-  return <FormDialog t={t} eyebrow={t("hub.partners.title")} title={t("hub.newHandshake")} onClose={onClose} onSave={onSave} submitLabel={t("hub.sendRequest")}><label>{t("hub.partner")}<select name="partnerOrgId" required><option value="">{t("hub.selectOrganization")}</option>{orgs.map((org) => <option key={org.id} value={org.id}>{org.name} · {org.city}, {org.state}</option>)}</select></label><label>{t("hub.titleField")}<input name="title" maxLength="160" required /></label><label>{t("hub.purpose")}<textarea name="purpose" maxLength="4000" required /></label><label>{t("hub.dataScope")}<select name="dataScope"><HubEnumOptions t={t} family="dataScope" /></select></label></FormDialog>;
+  return <FormDialog t={t} eyebrow={t("hub.partners.title")} draft="hub:handshake:new" title={t("hub.newHandshake")} onClose={onClose} onSave={onSave} submitLabel={t("hub.sendRequest")}><label>{t("hub.partner")}<select name="partnerOrgId" required><option value="">{t("hub.selectOrganization")}</option>{orgs.map((org) => <option key={org.id} value={org.id}>{org.name} · {org.city}, {org.state}</option>)}</select></label><label>{t("hub.titleField")}<input name="title" maxLength="160" required /></label><label>{t("hub.purpose")}<textarea name="purpose" maxLength="4000" required /></label><label>{t("hub.dataScope")}<select name="dataScope"><HubEnumOptions t={t} family="dataScope" /></select></label></FormDialog>;
 }
 
-function GovernanceDialog({ t, onClose, onSave }) {
-  return <FormDialog t={t} eyebrow={t("hub.governance.title")} title={t("hub.newDataRequest")} onClose={onClose} onSave={onSave} submitLabel={t("hub.submit")}><label>{t("hub.requestType")}<select name="requestType"><option value="access">{t("hub.request.access")}</option><option value="correction">{t("hub.request.correction")}</option><option value="retention_question">{t("hub.request.retention")}</option></select></label><label>{t("hub.details")}<textarea name="details" maxLength="10000" required /></label></FormDialog>;
+function GovernanceDialog({ t, onClose, onSave, onEmptied }) {
+  return <FormDialog t={t} eyebrow={t("hub.governance.title")} draft="hub:data-request:new" onEmptied={onEmptied} draftLabel={t("leave.dataRequest")} title={t("hub.newDataRequest")} onClose={onClose} onSave={onSave} submitLabel={t("hub.submit")}><label>{t("hub.requestType")}<select name="requestType"><option value="access">{t("hub.request.access")}</option><option value="correction">{t("hub.request.correction")}</option><option value="retention_question">{t("hub.request.retention")}</option></select></label><label>{t("hub.details")}<textarea name="details" maxLength="10000" required /></label></FormDialog>;
 }
 
 // BUG-UG-ACCOUNT-DELETION-REQUIRES-TWO-STEP-20261016: a member with
@@ -1786,6 +3170,8 @@ const DELETE_ERROR_KEYS = {
   "not-permitted": ["hub.lifecycle.deleteNotPermitted", "hub.lifecycle.deleteNotPermittedPassword"],
   "reauth-failed": ["hub.lifecycle.deleteReauthFailed", "hub.lifecycle.deleteReauthFailed"],
   "try-later": ["hub.lifecycle.deleteTryLater", "hub.lifecycle.deleteTryLater"],
+  "account-lifecycle-unavailable": ["hub.lifecycle.deleteUnavailable", "hub.lifecycle.deleteUnavailable"],
+  "deletion-in-progress": ["hub.lifecycle.deleteInProgress", "hub.lifecycle.deleteInProgress"],
   failed: ["hub.lifecycle.deleteFailed", "hub.lifecycle.deleteFailedPassword"],
 };
 
@@ -1838,7 +3224,7 @@ export function DeleteAccountDialog({ t, onClose, onDelete, onIndeterminateClose
       const code = deleteError?.code;
       setError(code === "account-delete-indeterminate"
         ? "indeterminate"
-        : code === "not-permitted" || code === "reauth-failed" || code === "try-later"
+        : ["not-permitted", "reauth-failed", "try-later", "account-lifecycle-unavailable", "deletion-in-progress"].includes(code)
           ? code
           : "failed");
       if (code === "reauth-failed") setPassword("");
@@ -1860,7 +3246,9 @@ export function DeleteAccountDialog({ t, onClose, onDelete, onIndeterminateClose
   return <Dialog eyebrow={t("hub.governance.title")} title={t("hub.lifecycle.deleteDialogTitle")} onClose={onClose} beforeClose={beforeClose} closeBlocked={unresolved} wide>
     <form className="stack-form" onSubmit={submit} aria-busy={busy || undefined}>
       <p className="hub2-lifecycle__warning">{t("hub.lifecycle.deleteWarning")}</p>
+      <p>{t("hub.lifecycle.deletePreserved")}</p>
       <p>{t("hub.lifecycle.deleteRetained")}</p>
+      <p>{t("hub.lifecycle.deleteLeadersTold")}</p>
       <p>{t(passwordReauth ? "hub.lifecycle.deletePasswordIntro" : "hub.lifecycle.deleteMfa")}</p>
       {passwordReauth && <label>{t("hub.lifecycle.deletePassword")}<BusyInput type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" maxLength={256} pending={busy} disabled={retryBlocked} /></label>}
       <label>{t("hub.lifecycle.deleteConfirmation")}<input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck="false" /></label>
@@ -1868,7 +3256,7 @@ export function DeleteAccountDialog({ t, onClose, onDelete, onIndeterminateClose
       {closeError && <p className="hub2-lifecycle__error" role="alert">{t("toast.signOutCleanupFailed")}</p>}
       {holdElsewhere && <p className="hub2-lifecycle__error" role="alert">{t("hub.lifecycle.deleteHoldElsewhere")}</p>}
       <p className="visually-hidden" role="status" aria-live="polite">{busy ? t("hub.lifecycle.deleting") : ""}</p>
-      <BusyButton className="dialog-primary hub2-lifecycle__delete-confirm" pending={busy} disabled={!confirmed || retryBlocked || holdElsewhere}
+      <BusyButton className="dialog-primary dialog-primary--destructive hub2-lifecycle__delete-confirm" pending={busy} disabled={!confirmed || retryBlocked || holdElsewhere}
         disabledReason={confirmed ? null : t(confirmation ? "hub.lifecycle.deletePhraseMismatch" : "hub.lifecycle.deletePhraseEmpty")}>{busy ? t("hub.lifecycle.deleting") : t("hub.lifecycle.deletePermanent")}</BusyButton>
     </form>
   </Dialog>;

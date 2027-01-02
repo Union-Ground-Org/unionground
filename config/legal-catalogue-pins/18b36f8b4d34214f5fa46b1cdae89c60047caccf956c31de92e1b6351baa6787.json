@@ -1,0 +1,4 @@
+{
+  "key": "src/lib/i18n.js#en:legal.changelog.note.release.20261210140000.retention-schedule",
+  "value": "Only workers can remove direct messages, and only messages they wrote as workers. Messages written by committee members, officers, staff and leadership can no longer be removed by their author or by other staff; they are kept for the organization's message retention period as part of the union's record. Each person now sees the most recent messages of each conversation (10 for workers, 25 for everyone else) with older ones archived in their own view and retrievable, and workers can archive a message themselves. Archiving stores only which messages a person archived or brought back, with no copy of the text. When a committee member, officer, staff member or leader edits a direct message they wrote, the earlier versions are kept with the message for the organization's message retention period and removed with it."
+}

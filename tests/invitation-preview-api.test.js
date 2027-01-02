@@ -102,9 +102,9 @@ describe("the invitation preview route", () => {
   });
 
   it("answers an unknown, spent or malformed token the same way, after the limit", async () => {
-    let calls = backend({ preview: { available: false } });
+    backend({ preview: { available: false } });
     expect(await run(request())).toMatchObject({ status: 410, body: { error: "invitation-unavailable" } });
-    calls = backend();
+    const calls = backend();
     expect(await run(request({ token: "short" }))).toMatchObject({ status: 410, body: { error: "invitation-unavailable" } });
     expect(calls.map((call) => call.name)).toEqual(["consume_member_invitation_accept_limit_for_token"]);
     expect(calls[0].body.p_token_hash).toBeNull();
@@ -151,6 +151,15 @@ describe("the invitation preview route", () => {
 });
 
 describe("the described invitation", () => {
+  // #14930: the chapter offices are named; a Regional rep starting access is not.
+  it("keeps the chapter offices and names a Regional rep as Member", () => {
+    for (const role of ["steward", "organizer", "coordinator", "advisor", "admin", "vp", "secretary", "records", "treasurer"]) {
+      expect(invitationPreviewBody({ ...PREVIEW, role })).toMatchObject({ role });
+    }
+    expect(invitationPreviewBody({ ...PREVIEW, role: "regional_rep" })).toMatchObject({ role: "member" });
+    expect(invitationPreviewBody({ ...PREVIEW, role: "roster" })).toMatchObject({ role: "member" });
+  });
+
   it("keeps only display text and a known role", () => {
     expect(invitationPreviewBody({ ...PREVIEW, role: "owner", inviterName: "rosa@example.com", chapterName: null })).toEqual({
       organization: "Thornbury Nurses United", chapter: null, role: "member", email: "new.member@example.com", inviter: null,

@@ -203,7 +203,7 @@ describe("member directory superseded next page", () => {
       page.resolve({ data: null, error: new Error("Directory offline") });
       await page.promise;
     });
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Directory offline"));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("The next worker page could not be loaded."));
     // The failed request released its cursor, so the same page can be retried.
     const retry = deferred();
     client.rpc.mockImplementation(async (name) => (name === "get_member_operations_directory"

@@ -1,6 +1,7 @@
 // @vitest-environment node
+import {createHash} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
-import {fnBody,latestFnBody,loadMigrationSql} from './helpers/migration.js';
+import {fnBody,latestFnBody,loadMigrationSql,stripComments} from './helpers/migration.js';
 import {sourceTransactionProblem} from '../scripts/hosted-migration-apply-runner.mjs';
 
 const sql=loadMigrationSql('20261113147000_unit_steward_member_contact_records_in_unit');
@@ -11,7 +12,33 @@ describe('unit-steward member-contact record container migration',()=>{
     for(const name of ['get_institutional_records_workspace','save_scoped_institutional_record']){
       expect(sql).toContain('unreviewed predecessor: public.'+name);
       expect(sql).toContain('stale trigger receipt: public.'+name);
-      expect(latestFnBody('public.'+name)).toBe(fnBody(sql,'public.'+name));
+      const original=fnBody(sql,'public.'+name);
+      if(name==='get_institutional_records_workspace'){
+        const successor=loadMigrationSql('institutional_workspace_reuse_record_permissions');
+        const digest=createHash('md5').update(original.slice(0,-1)+'\n').digest('hex');
+        expect(successor).toContain("pg_get_functiondef('public."+name+"()'::regprocedure)) is distinct from '"+digest+"'");
+        // #16131 asks who can open the case before an entry's words are given; nothing else differs.
+        const entry="pg_catalog.jsonb_agg(pg_catalog.to_jsonb(l) || pg_catalog.jsonb_build_object('subjectName', p.full_name) order by";
+        const asks="pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('subjectName', p.full_name) || private.contact_entry_json(l) order by";
+        const before=fnBody(stripComments(successor),'public.'+name);
+        expect(before.split(entry)).toHaveLength(2);
+        expect(latestFnBody('public.'+name)).toBe(before.split(entry).join(asks));
+      }else {
+        // #16468 adds a distinct overload. The original still enforces scope.
+        // 20261221067246 (#16097) tells the people of published minutes in portions; nothing else differs.
+        const current=latestFnBody(original.slice(original.indexOf('public.'), original.indexOf(')')+1));
+        const apartFromTelling=(body)=>{
+          const from=body.indexOf("    if p_action = 'publish' and target.visibility = 'chapter' then");
+          const to=body.indexOf('  return pg_catalog.to_jsonb(target)');
+          expect(from).toBeGreaterThan(0);expect(to).toBeGreaterThan(from);
+          return (body.slice(0,from)+body.slice(to)).replace('  recipient record;\n','');
+        };
+        expect(apartFromTelling(current)).toBe(apartFromTelling(original));
+        expect(current).toContain("perform private.start_notice('record', target.id::text, 'published', null);");
+        const keyed=latestFnBody('public.'+name);
+        expect(keyed).toContain('p_operation_id uuid)');
+        expect(keyed).toContain('answer := public.save_scoped_institutional_record(');
+      }
     }
     expect(sql).toContain("pg_catalog.md5(pg_catalog.pg_get_expr(p.polqual,p.polrelid))");
     expect(sql).toContain("unreviewed predecessor policy: chapter_records_select");

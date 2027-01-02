@@ -6,7 +6,7 @@ const seed = () => [{
   key: "grievance",
   version: 1,
   label_en: "Grievance",
-  label_es: "Queja",
+  label_es: "Asunto",
   active: true,
   sort: 1,
   field_schema: { steps: [{ title: { en: "Issue", es: "Asunto" }, fields: [] }] },
@@ -33,7 +33,7 @@ describe("demo form-template registry twin", () => {
   it("inserts an isolated new version and retires the prior active version", () => {
     const rows = seed();
     const fields = {
-      key: "grievance", labelEn: "Grievance report", labelEs: "Reporte de queja",
+      key: "grievance", labelEn: "Workplace issue report", labelEs: "Reporte de asunto laboral",
       blurbEn: "Report an issue", blurbEs: "Reporta un asunto", icon: "⚖",
       points: 25, sort: 1, active: true,
       fieldSchema: { steps: [{ title: { en: "Details", es: "Detalles" }, fields: [] }] },
@@ -43,7 +43,7 @@ describe("demo form-template registry twin", () => {
     expect(result).toEqual({ key: "grievance", version: 2, active: true });
     expect(next).toHaveLength(2);
     expect(next[0].active).toBe(false);
-    expect(next[1]).toMatchObject({ key: "grievance", version: 2, label_en: "Grievance report", label_es: "Reporte de queja", updated_at: "2026-08-12T14:00:00Z" });
+    expect(next[1]).toMatchObject({ key: "grievance", version: 2, label_en: "Workplace issue report", label_es: "Reporte de asunto laboral", updated_at: "2026-08-12T14:00:00Z" });
     expect(rows[0].active).toBe(true);
     // Mirrors the safe-recognition constraint: Union Ground has no points
     // economy, so a stored template carries 0 whatever the caller passed.

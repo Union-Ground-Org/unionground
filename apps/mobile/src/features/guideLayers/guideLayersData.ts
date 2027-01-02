@@ -12,7 +12,8 @@ import type { MobileSessionWriter } from '../../services/supabase';
 import * as SecureStore from 'expo-secure-store';
 
 import { getSupabaseClient } from '../../services/supabase';
-import { GUIDE_COPY_EN } from './guideCopy';
+import { GUIDE_COPY_EN, GUIDE_COPY_ES } from './guideCopy';
+import type { NativeLanguage } from '../../lib/nativeUiCopy';
 
 export const FEATURE_GUIDES_SWITCH = 'features.guidance_onboarding.feature_guides';
 export const COACH_MARKS_SWITCH = 'features.guidance_onboarding.coach_marks';
@@ -21,13 +22,19 @@ export const ORG_START_GUIDE_SWITCH = 'features.guidance_onboarding.org_start_gu
 export type GuideCopy = { key: string; params?: Record<string, unknown> };
 
 /** Translate the app-owned template before inserting names and other values. */
-export function createGuideText(translate = (template: string) => template) {
+export function createGuideText(
+  translate = (template: string) => template,
+  language: NativeLanguage = 'en',
+) {
+  const catalog = language === 'es' ? GUIDE_COPY_ES : GUIDE_COPY_EN;
   function render(entry: GuideCopy | null | undefined): string {
     if (!entry || typeof entry.key !== 'string') return '';
     const params = Object.fromEntries(Object.entries(entry.params ?? {}).map(([name, value]) => (
       value && typeof value === 'object' && typeof (value as GuideCopy).key === 'string' ? [name, render(value as GuideCopy)] : [name, value]
     )));
-    const template = Object.hasOwn(GUIDE_COPY_EN, entry.key) ? GUIDE_COPY_EN[entry.key] : undefined;
+    const template = Object.hasOwn(catalog, entry.key)
+      ? catalog[entry.key]
+      : Object.hasOwn(GUIDE_COPY_EN, entry.key) ? GUIDE_COPY_EN[entry.key] : undefined;
     if (template === undefined) return entry.key;
     return translate(template).replace(/\{(\w+)\}/g, (_match, name: string) => (params[name] == null ? '' : String(params[name])));
   }
@@ -35,6 +42,31 @@ export function createGuideText(translate = (template: string) => template) {
 }
 
 export const guideText = createGuideText();
+
+const GUIDE_TEXT_BY_LANGUAGE: Record<NativeLanguage, ReturnType<typeof createGuideText>> = {
+  en: guideText,
+  es: createGuideText((template) => template, 'es'),
+};
+
+export function guideTextFor(language: NativeLanguage) {
+  return GUIDE_TEXT_BY_LANGUAGE[language];
+}
+
+// Apply an English vocabulary override only to its own template, before
+// inserting facts. Spanish uses the shared guide-engine Spanish catalogue.
+export function createStructureGuideText(
+  language: NativeLanguage,
+  { chapterTerm, worksiteTerm, worksitesTerm }: { chapterTerm?: string; worksiteTerm?: string; worksitesTerm?: string },
+) {
+  if (language !== 'en') return guideTextFor(language);
+  const terms: Readonly<Record<string, string | undefined>> = { chapter: chapterTerm, worksite: worksiteTerm, worksites: worksitesTerm };
+  return createGuideText((template) => template.replace(/\b(?:chapter|worksites?)\b/gu, (word) => {
+    const term = terms[word];
+    if (!term) return word;
+    const first = term.split(' ', 1)[0] ?? '';
+    return first.length > 1 && first === first.toUpperCase() ? term : term.charAt(0).toLowerCase() + term.slice(1);
+  }));
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;

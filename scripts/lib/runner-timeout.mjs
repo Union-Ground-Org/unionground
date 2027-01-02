@@ -7,8 +7,7 @@
 // proofs and failed the one that carries a wall-clock budget, at a median of
 // 4,335 ms against 4,000 ms.
 //
-// The sibling repository met the same runner on October 22, 2026, and its
-// owner rule is the one applied here: fit the job to the runner, never move
+// The rule applied here: fit the job to the runner, never move
 // runners. Every budget is multiplied by 3 on a GitHub-hosted runner and left
 // as written everywhere else, including ordinary local runs.
 //

@@ -7,8 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContextualPulseSlot } from "../src/features/engagement/ContextualPulseSlot.jsx";
 import { StaffEngagement } from "../src/features/engagement/StaffEngagement.jsx";
 import { engagementApi } from "../src/features/engagement/api.js";
+import { MemberApiError } from "../src/lib/memberApi.js";
 import { PULSE_SESSION_STORAGE_KEY, PULSE_SESSION_USED_STORAGE_KEY } from "../src/features/engagement/contextualPulse.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const ON = { switches: { "features.engagement_voice.contextual_pulses": true, "limits.engagement_voice.pulse_dwell_seconds": 20, "limits.engagement_voice.pulse_scroll_percent": 50 } };
 const OFF = { switches: { "features.engagement_voice.contextual_pulses": false } };
@@ -50,7 +54,7 @@ describe("reading-screen quick check (web)", () => {
       delete document.hidden;
     }
   });
-  it("asks after 20 seconds of reading and answers through the shown event", async () => {
+  it("asks after 20 seconds of reading and answers through the shown meeting", async () => {
     const evaluate = vi.spyOn(engagementApi, "evaluatePulseInContext").mockResolvedValue(SHOWN);
     const respond = vi.spyOn(engagementApi, "respondPulse").mockResolvedValue({ eventId: "event-1", state: "responded" });
     slot();
@@ -67,7 +71,7 @@ describe("reading-screen quick check (web)", () => {
     const card = await screen.findByRole("region", { name: "Was this clause clear?" });
     fireEvent.click(within(card).getByRole("button", { name: "Yes" }));
     await waitFor(() => expect(respond).toHaveBeenCalledWith({}, "event-1", "Yes", false));
-    expect(await screen.findByRole("status")).toHaveTextContent("Response saved");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Response saved");
     expect(screen.queryByRole("region", { name: "Was this clause clear?" })).not.toBeInTheDocument();
     expect(globalThis.sessionStorage.getItem(PULSE_SESSION_USED_STORAGE_KEY)).toBe("1");
   });
@@ -81,7 +85,7 @@ describe("reading-screen quick check (web)", () => {
     const card = await screen.findByRole("region", { name: "Was this clause clear?" });
     fireEvent.click(within(card).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(respond).toHaveBeenCalledWith({}, "event-1", null, true));
-    expect(await screen.findByRole("status")).toBeInTheDocument();
+    expect(await screen.findByText(SPOKEN)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Was this clause clear?" })).not.toBeInTheDocument();
   });
 
@@ -124,6 +128,57 @@ describe("reading-screen quick check (web)", () => {
     expect(await within(card).findByRole("alert")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Was this clause clear?" })).toBeInTheDocument();
   });
+
+  // UX-UNIONGROUND-WEEKLY-QUESTION-LOST-ANSWER-CALLED-NOT-SAVED-20270101 (#16739).
+  it.each([
+    ["en", "Yes", "Response could not be saved.", "We could not confirm that your choice was saved. You can choose again: it never counts twice.", "This quick check is no longer open. Your earlier choice may have been saved."],
+    ["es", "Ahora no", "No se pudo guardar la respuesta.", "No pudimos confirmar que tu elección se guardó. Puedes elegir de nuevo: nunca cuenta dos veces.", "Esta consulta rápida ya no está abierta. Es posible que tu elección anterior se haya guardado."],
+  ])("does not call a choice unsaved when only the reply was lost, and never names it (%s, %s)", async (lang, choice, failed, unconfirmed, closed) => {
+    vi.spyOn(engagementApi, "evaluatePulseInContext").mockResolvedValue(SHOWN);
+    const label = "Respond to contextual prompt";
+    const respond = vi.spyOn(engagementApi, "respondPulse")
+      .mockRejectedValueOnce(new MemberApiError(label, { code: "42501", message: "active organization membership required", details: null, hint: null }))
+      .mockRejectedValueOnce(new MemberApiError(label, { code: "", message: "TypeError: Failed to fetch", details: "", hint: "" }))
+      .mockRejectedValueOnce(new MemberApiError(label, { code: "P0002", message: "not found", details: null, hint: null }));
+    slot(ON, lang);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+    vi.useRealTimers();
+    const card = await screen.findByRole("region", { name: "Was this clause clear?" });
+    fireEvent.click(within(card).getByRole("button", { name: choice }));
+    await waitFor(() => expect(within(card).getByRole("alert")).toHaveTextContent(failed));
+    fireEvent.click(within(card).getByRole("button", { name: choice }));
+    await waitFor(() => expect(within(card).getByRole("alert")).toHaveTextContent(unconfirmed));
+    fireEvent.click(within(card).getByRole("button", { name: "No" }));
+    const status = await screen.findByText(SPOKEN);
+    expect(status.textContent).toBe(closed);
+    expect(respond).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("region", { name: "Was this clause clear?" })).not.toBeInTheDocument();
+  });
+
+  // #12168: the server completes a check-in once; another tab's later answer
+  // or dismissal is refused as gone. The card closes and says why, instead of
+  // a retry that could never succeed.
+  it.each([
+    // Tooling ledger 1089: neutral wording, since "not found" also covers a
+    // deleted check-in or one in another organization.
+    ["en", "Yes", "This quick check is no longer open."],
+    ["en", "Not now", "This quick check is no longer open."],
+    ["es", "Yes", "Esta consulta rápida ya no está abierta."],
+    ["es", "Ahora no", "Esta consulta rápida ya no está abierta."],
+  ])("closes a check-in already completed in another tab (%s, %s)", async (lang, choice, closed) => {
+    vi.spyOn(engagementApi, "evaluatePulseInContext").mockResolvedValue(SHOWN);
+    const respond = vi.spyOn(engagementApi, "respondPulse")
+      .mockRejectedValue(new MemberApiError("Respond to contextual prompt", { code: "P0002", message: "not found", details: null, hint: null }));
+    slot(ON, lang);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+    vi.useRealTimers();
+    const card = await screen.findByRole("region", { name: "Was this clause clear?" });
+    fireEvent.click(within(card).getByRole("button", { name: choice }));
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent(closed);
+    expect(screen.queryByRole("region", { name: "Was this clause clear?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 describe("staff prompt editor offers only real screens", () => {
@@ -132,8 +187,24 @@ describe("staff prompt editor offers only real screens", () => {
     vi.spyOn(engagementApi, "loadStaff").mockResolvedValue({ surveys: [], livePolls: [], channels: [], pulsePrompts: [
       { id: "legacy", eventKey: "case.updated", question: "Need help?", options: ["Yes", "No"], active: true, cooldownHours: 168, shown: 0, responded: 0 },
       { id: "contract", eventKey: "contract.page", question: "Clear?", options: ["Yes", "No"], active: true, cooldownHours: 168, shown: 0, responded: 0 },
+      { id: "rights", eventKey: "rights.page", question: "Was the lesson clear?", options: ["Yes", "No"], active: true, cooldownHours: 168, shown: 0, responded: 0 },
     ] });
     vi.spyOn(engagementApi, "savePulsePrompt").mockResolvedValue({});
+  });
+
+  it.each([
+    ["en", "Contextual", "New prompt", "Where to ask", "Organizing rights guide"],
+    ["es", "Contextuales", "Nueva pregunta", "Dónde preguntar", "Guía para conocer tus derechos"],
+  ])("names the guide in the pulse context card and picker in %s", async (lang, contextual, newPrompt, where, title) => {
+    render(<LanguageProvider lang={lang}><StaffEngagement client={{}} /></LanguageProvider>);
+    await screen.findByTestId("staff-engagement");
+    fireEvent.click(screen.getByRole("button", { name: contextual }));
+    const card = (await screen.findByRole("heading", { name: "Was the lesson clear?" })).closest("article");
+    fireEvent.click(screen.getByRole("button", { name: newPrompt }));
+    const picker = screen.getByLabelText(where);
+    const guide = within(picker).getAllByRole("option").find((option) => option.value === "rights.page");
+    expect.soft(card.querySelector(".eng-kicker")).toHaveTextContent(title);
+    expect(guide).toHaveTextContent(title);
   });
 
   it("lists the registered screens with readable names and explains the switch", async () => {

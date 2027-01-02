@@ -1,0 +1,10 @@
+/* The card surfaces.12: the promo
+   package's .ug-card and .ug-tile through the app's tokens. */
+.sg-surface{box-sizing:border-box;display:block;padding:16px;color:var(--sg-light-ink)}
+.sg-surface--card{background:var(--sg-light-card);border:1px solid var(--sg-light-line);border-radius:var(--sg-theme-corner-card);box-shadow:var(--sg-theme-shadow-card)}
+.sg-surface--tile{background:var(--sg-light-card-2);border:1px solid var(--sg-light-line);border-radius:var(--sg-theme-corner-control);padding:12px}
+@media (hover:hover) and (pointer:fine){
+  .sg-surface--lift{transition:transform var(--sg-motion-duration-base) var(--sg-theme-ease),box-shadow var(--sg-motion-duration-base) var(--sg-theme-ease)}
+  .sg-surface--lift:hover{transform:translateY(-2px);box-shadow:var(--sg-theme-shadow-card-hover)}
+}
+@media (prefers-reduced-motion:reduce){.sg-surface--lift{transition:none}.sg-surface--lift:hover{transform:none}}

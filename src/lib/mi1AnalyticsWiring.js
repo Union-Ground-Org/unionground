@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { createAnalyticsCoreAdapter } from "../features/analytics/adapter.js";
-import { ANALYTICS_REQUESTED_RPCS, ANALYTICS_REQUESTED_TABLES } from "../features/analytics/contract.js";
-import { ORGANIZATION_ROLES } from "../features/tenancy/organizationScope.js";
+import { ANALYTICS_REQUESTED_RPCS, ANALYTICS_REQUESTED_TABLES, ANALYTICS_STAFF_HATS } from "../features/analytics/contract.js";
+import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./loadDeadline.js";
+import { useRequestGeneration } from "./useRequestGeneration.js";
 
 export const MI1_ANALYTICS_WEB_DONOR = Object.freeze({
   baseline: "donor-baseline-20260721",
@@ -67,7 +68,7 @@ function retryFits(deadlineAt) {
 }
 
 // Both reads of one load share a signal that aborts at the load's deadline
-// (#5639 final round): a read, first or retried, never keeps its request open
+// (#5639): a read, first or retried, never keeps its request open
 // after the desk has stopped waiting for it. postgrest-js reports the abort as
 // an AbortError, which is never retried.
 export function abortAtDeadline(deadlineAt) {
@@ -111,7 +112,7 @@ async function readOnceMoreIfUnserved(read, deadlineAt = null) {
 }
 
 function uniqueRoles(values) {
-  return [...new Set((Array.isArray(values) ? values : []).filter((role) => ORGANIZATION_ROLES.includes(role)))];
+  return [...new Set((Array.isArray(values) ? values : []).filter((role) => ANALYTICS_STAFF_HATS.includes(role)))];
 }
 
 export function buildMi1AnalyticsActor(input = {}) {
@@ -184,7 +185,7 @@ export function mergeMi1AnalyticsScope(actor, scope = {}) {
   });
 }
 
-export function useMi1AnalyticsActor(client, actor) {
+export function useMi1AnalyticsActor(client, actor, { requireScope = false, deadlineMs = SHELL_LOAD_DEADLINE_MS, retryKey = 0 } = {}) {
   const rolesKey = JSON.stringify(uniqueRoles(actor?.roles));
   const organizationRolesKey = JSON.stringify(uniqueRoles(actor?.organizationRoles));
   const chapterRolesKey = JSON.stringify(uniqueRoles(actor?.chapterRoles));
@@ -200,19 +201,50 @@ export function useMi1AnalyticsActor(client, actor) {
     mfaSatisfied: actor?.mfaSatisfied,
     selectedHat: actor?.selectedHat,
   }), [actor?.chapterId, actor?.membershipStatus, actor?.mfaSatisfied, actor?.organizationId, actor?.organizationStatus, actor?.selectedHat, actor?.selectedOrganizationId, actor?.userId, chapterRolesKey, organizationRolesKey, rolesKey]);
-  const [scoped, setScoped] = useState(() => mergeMi1AnalyticsScope(stableActor));
+  // Analytics needs provenance, not a permission verdict made
+  // from the shell's fallback grants. Other shared-hook callers keep their
+  // existing projection; only the analytics desk opts into waiting for scope.
+  const scopeKey = useMemo(() => ({ client, stableActor, retryKey, requireScope, deadlineMs }), [client, stableActor, retryKey, requireScope, deadlineMs]);
+  const requests = useRequestGeneration(scopeKey);
+  const [scoped, setScoped] = useState(null);
   useEffect(() => {
-    let active = true;
-    setScoped(mergeMi1AnalyticsScope(stableActor));
-    loadOrganizationSessionScope(client).then((scope) => {
-      if (!active) return;
-      setScoped(mergeMi1AnalyticsScope(stableActor, scope));
+    const ticket = requests.begin();
+    setScoped(null);
+    const read = loadOrganizationSessionScope(client);
+    const checked = requireScope ? withLoadDeadline(read, deadlineMs).catch((error) => ({
+      unavailable: true, timedOut: error?.name === "TimeoutError",
+    })) : read;
+    checked.then((scope) => {
+      if (!ticket.isCurrent()) return;
+      setScoped({ requests, scope });
     });
     return () => {
-      active = false;
+      requests.invalidate();
     };
-  }, [client, stableActor]);
-  return scoped;
+  }, [client, requests, requireScope, deadlineMs]);
+  return useMemo(() => {
+    // A new actor/client is unknown on its very first render, before effects
+    // can retire the previous answer. Late or timed-out reads never settle it.
+    const scope = scoped?.requests === requests ? scoped.scope : null;
+    const projected = mergeMi1AnalyticsScope(stableActor, scope || {});
+    if (!requireScope) return projected;
+    return Object.freeze({ ...projected, scopeStatus: !scope ? "pending"
+      : scope.unavailable ? (scope.timedOut ? "timed_out" : "unavailable") : "ready" });
+  }, [scoped, requests, stableActor, requireScope]);
+}
+
+// The snapshot names a meeting by its record only. Its title is read under the
+// reader's own access; one they may not open keeps no title.
+async function withMeetingNames(client, snapshot, deadlineAt) {
+  const events = Array.isArray(snapshot.attendanceEvents) ? snapshot.attendanceEvents : [];
+  const ids = events.slice(0, 12).map((event) => event?.id).filter(Boolean);
+  if (!ids.length || !client.from) return snapshot;
+  const waitMs = Math.min(1_500, deadlineAt ? deadlineAt - Date.now() - 500 : 1_500);
+  if (waitMs <= 0) return snapshot;
+  const { data } = await withLoadDeadline(async () => client.from("chapter_records").select("id,title").in("id", ids), waitMs)
+    .catch(() => ({ data: null })); // swallow-ok: the list then reads by day and chapter
+  const titles = new Map((Array.isArray(data) ? data : []).map((row) => [row.id, row.title]));
+  return { ...snapshot, attendanceEvents: events.map((event) => ({ ...event, title: titles.get(event?.id) || null })) };
 }
 
 export function createAnalyticsSnapshotLoader(client) {
@@ -226,7 +258,7 @@ export function createAnalyticsSnapshotLoader(client) {
       if (isStatementTimeoutError(error)) return { error: "timed_out" };
       return { error: "snapshot_failed" };
     }
-    return data || null;
+    return data ? withMeetingNames(client, data, deadlineAt) : null;
   };
 }
 
@@ -275,6 +307,39 @@ export function createAnalyticsLayoutDeleter(client) {
   };
 }
 
+const ARCHIVED_LAYOUT_PAGE = 50;
+
+// One page of the caller's restorable archived layouts, newest first.
+export function createAnalyticsArchivedLayoutLister(client) {
+  return async function listArchivedLayouts({ before = null, beforeId = null } = {}) {
+    if (!client?.rpc) throw new Error("analytics layout archive unavailable");
+    const { data, error } = await client.rpc(ANALYTICS_REQUESTED_RPCS.listArchivedLayouts, {
+      p_before: before,
+      p_before_id: beforeId,
+    });
+    if (error) throw error;
+    if (!Array.isArray(data?.layouts) || data.layouts.length > ARCHIVED_LAYOUT_PAGE || typeof data.hasMore !== "boolean"
+      || data.layouts.some((layout) => !layout?.id || !layout?.spec || typeof layout.archivedAt !== "string")
+      || (data.hasMore && (typeof data.nextBefore !== "string" || typeof data.nextBeforeId !== "string"))) {
+      throw new Error("analytics layout archive receipt invalid");
+    }
+    return data;
+  };
+}
+
+export function createAnalyticsLayoutRestorer(client) {
+  return async function restoreLayout({ id, idempotencyKey } = {}) {
+    if (!client?.rpc) throw new Error("analytics layout unavailable");
+    const { data, error } = await client.rpc(ANALYTICS_REQUESTED_RPCS.restoreLayout, {
+      p_layout_id: id,
+      p_idempotency_key: idempotencyKey,
+    });
+    if (error) throw error;
+    if (!data?.id || data?.restored !== true) throw new Error("analytics layout restore receipt invalid");
+    return data;
+  };
+}
+
 export function createAnalyticsExportRequester(client) {
   return async function requestExport({ format = "csv", snapshotId = null, rowCount = 0, suppressedCount = 0 } = {}) {
     if (!client?.rpc) throw new Error("analytics export unavailable");
@@ -296,6 +361,8 @@ export function createWiredAnalyticsAdapter(client) {
     fetchWorkspace: createAnalyticsWorkspaceLoader(client),
     saveLayout: createAnalyticsLayoutSaver(client),
     deleteLayout: createAnalyticsLayoutDeleter(client),
+    listArchivedLayouts: createAnalyticsArchivedLayoutLister(client),
+    restoreLayout: createAnalyticsLayoutRestorer(client),
     requestExport: createAnalyticsExportRequester(client),
   });
 }

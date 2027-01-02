@@ -497,7 +497,7 @@ describe('Committee Direct rows never outlive their last read by two polls', () 
     return act(async () => { rerender(); });
   }
 
-  it('Sol final5 r9s1: a late answer from before a short first page never comes back with the next full one', async () => {
+  it('a late answer from before a short first page never comes back with the next full one', async () => {
     await mount(Array.from({ length: 101 }, (_, index) => row(index + 1)), 0);
     await openPages(2, 'open');
     expect(latest?.conversations).toHaveLength(101);
@@ -530,7 +530,7 @@ describe('Committee Direct rows never outlive their last read by two polls', () 
     expect(latest?.conversations.map((item) => item.id)).toEqual(order().map((item) => item.id));
   });
 
-  it('Sol final5 r10s1: a row a reply moved onto the first page never shows its old copy again', async () => {
+  it('a row a reply moved onto the first page never shows its old copy again', async () => {
     await mount(Array.from({ length: 350 }, (_, index) => row(index + 1)), 0);
     await openPages(3, 'open');
     const target = order()[150]!;

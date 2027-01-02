@@ -11,23 +11,22 @@ export type TaskDiscussionsState = { items: TaskDiscussion[]; failed: boolean };
 // interval tick while the app is active, at once when it returns to the
 // foreground, and on a manual refresh (reloadKey). A failed read keeps the last
 // good list; `failed` is shown only while there is nothing to show
-// (BUG-UG-NATIVE-CASE-ROWS-AND-TASK-TITLES-DO-NOT-OPEN-20261111, gate
-// G6-8264-1: a first incoming discussion stayed absent until a manual refresh).
+// (BUG-UG-NATIVE-CASE-ROWS-AND-TASK-TITLES-DO-NOT-OPEN-20261111: a first incoming discussion stayed absent until a manual refresh).
 const NONE: TaskDiscussionsState = { items: [], failed: false };
 
 // `scope` is taskDiscussionScope(...): null while signed out or reloading. A
 // list is shown only for the scope it was read for, so after a chapter switch
 // no title or preview from the old chapter renders, not even for the one render
 // before the reset, and a read that was still in flight for the old scope is
-// dropped (gate G6-8264 FINAL P1).
+// dropped.
 //
 // `connected` is the device network signal the conversation poller reads
 // (lowData.signals.connected !== false). While it is false the interval and
 // foreground reads are skipped, as the conversation poller skips its ticks;
 // opening the tab and a manual refresh still read, and one read catches up when
 // the device reconnects
-// (A11Y-UG-FOCUS-AND-ACCESSIBLE-NAME-GAPS-FROM-REVIEWS-20261117).
-export function useTaskDiscussions(scope: string | null, reloadKey: number, pollIntervalMs: number, connected = true): TaskDiscussionsState {
+// (A11Y-UNIONGROUND-FOCUS-AND-ACCESSIBLE-NAME-GAPS-FROM-REVIEWS-20261117).
+export function useTaskDiscussions(scope: string | null, reloadKey: number, pollIntervalMs: number, connected = true): TaskDiscussionsState & { pending: boolean } {
   const [state, setState] = useState<TaskDiscussionsState & { scope: string | null }>({ scope: null, ...NONE });
   const connectedRef = useRef(connected);
   const catchUpRef = useRef<(() => void) | null>(null);
@@ -71,5 +70,6 @@ export function useTaskDiscussions(scope: string | null, reloadKey: number, poll
     connectedRef.current = connected;
     if (reconnected) catchUpRef.current?.();
   }, [connected]);
-  return scope !== null && state.scope === scope ? state : NONE;
+  const pending = scope !== null && state.scope !== scope;
+  return { ...(scope !== null && state.scope === scope ? state : NONE), pending };
 }

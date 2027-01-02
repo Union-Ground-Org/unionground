@@ -32,7 +32,7 @@ afterEach(() => {
 
 const VALUES = { employer: "Metro Transit Authority", chapter: "Garage 4", jobTitle: "Bus operator", worksite: "North garage", shift: null, classification: null };
 
-describe("matching a form's fields to the member's details", () => {
+describe("matching a form's fields to the worker's details", () => {
   it("reads an explicit hint, the key, the autocomplete token or the label, in English and Spanish", () => {
     expect(autofillKindOf({ key: "anything", autofill: "shift" })).toBe("shift");
     expect(autofillKindOf({ key: "x", autocomplete: "organization-title" })).toBe("jobTitle");
@@ -203,7 +203,7 @@ function renderForms({ api = autofillApi(), forms = [], onSaveDraft = vi.fn(asyn
 const openTemplate = () => fireEvent.click(screen.getByRole("button", { name: /Workplace report/ }));
 
 describe("a schema-driven form", () => {
-  it("asks first, fills nothing until the member says yes, then marks each filled field and records the kinds", async () => {
+  it("asks first, fills nothing until the worker says yes, then marks each filled field and records the kinds", async () => {
     const { api, onSaveDraft } = renderForms();
     openTemplate();
     const offer = await screen.findByRole("region", { name: "Fill in your workplace details from your profile?" });
@@ -232,7 +232,7 @@ describe("a schema-driven form", () => {
     expect(api.record).not.toHaveBeenCalled();
   });
 
-  it("fills at once when the member's answer is always, and never asks when it is never", async () => {
+  it("fills at once when the worker's answer is always, and never asks when it is never", async () => {
     const always = autofillApi({ load: vi.fn(async () => ({ preference: "always", shared: true, values: VALUES })) });
     renderForms({ api: always });
     openTemplate();
@@ -278,7 +278,7 @@ describe("a schema-driven form", () => {
     fireEvent.click(screen.getByRole("button", { name: /Workplace report/ }));
     await screen.findByText("From your profile");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    const submit = await screen.findByRole("button", { name: "Submit for committee review" });
+    const submit = await screen.findByRole("button", { name: "Submit for committee member review" });
     await waitFor(() => expect(submit).not.toBeDisabled());
     fireEvent.click(submit);
     expect(await screen.findByText("Your form could not note which fields came from your profile. Try again.")).toBeInTheDocument();
@@ -292,7 +292,7 @@ describe("a schema-driven form", () => {
     expect(pendingAutofillRecord("form-9")).toBeNull();
   });
 
-  it("records an edit that makes a filled field the member's own with the next save", async () => {
+  it("records an edit that makes a filled field the worker's own with the next save", async () => {
     const { api } = renderForms();
     openTemplate();
     fireEvent.click(await screen.findByRole("button", { name: "Yes, fill them in" }));
@@ -369,7 +369,7 @@ describe("a schema-driven form", () => {
     expect(await screen.findByRole("region", { name: "Fill in your workplace details from your profile?" })).toBeInTheDocument();
   });
 
-  it("keeps what the member typed before answering, and works without a record writer", async () => {
+  it("keeps what the worker typed before answering, and works without a record writer", async () => {
     const api = autofillApi({ record: undefined, load: vi.fn(async () => ({ preference: "ask", shared: true, values: { employer: "Metro Transit Authority" } })) });
     renderForms({ api });
     openTemplate();
@@ -400,7 +400,7 @@ describe("a schema-driven form", () => {
     await screen.findByText("From your profile");
     expect(api.loadRecorded).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    const submit = await screen.findByRole("button", { name: "Submit for committee review" });
+    const submit = await screen.findByRole("button", { name: "Submit for committee member review" });
     await waitFor(() => expect(submit).not.toBeDisabled());
     fireEvent.click(submit);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("form-8", expect.objectContaining({ attachmentIds: expect.any(Array) })));
@@ -415,7 +415,7 @@ describe("a schema-driven form", () => {
     const { onSubmit } = renderForms({ api, forms: [draft], onSaveDraft: vi.fn(async () => "form-2") });
     fireEvent.click(screen.getByRole("button", { name: /Workplace report/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
-    const submit = await screen.findByRole("button", { name: "Submit for committee review" });
+    const submit = await screen.findByRole("button", { name: "Submit for committee member review" });
     await waitFor(() => expect(submit).not.toBeDisabled());
     fireEvent.click(submit);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("form-2", expect.objectContaining({ attachmentIds: expect.any(Array) })));
@@ -443,7 +443,7 @@ describe("a schema-driven form", () => {
     await waitFor(() => expect(api.record).toHaveBeenCalledWith("form-3", { employer: "employer", job_title: "jobTitle" }));
   });
 
-  it("keeps an id-less autofill under the member and template until the outbox draft is reopened, then records it", async () => {
+  it("keeps an id-less autofill under the worker and template until the outbox draft is reopened, then records it", async () => {
     const offline = vi.fn(async () => { throw new Error("offline, kept in the outbox"); });
     renderForms({ onSaveDraft: offline });
     openTemplate();
@@ -460,7 +460,7 @@ describe("a schema-driven form", () => {
     fireEvent.click(screen.getByRole("button", { name: /Workplace report/ }));
     expect(await screen.findAllByText("From your profile")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    const submit = await screen.findByRole("button", { name: "Submit for committee review" });
+    const submit = await screen.findByRole("button", { name: "Submit for committee member review" });
     await waitFor(() => expect(submit).not.toBeDisabled());
     fireEvent.click(submit);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("form-11", expect.objectContaining({ attachmentIds: expect.any(Array) })));
@@ -561,7 +561,7 @@ describe("an organization's own HTML form", () => {
     expect(await screen.findByText("Filled 2 fields from your profile. You can change any of them.")).toBeInTheDocument();
   });
 
-  it("fills at once in the frame when the member's answer is always", async () => {
+  it("fills at once in the frame when the worker's answer is always", async () => {
     const api = autofillApi({ load: vi.fn(async () => ({ preference: "always", shared: true, values: VALUES })) });
     const { container } = render(<LanguageProvider lang="en"><OrganizationFormViewer html={html} title="Example form" onClose={() => {}} autofillApi={api} /></LanguageProvider>);
     const { posted, send } = frameOf(container);
@@ -572,6 +572,19 @@ describe("an organization's own HTML form", () => {
     expect(await screen.findByText(/as your Settings ask/)).toBeInTheDocument();
   });
 
+  it("asks on a reopened file even when Settings say always", async () => {
+    const api = autofillApi({ load: vi.fn(async () => ({ preference: "always", shared: true, values: VALUES })) });
+    const { container } = render(<LanguageProvider lang="en"><OrganizationFormViewer saved html={html} title="Example form" onClose={() => {}} autofillApi={api} /></LanguageProvider>);
+    const { posted, send } = frameOf(container);
+    send({ type: "ug-org-form:ready" });
+    send({ type: "ug-org-form:fields-result", fields: [{ ref: "f0", name: "employer", filled: false }] });
+    const accept = await screen.findByRole("button", { name: "Yes, fill them in" });
+    expect(posted.some((message) => message.type === "ug-org-form:autofill")).toBe(false);
+    fireEvent.click(accept);
+    expect(posted.at(-1)).toEqual({ type: "ug-org-form:autofill", fills: [{ ref: "f0", kind: "employer", value: "Metro Transit Authority" }] });
+    expect(screen.queryByText(/as your Settings ask/)).toBeNull();
+  });
+
   it("asks the frame nothing without the autofill API", () => {
     const { container } = render(<LanguageProvider lang="en"><OrganizationFormViewer html={html} title="Example form" onClose={() => {}} /></LanguageProvider>);
     const { posted, send } = frameOf(container);
@@ -579,7 +592,7 @@ describe("an organization's own HTML form", () => {
     expect(posted.some((message) => message.type === "ug-org-form:fields")).toBe(false);
   });
 
-  it("fills and marks fields inside the frame, and drops a mark once the member edits the field", () => {
+  it("fills and marks fields inside the frame, and drops a mark once the worker edits the field", () => {
     document.documentElement.setAttribute("data-ug-form-frame", "embedded");
     document.body.innerHTML = "<label for='emp'>Employer</label><input id='emp' type='text'><textarea aria-label='Notes'>kept</textarea><input type='date' name='when'><input type='text' disabled>"
       + "<div class='phone' style='display:none'><input name='job' type='text' aria-label='Job title'></div><input name='job' type='text' aria-label='Job title' id='job-desk'><input hidden type='text' name='spare'>"
@@ -661,10 +674,10 @@ describe("the Settings choice", () => {
     await expectHeldWriteFocus(api.savePreference, select, () => fireEvent.change(select, { target: { value: "always" } }));
   });
 
-  it("shows what a form may fill and saves the member's answer", async () => {
+  it("shows what a form may fill and saves the worker's answer", async () => {
     const api = autofillApi();
     render(<LanguageProvider lang="en"><FormAutofillSetting api={api} uid="u" t={(key) => formAutofillCatalogue.en[key] ?? key} /></LanguageProvider>);
-    expect(screen.getByText(/only if you share them with administrators/)).toBeInTheDocument();
+    expect(screen.getByText(/only if you share them with Admins and campaign officers/)).toBeInTheDocument();
     const select = await screen.findByRole("combobox", { name: "When a form has workplace fields" });
     expect(select).toHaveValue("ask");
     fireEvent.change(select, { target: { value: "always" } });
@@ -672,15 +685,49 @@ describe("the Settings choice", () => {
     expect(api.savePreference).toHaveBeenCalledWith("always");
   });
 
-  it("puts the old answer back when the save fails, and says when it cannot load", async () => {
-    const api = autofillApi({ savePreference: vi.fn(async () => { throw new Error("down"); }) });
+  describe.each(["en", "es"])("in %s", (lang) => {
+    const messages = {
+      en: {
+        unconfirmed: "We couldn’t confirm your choice was saved. Reload the page to check your saved choice.",
+        verify: "Your choice wasn’t saved. Verify your sign-in, then try again.",
+      },
+      es: {
+        unconfirmed: "No pudimos confirmar si se guardó tu elección. Vuelve a cargar la página para comprobarla.",
+        verify: "Tu elección no se guardó. Verifica tu inicio de sesión y vuelve a intentarlo.",
+      },
+    };
+    it.each([
+      ["a lost reply after commit", { status: 0, error: { code: "", message: "Failed to fetch" } }, "unconfirmed", true],
+      ["a rate limit", { status: 429, error: { code: "", message: "Too many requests" } }, "unconfirmed", false],
+      ["a gateway fault", { status: 503, error: { code: "", message: "Upstream unavailable" } }, "unconfirmed", false],
+      ["an unfinished sign-in", { status: 403, error: { code: "42501", message: "authentication required" } }, "verify", false],
+      ["a PIN step-up refusal", { status: 403, error: { code: "42501", message: "step-up required" } }, "verify", false],
+    ])("reports %s without claiming an unconfirmed save failed", async (_case, reply, kind, committed) => {
+      let saved = "ask";
+      const rpc = vi.fn(async (name, args) => {
+        if (name === "get_my_form_autofill") return { data: { preference: saved } };
+        expect(name).toBe("set_my_form_autofill_preference");
+        expect(args).toEqual({ p_preference: "never" });
+        if (committed) saved = args.p_preference;
+        return reply;
+      });
+      const api = createFormAutofillApi({ rpc });
+      const t = (key) => formAutofillCatalogue[lang][key] ?? key;
+      const mount = () => render(<LanguageProvider lang={lang}><FormAutofillSetting api={api} uid="u" t={t} /></LanguageProvider>);
+      const { unmount } = mount();
+      const select = await screen.findByRole("combobox");
+      fireEvent.change(select, { target: { value: "never" } });
+      expect((await screen.findByRole("alert")).textContent).toBe(messages[lang][kind]);
+      expect(select).toHaveValue("ask");
+      expect(screen.queryByText(t("formAutofill.settingSaved"))).toBeNull();
+      unmount();
+      mount();
+      expect(await screen.findByRole("combobox")).toHaveValue(committed ? "never" : "ask");
+    });
+  });
+
+  it("says when the saved choice cannot load", async () => {
     const t = (key) => formAutofillCatalogue.en[key] ?? key;
-    render(<FormAutofillSetting api={api} uid="u" t={t} />);
-    const select = await screen.findByRole("combobox");
-    fireEvent.change(select, { target: { value: "never" } });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Your choice was not saved.");
-    expect(select).toHaveValue("ask");
-    cleanup();
     render(<FormAutofillSetting api={autofillApi({ load: vi.fn(async () => { throw new Error("down"); }) })} uid="u" t={t} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Your choice could not be loaded.");
   });

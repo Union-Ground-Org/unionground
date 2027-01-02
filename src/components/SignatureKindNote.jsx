@@ -1,9 +1,19 @@
-// How a reviewer sees a typed signature (#8701): the typed name, marked typed,
-// next to the account name. Drawn strokes never reach the browser, so a drawn
-// signature keeps its plain "signed" line. `status` is get_form_filing_status.
+// How a reviewer sees a signature: who signed and when, then
+// whether the name was typed or the signature drawn. Drawn strokes never reach
+// the browser, so a drawn one says where it can be seen: in the official PDF.
+// `status` is get_form_filing_status; `time` is its filerSignedAt, already
+// written in the reader's group zone.
+
+export function filerSignedText(status, accountName, time, t) {
+  if (status?.filerSigned !== true) return null;
+  const name = accountName || t("steward.signerNameUnavailable");
+  return time ? t("steward.signedBy", { name, time }) : t("steward.signedByNoTime", { name });
+}
 
 export function FilerSignatureKindNote({ status, accountName, t }) {
-  if (status?.filerSigned !== true || status?.filerSignatureKind !== "typed") return null;
+  if (status?.filerSigned !== true) return null;
+  if (status.filerSignatureKind === "drawn") return <p className="form-filing__hint" role="note">{t("steward.signedDrawn")}</p>;
+  if (status.filerSignatureKind !== "typed") return null;
   return (
     <p className="form-filing__hint" role="note">
       {t("steward.signedTyped", { name: status.filerTypedName || "", account: accountName || "" })}

@@ -1,7 +1,7 @@
 // @vitest-environment node
 // BUG-UG-WEB-CATALOG-EXTERNAL-URL-FILES-UNDOWNLOADABLE-20261003:
-// external_url knowledge files could be recorded but never served. Controller
-// decision, October 5, 2026: refuse them rather than serve unscanned links.
+// external_url knowledge files could be recorded but never served.
+// Refuse them rather than serve unscanned links.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";

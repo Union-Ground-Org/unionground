@@ -9,7 +9,7 @@ const empty = { items: [], hidden: false, generation: null, loading: false, erro
  * @param {string} locale
  * @param {boolean} [autoLoad]
  * @param {{ keepOnFailedSave?: boolean }} [options] keepOnFailedSave: the list stays while a hide saves,
- *   and a failed hide sets saveFailed (until a save succeeds) instead of the load error. Off by default.
+ *   and a failed hide sets saveFailed instead of the load error. An access refusal clears the list. Off by default.
  * @returns {{
  *   state: import('./api.js').Feed & { loading: boolean, busy: boolean, error: boolean, expired: boolean, saveFailed: boolean },
  *   refresh: (cursor?: import('./api.js').Announcement | null) => Promise<void>,
@@ -34,9 +34,13 @@ export function useAnnouncementFeedWith({ useCallback, useEffect, useRef, useSta
   useEffect(() => {
     if (!state.items.length) return;
     const expiry = Math.min(state.receivedAt + ANNOUNCEMENT_LEASE_MS, ...state.items.map(row => Date.parse(row.expiresAt)));
-    // The lease always clears the posts; with keepOnFailedSave a "not saved" notice outlives it.
-    const expire = keepOnFailedSave ? previous => ({ ...empty, expired: true, saveFailed: previous.saveFailed }) : { ...empty, expired: true };
-    const timer = setTimeout(() => { run.current += 1; setState(expire); }, Math.max(0, expiry - Date.now()));
+    // The lease always clears the posts. An explicit preference write already
+    // in flight can still report its result without bringing those posts back.
+    const expire = keepOnFailedSave ? previous => ({ ...empty, expired: true, busy: previous.busy, saveFailed: previous.saveFailed }) : { ...empty, expired: true };
+    const timer = setTimeout(() => {
+      if (!keepOnFailedSave || !busy.current) run.current += 1;
+      setState(expire);
+    }, Math.max(0, expiry - Date.now()));
     return () => clearTimeout(timer);
   }, [state.items, state.receivedAt, keepOnFailedSave]);
   const preference = useCallback(async hidden => {
@@ -48,8 +52,11 @@ export function useAnnouncementFeedWith({ useCallback, useEffect, useRef, useSta
     try {
       await api.preference(hidden);
       if (current === run.current) await refresh();
-    } catch {
-      if (current === run.current) setState(keepOnFailedSave ? previous => ({ ...previous, busy: false, saveFailed: true }) : { ...empty, error: true });
+    } catch (cause) {
+      if (current !== run.current) return;
+      if (!keepOnFailedSave) setState({ ...empty, error: true });
+      else if (cause?.denied) setState({ ...empty, saveFailed: true });
+      else setState(previous => ({ ...previous, busy: false, saveFailed: true }));
     }
     finally { busy.current = false; }
   }, [api, refresh, keepOnFailedSave]);

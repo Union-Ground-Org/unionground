@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); document.body.innerHTML = ""; });
 
-describe("demo feedback in reserved workspace space", () => {
+describe("demo feedback on Home", () => {
   it("gives numeric rating buttons and their grid a 48px minimum", () => {
     const style = document.createElement("style");
     style.textContent = surveyCss;
@@ -25,6 +25,22 @@ describe("demo feedback in reserved workspace space", () => {
       expect(grid.style.getPropertyValue("grid-template-columns")).toMatch(/minmax\(48px,\s*1fr\)/);
       expect(rating.style.getPropertyValue("min-width")).toBe("48px");
       expect(rating.style.getPropertyValue("min-height")).toBe("48px");
+    } finally { style.remove(); }
+  });
+
+  it("keeps the closed feedback control compact and the open panel within the viewport", () => {
+    const style = document.createElement("style");
+    style.textContent = surveyCss;
+    document.head.append(style);
+    try {
+      const rules = [...style.sheet.cssRules];
+      const panel = rules.find((rule) => rule.selectorText === ".demo-survey-slot");
+      const open = rules.find((rule) => rule.selectorText.includes(":has(> div:not([hidden]))"));
+      expect(panel.style.getPropertyValue("inline-size")).toBe("fit-content");
+      expect(panel.style.getPropertyValue("max-inline-size")).toContain("22rem");
+      expect(open.style.getPropertyValue("inline-size")).toContain("420px");
+      const contactClearance = rules.find((rule) => rule.selectorText === "#main-content:has(> .demo-survey-slot > .demo-survey-description)::after");
+      expect(contactClearance.style.getPropertyValue("block-size")).toContain("136px");
     } finally { style.remove(); }
   });
 
@@ -55,6 +71,68 @@ describe("demo feedback in reserved workspace space", () => {
     fetcher.mockResolvedValue({ ok: true, json: async () => files.deployment });
     expect(await loadDemoSurveyPresentation(options, files, fetcher)).not.toBeNull();
     expect(fetcher).toHaveBeenCalledWith("/api/legal-pack?publication=1", expect.objectContaining({ cache: "no-store", credentials: "omit", redirect: "error" }));
+  });
+
+  it("stays closed, and asks the server nothing, in a build without release files", async () => {
+    const offline = vi.fn(async () => { throw new Error("offline"); });
+    expect(await loadDemoSurveyPresentation({ display: vi.fn(), onDismiss: vi.fn() }, undefined, offline)).toBeNull();
+    expect(offline).not.toHaveBeenCalled();
+    expect(createDemoSurvey({ display: vi.fn(), onDismiss: vi.fn() })).toBeNull();
+    expect(document.querySelector(".demo-survey-slot")).toBeNull();
+    expect(sessionStorage.getItem("ug:demo-survey-offered:v1")).toBeNull();
+  });
+
+  it("mounts a compact corner offer that leaves Home content in place", () => {
+    const style = document.createElement("style");
+    style.textContent = `
+      .dialog-secondary { width: 100%; margin-top: 12px; }
+      ${surveyCss}
+      .sg-app--tablet :is(button, input:not([type="checkbox"]), select, summary) { min-height: 44px; }
+    `;
+    document.head.append(style);
+    document.body.classList.add("sg-app--tablet");
+    try {
+      document.documentElement.lang = "es";
+      const display = vi.fn();
+      presentDemoSurvey({ display, onDismiss: vi.fn() });
+      const section = document.querySelector(".demo-survey-slot");
+      const [launcher, close] = section.querySelectorAll("button");
+      expect(section).toHaveAccessibleName("Opinión sobre la demo");
+      expect(getComputedStyle(section).position).toBe("fixed");
+      for (const button of [launcher, close]) {
+        expect(getComputedStyle(button).width).toBe("auto");
+        expect(getComputedStyle(button).minHeight).toBe("48px");
+      }
+      expect(document.getElementById("ug-demo-survey-slot")).not.toBeVisible();
+      launcher.click();
+      expect(document.getElementById("ug-demo-survey-slot")).toBeVisible();
+      expect(close).toHaveFocus();
+      expect(display).toHaveBeenCalledExactlyOnceWith("#ug-demo-survey-slot");
+    } finally {
+      document.body.classList.remove("sg-app--tablet");
+      style.remove();
+    }
+  });
+
+  it("keeps a labelled feedback path when no survey is eligible", () => {
+    document.documentElement.lang = "es";
+    presentDemoSurvey({
+      fallbackHref: "/contact#contact-help",
+      description: "Cuéntanos qué te ayudó.",
+      onDismiss: vi.fn(),
+    });
+    const section = document.querySelector(".demo-survey-slot");
+    const link = section.querySelector("a");
+    expect(section).toHaveAccessibleName("Opinión sobre la demo");
+    expect(link).toHaveAttribute("href", "/contact#contact-help");
+    expect(link).toHaveTextContent("Opinión sobre la demo");
+    expect(section).toHaveTextContent("Cuéntanos qué te ayudó.");
+    expect(section.querySelector("#ug-demo-survey-slot")).toBeNull();
+  });
+
+  it("gives the fallback link the same visible focus treatment as the survey button", () => {
+    expect(surveyCss).toMatch(/\.demo-survey-slot :is\(button, a, input\):focus-visible/);
+    expect(surveyCss).toMatch(/#main-content \.demo-survey-slot > a \{ text-decoration: none; \}/);
   });
 
   it("offers feedback before content and opens inline only on request", () => {

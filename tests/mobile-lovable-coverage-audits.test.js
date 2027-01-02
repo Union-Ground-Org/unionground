@@ -17,15 +17,15 @@ function runMobileAudit(script) {
 describe('current mobile Lovable acceptance evidence', () => {
   it('keeps the route, feature, mode, hat, legal, theme, and access ledgers synchronized', () => {
     const output = runMobileAudit('lovable-coverage-audit.mjs');
-    expect(output).toContain('PASS\troute module census\t32 entries');
-    expect(output).toContain('PASS\tfeature-key registry\t41 entries');
+    expect(output).toContain('PASS\troute module census\t39 entries');
+    expect(output).toContain('PASS\tfeature-key registry\t47 entries');
     expect(output).toContain('PASS\tpreview hat roster\t7 entries');
     expect(output).toContain('PASS\tchapter-admin access group\t1 entries');
-    expect(output).toContain('PASS\texact Committee-hat access group\t5 entries');
+    expect(output).toContain('PASS\texact Committee-hat access group\t8 entries');
     expect(output).toContain('PASS\tCampaign tab keeps campaign work in the app\tno implicit browser hand-off from the Campaign tab');
     expect(output).not.toContain('My Union');
     expect(output).not.toContain('steward-hat');
-    expect(output).toContain('SUMMARY\t23 passed\t0 failed');
+    expect(output).toContain('SUMMARY\t24 passed\t0 failed');
   });
 
   it('keeps Night Shift icon roles objective without claiming a missing frame pass', () => {
@@ -35,7 +35,7 @@ describe('current mobile Lovable acceptance evidence', () => {
     expect(output).toContain('PASS\tstatusAttention/muted\t8.07:1');
     expect(output).toContain('PASS\tNative tab roster follows the Union Ground dock\thome, work, compass, campaign, account');
     expect(output).toContain('PASS\tNative tabs retain shared semantic icon roles\tNo per-tab color overrides');
-    expect(output).toContain('PASS\tAsk the Guide entry uses the semantic Compass button variant');
+    expect(output).toContain('PASS\tAsk the Guide entry uses the shared primary button');
     expect(output).toContain('PASS\tPreview rights screen exposes Ask the Guide');
     expect(output).toContain('PASS\tLive rights screen exposes Ask the Guide');
     expect(output).toContain('PASS\tCompass panel signal uses its semantic foreground pair');
@@ -44,7 +44,7 @@ describe('current mobile Lovable acceptance evidence', () => {
   });
 
   it.each([
-    ['src/components/AskCompassButton.tsx', 'variant="compass"', 'variant="secondary"', 'Ask the Guide entry uses the semantic Compass button variant'],
+    ['src/components/AskCompassButton.tsx', '<Button label={t("Ask the Guide")} onPress=', '<Button label={t("Ask the Guide")} variant="secondary" onPress=', 'Ask the Guide entry uses the shared primary button'],
     ['src/components/CompassPanel.tsx', 'backgroundColor: compassReady ? theme.compass : theme.secondary', 'backgroundColor: compassReady ? theme.primary : theme.secondary', 'Compass panel signal uses its semantic foreground pair'],
     ['app/(tabs)/_layout.tsx', 'name="campaign"', 'name="pulse"', 'Native tab roster follows the Union Ground dock'],
   ])('rejects a regressed Compass contract in %s', (file, before, after, contract) => {
@@ -53,7 +53,7 @@ describe('current mobile Lovable acceptance evidence', () => {
       'scripts/dark-frame-icon-audit.mjs', 'src/theme/palette.json', 'src/theme/tokens.ts',
       'app/notifications.tsx', 'app/(tabs)/_layout.tsx', 'app/(tabs)/compass.tsx',
       'src/components/AskCompassButton.tsx', 'src/components/ui.tsx', 'src/components/CompassPanel.tsx',
-      'src/features/FeatureScreen.tsx', 'src/features/LiveLivedInScreens.tsx',
+      'src/features/PreviewFeatureScreen.tsx', 'src/features/LiveLivedInScreens.tsx',
     ];
     try {
       for (const source of sources) {

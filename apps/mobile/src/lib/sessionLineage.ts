@@ -58,3 +58,12 @@ export function replacesAuthenticatedLineage(
   if (!previous || previous.userID !== next.userID) return true;
   return Boolean(previous.sessionID && next.sessionID && previous.sessionID !== next.sessionID);
 }
+
+/** #16624, as on the website (readSignedIn, src/lib/reloadAccess.js): when the
+ * renewal of a sign-in found no network, the client sends requests unsigned
+ * until it may renew again, and the server refuses those. Such a read only
+ * failed: it says nothing about this person's access. */
+export async function renewalUnanswered(client: { auth: { getSession: () => Promise<{ error: { name: string } | null }> } }): Promise<boolean> {
+  const { error } = await client.auth.getSession();
+  return error?.name === 'AuthRetryableFetchError';
+}

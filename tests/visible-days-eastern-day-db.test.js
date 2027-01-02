@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
 // BUG-UG-FUNCTIONS-AND-DATE-DEFAULTS-READ-THE-UTC-DAY-20261112 (#8568), part D:
-// the other days people see read the Eastern day, whatever the session time
+// while group zones are held, visible dates read the Eastern day regardless of session time
 // zone, and the retention cut-off keeps the UTC day its page-view rows are
 // bucketed on. The hosted projects run in UTC, so from 7 PM Eastern the UTC
 // day is already tomorrow. A test cannot move now(), so it pins the session
@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { zoneDay } from "../src/lib/zoneTime.js";
 
 const ID = {
   org: "50908568-0000-4000-8000-000000000d01",
@@ -21,9 +22,10 @@ const ID = {
   adminSession: "50908568-0000-4000-8000-000000000d21",
 };
 const CHAPTER = "visible-days-eastern-day";
+const snapshot = "select public.record_chapter_health_snapshot($1, $2::date + $3::integer, 50, 50, 50, 50, 50, 50) as value";
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
-live("the other visible days read the Eastern day on a disposable database", () => {
+live("visible days and retention cutoffs on a disposable database", () => {
   let db;
   let easternToday;
   let offZone;
@@ -145,8 +147,11 @@ live("the other visible days read the Eastern day on a disposable database", () 
     }
   });
 
-  it("saves a chapter health snapshot for today's Eastern date and refuses tomorrow's, in every session time zone", async () => {
-    const snapshot = "select public.record_chapter_health_snapshot($1, $2::date + $3::integer, 50, 50, 50, 50, 50, 50) as value";
+  it("keeps the Eastern snapshot cutoff while group zones are held, even with a stored override", async () => {
+    const override = offZone === "Etc/GMT-14" ? "Pacific/Kiritimati" : "Pacific/Pago_Pago";
+    await db.query("update public.chapters set time_zone = $2 where id = $1", [CHAPTER, override]);
+    const held = await inZone("select public.get_chapter_health_portfolio() as value", [], offZone, ID.admin);
+    expect(held.rows[0].value.find(row => row.chapterId === CHAPTER).databaseDate).toBe(easternToday);
     for (const timeZone of ["UTC", offZone, "America/New_York"]) {
       const today = await inZone(snapshot, [CHAPTER, easternToday, 0], timeZone, ID.admin);
       expect(today.code, `${timeZone}: ${today.message}`).toBe("");
@@ -154,6 +159,69 @@ live("the other visible days read the Eastern day on a disposable database", () 
       expect({ code: tomorrow.code, message: tomorrow.message }, timeZone)
         .toEqual({ code: "22023", message: "invalid health drivers" });
     }
+  });
+
+  // #9446 D1: use the real portfolio and write RPCs. Only the clock defaults
+  // are pinned, and only inside this proof's rolled-back transaction.
+  async function withChapterClocks(check) {
+    await db.query("savepoint health_clocks");
+    try {
+      await db.query("update public.platform_setting_definitions set release_at = null where key = 'features.governance.group_time_zones'");
+      await db.query("update public.organizations set time_zone = 'Asia/Tokyo' where id = $1", [ID.org]);
+      await db.query("update public.chapters set time_zone = null where id = $1", [CHAPTER]);
+      const { rows } = await db.query(`select pg_get_functiondef(oid) as definition from pg_proc
+        where oid in ('private.local_day(text,timestamptz)'::regprocedure, 'private.eastern_day(timestamptz)'::regprocedure)`);
+      await check(async instant => {
+        for (const { definition } of rows) {
+          await db.query(definition.replace(/\b(?:pg_catalog\.)?now\(\)/giu, `('${instant}'::timestamptz)`));
+        }
+      });
+    } finally {
+      await db.query("rollback to savepoint health_clocks");
+      await db.query("release savepoint health_clocks");
+    }
+  }
+
+  it("reports each chapter's own date across daylight changes and preserves small-cohort suppression", async () => {
+    await withChapterClocks(async at => {
+      const zones = ["America/Los_Angeles", "America/Phoenix", "America/New_York", "Europe/Berlin", "Asia/Kolkata",
+        "Asia/Kathmandu", "Australia/Sydney", "Australia/Lord_Howe", "Pacific/Chatham"];
+      await db.query(`insert into public.chapters(id,name,slug,organization_id,order_index,time_zone)
+        select 'health-' || n, 'Fictional chapter ' || n, 'health-' || n, $1, 99100 + n, zone
+        from unnest($2::text[]) with ordinality as z(zone,n)`, [ID.org, zones]);
+      await db.query(`insert into public.chapter_health_snapshots
+        (chapter_id, measured_on, member_count, participation, case_timeliness, steward_capacity,
+         training_coverage, communication_reach, governance_readiness, score, created_by)
+        values ($1,'2026-01-01',3,50,50,50,50,50,50,50,$2)`, [CHAPTER, ID.admin]);
+      for (const instant of ["2026-03-08T07:30Z", "2026-03-29T22:15Z", "2026-04-04T14:45Z",
+        "2026-09-26T14:15Z", "2026-10-03T15:45Z", "2026-10-25T22:15Z", "2026-11-01T06:30Z"]) {
+        await at(instant);
+        const result = await inZone("select public.get_chapter_health_portfolio() as value", [], "Pacific/Honolulu", ID.admin);
+        expect(result.code, result.message).toBe("");
+        const portfolio = result.rows[0].value;
+        expect(portfolio.find(row => row.chapterId === CHAPTER)).toMatchObject({
+          databaseDate: zoneDay(instant, "Asia/Tokyo"), measuredOn: "2026-01-01",
+          cohortProtected: true, memberCount: null, score: null, drivers: null, trend: [],
+        });
+        for (const [i, zone] of zones.entries()) {
+          expect(portfolio.find(row => row.chapterId === `health-${i + 1}`)?.databaseDate, zone).toBe(zoneDay(instant, zone));
+        }
+      }
+    });
+  });
+
+  it("allows today's snapshot in Tokyo and rejects the same date while it is tomorrow in Los Angeles", async () => {
+    await withChapterClocks(async at => {
+      const save = () => inZone(snapshot, [CHAPTER, "2026-03-08", 0], "UTC", ID.admin);
+      await at("2026-03-07T15:00Z");
+      const east = await save();
+      expect(east.code, east.message).toBe("");
+      await at("2026-03-08T07:30Z");
+      await db.query("update public.chapters set time_zone = 'America/Los_Angeles' where id = $1", [CHAPTER]);
+      expect((await save()).code).toBe("22023");
+      await at("2026-03-08T08:00Z");
+      expect((await save()).code).toBe("");
+    });
   });
 
   it("counts page views past the retention cut-off on the UTC day they are bucketed on, in every session time zone", async () => {

@@ -52,12 +52,14 @@ vi.mock('react-native', async () => {
 vi.mock('../components/ui', async () => {
   const { createElement: h } = await import('react');
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
-  return { Screen: box, SparkBars: () => null, StateMessage: ({ title }: { title: string }) => h('div', null, `STATE:${title}`) };
+  return { SparkBars: () => null, Screen: box, Heading: ({ children }: { children?: ReactNode }) => h('h1', null, `HEADING:${String(children)}|`), StateMessage: ({ title, loading }: { title: string; loading?: boolean }) => h('div', null, `STATE${loading ? '(loading)' : ''}:${title}`) };
 });
 vi.mock('../lib/nativeAuthGate', () => ({ nativeAuthGate: { canWrite: () => true } }));
 import { loadMobileStaffScope } from '../services/supabase';
 import { deriveLiveStaffRoles, narrowLiveStaffRoles, type LiveStaffRole } from '../lib/hatFunctions';
 import PulseScreen from './PulseScreen';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const dashboard = { member: { chapterID: 'chapter-a' }, cases: [{ id: 'c1', status: 'active', step: 'Intake' }], conversations: [], weeklyActions: [], notifications: [] };
 let root: Root, host: HTMLDivElement;
@@ -103,5 +105,12 @@ describe('native Pulse tab routing for signed-in role sets', () => {
     expect(host.textContent).toBe('ROUTE:member');
     runtime.app.dashboard = null;
     expect(await pulseRoute({ roles: [] })).toBe('ROUTE:member');
+  });
+
+  // The pinned header above this screen keeps its title; the screen itself only waits.
+  it('shows the loading state, never a chart board, before the session settles', async () => {
+    runtime.app.mode = 'booting';
+    await act(async () => { root.render(createElement(PulseScreen)); });
+    expect(host.textContent).toBe('STATE(loading):Campaign pulse is loading');
   });
 });

@@ -12,15 +12,95 @@ import { catalogue, t as translate } from '../src/lib/i18n.js';
 const capabilities = { canEdit: true, saved: false, reminders: [], reactions: [] };
 const message = { id: 'm1', body: 'Original', reactions: [] };
 
+it.each([['private', 'en'], ['private', 'es'], ['channel', 'en'], ['channel', 'es']])(
+  'announces a shared %s save and unsave beside the affected message (%s)',
+  async (sourceKind, lang) => {
+    const pending = Promise.withResolvers();
+    const api = { messageAction: vi.fn(async (_kind, _id, action) => action === 'state' ? capabilities : pending.promise) };
+    const onNotice = vi.fn();
+    const onMessageChange = vi.fn();
+    const t = (key) => translate(lang, key);
+    render(<LanguageProvider lang={lang}>
+      <article aria-label="First message">
+        <SharedMessageActions {...{ sourceKind, message, api, onNotice, onMessageChange }} actorId="me" />
+      </article>
+      <article aria-label="Second message">
+        <SharedMessageActions {...{ sourceKind, api, onNotice, onMessageChange }} message={{ ...message, id: 'm2' }} actorId="me" />
+      </article>
+    </LanguageProvider>);
+    const first = within(screen.getByRole('article', { name: 'First message' }));
+    const second = within(screen.getByRole('article', { name: 'Second message' }));
+
+    fireEvent.click(await first.findByRole('button', { name: t('inbox.saveMessage') }));
+    expect(first.queryByText(t('inbox.saved'))).toBeNull();
+    await act(async () => pending.resolve({ state: { ...capabilities, saved: true } }));
+    const receipt = first.getByText(t('inbox.saved'));
+    expect(receipt).toHaveAttribute('aria-live', 'polite');
+    expect(first.getByRole('group', { name: t('inbox.messageActions') }).nextElementSibling).toBe(receipt);
+    expect(second.queryByText(t('inbox.saved'))).toBeNull();
+    expect(api.messageAction).toHaveBeenLastCalledWith(sourceKind, message.id, 'save', null);
+
+    api.messageAction.mockResolvedValueOnce({ state: capabilities });
+    fireEvent.click(first.getByRole('button', { name: t('inbox.unsaveMessage') }));
+    await waitFor(() => expect(receipt).toHaveTextContent(t('inbox.unsaved')));
+    expect(first.getByRole('button', { name: t('inbox.saveMessage') })).toBeEnabled();
+    expect(onMessageChange.mock.calls.map(([row]) => row.saved)).toEqual([true, false]);
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(first.getByRole('button', { name: t('inbox.reply') }));
+    expect(receipt).toBeEmptyDOMElement();
+  },
+);
+
 it.each([
-  ['channel', 'en', 'message unavailable', 'Action not confirmed. Try again.'],
-  ['channel', 'es', 'message unavailable', 'Acción no confirmada. Inténtalo de nuevo.'],
-  ['private', 'en', 'message unavailable', 'Action not confirmed. Try again.'],
-  ['private', 'es', 'message unavailable', 'Acción no confirmada. Inténtalo de nuevo.'],
+  ['channel-archived', 'posting.archived'], ['channel-read-only', 'posting.readOnly'],
+  ['channel-staff-only', 'posting.staffOnly'], ['channel-topic-closed', 'posting.closed'],
+])('keeps the typed reply and says why when the channel refuses it (%s)', async (hint, key) => {
+  for (const lang of ['en', 'es']) {
+    const rpc = vi.fn(async (name) => name === 'get_member_message_actions'
+      ? { data: capabilities } : { error: { code: '42501', message: 'this channel takes no post from you now', hint } });
+    const api = { messageAction: (...args) => messageActionRequest({ rpc }, ...args) };
+    const t = (name) => translate(lang, name);
+    const { unmount } = render(<LanguageProvider lang={lang}>
+      <SharedMessageActions sourceKind="channel" message={message} actorId="me" api={api} onNotice={vi.fn()} onMessageChange={vi.fn()} />
+    </LanguageProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: t('inbox.reply') }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '14 Elm Street, please remove' } });
+    fireEvent.click(screen.getByRole('button', { name: t('inbox.sendReply') }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(t(`channelModeration.${key}`));
+    expect(screen.getByRole('textbox')).toHaveValue('14 Elm Street, please remove');
+    // No access is lost: the other actions of the post stay.
+    expect(screen.getByRole('button', { name: t('inbox.saveMessage') })).toBeVisible();
+    unmount();
+  }
+});
+
+it('offers no Reply while the channel takes no post, and keeps one that was begun before', async () => {
+  const api = { messageAction: vi.fn(async () => capabilities) };
+  const row = (replyRefusal) => <LanguageProvider lang="en">
+    <SharedMessageActions sourceKind="channel" message={message} actorId="me" api={api} onNotice={vi.fn()} onMessageChange={vi.fn()} replyRefusal={replyRefusal} />
+  </LanguageProvider>;
+  const view = render(row(''));
+  fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Half a reply' } });
+  view.rerender(row('channelModeration.posting.readOnly'));
+  expect(screen.getByRole('textbox')).toHaveValue('Half a reply');
+  expect(screen.getByText('This channel is read only. Nobody can post in it now.', { selector: 'p' })).toBeVisible();
+  expect(screen.getByRole('button', { name: translate('en', 'inbox.sendReply') })).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
+  expect(screen.getByRole('button', { name: translate('en', 'inbox.saveMessage') })).toBeVisible();
+});
+
+it.each([
+  ['channel', 'en', 'message unavailable', 'Message unavailable'],
+  ['channel', 'es', 'message unavailable', 'Mensaje no disponible'],
+  ['private', 'en', 'message unavailable', 'Message unavailable'],
+  ['private', 'es', 'message unavailable', 'Mensaje no disponible'],
   ['channel', 'en', 'authentication required', 'Sign in and complete the second verification step to continue.'],
   ['channel', 'es', 'authentication required', 'Inicia sesión y completa el segundo paso de verificación para continuar.'],
-  ['private', 'en', 'step-up required', 'Sign in with your password or passkey to do that.'],
-  ['private', 'es', 'step-up required', 'Inicia sesión con tu contraseña o llave de acceso para hacer eso.'],
+  ['private', 'en', 'step-up required', 'Sign in with your password to do that.'],
+  ['private', 'es', 'step-up required', 'Inicia sesión con tu contraseña para hacer eso.'],
 ])('explains a shared %s reply refusal (%s, %s)', async (sourceKind, lang, refusal, expected) => {
   const rpc = vi.fn(async (name) => name === 'get_member_message_actions'
     ? { data: capabilities }
@@ -35,17 +115,18 @@ it.each([
   fireEvent.click(await screen.findByRole('button', { name: t('inbox.reply') }));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A reply' } });
   fireEvent.click(screen.getByRole('button', { name: t('inbox.sendReply') }));
-  expect(rpc).toHaveBeenLastCalledWith('reply_to_member_message', { p_source_kind: sourceKind, p_message_id: 'm1', p_body: 'A reply' });
+  expect(rpc).toHaveBeenLastCalledWith('reply_to_member_message', { p_source_kind: sourceKind, p_message_id: 'm1', p_body: 'A reply', p_operation_id: expect.any(String) });
   expect(await screen.findByRole('alert')).toHaveTextContent(expected);
-  expect(onNotice.mock.calls).toEqual([[expected]]);
+  // Tooling ledger 708 and 710: the row's own alert says it, not the page notice too.
+  expect(onNotice).not.toHaveBeenCalled();
   expect(onReply).not.toHaveBeenCalled();
 });
 
 it.each([
-  ['private', 'en', 'Action not confirmed. Try again.'],
-  ['private', 'es', 'Acción no confirmada. Inténtalo de nuevo.'],
-  ['channel', 'en', 'Action not confirmed. Try again.'],
-  ['channel', 'es', 'Acción no confirmada. Inténtalo de nuevo.'],
+  ['private', 'en', 'Message unavailable'],
+  ['private', 'es', 'Mensaje no disponible'],
+  ['channel', 'en', 'Message unavailable'],
+  ['channel', 'es', 'Mensaje no disponible'],
 ])('leaves an unavailable shared %s save unconfirmed (%s)', async (sourceKind, lang, expected) => {
   const rpc = vi.fn(async (name) => name === 'get_member_message_actions'
     ? { data: capabilities }
@@ -61,7 +142,76 @@ it.each([
     p_source_kind: sourceKind, p_message_id: 'm1', p_action: 'save', p_value: null,
   });
   expect(await screen.findByRole('alert')).toHaveTextContent(expected);
-  expect(onNotice.mock.calls).toEqual([[expected]]);
+  // Tooling ledger 708 and 710: the row's own alert says it, not the page notice too.
+  expect(onNotice).not.toHaveBeenCalled();
+  expect(onMessageChange).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['private', 'en', false, 'Practice only. The demo did not keep this.'],
+  ['private', 'es', true, 'Solo para practicar. La demostración no guardó esto.'],
+  ['channel', 'en', true, 'Practice only. The demo did not keep this.'],
+  ['channel', 'es', false, 'Solo para practicar. La demostración no guardó esto.'],
+])('keeps the seeded %s bookmark state when a demo visitor presses Save or Unsave (%s, saved=%s)', async (sourceKind, lang, saved, expected) => {
+  const rpc = vi.fn(async (name) => name === 'get_member_message_actions'
+    ? { data: { ...capabilities, saved } }
+    : { data: { state: { ...capabilities, saved: !saved } } });
+  const api = { messageAction: (...args) => messageActionRequest({ rpc }, ...args), practiceMessageAction: vi.fn() };
+  const onNotice = vi.fn();
+  const onMessageChange = vi.fn();
+  render(<LanguageProvider lang={lang}>
+    <SharedMessageActions sourceKind={sourceKind} message={{ ...message, saved }} actorId="me" api={api} onNotice={onNotice} onMessageChange={onMessageChange} />
+  </LanguageProvider>);
+  const name = translate(lang, saved ? 'inbox.unsaveMessage' : 'inbox.saveMessage');
+  fireEvent.click(await screen.findByRole('button', { name }));
+  expect(rpc.mock.calls.map(([procedure]) => procedure)).toEqual(['get_member_message_actions']);
+  const feedback = screen.getByText(expected);
+  expect(feedback).toBeVisible();
+  expect(feedback).toHaveAttribute('aria-live', 'polite');
+  expect(screen.getByRole('group', { name: translate(lang, 'inbox.messageActions') }).nextElementSibling).toBe(feedback);
+  expect(screen.queryByText(translate(lang, 'inbox.saved'))).not.toBeInTheDocument();
+  expect(screen.queryByText(translate(lang, 'inbox.unsaved'))).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name })).toBeEnabled();
+  expect(onNotice).not.toHaveBeenCalled();
+  expect(onMessageChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: translate(lang, 'inbox.reply') }));
+  expect(feedback).toBeEmptyDOMElement();
+});
+
+it.each([
+  ['private', 'en', false, 'Practice only. The demo did not keep this.'],
+  ['private', 'es', true, 'Solo para practicar. La demostración no guardó esto.'],
+  ['channel', 'en', true, 'Practice only. The demo did not keep this.'],
+  ['channel', 'es', false, 'Solo para practicar. La demostración no guardó esto.'],
+])('keeps seeded %s reactions when a demo visitor uses the picker or chip (%s, selected=%s)', async (sourceKind, lang, selected, expected) => {
+  const kind = 'solidarity';
+  const reactions = [{ actor_id: 'peer', reaction: kind }];
+  if (selected) reactions.push({ actor_id: 'me', reaction: kind });
+  const rpc = vi.fn(async (name) => name === 'get_member_message_actions'
+    ? { data: { ...capabilities, reactions: selected ? [kind] : [] } }
+    : { data: { state: { ...capabilities, reactions: selected ? [] : [kind] } } });
+  const api = { messageAction: (...args) => messageActionRequest({ rpc }, ...args), practiceMessageAction: vi.fn() };
+  const onNotice = vi.fn();
+  const onMessageChange = vi.fn();
+  const t = (key) => translate(lang, key);
+  render(<LanguageProvider lang={lang}>
+    <SharedMessageActions sourceKind={sourceKind} message={{ ...message, reactions }} actorId="me" api={api} onNotice={onNotice} onMessageChange={onMessageChange} />
+  </LanguageProvider>);
+  const picker = await screen.findByRole('button', { name: t('inbox.react') });
+  const label = t('inbox.reaction.solidarity');
+  const chipName = `${label}: ${reactions.length}`;
+  if (selected) {
+    fireEvent.click(screen.getByRole('button', { name: chipName }));
+  } else {
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+  }
+  expect(rpc.mock.calls.map(([procedure]) => procedure)).toEqual(['get_member_message_actions']);
+  expect(screen.getByRole('button', { name: chipName })).toHaveAttribute('aria-pressed', String(selected));
+  const feedback = screen.getByText(expected);
+  expect(feedback).toHaveAttribute('aria-live', 'polite');
+  expect(screen.getByRole('group', { name: t('inbox.messageActions') }).nextElementSibling).toBe(feedback);
+  expect(onNotice).not.toHaveBeenCalled();
   expect(onMessageChange).not.toHaveBeenCalled();
 });
 
@@ -84,13 +234,15 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: t('inbox.saveEdit') }));
   expect(rpc).toHaveBeenLastCalledWith('edit_member_message', { p_message_id: 'm1', p_body: 'An edit' });
   expect(await screen.findByRole('alert')).toHaveTextContent(expected);
-  expect(onNotice.mock.calls).toEqual([[expected]]);
+  // Tooling ledger 708 and 710: the row's own alert says it, not the page notice too.
+  expect(onNotice).not.toHaveBeenCalled();
   expect(onMessageChange).not.toHaveBeenCalled();
 });
 
 it.each([
   ['en', Object.assign(new Error('Private conflict text'), { code: 'PT409' }), 'rpcError.conflict'],
-  ['es', new TypeError('Failed to fetch'), 'offline.unconfirmed'],
+  ['es', new TypeError('Failed to fetch'), 'offline.unconfirmedMessage'],
+  ['en', Object.assign(new TypeError('Failed to fetch'), { keyless: true }), 'offline.unconfirmed'],
 ])('explains an uncompleted channel reply and keeps the draft (%s)', async (lang, error, key) => {
   const api = { messageAction: vi.fn(async (_kind, _id, action) => {
     if (action === 'state') return capabilities;
@@ -106,9 +258,38 @@ it.each([
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep this reply' } });
   fireEvent.click(screen.getByRole('button', { name: t('inbox.sendReply') }));
   expect(await screen.findByRole('alert')).toHaveTextContent(t(key));
-  expect(onNotice).toHaveBeenCalledWith(t(key));
+  expect(onNotice).not.toHaveBeenCalled();
   expect(onReply).not.toHaveBeenCalled();
   expect(screen.getByRole('textbox')).toHaveValue('Keep this reply');
+});
+
+it.each([
+  ['private', 'reply', 'inbox.reply', 'inbox.sendReply'],
+  ['channel', 'reply', 'inbox.reply', 'inbox.sendReply'],
+  ['private', 'edit', 'inbox.editMessage', 'inbox.saveEdit'],
+])('routes a practice %s %s to the visit adapter', async (sourceKind, action, openKey, submitKey) => {
+  const practice = { id: action === 'edit' ? message.id : 'local-practice-reply', body: 'Practice text', practice: true };
+  const api = {
+    messageAction: vi.fn(async () => capabilities),
+    practiceMessageAction: vi.fn(async () => practice),
+  };
+  const onReply = vi.fn();
+  const onMessageChange = vi.fn();
+  const onNotice = vi.fn();
+  const t = (key) => translate('es', key);
+  render(<LanguageProvider lang="es">
+    <SharedMessageActions sourceKind={sourceKind} message={message} actorId="me" api={api} onNotice={onNotice} onReply={onReply} onMessageChange={onMessageChange} />
+  </LanguageProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: t(openKey) }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: practice.body } });
+  fireEvent.click(screen.getByRole('button', { name: t(submitKey) }));
+  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+  expect(api.practiceMessageAction).toHaveBeenCalledWith(sourceKind, message, action, practice.body);
+  expect(api.messageAction.mock.calls.map(([, , call]) => call)).toEqual(['state']);
+  expect(onNotice).not.toHaveBeenCalled();
+  if (action === 'edit') expect(onMessageChange).toHaveBeenCalledWith({ ...practice, reactions: [] });
+  if (sourceKind === 'channel') expect(onReply).toHaveBeenCalledWith(practice);
+  else expect(onReply).not.toHaveBeenCalled();
 });
 
 // Web adapters only: the native component never executes in this file
@@ -270,7 +451,9 @@ it('denial retains the composer and late acknowledgements cannot cross a row bou
   fireEvent.click(await screen.findByRole('button', { name: 'Edit message' }));
   api.messageAction.mockRejectedValueOnce(new Error('denied'));
   fireEvent.click(screen.getByRole('button', { name: 'Save edit' }));
-  await waitFor(() => expect(notice).toHaveBeenCalledWith('Action not confirmed. Try again.'));
+  // Tooling ledger 710: the row's alert says the failure; the page notice does not repeat it.
+  expect(await screen.findByRole('alert')).toHaveTextContent('Action not confirmed. Try again.');
+  expect(notice).not.toHaveBeenCalled();
   expect(screen.getByRole('textbox')).toHaveValue('Original');
   api.messageAction.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   fireEvent.click(screen.getByRole('button', { name: 'Save edit' }));
@@ -351,12 +534,14 @@ it('renders the shared action row entirely from the Spanish catalogue under lang
   // notice — both from the Spanish catalogue. The flipped saved/reminder
   // states keep Spanish labels too.
   fireEvent.click(screen.getByRole('button', { name: es['inbox.saveMessage'] }));
-  await waitFor(() => expect(notice).toHaveBeenCalledWith(es['inbox.actionSaved']));
+  expect(await screen.findByText(es['inbox.saved'])).toHaveAttribute('aria-live', 'polite');
+  expect(notice).not.toHaveBeenCalled();
   expect(await screen.findByRole('button', { name: es['inbox.unsaveMessage'] })).toBeEnabled();
   expect(await screen.findByRole('button', { name: es['inbox.removeReminders'] })).toBeEnabled();
   api.messageAction.mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(screen.getByRole('button', { name: es['inbox.unsaveMessage'] }));
-  await waitFor(() => expect(notice).toHaveBeenCalledWith(es['inbox.actionNotConfirmed']));
+  expect(await screen.findByRole('alert')).toHaveTextContent(es['inbox.actionNotConfirmed']);
+  expect(notice).not.toHaveBeenCalled();
 
   // No English chrome string from this file remains on the surface. 'Cancel'
   // needs a word boundary because the canon Spanish is 'Cancelar'.
@@ -438,7 +623,8 @@ it('returns focus to the exact Reply control on cancel and send, and keeps a fai
   await act(async () => { rejectKept(new Error('offline')); });
   await waitFor(() => expect(within(second).getByRole('textbox')).toHaveFocus());
   expect(within(second).getByRole('textbox')).toHaveValue('Keep this draft');
-  expect(secondNotices.at(-1)).toBe('Action not confirmed. Try again.');
+  expect(within(second).getByRole('alert')).toHaveTextContent('Action not confirmed. Try again.');
+  expect(secondNotices).not.toContain('Action not confirmed. Try again.');
   expect(notices.at(-1)).toBe('Message action saved.');
   expect(within(first).queryByRole('textbox')).not.toBeInTheDocument();
   expect(firstReply).not.toHaveFocus();
@@ -472,4 +658,22 @@ it('sends a reply when the host passes no reply callback (#8435)', async () => {
   api.messageAction.mockImplementation(async () => ({ id: 'r1', body: 'Thanks' }));
   fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
   await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument());
+});
+
+// Tooling ledger 708: a private or channel action that fails after its row has
+// closed (the conversation closed or another thread opened) is said by the
+// page notice, once; while the row is open only its own alert says it.
+it.each([['private', 'en'], ['channel', 'es']])('says a %s action failure in the page notice once its row has closed (%s)', async (sourceKind, lang) => {
+  const pending = Promise.withResolvers();
+  const api = { messageAction: vi.fn(async (_kind, _id, action) => action === 'state' ? capabilities : pending.promise) };
+  const onNotice = vi.fn();
+  const view = render(<LanguageProvider lang={lang}>
+    <SharedMessageActions sourceKind={sourceKind} message={message} actorId="me" api={api} onNotice={onNotice} onReply={vi.fn()} />
+  </LanguageProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: translate(lang, 'inbox.reply') }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A reply' } });
+  fireEvent.click(screen.getByRole('button', { name: translate(lang, 'inbox.sendReply') }));
+  view.unmount();
+  await act(async () => { pending.reject(new TypeError('Failed to fetch')); });
+  expect(onNotice.mock.calls).toEqual([[translate(lang, 'offline.unconfirmedMessage')]]);
 });

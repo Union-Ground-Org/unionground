@@ -67,6 +67,13 @@ async function contrastRatios(page, selector) {
     });
   });
 }
+
+function expectSeparated(first, second) {
+  const overlapX = Math.min(first.x + first.width, second.x + second.width) - Math.max(first.x, second.x);
+  const overlapY = Math.min(first.y + first.height, second.y + second.height) - Math.max(first.y, second.y);
+  expect(overlapX <= 0 || overlapY <= 0).toBe(true);
+}
+
 for (const theme of ["light"]) {
   it.each([390, 768, 1440])(`keeps officer question targets contained in ${theme} at %i px`, async width => {
     const title = "When does overtime start after a forced stay?"; // mi1-member-qa-ui fixture
@@ -93,14 +100,65 @@ for (const theme of ["light"]) {
         expect(await button.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       }
     } finally { await page.close(); }
-    fireEvent.click(within(container).getByRole("button", { name: title }));
+    // The button names the question for screen readers; its text is the action (#12882, U04-121).
+    fireEvent.click(within(container).getByRole("button", { name: `Open in the Q&A queue: ${title}` }));
     expect(onOpen).toHaveBeenCalledWith("question");
   });
+
+  it.each([768, 1440])(`keeps the visible fitted seed charts separated in ${theme} at %i px`, async width => {
+    fixture.dense = true;
+    const { container } = render(<OrganizationIntelligenceView actor={actor} preview />);
+    await waitFor(() => expect(container.querySelectorAll(".oi-chart-fit .oi-map__node")).toHaveLength(50));
+    const page = await pageFor(browserMarkup(container), width, theme);
+    try {
+      const frames = await page.locator(".oi-chart-fit").all();
+      const outlines = await page.locator(".oi-card > .oi-tree").all();
+      expect(frames).toHaveLength(2);
+      expect(outlines).toHaveLength(2);
+      const [agencyFrame, unionFrame] = await Promise.all(frames.map(frame => frame.boundingBox()));
+      expectSeparated(agencyFrame, unionFrame);
+      for (const frame of [agencyFrame, unionFrame]) {
+        for (const outline of outlines) expectSeparated(frame, await outline.boundingBox());
+      }
+
+      const frameSelectors = await Promise.all(frames.map(frame => frame.evaluate(element =>
+        `[role="group"][aria-label="${CSS.escape(element.getAttribute("aria-label"))}"]`)));
+      for (const frame of frames) {
+        await frame.scrollIntoViewIfNeeded();
+        for (const end of [false, true]) {
+          const scroll = await frame.evaluate((element, end) => {
+            const maxTop = element.scrollHeight - element.clientHeight;
+            element.scrollTop = end ? maxTop : 0;
+            return { top: element.scrollTop, maxTop, fitsWidth: element.scrollWidth <= element.clientWidth };
+          }, end);
+          expect(scroll.maxTop).toBeGreaterThan(0);
+          expect(Math.abs(scroll.top - (end ? scroll.maxTop : 0))).toBeLessThanOrEqual(1);
+          expect(scroll.fitsWidth).toBe(true);
+
+          const measurements = await page.evaluate(collectVisualMeasurements);
+          // Only this fitted-view check uses the painted portion of scroll content.
+          // The positioned-chart checks below still use the shared audit unchanged.
+          measurements.elements = measurements.elements.flatMap(element => {
+            if (!element.domAncestors.some(ancestor => frameSelectors.includes(ancestor))) return [element];
+            return element.paintedRect ? [{ ...element, rect: element.paintedRect }] : [];
+          });
+          const { failures, warnings } = classifyVisualMeasurements(measurements);
+          expect([...failures, ...warnings].filter(row =>
+            ["element-collision", "horizontal-overflow"].includes(row.rule))).toEqual([]);
+        }
+      }
+    } finally { await page.close(); }
+  });
+
   for (const dense of [true, false]) it.each([390, 768, 1440])(`keeps ${dense ? "25-node seed" : "3-node preview"} charts separated and editable in ${theme} at %i px`, async width => {
     fixture.dense = dense;
     const sourceBefore = JSON.stringify(nodes);
     const { container } = render(<OrganizationIntelligenceView actor={actor} preview />);
     await waitFor(() => expect(container.querySelectorAll(".oi-map__node")).toHaveLength(dense ? 50 : 6));
+    const diagramSwitches = within(container).getAllByRole("button", { name: "Diagram view" });
+    expect(diagramSwitches).toHaveLength(2);
+    for (const button of diagramSwitches) fireEvent.click(button);
+    expect(container.querySelectorAll(".oi-map--chart")).toHaveLength(2);
     const savedEdges = [...container.querySelectorAll(".oi-map__lines")].map(svg => svg.innerHTML);
     const page = await pageFor(browserMarkup(container), width, theme);
     try {
@@ -182,7 +240,7 @@ for (const theme of ["light"]) {
       expect((await contrastRatios(page, ".oi-timeline small")).every(ratio => ratio >= 4.5)).toBe(true);
       const collisions = await page.locator(".oi-timeline article").evaluateAll(items => items.filter(item => {
         const badge = item.querySelector(".oi-badge").getBoundingClientRect();
-        const title = item.querySelector("h3").getBoundingClientRect();
+        const title = item.querySelector("h2").getBoundingClientRect();
         return Math.min(badge.right, title.right) > Math.max(badge.left, title.left)
           && Math.min(badge.bottom, title.bottom) > Math.max(badge.top, title.top);
       }).length);

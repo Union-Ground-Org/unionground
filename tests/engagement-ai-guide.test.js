@@ -117,7 +117,7 @@ describe("structured engagement Compass modes", () => {
     const result = await run({ mode: "message_briefing", sourceKind: "private", targetId });
     expect(result.status).toBe(200);
     expect(result.body.briefing.summary).toContain("Thursday");
-    expect(fetchMock.mock.calls[1][0]).toContain("authorize_engagement_staff");
+    expect(fetchMock.mock.calls[1][0]).toContain("authorize_message_briefing");
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("get_staff_engagement_snapshot"))).toBe(false);
     expect(fetchMock.mock.calls[2][0]).toContain("get_compass_ai_context");
     expect(fetchMock.mock.calls[7][0]).toContain("persist_compass_message_briefing");
@@ -147,12 +147,38 @@ describe("structured engagement Compass modes", () => {
     }
   });
 
+  it.each([
+    ["never answers", () => Promise.reject(new Error("offline")), 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." }],
+    ["fails", () => Promise.resolve(res({}, 503)), 503, { code: "governance_unavailable", error: "Union Ground Guide is unavailable right now." }],
+    ["refuses with a P0002 delivered as a 500", () => Promise.resolve(res({ code: "P0002" }, 500)), 404, { error: "That message thread is unavailable." }],
+  ])("answers a thread read that %s and reserves nothing", async (_label, read, status, body) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(res({ id: "staff-user" })).mockResolvedValueOnce(res(true)).mockImplementationOnce(read);
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await run({ mode: "message_briefing", sourceKind: "private", targetId })).toEqual({ status, body });
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("reserve_compass_ai_request"))).toBe(false);
+  });
+
+  // #15805: the briefing has a gate of its own, which accepts a chapter's own
+  // staff. Until a database has it, the former gate answers.
+  it("falls back to the former gate only where the briefing gate is not installed", async () => {
+    const missing = () => res({ code: "PGRST202", message: "Could not find the function" }, 404);
+    const accepted = sequence([res({ id: "staff-user" }), missing(), res(true), res({ code: "P0002", message: "not found" }, 404)]);
+    expect((await run({ mode: "message_briefing", sourceKind: "private", targetId })).status).toBe(404);
+    expect(accepted.mock.calls.slice(1, 4).map(([url]) => String(url).split("/rpc/")[1])).toEqual(["authorize_message_briefing", "authorize_engagement_staff", "get_compass_ai_context"]);
+    sequence([res({ id: "steward-user" }), missing(), res({ code: "42501", message: "not authorized" }, 403)]);
+    expect(await run({ mode: "message_briefing", sourceKind: "private", targetId })).toEqual({ status: 403, body: { error: "A staff role is required to brief a message thread." } });
+    // Any other answer of the new gate is final: it never asks the former one.
+    const unavailable = sequence([res({ id: "staff-user" }), res({ message: "not found" }, 404)]);
+    expect((await run({ mode: "message_briefing", sourceKind: "private", targetId })).status).toBe(503);
+    expect(unavailable).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects member-only identities before loading or briefing a thread", async () => {
     const fetchMock = sequence([res({ id: "member-user" }), res({ error: "staff required" }, 403)]);
     const result = await run({ mode: "message_briefing", sourceKind: "private", targetId });
     expect(result.status).toBe(403);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[1][0]).toContain("authorize_engagement_staff");
+    expect(fetchMock.mock.calls[1][0]).toContain("authorize_message_briefing");
   });
 
   it.each([

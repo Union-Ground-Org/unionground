@@ -90,6 +90,14 @@ describe("admin command center client", () => {
     ]);
   });
 
+  it("leaves the list position to the server when adding a chapter without one", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { created: true }, error: null });
+    await createAdminChapter({ rpc }, { id: " tamarack-west ", name: " Tamarack West ", region: "" });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("create_admin_chapter", {
+      p_id: "tamarack-west", p_name: "Tamarack West", p_region: null,
+    });
+  });
+
   it("surfaces command-center RPC failures through the shared safe error type", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "denied", code: "42501" } });
     await expect(loadAdminMemberDirectory({ rpc }, {})).rejects.toMatchObject({ message: "Member directory: denied", code: "42501" });

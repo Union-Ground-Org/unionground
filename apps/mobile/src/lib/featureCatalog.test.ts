@@ -5,95 +5,10 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import { deriveLiveStaffRoles, narrowLiveStaffRoles, type LiveStaffRoles } from './hatFunctions';
-import { FEATURE_KEYS, FORM_TEMPLATES, canOpenFeature, featurePath, isFeatureKey, isStaffDeskFeatureKey, isStaffOnlyFeatureKey } from './featureCatalog';
-import { functionsForHat, LIVE_STAFF_DESK_LINES, MEMBER_HAT_FUNCTIONS, MEMBER_WORK_WIDGETS, workItemsForHat } from './hatFunctions';
-import { PREVIEW_HEALTH_PORTFOLIO, PREVIEW_NOW, previewBallotCardState, previewBallotIsOpen, previewDeskFor, previewWorkDayDiff, previewWorkIsOverdue } from '../data/preview';
-
-const WORK_WIDGET_PREVIEW_FIXTURE_MODULES = new Set([
-  '../data/preview',
-  '../lib/featureCatalog',
-]);
-
-function isPreviewDeskPresentCondition(node: ts.Expression): boolean {
-  if (ts.isParenthesizedExpression(node)) return isPreviewDeskPresentCondition(node.expression);
-  return ts.isIdentifier(node) && node.text === 'desk';
-}
-
-function isInsidePreviewDeskBranch(node: ts.Node): boolean {
-  let current: ts.Node = node;
-  while (current.parent) {
-    const parent = current.parent;
-    if (ts.isConditionalExpression(parent)
-      && parent.whenTrue.pos <= node.pos
-      && node.end <= parent.whenTrue.end
-      && isPreviewDeskPresentCondition(parent.condition)) return true;
-    if (ts.isIfStatement(parent)
-      && parent.thenStatement.pos <= node.pos
-      && node.end <= parent.thenStatement.end
-      && isPreviewDeskPresentCondition(parent.expression)) return true;
-    current = parent;
-  }
-  return false;
-}
-
-// Copy that is only true of a preview desk. A live, authenticated session has
-// desk === null, so a widget row may only say "preview session" inside a
-// desk-present branch.
-const PREVIEW_SESSION_COPY = /preview session/i;
-
-function unguardedPreviewSessionRowCopy(source: string): string[] {
-  const sourceFile = ts.createSourceFile('WorkWidgets.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const unguarded = new Set<string>();
-
-  const collect = (node: ts.Node) => {
-    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node))
-      && PREVIEW_SESSION_COPY.test(node.getText())
-      && !isInsidePreviewDeskBranch(node)) {
-      unguarded.add(node.getText().slice(1, -1));
-    }
-    ts.forEachChild(node, collect);
-  };
-
-  const visit = (node: ts.Node) => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'rowsFor') {
-      collect(node);
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-  return [...unguarded].sort();
-}
-
-function unguardedWorkWidgetPreviewFixtures(source: string): string[] {
-  const sourceFile = ts.createSourceFile('WorkWidgets.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const previewFixtures = new Set<string>();
-
-  for (const statement of sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement)
-      || !ts.isStringLiteral(statement.moduleSpecifier)
-      || !WORK_WIDGET_PREVIEW_FIXTURE_MODULES.has(statement.moduleSpecifier.text)
-      || !statement.importClause?.namedBindings
-      || !ts.isNamedImports(statement.importClause.namedBindings)) continue;
-
-    for (const binding of statement.importClause.namedBindings.elements) {
-      if (!statement.importClause.isTypeOnly && !binding.isTypeOnly) previewFixtures.add(binding.name.text);
-    }
-  }
-
-  const unguarded = new Set<string>();
-  const visit = (node: ts.Node) => {
-    if (ts.isIdentifier(node)
-      && previewFixtures.has(node.text)
-      && !ts.isImportSpecifier(node.parent)
-      && !isInsidePreviewDeskBranch(node)) {
-      unguarded.add(node.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
-  return [...unguarded].sort();
-}
+import { type FeatureKey, FEATURE_KEYS, FORM_TEMPLATES, canOpenFeature, canOpenPreviewFeature, featurePath, featureTitle, isFeatureKey, isStaffDeskFeatureKey, isStaffOnlyFeatureKey } from './featureCatalog';
+import { featureGroupsForRoles, LIVE_STAFF_DESK_LINES, MEMBER_HAT_FUNCTIONS, MEMBER_WORK_WIDGETS, STAFF_HAT_FUNCTIONS, workItemsForRoles } from './hatFunctions';
+import { PREVIEW_NOW, previewBallotCardState, previewBallotIsOpen, previewDeskFor, previewWorkDayDiff, previewWorkIsOverdue } from '../data/preview';
+import { functionsForHat, workItemsForHat } from './hatFunctions';
 
 describe('standalone feature destinations', () => {
   it('keeps every desktop worker destination inside the app', () => {
@@ -106,6 +21,7 @@ describe('standalone feature destinations', () => {
     expect(FEATURE_KEYS as readonly string[]).not.toContain('dues');
     expect(FEATURE_KEYS).toContain('integrations');
     expect(FEATURE_KEYS).toContain('operations');
+    expect(FEATURE_KEYS).toContain('organization-groups');
     expect(FEATURE_KEYS).toContain('chapter-health');
     expect(isFeatureKey('voting')).toBe(true);
     expect(isFeatureKey('browser')).toBe(false);
@@ -116,15 +32,15 @@ describe('standalone feature destinations', () => {
   // an organization administrator anywhere in the organization, a chapter
   // administrator inside their own chapter, and nobody else.
   it('opens chapter-membership administration exactly where the membership RPCs authorize it', () => {
-    expect(canOpenFeature('authenticated', 'chapter-memberships', null, ['admin'], [])).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-memberships', null, [], ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-memberships', null, [], ['vp'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'chapter-memberships', null, ['steward'], [])).toBe(false);
-    expect(canOpenFeature('authenticated', 'chapter-memberships', null, [], [])).toBe(false);
-    expect(canOpenFeature('signedOut', 'chapter-memberships', null, ['admin'], ['admin'])).toBe(false);
-    expect(canOpenFeature('preview', 'chapter-memberships', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'chapter-memberships', 'vp')).toBe(false);
-    expect(canOpenFeature('preview', 'chapter-memberships', 'member')).toBe(false);
+    expect(canOpenFeature('authenticated', 'chapter-memberships', ['admin'], [])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-memberships', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-memberships', [], ['vp'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'chapter-memberships', ['steward'], [])).toBe(false);
+    expect(canOpenFeature('authenticated', 'chapter-memberships', [], [])).toBe(false);
+    expect(canOpenFeature('signedOut', 'chapter-memberships', ['admin'], ['admin'])).toBe(false);
+    expect(canOpenPreviewFeature('chapter-memberships', 'admin')).toBe(true);
+    expect(canOpenPreviewFeature('chapter-memberships', 'vp')).toBe(false);
+    expect(canOpenPreviewFeature('chapter-memberships', 'member')).toBe(false);
   });
 
   // The binding and connection decisions are granted to an organization-wide
@@ -134,137 +50,112 @@ describe('standalone feature destinations', () => {
   // for an organization administrator who holds no duplicate chapter
   // assignment, or the only authorized reviewer is locked out of the decision.
   it('opens the destinations that carry a verification decision to an organization-scoped administrator', () => {
-    expect(canOpenFeature('authenticated', 'admin', null, [], ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'partners', null, [], ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-memberships', null, [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'admin', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'partners', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-memberships', [], ['admin'])).toBe(true);
     // Scope widens for the Admin hat (and the coordinator's Case queue, #9098);
     // every other staff tool and desk still needs the hat's own chapter assignment.
-    expect(canOpenFeature('authenticated', 'partners', null, [], ['steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'partners', null, [], ['vp'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'steward', null, [], ['steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'coordinator', null, [], ['coordinator'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'tasks', null, [], ['admin'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'events-desk', null, [], ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'partners', [], ['steward'])).toBe(false);
+    // #14922: an organization-wide President opens Partners for the agreement
+    // requests the server admits them to; no other organization hat but the Admin does.
+    expect(canOpenFeature('authenticated', 'partners', [], ['vp'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'partners', [], ['advisor'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward', [], ['steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'coordinator', [], ['coordinator'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'tasks', [], ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'events-desk', [], ['admin'])).toBe(false);
   });
 
   it('authorizes live worker features and scopes live staff desks to database roles', () => {
-    expect(canOpenFeature('authenticated', 'voting', null)).toBe(true);
-    expect(canOpenFeature('authenticated', 'organizer', null)).toBe(false);
-    expect(canOpenFeature('authenticated', 'organizer', null, ['organizer'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'organizer', null, ['organizer', 'steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'admin', null)).toBe(false);
-    expect(canOpenFeature('authenticated', 'admin', null, ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'admin', null, ['admin', 'steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'admin', null, ['steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'tasks', null)).toBe(false);
-    expect(canOpenFeature('authenticated', 'tasks', null, ['steward'])).toBe(true);
-    expect(canOpenFeature('signedOut', 'forms', null)).toBe(false);
-    expect(canOpenFeature('preview', 'voting', 'member')).toBe(true);
-    // The Organizing desk belongs to the Organizer hat alone.
-    expect(canOpenFeature('preview', 'organizer', 'organizer')).toBe(true);
-    expect(canOpenFeature('preview', 'organizer', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'organizer', 'steward')).toBe(false);
-    expect(canOpenFeature('preview', 'tasks', 'organizer')).toBe(true);
-    expect(canOpenFeature('preview', 'admin', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'admin', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'vp', 'steward')).toBe(false);
-    expect(canOpenFeature('preview', 'vp', 'vp')).toBe(true);
-    expect(canOpenFeature('preview', 'tasks', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'tasks', null)).toBe(false);
-    expect(canOpenFeature('preview', 'tasks', 'steward')).toBe(true);
-    expect(canOpenFeature('preview', 'tasks', 'vp')).toBe(true);
-    expect(canOpenFeature('preview', 'events-desk', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'events-desk', 'steward')).toBe(true);
-    expect(canOpenFeature('preview', 'campaigns', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'campaigns', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'integrations', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'integrations', 'steward')).toBe(false);
-    expect(canOpenFeature('authenticated', 'integrations', null, [], ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'integrations', null, ['admin'])).toBe(false);
-    expect(canOpenFeature('preview', 'operations', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'operations', 'vp')).toBe(false);
-    expect(canOpenFeature('authenticated', 'operations', null, [], ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'operations', null, [], ['vp'])).toBe(false);
-    expect(canOpenFeature('preview', 'events', 'member')).toBe(true);
-    expect(canOpenFeature('preview', 'chapters', 'member')).toBe(true);
-    expect(canOpenFeature('preview', 'chapter-health', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'chapter-health', 'steward')).toBe(false);
-    expect(canOpenFeature('preview', 'chapter-health', 'advisor')).toBe(true);
-    expect(canOpenFeature('preview', 'chapter-health', 'admin')).toBe(true);
-    expect(canOpenFeature('preview', 'chapter-health', 'vp')).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-health', null, ['advisor'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-health', null, ['admin'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-health', null, ['vp'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'chapter-health', null, ['steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'chapter-health', null, ['advisor', 'admin'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'chapter-health', null, [], ['advisor'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'tasks', null, [], ['admin'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'analytics', null, ['admin'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'analytics', null, [], ['admin'])).toBe(true);
-    expect(canOpenFeature('preview', 'partners', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'partners', 'steward')).toBe(true);
-    expect(canOpenFeature('authenticated', 'partners', null)).toBe(false);
-    expect(canOpenFeature('authenticated', 'partners', null, ['advisor'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'partners', null, ['advisor', 'steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'voting')).toBe(true);
+    expect(canOpenFeature('authenticated', 'admin')).toBe(false);
+    expect(canOpenFeature('authenticated', 'admin', ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'admin', ['admin', 'steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'admin', ['steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'tasks')).toBe(false);
+    expect(canOpenFeature('authenticated', 'tasks', ['steward'])).toBe(true);
+    expect(canOpenFeature('signedOut', 'forms')).toBe(false);
+    expect(canOpenFeature('authenticated', 'integrations', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'integrations', ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'operations', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'operations', [], ['vp'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'organization-groups', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'organization-groups', ['admin'], [])).toBe(false);
+    expect(canOpenFeature('authenticated', 'organization-groups', [], ['vp'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'organization-groups', [], ['admin', 'steward'])).toBe(false);
+    expect(canOpenFeature('signedOut', 'organization-groups', [], ['admin'])).toBe(false);
+    expect(isStaffOnlyFeatureKey('organization-groups')).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-health', ['advisor'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-health', ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-health', ['vp'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-health', ['steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'chapter-health', ['advisor', 'admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'chapter-health', [], ['advisor'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'tasks', [], ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'analytics', ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'analytics', [], ['admin'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'partners')).toBe(false);
+    expect(canOpenFeature('authenticated', 'partners', ['advisor'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'partners', ['advisor', 'steward'])).toBe(false);
     expect(isStaffDeskFeatureKey('admin')).toBe(true);
     expect(isStaffDeskFeatureKey('voting')).toBe(false);
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
-    expect(featureScreen).toContain('canOpenFeature(mode, featureKey, previewHat, chapterRoles, organizationRoles)');
-    expect(featureScreen).toContain('queueAnnouncement(copy.confirmAnnouncement(action, item.title))');
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
+    expect(featureScreen).toContain('canOpenFeature(mode, featureKey, chapterRoles, organizationRoles)');
+    expect(featureScreen).toContain('queueAnnouncement(copy.confirmAnnouncement(action))');
     const handshakeScreen = featureScreen.slice(
       featureScreen.indexOf('function LivePartnersFeature()'),
       featureScreen.indexOf('function LiveHealthFeature'),
     );
     expect(handshakeScreen.indexOf('confirming?.item.id === item.id')).toBeGreaterThan(handshakeScreen.indexOf('(items ?? []).map'));
-    expect(handshakeScreen).toContain('accessibilityRole="alert" accessibilityLiveRegion="assertive"');
+    expect(handshakeScreen).toMatch(/<View accessibilityRole="alert">\s*<Heading level=\{3\}>\{confirming\.action/u);
+    // The question holds the request's title: the queue says it, no live region.
+    expect(handshakeScreen).not.toContain('accessibilityLiveRegion="assertive"');
     expect(featureScreen).toContain('accessibilityRole="radiogroup"');
     expect(featureScreen).toContain('accessibilityState={{ selected: attentionLevel === level }}');
-    expect(featureScreen).toContain('sparkBar: { width: 18');
-    expect(featureScreen).toContain('accessibilityLabel="Campaign health score history"');
-    expect(featureScreen).toContain("{ month: 'short', year: '2-digit' }");
+    // #12780: the score history fits its card (the latest twelve points share
+    // its width), with month names under the bars and the years in one range line.
+    expect(featureScreen).toContain("sparkBar: { width: '70%', maxWidth: 18");
+    expect(featureScreen).toContain('chapter.trend.slice(-HEALTH_TREND_POINTS)');
+    expect(featureScreen).toContain("accessibilityLabel={chapterText(t('Campaign health score history'))}");
+    expect(featureScreen).toContain("day.toLocaleDateString(locale, { month: 'short' })");
+    expect(featureScreen).toContain("t('Measurements from {from} to {to}', { from, to })");
+    // #12818: each history bar names its score in ink; meters and bars keep the one green (2.11: one measure, one colour).
+    expect(featureScreen).toContain('<Text style={[styles.sparkValue, { color: theme.foreground }]}>{point.score}</Text><View style={[styles.sparkBar, { height: Math.max(10, point.score), backgroundColor: theme.primary }]} />');
+    expect(featureScreen).not.toContain('healthBandColor');
     expect(featureScreen).toContain('recordMobileHealthSnapshot(writer, selectedChapterID, snapshotDate, drivers)');
-    expect(featureScreen).toContain('Record snapshot');
-    expect(featureScreen).toContain('Correct latest snapshot');
+    expect(featureScreen).toContain('Record measurement');
+    expect(featureScreen).toContain('Correct latest measurement');
     expect(featureScreen).toContain('Measured date, year month day');
     expect(featureScreen).toContain("editable={snapshotMode !== 'correct'}");
     expect(featureScreen).toContain('chapter.databaseDate');
-    expect(featureScreen).toContain('Saving a date already shown records an attributed correction.');
+    expect(featureScreen).toContain('saving replaces them and records the change under your name.');
     expect(featureScreen).toContain('function openCoaching(nextChapterID: string)');
     // #9240 pull request C: the held coaching entry opens fresh, at support.
     expect(featureScreen).toContain("const COACHING_EMPTY: CoachingDraft = { chapter: null, summary: '', nextAction: '', attentionLevel: 'support' };");
     expect(featureScreen).toContain('coaching.set(() => ({ ...COACHING_EMPTY, chapter: nextChapterID }));');
     expect(featureScreen).toContain('onPress={() => openCoaching(chapter.chapterId)}');
     expect(featureScreen).toContain('onPress={cancelCoaching}');
-    expect(featureScreen).toContain('{staff ? <Button label="Campaign handshakes"');
-    expect(featureScreen).not.toContain("if (featureKey === 'dues')");
-    expect(featureScreen).not.toContain('DuesScreen');
   });
 
   it('scopes the one-on-one desk to the Committee hat in every mode', () => {
     expect(FEATURE_KEYS).toContain('steward-appointments');
     expect(featurePath('steward-appointments')).toBe('/feature/steward-appointments');
-    expect(canOpenFeature('preview', 'steward-appointments', 'steward')).toBe(true);
-    expect(canOpenFeature('preview', 'steward-appointments', 'member')).toBe(false);
-    expect(canOpenFeature('preview', 'steward-appointments', 'admin')).toBe(false);
-    expect(canOpenFeature('authenticated', 'steward-appointments', null)).toBe(false);
-    expect(canOpenFeature('authenticated', 'steward-appointments', null, ['steward'])).toBe(true);
-    expect(canOpenFeature('authenticated', 'steward-appointments', null, [], ['steward'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'steward-appointments', null, ['admin'])).toBe(false);
-    expect(canOpenFeature('authenticated', 'steward-appointments', null, ['steward', 'admin'])).toBe(false);
-    expect(canOpenFeature('signedOut', 'steward-appointments', null)).toBe(false);
+    expect(canOpenPreviewFeature('steward-appointments', 'steward')).toBe(true);
+    expect(canOpenPreviewFeature('steward-appointments', 'member')).toBe(false);
+    expect(canOpenPreviewFeature('steward-appointments', 'admin')).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward-appointments')).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward-appointments', ['steward'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'steward-appointments', [], ['steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward-appointments', ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward-appointments', ['steward', 'admin'])).toBe(false);
+    expect(canOpenFeature('signedOut', 'steward-appointments')).toBe(false);
     expect(isStaffOnlyFeatureKey('steward-appointments')).toBe(true);
     expect(isStaffOnlyFeatureKey('appointments')).toBe(false);
     // Routing: the One-on-ones row's href resolves to its own feature key,
     // never to the Committee desk ('steward') whose evidence loader reads
     // member_cases.
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
-    expect(featureScreen).toContain("if (featureKey === 'steward-appointments') return <StewardAppointmentsFeature />;");
-    expect(featureScreen).toContain("'steward-appointments'");
-    // Any other preview hat must get the Committee-only gate, not the generic
-    // organizing-tool gate that names every organizing hat.
-    expect(featureScreen).toContain("if (featureKey === 'steward-appointments') {");
-    expect(featureScreen).toContain('title={`${title} opens under Committee`}');
-    expect(featureScreen).toContain("qualifyingHats={['steward']}");
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
+    expect(featureScreen).toContain("'rights', 'steward-appointments'].includes(featureKey)) return <LiveLivedInScreen");
   });
 
   it('scopes the four committee member desk sections to the committee member hat in every mode', () => {
@@ -272,17 +163,62 @@ describe('standalone feature destinations', () => {
     for (const key of keys) {
       expect(FEATURE_KEYS).toContain(key);
       expect(featurePath(key)).toBe(`/feature/${key}`);
-      expect(canOpenFeature('preview', key, 'steward')).toBe(true);
-      expect(canOpenFeature('preview', key, 'member')).toBe(false);
-      expect(canOpenFeature('preview', key, 'admin')).toBe(false);
-      expect(canOpenFeature('authenticated', key, null)).toBe(false);
-      expect(canOpenFeature('authenticated', key, null, ['steward'])).toBe(true);
-      expect(canOpenFeature('authenticated', key, null, [], ['steward'])).toBe(false);
-      expect(canOpenFeature('authenticated', key, null, ['admin'])).toBe(false);
-      expect(canOpenFeature('authenticated', key, null, ['steward', 'admin'])).toBe(false);
-      expect(canOpenFeature('signedOut', key, null)).toBe(false);
+      expect(canOpenPreviewFeature(key, 'steward')).toBe(true);
+      expect(canOpenPreviewFeature(key, 'member')).toBe(false);
+      expect(canOpenPreviewFeature(key, 'admin')).toBe(false);
+      expect(canOpenFeature('authenticated', key)).toBe(false);
+      expect(canOpenFeature('authenticated', key, ['steward'])).toBe(true);
+      expect(canOpenFeature('authenticated', key, [], ['steward'])).toBe(false);
+      expect(canOpenFeature('authenticated', key, ['admin'])).toBe(false);
+      expect(canOpenFeature('authenticated', key, ['steward', 'admin'])).toBe(false);
+      expect(canOpenFeature('signedOut', key)).toBe(false);
       expect(isStaffOnlyFeatureKey(key)).toBe(true);
     }
+  });
+
+  it('offers the Organizer the shared tools the server reads to that role, and no other', () => {
+    const shared: FeatureKey[] = ['tasks', 'events-desk', 'campaigns', 'partners', 'analytics', 'organization-map'];
+    const open = ['tasks', 'events-desk'];
+    for (const key of shared) {
+      expect(canOpenFeature('authenticated', key, ['organizer'], ['organizer']), key).toBe(open.includes(key));
+      expect(canOpenPreviewFeature(key, 'organizer'), key).toBe(open.includes(key));
+      expect(canOpenFeature('authenticated', key, ['steward'], ['steward']), key).toBe(true);
+    }
+    for (const items of [functionsForHat('organizer'), workItemsForRoles(['organizer'], []), workItemsForRoles(['organizer'], ['organizer'])]) {
+      const paths = items.map((item) => item.href);
+      expect(shared.filter((key) => paths.includes(featurePath(key)))).toEqual(open);
+    }
+  });
+
+  it('admits only a campaign lead to the notice desk and keeps invitations separate', () => {
+    const sections: FeatureKey[] = ['coordinator-cases'];
+    for (const key of sections) {
+      expect(canOpenFeature('authenticated', key, ['coordinator'])).toBe(true);
+      expect(canOpenFeature('authenticated', key, [], ['coordinator'])).toBe(true);
+      expect(canOpenFeature('authenticated', key, ['steward'])).toBe(false);
+      expect(isStaffOnlyFeatureKey(key)).toBe(true);
+    }
+    expect(canOpenFeature('authenticated', 'chapter-notices', ['coordinator'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'chapter-notices', [], ['coordinator'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'chapter-invitations', ['coordinator'])).toBe(false);
+  });
+
+  it('scopes coordinator-people to the campaign lead hat at campaign or organization scope', () => {
+    expect(FEATURE_KEYS).toContain('coordinator-people');
+    expect(featurePath('coordinator-people')).toBe('/feature/coordinator-people');
+    expect(canOpenFeature('authenticated', 'coordinator-people')).toBe(false);
+    expect(canOpenFeature('authenticated', 'coordinator-people', ['coordinator'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'coordinator-people', [], ['coordinator'])).toBe(true);
+    expect(canOpenFeature('authenticated', 'coordinator-people', ['admin'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'coordinator-people', ['steward'])).toBe(false);
+    expect(canOpenFeature('authenticated', 'coordinator-people', ['coordinator', 'admin'])).toBe(false);
+    expect(canOpenFeature('signedOut', 'coordinator-people')).toBe(false);
+    expect(isStaffOnlyFeatureKey('coordinator-people')).toBe(true);
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
+    expect(featureScreen).toContain('selectedPublishedChapterCoord');
+    expect(featureScreen).toContain('selectedPublishedOrgCoord');
+    expect(featureScreen).toContain('const peopleScope = JSON.stringify([');
+    expect(featureScreen).toContain('<CoordinatorPeopleScreen key={peopleScope} />');
   });
 
   it('fails ambiguous live staff identities closed across route-adjacent consumers', () => {
@@ -328,81 +264,19 @@ describe('standalone feature destinations', () => {
     expect(switchChapter.indexOf('setOrganizationStaffScope(null)')).toBeLessThan(switchChapter.indexOf('setChapterMemberships'));
   });
 
-  it('keeps the preview health widget truthful and the full rolling history reachable', () => {
-    const history = PREVIEW_HEALTH_PORTFOLIO.find((chapter) => !chapter.cohortProtected)?.trend ?? [];
-    expect(history).toHaveLength(12);
-    expect(history[0]?.measuredOn).toBe('2023-09-15');
-    expect(history.at(-1)?.measuredOn).toBe('2026-08-15');
-    const widgets = readFileSync(fileURLToPath(new URL('../components/WorkWidgets.tsx', import.meta.url)), 'utf8');
-    expect(widgets).toContain("if (desk && source === 'health')");
-    expect(widgets).toContain('const chapter = desk');
-    expect(widgets).toContain('PREVIEW_HEALTH_PORTFOLIO.find');
-    expect(widgets).toContain("id: 'health-score'");
-    expect(widgets).toContain("id: 'health-trend'");
-    expect(widgets).toContain("chapter.coaching.length === 1 ? 'entry' : 'entries'");
-  });
-
-  it('never tells a live authenticated session that its roles are a preview', () => {
-    const widgets = readFileSync(fileURLToPath(new URL('../components/WorkWidgets.tsx', import.meta.url)), 'utf8');
-    expect(unguardedPreviewSessionRowCopy(widgets)).toEqual([]);
-    expect(widgets).toContain("const LIVE_ACCESS_EMPTY_LINE = 'Roles and access are managed on the full screen.'");
-    expect(widgets).toContain('empty: LIVE_ACCESS_EMPTY_LINE,');
-    expect(widgets).not.toContain("desk?.chapterName ?? 'This campaign'");
-
-    const unguardedAccessRow = `
-      function rowsFor(item) {
-        return {
-          href: item.href,
-          rows: [{ id: 'campaign', primary: desk?.chapterName ?? 'This campaign', secondary: 'Roles and access stay in this PREVIEW session' }],
-        };
-      }
-    `;
-    expect(unguardedPreviewSessionRowCopy(unguardedAccessRow)).toEqual(['Roles and access stay in this PREVIEW session']);
-
-    const guardedAccessRow = `
-      function rowsFor(item) {
-        return {
-          href: item.href,
-          rows: desk ? [{ id: 'campaign', primary: desk.chapterName, secondary: 'Roles and access stay in this PREVIEW session' }] : [],
-        };
-      }
-    `;
-    expect(unguardedPreviewSessionRowCopy(guardedAccessRow)).toEqual([]);
-  });
-
-  it('keeps every Work widget preview fixture behind the preview desk boundary', () => {
-    const widgets = readFileSync(fileURLToPath(new URL('../components/WorkWidgets.tsx', import.meta.url)), 'utf8');
-    expect(unguardedWorkWidgetPreviewFixtures(widgets)).toEqual([]);
-
-    const unguardedNewFixture = `
-      import { NEW_PREVIEW_FIXTURE } from '../data/preview';
-      export function rowsFor() {
-        return NEW_PREVIEW_FIXTURE.map((entry) => entry);
-      }
-    `;
-    expect(unguardedWorkWidgetPreviewFixtures(unguardedNewFixture)).toEqual(['NEW_PREVIEW_FIXTURE']);
-
-    const invertedPreviewGuard = unguardedNewFixture.replace(
-      'return NEW_PREVIEW_FIXTURE.map((entry) => entry);',
-      'return !desk ? NEW_PREVIEW_FIXTURE.map((entry) => entry) : [];',
-    );
-    expect(unguardedWorkWidgetPreviewFixtures(invertedPreviewGuard)).toEqual(['NEW_PREVIEW_FIXTURE']);
-  });
-
   it('keeps the selected live leadership destination title above the shared health portfolio', () => {
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     expect(featureScreen).toContain("if (featureKey === 'chapter-health' || featureKey === 'advisor' || featureKey === 'vp')");
     expect(featureScreen).toContain('<LiveHealthFeature title={title} homeChapterFirst=');
-    expect(featureScreen).toContain("if (featureKey === 'chapters') return <ChaptersFeature />;");
-    expect(featureScreen).toContain("if (featureKey === 'chapter-health') return <LiveHealthFeature title={title} />;");
-    expect(featureScreen).not.toContain("featureKey === 'campaigns' || featureKey === 'advisor'");
+    expect(featureScreen).toContain("if (featureKey === 'chapters') return <ChaptersFeature chapterLabel={chapterLabel} chaptersLabel={chaptersLabel} />;");
+    expect(featureScreen).not.toContain("featureKey === 'chapters' || featureKey === 'advisor'");
     expect(featureScreen).toContain('function LiveHealthFeature({ title, homeChapterFirst');
     expect(featureScreen).toContain('<Heading>{catalogLabel(title)}</Heading>');
   });
 
-  it('titles every Campaign admin connection by its name, once, never by its raw capability key', () => {
-    // UX-UG-NATIVE-CHAPTER-ADMIN-SHOWS-RAW-CAPABILITY-KEYS-20261109
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+  it('titles every Workspace admin connection by its name, once, never by its raw capability key', () => {
+    // UX-UNIONGROUND-NATIVE-CHAPTER-ADMIN-SHOWS-RAW-CAPABILITY-KEYS-20261109
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     const services = readFileSync(fileURLToPath(new URL('../services/supabase.ts', import.meta.url)), 'utf8');
     const labelSource = featureScreen.slice(featureScreen.indexOf('function connectionLabel'), featureScreen.indexOf('function connectionReadinessCopy'));
     const titles: Record<string, string> = Object.fromEntries([...labelSource.matchAll(/(\w+): '([^']+)'/g)].map((match) => [match[1], match[2]]));
@@ -411,8 +285,7 @@ describe('standalone feature destinations', () => {
       calendar_google: 'Google free/busy',
       calendar_microsoft: 'Microsoft free/busy',
       cba: 'Campaign reference library',
-      notion: 'Notion sync · planned',
-      enterprise: 'Enterprise controls · planned',
+      enterprise: 'Enterprise controls',
     });
     for (const [capability, title] of Object.entries(titles)) {
       expect(title.toLocaleLowerCase()).not.toBe(capability.replaceAll('_', ' '));
@@ -425,20 +298,21 @@ describe('standalone feature destinations', () => {
     expect(services).not.toContain('loadMobileFeatureEvidence');
     expect(services).not.toContain("String(row.capability).replaceAll('_', ' ')");
     const adminScreen = featureScreen.slice(featureScreen.indexOf('function ChapterAdminScreen('), featureScreen.indexOf('function connectionLabel'));
-    expect(featureScreen).toContain("if (featureKey === 'admin') return <ChapterAdminScreen title={title} authorizedRoles={authorizedRoles} />;");
-    expect(adminScreen).toContain('<Heading level={3}>{connectionLabel(capability)}</Heading>');
-    // Gate round 1 on #8641: verification names the readiness row's own
+    expect(featureScreen).toContain("if (featureKey === 'admin') return <ChapterAdminScreen title={title} authorizedRoles={authorizedRoles} chapterLabel={chapterLabel} />;");
+    expect(adminScreen).toContain('const capabilityLabel = t(connectionLabel(capability));');
+    expect(adminScreen).toContain('<Heading level={3}>{capabilityLabel}</Heading>');
+    // #8641: verification names the readiness row's own
     // chapter, only while it is the one this phone shows, never the cached one.
     expect(adminScreen).toContain('const verifyChapter = verifiableConnectionChapter(connection?.chapterID, chapterID);');
     expect(adminScreen).toContain('<ChapterConnectionVerification chapterID={verifyChapter}');
     expect(adminScreen).not.toContain('<ChapterConnectionVerification chapterID={chapterID}');
     expect(adminScreen).toContain("{connections.some((entry) => entry.chapterID !== chapterID) ? (");
-    // Stage 116 on #8641 (r3s2): when another session switched the chapter back
+    // #8641: when another session switched the chapter back
     // before the press, the membership refresh sees no change and reloads
     // nothing, so Refresh chapter re-reads the rows itself.
-    expect(adminScreen).toMatch(/async function refreshChapter\(\) \{[\s\S]*?await refreshChapterMemberships\(\);[\s\S]*?await loadMobileConnectionReadiness\(\);/);
+    expect(adminScreen).toMatch(/async function refreshChapter\(\) \{[\s\S]*?await refreshChapterMemberships\(\);[\s\S]*?await readConnections\(\);/);
     expect(adminScreen).toContain("busy={refreshingChapter} onPress={() => { void refreshChapter(); }}");
-    expect(featureScreen).toContain("const CHAPTER_ADMIN_CAPABILITIES: MobileConnectionReadiness['capability'][] = ['sms', 'calendar_google', 'calendar_microsoft', 'cba', 'notion', 'enterprise'];");
+    expect(featureScreen).toContain("const CHAPTER_ADMIN_CAPABILITIES: ChapterAdminCapability[] = ['sms', 'calendar_google', 'calendar_microsoft', 'cba', 'enterprise'];");
     // The Home desk card says what the screen offers.
     expect(LIVE_STAFF_DESK_LINES.admin).toBe('See your campaign\'s connected services and their setup.');
   });
@@ -468,10 +342,11 @@ describe('standalone feature destinations', () => {
       ts.forEachChild(node, (child) => visit(child, within));
     };
     visit(source, false);
-    expect(text).toContain('<Heading level={3}>{connectionLabel(capability)}</Heading>');
+    expect(text).toContain('const capabilityLabel = t(connectionLabel(capability));');
+    expect(text).toContain('<Heading level={3}>{capabilityLabel}</Heading>');
     // While either is held, the Enterprise card keeps its own wording over
-    // any server message.
-    expect(text).toContain("<Body muted>{capability === 'enterprise' && !(ssoReleased && scimReleased) ? enterpriseControlsCopy(ssoReleased, scimReleased) : connection?.publicMessage || connectionReadinessCopy(capability, ssoReleased, scimReleased)}</Body>");
+    // any server message (ledger 177, #9045; directory sync, #9037).
+    expect(text.replace(/\s+/g, ' ')).toContain("<Body muted>{capability === 'enterprise' && !(ssoReleased && scimReleased) ? chapterText(t(enterpriseControlsCopy(ssoReleased, scimReleased))) : publicMessage || chapterText(t(connectionReadinessCopy(capability, ssoReleased, scimReleased)))}</Body>");
     expect(text.match(/connectionReadinessCopy\(/g)).toHaveLength(2);
     // The argument the card draws its text with is the released read, never a fixed answer.
     expect(text).toContain('const ssoReleased = useSsoReleased();');
@@ -479,16 +354,16 @@ describe('standalone feature destinations', () => {
     // Directory sync (SCIM) is held with single sign-on (#9037): the same, through its own read.
     expect(text).toContain('const scimReleased = useScimReleased();');
     expect(text.match(/scimReleased/g)).toHaveLength(6);
-    expect(text).toContain("function connectionReadinessCopy(capability: MobileConnectionReadiness['capability'], ssoReleased: boolean, scimReleased: boolean) {");
+    expect(text).toContain("function connectionReadinessCopy(capability: MobileConnectionReadiness['capability'], ssoReleased: boolean, scimReleased: boolean): NativeUiKey {");
     expect(text).toContain("if (capability === 'enterprise') return enterpriseControlsCopy(ssoReleased, scimReleased);");
     expect(text.match(/enterpriseControlsCopy\(/g)).toHaveLength(2);
-    expect(drawn).toContain('Enterprise controls · planned');
+    expect(drawn).toContain('Enterprise controls');
     for (const value of [...drawn, ...accessibility]) expect(value).not.toMatch(/\bSSO\b|single[\s-]*sign|\bSCIM\b|directory[\s-]*sync/i);
   });
 
   it('wraps the campaign health score and measure names instead of clipping them at large text', () => {
     // A11Y-UG-NATIVE-CHAPTER-HEALTH-SCORE-CLIPPED-AT-LARGEST-TEXT-20261109
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     const health = featureScreen.slice(featureScreen.indexOf('function LiveHealthFeature'), featureScreen.indexOf('</Screen>', featureScreen.indexOf('function LiveHealthFeature')));
     // The score sits beside the chapter name only while both fit; otherwise it
     // wraps below the name, never past the card edge.
@@ -496,59 +371,60 @@ describe('standalone feature destinations', () => {
     expect(health).not.toContain('<View style={styles.workChipRow}><View><Text style={[styles.eyebrow');
     expect(featureScreen).toContain("healthSummaryRow: { flexDirection: 'row', flexWrap: 'wrap',");
     expect(featureScreen).toContain('healthSummaryTitle: { flexShrink: 1 },');
-    // A measure name is never squeezed into a fixed column; the meter moves
-    // below the name when both do not fit, and the value is never clipped.
-    expect(health).toContain('<View style={styles.driverMeter}>');
-    expect(featureScreen).toContain("driverRow: { minHeight: 34, flexDirection: 'row', flexWrap: 'wrap',");
-    expect(featureScreen).toContain("driverLabel: { minWidth: 126, maxWidth: '100%',");
+    // A measure name is never squeezed into a fixed column. The label sits above its meter with the value at
+    // the right of the label line, and the meter takes the full width.
+    expect(health).toContain('<View style={styles.driverHead}>');
+    expect(featureScreen).toContain('driverRow: { gap: 4 },');
+    expect(featureScreen).toContain("driverHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between',");
+    expect(featureScreen).toContain('driverLabel: { flex: 1,');
     expect(featureScreen).not.toMatch(/driverLabel: \{ width:/);
-    expect(featureScreen).toContain('driverMeter: { flexGrow: 1, flexBasis: 120,');
+    expect(featureScreen).toContain('driverTrack: { height: 8,');
     expect(featureScreen).toContain('driverValue: { minWidth: 28,');
   });
 
   it('opens the coaching form under the campaign actions with visible labels and moves focus to it', () => {
     // UX-UG-NATIVE-CHAPTER-HEALTH-COACHING-FORM-OPENS-OFF-SCREEN-UNLABELLED-20261109
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     const health = featureScreen.slice(featureScreen.indexOf('function LiveHealthFeature'), featureScreen.indexOf('</Screen>', featureScreen.indexOf('function LiveHealthFeature')));
     // The form follows the action buttons directly, before the chapter's
     // coaching history, never after it.
-    const actions = health.indexOf('<Button label="Add coaching entry"');
-    const form = health.indexOf('{coachingChapter === chapter.chapterId ? <View style={styles.coachingForm}>');
+    const actions = health.indexOf("<Button label={t('Add coaching entry')}");
+    const form = health.indexOf('{coachingChapter === chapter.chapterId ? <View {...coachingReveal.block} style={styles.coachingForm}>');
     const history = health.indexOf('{chapter.coaching.map((note)');
     expect(actions).toBeGreaterThan(-1);
     expect(form).toBeGreaterThan(actions);
     expect(history).toBeGreaterThan(form);
     expect(health.slice(actions, form)).not.toContain('chapter.coaching.map');
-    // Every field has a visible label that stays while typing, and the minimum
-    // summary length is visible text tied to the field.
+    // Every field retains its label while typing. The summary reads the same
+    // limit guidance shown next to the field.
     const formSource = health.slice(form, history);
-    expect(formSource).toContain('>Coaching summary</Text>');
-    expect(formSource).toContain('<Body muted>Non-sensitive support context, at least {COACHING_SUMMARY_MIN} characters.</Body>');
-    expect(formSource).toContain('accessibilityHint={`Non-sensitive support context, at least ${COACHING_SUMMARY_MIN} characters.`}');
-    expect(formSource).toContain('>Next authorized action (optional)</Text>');
-    expect(formSource).toContain('>Attention level</Text>');
+    expect(formSource).toContain(">{t('Coaching summary')}</Text>");
+    expect(formSource).toContain("<Body muted>{coachingSummaryHint}</Body>");
+    expect(formSource).toContain("accessibilityHint={coachingSummaryHint}");
+    expect(formSource).toContain(">{t('Next authorized action (optional)')}</Text>");
+    expect(formSource).toContain(">{t('Attention level')}</Text>");
     expect(formSource).not.toContain('placeholder=');
     expect(formSource).toContain("disabled={busy || coaching.pending === 'sending' || summary.trim().length < COACHING_SUMMARY_MIN}");
     expect(featureScreen).toContain('const COACHING_SUMMARY_MIN = 8;');
     // Focus moves to the first field on open and back to the button on Cancel.
-    expect(formSource).toContain('<TextInput ref={coachingSummaryRef} accessibilityLabel="Coaching summary"');
+    expect(formSource).toContain("<TextInput {...coachingSummaryReveal} ref={attachCoachingSummary} accessibilityLabel={t('Coaching summary')}");
     expect(health).toContain('moveAccessibilityFocus(coachingSummaryRef.current);');
     expect(health).toContain('moveAccessibilityFocus(coachingButtonRefs.current.get(returnTo));');
-    expect(health).toContain('coachingFocusReturn.current = coachingChapter;\n    closeCoaching();');
-    expect(formSource).toContain("<Button label=\"Cancel\" variant=\"secondary\" disabled={busy || coaching.pending === 'sending'} onPress={cancelCoaching} />");
+    expect(health).toContain('returnFocusToCoachingButton(coachingChapter);\n    closeCoaching();');
+    // #13874 area 14: Cancel is System B's tertiary and, held by the save, says it waits for it.
+    expect(formSource).toContain("<Button label={t('Cancel')} variant=\"quiet\" disabled={busy || coaching.pending === 'sending'} disabledReason={t('Wait for the current action to finish.')} onPress={cancelCoaching} />");
     expect(health).toContain('focusRef={(node) => { if (node) coachingButtonRefs.current.set(chapter.chapterId, node);');
     expect(featureScreen).toContain("AccessibilityInfo.sendAccessibilityEvent(node, 'focus')");
   });
 
   it('lets anyone check a vote receipt without revealing the vote', () => {
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     expect(featureScreen).toContain('Verify a receipt');
     expect(featureScreen).toContain('Verification never shows how the vote was cast.');
-    expect(featureScreen).toContain('Crypto.randomUUID()');
     expect(featureScreen).not.toContain('selected.slice');
-    expect(featureScreen).toContain("if (featureKey === 'voting') return <LiveVotingFeature />");
-    expect(featureScreen).toContain('submitMobileBallotVote(writer, ballot.id, optionID)');
-    expect(featureScreen).toContain('<Body muted>{BALLOT_FINAL_HINT}</Body>');
+    expect(featureScreen).toMatch(/if \(featureKey === 'voting'\) return <LiveVotingFeature\b/);
+    expect(featureScreen).toContain('submitMobileBallotVote(writer, ballot.id, choice)');
+    expect(featureScreen).toContain('<Body muted>{t(BALLOT_FINAL_HINT)}</Body>');
   });
 
   it('closes preview votes against the preview clock, not status or the device clock', () => {
@@ -591,20 +467,11 @@ describe('standalone feature destinations', () => {
     });
     expect(previewBallotCardState(budget, '2026-07-20T12:00:00.000Z').label).toBe('Open vote');
 
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
-    const previewCard = featureScreen.slice(
-      featureScreen.indexOf('function BallotCard('),
-      featureScreen.indexOf('function FormsFeature('),
-    );
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     const liveCard = featureScreen.slice(
       featureScreen.indexOf('function LiveBallotCard('),
-      featureScreen.indexOf('function previewHealthPortfolio'),
+      featureScreen.indexOf('function UnbuiltFeatureScreen('),
     );
-    expect(previewCard).toContain('const { open, label, options, canCast } = previewBallotCardState(ballot);');
-    expect(previewCard).toContain('{label}');
-    expect(previewCard).toContain('{!receipt && canCast');
-    expect(previewCard).not.toContain("ballot.status === 'open'");
-    expect(previewCard).not.toContain('vote.closesAt ?');
     expect(liveCard).not.toContain('previewBallotCardState');
     expect(liveCard).not.toContain('previewBallotIsOpen');
     expect(liveCard).toContain('ballot.closed');
@@ -629,25 +496,6 @@ describe('standalone feature destinations', () => {
     expect(previewWorkIsOverdue({ ...byKey['HBV-4']!, status: 'done' })).toBe(false);
     expect(tasks.filter((task) => previewWorkIsOverdue(task)).map((task) => task.taskKey)).toEqual(['HBV-4']);
     expect(previewWorkDayDiff('2026-08-10', '2026-08-10T12:00:00.000Z')).toBe(0);
-
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
-    expect(featureScreen).not.toContain('function workDayDiff');
-    expect(featureScreen).not.toContain('function workIsOverdue');
-    expect(featureScreen).toContain("{ label: 'Overdue', rows: dated.filter((task) => task.status !== 'done' && previewWorkDayDiff(task.dueDate!) < 0) }");
-    expect(featureScreen).toContain("{ label: 'Due today', rows: dated.filter((task) => task.status !== 'done' && previewWorkDayDiff(task.dueDate!) === 0) }");
-    expect(featureScreen).toContain("{ label: 'Next 7 days', rows: dated.filter((task) => task.status !== 'done' && previewWorkDayDiff(task.dueDate!) > 0 && previewWorkDayDiff(task.dueDate!) <= 7) }");
-    expect(featureScreen).toContain("{ label: 'Later', rows: dated.filter((task) => task.status !== 'done' && previewWorkDayDiff(task.dueDate!) > 7) }");
-    expect(featureScreen).toContain('const overdue = previewWorkIsOverdue(task);');
-    expect(featureScreen).toContain('const overdueTasks = tasks.filter((task) => previewWorkIsOverdue(task));');
-    expect(featureScreen).toContain('color: previewWorkIsOverdue(task) ? theme.destructive : theme.mutedForeground');
-    const deadlines = featureScreen.slice(
-      featureScreen.indexOf("{ label: 'Overdue', rows: dated.filter"),
-      featureScreen.indexOf("{ label: 'Completed', rows: dated.filter"),
-    );
-    expect(deadlines).toContain('previewWorkDayDiff');
-    expect(deadlines).not.toContain('workDayDiff(');
-    expect(deadlines).not.toContain('new Date()');
-    expect(deadlines).not.toContain('Date.now()');
   });
 
   it('keeps live activation and campaign partner calls aligned with their RPC boundaries', () => {
@@ -687,31 +535,50 @@ describe('standalone feature destinations', () => {
   });
 });
 
-describe('multi-role live staff (BUG-UG-NATIVE-MULTI-ROLE-STAFF-LOCKED-OUT-20261018)', () => {
+describe('multi-role live staff (BUG-UNIONGROUND-NATIVE-MULTI-ROLE-STAFF-LOCKED-OUT-20261018)', () => {
   const roles: LiveStaffRoles = { organizationRoles: [], chapterRoles: ['admin', 'steward'], authorizedRoles: ['admin', 'steward'] };
 
   it('opens no staff desk before a role is chosen', () => {
-    expect(canOpenFeature('authenticated', 'admin', null, roles.chapterRoles, roles.organizationRoles)).toBe(false);
-    expect(canOpenFeature('authenticated', 'steward', null, roles.chapterRoles, roles.organizationRoles)).toBe(false);
+    expect(canOpenFeature('authenticated', 'admin', roles.chapterRoles, roles.organizationRoles)).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward', roles.chapterRoles, roles.organizationRoles)).toBe(false);
   });
 
   it('opens the chosen role\'s desk and refuses the other role\'s desk', () => {
     const steward = narrowLiveStaffRoles(roles, 'steward');
-    expect(canOpenFeature('authenticated', 'steward', null, steward.chapterRoles, steward.organizationRoles)).toBe(true);
-    expect(canOpenFeature('authenticated', 'admin', null, steward.chapterRoles, steward.organizationRoles)).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward', steward.chapterRoles, steward.organizationRoles)).toBe(true);
+    expect(canOpenFeature('authenticated', 'admin', steward.chapterRoles, steward.organizationRoles)).toBe(false);
     const admin = narrowLiveStaffRoles(roles, 'admin');
-    expect(canOpenFeature('authenticated', 'admin', null, admin.chapterRoles, admin.organizationRoles)).toBe(true);
-    expect(canOpenFeature('authenticated', 'steward', null, admin.chapterRoles, admin.organizationRoles)).toBe(false);
+    expect(canOpenFeature('authenticated', 'admin', admin.chapterRoles, admin.organizationRoles)).toBe(true);
+    expect(canOpenFeature('authenticated', 'steward', admin.chapterRoles, admin.organizationRoles)).toBe(false);
   });
 
   it('binds the chosen staff role to one Auth session and offers the picker on the integrations refusal', () => {
     const provider = readFileSync(fileURLToPath(new URL('../state/AppProvider.tsx', import.meta.url)), 'utf8');
-    const featureScreen = readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8');
+    const featureScreen = (readFileSync(fileURLToPath(new URL('../features/FeatureScreen.tsx', import.meta.url)), 'utf8') + readFileSync(fileURLToPath(new URL('../features/PreviewFeatureScreen.tsx', import.meta.url)), 'utf8'));
     const picker = readFileSync(fileURLToPath(new URL('../components/StaffRolePicker.tsx', import.meta.url)), 'utf8');
     expect(provider).toContain('const staffRoleSessionID = session ? sessionIDFromAccessToken(session.access_token) : null;');
     expect(provider).toContain('staffRolePick.sessionID === staffRoleSessionID');
     expect(provider).toContain('{ userID, sessionID: staffRoleSessionID, role }');
-    expect(featureScreen).toContain("rolePicker={mode !== 'preview' && staffRoleChoices.length > 1}");
-    expect(picker).toContain('Working as ${LIVE_STAFF_ROLE_LABELS[chosenStaffRole]}');
+    expect(featureScreen).toContain('rolePicker={staffRoleChoices.length > 1}');
+    expect(picker).toContain("t('You hold more than one staff role. Working as {role}. Choose another to switch:', { role: catalogLabel(LIVE_STAFF_ROLE_LABELS[chosenStaffRole]) })");
+    expect(picker).toContain("t('You hold more than one staff role. Choose which one to work as:')");
+  });
+});
+
+describe('multi-role live staff (BUG-UG-NATIVE-MULTI-ROLE-STAFF-LOCKED-OUT-20261018)', () => {
+  const roles: LiveStaffRoles = { organizationRoles: [], chapterRoles: ['admin', 'steward'], authorizedRoles: ['admin', 'steward'] };
+
+  it('opens no staff desk before a role is chosen', () => {
+    expect(canOpenFeature('authenticated', 'admin', roles.chapterRoles, roles.organizationRoles)).toBe(false);
+    expect(canOpenFeature('authenticated', 'steward', roles.chapterRoles, roles.organizationRoles)).toBe(false);
+  });
+
+  it('opens the chosen role\'s desk and refuses the other role\'s desk', () => {
+    const steward = narrowLiveStaffRoles(roles, 'steward');
+    expect(canOpenFeature('authenticated', 'steward', steward.chapterRoles, steward.organizationRoles)).toBe(true);
+    expect(canOpenFeature('authenticated', 'admin', steward.chapterRoles, steward.organizationRoles)).toBe(false);
+    const admin = narrowLiveStaffRoles(roles, 'admin');
+    expect(canOpenFeature('authenticated', 'admin', admin.chapterRoles, admin.organizationRoles)).toBe(true);
+    expect(canOpenFeature('authenticated', 'steward', admin.chapterRoles, admin.organizationRoles)).toBe(false);
   });
 });

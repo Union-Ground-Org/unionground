@@ -6,6 +6,7 @@ import { act, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ActionToast } from "../src/App.jsx";
 import { Assistant } from "../src/components/FloatingControls.jsx";
+import { CoordinatorLoading } from "../src/components/CoordinatorLoading.jsx";
 import { StaffEngagement } from "../src/features/engagement/StaffEngagement.jsx";
 import { engagementApi } from "../src/features/engagement/api.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -67,9 +68,9 @@ function sourceFiles(directory) {
 }
 
 describe("web accessibility regressions", () => {
-  it("describes the short-lived task Undo honestly in both locales", () => {
+  it("names the task archive as a restore path in both locales", () => {
     for (const copy of [catalogue.en["tasks.deleteRecoverable"], catalogue.es["tasks.deleteRecoverable"]]) {
-      expect(copy).toMatch(/Undo is offered briefly|Se puede deshacer justo después/);
+      expect(copy).toMatch(/restore this task from Archived|restaurar esta tarea en Archivadas/);
       expect(copy).not.toMatch(/90 days|90 días/);
     }
   });
@@ -430,17 +431,27 @@ describe("web accessibility regressions", () => {
     );
   });
 
-  it("hides the decorative product mark inside view-loading", () => {
+  it("gives every in-shell route wait a labelled status and hides decorative loading visuals", () => {
     const app = readFileSync(resolve(process.cwd(), "src/App.jsx"), "utf8");
     const loadingNodes = [...app.matchAll(/className="view-loading"[^>]*>[\s\S]*?<\/div>/g)].map((match) => match[0]);
-    // #6799: the three in-shell waits share one ViewLoading status group.
     expect(loadingNodes).toHaveLength(1);
-    expect(app.match(/<ViewLoading\b/g)).toHaveLength(3);
-    for (const node of loadingNodes) {
-      expect(node).toContain('role="status"');
-      expect(node).toContain('aria-live="polite"');
-      expect(node).toContain('<span className="loading-screen__brand" aria-hidden="true"><BrandMark size={48} /></span>');
-      expect(node).not.toMatch(/>\s*509\s*</);
-    }
+    expect(loadingNodes[0]).toContain('<p role="status" aria-live="polite" aria-atomic="true">{label}</p>');
+    // #12799: a page-shaped placeholder replaces the logo splash; it is decorative.
+    expect(loadingNodes[0]).toContain('<div className="coordinator-loading__panel" aria-hidden="true" data-testid="view-loading-placeholder">');
+    expect(loadingNodes[0]).not.toContain("BrandMark");
+    expect(loadingNodes[0]).not.toMatch(/>\s*509\s*</);
+    expect(app).toMatch(/const routeOpeningLabel = routeOpeningHat \? tr\("demo\.hatOpening", \{ hat: tr\(routeOpeningHat\.labelKey\) \}\)\s+: routePageLabel \? tr\("app\.openingPage", \{ page: routePageLabel \}\) : tr\("app\.loading"\);/);
+    const routeLoading = app.slice(app.indexOf("const routeLoading ="), app.indexOf("const routeLoad ="));
+    expect(routeLoading).toMatch(/\? <CoordinatorLoading label=\{routeOpeningLabel\}[^>]*\/>\s*: <ViewLoading label=\{routeOpeningLabel\} \/>;/);
+    expect(app).toContain('<Suspense key={sessionGeneration} fallback={routeLoading}>');
+    expect(app).toContain('routeLoad.status !== "loaded" ? routeLoading :');
+    expect(app).toMatch(/rolesPendingForView \? \(\s*<ViewLoading\s+data-roles-pending="true"\s+label=\{tr\("app\.loading"\)\}/);
+
+    const { container } = render(<LanguageProvider lang="en"><CoordinatorLoading label="Opening the Coordinator view…" /></LanguageProvider>);
+    const statuses = within(container).getAllByRole("status");
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]).toHaveTextContent("Opening the Coordinator view…");
+    expect(statuses[0]).toHaveAttribute("aria-live", "polite");
+    expect(within(container).getByTestId("coordinator-loading-placeholder")).toHaveAttribute("aria-hidden", "true");
   });
 });

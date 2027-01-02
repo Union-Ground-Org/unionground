@@ -12,7 +12,7 @@ import { expect, it } from "vitest";
 import { readRouteStyles, routeStyleInputs } from "../scripts/lib/route-styles.mjs";
 import { verifyRouteStyleOrder } from "../scripts/lib/route-style-order.mjs";
 import { isDeployedDesignAsset } from "../scripts/prune-deployed-design.mjs";
-import { PUBLIC_STATIC_ROUTES } from "../scripts/public-route-metadata.mjs";
+import { NOT_FOUND_DOCUMENT, PUBLIC_STATIC_ROUTES } from "../scripts/public-route-metadata.mjs";
 import { STANDALONE_DOCUMENT } from "../scripts/member-shell-build.mjs";
 
 // Independent of the selection implementation: every copied rule must be
@@ -80,7 +80,15 @@ it("preserves the original full asset, its critical copy and the production rout
     const hash = (value) => createHash("sha256").update(value).digest("hex");
     expect(hash(full)).toBe(hash(await readFile(join(control, controlFile))));
     expect(orderedCopy(postcss.parse(full).nodes, postcss.parse(critical).nodes)).toBe(true);
-    expect(gzipSync(full, { level: 9 }).length).toBeLessThanOrEqual(120000);
+    // Tooling ledger 1122 (December 6, 2026): Main 80ec0cf1 gzipped the full
+    // stylesheet to 119,950 bytes (800,953 raw), 50 bytes under the old
+    // 120,000 ceiling, so the next ordinary rule would have failed here.
+    // Removing the components that never shipped (BottomNav, FilterPills,
+    // SegmentedControl, ScreenHeader, StatCard, the coordinator row cells)
+    // with their CSS took it to 118,832 bytes (794,977 raw). The ceiling moves
+    // to 125,000 so that headroom is about 6 kB, not 50 bytes; it still stops
+    // a stylesheet that grows by a whole feature without anyone deciding to.
+    expect(gzipSync(full, { level: 9 }).length).toBeLessThanOrEqual(125000);
     // Preserve raw scratch output; select precisely the pages that remain
     // after the production build's design-pruning policy instead of deleting.
     const served = (file) => !file.startsWith("design/") || isDeployedDesignAsset(file.slice(7));
@@ -89,7 +97,8 @@ it("preserves the original full asset, its critical copy and the production rout
     // The standalone pages' document is index.html minus
     // the member shell preload: an app document with the same critical copy,
     // full-sheet preload and cascade as index.html.
-    const appPages = new Set(["index.html", STANDALONE_DOCUMENT, ...PUBLIC_STATIC_ROUTES.map((route) => `${route.slice(1)}/index.html`)]);
+    // #12800: the host's not-found document is the app's own document too.
+    const appPages = new Set(["index.html", STANDALONE_DOCUMENT, NOT_FOUND_DOCUMENT, ...PUBLIC_STATIC_ROUTES.map((route) => `${route.slice(1)}/index.html`)]);
     expect(pages.filter((file) => appPages.has(file))).toHaveLength(appPages.size);
     for (const file of pages) {
       const page = new JSDOM(await readFile(join(candidate, file), "utf8"));

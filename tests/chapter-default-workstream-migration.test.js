@@ -15,7 +15,7 @@ describe("chapter default workstream migration", () => {
     expect(code).not.toMatch(/create (table|trigger)/i);
   });
 
-  it("is a definer function gated on a signed-in, two-step session in the caller's own chapter", () => {
+  it("is a definer function gated on a signed-in, two-step session in the caller's own campaign", () => {
     expect(body).toContain("security definer");
     expect(body).toContain("set search_path = ''");
     expect(body.indexOf("perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);")).toBeLessThan(body.indexOf("caller := "));
@@ -25,7 +25,7 @@ describe("chapter default workstream migration", () => {
     expect(code).toContain("grant execute on function public.ensure_chapter_default_workstream() to authenticated;");
   });
 
-  it("adds General only to a chapter with no workstream, serialized per chapter", () => {
+  it("adds General only to a campaign with no workstream, serialized per campaign", () => {
     const lock = body.indexOf("pg_catalog.pg_advisory_xact_lock(");
     const guard = body.indexOf("if not exists (select 1 from public.chapter_workstreams w where w.chapter_id = caller_chapter) then");
     const insert = body.indexOf("values (caller_chapter, 'General', null)");

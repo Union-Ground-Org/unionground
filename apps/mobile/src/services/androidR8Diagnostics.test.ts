@@ -78,6 +78,14 @@ describe('Android R8 keep rules for Expo error codes', () => {
     expect(KEEP_RULES).not.toMatch(/^-keep class|allowobfuscation/m);
   });
 
+  // R8 fails the release build on this class since Sentry 8 (#15497). Only a
+  // real release build proves the rule is enough; this keeps it from going
+  // missing, and keeps a wider rule from hiding the next missing class.
+  it('silences only the API 37 class that Sentry names, never missing classes in general', () => {
+    const added = addKeepRules('').split('\n').filter((line) => line.startsWith('-'));
+    expect(added.filter((line) => !line.startsWith('-keepnames '))).toEqual(['-dontwarn android.app.AnrWarningResult']);
+  });
+
   it('appends the rules to the generated proguard-rules.pro once and refuses a drifted block', () => {
     const template = '# Add project specific ProGuard rules here.\n\n# Add any project specific keep options here:\n';
     const kept = addKeepRules(template);

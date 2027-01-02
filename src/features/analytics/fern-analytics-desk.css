@@ -1,0 +1,220 @@
+.sg-app .mi1-ana__grid--overview .fern-analytics-rate {
+  display: none;
+}
+
+.sg-app[data-fern-layout] .mi1-ana {
+  --fern-analytics-gutter: clamp(12px, 2.5vw, 28px);
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  min-width: 0;
+  margin-inline: auto;
+  padding-block: var(--fern-analytics-gutter);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .mi1-ana > *,
+.sg-app[data-fern-layout] .mi1-ana__ready > * {
+  min-width: 0;
+  margin-inline: var(--fern-analytics-gutter);
+}
+
+.sg-app[data-fern-layout] .mi1-ana .mi1-ana__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  position: relative;
+  inset-block-start: auto;
+  gap: 14px;
+  align-items: center;
+  margin-block: 0;
+  padding: clamp(16px, 3vw, 32px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  /* The one flat the workspace layout hero, as on every other page. */
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .mi1-ana__head .mi1-ana__head-note {
+  grid-column: 1 / -1;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__head .phead__title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] .mi1-ana__head :is(.phead__sub, .mi1-ana__head-note) {
+  max-width: 46rem;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__head .mi1-ana__button {
+  min-height: 48px;
+  border-color: var(--sg-light-card);
+  border-radius: 999px;
+  background: var(--sg-light-card);
+  color: var(--sg-light-brand-deep);
+}
+
+/* On the dark header a pale grey-green hover fill read as a
+   disabled button; hover keeps the white fill and shows a ring instead. */
+.sg-app[data-fern-layout] .mi1-ana__head .mi1-ana__button:hover {
+  background: var(--sg-light-card);
+  box-shadow: 0 0 0 3px var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] .mi1-ana__sections {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .mi1-ana__sections .mi1-ana__section {
+  min-width: 48px;
+  min-height: 48px;
+  justify-content: center;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__sections .mi1-ana__section:is(:hover, [aria-current="page"], [aria-pressed="true"]) {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] .mi1-ana__sections .mi1-ana__section:is([aria-current="page"], [aria-pressed="true"]) {
+  border-color: var(--sg-light-brand);
+  font-weight: 800;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__toolbar {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sg-app[data-fern-layout] .mi1-ana :is(.mi1-ana__view, .mi1-ana-filters input, .mi1-ana-filters select) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 48px;
+  max-width: 100%;
+  border-color: var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+}
+
+.sg-app[data-fern-layout] .mi1-ana__grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__grid.mi1-ana__grid--overview {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sg-app[data-fern-layout] .mi1-ana :is(.mi1-ana-tile, .mi1-ana__ready > .mi1-ana__table, .mi1-ana__ready > .mi1-ana-workspace, .mi1-ana__loading, .state-block, .plane-card.ach-card) {
+  padding: clamp(12px, 2.25vw, 24px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .mi1-ana .mi1-ana__table {
+  width: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.sg-app[data-fern-layout] .mi1-ana .mi1-ana-table-wrap .mi1-ana__table {
+  width: 100%;
+}
+
+.sg-app[data-fern-layout] .mi1-ana .mi1-ana-tile:has(.mi1-ana-tile__missing) {
+  background: var(--sg-light-card-2);
+  box-shadow: none;
+}
+
+.sg-app[data-fern-layout] .mi1-ana-tile__value {
+  color: var(--sg-light-brand-deep);
+  font: 800 clamp(23px, 3vw, 36px)/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__grid--overview .fern-analytics-rate {
+  display: block;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--sg-light-fill-2);
+}
+
+.sg-app[data-fern-layout] .mi1-ana .fern-analytics-rate__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sg-light-brand);
+}
+
+.sg-app[data-fern-layout] .mi1-ana :is(.mi1-ana-bars__row, .mi1-ana-chart__row) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.sg-app[data-fern-layout] .mi1-ana .mi1-ana-chart__track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.sg-app[data-fern-layout] .mi1-ana :is(.mi1-ana__eyebrow, .mi1-ana-tile__label, .mi1-ana-heat small) {
+  font-size: max(11px, .8125rem);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] .mi1-ana :is(button, a, select, input, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] .mi1-ana__head :is(button, a, [tabindex]):focus-visible {
+  outline-color: var(--sg-light-accent-on-dark);
+}
+
+.sg-app[data-fern-layout] .mi1-ana :is(.mi1-ana-link, .state-block__action) {
+  min-height: 48px;
+}
+
+@media (max-width: 899px) {
+  .sg-app[data-fern-layout] .mi1-ana__grid.mi1-ana__grid--overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .sg-app[data-fern-layout] .mi1-ana .mi1-ana__head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 420px) {
+  .sg-app[data-fern-layout] .mi1-ana__sections .mi1-ana__section {
+    flex: 1 1 36%;
+  }
+}
+
+/* An overview figure tile holds a label and a number, so it
+   takes the card padding token rather than the page's wide inset. */
+.sg-app[data-fern-layout] .mi1-ana .mi1-ana__grid--overview > .mi1-ana-tile {
+  padding: var(--sg-space-s16) var(--sg-space-s20);
+}

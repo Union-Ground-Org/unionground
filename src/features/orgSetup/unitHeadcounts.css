@@ -1,0 +1,44 @@
+/* "Unit and worksite headcounts" on the organization page drew as a
+   browser bullet list. It is a small ruled table with the headcount in its own
+   column; a headcount not set reads quieter than a number. */
+.unit-headcounts {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: var(--sg-type-size-body);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit-headcounts th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--sec);
+  font-size: var(--sg-type-size-meta);
+  font-weight: 700;
+  text-align: start;
+}
+
+.unit-headcounts td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.unit-headcounts tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.unit-headcounts :is(th, td).unit-headcounts__num {
+  text-align: end;
+}
+
+.unit-headcounts td.unit-headcounts__unset {
+  color: var(--sec);
+}
+
+/* "Add a unit or worksite" put a held Save's reason beside it, crammed on
+   the buttons' line (and pushing Cancel after it). The reason now takes its
+   own line under the buttons. */
+#admin-units .xus-btnrow > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; }

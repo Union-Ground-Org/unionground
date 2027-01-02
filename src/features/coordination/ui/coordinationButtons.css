@@ -1,0 +1,29 @@
+/* Button system B on Coordination (2.17; record 13528 area 8), in every signed-in look, including the workspace layout. It lives in the desk's own sheets, which load with the desk, so the
+   eager sheet does not grow. The desk's actions keep their two ranks, now the green primary and the
+   green-edged secondary, one 10px shape; a held one has the dashed disabled look. No step here
+   removes or revokes. Each rule outweighs fern-organization-coordination.css. */
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button:not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); filter: none; }
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button:not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button:not(.coord-button--secondary) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button:not(.coord-button--secondary):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button:not(.coord-button--secondary):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .coord-desk .coord-button:is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

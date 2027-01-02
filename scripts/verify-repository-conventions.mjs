@@ -19,6 +19,10 @@
 //                               (docs/conventions/db-contract-inventories.md),
 //                               Eastern-time and fixed-zone scans, swallowed
 //                               errors and inline operation keys
+//   6. Internal references    — no decision note, work thread, reviewer, picked
+//                               option, private folder or real workplace cited
+//                               in code, comments or fixtures; and no name on
+//                               the deny lists in a line this change adds
 //
 // Left out of the port on purpose:
 //   - The architecture-diagram notice and the design-proof-mechanisms document:
@@ -51,6 +55,9 @@ import { inventoryOrderIssues } from "./lib/db-contract-inventories.mjs";
 import { checkSwallowedErrors } from "./lib/swallowed-error-scan.mjs";
 import { readRlsTableInventory } from "./lib/db-contract-tables.mjs";
 import { checkInlineOperationKeys } from "./lib/inline-operation-key-scan.mjs";
+import { checkAddedPrivateNames } from "./lib/added-private-name-scan.mjs";
+import { checkInternalReferences } from "./lib/internal-reference-scan.mjs";
+import { checkZeroRowGateWrites } from "./lib/migration-zero-row-gate-scan.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const migrationsDir = join(root, "supabase", "migrations");
@@ -606,7 +613,7 @@ function checkDatabaseAssuranceCliPin() {
     fail(
       `package.json pins supabase ${pinned} but config/database-assurance-baseline.json reviewed `
       + `supabaseCliVersion ${JSON.stringify(assuranceBaseline.supabaseCliVersion)}; `
-      + "update the baseline in the same change so the database lane replays the migrations against this CLI",
+      + "update the baseline in the same change so the operator replays the migrations against this CLI",
     );
     return;
   }
@@ -616,7 +623,7 @@ function checkDatabaseAssuranceCliPin() {
   // only carries the `supabase` bin wrapper; the platform packages
   // `@supabase/cli-*` carry the executable it runs. Checking the locked
   // versions covers every route to a different binary without reasoning about
-  // npm's override semantics. ( gate round 2.)
+  // npm's override semantics. ( review.)
   const lock = readJson(join(root, "package-lock.json"), "package-lock.json");
   if (!lock) return;
   const locked = lock.packages ?? {};
@@ -626,7 +633,7 @@ function checkDatabaseAssuranceCliPin() {
   }
   // Match nested copies too: npm may place a platform package under
   // node_modules/supabase/node_modules/, and Node's resolution prefers the
-  // nested copy over the hoisted one. ( gate round 3, named both
+  // nested copy over the hoisted one. ( review, named both
   // this and the empty-set case below.)
   const cliPackages = ["node_modules/supabase", ...Object.keys(locked)
     .filter((name) => /(?:^|\/)node_modules\/@supabase\/cli-[a-z0-9-]+$/.test(name))].sort();
@@ -636,7 +643,7 @@ function checkDatabaseAssuranceCliPin() {
       fail(
         `package-lock.json locks ${name} at ${JSON.stringify(version)} but the reviewed database assurance `
         + `CLI version is ${pinned}; an override or lockfile edit that moves the installed CLI must update `
-        + "config/database-assurance-baseline.json so the database lane replays against it",
+        + "config/database-assurance-baseline.json so the operator replays against it",
       );
     }
   }
@@ -648,7 +655,7 @@ function checkDatabaseAssuranceCliPin() {
   if (typeof locked["node_modules/@supabase/cli-linux-x64"]?.version !== "string") {
     fail(
       "package-lock.json has no node_modules/@supabase/cli-linux-x64 entry; that is the executable the "
-      + "database lane's CLI wrapper runs on the runner, and without it the lane installs a wrapper with "
+      + "the operator's CLI wrapper runs on the runner, and without it the lane installs a wrapper with "
       + "nothing to execute",
     );
   }
@@ -1208,10 +1215,15 @@ const EVIDENCE_HOME = "attach it to the issue or pull request instead, and commi
 // Each entry is { path, size } for an added file, plus replaced: true for a
 // modified one and its previousSize whenever the verdict depends on it.
 export function addedFileFindings(added, allowlist = []) {
-  const allowed = (path) => allowlist.some((entry) => entry.path === path || (entry.path.endsWith("/") && path.startsWith(entry.path)));
+  const allowance = (path) => allowlist.find((entry) => entry.path === path || (entry.path.endsWith("/") && path.startsWith(entry.path)));
   const findings = [];
   for (const { path, size, previousSize, replaced: modified } of added) {
-    if (allowed(path)) continue;
+    const entry = allowance(path);
+    // An allowlisted file may still carry a ceiling, so an exemption cannot grow without review.
+    if (entry?.maxBytes !== undefined && size > entry.maxBytes) {
+      findings.push(`${path}: ${size} bytes, over its allowlisted ceiling of ${entry.maxBytes}; raise maxBytes in ${ADDED_FILE_ALLOWLIST} only with review`);
+    }
+    if (entry) continue;
     const replaced = modified === true || previousSize !== undefined;
     if (EVIDENCE_BINARY.test(path)) {
       findings.push(`${path}: ${replaced ? "replaced" : "new"} binary evidence is not committed to ${DEFAULT_BRANCH}; ${EVIDENCE_HOME}`);
@@ -1235,8 +1247,9 @@ function addedFileAllowlist() {
   }
   return entries.filter((entry, index) => {
     const ok = typeof entry?.path === "string" && entry.path && typeof entry.reason === "string" && entry.reason.trim()
-      && typeof entry.record === "string" && entry.record.trim();
-    if (!ok) fail(`${ADDED_FILE_ALLOWLIST}: entries[${index}] needs path, reason and record`);
+      && typeof entry.record === "string" && entry.record.trim()
+      && (entry.maxBytes === undefined || (Number.isSafeInteger(entry.maxBytes) && entry.maxBytes > 0));
+    if (!ok) fail(`${ADDED_FILE_ALLOWLIST}: entries[${index}] needs path, reason and record, and maxBytes when present must be a positive integer`);
     return ok;
   });
 }
@@ -1555,9 +1568,27 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   checkSupabaseLogsEndpoint();
   checkEasternTime(root, fail);
   checkFixedZones(root, fail);
+  // It reads JSX through @babel/parser, so it loads only where the baseline is.
+  if (existsSync(join(root, "config/blocked-control-baseline.json"))) {
+    const { checkBlockedControls } = await import("./lib/blocked-control-baseline.mjs");
+    checkBlockedControls(root, fail);
+  }
   checkSwallowedErrors(root, fail);
   checkAddedFiles();
   checkInlineOperationKeys(root, fail);
+  checkInternalReferences(root, fail);
+  {
+    let base = comparisonBaseRef();
+    try {
+      base ||= execFileSync("git", ["merge-base", "HEAD", DEFAULT_BASE_REF], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      // checkAddedFiles says that no comparison base was found.
+    }
+    if (base) checkAddedPrivateNames(root, base, fail);
+  }
+  // A new migration's top-level write on a gated table runs
+  // only when a row matches, so an empty statement holds no global gate.
+  checkZeroRowGateWrites(root, fail);
   const overrides = checkOverrideRegister();
   checkLockfileLibc();
   checkDatabaseAssuranceCliPin();

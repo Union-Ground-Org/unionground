@@ -6,6 +6,8 @@
 // (supabase/migrations/20261030214501_ballot_nominations_and_minutes_approval.sql).
 
 import { MemberApiError } from "../../lib/memberApi.js";
+import { formatExportMoment } from "../../lib/zoneTime.js";
+import { guardCsvFormula } from "../../lib/csvEscape.js";
 
 // How many nominations one member may make per ballot. The server enforces it
 // (nominate_for_ballot refuses the next one with 54000); this copy only lets
@@ -55,14 +57,15 @@ export async function exportNominations(client, ballotId) {
 // nominee name can never run as a spreadsheet formula.
 function csvCell(value) {
   const text = value == null ? "" : String(value);
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const safe = /^[\t\r]/.test(text) ? `'${text}` : guardCsvFormula(text);
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-export function nominationsCsv(exported, headers) {
+export function nominationsCsv(exported, headers, lang) {
+  const stamp = (value) => formatExportMoment(value, lang, exported?.timeZone);
   const rows = (exported?.nominations || []).map((nomination) => [
-    nomination.nomineeName, nomination.statement, nomination.nominatedBy, nomination.nominatedAt,
-    nomination.secondedBy, nomination.secondedAt,
+    nomination.nomineeName, nomination.statement, nomination.nominatedBy, stamp(nomination.nominatedAt),
+    nomination.secondedBy, stamp(nomination.secondedAt),
   ]);
   return [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

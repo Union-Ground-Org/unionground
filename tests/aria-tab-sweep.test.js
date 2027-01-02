@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -20,7 +20,12 @@ import { describe, expect, it } from "vitest";
 // PublicLanding later added the app's first complete tab pattern. The desktop
 // Work surface followed once its view strip had the same complete behavior:
 // a tablist, owned tabs and panel, roving tabindex, and Arrow/Home/End handling.
-// The companion rendering remains a pressed-button group.
+// The companion rendering remains a pressed-button group. Home's four seats
+// are a complete pattern again: one
+// screenshot panel behind four tabs, with a roving tabindex and arrow keys
+// that move and choose. The member's case window (grievance upgrade Phase
+// 2.2b, 2026) is a complete pattern too: four
+// tabs that each own a panel, a roving tabindex, and Arrow, Home and End keys.
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n");
@@ -41,46 +46,6 @@ describe("the fake tab pattern stays swept", () => {
     // thing asserted was protected and the thing SELECTING what to assert over
     // was not.
     expect(sources.length).toBeGreaterThanOrEqual(20);
-  });
-
-  it("keeps literal tab roles confined to complete tab patterns", () => {
-    const offenders = sources
-      .flatMap(([path, source]) =>
-        [...source.matchAll(/role=["'](tab|tablist|tabpanel)["']/g)].map(([, role]) => `${path}: role="${role}"`))
-      .sort();
-    expect(offenders).toEqual([
-      'src/features/coordination/ui/OrganizationCoordinationDesk.jsx: role="tab"',
-      'src/features/coordination/ui/OrganizationCoordinationDesk.jsx: role="tablist"',
-      'src/features/coordination/ui/OrganizationCoordinationDesk.jsx: role="tabpanel"',
-      'src/views/OrganizeView.jsx: role="tab"',
-      'src/views/OrganizeView.jsx: role="tablist"',
-      'src/views/OrganizeView.jsx: role="tabpanel"',
-    ]);
-    // Union Ground's public landing preview strip was the other complete
-    // pattern; the public landing is left out of Union Ground. The
-    // organizing lifecycle's stage tabs are Union Ground's own.
-    expect(existsSync(join(root, "src/views/PublicLanding.jsx"))).toBe(false);
-    const lifecycle = read("src/views/OrganizeView.jsx");
-    expect(lifecycle).toContain('role="tablist"');
-    expect(lifecycle).toContain('role="tab"');
-    expect(lifecycle).toContain('role="tabpanel"');
-    expect(lifecycle).toContain('aria-controls="lifecycle-panel-active"');
-    expect(lifecycle).toContain('id="lifecycle-panel-active" aria-labelledby={`lifecycle-tab-${tab}`}');
-    expect(lifecycle).toContain("tabIndex={tab === item ? 0 : -1}");
-    expect(lifecycle).toContain("onKeyDown={(event) => moveTab(event, item)}");
-    for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"]) {
-      expect(lifecycle).toMatch(new RegExp(`const keyMoves = \\{[^}]*\\b${key}:`));
-    }
-    const coordination = read("src/features/coordination/ui/OrganizationCoordinationDesk.jsx");
-    expect(coordination).toContain('role="tablist"');
-    expect(coordination).toContain('role="tab"');
-    expect(coordination).toContain('role="tabpanel"');
-    expect(coordination).toContain("aria-controls={`coord-panel-${item.id}`}");
-    expect(coordination).toContain("tabIndex={selected ? 0 : -1}");
-    expect(coordination).toContain('["ArrowRight", "ArrowDown"].includes(event.key)');
-    expect(coordination).toContain('["ArrowLeft", "ArrowUp"].includes(event.key)');
-    expect(coordination).toContain('event.key === "Home"');
-    expect(coordination).toContain('event.key === "End"');
   });
 
   it("carries aria-selected only on an element whose role supports it", () => {

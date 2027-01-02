@@ -16,13 +16,6 @@ export function downloadMemberDataExport(exported, environment = {}) {
   return { downloaded: true };
 }
 
-function deletionOutcomeUnknown(error) {
-  return error instanceof TypeError
-    || error?.name === "TimeoutError"
-    || error?.name === "AbortError"
-    || error?.code === "ABORT_ERR";
-}
-
 function indeterminateDeletionError() {
   return Object.assign(new Error("account-delete-indeterminate"), {
     code: "account-delete-indeterminate",
@@ -35,9 +28,15 @@ function definitiveDeletionError(code) {
   return Object.assign(new Error(code), { code });
 }
 
+// The route's own refusals (api/account-lifecycle.js), each given before the
+// irreversible step or after Auth refused it. Nothing else proves that an
+// account still exists. Its "unauthenticated" is left out on purpose: a person
+// whose account is gone gets it on a second try with a password. Without one
+// the answer is "not-permitted", whose sentence does not say that the account stays.
 const DEFINITIVE_ACCOUNT_DELETION_ERRORS = new Set([
+  "untrusted-origin",
+  "method-not-allowed",
   "not-configured",
-  "unauthenticated",
   "invalid-confirmation",
   "not-permitted",
   "account-lifecycle-unavailable",
@@ -47,6 +46,13 @@ const DEFINITIVE_ACCOUNT_DELETION_ERRORS = new Set([
   "try-later",
   "step-up-required",
 ]);
+
+// This device held no session, so no request went out.
+const SESSION_MISSING = "session-missing";
+
+/** Whether a failed deletion certainly deleted nothing: the server refused it, or nothing was sent.
+ * @param {string} code */
+export const accountDeletionWasRefused = (code) => code === SESSION_MISSING || DEFINITIVE_ACCOUNT_DELETION_ERRORS.has(code);
 
 // `password` is the re-entry a member with no second factor gives in the
 // deletion dialog; it is sent once, to this route only, and never stored.
@@ -65,7 +71,7 @@ export async function requestAccountDeletion(session, confirmation, fetchImpl = 
 
 async function performAccountDeletion(session, confirmation, password, fetchImpl, endpoint, signal) {
   const accessToken = session?.access_token;
-  if (!accessToken) throw definitiveDeletionError("unauthenticated");
+  if (!accessToken) throw definitiveDeletionError(SESSION_MISSING);
   let response;
   try {
     response = await fetchImpl(endpoint, {
@@ -74,17 +80,21 @@ async function performAccountDeletion(session, confirmation, password, fetchImpl
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(password ? { confirmation, password } : { confirmation }),
+      // The screen that sends this has just told the person that their Stewards
+      // and their chapter's leaders may be told. An app from before
+      // that sentence sends nothing here, and then nobody is told.
+      body: JSON.stringify({ confirmation, ...(password ? { password } : {}), leadersNoticeShown: true }),
       credentials: "omit",
       redirect: "error",
       signal,
     });
-  } catch (error) {
-    // The server may have crossed the irreversible Auth deletion boundary
-    // before the browser deadline. Never convert that uncertainty into a
-    // definitive "not deleted" message or encourage a blind retry.
-    if (deletionOutcomeUnknown(error)) throw indeterminateDeletionError();
-    throw error;
+  } catch {
+    // The request has gone out, so the server may have crossed the irreversible
+    // Auth deletion boundary whatever this error is called: a browser throws a
+    // TypeError, the phones' fetch (Expo's) a plain Error. Never convert that
+    // uncertainty into a definitive "not deleted" message or encourage a blind
+    // retry.
+    throw indeterminateDeletionError();
   }
   let payload;
   try {
@@ -94,21 +104,13 @@ async function performAccountDeletion(session, confirmation, password, fetchImpl
     // response. With no readable server contract, a retry is unsafe.
     throw indeterminateDeletionError();
   }
+  // Only the explicit server contract can confirm a deletion, and only the
+  // route's own refusal can deny one: a 2xx without it, a gateway's answer and
+  // a code this client does not know all leave the outcome open.
+  if (response.ok && payload?.deleted === true) return payload;
   const errorCode = typeof payload?.error === "string" ? payload.error : "";
-  if (errorCode === "account-delete-indeterminate"
-      || response.status === 504
-      || (response.status >= 500 && !DEFINITIVE_ACCOUNT_DELETION_ERRORS.has(errorCode))) {
-    throw indeterminateDeletionError();
+  if (!response.ok && response.status !== 504 && DEFINITIVE_ACCOUNT_DELETION_ERRORS.has(errorCode)) {
+    throw definitiveDeletionError(errorCode);
   }
-  if (response.ok && payload?.deleted !== true) {
-    // A 2xx transport status does not prove that the irreversible operation
-    // failed. Only the explicit server contract can confirm deletion.
-    throw indeterminateDeletionError();
-  }
-  if (!response.ok) {
-    throw definitiveDeletionError(
-      typeof payload?.error === "string" ? payload.error : "account-delete-failed",
-    );
-  }
-  return payload;
+  throw indeterminateDeletionError();
 }

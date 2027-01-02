@@ -429,14 +429,13 @@ const LOOK_ALIKE_L_MAX = 4;
 // No name word is longer than this, so the digit and capital-I readings are
 // not given to a longer word: each would copy the whole word, which every
 // candidate pass scans again, and the filter's cost on one long word already
-// grows with about the square of its length (the review of, P2-1;
-//). Before a review note neither was read, so such a word
-// is matched as it was then. A word here is always a READING_WORD run
+// grows with about the square of its length. Before this limit
+// neither reading existed, so such a word is matched as it was then. A word here is always a READING_WORD run
 // (letters, marks and digits), so punctuation splits a URL or an e-mail
-// address into short words and a name inside it is still read (the review of
-//, P2-1). The mixed I-or-l choices apply it only to a run that holds a
-// look-alike of "l", and cap the whole token at MIXED_L_TOKEN_MAX (tooling
-// ledger item 290).
+// address into short words and a name inside it is still read.
+// The mixed I-or-l choices apply it only to a run that holds a
+// look-alike of "l", and cap the whole token at MIXED_L_TOKEN_MAX (ledger
+// 290).
 export const READING_WORD_MAX = 64;
 const readable = (word) => word.length <= READING_WORD_MAX || [...word].length <= READING_WORD_MAX;
 // A whitespace-separated token, as the mixed I-or-l reading varies it. Only
@@ -479,8 +478,8 @@ function capitalIReading(value) {
 // Each variant is built only within MIXED_L_WINDOW words on each side of the
 // varied word, never the whole value: the exclusion candidates are runs of at
 // most five words or tokens, so a wider reading adds nothing, and a whole-value
-// reading per mask made the cost grow with the square of the value's length
-// (the review of, P1-2). A word with nothing to vary is skipped, and so
+// reading per mask made the cost grow with the square of the value's
+// length. A word with nothing to vary is skipped, and so
 // is one longer than MIXED_L_TOKEN_MAX or holding a run over READING_WORD_MAX
 // that has a look-alike of "l" in it; a longer URL, e-mail address or
 // hyphenated string is read, a long id or hash in it included.
@@ -665,7 +664,7 @@ function detectionRunsForReading(reading, pairs) {
       // in a row are read as one joinable separator too ("Fixture\u00B7\u00B7person",
       // The apostrophe rule, which also decides the contraction endings
       // below, stays the single-character one, so a pair only adds join
-      // readings and never removes a break (the review of, P1-1).
+      // readings and never removes a break.
       const characters = [...separator];
       const single = characters.length === 1 && !STRUCTURAL_SEPARATOR.test(separator);
       apostrophe.push(single);

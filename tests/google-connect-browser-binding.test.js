@@ -144,7 +144,7 @@ describe.each(flows)("the $name connect is tied to the browser that started it",
     expect(stored.map((row) => row.p_organization_id)).toEqual(["org-of-admin-b", "org-of-admin-a"]);
   });
 
-  // Round 1 r2g1 and r1s1 at 52e12005: a callback cleared the binding before
+  // A callback cleared the binding before
   // its claim, so a stray or stale return voided a connect still in progress.
   it("keeps the starting browser's binding through a stray or refused return", async () => {
     const browser = await startIn(flow, "admin-a");

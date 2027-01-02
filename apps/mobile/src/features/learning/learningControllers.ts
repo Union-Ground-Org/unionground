@@ -7,12 +7,13 @@
 // or switches change, and never for a hidden Home. Delivery and the day-stable
 // rotation are the shared model's, exactly as the web client applies them.
 
+import { groupTimeZone, nextZoneMidnight, zoneDay } from '../../../../../src/lib/zoneTime.js';
 import {
   LEARNING_HOME_BATCH,
   LEARNING_POLICY_POLL_MS,
   isLearningItemEligible,
   isLearningItemLive,
-  learningDayKey,
+  learningErrorKind,
   learningLibraryRequest,
   learningNextStoreKey,
   learningRotationSeed,
@@ -31,6 +32,9 @@ import {
   type LearningPolicy,
 } from '../../lib/learningContentModel';
 import type { LearningContentApi } from '../../services/learningContent';
+import { isDemoPractice } from '../../lib/demoPracticeAnswer';
+import { withReadDeadline } from '../../lib/readDeadline';
+import { writeWasNotAnswered } from '../../lib/unansweredWrite';
 
 /** Local-only Next position storage: a serialized {day, index}, never content. */
 export type LearningNextStore = {
@@ -102,7 +106,7 @@ function createPolicyPoller(refresh: () => void) {
   };
 }
 
-/** Re-renders at the next start or end among cached items, or local midnight. */
+/** Re-renders at the next start or end among cached items, or the next rotation day. */
 function createBoundaryTimer(onBoundary: () => void, clock: () => number) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const stop = () => {
@@ -110,11 +114,13 @@ function createBoundaryTimer(onBoundary: () => void, clock: () => number) {
     timer = null;
   };
   return {
-    schedule(items: readonly LearningItem[]) {
+    schedule(items: readonly LearningItem[], zone?: string) {
       stop();
       const now = clock();
       const boundary = nextLearningBoundary(items, now);
-      const untilMidnight = msUntilNextLocalDay(new Date(now));
+      const untilMidnight = zone
+        ? Math.max(1, nextZoneMidnight(now, zone).getTime() - now)
+        : msUntilNextLocalDay(new Date(now));
       const wait = boundary === null ? untilMidnight : Math.min(Math.max(boundary - now, 250), untilMidnight);
       timer = setTimeout(() => {
         timer = null;
@@ -149,7 +155,7 @@ export type LearningHomeSnapshot = {
   itemsSignature: string | null;
   storedRotation: string | null;
   hiding: boolean;
-  hideError: boolean;
+  hideError: 'hideError' | 'homeUnchanged' | 'homeUnconfirmed' | 'practice' | null;
   hiddenJustNow: boolean;
   tick: number;
 };
@@ -174,7 +180,7 @@ export const EMPTY_LEARNING_HOME: LearningHomeSnapshot = Object.freeze({
   itemsSignature: null,
   storedRotation: null,
   hiding: false,
-  hideError: false,
+  hideError: null,
   hiddenJustNow: false,
   tick: 0,
 });
@@ -185,6 +191,7 @@ export type LearningHomeController = {
   start(): void;
   setActive(active: boolean): void;
   refreshPolicy(): Promise<void>;
+  setViewerZone(zone: string): void;
   view(nowMs?: number): LearningHomeView;
   next(): void;
   hide(): Promise<void>;
@@ -204,14 +211,26 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
   const publish = (next: Partial<LearningHomeSnapshot>) => {
     if (disposed) return;
     snapshot = { ...snapshot, ...next };
+    // A policy refresh can remove the action and later bring it back.
+    // Its old refusal must not come back as a new one.
+    if (snapshot.status !== 'ready') snapshot.hideError = null;
     emitter.emit();
   };
-  const boundary = createBoundaryTimer(() => publish({ tick: snapshot.tick + 1 }), clock);
+  let viewerZone: string = groupTimeZone();
+  const boundary = createBoundaryTimer(() => {
+    if (disposed || !snapshot.loaded) return;
+    boundary.schedule(snapshot.items, viewerZone);
+    publish({ tick: snapshot.tick + 1 });
+  }, clock);
   const cleared = { items: [], loaded: false, itemsVersion: null, itemsSignature: null };
-  const failClosed = () => {
+  const failClosed = (error: unknown) => {
     contentRequest += 1;
     boundary.stop();
-    publish({ status: 'unavailable', policy: null, ...cleared });
+    // The API adapter carries the normalized RPC error kind. Raw rejections
+    // use the same mapping so permissions and missing RPCs hide the card.
+    const kind = (error as { kind?: unknown } | null)?.kind ?? learningErrorKind(error);
+    const status = kind === 'forbidden' || kind === 'unavailable' ? 'disabled' : 'unavailable';
+    publish({ status, policy: null, ...cleared });
   };
 
   async function loadContent(policy: LearningPolicy, kind: LearningKindFilter, signature: string) {
@@ -221,10 +240,10 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
       const page = await context.api.listContent({ chapterId: context.chapterId, locale: context.locale, kind, offset: 0, limit: LEARNING_HOME_BATCH });
       if (disposed || request !== contentRequest || !stillCurrent() || snapshot.policy?.version !== policy.version) return;
       publish({ status: 'ready', items: page.items, loaded: true, itemsVersion: policy.version, itemsSignature: signature });
-      boundary.schedule(page.items);
-    } catch {
+      boundary.schedule(page.items, viewerZone);
+    } catch (error) {
       if (disposed || request !== contentRequest || !stillCurrent()) return;
-      failClosed();
+      failClosed(error);
     }
   }
 
@@ -236,10 +255,10 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
     let policy: LearningPolicy;
     try {
       policy = await context.api.getPolicy(context.chapterId);
-    } catch {
+    } catch (error) {
       if (disposed || request !== policyRequest || !stillCurrent()) return;
       // Any policy failure takes the cached content with it (fail closed).
-      failClosed();
+      failClosed(error);
       return;
     }
     if (disposed || request !== policyRequest || !stillCurrent()) return;
@@ -267,7 +286,8 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
     if (!policy || policy.homeHidden || snapshot.status !== 'ready') return null;
     const eligibility = deliveryContext(policy, context.locale, { quotes: policy.quotesEnabled, lessons: policy.lessonsEnabled });
     const eligible = snapshot.items.filter((item) => isLearningItemEligible(item, eligibility));
-    const day = learningDayKey(new Date(nowMs));
+    const day = zoneDay(nowMs, viewerZone);
+    if (!day) return null;
     const seed = learningRotationSeed({ day, ...rotationScope });
     return { day, ordered: orderLearningItems(eligible, seed) };
   }
@@ -297,6 +317,13 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
     },
     setActive: (active) => poller.setActive(active && !disposed),
     refreshPolicy,
+    setViewerZone(zone) {
+      const next: string = groupTimeZone(zone);
+      if (disposed || next === viewerZone) return;
+      viewerZone = next;
+      if (snapshot.loaded) boundary.schedule(snapshot.items, viewerZone);
+      publish({ tick: snapshot.tick + 1 });
+    },
     view,
     next() {
       // Next is local: no request, no animation, the same day-stable order.
@@ -311,9 +338,9 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
     async hide() {
       if (snapshot.hiding || !snapshot.policy) return;
       const stillCurrent = context.captureGuard();
-      publish({ hiding: true, hideError: false });
+      publish({ hiding: true, hideError: null });
       try {
-        await context.api.setHomeHidden({ chapterId: context.chapterId, hidden: true });
+        await saveHomeHidden(context, true);
         if (disposed || !stillCurrent()) return;
         contentRequest += 1;
         boundary.stop();
@@ -324,9 +351,9 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
           policy: snapshot.policy ? { ...snapshot.policy, homeHidden: true } : null,
           ...cleared,
         });
-      } catch {
+      } catch (error) {
         if (disposed || !stillCurrent()) return;
-        publish({ hiding: false, hideError: true });
+        publish({ hiding: false, hideError: homeFailure(error, 'hideError') });
       }
     },
     dispose() {
@@ -341,6 +368,29 @@ export function createLearningHomeController(context: LearningScopeContext): Lea
 // ---------------------------------------------------------------------------
 // Learn library (mini-lessons, forty at a time)
 
+// #17272: a Home choice without an answer is read again. When it is stored it is saved like any
+// other; otherwise the line says whether Home is unchanged or could not be read.
+class HomeChoiceNotSeen extends Error {
+  constructor(readonly reason: 'homeUnchanged' | 'homeUnconfirmed') { super(reason); }
+}
+
+async function saveHomeHidden(context: LearningScopeContext, hidden: boolean): Promise<void> {
+  try {
+    await context.api.setHomeHidden({ chapterId: context.chapterId, hidden });
+  } catch (error) {
+    if (isDemoPractice(error) || !writeWasNotAnswered(error)) throw error;
+    let stored: boolean;
+    try { stored = (await withReadDeadline(context.api.getPolicy(context.chapterId))).homeHidden; }
+    catch { throw new HomeChoiceNotSeen('homeUnconfirmed'); }
+    if (stored !== hidden) throw new HomeChoiceNotSeen('homeUnchanged');
+  }
+}
+
+function homeFailure<T extends 'hideError' | 'restoreError'>(error: unknown, refused: T): T | 'homeUnchanged' | 'homeUnconfirmed' | 'practice' {
+  if (error instanceof HomeChoiceNotSeen) return error.reason;
+  return isDemoPractice(error) ? 'practice' : refused;
+}
+
 export type LearningLibraryStatus = 'idle' | 'loading' | 'ready' | 'disabled' | 'unavailable';
 
 export type LearningLibrarySnapshot = {
@@ -353,7 +403,7 @@ export type LearningLibrarySnapshot = {
   loadingMore: boolean;
   loadMoreError: boolean;
   restoring: boolean;
-  restoreError: boolean;
+  restoreError: 'restoreError' | 'homeUnchanged' | 'homeUnconfirmed' | 'practice' | null;
   restoredJustNow: boolean;
   tick: number;
 };
@@ -368,7 +418,7 @@ export const EMPTY_LEARNING_LIBRARY: LearningLibrarySnapshot = Object.freeze({
   loadingMore: false,
   loadMoreError: false,
   restoring: false,
-  restoreError: false,
+  restoreError: null,
   restoredJustNow: false,
   tick: 0,
 });
@@ -395,6 +445,10 @@ export function createLearningLibraryController(context: LearningScopeContext): 
   const publish = (next: Partial<LearningLibrarySnapshot>) => {
     if (disposed) return;
     snapshot = { ...snapshot, ...next };
+    const { policy } = snapshot;
+    if (!policy?.homeHidden || (snapshot.status === 'disabled' && !policy.canManage && !policy.isPlatformOwner)) {
+      snapshot.restoreError = null;
+    }
     emitter.emit();
   };
   const boundary = createBoundaryTimer(() => publish({ tick: snapshot.tick + 1 }), clock);
@@ -473,14 +527,14 @@ export function createLearningLibraryController(context: LearningScopeContext): 
     async restoreHome() {
       if (snapshot.restoring || !snapshot.policy) return;
       const stillCurrent = context.captureGuard();
-      publish({ restoring: true, restoreError: false, restoredJustNow: false });
+      publish({ restoring: true, restoreError: null, restoredJustNow: false });
       try {
-        await context.api.setHomeHidden({ chapterId: context.chapterId, hidden: false });
+        await saveHomeHidden(context, false);
         if (disposed || !stillCurrent()) return;
         publish({ restoring: false, restoredJustNow: true, policy: snapshot.policy ? { ...snapshot.policy, homeHidden: false } : null });
-      } catch {
+      } catch (error) {
         if (disposed || !stillCurrent()) return;
-        publish({ restoring: false, restoreError: true });
+        publish({ restoring: false, restoreError: homeFailure(error, 'restoreError') });
       }
     },
     lessons(nowMs = clock()) {

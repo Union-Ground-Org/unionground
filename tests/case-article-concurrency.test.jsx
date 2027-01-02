@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { CoordinatorView } from "../src/views/CoordinatorView.jsx";
-import { CaseArticlesEditor } from "../src/features/caseIntake/CaseArticlesEditor.jsx";
 import { coordinatorUpdateCase } from "../src/lib/memberApi.js";
 import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -28,13 +27,14 @@ async function openCoordinator(extra = {}, caseChanges = {}) {
 it.each([
   ["deadline", "2026-12-02"],
   ["status", "resolved"],
-  ["articles", "Article C"],
 ])("the campaign lead sends only the edited %s field", async (name, value) => {
   const { api, form, seed } = await openCoordinator();
   fireEvent.change(form.elements.namedItem(name), { target: { value } });
   fireEvent.change(form.elements.namedItem("reason"), { target: { value: "Correction" } });
   fireEvent.submit(form);
-  await waitFor(() => expect(api.updateCase).toHaveBeenCalledWith(seed.cases[0].id, { [name]: value, reason: "Correction" }));
+  await waitFor(() => expect(api.updateCase).toHaveBeenCalledWith(seed.cases[0].id, { [name]: value, reason: "Correction",
+    // The day the page showed goes with a later one (#15869).
+    ...(name === "deadline" ? { deadlineSeen: "2026-12-01" } : {}) }));
 });
 
 it("keeps a newer article correction during a deadline-only campaign lead save", async () => {
@@ -49,32 +49,6 @@ it("keeps a newer article correction during a deadline-only campaign lead save",
   fireEvent.submit(form);
   await waitFor(() => expect(updateCase).toHaveBeenCalled());
   expect(currentArticles).toBe("Article B");
-});
-
-it("the dedicated editor sends article intent without stale workflow fields", async () => {
-  const onUpdate = vi.fn().mockResolvedValue({ articles: "Article B", status: "resolved", deadline: "2026-12-04" });
-  render(<LanguageProvider lang="en"><CaseArticlesEditor item={{ id: "case-1", articles: "Article A", status: "active", deadline: "2026-12-01" }} onUpdate={onUpdate} /></LanguageProvider>);
-  fireEvent.change(screen.getByRole("textbox", { name: "Contract articles" }), { target: { value: "Article B" } });
-  fireEvent.change(screen.getByRole("textbox", { name: "Reason for change" }), { target: { value: "Correct reference" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save articles" }));
-  await waitFor(() => expect(onUpdate).toHaveBeenCalledWith("case-1", { articles: "Article B", reason: "Correct reference" }));
-});
-
-it("does not submit an untouched article snapshot", async () => {
-  const onUpdate = vi.fn();
-  render(<LanguageProvider lang="en"><CaseArticlesEditor item={{ id: "case-1", articles: "Article A", status: "active" }} onUpdate={onUpdate} /></LanguageProvider>);
-  fireEvent.change(screen.getByRole("textbox", { name: "Reason for change" }), { target: { value: "Unrelated reason" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save articles" }));
-  expect(onUpdate).not.toHaveBeenCalled();
-});
-
-it("does not turn background record refreshes into article edits", async () => {
-  const onUpdate = vi.fn();
-  const { rerender } = render(<LanguageProvider lang="en"><CaseArticlesEditor item={{ id: "case-1", articles: "Article A", status: "active" }} onUpdate={onUpdate} /></LanguageProvider>);
-  rerender(<LanguageProvider lang="en"><CaseArticlesEditor item={{ id: "case-1", articles: "Article B", status: "resolved" }} onUpdate={onUpdate} /></LanguageProvider>);
-  fireEvent.change(screen.getByRole("textbox", { name: "Reason for change" }), { target: { value: "No article edit" } });
-  expect(screen.getByRole("button", { name: "Save articles" })).toBeDisabled();
-  expect(onUpdate).not.toHaveBeenCalled();
 });
 
 it("omits absent workflow arguments at the RPC boundary", async () => {
@@ -101,22 +75,24 @@ it.each([true, false])("refreshes campaign lead history after a save with issue 
     ...(withTools ? { loadCaseworkCase: vi.fn(async (id) => ({ scope: { id, step: "Intake" }, strength: [], deadlines: [], checklists: [], transitions: [], alerts: [], management: [], retaliation: [], links: [], reminders: [] })) } : {}),
     loadCaseHistory,
     updateCase: vi.fn(async () => {
-      rows = [{ event_id: "articles:new", kind: "campaign lead", at: "2026-11-05T20:00:00Z", details: { action: "case_updated", before: { articles: "Article A" }, after: { articles: "Article B" }, reason: "Visible saved correction" } }];
-      return { articles: "Article B" };
+      rows = [{ event_id: "deadline:new", kind: "coordinator", at: "2026-11-05T20:00:00Z", details: { action: "case_updated", before: { deadline: null }, after: { deadline: "2027-03-01" }, reason: "Visible saved correction" } }];
+      return { deadline: "2027-03-01" };
     }),
   });
   await waitFor(() => expect(loadCaseHistory).toHaveBeenCalledTimes(1));
-  fireEvent.change(form.elements.namedItem("articles"), { target: { value: "Article B" } });
+  fireEvent.change(form.elements.namedItem("deadline"), { target: { value: "2027-03-01" } });
   fireEvent.change(form.elements.namedItem("reason"), { target: { value: "Correction" } });
   fireEvent.submit(form);
   expect(await screen.findByText("Visible saved correction")).toBeInTheDocument();
   expect(loadCaseHistory.mock.calls.length).toBeGreaterThan(1);
-  expect(within(form).getByRole("textbox", { name: "Contract articles" })).toHaveValue("Article B");
 });
 
 it.each(["note", "contact", "outcome", "mention", "assignment", "file"])("refreshes campaign lead history after the parallel %s write", async (kind) => {
   let committed = false;
-  const write = vi.fn(async () => { committed = true; });
+  const write = vi.fn(async (caseId, fields) => {
+    committed = true;
+    if (kind === "outcome") return { caseId, ...fields };
+  });
   const loadCaseHistory = vi.fn(async () => ({ rows: committed ? [{ event_id: `${kind}:new`, kind: "note", at: "2026-11-05T20:00:00Z", details: { body: `Committed ${kind} history` } }] : [], nextBefore: null }));
   const extra = {
     loadCaseHistory,
@@ -143,9 +119,14 @@ it.each(["note", "contact", "outcome", "mention", "assignment", "file"])("refres
   } else {
     const field = container.querySelector(`[name="${kind === "note" ? "note" : "summary"}"]`);
     const form = kind === "outcome" ? container.querySelector("form.gq-write__form--outcome") : field.form;
+    if (kind === "outcome") {
+      fireEvent.change(form.elements.summary, { target: { value: "Settlement recorded" } });
+      fireEvent.click(within(form).getByRole("checkbox"));
+    }
     if (kind === "contact") {
       const contact = container.querySelector('[name="contactedAt"]');
       fireEvent.change(contact, { target: { value: "2026-11-05T12:00" } });
+      fireEvent.change(form.elements.with, { target: { value: "management" } });
     }
     fireEvent.submit(form);
   }
@@ -162,7 +143,7 @@ it("keeps the assignment's save control focused while the assignment is saved (r
   expect(assignCase).toHaveBeenCalledTimes(1);
 });
 
-it("keeps a issue note's save control focused while the note is saved (record 8435)", async () => {
+it("keeps an issue note's save control focused while the note is saved (record 8435)", async () => {
   const addCaseNote = vi.fn(async () => ({}));
   const { container } = await openCoordinator({ addCaseNote, logCaseContact: vi.fn(), recordCaseOutcome: vi.fn(), loadCaseHistory: vi.fn(async () => ({ rows: [], nextCursor: null })) });
   const field = container.querySelector('[name="note"]');
@@ -172,7 +153,7 @@ it("keeps a issue note's save control focused while the note is saved (record 84
   expect(addCaseNote).toHaveBeenCalledTimes(1);
 });
 
-// Record 8435 (review P3-1 of #8887): while one case write runs, every other
+// Record 8435, #8887: while one case write runs, every other
 // case write control on the desk is pending and refuses activation: the
 // status field, Save changes, Log contact and Record outcome send nothing.
 it("refuses the issue desk's other writes while one issue write runs", async () => {
@@ -187,6 +168,7 @@ it("refuses the issue desk's other writes while one issue write runs", async () 
   const factsForm = container.querySelector('[name="status"]').form;
   fireEvent.change(fieldIn(factsForm, "reason"), { target: { value: "Worker update" } });
   const contactForm = container.querySelector('[name="contactedAt"]').form;
+  fireEvent.change(fieldIn(contactForm, "with"), { target: { value: "management" } });
   fireEvent.change(fieldIn(contactForm, "contactedAt"), { target: { value: "2026-08-13T10:30" } });
   fireEvent.change(fieldIn(contactForm, "summary"), { target: { value: "Reviewed deadline" } });
   const outcomeForm = container.querySelector('[name="outcome"]').form;

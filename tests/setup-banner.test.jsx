@@ -10,7 +10,7 @@ import { SetupTwoStepNotice } from "../src/features/orgSetup/SetupTwoStepNotice.
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 const ORG = "a1b2c3d4-0000-4000-8000-000000000001";
-const one = { chapters: [{ id: "example-main", name: "Main Chapter" }] };
+const one = { chapters: [{ id: "example-main", name: "main campaign" }] };
 
 function renderBanner(props, { navigate } = {}) {
   const banner = <SetupBanner organizationId={ORG} organization={one} {...props} />;

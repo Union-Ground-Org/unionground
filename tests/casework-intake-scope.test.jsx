@@ -117,7 +117,7 @@ it.each([false, true])("keeps a replacement API's draft separate (inFlight=%s)",
   }));
 });
 
-it("does not duplicate an uncertain create after switching chapters", async () => {
+it("does not duplicate an uncertain create after switching campaigns", async () => {
   const draft = await mountScope();
   fireEvent.change(titleInput(), { target: { value: "Uncertain A create" } });
   await tick();
@@ -128,7 +128,7 @@ it("does not duplicate an uncertain create after switching chapters", async () =
   await tick(2000);
   expect(draft.saves).toHaveLength(1);
   expect(titleInput()).toHaveValue("");
-  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("We could not confirm that your draft was saved.");
 });
 
 it("never initializes the current intake from a retired asynchronous load", async () => {
@@ -244,7 +244,7 @@ it.each([false, true])("recovers the confirmed row after an uncertain retired cr
   stored = row("server-committed-a", "Transport-uncertain A create", 1);
   await act(async () => saves[0].reject(new Error("Response lost after commit")));
   expect(titleInput()).toHaveValue("Transport-uncertain A create");
-  expect(onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(onNotice).toHaveBeenCalledExactlyOnceWith("We could not confirm that your draft was saved.");
   fireEvent.change(titleInput(), { target: { value: "Edit after recovery" } });
   await tick();
   expect(saves).toHaveLength(2);

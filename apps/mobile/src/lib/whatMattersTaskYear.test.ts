@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { whatMattersCopy } from './whatMattersCopy';
 import { type WhatMattersItem } from './whatMattersShared';
+import { writeSpanishDatesAsAnIphone } from '../testing/iphoneSpanishDates';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it.each([
   ['2024-11-09', 'en', 'Due Nov 9, 2024'],
@@ -12,6 +13,8 @@ it.each([
   ['2026-11-21', 'en', 'Due Nov 21'],
   ['2026-11-21', 'es', 'Vence el 21 nov'],
 ] as const)('names the year of a task due outside this year: %s (%s)', (deadline, language, expected) => {
+  // Record 15653: on an iPhone es-US wrote "nov 9, 2024".
+  writeSpanishDatesAsAnIphone();
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-11-20T17:00:00Z'));
   const item: WhatMattersItem = {

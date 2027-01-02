@@ -1,6 +1,5 @@
 import { navigationLinksCatalogueSpanish } from "./locales/es/namespaces/navigationLinks.js";
-// Web navigation copy: staff desk labels and admin-set custom links
-// (REQ-UG-CUSTOM-NAV-LINKS-20261001), including the admin copy for the four
+// Web navigation copy: staff desk labels and admin-set custom links, including the admin copy for the four
 // `text.navigation.custom_link_*` settings. Split out of the src/lib/i18n.js
 // barrel like requestInvite.js; this file is the ONLY declaration of these keys.
 export const navigationLinksCatalogue = {

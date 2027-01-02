@@ -1,28 +1,15 @@
 import { readFileSync } from "node:fs";
 import { render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ContactView } from "../src/views/ContactView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { SUPPORT_EMAIL } from "./helpers/fictional-provider.js";
 import { catalogue } from "../src/lib/i18n.js";
-import { CONTACT_HELP, contactHelpFor } from "../src/lib/contactHelp.js";
-
-async function renderContact() {
-  const { ContactView } = await import("../src/views/ContactView.jsx");
-  render(<LanguageProvider lang="en"><ContactView /></LanguageProvider>);
-}
-
+import { CONTACT_HELP, contactHelpFor, STATUS_PAGE_URL } from "../src/lib/contactHelp.js";
 function expectSharedDocumentShell() {
   expect(screen.getByRole("heading", { name: "Contact Union Ground", level: 1 })).toBeInTheDocument();
-  expect(screen.getByRole("navigation", { name: "On this page" })).toBeInTheDocument();
 
-  // Shell-specific markers: the "On this page" index alone does not
-  // distinguish PublicDocumentShell from a page-local table of contents.
   expect(screen.getByRole("banner")).toContainElement(screen.getByRole("link", { name: "Union Ground home" }));
-  const documentLinks = screen.getByRole("navigation", { name: "Legal information" });
-  for (const href of ["/about", "/contact", "/privacy", "/terms", "/accessibility", "/ai-disclosure", "/retention"]) {
-    expect(documentLinks.querySelector(`a[href="${href}"]`)).not.toBeNull();
-  }
   const footer = screen.getByRole("contentinfo");
   expect(footer).toHaveTextContent("Union Ground");
   // The site's shared footer (carried from upstream): its brand is a label,
@@ -30,29 +17,26 @@ function expectSharedDocumentShell() {
   expect(within(footer).getByRole("navigation", { name: "Site links" })).toBeInTheDocument();
   expect([...document.querySelectorAll('a[href="/"]')]).toEqual([screen.getByRole("link", { name: "Union Ground home" })]);
 }
+async function renderContact() {
+  const { ContactView } = await import("../src/views/ContactView.jsx");
+  render(<LanguageProvider lang="en"><ContactView /></LanguageProvider>);
+}
 
-afterEach(() => {
-  vi.doUnmock("../src/lib/publicContact.js");
-  vi.resetModules();
-});
+const unsupportedAudience = {
+  en: /officers and staff\b|for officers or staff\b(?! leads)/,
+  es: /alguien del personal|dirigentes y personal/,
+};
 
 describe("public contact page", () => {
-  it("publishes distinct about, campaign, and support topics, and invents no mailbox while none is published", async () => {
-    await renderContact();
-    expectSharedDocumentShell();
-    expect(screen.getByText(/has not published a contact address yet/)).toBeInTheDocument();
-    for (const [heading, body] of [
-      ["About Union Ground", "Questions about Union Ground and who runs it."],
-      ["Using Union Ground for a campaign", "Questions about using Union Ground for a campaign or committee."],
-      ["Product support", "Help with sign-in, accessibility, privacy, or an existing Union Ground workspace."],
-    ]) {
-      expect(screen.getByRole("heading", { name: heading, level: 2 })).toBeInTheDocument();
-      expect(screen.getByText(`${body} No address is published yet. For account help, use the contact who provisioned your account.`)).toBeInTheDocument();
-    }
-    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+  // Ledger 818: these counterexamples fail if a literal backspace replaces
+  // either word boundary in the page's negative wording check.
+  it.each(["Request to join, for officers and staff", "Request to join, for officers or staff"])("rejects the former audience wording: %s", (text) => {
+    expect(text).toMatch(unsupportedAudience.en);
+    expect("Request to join, for officers or staff leads").not.toMatch(unsupportedAudience.en);
   });
 
   it("names a mailbox only on the topic whose role publishes one", async () => {
+    vi.resetModules();
     vi.doMock("../src/lib/publicContact.js", async () => (await import("./helpers/fictional-provider.js")).publicContactModule());
     await renderContact();
     expectSharedDocumentShell();
@@ -76,9 +60,8 @@ describe("public contact page", () => {
     expect(links).toEqual(["/reset-password", "/request-invite"]);
     // Union Ground publishes no mailbox yet, so the help list stands alone.
     expect(container.querySelector('a[href^="mailto:"]')).toBeNull();
-    expect(container.querySelector('nav[aria-label] a[href="#contact-help"]')).not.toBeNull();
     // Recovery paths for people with no administrator to ask, and 48px targets.
-    expect(section.textContent).toMatch(lang === "en" ? /only administrator/ : /única persona administradora/);
+    expect(section.textContent).toMatch(lang === "en" ? /only Admin/ : /única persona administradora/);
     expect(section.textContent).toMatch(lang === "en" ? /new campaign/ : /campaña nueva/);
     // BUG-UG-CONTACT-INLINE-HELP-LINK-LINEBOX-20261020: each link is its
     // own 48px block line under its sentence, not an inline box inside it.

@@ -1,17 +1,22 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { EventAuthoringCard, EventForm, draftFieldError } from "../src/components/EventAuthoringCard.jsx";
+import { EventAuthoringCard, EventForm, draftFieldError, draftFieldsFromForm, formFromDraft } from "../src/components/EventAuthoringCard.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { applyDeviceParityState, deviceParityValue } from "../src/lib/deviceParity.js";
+import { eventModelCatalogue } from "../src/lib/i18n/eventModel.js";
+import { meetingRepeatDates, meetingRepeatProblem } from "../src/lib/meetingRepeat.js";
 import { openPastEvents } from "./helpers/openPastEvents.js";
 
-function setup(lang = "en") {
+function setup(lang = "en", chapterZone) {
   const api = { createEvent: vi.fn().mockResolvedValue({ created: true }), updateEvent: vi.fn() };
   const onNotice = vi.fn();
-  render(<LanguageProvider lang={lang}><EventAuthoringCard events={[]} api={api} onNotice={onNotice} reload={vi.fn()} /></LanguageProvider>);
+  const reload = vi.fn();
+  const zones = chapterZone ? { ready: true, zones: { released: true, organization: { timeZone: "America/New_York" }, chapters: [{ chapterId: "local", timeZone: chapterZone }] } } : null;
+  render(<LanguageProvider lang={lang}><GroupTimeZonesProvider value={zones}><EventAuthoringCard chapterId="local" events={[]} api={api} onNotice={onNotice} reload={reload} /></GroupTimeZonesProvider></LanguageProvider>);
   fireEvent.click(screen.getByRole("button", { name: lang === "en" ? "New meeting" : "Nueva reunión" }));
-  return { api, onNotice };
+  return { api, onNotice, reload };
 }
 
 function fillRequired() {
@@ -31,7 +36,7 @@ describe("new event web name (#9985)", () => {
     ["en", { title: "Title", web: "Web name", starts: "Starts", location: "Location", summary: "Summary", save: "Save",
       taken: "Another meeting already uses this web name. Change the web name and save again." }],
     ["es", { title: "Título", web: "Nombre web", starts: "Comienza", location: "Lugar", summary: "Resumen", save: "Guardar",
-      taken: "Otro reunión ya usa este nombre web. Cambia el nombre web y vuelve a guardar." }],
+      taken: "Otra reunión ya usa este nombre web. Cambia el nombre web y vuelve a guardar." }],
   ])("asks for the title first, fills the web name from it and says when it is taken (%s)", async (lang, labels) => {
     const { api, onNotice } = setup(lang);
     const title = screen.getByLabelText(labels.title);
@@ -50,12 +55,17 @@ describe("new event web name (#9985)", () => {
     fireEvent.change(screen.getByLabelText(labels.location), { target: { value: "Tamarack depot" } });
     fireEvent.change(screen.getByLabelText(labels.summary), { target: { value: "Bring a sign" } });
     api.createEvent.mockRejectedValueOnce(Object.assign(new Error("Create meeting: event id already exists"), { code: "22023" }));
-    fireEvent.click(screen.getByRole("button", { name: labels.save }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(labels.taken));
+    const save = screen.getByRole("button", { name: labels.save });
+    fireEvent.click(save);
+    const alert = await within(save.closest("form")).findByRole("alert");
+    expect(alert).toHaveTextContent(labels.taken);
+    expect(save.parentElement.nextElementSibling).toBe(alert);
+    expect(web).toHaveValue("spring-rally");
+    expect(onNotice).not.toHaveBeenCalled();
     expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ id: "spring-rally", title: "Spring rally at the depot" }));
   });
 
-  // Sol read of e3e54e26 (P1): comparing values let a later title edit
+  // Comparing values let a later title edit
   // overwrite a web name the person had touched. Any change in the field ends
   // the following, whatever the value.
   it("keeps a web name the person cleared on purpose", () => {
@@ -80,23 +90,100 @@ describe("new event web name (#9985)", () => {
     expect(web).toHaveValue("tamarack-picnic");
   });
 
-  it("starts following the title again on a new event", () => {
+  it("starts following the title again on a new meeting", () => {
     setup();
     fireEvent.change(screen.getByLabelText("Web name"), { target: { value: "kept-name" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "New meeting" }));
-    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Fresh event" } });
-    expect(screen.getByLabelText("Web name")).toHaveValue("fresh-event");
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Fresh meeting" } });
+    expect(screen.getByLabelText("Web name")).toHaveValue("fresh-meeting");
   });
 });
+
+it.each([
+  ["en", "Title", "Starts", "Location", "Summary", "Save",
+    "Union Ground is busy right now, so that did not finish. Try again in a moment.", "Meeting created"],
+  ["es", "Título", "Comienza", "Lugar", "Resumen", "Guardar",
+    "Union Ground está ocupado en este momento, así que eso no terminó. Inténtalo de nuevo en un momento.", "Reunión creada"],
+])("keeps a refused primary event save beside its action and retries in %s",
+  async (lang, titleLabel, startsLabel, locationLabel, summaryLabel, saveLabel, failure, success) => {
+    const { api, onNotice, reload } = setup(lang);
+    api.createEvent.mockRejectedValueOnce({ code: "57014", message: "statement timeout" });
+    const title = screen.getByLabelText(titleLabel);
+    const location = screen.getByLabelText(locationLabel);
+    fireEvent.change(title, { target: { value: "Tamarack picnic" } });
+    fireEvent.change(screen.getByLabelText(startsLabel), { target: { value: "2026-11-01T12:30" } });
+    fireEvent.change(location, { target: { value: "Tamarack depot" } });
+    fireEvent.change(screen.getByLabelText(summaryLabel), { target: { value: "Bring a sign" } });
+    const save = screen.getByRole("button", { name: saveLabel });
+    fireEvent.click(save);
+
+    const alert = await within(save.closest("form")).findByRole("alert");
+    expect(alert).toHaveTextContent(failure);
+    expect(save.parentElement.nextElementSibling).toBe(alert);
+    expect(title).toHaveValue("Tamarack picnic");
+    expect(location).toHaveValue("Tamarack depot");
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    fireEvent.click(save);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledExactlyOnceWith(success));
+    expect(api.createEvent).toHaveBeenCalledTimes(2);
+    expect(api.createEvent.mock.calls[1]).toEqual(api.createEvent.mock.calls[0]);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
 describe("event authoring validation feedback", () => {
   const examples = [
     ["en", ["Web name", "Title", "Check-in code (SG-…)", "Monthly dates (including the first)"], "Save",
-      ["Use 3–64 lowercase letters (a–z), digits (0–9), or hyphens", "Use at least 3 characters after trimming spaces at the start and end", "Start with SG- and add 3–12 letters (A–Z or a–z) or digits (0–9)", "Enter a whole number from 1 to 12"]],
+      ["Use 3–64 lowercase letters (a–z), digits (0–9), or hyphens", "Use at least 3 characters after trimming spaces at the start and end", "Start with SG- and add 3–12 letters (A–Z or a–z) or digits (0–9)", "Enter a whole number from 1 to 52"]],
     ["es", ["Nombre web", "Título", "Código de registro (SG-…)", "Fechas mensuales (incluida la primera)"], "Guardar",
-      ["Usa entre 3 y 64 letras minúsculas (a–z), dígitos (0–9) o guiones", "Escribe al menos 3 caracteres sin contar los espacios del principio y del final", "Empieza con SG- y añade entre 3 y 12 letras (A–Z o a–z) o dígitos (0–9)", "Ingresa un número entero del 1 al 12"]],
+      ["Usa entre 3 y 64 letras minúsculas (a–z), dígitos (0–9) o guiones", "Escribe al menos 3 caracteres sin contar los espacios del principio y del final", "Empieza con SG- y añade entre 3 y 12 letras (A–Z o a–z) o dígitos (0–9)", "Ingresa un número entero del 1 al 52"]],
   ];
+
+  it.each([
+    ["en", "Starts", "Monthly dates (including the first)", "Tuesday, Oct 13, 2026, 6:00 PM", "Friday, Nov 13, 2026, 6:00 PM", "Sunday, Dec 13, 2026, 6:00 PM"],
+    ["es", "Comienza", "Fechas mensuales (incluida la primera)", "martes, 13 de oct de 2026, 6:00 p. m.", "viernes, 13 de nov de 2026, 6:00 p. m.", "domingo, 13 de dic de 2026, 6:00 p. m."],
+  ])("previews the actual weekdays and start times before saving in %s", (lang, startsLabel, countLabel, ...dates) => {
+    const { api } = setup(lang);
+    const count = screen.getByLabelText(countLabel);
+    fireEvent.change(screen.getByLabelText(startsLabel), { target: { value: "2026-10-13T18:00" } });
+    fireEvent.change(count, { target: { value: "3" } });
+
+    const zone = "America/New_York";
+    const preview = eventModelCatalogue[lang]["events.repeatDates"].replace("{zone}", zone).replace("{dates}", dates.join(" · "));
+    expect(count).toHaveAccessibleDescription(expect.stringContaining(preview));
+    expect(screen.getByText(preview)).toBeVisible();
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
+  it("shows the scheduled time after a daylight-saving gap, then returns to the original clock time", () => {
+    const start = "2027-02-14T07:30:00Z"; // 2:30 AM in New York before the March change.
+    const times = meetingRepeatDates(start, { occurrences: 3 }, "America/New_York", "en", true);
+    expect(times).toBe("Sunday, Feb 14, 2027, 2:30 AM · Sunday, Mar 14, 2027, 3:30 AM · Wednesday, Apr 14, 2027, 2:30 AM");
+    expect(meetingRepeatDates(start, { occurrences: 3 }, "America/New_York", "en")).toBe(
+      "Sunday, Feb 14, 2027 · Sunday, Mar 14, 2027 · Wednesday, Apr 14, 2027",
+    );
+  });
+
+  it("uses the original day after a short month and clears the preview when the count becomes invalid", () => {
+    setup();
+    const count = screen.getByLabelText("Monthly dates (including the first)");
+    fireEvent.change(screen.getByLabelText("Starts"), { target: { value: "2028-01-31T18:00" } });
+    fireEvent.change(count, { target: { value: "3" } });
+    expect(count).toHaveAccessibleDescription(expect.stringContaining("Tuesday, Feb 29, 2028"));
+    expect(count).toHaveAccessibleDescription(expect.stringContaining("Friday, Mar 31, 2028"));
+
+    fireEvent.change(count, { target: { value: "53" } });
+    expect(screen.queryByText(/Friday, Mar 31, 2028/u)).not.toBeInTheDocument();
+    expect(count).toHaveAccessibleDescription(expect.stringContaining("Enter a whole number from 1 to 52"));
+  });
+
+  it("withholds the series preview when the start or scheduling zone is unavailable", () => {
+    expect(meetingRepeatDates(null, { occurrences: 3 }, "America/New_York", "en")).toBeNull();
+    expect(meetingRepeatDates("2028-01-31T18:00:00Z", { occurrences: 3 }, "Unknown/Zone", "en")).toBeNull();
+  });
 
   it.each(examples)("explains event title, ID, check-in and repeat rules before editing in %s", (lang, labels, _save, rules) => {
     setup(lang);
@@ -117,7 +204,7 @@ describe("event authoring validation feedback", () => {
   it.each(examples)("names the rejected event rules in %s", (lang, labels, save, rules) => {
     const { api } = setup(lang);
     labels.forEach((label, index) => {
-      fireEvent.change(screen.getByLabelText(label), { target: { value: ["reunión-123", " ab ", "SG-１２３", "13"][index] } });
+      fireEvent.change(screen.getByLabelText(label), { target: { value: ["reunión-123", " ab ", "SG-１２３", "53"][index] } });
     });
     fireEvent.click(screen.getByRole("button", { name: save }));
     const alert = screen.getByRole("alert");
@@ -131,13 +218,13 @@ describe("event authoring validation feedback", () => {
     const { api } = setup();
     fillRequired();
     const input = screen.getByLabelText('Monthly dates (including the first)');
-    fireEvent.change(input, { target: { value: '13' } });
+    fireEvent.change(input, { target: { value: '53' } });
     fireEvent.submit(input.closest('form'));
     expect(input).toHaveAttribute('aria-invalid', 'true');
     const ids = input.getAttribute('aria-describedby').split(' ');
     expect(ids).toHaveLength(2);
     expect(ids).toContain(screen.getByRole('alert').id);
-    expect(document.getElementById(ids[0])).toHaveTextContent('Enter a whole number from 1 to 12');
+    expect(document.getElementById(ids[0])).toHaveTextContent('Enter a whole number from 1 to 52');
     expect(api.createEvent).not.toHaveBeenCalled();
   });
 
@@ -146,7 +233,7 @@ describe("event authoring validation feedback", () => {
     // The title comes first, then the web name made from it.
     const names = ["Title", "Web name", "Starts", "Location", "Summary"];
     // The alert renders in its own conditional slot above the fields, so every
-    // field keeps its DOM node and the focused one keeps focus (gate round 2).
+    // field keeps its DOM node and the focused one keeps focus.
     const before = names.map((name) => screen.getByLabelText(name));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const alert = screen.getByRole("alert");
@@ -168,7 +255,7 @@ describe("event authoring validation feedback", () => {
   });
 
   it("brings the alert into view, then focuses the first invalid field without scrolling it away", () => {
-    // Gate round 2 on: on a phone the alert that names the
+    // On a phone the alert that names the
     // missing field sat above the fold while focus scrolled to the field.
     const scrolled = [];
     const original = HTMLElement.prototype.scrollIntoView;
@@ -342,7 +429,7 @@ describe("event authoring validation feedback", () => {
   });
 
   it("drops a field's error when the paired device fills the draft", () => {
-    // Gate round 1 on: the draft is device-parity state, so it
+    // The draft is device-parity state, so it
     // can change without this form's onChange running.
     const empty = { id: "", title: "", startsAt: "", location: "", summary: "", checkInCode: "", isPublic: false, isPublicAcrossAgencies: false };
     const props = { mode: "create", setForm: vi.fn(), onSubmit: vi.fn(), onCancel: vi.fn(), busy: false, chapterName: "Harborview Care United" };
@@ -470,16 +557,16 @@ describe("sharing an event across all agencies", () => {
   it("says who can see it, and cancelling the confirmation keeps sharing off", async () => {
     const { api } = setup();
     fillValid();
-    const box = screen.getByLabelText("Share across all agencies in this organization");
+    const box = screen.getByLabelText("Share with the whole organization");
     expect(screen.getByText("Every signed-in worker of any campaign in this organization, at every agency, can see it and RSVP. It isn't shown to the public or to other organizations.")).toBeInTheDocument();
     fireEvent.click(box);
     expect(box).not.toBeChecked();
-    const confirm = screen.getByRole("group", { name: "Share this meeting across every agency?" });
+    const confirm = screen.getByRole("group", { name: "Share this meeting with the whole organization?" });
     expect(confirm).toHaveTextContent("People outside this organization still can't see it.");
-    // Gate round 2 on PR 4085: a repeated Space must not confirm.
+    // A repeated Space must not confirm.
     expect(within(confirm).getByRole("button", { name: "Keep it off" })).toHaveFocus();
     fireEvent.click(within(confirm).getByRole("button", { name: "Keep it off" }));
-    expect(screen.queryByRole("group", { name: "Share this meeting across every agency?" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Share this meeting with the whole organization?" })).toBeNull();
     expect(box).not.toBeChecked();
     expect(box).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -489,7 +576,7 @@ describe("sharing an event across all agencies", () => {
   it("turns sharing on only after the operator confirms", async () => {
     const { api } = setup();
     fillValid();
-    const box = screen.getByLabelText("Share across all agencies in this organization");
+    const box = screen.getByLabelText("Share with the whole organization");
     fireEvent.click(box);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.createEvent).toHaveBeenCalledTimes(1));
@@ -499,21 +586,21 @@ describe("sharing an event across all agencies", () => {
   it("saves the wider audience once confirmed", async () => {
     const { api } = setup();
     fillValid();
-    const box = screen.getByLabelText("Share across all agencies in this organization");
+    const box = screen.getByLabelText("Share with the whole organization");
     fireEvent.click(box);
-    fireEvent.click(screen.getByRole("button", { name: "Yes, share across all agencies" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, share with the whole organization" }));
     expect(box).toBeChecked();
     expect(screen.getByLabelText("Share with every campaign in this agency")).toBeChecked();
     fireEvent.click(box);
     expect(box).not.toBeChecked();
     fireEvent.click(box);
-    fireEvent.click(screen.getByRole("button", { name: "Yes, share across all agencies" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, share with the whole organization" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ isPublic: true, isPublicAcrossAgencies: true })));
   });
 
   it("restores an already-shared event's audience without a confirmation when re-checked", async () => {
-    // Gate round 1 on PR 4085: re-checking only opened the
+    // Re-checking only opened the
     // confirmation, so a save without confirming unshared the event.
     const shared = {
       id: "town-hall", title: "Town hall", startsAt: "2026-08-14T16:00:00Z", startsLabel: "Aug 14, noon",
@@ -524,13 +611,13 @@ describe("sharing an event across all agencies", () => {
     render(<LanguageProvider lang="en"><EventAuthoringCard events={[shared]} api={api} onNotice={vi.fn()} reload={vi.fn()} /></LanguageProvider>);
     openPastEvents();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const box = screen.getByLabelText("Share across all agencies in this organization");
+    const box = screen.getByLabelText("Share with the whole organization");
     expect(box).toBeChecked();
     fireEvent.click(box);
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     expect(box).toBeChecked();
-    expect(screen.queryByRole("group", { name: "Share this meeting across every agency?" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Share this meeting with the whole organization?" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Location"), { target: { value: "New hall" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.updateEvent).toHaveBeenCalledWith("town-hall", expect.objectContaining({ isPublicAcrossAgencies: null })));
@@ -543,7 +630,7 @@ describe("sharing an event across all agencies", () => {
     fillValid();
     const agency = screen.getByLabelText("Share with every campaign in this agency");
     if (isPublic) fireEvent.click(agency);
-    const box = screen.getByLabelText("Share across all agencies in this organization");
+    const box = screen.getByLabelText("Share with the whole organization");
     fireEvent.click(box);
     act(() => { applyDeviceParityState("admin.eventForm", { ...deviceParityValue("admin.eventForm"), isPublicAcrossAgencies: true, isPublic: true }); });
     expect(box).toBeChecked();
@@ -558,9 +645,9 @@ describe("sharing an event across all agencies", () => {
   it("shows the disclosure and the confirmation in Spanish", () => {
     setup("es");
     expect(screen.getByText(/No se muestra al público ni a otras organizaciones\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Compartir con todas las agencias de esta organización"));
-    const confirm = screen.getByRole("group", { name: "¿Compartir esta reunión con todas las agencias?" });
-    expect(within(confirm).getByRole("button", { name: "Sí, compartir con todas las agencias" })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Compartir con toda la organización"));
+    const confirm = screen.getByRole("group", { name: "¿Compartir esta reunión con toda la organización?" });
+    expect(within(confirm).getByRole("button", { name: "Sí, compartir con toda la organización" })).toBeInTheDocument();
     expect(within(confirm).getByRole("button", { name: "Dejarlo desactivado" })).toBeInTheDocument();
   });
 });
@@ -599,7 +686,7 @@ describe("an id or code with surrounding spaces", () => {
   });
 
   it("drops a rejected code's error once an edit leaves only spaces, and the save agrees", async () => {
-    //  gate round 1 (P3): the draft check cleared this error while Save
+    // The draft check cleared this error while Save
     // still refused the spaces.
     const updateEvent = editMeeting();
     const code = screen.getByLabelText("Check-in code (SG-…)");
@@ -632,7 +719,7 @@ describe("event schedule authoring", () => {
     expect(api.createEvent).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Ends (optional)'), { target: { value: '2026-11-01T13:30' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ endsAt: new Date('2026-11-01T13:30').toISOString() })));
+    await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ endsAt: "2026-11-01T18:30:00.000Z" })));
   });
   it.each(['deadline', 'date_only'])("saves %s with a date and no hour or code", async (kind) => {
     const { api } = setup(); fillRequired();
@@ -643,11 +730,113 @@ describe("event schedule authoring", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ eventKind: kind, eventDate: '2026-11-01', startsAt: null, endsAt: null, checkInCode: '' })));
   });
-  it("sends the finite monthly count with the author's timezone", async () => {
+  it("sends the finite monthly count with the chapter's timezone", async () => {
     const { api } = setup(); fillRequired();
     fireEvent.change(screen.getByLabelText('Monthly dates (including the first)'), { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ occurrences: '3', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })));
+    await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({ occurrences: '3', timezone: "America/New_York" })));
+  });
+  it("uses the chapter clock to preview and save the second Tuesday through an inclusive last date", async () => {
+    const { api } = setup("en", "America/Chicago");
+    fillRequired();
+    fireEvent.change(screen.getByLabelText("Starts"), { target: { value: "2026-10-13T19:00" } });
+    fireEvent.change(screen.getByLabelText("Repeat frequency"), { target: { value: "monthly_nth_weekday" } });
+    fireEvent.change(screen.getByLabelText("End the series"), { target: { value: "through" } });
+    const through = screen.getByLabelText("Last date");
+    fireEvent.change(through, { target: { value: "2026-10-12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose a last date on or after the first meeting.");
+    expect(api.createEvent).not.toHaveBeenCalled();
+    fireEvent.change(through, { target: { value: "2026-12-08" } });
+    expect(through).toHaveAccessibleDescription(expect.stringContaining("Tuesday, Dec 8, 2026, 7:00 PM"));
+    expect(through).toHaveAccessibleDescription(expect.stringContaining("Tuesday, Nov 10, 2026, 7:00 PM"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({
+      repeatFrequency: "monthly_nth_weekday", repeatThrough: "2026-12-08",
+      startsAt: "2026-10-14T00:00:00.000Z", timezone: "America/Chicago",
+    })));
+  });
+  it("counts real fifth weekdays, bounds end-date rules, and keeps the last date in a draft", () => {
+    const zone = "America/New_York";
+    const form = { eventKind: "meeting", startsAt: "2026-09-29T11:00", repeatFrequency: "monthly_nth_weekday", repeatThrough: "2027-03-30" };
+    const fields = draftFieldsFromForm(form, zone);
+    expect(formFromDraft({ id: "fifth", fields }, zone)).toMatchObject(form);
+    expect(meetingRepeatDates(fields.startsAt, fields, zone, "en")).toBe(
+      "Tuesday, Sep 29, 2026 · Tuesday, Dec 29, 2026 · Tuesday, Mar 30, 2027",
+    );
+    const overLimit = { repeatFrequency: "weekly", repeatThrough: "2028-01-01" };
+    expect(meetingRepeatProblem(overLimit, fields.startsAt, zone)).toBe("repeatThroughOverLimit");
+    expect(meetingRepeatProblem({ repeatThrough: "2027-02-30" })).toBe("repeatThrough");
+  });
+  it.each([["1", "Sunday, Mar 14, 2027, 6:00 PM"], ["2", "Sunday, Mar 21, 2027, 6:00 PM"]])(
+    "previews and saves a weekly series with an interval of %s", async (interval, secondDate) => {
+      const { api } = setup();
+      fillRequired();
+      fireEvent.change(screen.getByLabelText("Starts"), { target: { value: "2027-03-07T18:00" } });
+      fireEvent.change(screen.getByLabelText("Repeat frequency"), { target: { value: "weekly" } });
+      const weeks = screen.getByLabelText("Repeat every (weeks)");
+      fireEvent.change(screen.getByLabelText("Dates (including the first)"), { target: { value: "2" } });
+      fireEvent.change(weeks, { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(weeks).toHaveAttribute("aria-invalid", "true");
+      expect(api.createEvent).not.toHaveBeenCalled();
+      fireEvent.change(weeks, { target: { value: interval } });
+      expect(screen.getByText(new RegExp(secondDate))).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.createEvent).toHaveBeenCalledWith(expect.objectContaining({
+        occurrences: "2", repeatFrequency: "weekly", repeatInterval: interval,
+        startsAt: "2027-03-07T23:00:00.000Z", timezone: "America/New_York",
+      })));
+    },
+  );
+  it("explains a skipped first hour in Spanish and previews a valid weekly start", () => {
+    const { api } = setup("es");
+    fireEvent.change(screen.getByLabelText("Título"), { target: { value: "Reunión semanal" } });
+    fireEvent.change(screen.getByLabelText("Lugar"), { target: { value: "Sala" } });
+    fireEvent.change(screen.getByLabelText("Resumen"), { target: { value: "Agenda" } });
+    const start = screen.getByLabelText("Comienza");
+    const frequency = screen.getByLabelText("Frecuencia de repetición");
+    expect(within(frequency).getByRole("option", { name: "Semanal" })).toHaveValue("weekly");
+    fireEvent.change(frequency, { target: { value: "weekly" } });
+    fireEvent.change(screen.getByLabelText("Fechas (incluida la primera)"), { target: { value: "2" } });
+    expect(screen.getByLabelText("Repetir cada (semanas)")).toHaveAccessibleDescription("Ingresa un número entero del 1 al 52.");
+    fireEvent.change(start, { target: { value: "2027-03-14T02:30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Elige una hora que exista en la zona horaria de la campaña.");
+    expect(api.createEvent).not.toHaveBeenCalled();
+    fireEvent.change(start, { target: { value: "2027-03-14T06:30" } });
+    expect(screen.getByText(/domingo, 21 de mar de 2027, 6:30 a. m./u)).toBeVisible();
+    expect(start).not.toHaveAttribute("aria-invalid");
+  });
+  it("keeps a rejected weekly interval marked until the paired draft supplies a valid value", () => {
+    const form = {
+      id: "weekly-meeting", title: "Weekly meeting", startsAt: "2027-03-07T18:00", location: "Hall", summary: "Agenda",
+      eventKind: "meeting", repeatFrequency: "weekly", repeatInterval: "0", occurrences: "2", checkInCode: "",
+    };
+    const props = { mode: "create", setForm: vi.fn(), onSubmit: vi.fn(), onCancel: vi.fn(), busy: false, chapterName: "Tamarack" };
+    const viewForm = (repeatInterval) => (
+      <LanguageProvider lang="en"><EventForm {...props} form={{ ...form, repeatInterval }} t={(key) => key} /></LanguageProvider>
+    );
+    const view = render(viewForm("0"));
+    const interval = screen.getByLabelText("events.repeatWeeks");
+    fireEvent.submit(interval.form);
+    expect(interval).toHaveAttribute("aria-invalid", "true");
+
+    view.rerender(viewForm("53"));
+    expect(interval).toHaveValue(53);
+    expect(interval).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("events.repeatWeeks");
+    expect(props.onSubmit).not.toHaveBeenCalled();
+
+    view.rerender(viewForm("2"));
+    expect(interval).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("keeps the chapter clock and cadence when reopening a weekly draft", () => {
+    const form = { eventKind: "meeting", startsAt: "2027-03-07T18:00", occurrences: "3", repeatFrequency: "weekly", repeatInterval: "2" };
+    const fields = draftFieldsFromForm(form);
+    expect(fields).toMatchObject({ startsAt: "2027-03-07T23:00:00.000Z", repeatFrequency: "weekly", repeatInterval: "2" });
+    expect(formFromDraft({ id: "weekly", fields })).toMatchObject(form);
   });
   it("clears an end without rescheduling the stored seconds", async () => {
     const updateEvent = vi.fn().mockResolvedValue({ updated: true });

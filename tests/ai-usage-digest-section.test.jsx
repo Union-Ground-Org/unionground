@@ -136,7 +136,7 @@ describe("usage digest panel", () => {
 
   it("tells staff when an admin has not turned the digest on", async () => {
     panel({ load: () => Promise.resolve({ enabled: false, digests: [] }) });
-    await screen.findByText("An admin has not turned the usage digest on for this organization.");
+    await screen.findByText("An Admin has not turned the usage digest on for this organization.");
   });
 
   it("hides wording when a stale available response has no publishable data", async () => {

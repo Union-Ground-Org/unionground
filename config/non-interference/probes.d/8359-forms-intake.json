@@ -1,0 +1,56 @@
+{
+  "note": "#8359 staff review: a steward's or intake staff's review of a member's form or report that opens a case, and the steward library's upload, publication and download. Each probe gives the arguments a permitted persona needs to reach the body.",
+  "functions": {
+    "approve_and_open_case(p_form_id uuid, p_note text, p_expected jsonb)": {
+      "reason": "A steward approves a member's submitted grievance form in their chapter and opens it as a case.",
+      "arguments": {
+        "p_form_id": "@b8359i__submittedGrievance",
+        "p_note": null,
+        "p_expected": null
+      }
+    },
+    "complete_steward_library_upload(p_upload_id uuid, p_idempotency_key uuid)": {
+      "reason": "The organization administrator completes their own steward-library upload, which passed inspection.",
+      "arguments": {
+        "p_upload_id": "@b8359s__file",
+        "p_idempotency_key": "b8359066-0000-4000-8000-000000000903"
+      }
+    },
+    "convert_member_intake_report(p_report_id uuid, p_target text, p_space_id uuid)": {
+      "reason": "Chapter intake staff turn a new intake report of their own chapter into a case.",
+      "arguments": {
+        "p_report_id": "@b8359i__intake",
+        "p_target": "case",
+        "p_space_id": null
+      }
+    },
+    "download_steward_library_file(p_file_id uuid)": {
+      "reason": "A steward of the organization downloads an approved, inspected steward-library file.",
+      "arguments": {
+        "p_file_id": "@b8359s__file"
+      }
+    },
+    "open_form_as_case(p_form_id uuid)": {
+      "reason": "A steward opens a member's approved grievance form in their chapter as a case.",
+      "arguments": {
+        "p_form_id": "@b8359i__approvedGrievance"
+      }
+    },
+    "publish_steward_file_to_catalog(p_file_id uuid, p_category text, p_idempotency_key uuid)": {
+      "reason": "Organization staff publish an approved, inspected steward-library file of their organization to the catalog.",
+      "arguments": {
+        "p_file_id": "@b8359s__file",
+        "p_category": "guides",
+        "p_idempotency_key": "b8359066-0000-4000-8000-000000000904"
+      }
+    },
+    "triage_member_intake_report(p_report_id uuid, p_status text, p_assigned_to uuid)": {
+      "reason": "Chapter intake staff mark a new intake report of their own chapter triaged, with no owner.",
+      "arguments": {
+        "p_report_id": "@b8359i__intake",
+        "p_status": "triaged",
+        "p_assigned_to": null
+      }
+    }
+  }
+}

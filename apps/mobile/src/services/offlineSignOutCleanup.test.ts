@@ -173,7 +173,7 @@ describe('durable post-sign-out offline cleanup', () => {
   });
 });
 
-// BUG-UG-OFFLINE-CLEANUP-QUEUED-PENDING-LOSS-20261020 (Grok on #5455): an
+// BUG-UG-OFFLINE-CLEANUP-QUEUED-PENDING-LOSS-20261020 (#5455): an
 // older marker-free cleanup that succeeds after a newer sign-out request was
 // queued must not clear the newer obligation.
 describe('queued sign-out obligations without a durable marker', () => {

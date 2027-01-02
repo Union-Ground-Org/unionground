@@ -1,5 +1,5 @@
 // PostHog error tracking under the same content-free policy as sentryPrivacy.js
-// (owner order, October 27, 2026: PostHog error tracking replaces Sentry).
+// (PostHog error tracking replaces Sentry).
 // Shared by browser, server and React Native. A `$exception` event is rebuilt
 // from an allowlist; every other event on a diagnostics-only surface is dropped,
 // because a key blacklist cannot detect a person's name or grievance in
@@ -303,7 +303,7 @@ export function sanitizePostHogAnalyticsEvent(event, metadata = {}) {
 // captured under ($ug_member, $ug_organization, $ug_generation); a queued or
 // retried event whose capture identity or consent generation no longer
 // matches the current one is dropped, never sent under another member,
-// organization or consent period (#6432 round 3).
+// organization or consent period (#6432).
 export function sanitizePostHogDiagnosticsBatch(batch, metadata = {}) {
   if (!Array.isArray(batch)) return [];
   const analytics = typeof metadata.analyticsIdentity === "function" ? metadata.analyticsIdentity : null;

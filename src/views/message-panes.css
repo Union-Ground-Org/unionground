@@ -1,0 +1,402 @@
+/* Website Messages. Tracks are based on the workspace,
+   not the viewport: the site rail may be open or folded at any size. */
+.message-panes:is(.inbox-screen--split, .ug-msg-app) {
+  display: grid;
+  position: relative;
+  min-inline-size: 0;
+  block-size: max(560px, calc(100dvh - 136px));
+  min-block-size: 0;
+  padding: 0;
+  gap: 0;
+  grid-template: "nav nav nav" auto "list divider reader" minmax(0, 1fr)
+    / var(--list-width) 16px minmax(0, 1fr);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.message-panes[data-layout="columns"] {
+  grid-template: "nav . list divider reader" minmax(0, 1fr)
+    / 200px 8px var(--list-width) 16px minmax(0, 1fr);
+}
+.message-panes[data-layout="columns"][data-details="pinned"] {
+  grid-template: "nav . list divider reader . info" minmax(0, 1fr)
+    / 200px 8px var(--list-width) 16px minmax(0, 1fr) 8px 248px;
+}
+.message-panes[data-layout] > :is(.message-navigation, .inbox-panel, .inbox-detail, .ug-msg-list, .ug-msg-thread, .message-details) {
+  min-inline-size: 0;
+  min-block-size: 0;
+  max-block-size: none;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.message-panes .message-navigation {
+  grid-area: nav;
+  display: flex;
+  padding: 12px;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  max-block-size: 32dvh;
+  margin-block-end: 8px;
+}
+.message-panes .message-navigation h1 {
+  margin: 0;
+  font: 800 20px/1.25 var(--sg-font-family-display);
+}
+.message-panes .message-navigation :is(.inbox-head__actions, .inbox-filters) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+.message-navigation :is(.inbox-head__actions, .inbox-filters) button {
+  min-block-size: 44px;
+  white-space: normal;
+  line-height: 1.25;
+}
+.message-panes[data-layout="columns"] .message-navigation {
+  align-content: start;
+  max-block-size: none;
+  margin: 0;
+}
+.message-panes[data-layout="columns"] .message-navigation :is(.inbox-head__actions, .inbox-filters) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+}
+.message-panes[data-layout="columns"] .message-navigation .inbox-head__action--primary { order: -1; }
+.message-panes[data-layout="columns"] .message-navigation :is(.inbox-head__action, .inbox-filters button) {
+  justify-content: flex-start;
+  border-radius: var(--sg-corner-control);
+  text-align: start;
+  padding: 6px 9px;
+}
+.message-panes[data-layout="columns"] .message-navigation button b { margin-inline-start: auto; }
+.inbox-filters button > svg { display: none; }
+.message-panes[data-layout="columns"] .inbox-filters button > svg { display: block; flex: none; }
+:is(.message-panes, .app-dialog) .inbox-msg--out .connected-actions__trigger {
+  --sg-button-secondary-fill: transparent;
+  --sg-button-secondary-edge: currentColor;
+}
+.message-panes .ug-msg-list-top .ug-msg-find { min-width: 0; }
+.inbox-return { margin-block-start: 8px; }
+.ug-msg-list .inbox-return { margin-inline: 12px; }
+.inbox-return button.inbox-head__action {
+  width: 100%;
+  min-height: 48px;
+  height: auto;
+  padding-block: 8px;
+  justify-content: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+:is(.inbox-head, .ug-msg-list, .reply-threads-page) .inbox-return button.inbox-head__action:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.message-panes :is(.inbox-row__sub, .inbox-row__name, .ug-msg-item .ug-mi-top b) { white-space: normal; overflow-wrap: anywhere; }
+.message-panes .message-navigation button b { flex: none; }
+.message-panes[data-layout="columns"] .message-navigation .inbox-filters button { gap: 4px; padding-inline: 4px; letter-spacing: -.01em; }
+.message-panes .inbox-quick .inbox-quick__chip { padding-inline: 8px; }
+.message-panes .message-navigation .inbox-filters button:not([aria-pressed="true"]) {
+  border: 0;
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+}
+.message-panes .message-navigation .inbox-filters button:not([aria-pressed="true"]):hover {
+  background: var(--sg-light-fill);
+}
+.message-panes .message-navigation .inbox-filters button[aria-pressed="true"] {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  border-color: var(--sg-light-brand);
+}
+.message-panes > :is(.ug-msg-list, .inbox-panel) { grid-area: list; position: static; }
+.message-panes > :is(.ug-msg-thread, .inbox-detail) { grid-area: reader; }
+.message-panes > .message-details { grid-area: info; }
+.message-panes[data-details="overlay"] .message-details { grid-area: reader; z-index: 1; }
+.message-panes[data-details="overlay"] > :is(.inbox-detail, .ug-msg-thread) { visibility: hidden; }
+.message-panes .message-divider {
+  grid-area: divider;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  color: var(--sg-light-ink-2);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.message-divider span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.message-divider:is(:hover, :focus-visible, :active) { background: var(--sg-light-brand-tint); }
+.message-panes :is(.message-divider, .message-details-toggle, .message-details button, .message-list-back):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: -3px;
+}
+.message-panes :is(.inbox-detail__head, .ug-msg-head) {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  flex: none;
+  min-height: 56px;
+  height: auto;
+}
+.message-panes :is(.inbox-detail__head-text, .ug-msg-who) { flex: 1 1 130px; }
+.message-panes :is(.inbox-detail__head-name, .inbox-detail__head-sub, .ug-msg-who h2, .ug-msg-who p) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.message-panes :is(.inbox-detail__body, .ug-msg-host) {
+  padding: 10px 12px;
+  overflow: auto;
+  min-height: 250px;
+}
+/* One conversation, in the wide pane, the phone dialog and the alternate shell
+   alike: the messages are the one part that scrolls, and the message
+   box, Send and a failed send's line stay under them. Where even that does not
+   fit (a very short window, open tools), the panel around it scrolls. */
+.message-thread { display: flex; flex-direction: column; flex: 1 0 auto; min-inline-size: 0; }
+.message-thread > :is(.message-thread__lead, .message-thread__foot) { flex: none; min-inline-size: 0; }
+.message-thread__scroll {
+  position: relative;
+  flex: 1 1 0;
+  min-block-size: 120px;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+.message-thread__scroll .inbox-thread {
+  max-block-size: none;
+  margin: 0;
+  padding: 0 0 8px;
+  overflow: visible;
+  background: transparent;
+}
+.message-thread__scroll .inbox-quick { margin-block: 4px 0; }
+.app-dialog--detail > .app-dialog__body:has(> .message-thread) { display: flex; flex-direction: column; padding: 0; }
+.app-dialog__body > .message-thread > * { padding-inline: 20px; }
+.app-dialog__body > .message-thread > .message-thread__lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  max-block-size: 40dvh;
+  overflow-y: auto;
+  padding-block: 8px;
+}
+.app-dialog__body .message-thread__lead > .message-phone-info[open] { flex-basis: 100%; }
+.app-dialog__body > .message-thread > .message-thread__scroll { background: var(--canvas); padding-block: 12px; }
+.app-dialog__body > .message-thread > .message-thread__foot { padding-block: 0 12px; }
+.message-panes .inbox-quick { flex-wrap: wrap; overflow: visible; flex: none; }
+.inbox-compose-extra summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--sg-light-ink-2);
+}
+.message-panes .inbox-composer { flex: none; align-items: flex-start; flex-wrap: wrap; }
+.message-panes .inbox-composer__fields { flex: 1 1 210px; }
+.message-panes .inbox-composer-tools label { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.message-panes .inbox-visibility { margin-block: 6px; }
+.message-panes .message-list-back { display: none; }
+/* Seen only while the keyboard is on it. */
+.message-skip:not(:focus-visible) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.message-skip:focus-visible {
+  display: block;
+  min-block-size: 48px;
+  margin-block-start: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--sg-light-line-strong);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font: 700 13px/1.25 var(--sg-font-family-body);
+  cursor: pointer;
+}
+:is(.inbox-detail__head-name, .ug-msg-who h2, .message-skip):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.message-panes :is(.message-details-toggle, .message-details header button, .message-list-back) {
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font: 700 13px/1.25 var(--sg-font-family-body);
+  cursor: pointer;
+  gap: 6px;
+}
+.message-panes .message-details-toggle { display: inline-flex; padding: 6px 10px; width: auto; }
+.message-panes :is(.message-details-toggle[aria-expanded="true"], .message-details-toggle:hover, .message-details button:hover, .message-list-back:hover) {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+.message-details > :is(header, div, dl, p) {
+  padding: 16px;
+  border-bottom: 1px solid var(--sg-light-line);
+  margin: 0;
+}
+.message-details header { display: flex; align-items: center; justify-content: space-between; }
+.message-details > header { padding-block: 8px; }
+.message-details__identity { display: grid; gap: 6px; }
+.message-details__identity .inbox-chip { width: 52px; height: 52px; }
+.message-details__identity strong { font-size: 18px; }
+.message-details > :is(p, dl),
+.message-details__identity > span:not(.inbox-chip),
+.message-phone-info {
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.message-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+.message-facts dd { margin: 0; text-align: end; }
+.message-saved { display: grid; gap: 8px; }
+.message-saved button.inbox-head__action { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.message-panes :is(.inbox-head, .ug-msg-list) .connected-reminders-disclosure {
+  margin: 0;
+  font-size: 13px;
+}
+.message-panes .message-navigation > .compass-briefing {
+  min-width: 0;
+  width: 100%;
+}
+.message-navigation .compass-briefing__toggle { flex-wrap: wrap; padding: 8px; gap: 4px; }
+.message-navigation .compass-briefing__body { grid-template-columns: 1fr; }
+.inbox-more {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.inbox-more .connected-reminders-disclosure { flex-basis: 100%; margin: 0; }
+.connected-reminders-disclosure > summary:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+  border-radius: var(--sg-corner-control);
+}
+.inbox-more-toggle { margin-inline-start: auto; }
+.inbox-more .message-workflow-current { margin: 0; }
+.message-panes .inbox-head { padding: 10px 12px; }
+.message-panes .inbox-feed__head { align-items: baseline; flex-wrap: wrap; gap: 4px; padding: 8px 12px; }
+.message-panes .inbox-feed__head > span { flex-shrink: 1; }
+.message-panes .message-workflow-group > h3:not(.sr-only) { padding: 8px 12px 4px; }
+.message-panes .message-workflow-group > h3.sr-only { padding: 0; }
+.message-panes button:is(.inbox-row, .ug-msg-item) {
+  padding: 8px 12px;
+  min-height: 60px;
+  align-items: center;
+  gap: 8px;
+}
+.message-panes :is(.inbox-row__top, .ug-mi-top) { flex-wrap: wrap; row-gap: 2px; }
+.message-panes :is(.inbox-row__preview, .ug-mi-prev) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.message-panes .inbox-row__preview--unread { font-weight: 700; }
+.message-phone-info summary { min-height: 48px; padding: 12px 0; cursor: pointer; }
+.message-panes[data-layout="stack"] {
+  grid-template: "nav" auto "list" minmax(0, 1fr) / minmax(0, 1fr);
+}
+.message-panes[data-layout="stack"][data-view="thread"] {
+  grid-template: "reader" minmax(0, 1fr) / minmax(0, 1fr);
+}
+.message-panes[data-layout="stack"][data-view="thread"] :is(.message-navigation, .inbox-panel, .ug-msg-list),
+.message-panes[data-layout="stack"][data-view="list"] :is(.ug-msg-thread, .inbox-detail:has(.inbox-detail__empty)) { display: none; }
+.message-panes[data-layout="stack"] .message-list-back { display: inline-flex; }
+.inbox-detail__task > .inbox-start { max-inline-size: 640px; }
+.inbox-detail__task > .inbox-start .inbox-empty--start { border-bottom: 0; padding: 0; }
+.message-panes[data-layout="stack"] .message-navigation { max-block-size: 35dvh; }
+.message-panes:not([data-layout="columns"]) .message-navigation .inbox-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  width: 100%;
+  padding-block: 4px;
+}
+.message-panes:not([data-layout="columns"]) .message-navigation .inbox-filters button {
+  flex: none;
+}
+.message-panes .message-navigation .inbox-head__actions:empty { display: none; }
+.message-panes .message-detail-actions button { min-height: 44px; }
+/* On a phone Send sits beside the message box, so the box, Send and a failure
+   stay in view together; everything else about the message goes under them. */
+@media (max-width: 600px) {
+  .message-thread > .message-thread__foot > form.inbox-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; }
+  .message-thread__foot .inbox-composer__fields { display: contents; }
+  .message-panes .message-thread__scroll .inbox-quick { flex-wrap: nowrap; overflow-x: auto; }
+  .message-thread__foot .inbox-composer__fields > * { grid-column: 1 / -1; min-inline-size: 0; }
+  .message-thread__foot .inbox-composer__fields > [name="message"] { grid-area: 1 / 1; inline-size: 100%; }
+  .message-thread__foot .inbox-composer > .inbox-send { grid-area: 1 / 2; }
+}
+/* A short screen gives the little room it has to the messages. */
+@media (max-height: 640px) {
+  .app-dialog__body > .message-thread > .message-thread__lead { padding-block: 2px; }
+  .message-thread__foot .inbox-visibility { margin-block: 4px 0; }
+  .message-thread > .message-thread__foot > form.inbox-composer { margin-block-start: 6px; padding-block-start: 6px; }
+}
+/* 200% zoom: the box and Send stay in view, the messages keep a smaller strip. */
+@media (max-height: 480px) {
+  .message-thread__scroll { min-block-size: 72px; }
+}
+.app-dialog__body:has(> .message-thread) > .cwk-workspace__guard--dialog { flex: none; margin: 12px 20px; }
+@media (max-width: 767px) {
+  .message-panes[data-layout="stack"][data-view="list"] { height: auto; grid-template-rows: auto auto; }
+  .message-panes[data-layout="stack"] .message-navigation { max-block-size: none; }
+  /* Conversations come first on a phone: the page's own explainer
+     already says what it is for, and the All filter carries the total. */
+  .inbox-screen:not(.message-panes) .fern-inbox__lede { display: none; }
+  .inbox-feed__head.inbox-feed__head--all {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .inbox-head__row.inbox-head__row > .inbox-head__actions { width: 100%; }
+  .sg-app.sg-app .inbox-head__row.inbox-head__row button.inbox-head__action { padding-inline: 12px; }
+  .message-navigation.inbox-head__row > .ug-crumbs { flex-basis: 100%; }
+  .message-panes .message-navigation.inbox-head__row { gap: 8px; }
+  /* The alternate shell's open conversation fills the screen above its tab bar. */
+  .message-panes.ug-msg-app[data-layout="stack"][data-view="thread"] {
+    height: calc(100dvh - 92px);
+    min-block-size: 0;
+    scroll-margin-block-start: 8px;
+  }
+  .message-panes[data-layout] :is(.message-navigation button, .message-details-toggle, .message-details button, .message-list-back, .inbox-quick__chip),
+  .app-dialog .inbox-quick .inbox-quick__chip,
+  .message-phone-info .message-saved button {
+    min-height: 48px;
+    min-width: 48px;
+  }
+}

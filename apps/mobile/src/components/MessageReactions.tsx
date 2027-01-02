@@ -1,6 +1,7 @@
+import { ReasonedPressable } from './ReasonedPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from './Text';
 import Svg, { Circle, Line, Path, Polygon, Rect } from 'react-native-svg';
 import { REACTION_ARTWORK } from '../../../../src/features/messaging/reactionArtwork.js';
@@ -27,7 +28,7 @@ function Shape({ tag, attrs }: { tag: string; attrs: Record<string, string> }) {
 // In a chip, drawn artwork (a compact mark in its 52 box) and emoji glyphs are
 // sized to read as the same optical size beside a 14 pt label, and grow with
 // it up to the chip's text cap.
-function MessageReactionIcon({ kind, glyph, chip = false, scale = 1 }: { kind: string; glyph?: string; chip?: boolean; scale?: number }) {
+export function MessageReactionIcon({ kind, glyph, chip = false, scale = 1 }: { kind: string; glyph?: string; chip?: boolean; scale?: number }) {
   const art = REACTION_ARTWORK[kind];
   const size = chip ? Math.round(22 * scale) : 28;
   if (!art) return <Text accessible={false} maxFontSizeMultiplier={chip ? CHIP_TEXT_CAP : undefined} style={chip ? styles.chipGlyph : styles.legacy}>{glyph}</Text>;
@@ -46,8 +47,8 @@ type Reaction = { kind: string; glyph?: string; emoji?: string; mine?: boolean; 
 // 36 pt pill with a hairline edge inside a full-height target, the secondary
 // fill marking your own (App Store capture review, Nov 7, 2026). The picker
 // keeps its larger choice buttons.
-export function MessageReactionButton({ entry, disabled = false, onPress, showCount = false, chip = false }: {
-  entry: Reaction; disabled?: boolean; onPress: () => void; showCount?: boolean; chip?: boolean;
+export function MessageReactionButton({ entry, disabled = false, disabledReason, onPress, showCount = false, chip = false }: {
+  entry: Reaction; disabled?: boolean; disabledReason?: string; onPress: () => void; showCount?: boolean; chip?: boolean;
 }) {
   const theme = useTheme();
   const { language, t } = useNativeUi();
@@ -59,7 +60,7 @@ export function MessageReactionButton({ entry, disabled = false, onPress, showCo
     if (reducedMotion) { scale.stopAnimation(); scale.setValue(1); }
     return () => scale.stopAnimation();
   }, [reducedMotion, scale]);
-  const label = messageReactionLabel(entry.kind, language);
+  const label: string = messageReactionLabel(entry.kind, language);
   function press() {
     if (reducedMotion || disabled) return;
     scale.stopAnimation();
@@ -73,10 +74,10 @@ export function MessageReactionButton({ entry, disabled = false, onPress, showCo
       Animated.timing(scale, { toValue: 1, duration: 132, useNativeDriver: true }),
     ]).start();
   }
-  return <Pressable accessibilityRole="button"
+  return <ReasonedPressable accessibilityRole="button"
     accessibilityLabel={showCount ? `${label}: ${entry.count ?? 0}` : label}
     accessibilityHint={entry.mine ? t('Removes your reaction.') : t('Adds your reaction.')}
-    accessibilityState={{ selected: Boolean(entry.mine), disabled }} disabled={disabled}
+    accessibilityState={{ selected: Boolean(entry.mine), disabled }} disabled={disabled} disabledReason={disabledReason ?? t('Wait for the current action to finish.')} reasonShown={Boolean(disabledReason)}
     onPressIn={press} onPressOut={release} onPress={onPress}
     style={chip ? [styles.chipTarget, { minHeight: chipTargetHeight(textScale) }] : [styles.button, { borderColor: entry.mine ? theme.primary : theme.border, backgroundColor: entry.mine ? theme.secondary : theme.card }]}>
     <Animated.View pointerEvents="none" style={[chip ? [styles.chip, entry.mine ? styles.chipMine : null, { minHeight: chipHeight(textScale), gap: Math.round(4 * textScale), paddingHorizontal: Math.round(8 * textScale), borderColor: entry.mine ? theme.primary : theme.border, backgroundColor: entry.mine ? theme.secondary : theme.card }] : styles.contents, { transform: [{ scale }] }]}>
@@ -85,7 +86,30 @@ export function MessageReactionButton({ entry, disabled = false, onPress, showCo
       {showCount && chip ? <Text accessible={false} maxFontSizeMultiplier={CHIP_TEXT_CAP} style={[styles.chipCount, { color: entry.mine ? theme.secondaryForeground : theme.foreground }]}>{String(entry.count ?? 0)}</Text> : null}
       {showCount && !chip ? <NumberFlow decorative value={String(entry.count ?? 0)} style={{ color: entry.mine ? theme.secondaryForeground : theme.foreground }} /> : null}
     </Animated.View>
-  </Pressable>;
+  </ReasonedPressable>;
+}
+
+// #13576: in a conversation between two people
+// reactions show as one small mark on the bubble's corner (in the row of
+// BubbleCornerMarks), not a row of chips under it. The mark only shows; reacting, and taking a reaction back, is in
+// the message's menu (press and hold, or the screen reader's actions), and the
+// message's own spoken name carries the reactions (`reactionMarkLabel`).
+export function ReactionCornerMark({ entries }: { entries: readonly Reaction[] }) {
+  const theme = useTheme();
+  const shown = entries.filter((entry) => (entry.count ?? 0) > 0);
+  if (!shown.length) return null;
+  const total = shown.reduce((sum, entry) => sum + (entry.count ?? 0), 0);
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
+    style={[styles.cornerMark, { backgroundColor: theme.card, borderColor: theme.border }]}>
+    {shown.slice(0, 3).map((entry) => <MessageReactionIcon key={entry.kind} kind={entry.kind} glyph={entry.glyph ?? entry.emoji} chip scale={0.8} />)}
+    {total > 1 ? <Text accessible={false} maxFontSizeMultiplier={CHIP_TEXT_CAP} style={[styles.cornerCount, { color: theme.foreground }]}>{String(total)}</Text> : null}
+  </View>;
+}
+
+/** The reactions as words for a message's spoken name, or '' when it has none. */
+export function reactionMarkLabel(entries: readonly Reaction[] | undefined, language: 'en' | 'es'): string {
+  return (entries ?? []).filter((entry) => (entry.count ?? 0) > 0)
+    .map((entry) => `${messageReactionLabel(entry.kind, language)} ${entry.count ?? 0}`).join(', ');
 }
 
 // The add-reaction control as the same quiet chip: a "+" and a smile on the
@@ -98,15 +122,15 @@ export function AddReactionChip({ accessibilityLabel, expanded, disabled = false
   const { t } = useNativeUi();
   const { fontScale } = useWindowDimensions();
   const scale = Math.min(fontScale, CHIP_TEXT_CAP);
-  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityHint={t('Opens the reaction choices.')}
-    accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={onPress} style={[styles.chipTarget, styles.addTarget, { minHeight: chipTargetHeight(scale) }]}>
+  return <ReasonedPressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityHint={t('Opens the reaction choices.')}
+    accessibilityState={{ expanded, disabled }} disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={onPress} style={[styles.chipTarget, styles.addTarget, { minHeight: chipTargetHeight(scale) }]}>
     {({ pressed }) => <View style={[styles.chip, styles.addChip, expanded ? styles.chipMine : null, { width: Math.round(56 * scale), minHeight: chipHeight(scale), gap: Math.round(2 * scale), backgroundColor: pressed ? theme.muted : theme.card, borderColor: expanded ? theme.primary : theme.border }]}>
       {expanded ? <Ionicons name="close" size={Math.round(18 * scale)} color={theme.secondaryForeground} /> : <>
         <Ionicons name="add" size={Math.round(18 * scale)} color={theme.secondaryForeground} />
         <Ionicons name="happy-outline" size={Math.round(18 * scale)} color={theme.secondaryForeground} />
       </>}
     </View>}
-  </Pressable>;
+  </ReasonedPressable>;
 }
 
 export function MessageReactionPicker({ mine = [], disabled = false, onReact }: {
@@ -117,11 +141,12 @@ export function MessageReactionPicker({ mine = [], disabled = false, onReact }: 
   return <View>
   <View style={styles.choices} accessibilityLabel={t('Reaction choices')}>
     {MESSAGE_REACTION_CHOICES.map((choice) => <MessageReactionButton key={choice.kind}
-      entry={{ ...choice, mine: mine.includes(choice.kind) }} disabled={disabled} onPress={() => onReact(choice.kind)} />)}
+      entry={{ ...choice, mine: mine.includes(choice.kind) }} disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => onReact(choice.kind)} />)}
   </View>
+  {disabled ? <Text>{t('Wait for the current action to finish.')}</Text> : null}
   {legacy.length > 0 && <View style={styles.choices} accessibilityLabel={t('Your earlier reactions')}>
     {legacy.map((entry) => (
-      <MessageReactionButton key={entry.kind} entry={{ ...entry, mine: true }} disabled={disabled} onPress={() => onReact(entry.kind)} />
+      <MessageReactionButton key={entry.kind} entry={{ ...entry, mine: true }} disabled={disabled} disabledReason={t('Wait for the current action to finish.')} onPress={() => onReact(entry.kind)} />
     ))}
   </View>}
   </View>;
@@ -146,4 +171,7 @@ const styles = StyleSheet.create({
   chipGlyph: { fontSize: 15, lineHeight: 19 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   legacy: { fontSize: 22 },
+  // One of the bubble's corner marks (BubbleMarks.tsx places the row).
+  cornerMark: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 24, paddingHorizontal: 6, borderRadius: radii.pill, borderWidth: StyleSheet.hairlineWidth },
+  cornerCount: { fontSize: 12, lineHeight: 16, ...typeface.control },
 });

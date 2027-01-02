@@ -5,15 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { Button } from "../src/components/Button.jsx";
 import { Field } from "../src/components/Field.jsx";
 import { Chip } from "../src/components/Chip.jsx";
-import { SegmentedControl } from "../src/components/SegmentedControl.jsx";
-import { FilterPills } from "../src/components/FilterPills.jsx";
 import { Pager } from "../src/components/Pager.jsx";
 import { PageHeader } from "../src/components/PageHeader.jsx";
 import { TrackerRow } from "../src/components/TrackerRow.jsx";
 import { TrackerStageGroup } from "../src/components/TrackerStageGroup.jsx";
 import { RoutedTabLink } from "../src/components/WorkspacePages.jsx";
 
-const options = [{ value: "all", label: "All", count: 4 }, { value: "open", label: "Open", count: 2 }];
 
 describe("shared component contracts", () => {
   it("Button exposes its action, icon, link, busy and disabled states", async () => {
@@ -52,19 +49,6 @@ describe("shared component contracts", () => {
     expect(screen.getByText("Late")).toHaveClass("sg-chip--bad");
     const { container } = render(<Field label="Name"><input /></Field>);
     expect(within(container).getByRole("textbox", { name: "Name" })).toBeInTheDocument();
-  });
-
-  it("SegmentedControl and FilterPills have named groups and pressed states", () => {
-    const changeView = vi.fn(); const changeFilter = vi.fn();
-    render(<><SegmentedControl label="View" options={options} value="all" onChange={changeView} /><FilterPills label="Filter" options={options} value="open" onChange={changeFilter} /></>);
-    const view = screen.getByRole("group", { name: "View" });
-    const filter = screen.getByRole("group", { name: "Filter" });
-    expect(within(view).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(filter).getByRole("button", { name: "Open 2" })).toHaveAttribute("aria-pressed", "true");
-    const target = within(view).getByRole("button", { name: "Open" }); target.focus();
-    expect(document.activeElement).toBe(target);
-    fireEvent.click(target); expect(changeView).toHaveBeenCalledWith("open");
-    fireEvent.click(within(filter).getByRole("button", { name: "All 4" })); expect(changeFilter).toHaveBeenCalledWith("all");
   });
 
   it("Pager names the range, moves pages, preserves focus, and retries a failed load", () => {

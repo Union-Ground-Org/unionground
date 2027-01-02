@@ -6,8 +6,16 @@ import {
 import type { MobileSessionWriter } from './supabase';
 
 export type ConnectionRpcClient = {
-  rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }>;
+  rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown; status?: number }>;
 };
+
+export class ConnectionHandshakeSignInRefused extends Error {
+  constructor() {
+    super('The service refused the agreement request’s sign-in.');
+    this.name = 'ConnectionHandshakeSignInRefused';
+  }
+}
+
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid_connection_response');
   return value as Record<string, unknown>;
@@ -62,7 +70,12 @@ export function createMobileConnectionAdapter(writer: MobileSessionWriter, clien
     if (!canReadConnections(actor)) throw Object.assign(new Error('not_authorized'), { code: '42501' });
     if (!client) throw new Error('connection_service_unavailable');
     const transport = ['get_chapter_connection_workspace', 'list_chapter_connection_profiles'].includes(name) ? client : await writer.client();
-    const { data, error } = await transport.rpc(name, { p_selected_hat: actor.selectedHat, ...args });
+    const { data, error, status } = await transport.rpc(name, { p_selected_hat: actor.selectedHat, ...args });
+    const code = optionalObject(error).code;
+    if (name === 'request_chapter_connection_handshake' && status === 401 &&
+      (code === 'PGRST301' || code === 'PGRST302' || code === 'PGRST303')) {
+      throw new ConnectionHandshakeSignInRefused();
+    }
     if (error) throw error;
     return object(data);
   };

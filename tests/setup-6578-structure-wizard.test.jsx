@@ -41,18 +41,22 @@ describe("structure wizard blocking reason", () => {
   it("names the blocking fields on a blank form instead of pointing at highlights", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("radio", { name: "Build my own" }));
-    expect(reason()).toHaveTextContent("Fix these before you check or create: Organization name at the top of your chart, Your name, and Authority.");
+    expect(screen.getByText("Fix these before you check or create: Organization name at the top of your chart, Your name, and Authority.")).toBeVisible();
     expect(document.body.textContent).not.toContain("highlighted");
   });
 
-  it("says the list is empty once the fields are filled, and the Check button points at it", async () => {
+  it("explains how to fill the empty list before offering Check or Create", async () => {
     renderPage("en", "Example Admin");
     fireEvent.click(await screen.findByRole("radio", { name: "Build my own" }));
     fireEvent.change(screen.getByLabelText("Organization name at the top of your chart"), { target: { value: "Example Workers Local 1" } });
     fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "The members elected me president" } });
-    const check = screen.getByRole("button", { name: "Check 0 items" });
-    expect(check).toBeDisabled();
-    expect(document.getElementById(check.getAttribute("aria-describedby"))).toHaveTextContent("Add at least one campaign or office before you check or create.");
+    // #12775 (U02-23): the empty list keeps its actions, disabled, with the reason.
+    const reason = "Add at least one campaign or office before you check or create.";
+    for (const name of ["Check the list", "Create campaigns and offices"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+      expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(reason);
+    }
+    expect(screen.getByText(reason)).toBeVisible();
   });
 
   it("marks a flagged row and attestation field invalid and names them", async () => {
@@ -75,7 +79,7 @@ describe("structure wizard blocking reason", () => {
   it("names the blocking fields in Spanish", async () => {
     renderPage("es");
     fireEvent.click(await screen.findByRole("radio", { name: "Crear la mía desde cero" }));
-    expect(reason().textContent).toMatch(/^Corrige esto antes de revisar o crear: Nombre de la organización en la parte superior de tu organigrama, Tu nombre y Autoridad\.$/);
+    expect(screen.getByText("Corrige esto antes de revisar o crear: Nombre de la organización en la parte superior de tu organigrama, Tu nombre y Autoridad.")).toBeVisible();
   });
 
   it("gives a flagged field the visible error style", () => {

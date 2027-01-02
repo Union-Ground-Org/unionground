@@ -11,7 +11,7 @@ import { ageRuleFor } from '../../../../src/lib/residenceRegions.js';
 // list the server records) cannot finish account creation. Every other outcome
 // (declined, verification required, not eligible, unavailable, or a range that
 // does not settle the 18 question) leaves the existing self-attested 18-or-older
-// rule in charge; what to do beyond that is an owner decision, not this module's.
+// rule in charge; what to do beyond that is the operator's to decide, not this module's.
 
 export type StoreAgeSignalPlatform = 'ios' | 'android';
 

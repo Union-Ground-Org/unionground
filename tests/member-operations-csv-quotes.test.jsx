@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { t as translate } from "../src/lib/i18n.js";
 import { MemberOperations } from "../src/features/memberOperations/MemberOperations.jsx";
 import { parseMemberOperationsCsv } from "../src/features/memberOperations/csv.js";
 
@@ -34,6 +36,7 @@ describe("member CSV closing quotes", () => {
     ].join(eol) + (terminated ? eol : "");
     expect(parseMemberOperationsCsv(source)).toEqual({
       headers: ["email", "department", "notes"],
+      names: { email: "email", department: "department", notes: "notes" },
       rows: [
         { email: "member@example.test", department: "Finance, Payroll", notes: 'Said "hello"' },
         { email: "second@example.test", department: `First${eol}Second`, notes: "ordinary" },
@@ -42,7 +45,11 @@ describe("member CSV closing quotes", () => {
     });
   });
 
-  it("clears a valid preview and prevents staging after a malformed upload", async () => {
+  it.each([
+    ["en", "A quoted CSV field has an extra or missing quote. Fix the quotes and choose the file again."],
+    ["es", "Un campo del CSV tiene comillas de más o de menos. Corrige las comillas y vuelve a elegir el archivo."],
+  ])("localizes malformed CSV and prevents staging (%s)", async (lang, message) => {
+    const t = (key, vars) => translate(lang, key, vars);
     const actor = {
       userId: "11111111-1111-4111-8111-111111111111",
       selectedOrganizationId: "22222222-2222-4222-8222-222222222222",
@@ -52,9 +59,9 @@ describe("member CSV closing quotes", () => {
       state: "ready", organizationId: actor.selectedOrganizationId,
       directory: { items: [], nextCursor: null }, campaigns: [], imports: [], deliveryConfigured: false,
     }, error: null })) };
-    const { container } = render(<MemberOperations actor={actor} client={client} />);
-    await screen.findByRole("heading", { name: "Worker directory" });
-    fireEvent.click(screen.getByRole("button", { name: "Imports" }));
+    const { container } = render(<LanguageProvider lang={lang}><MemberOperations actor={actor} client={client} /></LanguageProvider>);
+    await screen.findByRole("heading", { name: t("memberOperations.directory.title") });
+    fireEvent.click(screen.getByRole("button", { name: t("memberOperations.tab.imports") }));
     const input = container.querySelector('input[type="file"]');
     const upload = (source) => {
       const file = new File([source], "members.csv", { type: "text/csv" });
@@ -62,14 +69,22 @@ describe("member CSV closing quotes", () => {
       fireEvent.change(input, { target: { files: [file] } });
     };
     upload("email,department\nmember@example.test,Finance");
-    await screen.findByText("1 row ready to upload and check.");
-    expect(screen.getByRole("button", { name: "Upload 1 row for checking" })).toBeEnabled();
+    await screen.findByText(t("memberOperations.imports.rowsReady.one", { count: 1 }));
+    expect(screen.getByRole("button", { name: t("memberOperations.imports.stage.one", { count: 1 }) })).toBeEnabled();
     upload('email,department\nmember@example.test,Finance\nsecond@example.test,"Finance"Payroll');
-    await screen.findByText("Malformed CSV quote");
-    const stage = screen.getByRole("button", { name: "Upload rows for checking" });
+    expect(await screen.findByText(message)).toHaveAttribute("aria-live", "polite");
+    expect(screen.queryByText("Malformed CSV quote")).not.toBeInTheDocument();
+    const stage = screen.getByRole("button", { name: t("memberOperations.imports.stage.none") });
     expect(stage).toBeDisabled();
     fireEvent.click(stage);
     expect(client.rpc.mock.calls.filter(([name]) => name === "stage_member_operations_import")).toEqual([]);
-    expect(screen.queryByText(/ready to upload and check/)).not.toBeInTheDocument();
+    expect(screen.queryByText(t("memberOperations.imports.rowsReady.one", { count: 1 }))).not.toBeInTheDocument();
+
+    const unreadable = new File([], "unreadable.csv", { type: "text/csv" });
+    const raw = "Browser could not access /private/roster.csv";
+    Object.defineProperty(unreadable, "text", { value: vi.fn().mockRejectedValue(new Error(raw)) });
+    fireEvent.change(input, { target: { files: [unreadable] } });
+    expect(await screen.findByText(t("memberOperations.errors.csvRead"))).toHaveAttribute("aria-live", "polite");
+    expect(screen.queryByText(raw)).not.toBeInTheDocument();
   });
 });

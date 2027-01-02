@@ -8,9 +8,9 @@ import type { RetainedDraft, RetainedOutcome } from '../lib/retainedDraft';
 // settled. The handlers' own guards and continuations stay the production ones.
 export function retainedDraftStub<T>(value: T, settled: (outcome: RetainedOutcome) => void = () => {}): RetainedDraft<T> {
   return {
-    shown: true, checkFailed: false, value, stale: false, pending: false, failed: null,
+    shown: true, checkFailed: false, readFailure: false, value, stale: false, pending: false, acknowledged: false, restored: false, failed: null, unanswered: false, isUnanswered: () => false,
     set: () => {}, discard: () => {}, refused: () => {},
-    begin: () => ({ value, key: 'attempt-key', settle: (outcome: RetainedOutcome) => { settled(outcome); return true; } }),
+    begin: () => ({ value, key: 'attempt-key', isRetained: () => true, settle: (outcome: RetainedOutcome) => { settled(outcome); return true; } }),
   };
 }
 

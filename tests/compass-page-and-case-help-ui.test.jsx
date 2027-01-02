@@ -15,7 +15,7 @@ const sourceRows = (label = "Sources") => within(screen.getByRole("list", { name
 
 const CASE = "51002400-0000-4000-8000-000000000301";
 
-describe("Ask Compass about this case", () => {
+describe("Ask the Guide about this issue", () => {
   it("asks one fixed question, shows the answer with its sources and says it is not saved", async () => {
     const ask = vi.fn().mockResolvedValue({ answer: "Your case is at Step 2.", sources: [{ id: "kb:1", title: "Grievance steps", ref: "Article 12" }] });
     render(<LanguageProvider lang="en"><CompassCaseHelp caseId={CASE} ask={ask} /></LanguageProvider>);
@@ -52,7 +52,7 @@ describe("case help refusals", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(t("en", key));
   });
 
-  it("lets the member cancel keeping the answer as a case note, and says so when saving fails", async () => {
+  it("lets the worker cancel keeping the answer as a case note, and says so when saving fails", async () => {
     const ask = vi.fn().mockResolvedValue({ answer: "Step 2 next.", sources: [{ id: "kb:3", title: "Grievance steps", ref: "County CBA 2025-2028 · Article 14" }] });
     const onAddNote = vi.fn().mockRejectedValue(new Error("offline"));
     render(<LanguageProvider lang="en"><CompassCaseHelp caseId={CASE} ask={ask} onAddNote={onAddNote} /></LanguageProvider>);
@@ -84,8 +84,8 @@ describe("case help refusals", () => {
 describe("Compass page-aware toggle", () => {
   it("sends the page key while on, nothing when turned off, and hides behind figures mode", async () => {
     const onSend = vi.fn().mockResolvedValue(null);
-    render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={onSend} pageHelp={{ key: "rights", label: "Know your rights" }} staffDataAvailable /></LanguageProvider>);
-    const toggle = screen.getByRole("button", { name: t("en", "compass.page.toggle", { page: "Know your rights" }) });
+    render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={onSend} pageHelp={{ key: "rights", label: "Organizing rights" }} staffDataAvailable /></LanguageProvider>);
+    const toggle = screen.getByRole("button", { name: t("en", "compass.page.toggle", { page: "Organizing rights" }) });
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     const input = screen.getByRole("textbox", { name: t("en", "compass.askAria") });
     fireEvent.change(input, { target: { value: "How do I file a grievance?" } });
@@ -96,7 +96,7 @@ describe("Compass page-aware toggle", () => {
     fireEvent.click(screen.getByRole("button", { name: t("en", "guide.send") }));
     await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("How do I file a grievance?", null, [], undefined));
     fireEvent.click(screen.getByRole("button", { name: t("en", "compass.numbers.toggle") }));
-    expect(screen.queryByRole("button", { name: t("en", "compass.page.toggle", { page: "Know your rights" }) })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("en", "compass.page.toggle", { page: "Organizing rights" }) })).toBeNull();
   });
 
   it("is absent without page help", () => {

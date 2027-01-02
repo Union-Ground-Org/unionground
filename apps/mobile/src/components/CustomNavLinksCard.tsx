@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 
-import { Body, Button, Heading, Notice } from './ui';
+import { Body, Heading, Notice } from './ui';
+import { HomeAccountButton as Button } from '../features/HomeAccountButton';
 import { customLinkHost, type CustomNavLink } from '../lib/customNavLinks';
 import { loadMobileCustomNavLinks } from '../services/customNavLinks';
 import { useNativeUi } from '../lib/useNativeUi';

@@ -35,7 +35,7 @@ function renderModal({ taskId = "task-demo-1", task: taskPatch = {}, ...override
     task: { ...data.tasks.find((item) => item.id === taskId), ...taskPatch },
     chapterId: data.member.chapterId,
     assignees: data.taskAssignees,
-    workstreamNames: ["Bargaining", "Chapter", "Communications", "Grievances", "Organizing", "Safety"],
+    workstreamNames: ["Bargaining", "Campaign", "Communications", "Grievances", "Organizing", "Safety"],
     memberId: data.member.id,
     messages: data.taskMessages,
     creatorName: "Maria Santos",
@@ -75,6 +75,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("loads and restores archived parts from the task modal in Spanish", async () => {
+  const part = { id: "archived-part", kind: "link", title: "Acta" };
+  const load = vi.fn(async () => ({ tasks: [part], nextCursor: null }));
+  const restore = vi.fn(async () => ({ restored: true }));
+  renderModal({ onLoadArchivedParts: load, onRestoreArchivedPart: restore }, "es");
+  fireEvent.click(screen.getByRole("button", { name: "Adjuntos" }));
+  const archive = screen.getByRole("button", { name: "Elementos archivados de la tarea" });
+  fireEvent.click(archive);
+  const item = await screen.findByRole("button", { name: "Restaurar Acta" });
+  expect(load).toHaveBeenCalledExactlyOnceWith("task-demo-1", null);
+  expect(screen.getByText("Vínculo a un registro · Acta")).toBeInTheDocument();
+  fireEvent.click(item);
+  await waitFor(() => expect(item).not.toBeInTheDocument());
+  expect(restore).toHaveBeenCalledExactlyOnceWith("task-demo-1", part);
+});
+
 describe("dependencies card", () => {
   it("lists depends-on and blocking rows from the edge list, keyed and status-marked", () => {
     renderModal({ taskId: "task-demo-1" });
@@ -82,29 +98,40 @@ describe("dependencies card", () => {
     const dependsOn = within(card).getByRole("heading", { name: "Depends on" }).parentElement;
     // task-demo-1 depends on task-demo-5 (WOR-5) and task-demo-3 (WOR-3).
     expect(within(dependsOn).getByText("WOR-5")).toBeInTheDocument();
-    expect(within(dependsOn).getByText("Review chapter newsletter")).toBeInTheDocument();
+    expect(within(dependsOn).getByText("Review campaign newsletter")).toBeInTheDocument();
     expect(within(dependsOn).getByText("WOR-3")).toBeInTheDocument();
     expect(within(card).queryByRole("heading", { name: "Blocking" })).toBeNull();
     expect(within(card).getByText("2")).toBeInTheDocument();
   });
 
-  it("reads the same edge in reverse as Blocking on the other endpoint", () => {
-    renderModal({ taskId: "task-demo-5" });
+  it("reads and archives the same edge from its Blocking row", async () => {
+    const props = renderModal({ taskId: "task-demo-5" });
     const card = depsCard();
     const blocking = within(card).getByRole("heading", { name: "Blocking" }).parentElement;
     expect(within(blocking).getByText("WOR-1")).toBeInTheDocument();
     expect(within(blocking).getByText("Prepare August campaign meeting")).toBeInTheDocument();
+
+    fireEvent.click(within(blocking).getByRole("button", { name: "Archive WOR-1" }));
+    expect(props.onRemoveDependency).not.toHaveBeenCalled();
+    const confirmation = within(blocking).getByRole("group", { name: /Archive WOR-1\?/ });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Archive", exact: true }));
+    await waitFor(() => expect(props.onRemoveDependency).toHaveBeenCalledWith("task-dep-demo-2"));
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
   });
 
-  it("opens the far endpoint from the row body and removes the EDGE from the ✕", () => {
+  it("opens the far endpoint and confirms archive for the dependency rather than the task", async () => {
     const props = renderModal({ taskId: "task-demo-1" });
     const card = depsCard();
-    fireEvent.click(within(card).getByText("Review chapter newsletter").closest("button"));
+    fireEvent.click(within(card).getByText("Review campaign newsletter").closest("button"));
     expect(props.onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: "task-demo-5" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Remove dependency on WOR-5" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Archive WOR-5" }));
+    expect(props.onRemoveDependency).not.toHaveBeenCalled();
+    const confirmation = within(card).getByRole("group", { name: /Archive WOR-5\?/ });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Archive", exact: true }));
     // The remove handler receives the edge id, not a task id — deleting by
     // task would take out every edge the task touches.
-    expect(props.onRemoveDependency).toHaveBeenCalledWith("task-dep-demo-2");
+    await waitFor(() => expect(props.onRemoveDependency).toHaveBeenCalledWith("task-dep-demo-2"));
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
   });
 
   it("shows the empty state when the task touches no edges", () => {
@@ -231,7 +258,7 @@ describe("actions menu", () => {
     expect(props.onAnnounce).not.toHaveBeenCalled();
   });
 
-  // Sol read of record #9891: a refusal can be closed, and a task switch in
+  // #9891: a refusal can be closed, and a task switch in
   // the same window retires both the notice and any copy still in flight.
   function refuseClipboard() {
     const writeText = vi.fn(async () => { throw new DOMException("Denied", "NotAllowedError"); });
@@ -326,7 +353,7 @@ describe("board card dependency count", () => {
     render(
       <KanbanBoard
         tasks={data.tasks}
-        workstreamNames={["Chapter", "Organizing"]}
+        workstreamNames={["Campaign", "Organizing"]}
         chapterId="wor"
         t={t}
         lang="en"
@@ -371,7 +398,7 @@ describe("Phase 3 subtasks and private watch", () => {
     expect(document.querySelector(".kan-watchers")).toBeNull();
   });
 
-  it("creates, completes, opens and unlinks full-task subtasks", async () => {
+  it("creates, completes, opens and archives full-task subtask links", async () => {
     const props = renderModal({ taskId: "task-demo-1" });
     const card = screen.getByRole("heading", { name: "Subtasks" }).closest("article");
     fireEvent.click(within(card).getByRole("button", { name: "Subtasks" }));
@@ -385,11 +412,14 @@ describe("Phase 3 subtasks and private watch", () => {
     fireEvent.click(within(card).getAllByRole("button", { name: "Complete subtask" })[0]);
     await waitFor(() => expect(props.onUpdateSubtask).toHaveBeenCalledWith("task-demo-2", { status: "done" }));
 
-    fireEvent.click(within(card).getByRole("button", { name: /Translate bargaining pulse/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /^WOR-2\s*Translate bargaining pulse$/ }));
     expect(props.onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: "task-demo-2" }));
 
-    fireEvent.click(within(card).getAllByRole("button", { name: "Unlink subtask" })[0]);
+    fireEvent.click(within(card).getByRole("button", { name: "Archive Translate bargaining pulse" }));
+    const confirmation = within(card).getByRole("group", { name: /Archive Translate bargaining pulse\?/ });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Archive", exact: true }));
     await waitFor(() => expect(props.onRemoveSubtask).toHaveBeenCalledWith("task-subtask-demo-1"));
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
   });
 
   it("reopens a finished subtask to the status statusCycle gives a reopen, never backlog", async () => {

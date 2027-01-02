@@ -75,4 +75,27 @@ describe("Home uses Eastern calendar days", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("catches up after sleep or a clock change on focus and visible resume", () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-09T17:00:00Z"));
+    const removeWindow = vi.spyOn(window, "removeEventListener");
+    const removeDocument = vi.spyOn(document, "removeEventListener");
+    const { unmount } = card();
+    expect(screen.getByText(/141 days overdue/)).toBeInTheDocument();
+    vi.setSystemTime(new Date("2026-11-10T17:00:00Z"));
+    fireEvent.focus(window);
+    expect(screen.getByText(/142 days overdue/)).toBeInTheDocument();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    vi.setSystemTime(new Date("2026-11-11T17:00:00Z"));
+    fireEvent(document, new Event("visibilitychange"));
+    expect(screen.getByText(/142 days overdue/)).toBeInTheDocument();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(screen.getByText(/143 days overdue/)).toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(removeWindow).toHaveBeenCalledWith("focus", expect.any(Function));
+    expect(removeDocument).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+  });
+
 });

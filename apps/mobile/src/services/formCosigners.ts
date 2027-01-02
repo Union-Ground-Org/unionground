@@ -7,6 +7,7 @@
 // sees only the preview's one-line summary and the filer's name; accepting
 // opens the full grievance, declining and withdrawing close it again.
 import { signatureIsSendable, type SignatureStrokes } from '../lib/signatureStrokes';
+import { formTemplateScopeField, readWithTemplateScope } from '../lib/formTemplateScope';
 import { FormActionError, pinMemberSession, type FormAnswers } from './memberForms';
 import { createCapturedSessionRpcClient } from './supabase';
 
@@ -27,13 +28,13 @@ export type CosignRequest = {
   // issued none (before 20261113122700).
   reviewDigest: string | null;
   // The preview did not load, or its reply was not one the server sends
-  // (gate stage 185 on #8738, r1s1): the request is shown with a retry and is
+  // (#8738): the request is shown with a retry and is
   // never answered, so no accept can go without the digest a preview issued.
   previewUnavailable: boolean;
   // The full grievance, readable only once the member has accepted.
   // status: the grievance's own status. Once it is approved the server takes
-  // no withdrawal (withdraw_cosign), so none is offered (gate stage 169, r3s1).
-  grievance: { templateKey: string; templateVersion: number; answers: FormAnswers; status: string } | null;
+  // no withdrawal (withdraw_cosign), so none is offered.
+  grievance: { templateKey: string; templateVersion: number; templateScope?: string; answers: FormAnswers; status: string } | null;
 };
 export type Cosigning = { cosigners: Record<string, FormCosigner[]>; requests: CosignRequest[] };
 
@@ -95,8 +96,9 @@ export async function loadCosigning(ownerID: string, ownFormIDs: ReadonlySet<str
   const grievances = new Map<string, Row>();
   if (acceptedIDs.length) {
     // An accepted co-signer's own RLS reads that grievance, and only it.
-    const read: { data: unknown; error: unknown } = await rpcClient.from('member_forms')
-      .select('id,template_key,template_version,answers,status').in('id', acceptedIDs).limit(acceptedIDs.length);
+    // Its template scope too (#9300), read without it on a server that has none yet.
+    const read = await readWithTemplateScope('id,template_key,template_version,answers,status',
+      (columns) => rpcClient.from('member_forms').select(columns).in('id', acceptedIDs).limit(acceptedIDs.length));
     await fence();
     if (!read.error && Array.isArray(read.data)) for (const row of read.data as Row[]) grievances.set(text(row.id), row);
   }
@@ -121,6 +123,7 @@ export async function loadCosigning(ownerID: string, ownFormIDs: ReadonlySet<str
       grievance: grievance ? {
         templateKey: text(grievance.template_key),
         templateVersion: typeof grievance.template_version === 'number' ? grievance.template_version : 1,
+        ...formTemplateScopeField(grievance),
         status: text(grievance.status),
         answers: answersFrom(grievance.answers),
       } : null,
@@ -130,7 +133,7 @@ export async function loadCosigning(ownerID: string, ownFormIDs: ReadonlySet<str
 }
 
 // A definite answer from the server, worded for the member, as opposed to a
-// request that never got an answer (gate stage 169: a refusal is never shown
+// request that never got an answer (a refusal is never shown
 // as a connection problem). The reasons follow the server's own refusals in
 // invite_cosigner, respond_to_cosign and withdraw_cosign
 // (20260812222529_form_filing_concurrency.sql).
@@ -139,6 +142,12 @@ export class CosignRefusal extends Error {
   constructor(reason: CosignRefusal['reason']) {
     super(reason);
     this.reason = reason;
+  }
+}
+
+export class CosignInviteSignInError extends Error {
+  constructor(readonly reason: 'not-sent' | 'sign-in') {
+    super(reason);
   }
 }
 
@@ -163,11 +172,23 @@ export class CosignChangedSincePreview extends Error {
 }
 
 async function write(ownerID: string, name: string, args: Row): Promise<void> {
-  const { session, fence } = await pinMemberSession(ownerID);
-  const result: { error: unknown } = await createCapturedSessionRpcClient(session.session).rpc(name, args);
-  await fence();
-  if (!result.error) return;
+  const inviting = name === 'invite_cosigner';
+  const { session, fence } = await pinMemberSession(ownerID).catch((error: unknown) => {
+    if (inviting && error instanceof FormActionError && error.reason === 'session-changed') {
+      throw new CosignInviteSignInError('not-sent');
+    }
+    throw error;
+  });
+  const result: { error: unknown; status: number } = await createCapturedSessionRpcClient(session.session).rpc(name, args);
   const error = result.error && typeof result.error === 'object' ? result.error as Row : {};
+  const signInRefused = inviting && result.status === 401 &&
+    (error.code === 'PGRST301' || error.code === 'PGRST302' || error.code === 'PGRST303');
+  await fence().catch((fenceError: unknown) => {
+    // PostgREST rejected the invitation before it ran, even if the session changed afterwards.
+    if (!signInRefused) throw fenceError;
+  });
+  if (signInRefused) throw new CosignInviteSignInError('sign-in');
+  if (!result.error) return;
   // PostgREST answers a raised exception with its SQLSTATE; a request that
   // never reached the database carries none.
   if (error.code === 'PT409' && text(error.details).trim() === 'cosign_changed_since_preview') throw new CosignChangedSincePreview();
@@ -190,8 +211,8 @@ export async function inviteCosigner(formID: string, email: string, ownerID: str
 // #8730): the server compares it under the form lock. A digest exists only
 // when the server's own preview issued one, so the server compares it: an
 // issued digest is always sent and never dropped on a retry, since a
-// PGRST202 then means a stale schema cache, not a missing function (gate
-// stage 173 on #8729). With no digest issued the accept goes as before.
+// PGRST202 then means a stale schema cache, not a missing function (#8729).
+// With no digest issued the accept goes as before.
 // Arguments are named: positionally the fifth is p_typed_name.
 export async function respondToCosign(formID: string, accept: boolean, strokes: SignatureStrokes | null, ownerID: string, reviewDigest: string | null = null): Promise<void> {
   if (accept && (!strokes || !signatureIsSendable(strokes))) throw new FormActionError('signature-required');

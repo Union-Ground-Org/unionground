@@ -1,0 +1,28 @@
+{
+  "note": "#14158: what the Steward who holds a case may read of how it ended, and whom a Steward may write to.",
+  "functions": {
+    "get_steward_case_outcome(p_case_id uuid)": {
+      "reason": "#14158: the assigned Steward asks how the case they hold ended (tests/non-interference-db.test.js caseworkUpkeepFor assigns one per chapter). Everyone else, and the same Steward on another world's case, gets the one refusal a missing case gets.",
+      "arguments": {
+        "p_case_id": "@member_cases__assigned"
+      }
+    },
+    "list_steward_message_recipients(p_purpose text, p_case_id uuid)": {
+      "reason": "#14158: the assigned Steward asks who can receive what they share from the case: its member. A case they do not hold is refused as a missing one is.",
+      "arguments": {
+        "p_purpose": "member_share",
+        "p_case_id": "@member_cases__assigned"
+      }
+    },
+    "send_steward_message(p_purpose text, p_case_id uuid, p_recipient_user_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "#14158: the assigned Steward shares with the member of the case they hold; the message is rolled back. Another case, and anyone but its Steward, is refused before a write.",
+      "arguments": {
+        "p_purpose": "member_share",
+        "p_case_id": "@member_cases__assigned",
+        "p_recipient_user_id": "@member_cases__assigned_member",
+        "p_body": "Fictional shared preparation",
+        "p_operation_id": "b8359d00-0000-4000-8000-000000014158"
+      }
+    }
+  }
+}

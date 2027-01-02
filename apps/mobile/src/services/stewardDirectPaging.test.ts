@@ -81,8 +81,8 @@ describe('Committee Direct paging', () => {
     expect(calls[0]).toMatchObject({ p_search: 'worker 001', p_after_id: null, p_after_updated: null });
     expect(page.rows.map((row) => row.id)).toEqual([catalog[0]!.id]);
     expect(page.next).toBeNull();
-    await sendStewardReply(testWriter, page.rows[0]!.id, 'I can meet Thursday.');
-    expect(backend.rpc).toHaveBeenLastCalledWith('send_steward_reply', { p_conversation_id: catalog[0]!.id, p_body: 'I can meet Thursday.' });
+    await sendStewardReply(testWriter, page.rows[0]!.id, 'I can meet Thursday.', 'op-1');
+    expect(backend.rpc).toHaveBeenLastCalledWith('send_steward_reply', { p_conversation_id: catalog[0]!.id, p_body: 'I can meet Thursday.', p_operation_id: 'op-1' });
   });
 
   it('fails a later page without a server message and leaves the first page to the caller', async () => {
@@ -108,7 +108,7 @@ describe('Committee Direct paging', () => {
   });
 
   it('turns a removed committee member role on a later page into an end, not the previous rows', async () => {
-    backend.rpc.mockImplementation(() => Promise.resolve({ data: null, error: { code: '42501', message: 'committee member role required' } }));
+    backend.rpc.mockImplementation(() => Promise.resolve({ data: null, error: { code: '42501', message: 'steward role required' } }));
     await expect(loadStewardDirectPage({ after: { updatedAt: UPDATED, id: catalog[1]!.id } })).resolves.toEqual({ rows: [], next: null, total: 0, refused: true });
   });
 

@@ -1,5 +1,5 @@
 import "../lib/i18n/features/csvExportsStrings.js";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Download, Network, Printer } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
@@ -9,21 +9,27 @@ import { withLoadDeadline } from "../lib/loadDeadline.js";
 import { getMemberOrganizationStructure } from "../lib/memberApi.js";
 import { PageHeader } from "../components/PageHeader.jsx";
 import { StateBlock } from "../components/Primitives.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import { FernOrganizationFigures } from "./FernOrganizationFigures.jsx";
 import { chartAxisSpan, normalizedPositions, useChartRootCentring } from "./OrganizationIntelligenceView.jsx";
+import { searchFinds } from "../lib/nameSearch.js";
+import { OrganizationChartLayout } from "../features/orgChart/OrganizationChartLayout.jsx";
+import { ORGANIZATION_NODE_KINDS } from "../features/organizationIntelligence/contract.js";
+import { useSeatReviewDays } from "../features/orgChart/useSeatReviewDays.js";
+import { MemberLocalProfile } from "../features/orgChart/MemberLocalProfile.jsx";
 import {
   SEAT_FILTERS,
   branchIds,
   buildOrgChartCsv,
   buildOutline,
-  easternToday,
   effectiveSeatStatus,
   initiallyExpanded,
   matchesSeatFilter,
   seatMarkers,
 } from "../features/orgChart/model.js";
 
-// The member's read-only view of the agency and union charts (owner order
-// 2026-09-22). It is the same data the staff Organization map renders, but it
+// The member's read-only view of the agency and union charts.
+// It is the same data the staff Organization map renders, but it
 // arrives through a different door: get_member_organization_structure() is
 // scoped to the caller's own organization AND chapter, projects only the
 // structural reports_to edge, and has no write path at all. Nothing here is an
@@ -37,11 +43,7 @@ import {
 const CHART_KINDS = ["agency", "union"];
 
 function matches(node, query) {
-  if (!query) return true;
-  const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return [node.label, node.subtitle, node.badge, node.chipLabel, node.reportsToLabel]
-    .filter(Boolean).join(" ").toLowerCase().includes(needle);
+  return searchFinds(query, [node.label, node.subtitle, node.badge, node.chipLabel, node.reportsToLabel].filter(Boolean).join(" "));
 }
 
 // The source's own provenance line, when the import carried one. It is data,
@@ -76,7 +78,7 @@ function SeatMarkers({ node, today, t }) {
   );
 }
 
-function StructureCanvas({ nodes, edges, label, selectedId, onSelect, today, t }) {
+function SavedStructureCanvas({ nodes, edges, label, rootId, renderNode }) {
   const frame = useRef(null);
   const positions = normalizedPositions(nodes);
   const width = chartAxisSpan(positions, "x", 180, 480);
@@ -84,7 +86,6 @@ function StructureCanvas({ nodes, edges, label, selectedId, onSelect, today, t }
   // #9534: a canvas wider than its frame opened at its left edge, often on
   // empty space with the root off to the right. It opens centred on the
   // outline's first root, as the staff chart does.
-  const rootId = useMemo(() => buildOutline(nodes).roots[0]?.id, [nodes]);
   const openingX = positions.get(rootId ?? nodes[0]?.id)?.x;
   useChartRootCentring(frame, openingX, width);
   if (!nodes.length) return null;
@@ -98,28 +99,36 @@ function StructureCanvas({ nodes, edges, label, selectedId, onSelect, today, t }
             return from && to ? [<line key={edge.id} x1={from.x} y1={from.y} x2={to.x} y2={to.y} />] : [];
           })}
         </svg>
-        {nodes.map((node) => {
+        {nodes.map(node => {
           const point = positions.get(node.id);
-          return (
-            <button
-              key={node.id}
-              type="button"
-              className="oi-map__node"
-              aria-pressed={selectedId === node.id}
-              style={{ left: `${point.x}%`, top: `${point.y}%` }}
-              onClick={() => onSelect(node)}
-            >
-              <span>{t(`orgStructure.nodeKind_${node.nodeKind}`)}</span>
-              <strong>{node.label}</strong>
-              {node.subtitle && <small>{node.subtitle}</small>}
-              {/* A vacant, unknown, unconfirmed or stale seat is marked wherever
-                  it appears, never read as a confirmed, filled seat. */}
-              <SeatMarkers node={node} today={today} t={t} />
-            </button>
-          );
+          return renderNode(node, { left: `${point.x}%`, top: `${point.y}%` });
         })}
       </div>
     </div>
+  );
+}
+
+// A position kind the page does not know says so in words instead of
+// printing its translation key.
+function nodeKindLabel(kind, t) {
+  return ORGANIZATION_NODE_KINDS.includes(kind) ? t(`orgStructure.nodeKind_${kind}`) : t("orgStructure.nodeKindUnavailable");
+}
+
+function StructureCanvas({ nodes, edges, label, selectedId, onSelect, today, t }) {
+  const rootId = useMemo(() => buildOutline(nodes).roots[0]?.id, [nodes]);
+  const renderNode = (node, style, reporting) => (
+    <button key={node.id} type="button" className="oi-map__node" aria-pressed={selectedId === node.id} style={style} onClick={() => onSelect(node)}>
+      <span>{nodeKindLabel(node.nodeKind, t)}</span>
+      <strong>{node.label}</strong>
+      {node.subtitle && <small>{node.subtitle}</small>}
+      {reporting}
+      <SeatMarkers node={node} today={today} t={t} />
+    </button>
+  );
+  return (
+    <OrganizationChartLayout nodes={nodes} rootId={rootId} edges={edges} label={label}
+      diagramLabel={t("orgIntel.diagramView")} reportsLabel={t("orgStructure.detailReportsTo")} renderNode={renderNode}
+      diagram={<SavedStructureCanvas nodes={nodes} edges={edges} label={label} rootId={rootId} renderNode={renderNode} />} />
   );
 }
 
@@ -182,8 +191,16 @@ function downloadText(text, filename) {
 
 export function OrgStructureView({ client = null, structure: provided = null, loader = null, desktop = false, focus = null, scopeLabels = null }) {
   const { t, lang } = useLang();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  // The app provides scope labels only for the current, resolved membership.
+  // The member chart RPC requires a chapter even to read organization nodes.
+  const needsChapter = Boolean(scopeLabels?.organizationId
+    && (scopeLabels.chapterId === "" || scopeLabels.chapterId === null));
   const [structure, setStructure] = useState(provided);
   const [state, setState] = useState(provided ? "ready" : "loading");
+  const localProfile = client && scopeLabels?.organizationId && (needsChapter || state !== "loading")
+    ? <MemberLocalProfile key={scopeLabels.organizationId} client={client} organizationId={scopeLabels.organizationId} />
+    : null;
   const [query, setQuery] = useState("");
   const [chartKind, setChartKind] = useState("union");
   const [selected, setSelected] = useState(null);
@@ -193,9 +210,10 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
   const [printing, setPrinting] = useState(false);
   const searchId = useId();
   const filterId = useId();
-  const today = easternToday();
+  const today = useSeatReviewDays();
 
   useEffect(() => {
+    if (needsChapter) return undefined;
     if (provided) {
       setStructure(provided);
       setState("ready");
@@ -214,7 +232,7 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
       .then((value) => { if (live) { setStructure(value); setState("ready"); } })
       .catch(() => { if (live) { setStructure(null); setState("error"); } });
     return () => { live = false; };
-  }, [attempt, client, loader, provided]);
+  }, [attempt, client, loader, needsChapter, provided]);
 
   const charts = useMemo(() => {
     const byKind = new Map((structure?.charts ?? []).map((chart) => [chart.chartKind, chart]));
@@ -278,14 +296,15 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
       labels: {
         chart: t(`orgStructure.chart_${active.chartKind}`),
         headers: ["organization", "chapter", "chart", "level", "path", "position", "kind", "chartDetail", "reportsTo", "seatStatus", "vacant", "reviewedOn", "source", "sourceAsOf"].map((key) => t(`csvExports.${key}`)),
-        kind: (kind) => ["organization", "division", "chapter", "team", "role", "person"].includes(kind) ? t(`orgStructure.nodeKind_${kind}`) : kind,
+        // The export keeps an unfamiliar stored kind as written, so no data is lost.
+        kind: (kind) => ORGANIZATION_NODE_KINDS.includes(kind) ? t(`orgStructure.nodeKind_${kind}`) : kind,
         status: (status) => t(`orgStructure.status_${status}`),
         yes: t("orgStructure.exportYes"),
         no: t("orgStructure.exportNo"),
       },
       today,
     });
-    downloadText(csv, `org-chart-${active.chartKind}-${today}.csv`);
+    downloadText(csv, `org-chart-${active.chartKind}-${today.organization}.csv`);
   };
   const visibleIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
   const visibleEdges = useMemo(
@@ -298,7 +317,7 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
   const matchingLabels = scopeLabels?.organizationId && structure?.organizationId === scopeLabels.organizationId
     && structure.chapterId === scopeLabels.chapterId ? scopeLabels : null;
 
-  if (state === "ready" && total === 0) {
+  if (needsChapter || (state === "ready" && total === 0)) {
     const organizationName = matchingLabels?.organizationName;
     const chapterName = matchingLabels?.chapterName;
     const scope = (organizationName || chapterName) && (
@@ -309,9 +328,14 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
       </>
     );
     return (
-      <section className="screen member-empty-page" aria-labelledby="orgstructure-title" data-mi1-surface="member-org-structure">
-        <PageHeader titleId="orgstructure-title" title={t("orgStructure.title")} purpose={t("orgStructure.subtitle")} />
-        <StateBlock title={t("orgStructure.empty")} hint={scope} />
+      <section className="screen member-empty-page fern-org-empty" aria-labelledby="orgstructure-title" data-mi1-surface="member-org-structure">
+        <PageHeader titleId="orgstructure-title" title={t("orgStructure.title")} className="fern-org-hero" />
+        {localProfile}
+        <StateBlock
+          title={t(needsChapter ? "orgStructure.needsChapter" : "orgStructure.empty")}
+          body={t(needsChapter ? "orgStructure.chapterHelp" : "orgStructure.emptyHelp")}
+          hint={scope}
+        />
       </section>
     );
   }
@@ -322,64 +346,72 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
       aria-labelledby="orgstructure-title"
       data-mi1-surface="member-org-structure"
     >
-      <header className="orgstructure__head">
+      <header className="orgstructure__head fern-org-hero">
         <span className="orgstructure__icon" aria-hidden="true"><Network size={20} /></span>
         <div>
           <h1 id="orgstructure-title">{t("orgStructure.title")}</h1>
-          <p>{t("orgStructure.subtitle")}</p>
         </div>
+        {fern && state === "ready" && (
+          <FernOrganizationFigures name="fern-org-structure" ariaHidden entries={[
+            [t("orgStructure.visiblePositions"), visibleNodes.length],
+            [t("orgStructure.visibleReportingLines"), visibleEdges.length],
+          ]} />
+        )}
       </header>
 
+      {localProfile}
       {state === "loading" && <p className="orgstructure__status">{t("orgStructure.loading")}</p>}
       {state === "error" && <>
         <p className="orgstructure__status" role="alert">{t("orgStructure.error")}</p>
-        <button type="button" className="dialog-secondary" onClick={() => setAttempt((value) => value + 1)}>{t("app.tryAgain")}</button>
+        <button type="button" className="dialog-secondary orgstructure__retry" onClick={() => setAttempt((value) => value + 1)}>{t("app.tryAgain")}</button>
       </>}
 
       {state === "ready" && total > 0 && (
         <>
-          <div className="orgstructure__controls">
-            {/* Pressed buttons, not the ARIA tab roles. These filter ONE
-                region and implement no roving-tabindex keyboard model, and
-                tests/aria-tab-sweep.test.js refuses a tab role that promises
-                a keyboard model the control does not have. */}
-            <div className="orgstructure__kinds" role="group" aria-label={t("orgStructure.chartKinds")}>
-              {CHART_KINDS.map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  id={`orgstructure-kind-${kind}`}
-                  aria-pressed={chartKind === kind}
-                  aria-controls="orgstructure-panel"
-                  className={chartKind === kind ? "is-active" : undefined}
-                  onClick={() => { setChartKind(kind); setSelected(null); }}
-                >
-                  {t(`orgStructure.chart_${kind}`)}
-                </button>
-              ))}
+          <div className="orgstructure__toolbar">
+            <div className="orgstructure__controls">
+              {/* Pressed buttons, not the ARIA tab roles. These filter ONE
+                  region and implement no roving-tabindex keyboard model, and
+                  tests/aria-tab-sweep.test.js refuses a tab role that promises
+                  a keyboard model the control does not have. */}
+              <div className="orgstructure__kinds" role="group" aria-label={t("orgStructure.chartKinds")}>
+                {CHART_KINDS.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    id={`orgstructure-kind-${kind}`}
+                    aria-pressed={chartKind === kind}
+                    aria-controls="orgstructure-panel"
+                    className={`orgstructure__kind${chartKind === kind ? " is-active" : ""}`}
+                    onClick={() => { setChartKind(kind); setSelected(null); }}
+                  >
+                    {t(`orgStructure.chart_${kind}`)}
+                  </button>
+                ))}
+              </div>
+              <label className="orgstructure__search orgstructure__search--name" htmlFor={searchId}>
+                <span>{t("orgStructure.searchLabel")}</span>
+                <input
+                  id={searchId}
+                  type="search"
+                  value={query}
+                  placeholder={t("orgStructure.searchPlaceholder")}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+              <label className="orgstructure__search" htmlFor={filterId}>
+                <span>{t("orgStructure.filterLabel")}</span>
+                <select id={filterId} value={seatFilter} onChange={(event) => setSeatFilter(event.target.value)}>
+                  {SEAT_FILTERS.map((filter) => <option key={filter} value={filter}>{t(`orgStructure.filter_${filter}`)}</option>)}
+                </select>
+              </label>
             </div>
-            <label className="orgstructure__search orgstructure__search--name" htmlFor={searchId}>
-              <span>{t("orgStructure.searchLabel")}</span>
-              <input
-                id={searchId}
-                type="search"
-                value={query}
-                placeholder={t("orgStructure.searchPlaceholder")}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-            <label className="orgstructure__search" htmlFor={filterId}>
-              <span>{t("orgStructure.filterLabel")}</span>
-              <select id={filterId} value={seatFilter} onChange={(event) => setSeatFilter(event.target.value)}>
-                {SEAT_FILTERS.map((filter) => <option key={filter} value={filter}>{t(`orgStructure.filter_${filter}`)}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="orgstructure__actions">
-            <button type="button" onClick={() => setExpanded(branchIds(active.nodes))}>{t("orgStructure.expandAll")}</button>
-            <button type="button" onClick={() => setExpanded(new Set())}>{t("orgStructure.collapseAll")}</button>
-            <button type="button" onClick={() => { flushSync(() => setPrinting(true)); window.print(); }}><Printer size={16} aria-hidden="true" />{t("orgStructure.print")}</button>
-            <button type="button" onClick={downloadChart}><Download size={16} aria-hidden="true" />{t("orgStructure.download")}</button>
+            <div className="orgstructure__actions">
+              <button type="button" className="orgstructure__action" onClick={() => setExpanded(branchIds(active.nodes))}>{t("orgStructure.expandAll")}</button>
+              <button type="button" className="orgstructure__action" onClick={() => setExpanded(new Set())}>{t("orgStructure.collapseAll")}</button>
+              <button type="button" className="orgstructure__action" onClick={() => { flushSync(() => setPrinting(true)); window.print(); }}><Printer size={16} aria-hidden="true" />{t("orgStructure.print")}</button>
+              <button type="button" className="orgstructure__action" onClick={downloadChart}><Download size={16} aria-hidden="true" />{t("orgStructure.download")}</button>
+            </div>
           </div>
           <dl className="orgstructure__legend" aria-label={t("orgStructure.legendLabel")}>
             {["vacant", "unconfirmed", "unknown", "stale"].map((marker) => (
@@ -402,10 +434,11 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
               </p>
             ) : (
               <>
-                <p className="orgstructure__count" aria-live="polite">
+                <p className={fern ? "orgstructure__count fern-org-count-announcement" : "orgstructure__count"} aria-live="polite">
                   {t("orgStructure.count", { nodes: visibleNodes.length, edges: visibleEdges.length })}
                 </p>
                 <StructureCanvas
+                  key={active.chartKind}
                   nodes={visibleNodes}
                   edges={visibleEdges}
                   label={t(`orgStructure.chart_${active.chartKind}`)}
@@ -431,7 +464,7 @@ export function OrgStructureView({ client = null, structure: provided = null, lo
               <aside className="orgstructure__detail" aria-label={t("orgStructure.detailLabel")}>
                 <h2>{detail.label}</h2>
                 <dl>
-                  <div><dt>{t("orgStructure.detailKind")}</dt><dd>{t(`orgStructure.nodeKind_${detail.nodeKind}`)}</dd></div>
+                  <div><dt>{t("orgStructure.detailKind")}</dt><dd>{nodeKindLabel(detail.nodeKind, t)}</dd></div>
                   {detail.subtitle && <div><dt>{t("orgStructure.detailSubtitle")}</dt><dd>{detail.subtitle}</dd></div>}
                   {detail.badge && <div><dt>{t("orgStructure.detailArea")}</dt><dd>{detail.badge}</dd></div>}
                   {detail.roleClass && <div><dt>{t("orgStructure.detailRoleClass")}</dt><dd>{detail.roleClass}</dd></div>}

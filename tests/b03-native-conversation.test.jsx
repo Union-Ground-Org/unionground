@@ -1,23 +1,26 @@
 import { stubSessionWriter } from '../apps/mobile/src/testing/stubSessionWriter';
+// The alert lines wait for the page in front; the root tests have no router package.
+vi.mock("expo-router/build/react-navigation/core/NavigationContext", async () => ({ NavigationContext: (await import("react")).createContext(null) }));
 vi.mock('react', async () => await import('react'));
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-const mock = vi.hoisted(() => ({ load: vi.fn(), react: vi.fn(), refresh: vi.fn(), previewThread: vi.fn(), appState: new Set(), session: {user:{id:'me'}}, sheet: vi.fn(), rpc: vi.fn(), diagnostic: null, dropCompose: false, hideCancel: false }));
+const mock = vi.hoisted(() => ({ platform: 'ios', load: vi.fn(), react: vi.fn(), refresh: vi.fn(), previewThread: vi.fn(), appState: new Set(), session: {user:{id:'me'}}, sheet: vi.fn(), rpc: vi.fn(), diagnostic: null, dropCompose: false, hideCancel: false, reactionKinds: [], reactionLabel: (kind) => kind }));
 vi.mock('@expo/vector-icons', () => ({Ionicons:()=>null}));
-vi.mock('expo-router', () => ({ Redirect:()=>null, useLocalSearchParams:()=>({id:'c1'}), useRouter:()=>({push:vi.fn()}) }));
+vi.mock('expo-crypto', () => ({ randomUUID: () => '00000000-0000-4000-8000-000000000001' }));
+vi.mock('expo-router', () => ({ useIsFocused:()=>true, Redirect:()=>null, useLocalSearchParams:()=>({id:'c1'}), useRouter:()=>({push:vi.fn()}) }));
 vi.mock('react-native-safe-area-context', () => ({useSafeAreaInsets:()=>({top:0,bottom:0})}));
 vi.mock('react-native', () => ({
  Animated:{Value:class {setValue(){} stopAnimation(){}},timing:()=>({start(){}}),sequence:()=>({start(){}}),View:({children})=><span>{children}</span>},
  ActionSheetIOS:{showActionSheetWithOptions:mock.sheet},
- AppState:{currentState:'active',addEventListener:(_event, listener)=>{mock.appState.add(listener);return {remove(){mock.appState.delete(listener);}}}}, Platform:{OS:'ios'},
+ AppState:{currentState:'active',addEventListener:(_event, listener)=>{mock.appState.add(listener);return {remove(){mock.appState.delete(listener);}}}}, Platform:{get OS(){return mock.platform;}},
  StyleSheet:{create:value=>value,hairlineWidth:1},
  View:({children})=><div>{children}</div>, Text:({children})=><span>{children}</span>,
- KeyboardAvoidingView:({children})=><div>{children}</div>, ScrollView:({children})=><div>{children}</div>,
+ KeyboardAvoidingView:({children,behavior})=><div data-keyboard-behavior={behavior}>{children}</div>, ScrollView:({children})=><div>{children}</div>,
  TextInput:({value,onChangeText,accessibilityLabel,placeholder})=><textarea aria-label={accessibilityLabel} placeholder={placeholder} value={value} onChange={(event)=>onChangeText(event.target.value)}/>,
  useWindowDimensions:()=>({width:390,height:844,scale:3,fontScale:1}),
- Pressable:({children,onPress,accessibilityLabel,disabled})=><button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>{children}</button>,
+ Pressable:({children,onPress,onLongPress,accessibilityLabel,disabled})=><button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress} onContextMenu={onLongPress}>{children}</button>,
 }));
 vi.mock('react-native-svg', () => ({
  default:({children,viewBox})=><svg viewBox={viewBox}>{children}</svg>,
@@ -26,6 +29,9 @@ vi.mock('react-native-svg', () => ({
 }));
 vi.mock('../apps/mobile/src/lib/reduceMotion', () => ({useReduceMotion:()=>false}));
 vi.mock('../apps/mobile/src/components/NumberFlow', () => ({NumberFlow:({value})=><span>{value}</span>}));
+// The message-linked task sheet has its own rendered phone proof. Keep its
+// native gesture boundary out of this root conversation/compose harness.
+vi.mock('../apps/mobile/src/components/TaskQuickAddSheet', () => ({TaskQuickAdd:()=>null}));
 vi.mock('../apps/mobile/src/components/PinnedHeader', () => ({PinnedHeaderScreen:({children})=><div>{children}</div>,usePinnedHeaderChrome:()=>null,usePinnedHeaderScreenName:()=>null,useScreenNameAlreadySpoken:()=>({duplicate:false,hiddenProps:{accessibilityElementsHidden:false,importantForAccessibility:'auto'}})}));
 // TopChrome is the one module that imports the native blur, gradient and
 // mask boundaries, which the root resolver leaves unresolved on purpose.
@@ -39,6 +45,35 @@ vi.mock('../apps/mobile/src/components/ui', () => ({Avatar:()=>null,Body:({child
  }
  return <button onClick={onPress}>{label}</button>;
 },Screen:({children})=><div>{children}</div>,StateMessage:({title})=><p>{title}</p>}));
+// Record #13584: press and hold opens one hold menu on both phones. Its stand-in
+// renders the items as buttons and reports the menu and the choice to the
+// compose diagnostics, which drive it exactly as the platform sheet was driven.
+vi.mock('../apps/mobile/src/components/MessageHoldMenu', () => ({ MessageHoldMenu: ({anchor, items, onReact}) => {
+ if (!anchor) return null;
+ const diagnostic = mock.diagnostic;
+ if (diagnostic && !diagnostic.opened) {
+  diagnostic.opened = true;
+  diagnostic.record('menu-opened', {options:items.map((item) => item.label)});
+  if (diagnostic.chooseMenu) {
+   const index = items.findIndex((item) => item.label === diagnostic.choiceLabel);
+   diagnostic.record('menu-choice', {index, label:items[index]?.label ?? null});
+   if (index >= 0 && !diagnostic.ignoreChoice) queueMicrotask(() => items[index].onPress());
+  }
+ }
+ return <div role="menu">
+  {/* The reaction row above the menu (#13576 drives reactions through it). */}
+  {mock.reactionKinds.map((kind) => <button key={kind} aria-label={mock.reactionLabel(kind)} onClick={() => onReact(kind)}>{mock.reactionLabel(kind)}</button>)}
+  {items.map((item) => <button key={item.id} onClick={item.onPress}>{item.label}</button>)}
+ </div>;
+}}));
+// The reply strip reports reaching render like the edit Cancel button does.
+vi.mock('../apps/mobile/src/components/ReplyingToStrip', () => ({ replyingToLabel: (name) => `Replying to ${name}`, ReplyingToStrip: ({name, onCancel}) => {
+ if (mock.diagnostic?.cancelLabel === 'Cancel reply') {
+  mock.diagnostic.record('compose-state-rendered', {label:'Cancel reply'});
+  if (mock.hideCancel) return null;
+ }
+ return <div><span>{`Replying to ${name}`}</span><button aria-label="Cancel reply" onClick={onCancel}>×</button></div>;
+}}));
 vi.mock('../apps/mobile/src/components/NativeMessageActions', async (importOriginal) => {
  const actual = await importOriginal();
  return {...actual, NativeMessageActions: ({onCompose, ...props}) => <actual.NativeMessageActions {...props} onCompose={(kind) => {
@@ -63,8 +98,19 @@ vi.mock('../apps/mobile/src/features/guideLayers/staffGuidesData', () => ({ fini
 vi.mock('../apps/mobile/src/features/SavedPulseCharts', () => ({ LiveChartMessage: () => null }));
 import ConversationScreen from '../apps/mobile/app/conversation/[id]';
 import { MESSAGE_REACTION_CHOICES, messageReactionLabel } from '../src/features/messaging/index.js';
+mock.reactionKinds = MESSAGE_REACTION_CHOICES.map(({kind}) => kind);
+mock.reactionLabel = (kind) => messageReactionLabel(kind);
 
+// The message's own row: its spoken name ends with its text (#13576: sender,
+// time, then text). Press and hold it to lift the hold menu.
+// The name may go on after the text: ", Updating…" while an action runs,
+// ". Care 1" once a reaction lands.
+const messageRow = (body) => screen.findByRole('button', {name:new RegExp(`: ${body}([.,] .*)?$`)});
+const holdMessage = async (body) => { fireEvent.contextMenu(await messageRow(body)); await screen.findByRole('menu'); };
+const actionState = {canEdit:false,saved:false,reminders:[],reactions:[]};
+const notConfirmed = 'Not saved: Union Ground did not confirm it, so the message is unchanged. Try again.';
 beforeEach(() => {
+ mock.platform = 'ios';
  mock.diagnostic = null;
  mock.dropCompose = false;
  mock.hideCancel = false;
@@ -73,30 +119,24 @@ beforeEach(() => {
 // TEST-UG-NATIVE-CONVERSATION-EDIT-DRAFT-CI-FOLLOWUP-20260909:
 // Retain the actual boundaries without interpreting an absent control as a
 // scheduling cause. The original 1000 ms lookup and 10000 ms test budgets stay.
-function composeTimeline(kind, {chooseSheet = true} = {}) {
+function composeTimeline(kind, {chooseMenu = true, ignoreChoice = false} = {}) {
  const origin = performance.now();
  const events = [];
  const cancelLabel = kind === 'edit' ? 'Cancel editing' : 'Cancel reply';
+ const choiceLabel = kind === 'edit' ? 'Edit message' : 'Reply';
  const at = () => Math.round((performance.now() - origin) * 10) / 10;
  const record = (event, detail = {}) => events.push({event, at:at(), ...detail});
  const has = (event) => events.some((entry) => entry.event === event);
  const snapshot = () => {
-  const choice = events.find((entry) => entry.event === 'sheet-choice');
-  const boundary = !has('sheet-opened') ? 'sheet-not-invoked'
-   : !choice ? 'sheet-choice-not-invoked'
-   : choice.index < 0 ? 'sheet-choice-unavailable'
+  const choice = events.find((entry) => entry.event === 'menu-choice');
+  const boundary = !has('menu-opened') ? 'menu-not-opened'
+   : !choice ? 'menu-choice-not-invoked'
+   : choice.index < 0 ? 'menu-choice-unavailable'
    : !has('compose-callback') ? 'compose-callback-not-invoked'
    : !has('compose-state-rendered') ? `${kind}-state-not-rendered`
    : !has('cancel-control-found') ? `${kind}-state-rendered-control-not-found`
    : 'cancel-control-found';
   return {kind, boundary, now:at(), events:events.map((entry) => ({...entry}))};
- };
- const sheet = (options, choose) => {
-  record('sheet-opened', {options:[...options.options], cancelButtonIndex:options.cancelButtonIndex});
-  if (!chooseSheet) return;
-  const index = options.options.indexOf(kind === 'edit' ? 'Edit message' : 'Reply');
-  record('sheet-choice', {index, label:options.options[index] ?? null});
-  choose(index);
  };
  const findCancel = async () => {
   record('cancel-lookup-started');
@@ -112,57 +152,94 @@ function composeTimeline(kind, {chooseSheet = true} = {}) {
    throw error;
   }
  };
- return {cancelLabel, record, snapshot, sheet, findCancel};
+ return {cancelLabel, choiceLabel, chooseMenu, ignoreChoice, opened:false, record, snapshot, findCancel};
 }
 
-it('direct screen offers all six recovered choices on an empty message and reconciles denial', async () => {
- const thread={conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Member',body:'Hello',createdAt:'2026-09-01',reactions:[]}]};
- mock.load.mockResolvedValue(thread);
- mock.react.mockResolvedValue({thread:null,failed:true});
+it.each(['ios', 'android'])('keeps the direct composer inside a keyboard-padded frame on %s', async (platform) => {
+ mock.platform = platform;
+ mock.load.mockResolvedValue({conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[]});
  render(<ConversationScreen/>);
- fireEvent.click(await screen.findByRole('button',{name:'Add reaction'}));
+ // Send appears once there is text (#13576).
+ fireEvent.change(await screen.findByPlaceholderText('Conversation reply'), {target:{value:'Hello'}});
+ const send = await screen.findByRole('button', {name:'Send message'});
+ expect(send.closest('[data-keyboard-behavior="padding"]')).not.toBeNull();
+});
+
+// #13576: reactions moved from a chip row under the bubble into the hold
+// menu's reaction row (record #13584), sent through the shared message action.
+it('direct screen offers all six recovered choices on an empty message and reconciles denial', async () => {
+ const thread={conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body:'Hello',createdAt:'2026-09-01',reactions:[]}]};
+ mock.load.mockResolvedValue(thread);
+ mock.rpc.mockImplementation(async (name) => name !== 'act_on_member_message' ? {data:actionState,error:null} : {data:null,error:{message:'denied'}});
+ render(<ConversationScreen/>);
+ await holdMessage('Hello');
  for(const {kind} of MESSAGE_REACTION_CHOICES) expect(screen.getByRole('button',{name:messageReactionLabel(kind)})).toBeEnabled();
  expect(screen.queryByRole('button',{name:'Like'})).not.toBeInTheDocument();
+ // The refusal came with the person's access gone: the conversation's
+ // re-read finds no thread, and the screen closes it at once.
+ mock.load.mockResolvedValue(null);
  fireEvent.click(screen.getByRole('button',{name:'Solidarity'}));
- await waitFor(()=>expect(mock.react).toHaveBeenCalledWith(expect.any(Object),'me','c1','m1','solidarity',{messageID:undefined,staff:false}));
+ await waitFor(()=>expect(mock.rpc).toHaveBeenCalledWith('act_on_member_message',{p_source_kind:'private',p_message_id:'m1',p_action:'react',p_value:'solidarity'}));
  expect(await screen.findByText('Conversation not available')).toBeInTheDocument();
  expect(screen.queryByText('Hello')).not.toBeInTheDocument();
 });
 
-it.each(['foreground', 'timer'])('%s refresh during a reaction releases controls without applying stale data', async (refreshKind) => {
- const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Member',body:'Before refresh',createdAt:'2026-09-01',reactions:[]}]};
+it('a refused reaction re-reads the conversation and keeps it while access holds', async () => {
+ const thread={conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body:'Hello',createdAt:'2026-09-01',reactions:[]}]};
+ mock.load.mockResolvedValue(thread);
+ mock.rpc.mockImplementation(async (name) => name !== 'act_on_member_message' ? {data:actionState,error:null} : {data:null,error:{message:'denied'}});
+ render(<ConversationScreen/>);
+ await holdMessage('Hello');
+ const loads = mock.load.mock.calls.length;
+ fireEvent.click(screen.getByRole('button',{name:'Solidarity'}));
+ expect(await screen.findByText(notConfirmed)).toBeInTheDocument();
+ await waitFor(() => expect(mock.load.mock.calls.length).toBeGreaterThan(loads));
+ expect(screen.getByText('Hello')).toBeInTheDocument();
+});
+
+it.each(['foreground', 'timer'])('%s refresh during a reaction releases controls and keeps the refreshed text', async (refreshKind) => {
+ const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body:'Before refresh',createdAt:'2026-09-01',reactions:[]}]};
  mock.load.mockResolvedValue(thread);
  let finish;
- mock.react.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+ // Only the reaction waits; every other read answers at once.
+ mock.rpc.mockImplementation((name) => name !== 'act_on_member_message'
+  ? Promise.resolve({data:actionState,error:null})
+  : new Promise(resolve => { finish = resolve; }));
  const interval = vi.spyOn(globalThis, 'setInterval');
  render(<ConversationScreen/>);
- const timerRefresh = interval.mock.calls.filter(([, delay]) => delay === 30000).at(-1)[0];
+ await holdMessage('Before refresh');
+ // Every 30-second timer the screen started (the conversation's, the reply
+ // counts' and the marks'), so the conversation's own refresh is among them.
+ const timerRefreshes = interval.mock.calls.filter(([, delay]) => delay === 30000).map(([callback]) => callback);
  interval.mockRestore();
- fireEvent.click(await screen.findByRole('button', {name:'Add reaction'}));
  fireEvent.click(screen.getByRole('button', {name:'Care'}));
- expect(screen.getByRole('button', {name:'Add reaction'})).toBeDisabled();
+ // The menu closes on a reaction, and the message stays busy until it is confirmed.
+ await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+ expect(await messageRow('Before refresh')).toBeDisabled();
  mock.load.mockResolvedValue({...thread, messages:[{...thread.messages[0], body:'Authoritative refresh'}]});
- await act(async () => refreshKind === 'timer' ? timerRefresh() : mock.appState.forEach(listener => listener('active')));
- await act(async () => finish({thread, failed:false}));
- expect(screen.getByRole('button', {name:'Add reaction'})).toBeEnabled();
- expect(screen.getByText('Authoritative refresh')).toBeInTheDocument();
+ await act(async () => refreshKind === 'timer' ? timerRefreshes.forEach((refresh) => refresh()) : mock.appState.forEach(listener => listener('active')));
+ await act(async () => finish({data:{state:{...actionState,reactions:['care']}},error:null}));
+ await waitFor(async () => expect(await messageRow('Authoritative refresh')).toBeEnabled());
  expect(screen.queryByText('Before refresh')).not.toBeInTheDocument();
 });
 
 it.each(['reply', 'edit'])('native %s draft survives a same-message foreground snapshot and cancels deliberately', async (kind) => {
- const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Member',body:'Original',createdAt:'2026-09-01',reactions:[]}]};
+ const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body:'Original',createdAt:'2026-09-01',reactions:[]}]};
  mock.load.mockResolvedValue(thread);
  mock.rpc.mockResolvedValue({data:{canEdit:true,saved:false,reminders:[],reactions:[]},error:null});
  const diagnostic = mock.diagnostic = composeTimeline(kind);
- mock.sheet.mockImplementation(diagnostic.sheet);
  render(<ConversationScreen/>);
- fireEvent.click(await screen.findByRole('button', {name:'Open message actions'}));
+ // Press and hold the message row (named sender then body).
+ fireEvent.contextMenu(await messageRow('Original'));
  await diagnostic.findCancel();
+ expect(mock.sheet).not.toHaveBeenCalled();
  expect(diagnostic.snapshot()).toMatchObject({boundary:'cancel-control-found', events:expect.arrayContaining([
-  expect.objectContaining({event:'sheet-choice', label:kind === 'edit' ? 'Edit message' : 'Reply'}),
+  expect.objectContaining({event:'menu-choice', label:kind === 'edit' ? 'Edit message' : 'Reply'}),
   expect.objectContaining({event:'compose-callback', kind, messageID:'m1'}),
   expect.objectContaining({event:'compose-state-rendered', label:diagnostic.cancelLabel}),
  ])});
+ // A reply says whom it answers above the field (record #13584).
+ if (kind === 'reply') expect(screen.getByText(/^Replying to /)).toBeInTheDocument();
  fireEvent.change(screen.getByPlaceholderText('Conversation reply'), {target:{value:'Unsent native draft'}});
  mock.load.mockResolvedValue({...thread,messages:thread.messages.map(message=>({...message,reactions:[]}))});
  await act(async () => mock.appState.forEach(listener=>listener('active')));
@@ -172,27 +249,26 @@ it.each(['reply', 'edit'])('native %s draft survives a same-message foreground s
 });
 
 it.each([
- ['sheet-not-invoked', 'no-sheet'],
- ['sheet-choice-not-invoked', 'no-choice'],
- ['sheet-choice-unavailable', 'edit-unavailable'],
+ ['menu-not-opened', 'no-menu'],
+ ['menu-choice-not-invoked', 'no-choice'],
+ ['menu-choice-unavailable', 'edit-unavailable'],
  ['compose-callback-not-invoked', 'ignore-choice'],
  ['edit-state-not-rendered', 'drop-compose'],
  ['edit-state-rendered-control-not-found', 'hide-control'],
 ])('native edit diagnostics identify %s using the real action path', async (boundary, fault) => {
- const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Member',body:'Original',createdAt:'2026-09-01',reactions:[]}]};
+ const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body:'Original',createdAt:'2026-09-01',reactions:[]}]};
  mock.load.mockResolvedValue(thread);
- mock.rpc.mockResolvedValue(fault === 'no-sheet'
+ mock.rpc.mockResolvedValue(fault === 'no-menu'
   ? {data:null,error:{message:'deterministic denied state'}}
   : {data:{canEdit:fault !== 'edit-unavailable',saved:false,reminders:[],reactions:[]},error:null});
- const diagnostic = mock.diagnostic = composeTimeline('edit', {chooseSheet:fault !== 'no-choice'});
- mock.sheet.mockImplementation((options, choose) => diagnostic.sheet(options, fault === 'ignore-choice' ? () => {} : choose));
+ mock.diagnostic = composeTimeline('edit', {chooseMenu:fault !== 'no-choice', ignoreChoice:fault === 'ignore-choice'});
  mock.dropCompose = fault === 'drop-compose';
  mock.hideCancel = fault === 'hide-control';
  // Settle this synthetic fixture's initial load before injecting its one fault.
  // The original reply/edit reproduction above deliberately keeps its own mount.
  await act(async () => { render(<ConversationScreen/>); });
- fireEvent.click(await screen.findByRole('button', {name:'Open message actions'}));
- const failure = await diagnostic.findCancel().catch(error => error);
+ fireEvent.contextMenu(await messageRow('Original'));
+ const failure = await mock.diagnostic.findCancel().catch(error => error);
  expect(failure).toBeInstanceOf(Error);
  expect(failure.cause.name).toBe('TestingLibraryElementError');
  expect(failure.message).toContain('Unable to find role="button" and name "Cancel editing"');
@@ -200,7 +276,7 @@ it.each([
  expect(failure.composeDiagnosis.boundary, failure.message).toBe(boundary);
  expect(screen.queryByRole('button', {name:'Cancel editing'})).not.toBeInTheDocument();
  if (fault === 'no-choice') {
-  expect(failure.composeDiagnosis.events).toContainEqual(expect.objectContaining({event:'sheet-opened', options:expect.arrayContaining(['Edit message'])}));
+  expect(failure.composeDiagnosis.events).toContainEqual(expect.objectContaining({event:'menu-opened', options:expect.arrayContaining(['Edit message'])}));
  }
  if (fault === 'drop-compose' || fault === 'hide-control') {
   expect(failure.composeDiagnosis.events).toContainEqual(expect.objectContaining({event:'compose-callback', kind:'edit', messageID:'m1'}));
@@ -209,29 +285,38 @@ it.each([
 });
 
 it('a rejected reaction releases controls and permits retry', async () => {
- const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Member',body:'Original',createdAt:'2026-09-01',reactions:[]}]};
+ const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body:'Original',createdAt:'2026-09-01',reactions:[]}]};
  mock.load.mockResolvedValue(thread);
- mock.react.mockRejectedValueOnce(new Error('offline'));
+ let rejectOnce = true;
+ mock.rpc.mockImplementation(async (name) => {
+  if (name !== 'act_on_member_message') return {data:actionState,error:null};
+  if (rejectOnce) { rejectOnce = false; throw new Error('offline'); }
+  return {data:{state:{...actionState,reactions:['care']}},error:null};
+ });
  render(<ConversationScreen/>);
- fireEvent.click(await screen.findByRole('button', {name:'Add reaction'}));
+ await holdMessage('Original');
  fireEvent.click(screen.getByRole('button', {name:'Care'}));
- await screen.findByText('Reaction not confirmed. Conversation refreshed.');
- expect(screen.getByRole('button', {name:'Add reaction'})).toBeEnabled();
+ await screen.findByText(notConfirmed);
+ expect(await messageRow('Original')).toBeEnabled();
+ await holdMessage('Original');
+ fireEvent.click(screen.getByRole('button', {name:'Care'}));
+ await waitFor(() => expect(screen.queryByText(notConfirmed)).not.toBeInTheDocument());
 });
 
 it('hides incoming sender metadata so VoiceOver names each row once', () => {
  const conversation = readFileSync(resolve(process.cwd(), 'apps/mobile/app/conversation/[id].tsx'), 'utf8');
- expect(conversation).toContain('const rowName = `${message.senderName}: ${bodyText}`;');
+ // #13576: sender, time and text, then what it answers, Edited, replies and reactions.
+ expect(conversation).toContain('const rowName = spokenMessage([`${senderLabel}, ${time}: ${bodyText}`, quoteHeading,');
  expect(conversation).toContain('accessibilityLabel={rowName}');
- expect(conversation).toMatch(
-  /!mine && !sameSender \? \(\s*<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">\s*<Avatar initials=\{initialsFor\(message\.senderName\)\}/,
- );
+ // The person's picture floats in the top chrome; a group's time line and
+ // any sender line are hidden, the row's name carries them.
+ expect(conversation).not.toContain('<Avatar initials=');
  expect(conversation).toContain('style={styles.senderRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"');
 });
 
 it('foreground refresh replaces delivered text with the confirmed tombstone', async () => {
  const body = 'Native lifecycle verification content';
- const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Member',body,createdAt:'2026-09-01',reactions:[]}]};
+ const thread = {conversation:{id:'c1',title:'Conversation',unreadCount:0,updatedAt:'2026-09-01'},messages:[{id:'m1',senderKind:'member',senderName:'Worker',body,createdAt:'2026-09-01',reactions:[]}]};
  mock.load.mockResolvedValue(thread);
  render(<ConversationScreen/>);
  expect(await screen.findByText(body)).toBeInTheDocument();

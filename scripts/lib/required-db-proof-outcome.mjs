@@ -25,6 +25,20 @@ const duration = value => typeof value === "number" && Number.isFinite(value) &&
 // prevents floating-point tails on every case from exhausting the artifact.
 const compactDuration = value => duration(value) === null ? null : Number(value.toFixed(3));
 
+// Keep the failed KPI comparison, never its free-form error or task metadata.
+const KPI_COUNTERS = new Set([
+  "table:public.member_cases", "table:private.case_identity_privacy", "table:public.chapters",
+  "function:private.case_scope_and_identity_allowed", "function:private.actor_case_scope_and_identity_allowed",
+  "function:private.steward_assignment_scopes", "function:private.organization_steward_unassigned",
+]);
+function kpiDiagnostic(file, assertion) {
+  if (file !== "tests/coordinator-kpis-restriction-gate-db.test.js" || assertion?.status !== "failed") return {};
+  const { counter, phase, before, after } = assertion.meta?.kpiWork ?? {};
+  if (!KPI_COUNTERS.has(counter) || !["base", "grown", "rebase"].includes(phase)
+      || count(before) === null || count(after) === null) return {};
+  return { kpi_work: { counter, phase, before, after } };
+}
+
 // Diagnostic evidence only. In particular, this is NOT the version:1 RLS /
 // Advisors report and can never assert that later CI steps passed. Project only
 // allowlisted paths, numeric observations and fixed vocabulary: Vitest titles,
@@ -132,6 +146,7 @@ export function createRequiredDbProofOutcome({ artifactDir, root, env = process.
           index, status: statusOf(assertion),
           duration_ms: duration(assertion?.duration),
           failure_messages_omitted: failureCount(assertion),
+          ...kpiDiagnostic(file, assertion),
         })).filter(item => kept[suiteIndex].has(item.index));
         const status = summary.failed ? "failed" : assertions.length && summary.passed === assertions.length ? "passed" : "not_run";
         if (file === "tests/private-file-pipeline-db.test.js") outcome.scanner.status = status;

@@ -7,7 +7,10 @@
 // rotated from 1180 to 820 wide).
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/App.jsx";
+import { App, preloadSignedInShell } from "../src/App.jsx";
+
+// #13140: the rail is a signed-in shell part loaded on its own; load it first.
+await preloadSignedInShell();
 
 let resize;
 beforeEach(() => {

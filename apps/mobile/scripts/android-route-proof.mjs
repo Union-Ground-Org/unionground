@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,11 @@ const applicationIdOverride = String(process.env['MOBILE_APPLICATION_ID'] ?? '')
 const releaseFoundation = JSON.parse(readFileSync(new URL('../../../config/mobile-release-foundation.json', import.meta.url), 'utf8'));
 /** @type {string} */
 const app = applicationIdOverride || releaseFoundation.applicationId;
+// The installed build's own link scheme (BRAND_NAME, or the official build's).
+/** @type {{ applyLinkScheme: (text: string, name: string) => string, phoneBrandName: () => string }} */
+const { applyLinkScheme, phoneBrandName } = createRequire(import.meta.url)('../plugins/babel-brand-name.js');
+/** @param {string} url */
+const ownLink = (url) => applyLinkScheme(url, phoneBrandName());
 const rows = [];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const run = (...args) => execFileSync(adb, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -139,7 +145,7 @@ async function assertCurrent(name, expected, options = {}) {
 }
 
 async function route(name, url, expected, options = {}) {
-  run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url, app);
+  run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', ownLink(url), app);
   await sleep(options.wait ?? 800);
   await assertCurrent(name, expected, { ...options, action: url, wait: 0 });
 }
@@ -172,7 +178,7 @@ async function switchHat(_currentHat, nextLabel, expectedIdentity) {
 async function ensureMemberStart() {
   if (process.env.ANDROID_ROUTE_PROOF_REUSE_ACTIVITY !== '1') {
     run('shell', 'am', 'force-stop', app);
-    run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', 'unionground://home', app);
+    run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', ownLink('unionground://home'), app);
   }
   // A release build can resume its native Activity before the React tree is
   // idle enough for UI Automator, especially after a force-stop.
@@ -215,10 +221,10 @@ async function main() {
   const commonFeatures = [
     ['voting', 'Votes'], ['rewards', 'Contributions'], ['cases', 'My issues'], ['forms', 'Forms'],
     ['workload', 'Workplace log'], ['numbers', 'My reports'], ['appointments', 'One-on-ones'],
-    ['rights', 'Organizing rights'], ['chapter', 'My campaign'], ['voice', 'Be heard'],
+    ['rights', 'Organizing rights guide'], ['chapter', 'My campaign'], ['voice', 'Be heard'],
     ['events', 'Meetings'], ['search', 'Search'], ['chapters', 'Campaigns'],
     ['member-support', 'Worker support'], ['pay', 'Pay tools'],
-    ['actions', 'Digital Picket Line'], ['qa', 'Worker questions'],
+    ['actions', 'Collective actions'], ['qa', 'Worker questions'],
   ];
   for (const [key, title] of commonFeatures) {
     await route(`feature-${key}-member`, `unionground://feature/${key}`, title, { screenshot: key === 'voting' });
@@ -229,9 +235,9 @@ async function main() {
   await assertCurrent('search-empty', 'No authorized matches', { action: 'enter non-matching authorized search query', screenshot: true });
 
   await route('staff-denied-member', 'unionground://feature/steward', ['Committee desk opens under another hat', 'The Committee hat opens it.'], { screenshot: true });
-  await route('partners-denied-member', 'unionground://feature/partners', ['Campaign agreements is an organizing tool', 'Organizer, Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.'], { screenshot: true });
-  await route('analytics-denied-member', 'unionground://feature/analytics', ['Organization analytics is an organizing tool', 'Organizer, Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.']);
-  await route('organization-map-denied-member', 'unionground://feature/organization-map', ['Power map is an organizing tool', 'Organizer, Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.']);
+  await route('partners-denied-member', 'unionground://feature/partners', ['Campaign agreements is an organizing tool', 'Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.'], { screenshot: true });
+  await route('analytics-denied-member', 'unionground://feature/analytics', ['Organization analytics is an organizing tool', 'Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.']);
+  await route('organization-map-denied-member', 'unionground://feature/organization-map', ['Power map is an organizing tool', 'Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.']);
   await route('issue-member-ready', 'unionground://issue/b872b7c3-fdf2-497e-9d91-5b456724a1f0', ['HCU-104', 'What has happened']);
   await route('issue-member-missing', 'unionground://issue/33333333-3333-4333-8333-333333333333', 'Issue not available', { screenshot: true });
   await route('conversation-member-ready', 'unionground://conversation/bfd2c08d-384c-4fd1-85e1-5a746ccd63b7', ['Elena Cruz', 'Private conversation']);

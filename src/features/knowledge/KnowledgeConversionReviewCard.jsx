@@ -1,7 +1,11 @@
 import { useState } from "react";
+import { useKeptForm } from "../../lib/keptDrafts.jsx";
 import { BadgeCheck } from "lucide-react";
 import { Card, Empty, Status } from "./knowledgeWorkspacePrimitives.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { useGroupTimeZone } from "../../lib/groupTimeZones.js";
+import "./conversionReview.css";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 
 function conversionReviewState(conversion) {
@@ -13,6 +17,8 @@ function conversionReviewState(conversion) {
 
 // One key per state, so every state resolves through the same lookup and none
 // of them can fall through to an unstyled bare string.
+// Awaiting review is amber, reviewed green, failed red.
+const STATE_TONE = Object.freeze({ pending: "due", approved: "ok", failed: "danger", rejected: "neutral" });
 const STATE_LABEL_KEY = Object.freeze({
   pending: "knowledge.conversionPending",
   approved: "knowledge.conversionReviewed",
@@ -28,26 +34,39 @@ export function KnowledgeConversionReviewCard({
   onApprove,
   onReject,
   onLoadMore,
+  // The file each conversion read, by file id or source id,
+  // so rows of the same attempt number can be told apart.
+  fileNames = {},
 }) {
-  const { t } = useLang();
+  const { t, lang, regionalFormats } = useLang();
+  const timeZone = useGroupTimeZone();
   const [denyingId, setDenyingId] = useState("");
   const [reason, setReason] = useState("");
+  // A reason being written stays over a menu press (keptDrafts.jsx).
+  const kept = useKeptForm("knowledge:denial", {
+    read: () => (denyingId && reason.trim() ? { denyingId, reason } : null),
+    restore: (value) => { setDenyingId(value.denyingId); setReason(value.reason); },
+    label: () => t("leave.denialReason"), reset: () => { setDenyingId(""); setReason(""); },
+  });
 
-  function beginDenial(conversion) {
+  const beginDenial = (conversion) => kept.leave(() => {
     setDenyingId(conversion.id);
     setReason("");
-  }
+  });
 
-  function cancelDenial() {
+  const cancelDenial = () => kept.leave(endDenial);
+  function endDenial() {
     setDenyingId("");
     setReason("");
   }
 
   async function confirmDenial(conversion) {
     const trimmed = reason.trim();
-    if (!trimmed) return;
-    const result = await onReject?.(conversion, trimmed);
-    if (result !== false) cancelDenial();
+    if (!trimmed || kept.saving) return;
+    const result = await kept.save(async () => onReject?.(conversion, trimmed));
+    if (result === false) return;
+    kept.forget((value) => value.reason === reason);
+    endDenial();
   }
 
   return (
@@ -76,14 +95,20 @@ export function KnowledgeConversionReviewCard({
           {conversions.map((conversion) => {
             const state = conversionReviewState(conversion);
             const denying = denyingId === conversion.id;
+            const fileName = fileNames[conversion.fileId] || fileNames[conversion.sourceId] || "";
+            const convertedAt = formatGroupMoment(conversion.convertedAt, lang, timeZone, regionalFormats);
             return (
-              <li key={conversion.id}>
+              <li key={conversion.id} className="knowledge-workspace__conversion-row">
                 <div>
                   <strong>{t("knowledge.conversionAttempt", { count: conversion.attempt })}</strong>
                   {/* One status treatment for all four states. Styling only
                       the refusal read as an inconsistency inside a single
                       list, and left the other three as bare text. */}
-                  <Status>{t(STATE_LABEL_KEY[state])}</Status>
+                  <Status tone={Object.hasOwn(STATE_TONE, state) ? STATE_TONE[state] : "neutral"}>{t(STATE_LABEL_KEY[state])}</Status>
+                  {fileName || convertedAt ? <small className="knowledge-workspace__conversion-context">
+                    {fileName}{fileName && convertedAt ? " · " : ""}
+                    {convertedAt ? <time dateTime={conversion.convertedAt}>{convertedAt}</time> : null}
+                  </small> : null}
                   {state === "rejected" && conversion.rejectionReason ? (
                     <p>{t("knowledge.conversionRejectedReason", { reason: conversion.rejectionReason })}</p>
                   ) : null}
@@ -115,7 +140,7 @@ export function KnowledgeConversionReviewCard({
                         <BusyButton
                           type="button"
                           className="hub2-btn hub2-btn--danger"
-                          pending={working} disabled={!reason.trim()}
+                          pending={working} disabledReason={t("knowledge.reasonNeeded")} disabled={!reason.trim()}
                           onClick={() => confirmDenial(conversion)}
                         >
                           {t("knowledge.confirmDenial")}
@@ -133,6 +158,7 @@ export function KnowledgeConversionReviewCard({
                             {t("knowledge.approveConversion")}
                           </BusyButton>
                         ) : null}
+                        {/* blocked-control: the linked denyConversionUnavailable hint explains the wait for review support. */}
                         <BusyButton
                           type="button"
                           className="hub2-btn hub2-btn--ghost"

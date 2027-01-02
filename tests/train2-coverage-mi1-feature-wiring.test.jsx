@@ -258,17 +258,17 @@ describe("Supabase store RPC plumbing", () => {
   });
 
   it("reports persistence_unavailable without a client or when the call throws", async () => {
-    expect(await createSupabaseIntegrationStore(undefined).getCompassPlatformAi()).toEqual({ ok: false, reason: "persistence_unavailable" });
+    expect(await createSupabaseIntegrationStore(undefined).getScimControl(adminActor())).toEqual({ ok: false, reason: "persistence_unavailable" });
     expect(await createSupabaseIntegrationStore({}).runNextJob(adminActor())).toEqual({ ok: false, reason: "persistence_unavailable" });
     const throwing = createSupabaseIntegrationStore({ rpc: async () => { throw new Error("offline"); } });
-    expect(await throwing.getCompassPlatformAi()).toEqual({ ok: false, reason: "persistence_unavailable" });
+    expect(await throwing.getScimControl(adminActor())).toEqual({ ok: false, reason: "persistence_unavailable" });
     expect(throwing.persistenceKind).toBe("supabase");
   });
 
-  it("passes the Compass platform AI read through unwrapped, and mutations as ok/data", async () => {
-    const client = rpcClient((name) => ({ data: name === "get_compass_platform_ai" ? { model: "m" } : { done: true }, error: null }));
+  it("passes a control read through unwrapped, and mutations as ok/data", async () => {
+    const client = rpcClient((name) => ({ data: name === "get_scim_control" ? { model: "m" } : { done: true }, error: null }));
     const store = createSupabaseIntegrationStore(client);
-    expect(await store.getCompassPlatformAi()).toEqual({ ok: true, data: { model: "m" } });
+    expect(await store.getScimControl(adminActor())).toEqual({ ok: true, data: { model: "m" } });
     expect(await store.runNextJob(adminActor())).toEqual({ ok: true, data: { done: true } });
   });
 });
@@ -291,16 +291,14 @@ describe("Supabase store snapshot", () => {
     list_constant_contact_analytics: [{ id: "a1" }],
   };
 
-  it("assembles providers, AI connectors, cursors and Constant Contact detail", async () => {
+  it("assembles providers, cursors and Constant Contact detail", async () => {
     const client = rpcClient((name) => ({ data: ALL[name], error: null }));
     const store = createSupabaseIntegrationStore(client);
     const { data } = await store.getSnapshot(adminActor({ chapterId: "east" }));
     expect(data.providers.find((row) => row.provider === "twilio")).toMatchObject({ id: "i-tw", status: "configured", chapterOverride: null });
     expect(data.providers.find((row) => row.provider === "google_calendar").id).toBe("unset:google_calendar");
-    expect(data.aiConnectors).toEqual([
-      { provider: "ai_connector_gemini", status: "connected", model: "m".repeat(105) },
-      { provider: "ai_connector_claude", status: "requested", model: "" },
-    ]);
+    // The AI connector card left with the retired Fireworks screen (#13203).
+    expect(data).not.toHaveProperty("aiConnectors");
     expect(data.jobs.map((job) => job.kind)).toEqual(["provider_health", "unknown"]);
     expect(data.jobCursor).toBeNull();
     expect(data.deliveryCursor).toEqual({ beforeCreatedAt: "2026-08-24T00:00:00.000Z", beforeId: "d1" });
@@ -316,7 +314,7 @@ describe("Supabase store snapshot", () => {
       return { data: { not: "an array" }, error: null };
     });
     const { data } = await createSupabaseIntegrationStore(client).getSnapshot(adminActor());
-    expect(data).toMatchObject({ aiConnectors: null, jobs: [], webhooks: [], deliveries: [], deliveryCursor: null, apiKeys: [], jobCursor: null });
+    expect(data).toMatchObject({ jobs: [], webhooks: [], deliveries: [], deliveryCursor: null, apiKeys: [], jobCursor: null });
     expect(data.constantContact).toEqual({ available: false, connected: false, status: "unset", syncRuns: [], analytics: [] });
   });
 
@@ -344,43 +342,6 @@ describe("Supabase store snapshot", () => {
     expect(east.chapterOverride).toEqual(overrides[0]);
     const none = (await createSupabaseIntegrationStore(client).getSnapshot(adminActor())).data.providers.find((row) => row.provider === "twilio");
     expect(none.chapterOverride).toBeNull();
-  });
-});
-
-describe("Supabase store Fireworks connector", () => {
-  const validKey = "k".repeat(20);
-
-  it("validates the terms, model name and key before calling the database", async () => {
-    const client = okClient({});
-    const store = createSupabaseIntegrationStore(client);
-    const model = "accounts/fireworks/models/llama-v3";
-    for (const input of [
-      undefined,
-      { model, apiKey: validKey },
-      { model, apiKey: validKey, termsAcknowledged: "yes" },
-      { model: "gpt-4", apiKey: validKey, termsAcknowledged: true },
-      { model: undefined, apiKey: validKey, termsAcknowledged: true },
-      { model, apiKey: 1234567890123456, termsAcknowledged: true },
-      { model, apiKey: "short", termsAcknowledged: true },
-      { model, apiKey: `${validKey} spaced`, termsAcknowledged: true },
-    ]) {
-      expect(await store.enableFireworksConnector(adminActor(), input)).toEqual({ ok: false, reason: "invalid_input" });
-    }
-    expect(client.rpc).not.toHaveBeenCalled();
-    expect((await store.enableFireworksConnector(adminActor(), { model, apiKey: validKey, termsAcknowledged: true })).ok).toBe(true);
-    expect(client.calls[0]).toEqual({ name: "configure_compass_platform_fireworks", args: { p_model: model, p_api_key: validKey, p_terms_acknowledged: true } });
-  });
-
-  it("disables the connector and adopts the platform one only with an organization and accepted terms", async () => {
-    const client = okClient({});
-    const store = createSupabaseIntegrationStore(client);
-    expect((await store.disableFireworksConnector()).ok).toBe(true);
-    expect(await store.adoptFireworksConnector(undefined, { termsAcknowledged: true })).toEqual({ ok: false, reason: "invalid_input" });
-    expect(await store.adoptFireworksConnector(adminActor())).toEqual({ ok: false, reason: "invalid_input" });
-    expect(await store.adoptFireworksConnector(adminActor(), { termsAcknowledged: false })).toEqual({ ok: false, reason: "invalid_input" });
-    expect((await store.adoptFireworksConnector(adminActor(), { termsAcknowledged: true })).ok).toBe(true);
-    expect(client.calls.map((call) => call.name)).toEqual(["disable_compass_platform_fireworks", "adopt_compass_platform_fireworks"]);
-    expect(client.calls[1].args).toEqual({ p_organization_id: ORG, p_terms_acknowledged: true });
   });
 });
 

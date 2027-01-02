@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { cronAuthorization, cronRefusalBody } from "./_lib/cronAuth.js";
 import { engagementEmailClass, UNSUBSCRIBE_TOKEN, unsubscribeHeaders, unsubscribeUrl } from "./_lib/engagementEmail.js";
-import { authenticate, bearerToken, json, methodGuard, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { authenticateCaller, bearerToken, json, methodGuard, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { beginOptionalScheduledRun } from "./_lib/optionalScheduledRun.js";
+import { scheduleMailDispatchAlert } from "./_lib/scheduledMailDispatchAlerts.js";
 
 // Vercel permits 300s. Leave headroom for the final response and a failed
 // outcome write's retry; never lease rows merely to wait behind other mail.
@@ -38,8 +40,9 @@ function engagementStaffRefused(error) {
 async function statusRequest(request, response, backend) {
   const token = bearerToken(request);
   if (!token) return json(response, 401, { error: "Sign in to view delivery status." });
-  const user = await authenticate(backend.url, backend.publishableKey, token).catch(() => null);
-  if (!user?.id) return json(response, 401, { error: "Your session expired. Sign in again." });
+  const caller = await authenticateCaller(backend.url, backend.publishableKey, token);
+  if (caller.outcome === "unavailable") return json(response, 503, { error: "Delivery status is unavailable right now. Try again shortly." });
+  if (!caller.user?.id) return json(response, 401, { error: "Your session expired. Sign in again." });
   try {
     await supabaseRpc(backend.url, backend.publishableKey, token, "authorize_engagement_staff");
   } catch (error) {
@@ -60,11 +63,29 @@ export default async function handler(request, response) {
   if (request.query?.status === "1") return statusRequest(request, response, backend);
   const cron = cronAuthorization(request);
   if (!cron.ok) return json(response, cron.status, cron.status === 401 ? { error: "Unauthorized." } : cronRefusalBody(cron));
-  if (!backend.url || !backend.serviceRoleKey) return json(response, 503, { error: "Delivery backend is not configured." });
+  const alert = (reason) => scheduleMailDispatchAlert("engagement-delivery", reason, backend.surface);
+  if (!backend.url || !backend.serviceRoleKey) {
+    alert("backend-unavailable");
+    return json(response, 503, { error: "Delivery backend is not configured." });
+  }
+  // Record each Production tick as engagement-delivery-tick (#9562), so the
+  // central monitor sees a failed or missing run. An inactive provider and an
+  // empty queue are healthy ticks.
+  const settleRun = process.env.VERCEL_ENV === "production" && backend.surface === "saas"
+    ? await beginOptionalScheduledRun(backend, "record_engagement_delivery_run", (status) => console.error("[engagement-delivery]", { kind: "run_record_unconfirmed", status }))
+    : null;
+  const finish = async (status, body, failure = null) => {
+    if (failure) alert(failure);
+    if (settleRun) {
+      const recorded = await settleRun(failure ? "failed" : "completed");
+      if (!recorded && !failure) alert("delivery-run-unconfirmed");
+    }
+    return json(response, status, body);
+  };
   const provider = providerConfig();
   // Fail before leasing. An optional provider that is not activated must not
   // make recipient rows look attempted, failed, or sent.
-  if (!provider.configured) return json(response, 503, { error: "Engagement email delivery is not activated." });
+  if (!provider.configured) return finish(503, { error: "Engagement email delivery is not activated." });
 
   const invocationDeadline = Date.now() + INVOCATION_BUDGET_MS;
   const leaseToken = randomUUID();
@@ -90,10 +111,10 @@ export default async function handler(request, response) {
     } catch {
       // Preserve the original first-claim error shape; later claim failures
       // also report work already completed during this invocation.
-      return json(response, 503, {
+      return finish(503, {
         ...(counts.claimed ? counts : {}),
         error: "Delivery queue is unavailable.",
-      });
+      }, "queue-unavailable");
     }
     if (!deliveries.length) break;
 
@@ -118,7 +139,7 @@ export default async function handler(request, response) {
       // and records it as terminal.
       if (payload?.suppressed === true) {
         const reason = payload.reason === "recipient_access_revoked" ? "recipient_access_revoked" : "recipient_opted_out";
-        await supabaseRpc(
+        const outcome = await supabaseRpc(
           backend.url,
           backend.serviceRoleKey,
           backend.serviceRoleKey,
@@ -126,7 +147,10 @@ export default async function handler(request, response) {
           { p_delivery_id: delivery.id, p_lease_token: leaseToken, p_success: false, p_error_code: reason },
           { timeoutMs: OUTCOME_TIMEOUT_MS },
         );
-        counts.suppressed += 1;
+        // Eligibility can change between the payload read and the database's
+        // final check. Count the recorded outcome, not the earlier decision.
+        if (outcome?.state === "suppressed") counts.suppressed += 1;
+        else counts.failed += 1;
         continue;
       }
       if (payload?.available !== true) throw Object.assign(new Error("payload-unavailable"), { code: "payload_unavailable" });
@@ -173,7 +197,7 @@ export default async function handler(request, response) {
           code: providerResponse.status === 429 ? "provider_rate_limited" : `provider_${Math.floor(providerResponse.status / 100)}xx`,
         });
       }
-      await supabaseRpc(
+      const outcome = await supabaseRpc(
         backend.url,
         backend.serviceRoleKey,
         backend.serviceRoleKey,
@@ -181,7 +205,10 @@ export default async function handler(request, response) {
         { p_delivery_id: delivery.id, p_lease_token: leaseToken, p_success: true },
         { timeoutMs: OUTCOME_TIMEOUT_MS },
       );
-      counts.sent += 1;
+      // An accepted provider request does not confirm the outcome write.
+      // Report an unconfirmed write without trying to replace its state.
+      if (outcome?.state === "sent") counts.sent += 1;
+      else counts.failed += 1;
     } catch (error) {
       const code = /^[a-z0-9._:-]{1,80}$/.test(String(error?.code || "")) ? error.code : "provider_unavailable";
       const outcome = await supabaseRpc(
@@ -211,6 +238,8 @@ export default async function handler(request, response) {
       }
     }
   }
-  if (budgetExhausted) return json(response, 503, { ...counts, error: "delivery_time_budget_exhausted" });
-  return json(response, counts.failed ? 503 : 200, counts);
+  if (budgetExhausted) {
+    return finish(503, { ...counts, error: "delivery_time_budget_exhausted" }, "time-budget");
+  }
+  return finish(counts.failed ? 503 : 200, counts, counts.failed ? "delivery-incomplete" : null);
 }

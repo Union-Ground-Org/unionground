@@ -74,10 +74,11 @@ function useVerification(surface: string) {
   };
 }
 
-function NoteField({ label, placeholder, value, onChangeText }: {
+function NoteField({ label, placeholder, value, editable, onChangeText }: {
   label: string;
   placeholder: string;
   value: string;
+  editable: boolean;
   onChangeText: (next: string) => void;
 }) {
   const theme = useTheme();
@@ -89,6 +90,7 @@ function NoteField({ label, placeholder, value, onChangeText }: {
         keyboardAppearance={theme.appearance}
         maxLength={VERIFICATION_NOTE_LIMIT}
         value={value}
+        editable={editable}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={theme.quietForeground}
@@ -127,7 +129,7 @@ export function ChapterConnectionVerification({ chapterID, capability, onRecorde
     <View style={styles.block}>
       <Heading level={3}>{copy.connectionTitle}</Heading>
       <Body muted>{copy.connectionBody}</Body>
-      <NoteField label={copy.noteLabel} placeholder={copy.notePlaceholder} value={note} onChangeText={setNote} />
+      <NoteField editable={busy === null} label={copy.noteLabel} placeholder={copy.notePlaceholder} value={note} onChangeText={setNote} />
       <Outcome message={message} />
       <View style={styles.actions}>
         {MOBILE_CONNECTION_OUTCOMES.map((status) => (
@@ -135,7 +137,7 @@ export function ChapterConnectionVerification({ chapterID, capability, onRecorde
             key={status}
             label={busy === status ? copy.verifying : copy.mark[status]}
             variant={status === 'active' ? 'primary' : 'secondary'}
-            disabled={busy !== null}
+            disabled={busy !== null} disabledReason={copy.verifying} busy={busy === status}
             onPress={() => {
               void record(
                 status,

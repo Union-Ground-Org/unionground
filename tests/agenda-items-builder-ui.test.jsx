@@ -4,6 +4,9 @@ import { expect, it, vi } from "vitest";
 import { AgendaItemsBuilder } from "../src/components/AgendaItemsBuilder.jsx";
 import { expectPendingFocus } from "./helpers/busyWriteFocus.js";
 import { t } from "../src/lib/i18n.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 const en=(key,vars)=>t("en",key,vars);
 const open=(title="Ordered agenda items")=>fireEvent.click(screen.getByText(title,{selector:"summary"}));
 const topic=(scope=screen)=>scope.getByRole("textbox",{name:"Topic"});
@@ -99,14 +102,14 @@ it("moves focus with the moved item across two presses and announces its positio
   fireEvent.click(screen.getByRole("button",{name:"Move item 3 up"}));
   expect(document.activeElement).toBe(screen.getByRole("button",{name:"Move item 2 up"}));
   expect(topic(within(item(2)))).toHaveValue("Third");
-  expect(screen.getByRole("status")).toHaveTextContent("Item moved to position 2");
+  expect(screen.getByText(SPOKEN)).toHaveTextContent("Item moved to position 2");
   // A second press keeps moving the same item instead of undoing the first.
   fireEvent.click(document.activeElement);
   expect(topic(within(item(1)))).toHaveValue("Third");
   expect(topic(within(item(2)))).toHaveValue("First");
   // Move up is disabled at the top edge, so focus lands on the same item's Move down.
   expect(document.activeElement).toBe(screen.getByRole("button",{name:"Move item 1 down"}));
-  expect(screen.getByRole("status")).toHaveTextContent("Item moved to position 1");
+  expect(screen.getByText(SPOKEN)).toHaveTextContent("Item moved to position 1");
   fireEvent.click(screen.getByRole("button",{name:"Move item 2 down"}));
   expect(topic(within(item(3)))).toHaveValue("First");
   expect(document.activeElement).toBe(screen.getByRole("button",{name:"Move item 3 up"}));
@@ -119,7 +122,7 @@ it("keeps focus on a nearby control after Remove",()=>{
   fill(1,"First","A");fill(2,"Second","B");fill(3,"Third","C");
   fireEvent.click(screen.getByRole("button",{name:"Remove item 3"}));
   expect(document.activeElement).toBe(topic(within(item(2))));
-  expect(screen.getByRole("status")).toHaveTextContent("Item 3 removed");
+  expect(screen.getByText(SPOKEN)).toHaveTextContent("Item 3 removed");
   fireEvent.click(screen.getByRole("button",{name:"Remove item 1"}));
   expect(document.activeElement).toBe(screen.getByRole("button",{name:"Add agenda item"}));
   expect(topic()).toHaveValue("Second");
@@ -132,7 +135,7 @@ it("clears appended items, focuses the agenda and continues its numbering", () =
   fireEvent.click(append);
   const draft=screen.getByRole("textbox",{name:"Agenda draft"});
   expect(document.activeElement).toBe(draft);
-  expect(screen.getByRole("status")).toHaveTextContent("Items appended to the agenda");
+  expect(screen.getByText(SPOKEN)).toHaveTextContent("Items appended to the agenda");
   expect(append).toBeDisabled();
   expect(topic()).toHaveValue("");
   expect(owner()).toHaveValue("");

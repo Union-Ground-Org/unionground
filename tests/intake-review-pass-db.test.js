@@ -278,6 +278,7 @@ live("intake review pass of an invite request (live)", () => {
         await passer.query("commit");
       } catch (error) {
         await passer.query("rollback").catch(() => {});
+        // eslint-disable-next-line no-unsafe-finally -- only when nothing failed before it
         if (!primaryError) throw error;
         console.error("Immediate-stop regression fixture cleanup failed", error.code, error.message);
       } finally {

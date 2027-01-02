@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "migration": "20261221067094_member_steward_message_notices.sql",
+  "migration_sha256": "09d49896ccb169511f6f2075734d91d30e31ebe3532e02c43bfb5f8c899cbf58",
+  "add": [
+    {
+      "child": "public.member_notifications",
+      "parent": "public.member_conversations",
+      "name": "member_notifications_member_conversation_id_fkey",
+      "columns": "{member_conversation_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

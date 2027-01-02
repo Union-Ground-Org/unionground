@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { createServer, connect } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PRIVATE_FILE_SCANNER_ENV,
   SAMPLE_PRIVATE_FILE_SCANNER_ENV,
@@ -130,14 +130,98 @@ describe("private file scanner protocol", () => {
     // not a malformed reply, and must classify as -unavailable so it matches
     // the connection-level `error`/`close` result rather than -invalid-reply.
     const instance = await scanner(() => "");
-    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toThrow("private-file-scanner-unavailable");
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toMatchObject({
+      message: "private-file-scanner-unavailable", scanPhase: "initial-version", blockedReplyParsed: false, replyStarted: false,
+    });
     expect(instance.requests).toEqual([{ command: "zVERSION", payload: undefined }]);
+  });
+
+  it.each([
+    ["file-stream", "", 2, false],
+    ["final-version", "stream: Synthetic.Test FOUND", 3, true],
+    ["final-version", "stream: OK", 3, false],
+  ])("reports a disconnect in scanner phase %s after stream reply %j", async (scanPhase, streamReply, disconnectAt, blockedReplyParsed) => {
+    const instance = await scanner((command, count) => {
+      if (count === disconnectAt) return "";
+      return `${command === "zVERSION" ? VERSION : streamReply}\0`;
+    });
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toMatchObject({
+      message: "private-file-scanner-unavailable", scanPhase, blockedReplyParsed, replyStarted: false,
+    });
+  });
+
+  it("distinguishes a stream reset after reply bytes from a silent outage", async () => {
+    const instance = await scanner((command) => command === "zVERSION" ? `${VERSION}\0` : "stream: Synthetic.Test FOUND");
+    let connects = 0;
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), {
+      ...instance.options,
+      connect: () => {
+        const socket = instance.options.connect();
+        if (++connects === 2) {
+          socket.once("secureConnect", () => {
+            socket.once("data", () => socket.destroy(new Error("synthetic reset")));
+          });
+        }
+        return socket;
+      },
+    })).rejects.toMatchObject({
+      message: "private-file-scanner-unavailable", scanPhase: "file-stream", replyStarted: true,
+    });
   });
 
   it.each(["ClamAV 1.5.4/1/Sun Aug 30 00:00:00 2026", "ClamAV 1.5.4/1/Sun Sep  6 00:00:00 2026", "not a version"]) ("refuses stale, future or unparseable signature provenance before uploading bytes", async (version) => {
     const instance = await scanner(() => `${version}\0`);
     await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toThrow(/private-file-scanner/);
     expect(instance.requests).toHaveLength(1);
+  });
+
+  it("requires a matching lease on both sides of the scan from exactly 48h", async () => {
+    const now = Date.parse("2026-09-06T06:25:45Z");
+    const instance = await scanner((command) => `${command === "zVERSION" ? VERSION : "stream: OK"}\0`);
+    const lease = { version: 28113, expiresAt: new Date(now + 60000).toISOString() };
+    const getSignatureObservation = vi.fn().mockResolvedValueOnce(lease).mockResolvedValueOnce(null);
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), { ...instance.options, now: () => now, getSignatureObservation }))
+      .rejects.toMatchObject({
+        message: "private-file-scanner-stale-signatures", scanPhase: "final-version", blockedReplyParsed: false, replyStarted: true,
+      });
+    expect(getSignatureObservation).toHaveBeenCalledTimes(2);
+    expect(instance.requests.map(({ command }) => command)).toEqual(["zVERSION", "zINSTREAM", "zVERSION"]);
+  });
+
+  it("refuses before the file is sent when the observer is unavailable", async () => {
+    const now = () => Date.parse("2026-09-06T06:25:45Z");
+    const instance = await scanner(() => `${VERSION}\0`);
+    const getSignatureObservation = vi.fn().mockRejectedValue(new Error("unavailable"));
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), { ...instance.options, now, getSignatureObservation }))
+      .rejects.toMatchObject({
+        message: "private-file-scanner-stale-signatures", scanPhase: "initial-version", blockedReplyParsed: false, replyStarted: true,
+      });
+    expect(instance.requests).toHaveLength(1);
+  });
+
+  it("refuses an aged loaded set when the publisher moves ahead, before sending any file bytes", async () => {
+    const now = () => Date.parse("2026-09-07T00:00:00Z");
+    const instance = await scanner(() => `${VERSION}\0`);
+    const getSignatureObservation = vi.fn(async () => ({ version: 28114, expiresAt: new Date(now() + 60000).toISOString() }));
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), { ...instance.options, now, getSignatureObservation }))
+      .rejects.toMatchObject({
+        message: "private-file-scanner-stale-signatures", scanPhase: "initial-version", blockedReplyParsed: false, replyStarted: true,
+      });
+    expect(instance.requests.map(({ command }) => command)).toEqual(["zVERSION"]);
+  });
+
+  it("scans with a matching observation and applies the hard cap independently", async () => {
+    const builtAt = Date.parse("2026-09-04T06:25:45Z");
+    const instance = await scanner((command) => `${command === "zVERSION" ? VERSION : "stream: Eicar FOUND"}\0`);
+    const getSignatureObservation = vi.fn(async () => ({ version: 28113, expiresAt: new Date(builtAt + 169 * 3600000).toISOString() }));
+    const options = { ...instance.options, getSignatureObservation };
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), { ...options, now: () => builtAt + 49 * 3600000 }))
+      .resolves.toMatchObject({ verdict: "blocked" });
+    getSignatureObservation.mockClear();
+    const tooOld = scanPrivateFileWithClamd(Buffer.from("synthetic"), { ...options, now: () => builtAt + 168 * 3600000 });
+    await expect(tooOld).rejects.toThrow("stale-signatures");
+    await expect(tooOld).rejects.not.toHaveProperty("scanPhase");
+    expect(getSignatureObservation).not.toHaveBeenCalled();
   });
 
   it.each(["ClamAV 1.5.3/28113/Fri Sep  4 06:25:45 2026", "ClamAV 1.4.9/28113/Fri Sep  4 06:25:45 2026", "ClamAV 0.105.2/28113/Fri Sep  4 06:25:45 2026"])("refuses an engine below the reviewed minimum before uploading bytes", async (version) => {
@@ -152,9 +236,21 @@ describe("private file scanner protocol", () => {
     expect(result.engine).toBe(`ClamAV ${version.split("/")[0].replace("ClamAV ", "")}`);
   });
 
-  it("refuses a scan spanning a signature reload", async () => {
-    const instance = await scanner((command, count) => `${command === "zINSTREAM" ? "stream: OK" : count === 1 ? VERSION : VERSION.replace("28113", "28114")}\0`);
-    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toThrow(/changed/);
+  it.each([
+    ["stream: OK", false],
+    ["stream: Synthetic.Test FOUND", true],
+  ])("refuses a signature reload after %s and preserves the distinction between clean and blocked replies", async (streamReply, blockedReplyParsed) => {
+    const instance = await scanner((command, count) => `${command === "zINSTREAM" ? streamReply : count === 1 ? VERSION : VERSION.replace("28113", "28114")}\0`);
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toMatchObject({
+      message: "private-file-scanner-signatures-changed", scanPhase: "final-version", blockedReplyParsed, replyStarted: true,
+    });
+  });
+
+  it("does not mistake a malformed final VERSION reply for a signature change", async () => {
+    const instance = await scanner((command, count) => `${command === "zINSTREAM" ? "stream: OK" : count === 1 ? VERSION : "not a version"}\0`);
+    await expect(scanPrivateFileWithClamd(Buffer.from("synthetic"), instance.options)).rejects.toMatchObject({
+      message: "private-file-scanner-invalid-version", scanPhase: "final-version",
+    });
   });
 
   it("enforces the wall-clock deadline even if the scanner remains connected", async () => {

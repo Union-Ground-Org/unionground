@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/App.jsx";
+import { App, preloadSignedInShell } from "../src/App.jsx";
+
+// #13140: the command palette is a signed-in shell part loaded on its own.
+await preloadSignedInShell();
 import { primeDemoData } from "../src/data/demoData.js";
 import { shellStrings as en } from "../src/lib/i18n/locales/en/shell.js";
 import { shellStrings as es } from "../src/lib/i18n/locales/es/shell.js";
@@ -21,7 +24,12 @@ const LABELS = {
   "support-handoffs": "Worker support: Handoffs",
   "coordination-mobilize": "Coordination: Mobilize",
   "campaigns-polls": "Campaigns: Live polls",
+  "member-imports": "Worker operations: Imports",
+  "roster-officer": "My campaign: Roster officer",
 };
+// Admin work only: other desks link no Member operations, and the held roster
+// officer is offered only when the app says its switch is on.
+const ADMIN_ONLY = ["member-imports", "roster-officer"];
 
 describe("staff tab pages", () => {
   it("are real tab pages, and the organization-only ones are the staff-only tabs their page hides", () => {
@@ -38,10 +46,13 @@ describe("staff tab pages", () => {
 
   it("are offered only where the hat's desk links the page and the page's own rule lets the hat open it", () => {
     const keys = (hat, opens) => staffTabPagesFor(STAFF_ROLE_NAVIGATION[hat], opens).map((page) => page.key);
-    for (const hat of ["advisor", "admin", "vp"]) expect(keys(hat)).toEqual(Object.keys(LABELS));
+    expect(keys("admin", { "roster-officer": true })).toEqual(Object.keys(LABELS));
+    // A held page is offered only when its rule says yes.
+    expect(keys("admin")).toEqual(Object.keys(LABELS).filter((key) => key !== "roster-officer"));
+    for (const hat of ["advisor", "vp"]) expect(keys(hat)).toEqual(Object.keys(LABELS).filter((key) => !ADMIN_ONLY.includes(key)));
     expect(STAFF_TAB_PAGES.some((page) => page.key === "pay-bargaining")).toBe(false);
-    expect(keys("admin", { "support-handoffs": false, "coordination-mobilize": false }))
-      .toEqual(["campaigns-polls"]);
+    expect(keys("admin", { "support-handoffs": false, "coordination-mobilize": false, "roster-officer": false }))
+      .toEqual(["campaigns-polls", "member-imports"]);
     expect(staffTabPagesFor([], {})).toEqual([]);
   });
 
@@ -82,6 +93,31 @@ describe("command search for staff tab pages", () => {
       // The next search starts only once this one has closed.
       await waitFor(() => expect(screen.queryByRole("combobox", { name: "Search commands" })).toBeNull());
     }
+  }, 60000);
+
+  it("offers a chapter-only Steward the polls page but none of the organization-only tabs", async () => {
+    primeDemoData({ ...fallbackData, roles: ["steward"], member: { ...fallbackData.member, organizationId: "org-1", membershipStatus: "active", organizationRoles: [] } });
+    window.history.replaceState({}, "", "/m/steward");
+    render(<App />);
+    await search("polls");
+    expect(await screen.findByRole("option", { name: LABELS["campaigns-polls"] })).toBeInTheDocument();
+    for (const query of ["handoffs", "mobilize", "bargaining"]) {
+      fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: query } });
+      await waitFor(() => expect(screen.queryByRole("option", { name: /Handoffs|Mobilize|Bargaining/u })).toBeNull());
+    }
+  }, 60000);
+
+  // #14011: a chapter steward reads covered members' support
+  // records, but Handoffs stays organization staff work, so the command is
+  // not offered even when the member record names the chapter Steward role.
+  it("does not offer Handoffs to a chapter Steward whose record names the chapter role", async () => {
+    primeDemoData({ ...fallbackData, roles: ["steward"], member: { ...fallbackData.member, organizationId: "org-1", membershipStatus: "active", organizationRoles: [], chapterRoles: ["steward"] } });
+    window.history.replaceState({}, "", "/m/steward");
+    render(<App />);
+    await search("polls");
+    expect(await screen.findByRole("option", { name: LABELS["campaigns-polls"] })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: "handoffs" } });
+    await waitFor(() => expect(screen.queryByRole("option", { name: LABELS["support-handoffs"] })).toBeNull());
   }, 60000);
 
   it("does not offer the excluded Bargaining tab to an Admin", async () => {

@@ -22,6 +22,10 @@ describe("member forms say what holds the button (#9460)", () => {
     expect(field).not.toHaveAttribute("aria-invalid");
     expect(send).toBeDisabled();
     expect(send.style.cursor).toBe("not-allowed");
+    // #12834 (U04-114, U08-111): held is the quiet fill with a readable
+    // label of button.css, not the flat mid-grey --disabled slab.
+    expect(send.style.background).toBe("var(--muted)");
+    expect(send.style.color).toBe("var(--sg-light-placeholder)");
     set(field, "Approved.");
     expect(field).toHaveAccessibleDescription("At least 12 characters: 3 more needed.");
     expect(field).toHaveAttribute("aria-invalid", "true");

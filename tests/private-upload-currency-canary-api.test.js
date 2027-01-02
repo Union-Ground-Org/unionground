@@ -67,6 +67,34 @@ afterEach(() => {
 });
 
 describe("private upload currency canary — the §6.4 rule", () => {
+  it("reports gap use and distinguishes lost publisher evidence from rollover", () => {
+    const observation = { version: 28194, expiresAt: new Date(NOW + 60000).toISOString() };
+    expect(assessCurrencyCanary(rpcResult({ publishingGapObjects: 2, signatureObservation: observation }), NOW))
+      .toMatchObject({ status: 200, body: { publishingGapObjects: 2, publisherVersion: 28194 } });
+    const unverified = rpcResult({
+      checked: false, liveCleanObjects: 0, signaturePolicyWithheld: 2, signatureObservation: { version: null },
+    });
+    expect(assessCurrencyCanary(unverified, NOW))
+      .toMatchObject({ status: 503, body: { error: "currency_canary_publisher_unavailable" } });
+    expect(assessCurrencyCanary({ ...unverified, signatureObservation: observation }, NOW))
+      .toMatchObject({ status: 200, body: { coverage: "reinspection-required" } });
+  });
+
+  it("makes an actively used gap visible to operators", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    payload = rpcResult({
+      publishingGapObjects: 1,
+      signatureVersion: 28194,
+      signatureObservation: { version: 28194, expiresAt: new Date(NOW + 60000).toISOString(), pendingVersion: null },
+    });
+    // No SAMPLE project is pinned, so the endpoint stays 503 and only the one surface is read.
+    expect((await call()).code).toBe(503);
+    expect(console.info).toHaveBeenCalledTimes(1);
+    expect(console.info).toHaveBeenCalledWith("[private-upload-currency-canary]", expect.objectContaining({
+      outcome: "publisher_gap_active", signatures: 28194, objects: 1,
+    }));
+  });
+
   it("passes when the row closest to expiry still satisfies the predicate", () => {
     expect(assessCurrencyCanary(rpcResult(), NOW)).toEqual({
       status: 200,

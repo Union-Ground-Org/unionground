@@ -53,3 +53,59 @@ export function compassContextMatches(envelope, dispatch) {
   return Boolean(envelope && Object.hasOwn(dispatch || {}, "organization_id")
     && envelope.organization_id === dispatch.organization_id);
 }
+
+// The rights: namespace is the bundled US lesson table. A kb: article can
+// cover rights too, but has already passed the organization's own scope checks.
+function bundledRightsSource(source) {
+  return source.source_id.startsWith("rights:");
+}
+
+// formatsReads, when given, is one request's Map of organization id to its
+// regional-formats read, so several retrievals of one request (the suggestion
+// check) read an organization's country once. Each envelope still uses the
+// country of its own organization.
+export async function compassJurisdictionSources(url, key, token, organizationId, sources, formatsReads = null) {
+  if (!sources.some(bundledRightsSource)) return sources;
+  if (organizationId) {
+    // Use the tenant from the matched retrieval envelope and the same
+    // membership-checked read the app uses. No country hint comes from the request.
+    let formatsRead = formatsReads?.get(organizationId);
+    if (!formatsRead) {
+      formatsRead = supabaseRpc(url, key, token, "get_organization_regional_formats", {
+        p_organization_id: organizationId,
+      }).catch(() => {
+        // swallow-ok: An unreadable country withholds only the US lessons;
+        // independently verified chapter sources still ground the answer.
+        return null;
+      });
+      formatsReads?.set(organizationId, formatsRead);
+    }
+    const formats = await formatsRead;
+    if (formats?.country === "US") return sources;
+  }
+  return sources.filter((source) => !bundledRightsSource(source));
+}
+
+// A retrieval row /api/guide accepts. One malformed row makes the whole
+// retrieval a failure there, never an empty result.
+export function validRetrievalRow(row) {
+  return row && !Array.isArray(row) && typeof row === "object"
+    && ["source_id", "kind", "title", "ref", "snippet"]
+      .every((key) => typeof row[key] === "string" && row[key].trim().length > 0);
+}
+
+// The organization's sources an answer is grounded on: the rows of a
+// retrieval envelope left after the jurisdiction rule, never a case row,
+// each with an id, a title, a reference and a snippet. /api/guide answers
+// from these and the starter check (compassSuggestionCheck.js) asks the same
+// question, so the two cannot disagree (#14106).
+export async function compassGroundingSources(url, key, token, envelope, formatsReads = null) {
+  const countryScoped = await compassJurisdictionSources(url, key, token, envelope.organization_id, envelope.data, formatsReads);
+  return countryScoped
+    .filter((item) => item?.kind !== "case" && !String(item?.source_id || "").startsWith("case:")
+      && String(item?.source_id || "").trim()
+      && String(item?.title || "").trim()
+      && String(item?.ref || "").trim()
+      && String(item?.snippet || "").trim())
+    .slice(0, 6);
+}

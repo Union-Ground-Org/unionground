@@ -7,6 +7,7 @@ import {
   writeGuideCompleteDismissed,
 } from "../lib/onboardingGuide.js";
 import "./OnboardingHud.css";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // REQ-UG-PROGRESSIVE-DISCLOSURE-AND-FEATURE-DRIP-20261001: the onboarding
 // stage card (old OnboardingHud slot in the dashboard top chrome). It renders
@@ -32,7 +33,7 @@ export function OnboardingHud({ card: engineCard, guide, navigationGuide = guide
       <aside className={`onboarding-hud onboarding-hud--failed${className ? ` ${className}` : ""}`} aria-labelledby="onboarding-hud-failed-title" data-stage="failed">
         <p className="onboarding-hud__eyebrow">{t("onboardingGuide.eyebrow")}</p>
         <h2 id="onboarding-hud-failed-title" className="onboarding-hud__title">{t("onboardingGuide.loadFailedTitle")}</h2>
-        <p className="onboarding-hud__body" role="status">{t(bodyKey)}</p>
+        <SpokenMessage className="onboarding-hud__body">{t(bodyKey)}</SpokenMessage>
         {onRetry && (
           <div className="onboarding-hud__actions">
             <button type="button" className="onboarding-hud__cta" onClick={() => onRetry()}>

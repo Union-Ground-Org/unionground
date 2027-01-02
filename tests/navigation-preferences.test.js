@@ -13,7 +13,7 @@ beforeEach(() => window.localStorage.clear());
 
 describe("navigation preference contracts", () => {
   it("preserves the last shipped member and steward defaults", () => {
-    // Find my steward became a member default on 2026-09-22 (owner order): the
+    // Find my steward became a member default on 2026-09-22: the
     // member's most common action had no Home entry at all. It took the sixth
     // slot from "numbers", which is still a Home chip and a rail item. The
     // steward default is deliberately unchanged.
@@ -29,6 +29,7 @@ describe("navigation preference contracts", () => {
     expect(MAX_SHORTCUTS).toBe(6);
     for (const item of SHORTCUT_CATALOG) {
       if (item.action === "assistant") expect(item.key).toBe("compass");
+      else if (item.key === "find-steward") expect(item).toMatchObject({ viewKey: "today", path: "/m#find-steward" });
       else expect(item.path).toMatch(/^\/m(?:\/|$)/);
     }
   });
@@ -67,5 +68,19 @@ describe("navigation preference contracts", () => {
     expect(loadDemoNavigationPreferences("bad-json")).toBeNull();
     expect(loadDemoNavigationPreferences("bad-shape")).toBeNull();
     expect(loadDemoNavigationPreferences("")).toBeNull();
+  });
+});
+
+// Chapter and organization surveys both open from the Voting page's Surveys
+// section, so the command palette finds Voting by those words in English and
+// Spanish (App passes each shortcut's keywords to the palette command).
+describe("survey words find Voting", () => {
+  it("lists survey words on the Voting shortcut and matches them as the palette does", async () => {
+    const { commandMatches } = await import("../src/lib/commandPalette.js");
+    const voting = SHORTCUT_CATALOG.find((item) => item.key === "voting");
+    const command = { label: "Voting", keywords: [voting.key, ...(voting.keywords ?? [])] };
+    for (const query of ["survey", "Surveys", "encuesta", "Encuestas", "poll"]) expect(commandMatches(command, query), query).toBe(true);
+    const voice = SHORTCUT_CATALOG.find((item) => item.key === "voice");
+    expect(commandMatches({ label: "Be heard", keywords: [voice.key, ...(voice.keywords ?? [])] }, "survey")).toBe(false);
   });
 });

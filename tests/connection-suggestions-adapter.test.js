@@ -86,7 +86,7 @@ describe("published chapter RPC boundary", () => {
     expect(rpc).toHaveBeenLastCalledWith("list_chapter_connection_profiles", { p_selected_hat: "admin", p_chapter_id: "chapter-a", p_after_id: candidate.id, p_snapshot_token: "v1", p_limit: 250 });
   });
 
-  it("stops a cancelled page request before traversing more chapters", async () => {
+  it("stops a cancelled page request before traversing more campaigns", async () => {
     const controller = new AbortController();
     const rpc = vi.fn();
     const adapter = createConnectionAdapter({ rpc }, "admin");
@@ -98,7 +98,7 @@ describe("published chapter RPC boundary", () => {
 
 // REQ-UG-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031
 describe("partner office RPC boundary", () => {
-  it("scopes every partner read and write to the selected hat and chapter", async () => {
+  it("scopes every partner read and write to the selected hat and campaign", async () => {
     const rpc = vi.fn().mockImplementation(async (name) => ({
       data: name === "list_partner_offices_not_on_platform" ? { matchedOn: "state", rows: [] }
         : name === "list_chapter_handshake_offers" ? { offers: [], invitations: [], openLimit: 10, pendingInvitationLimit: 5 }

@@ -1,0 +1,73 @@
+import { lookup } from "./runtime.js";
+
+// Shared by both clients without pulling the full web catalogue into Metro.
+const memberSupportCopyCatalogue = {
+  en: {
+    "supportCopy.button": "Save my copy",
+    "supportCopy.control": "You choose where to save the file and who can see it.",
+    "supportCopy.failure": "We couldn’t make your copy. Try again.",
+    "supportCopy.rights.title": "My emergency notes",
+    "supportCopy.rights.detail": "This PDF includes only your saved emergency notes. Saving a copy won’t alert a committee member.",
+    "supportCopy.rights.empty": "You have no saved notes to copy.",
+    "supportCopy.hr.title": "My HR contacts",
+    "supportCopy.hr.detail": "This PDF includes only the HR entries you wrote, with their dates. It leaves out entries written by staff.",
+    "supportCopy.hr.empty": "You have no HR entries of your own to copy.",
+    "supportCopy.updated": "Checklist updated",
+    "supportCopy.scenarios.disciplinary_meeting": "Disciplinary meeting",
+    "supportCopy.scenarios.pre_discipline_response": "Pre-discipline response",
+    "supportCopy.scenarios.unsafe_work": "Unsafe work",
+    "supportCopy.channels.email": "Email",
+    "supportCopy.channels.phone": "Phone",
+    "supportCopy.channels.meeting": "Meeting",
+    "supportCopy.channels.letter": "Letter",
+    "supportCopy.channels.portal": "Portal",
+    "supportCopy.channels.other": "Other",
+    "supportCopy.dispositions.planned": "Planned",
+    "supportCopy.dispositions.attempted": "Attempted",
+    "supportCopy.dispositions.reached": "Reached",
+    "supportCopy.dispositions.follow_up_due": "Follow-up due",
+    "supportCopy.dispositions.resolved": "Resolved",
+    "supportCopy.purpose": "Purpose",
+    "supportCopy.outcome": "Outcome",
+    "supportCopy.note": "Note",
+    "supportCopy.followUp": "Follow-up date",
+    "supportCopy.made": "Made by {name} on {date} at {time} {zone}",
+  },
+  es: {
+    "supportCopy.button": "Guardar mi copia",
+    "supportCopy.control": "Tú decides dónde guardar el archivo y quién puede verlo.",
+    "supportCopy.failure": "No pudimos crear tu copia. Inténtalo de nuevo.",
+    "supportCopy.rights.title": "Mis notas de emergencia",
+    "supportCopy.rights.detail": "Este PDF solo incluye tus notas de emergencia guardadas. Guardar una copia no avisa a nadie con el rol de miembro del comité.",
+    "supportCopy.rights.empty": "No tienes notas guardadas para copiar.",
+    "supportCopy.hr.title": "Mis contactos con Recursos Humanos",
+    "supportCopy.hr.detail": "Este PDF solo incluye los registros de contacto con Recursos Humanos que escribiste, con sus fechas. No incluye los que escribió el personal.",
+    "supportCopy.hr.empty": "No tienes registros propios de contacto con Recursos Humanos para copiar.",
+    "supportCopy.updated": "Lista actualizada",
+    "supportCopy.scenarios.disciplinary_meeting": "Reunión disciplinaria",
+    "supportCopy.scenarios.pre_discipline_response": "Respuesta previa a la disciplina",
+    "supportCopy.scenarios.unsafe_work": "Trabajo inseguro",
+    "supportCopy.channels.email": "Correo",
+    "supportCopy.channels.phone": "Teléfono",
+    "supportCopy.channels.meeting": "Reunión",
+    "supportCopy.channels.letter": "Carta",
+    "supportCopy.channels.portal": "Portal",
+    "supportCopy.channels.other": "Otro",
+    "supportCopy.dispositions.planned": "Planificado",
+    "supportCopy.dispositions.attempted": "Intentado",
+    "supportCopy.dispositions.reached": "Contactado",
+    "supportCopy.dispositions.follow_up_due": "Seguimiento pendiente",
+    "supportCopy.dispositions.resolved": "Resuelto",
+    "supportCopy.purpose": "Motivo",
+    "supportCopy.outcome": "Resultado",
+    "supportCopy.note": "Nota",
+    "supportCopy.followUp": "Fecha de seguimiento",
+    "supportCopy.made": "Creado por {name} el {date} a las {time} {zone}",
+  },
+};
+
+export function memberSupportCopyT(language, key, vars = {}) {
+  const fullKey = `supportCopy.${key}`;
+  if (!Object.hasOwn(memberSupportCopyCatalogue.en, fullKey)) throw new Error("Unknown copy field");
+  return lookup(memberSupportCopyCatalogue, language, fullKey, vars);
+}

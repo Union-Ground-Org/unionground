@@ -3,6 +3,7 @@ import { useLang } from "../../lib/LanguageContext.jsx";
 import { renderGuideCopy } from "./memberAdapter.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import "./OrgStartGuide.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // Keep the collapsed card's real text and geometry while its interactive
 // guide loads. Sharing this markup also reserves wrapped Spanish copy.
@@ -17,7 +18,7 @@ export function OrgStartGuideCard({ view, pending = false, expanded = false, mil
   const unavailable = pending || loadFailed;
   const failure = loadFailed && (
     <div className="org-start__load-failed">
-      <p role="alert">{r({ key: "guideEngine.org.loadFailed" })}</p>
+      <p id={`${id}-failure`} role="alert">{r({ key: "guideEngine.org.loadFailed" })}</p>
       <button type="button" className="member-guide-card__quiet" onClick={onReload}>{r({ key: "guideEngine.org.reload" })}</button>
     </div>
   );
@@ -28,12 +29,13 @@ export function OrgStartGuideCard({ view, pending = false, expanded = false, mil
         <h2 id={`${id}-title`} className="member-guide-card__title">{r(view.title)}</h2>
         <p>{r(view.body)}</p>
         <div className="member-guide-card__actions">
-          <BusyButton type="button" className="member-guide-card__primary" disabled={unavailable} pending={celebrating} onClick={onCelebrated}>{r({ key: "guideEngine.org.liveDone" })}</BusyButton>
+          {/* blocked-control: the linked loadFailed alert and Reload action explain the failure */}
+          <BusyButton type="button" className="member-guide-card__primary" disabled={loadFailed} aria-describedby={loadFailed ? `${id}-failure` : undefined} pending={pending || celebrating} onClick={onCelebrated}>{r({ key: "guideEngine.org.liveDone" })}</BusyButton>
         </div>
         {/* #9895: a status region in the accessibility tree before any text
             (its own class: the shared .org-start__status:empty is display
             none), so a failed Done is announced. */}
-        {!unavailable && <p className="org-start__done-status" role="status">{celebrateStatus}</p>}
+        {!unavailable && <SpokenMessage className="org-start__done-status">{celebrateStatus}</SpokenMessage>}
         {failure}
         {children}
       </section>
@@ -56,7 +58,8 @@ export function OrgStartGuideCard({ view, pending = false, expanded = false, mil
       </div>
       {/* A role with no open milestone it can move sees progress alone. */}
       {view.canAct && <div className="member-guide-card__actions">
-        <button type="button" className="member-guide-card__primary" disabled={unavailable} aria-expanded={expanded} aria-controls={milestonesId ?? `${id}-milestones`} onClick={onContinue}>{r({ key: "guideEngine.org.continue" })}</button>
+        {/* blocked-control: the linked loadFailed alert and Reload action explain the failure */}
+        <BusyButton type="button" className="member-guide-card__primary" pending={pending} disabled={loadFailed} aria-describedby={loadFailed ? `${id}-failure` : undefined} aria-expanded={expanded} aria-controls={milestonesId ?? `${id}-milestones`} onClick={onContinue}>{r({ key: "guideEngine.org.continue" })}</BusyButton>
       </div>}
       {view.canAct && <p className="org-start__shared">{r({ key: "guideEngine.org.sharedLine" })}</p>}
       {failure}

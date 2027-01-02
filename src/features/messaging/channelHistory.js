@@ -61,10 +61,11 @@ export function channelHistoryApi(client, operation, userId) {
 
 /**
  * One bounded page of a thread's posts strictly before `before`, oldest
- * first, with the next cursor when more exist past the page.
+ * first, with the next cursor when more exist past the page. The open thread
+ * puts a blocked person's posts away by the page's own list.
  * @param {object} client a Supabase client for the signed-in reader
  * @param {{ threadId: string, before: { createdAt: string, id: string }, userId?: string }} ref
- *   userId: the reader, whose saved and reminder marks the page carries
+ * userId: the reader, whose saved and reminder marks the page carries
  */
 export async function loadEarlierChannelPosts(client, { threadId, before, userId }) {
   const at = JSON.stringify(before.createdAt);

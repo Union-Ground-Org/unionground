@@ -1,0 +1,13 @@
+{
+  "note": "#16621: whether somebody said that no deadline applies to a case, and saying it. Another world's case is refused as a missing one.",
+  "functions": {
+    "casework_get_no_deadline(p_case_id uuid)": {
+      "reason": "Reads the variant's case.",
+      "arguments": { "p_case_id": "@member_cases" }
+    },
+    "casework_set_no_deadline(p_case_id uuid, p_none_applies boolean)": {
+      "reason": "Generic arguments say nothing. The variant's case may have a date, for which only the word that a deadline does apply is open; it changes nothing.",
+      "arguments": { "p_case_id": "@member_cases", "p_none_applies": false }
+    }
+  }
+}

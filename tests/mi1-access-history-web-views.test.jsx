@@ -32,6 +32,18 @@ function catalogWith(rows) {
 }
 
 describe("MI1 access history web surface", () => {
+  it.each([
+    ["en", "Dec 31, 2026, 6:30 PM EST"],
+    ["es", "31 dic 2026, 6:30 p. m. EST"],
+  ])("shows the date, time and group zone of an access entry in %s", async (lang, stamp) => {
+    const occurredAt = "2026-12-31T23:30:45.000Z";
+    const api = { listOwn: vi.fn().mockResolvedValue({
+      ok: true, catalog: catalogWith([{ id: "access-1", occurredAt }]),
+    }) };
+    render(<AccessHistoryView lang={lang} actor={member()} api={api} nowIso={() => "2027-01-02T12:00:00.000Z"} />);
+    expect(await screen.findByText(stamp)).toHaveAttribute("datetime", occurredAt);
+  });
+
   it("keeps the honest loading state until the first remote catalog resolves", async () => {
     let resolveList;
     const api = {
@@ -42,7 +54,7 @@ describe("MI1 access history web surface", () => {
     render(<AccessHistoryView actor={member()} api={api} nowIso={() => NOW_ISO} />);
     expect(screen.getAllByText("Loading who accessed your records.")).toHaveLength(1);
     expect(screen.queryByText("Cargando el historial de acceso.")).not.toBeInTheDocument();
-    expect(screen.queryByText("No staff have viewed or changed your profile or issues, or changed a staff role on your account, in the last 90 days.")).not.toBeInTheDocument();
+    expect(screen.queryByText(catalogue.en["accessHistory.emptyRange.90"])).not.toBeInTheDocument();
 
     await act(async () => {
       resolveList({ ok: true, catalog: catalogWith([{ id: "access-1" }]) });
@@ -79,7 +91,8 @@ describe("MI1 access history web surface", () => {
     };
     render(<AccessHistoryView lang="es" actor={member()} api={api} nowIso={() => NOW_ISO} />);
     expect(screen.getByRole("heading", { name: "Historial de acceso" })).toBeInTheDocument();
-    expect(screen.getByText("Mira cuándo el personal autorizado vio o cambió tu perfil o tus asuntos, o cambió un rol de personal en tu cuenta.")).toBeInTheDocument();
+    // The page has no intro of its own; the About card says what it is for.
+    expect(document.body.textContent).not.toContain("Mira cuándo el personal autorizado");
     expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
     expect(screen.getByText(catalogue.es["accessHistory.retry"])).toBeInTheDocument();
     expect(screen.getByText(catalogue.es["accessHistory.disclaimer"])).toBeInTheDocument();
@@ -102,7 +115,7 @@ describe("MI1 access history web surface", () => {
   it("shows the Spanish two-step sign-in copy for the MFA refusal", async () => {
     const api = { listOwn: vi.fn().mockResolvedValue({ ok: false, reason: "mfa_required" }) };
     render(<AccessHistoryView lang="es" actor={member()} api={api} nowIso={() => NOW_ISO} />);
-    expect(await screen.findByText("Complete el inicio de sesión en dos pasos para ver su historial de acceso.")).toBeInTheDocument();
+    expect(await screen.findByText("Completa el inicio de sesión en dos pasos para ver tu historial de acceso.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
   });
 

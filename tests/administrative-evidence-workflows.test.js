@@ -49,7 +49,7 @@ describe("administrative evidence workflows", () => {
   });
 
   // Since 20261003070000 this proves the Field Notes and Action Lab half; the POMS half
-  // was removed by owner decision and is proved gone in the next case.
+  // was removed and is proved gone in the next case.
   it("ships POMS, Field Notes, and Action Lab readers and mutations end to end", () => {
     for (const rpc of ["get_administrative_evidence_desk", "add_field_note_evidence", "draft_field_note_packet", "execute_administrative_object_action"]) {
       expect(migration).toContain(`function public.${rpc}`);

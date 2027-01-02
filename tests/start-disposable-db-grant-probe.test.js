@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { startDisposableDbStack } from "../scripts/start-disposable-db-stack.mjs";
+import { HELD_BACK_DIRECTORY } from "../scripts/lib/public-table-grant-probe.mjs";
+import { applyHeldBackGrantMigrations, migrationBatchFingerprint, readReviewedBatch, startDisposableDbStack } from "../scripts/start-disposable-db-stack.mjs";
 
 const ADDED = "20261022110000_added.sql";
 const BYTES = "create table public.added_rows (id int);\n";
@@ -87,4 +88,51 @@ describe("cold start with the public-table grant probe", () => {
     } finally { f.close(); }
   });
 
+});
+
+describe("the one reviewed migration batch", () => {
+  const FILES = { "20270101000000_a.sql": "select 1;\n", "20270101000001_b.sql": "select 2;\n" };
+  function held(files = FILES) {
+    const workdir = mkdtempSync(join(tmpdir(), "reviewed-batch-"));
+    mkdirSync(join(workdir, "supabase", "migrations"), { recursive: true });
+    mkdirSync(join(workdir, HELD_BACK_DIRECTORY), { recursive: true });
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(workdir, HELD_BACK_DIRECTORY, name), body);
+    return workdir;
+  }
+  function apply(files, batch) {
+    const workdir = held(files);
+    const calls = [];
+    try {
+      const result = applyHeldBackGrantMigrations(workdir, Object.keys(files), {
+        batch,
+        probe: (...args) => { calls.push(args.join(" ")); return { status: 0 }; },
+        migrate: () => { calls.push("up"); return { status: 0 }; },
+      });
+      expect(result.status).toBe(0);
+      return calls;
+    } finally { rmSync(workdir, { recursive: true, force: true }); }
+  }
+  const workdir = held();
+  const reviewed = { files: 2, sha256: migrationBatchFingerprint(join(workdir, HELD_BACK_DIRECTORY), Object.keys(FILES)) };
+  rmSync(workdir, { recursive: true, force: true });
+  const rehearsedEach = ["revoke", "hosted 20270101000000_a.sql", "up", "hosted 20270101000001_b.sql", "up", "restore"];
+
+  it("applies exactly the reviewed files in one run, inside the grant probe", () => {
+    expect(apply(FILES, reviewed)).toEqual(["revoke", "up", "restore"]);
+  });
+
+  it("rehearses every file when one is edited, added or missing, or no batch is named", () => {
+    expect(apply({ ...FILES, "20270101000001_b.sql": "select 3;\n" }, reviewed)).toEqual(rehearsedEach);
+    expect(apply({ ...FILES, "20270101000002_c.sql": "select 3;\n" }, reviewed)).toContain("hosted 20270101000002_c.sql");
+    expect(apply({ "20270101000000_a.sql": FILES["20270101000000_a.sql"] }, reviewed)).toEqual(["revoke", "hosted 20270101000000_a.sql", "up", "restore"]);
+    expect(apply(FILES, null)).toEqual(rehearsedEach);
+  });
+
+  it("names the files that are in this repository, while the batch file is here", () => {
+    const batch = readReviewedBatch();
+    if (!batch) return;
+    const directory = join(import.meta.dirname, "..", "supabase", "migrations");
+    const names = readdirSync(directory).filter((name) => name > batch.after && name <= batch.through);
+    expect({ files: names.length, sha256: migrationBatchFingerprint(directory, names) }).toEqual({ files: batch.files, sha256: batch.sha256 });
+  });
 });

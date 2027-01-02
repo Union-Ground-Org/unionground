@@ -2,13 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Dialog } from "../../components/Dialog.jsx";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { formatEasternTimestamp } from "../../lib/easternTimestamp.js";
+import { useGroupTimeZone } from "../../lib/groupTimeZones.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
 import { HISTORY_PAGE } from "./api.js";
-import { bannerState, entryStatus, formatPeriodWhen, kindText, periodPhase, practiceBadge, undoChain, undoRefusalReason, undoSummary } from "./model.js";
+import { bannerState, entryStatus, kindText, periodPhase, practiceBadge, undoChain, undoRefusalReason, undoSummary } from "./model.js";
 import { announceLearningUndone } from "./undoneSignal.js";
 import "./learningPeriod.css";
 import { BusyButton, BusyInput } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import { failedSaveKey } from "../../lib/lostReply.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // REQ-UG-LEARNING-PERIOD-BANNER-HISTORY-UNDO-UI-20261103 (#6947):
 // the web screens of the organization learning period. One controller per
@@ -93,12 +96,15 @@ export function useLearningPeriodController({ api, flags = null, scope = api }) 
   }), [api, scope, settledScope, initialPeriod, visiblePeriod, phase, now, refresh, historyOpen, openHistory, closeHistory, flags]);
 }
 
-export function LearningPeriodProvider({ value, onNotice = null, children }) {
+export function LearningPeriodProvider({ value, onNotice = null, viewerChapterId, children }) {
   const { t } = useLang();
+  const organizationZone = useGroupTimeZone();
+  const viewerZone = useGroupTimeZone({ chapterId: viewerChapterId });
+  const contextValue = useMemo(() => value && { ...value, organizationZone, viewerZone }, [value, organizationZone, viewerZone]);
   // Resolve the initial organization read before the shell paints, so the
   // banner and Home share their first frame. Refreshes keep the shell mounted.
   if (value?.pending) return <div className="loading-screen"><p role="status">{t("app.loading")}</p></div>;
-  return <LearningPeriodContext.Provider value={value}>
+  return <LearningPeriodContext.Provider value={contextValue}>
     {children}
     {value?.historyOpen && value.api ? <PracticeHistoryDialog onNotice={onNotice} /> : null}
   </LearningPeriodContext.Provider>;
@@ -149,8 +155,8 @@ function EndEarlyButton({ onNotice }) {
       await controller.api.endEarly();
       onNotice?.(t("learningPeriod.endEarly.done"));
       setConfirming(false);
-    } catch {
-      onNotice?.(t("learningPeriod.endEarly.failed"));
+    } catch (error) {
+      onNotice?.(t(failedSaveKey(error, "learningPeriod.endEarly.failed")));
     } finally {
       setBusy(false);
       void controller.refresh();
@@ -162,6 +168,7 @@ function EndEarlyButton({ onNotice }) {
       title={t("learningPeriod.endEarly.go")}
       effects={[t("learningPeriod.endEarly.confirm")]}
       confirmLabel={t("learningPeriod.endEarly.go")}
+      destructive
       busy={busy}
       onConfirm={() => { void end(); }}
       onClose={() => { if (!busy) setConfirming(false); }}
@@ -169,14 +176,22 @@ function EndEarlyButton({ onNotice }) {
   </>;
 }
 
-// The banner: when the period ends, in Eastern time (#7649, #7654, #7661),
-// with the way into the practice history and, for an administrator, End early.
+// The end belongs to the organization. Lead with the reader's chapter clock
+// when available, and also show the organization's time when it reads differently.
+function formatLearningPeriodEnd(value, lang, regionalFormats, { viewerZone, organizationZone }) {
+  const local = formatGroupMoment(value, lang, viewerZone, regionalFormats);
+  if (!local || viewerZone === organizationZone) return local;
+  const organization = formatGroupMoment(value, lang, organizationZone, regionalFormats);
+  return local === organization ? local : `${local} (${organization})`;
+}
+
+// The banner links to practice history and, for an administrator, End early.
 export function LearningPeriodBanner({ onNotice = null }) {
-  const { t, lang } = useLang();
+  const { t, lang, regionalFormats } = useLang();
   const controller = useLearningPeriod();
   const state = controller ? bannerState(controller.period, controller.now) : null;
   if (!state) return null;
-  const when = formatPeriodWhen(state.when, lang, t);
+  const when = formatLearningPeriodEnd(state.when, lang, regionalFormats, controller);
   return <section className="lp-banner" aria-label={t("learningPeriod.banner.label")} data-phase={state.phase}>
     <div className="lp-banner__text">
       {state.phase === "running" ? <>
@@ -203,29 +218,50 @@ function PromiseNotes({ admin = false }) {
   </ul>;
 }
 
+function startRefusalKey(error) {
+  const { code, message } = error ?? {};
+  if (code === "shared-demo-account" || (code === "42501" && message === "the shared demo learning period cannot be started or ended from a demo account")) {
+    return "learningPeriod.offer.sharedDemo";
+  }
+  if (code === "55000" && message === "learning period already used") return "learningPeriod.offer.used";
+  if (["PGRST301", "PGRST303"].includes(code) && /\bjwt expired\b/i.test(message ?? "")) {
+    return "learningPeriod.offer.signInExpired";
+  }
+  if (code === "42501") {
+    if (message === "learning period unavailable for this organization") return "learningPeriod.offer.unavailable";
+    if (message === "admin role with verified sign-in required") return "learningPeriod.offer.verifiedAdmin";
+    return "learningPeriod.offer.notPermitted";
+  }
+  return "learningPeriod.offer.failed";
+}
+
 // The administrator's offer and controls, in organization settings and on
 // the admin home, where a founder lands after accepting the invitation.
 export function LearningPeriodAdminCard({ onNotice = null }) {
-  const { t, lang } = useLang();
+  const { t, lang, regionalFormats } = useLang();
   const controller = useLearningPeriod();
   const [length, setLength] = useState(14);
   const [busy, setBusy] = useState(false);
   // A synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
-  const [failed, setFailed] = useState(false);
-  if (!controller?.period?.isAdmin) return null;
+  const [startFailure, setStartFailure] = useState(null);
+  // Refresh can hide the offer after a refusal or a lost reply. Keep the
+  // receipt for this attempt, without keeping any Start control on screen.
+  const failureKey = startFailure && startFailure.api === controller?.api ? startFailure.key : null;
+  const failureNotice = failureKey ? <p role="alert" className="lp-error">{t(failureKey)}</p> : null;
+  if (!controller?.period?.isAdmin) return failureNotice ? <div className="lp-card">{failureNotice}</div> : null;
   const { phase, period } = controller;
   function start() {
     return runBusyWrite(busyWriteRef, "start", () => startNow());
   }
 
   async function startNow() {
-    setBusy(true); setFailed(false);
+    setBusy(true); setStartFailure(null);
     try {
       const next = await controller.api.start(length);
-      onNotice?.(t("learningPeriod.offer.started", { when: formatPeriodWhen(next?.endAt, lang, t) }));
-    } catch {
-      setFailed(true);
+      onNotice?.(t("learningPeriod.offer.started", { when: formatLearningPeriodEnd(next?.endAt, lang, regionalFormats, controller) }));
+    } catch (error) {
+      setStartFailure({ api: controller.api, key: startRefusalKey(error) });
     } finally {
       setBusy(false);
       void controller.refresh();
@@ -245,19 +281,19 @@ export function LearningPeriodAdminCard({ onNotice = null }) {
       </fieldset>
       <PromiseNotes admin />
       <p className="lp-muted">{t("learningPeriod.offer.once")} {t("learningPeriod.offer.verified")}</p>
-      {failed ? <p role="alert" className="lp-error">{t("learningPeriod.offer.failed")}</p> : null}
+      {failureNotice}
       <div className="lp-actions">
         <BusyButton type="button" className="xus-btn xus-btn--wrap xus-btn--go lp-button" pending={busy} onClick={() => { void start(); }}>{t("learningPeriod.offer.start")}</BusyButton>
       </div>
     </> : phase === "running" ? <>
-      <p>{t("learningPeriod.running.admin", { when: formatPeriodWhen(period.endAt, lang, t) })}</p>
+      <p>{t("learningPeriod.running.admin", { when: formatLearningPeriodEnd(period.endAt, lang, regionalFormats, controller) })}</p>
       <PromiseNotes admin />
       <div className="lp-actions">
         <button type="button" className="xus-btn xus-btn--wrap lp-button" onClick={controller.openHistory}>{t("learningPeriod.openHistory")}</button>
         <EndEarlyButton onNotice={onNotice} />
       </div>
     </> : <>
-      <p>{t("learningPeriod.ended", { when: formatPeriodWhen(period.endAt, lang, t) })}</p>
+      <p>{t("learningPeriod.ended", { when: formatLearningPeriodEnd(period.endAt, lang, regionalFormats, controller) })}</p>
       <p className="lp-muted">{t("learningPeriod.offer.used")}</p>
       <div className="lp-actions">
         <button type="button" className="xus-btn xus-btn--wrap lp-button" onClick={controller.openHistory}>{t("learningPeriod.openHistory")}</button>
@@ -289,10 +325,18 @@ const STATUS_CHIP = {
   final: { chip: "xus-chip--warn", label: "learningPeriod.line.final", note: "learningPeriod.line.finalNote" },
 };
 
+// A practice entry is a moment in the viewer's chapter, so it shows on
+// that chapter's clock (the provider's viewerZone) with its zone named.
+function practiceMoment(value, lang, timeZone, regionalFormats) {
+  const text = formatGroupMoment(value, lang, timeZone, regionalFormats);
+  return text ? { dateTime: new Date(value).toISOString(), text } : null;
+}
+
 export function PracticeHistoryLine({ entry, status, reasonKey, entries, confirming, busy, onAsk, onCancel, onUndo }) {
-  const { t, lang } = useLang();
+  const { t, lang, regionalFormats } = useLang();
+  const viewerZone = useLearningPeriod()?.viewerZone;
   const action = kindText(entry, t);
-  const timestamp = formatEasternTimestamp(entry.createdAt, lang);
+  const timestamp = practiceMoment(entry.createdAt, lang, viewerZone, regionalFormats);
   const chip = STATUS_CHIP[status];
   const summary = confirming ? undoSummary(entry.id, entries) : null;
   return <li className="lp-line" data-status={status} data-entry-id={entry.id}>
@@ -376,7 +420,7 @@ export function PracticeHistoryDialog({ onNotice = null }) {
       // The screens showing what was taken back re-read it (undoneSignal.js).
       announceLearningUndone(takenKinds);
     } catch (error) {
-      const reason = undoRefusalReason(error);
+      const reason = failedSaveKey(error, undoRefusalReason(error));
       // A stale version only means the list moved: reread it and offer again.
       if (reason !== "learningPeriod.reason.stale") setRefusals((previous) => new Map(previous).set(entry.id, reason));
       setNotice(t(reason));
@@ -396,7 +440,7 @@ export function PracticeHistoryDialog({ onNotice = null }) {
     <div className="lp-history">
       <p>{t(running ? "learningPeriod.history.intro" : "learningPeriod.history.afterEnd")}</p>
       {running ? <PromiseNotes /> : <p className="lp-muted">{t("learningPeriod.promise")}</p>}
-      <p role="status" className="lp-status">{state.loading ? t("learningPeriod.history.loading") : notice}</p>
+      <SpokenMessage className="lp-status">{state.loading ? t("learningPeriod.history.loading") : notice}</SpokenMessage>
       {state.failed ? <div role="alert" className="lp-error">
         <p>{t("learningPeriod.history.failed")}</p>
         <button type="button" className="xus-btn xus-btn--wrap lp-button" onClick={() => { void load(); }}>{t("learningPeriod.history.retry")}</button>

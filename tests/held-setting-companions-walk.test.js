@@ -18,11 +18,15 @@ import { RELEASE_CALENDAR_HELD_KEYS } from "./helpers/release-calendar-holds.js"
 
 // Rows whose every server reader names a held switch but which still act on
 // their own, each with the reason. Keep it short.
+// #14556 re-emits the seven-argument public.create_member_invitation last, so
+// the walk now reads its switch-free invitation_chapter_daily reader itself
+// and the #7663 exception for that row is no longer needed.
+// #14376: the existing case sweep processes case deadlines independently
+// before it checks either held feature for standalone evidence entries.
 const STANDS_ALONE = {
-  // #7663: the seven-argument public.create_member_invitation (unit-aware
-  // admin invitations) reads it with no switch. The walk keys bodies by name,
-  // so the six-argument wrapper declared after it hides that reader.
-  "limits.security.invitation_chapter_daily": "admin invitations cap a chapter's day with no member-invitations switch",
+  "features.casework.deadline_reminders": "Issue reminders still go to eligible case readers while the log is held.",
+  "features.casework.mark_missed_deadlines": "The missed-deadline decision applies to open case deadlines without a log.",
+  "limits.casework.deadline_missed_grace_hours": "The grace period governs that same independent case decision.",
 };
 
 const DEFINITIONS_TABLE = "public\\.platform_setting_definitions";

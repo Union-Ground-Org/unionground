@@ -25,10 +25,11 @@ const PUBLIC_RPCS = [
   "public.answer_chapter_seniority_question(p_entry_id uuid, p_answer text)",
   "public.list_chapter_bid_windows(p_chapter_id text, p_limit integer, p_offset integer)",
   "public.list_chapter_bid_deadlines(p_chapter_id text)",
-  "public.save_chapter_bid_window(p_id uuid, p_chapter_id text, p_subject text, p_opens_at timestamp with time zone, p_closes_at timestamp with time zone, p_status text)",
+  "public.save_chapter_bid_window(p_id uuid, p_chapter_id text, p_subject text, p_opens_at timestamp with time zone, p_closes_at timestamp with time zone, p_status text, p_request_key uuid)",
   "public.record_chapter_bid(p_window_id uuid, p_user_id uuid, p_choice text)",
   "public.list_chapter_bid_window_bids(p_window_id uuid, p_offset integer, p_limit integer)",
-  "public.award_chapter_bid(p_bid_id uuid, p_award text)",
+  // #11243 (20261201164936) replaced the two-argument award routine.
+  "public.award_chapter_bid(p_bid_id uuid, p_award text, p_reason text)",
   "public.get_my_seniority()",
   "public.question_my_seniority_entry(p_entry_id uuid, p_note text)",
 ];
@@ -86,7 +87,7 @@ describe("bid award and bid page repair (static)", () => {
     expect(page).toContain("perform private.member_pin_require_full_session();");
     expect(page).toContain("not private.seniority_staff_can_manage(target.chapter_id)");
     expect(page).toContain("order by entry.seniority_date nulls last, entry.id nulls last, x.recorded_at, x.id");
-    // Gate r2s3: no offset ceiling, and overflow-safe paging arithmetic.
+    // No offset ceiling, and overflow-safe paging arithmetic.
     expect(page).toContain("skip integer := greatest(0, coalesce(p_offset, 0));");
     expect(page).toContain("case when skip::bigint + cap < total then skip + cap end");
     expect(page).not.toMatch(/least\(coalesce\(p_offset/);
@@ -140,10 +141,10 @@ live("chapter seniority and bids on a disposable database", () => {
     return id;
   }
 
-  async function actAs(userId) {
+  async function actAs(userId, aal = "aal2") {
     const session = randomUUID();
-    await client.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [session, userId]);
-    await client.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: userId, role: "authenticated", aal: "aal2", session_id: session })]);
+    await client.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,$3,now(),now())", [session, userId, aal]);
+    await client.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: userId, role: "authenticated", aal, session_id: session })]);
     await client.query("set local role authenticated");
   }
 
@@ -164,8 +165,8 @@ live("chapter seniority and bids on a disposable database", () => {
     }
   }
 
-  const as = async (userId, statement, args = []) => {
-    await actAs(userId);
+  const as = async (userId, statement, args = [], aal) => {
+    await actAs(userId, aal);
     const result = await capture(statement, args);
     await asOwner();
     return result;
@@ -206,7 +207,7 @@ live("chapter seniority and bids on a disposable database", () => {
       expect((await as(steward, "select public.search_chapter_seniority_members($1, '') as v", [t.main])).value.map((row) => row.name)).not.toContain("East Member");
       expect(await as(a, "select public.search_chapter_seniority_members($1, '') as v", [t.main])).toMatchObject({ ok: false, code: "42501" });
 
-      // An organization-wide coordinator with no chapter of their own may manage it (gate r3).
+      // An organization-wide coordinator with no chapter of their own may manage it.
       const orgCoordinator = randomUUID();
       await client.query("insert into auth.users(id,email) values ($1,$2)", [orgCoordinator, `${orgCoordinator}@example.invalid`]);
       await client.query("update public.member_profiles set chapter_id=null, full_name='Org Coordinator' where id=$1", [orgCoordinator]);
@@ -229,8 +230,83 @@ live("chapter seniority and bids on a disposable database", () => {
       expect(await as(steward, "select count(*) as v from private.chapter_seniority_entries")).toMatchObject({ ok: false, code: "42501" });
 
       const entryId = first.value.items[1].id;
+      expect((await as(b, "select public.question_my_seniority_entry($1, 'Please look up my start date.') as v", [entryId])).ok).toBe(true);
       expect((await as(steward, "select public.delete_chapter_seniority_entry($1) as v", [entryId])).ok).toBe(true);
-      expect((await as(steward, "select public.list_chapter_seniority($1) as v", [t.main])).value.items).toHaveLength(2);
+      const retained = await client.query("select id from private.chapter_seniority_entries where id = $1", [entryId]);
+      expect(retained.rows).toEqual([{ id: entryId }]);
+      const remaining = await as(steward, "select public.list_chapter_seniority($1) as v", [t.main]);
+      expect(remaining.value.items.map(({ name, position }) => [name, position])).toEqual([["Ana Senior", 1], ["Cy Junior", 2]]);
+      expect(remaining.value.openQuestions).toBe(0);
+      expect((await as(b, "select public.get_my_seniority() as v")).value.entries).toEqual([]);
+      expect(await save(steward, t.main, b, "2011-06-29", "Would overwrite")).toMatchObject({
+        ok: false, code: "22023", detail: "seniority_entry_archived",
+      });
+      const importPreview = await as(coordinator, "select public.import_chapter_seniority($1, $2::jsonb, false) as v", [
+        t.main, JSON.stringify([{ email: `${b}@example.invalid`, seniorityDate: "2011-06-29" }]),
+      ]);
+      expect(importPreview.value.rows).toEqual([expect.objectContaining({ outcome: "archived", userId: b, name: "Ben Middle" })]);
+
+      const archived = await as(coordinator, "select public.list_archived_chapter_seniority($1) as v", [t.main]);
+      expect(archived.ok, archived.message).toBe(true);
+      expect(archived.value.items).toEqual([expect.objectContaining({ id: entryId, name: "Ben Middle", seniorityDate: "2012-06-29", classification: "Mechanic" })]);
+      for (const caller of [b, eastSteward, foreignSteward]) {
+        expect(await as(caller, "select public.list_archived_chapter_seniority($1) as v", [t.main])).toMatchObject({ ok: false, code: "42501" });
+        expect(await as(caller, "select public.restore_chapter_seniority_entry($1) as v", [entryId])).toMatchObject({ ok: false, code: "42501" });
+      }
+      expect((await as(coordinator, "select public.restore_chapter_seniority_entry($1) as v", [entryId])).ok).toBe(true);
+      const restored = await as(steward, "select public.list_chapter_seniority($1) as v", [t.main]);
+      expect(restored.value.items[1]).toMatchObject({
+        id: entryId, name: "Ben Middle", position: 2, classification: "Mechanic",
+        question: { status: "open", note: "Please look up my start date." },
+      });
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
+  it("lists and restores only the archived entries a unit steward currently covers", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const coordinator = await person(t, t.main, { role: "coordinator" });
+      const steward = await person(t, t.main, { role: "steward" });
+      const ownMember = await person(t, t.main, { name: "Own unit member" });
+      const otherMember = await person(t, t.main, { name: "Other unit member" });
+      const unit = randomUUID();
+      const otherUnit = randomUUID();
+      await client.query("insert into private.chapter_units(id,organization_id,chapter_id,name) values ($1,$3,$4,'Own unit'), ($2,$3,$4,'Other unit')", [unit, otherUnit, t.orgA, t.main]);
+      await client.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values ($1,$3,$4),($1,$3,$5),($2,$3,$6)", [unit, otherUnit, t.main, steward, ownMember, otherMember]);
+      await client.query("insert into private.chapter_role_scopes(user_id,chapter_id,role,unit_id) values ($1,$2,'steward',$3)", [steward, t.main, unit]);
+
+      const ownEntry = await save(coordinator, t.main, ownMember, "2014-03-02");
+      const otherEntry = await save(coordinator, t.main, otherMember, "2013-03-02");
+      expect(ownEntry.ok, ownEntry.message).toBe(true);
+      expect(otherEntry.ok, otherEntry.message).toBe(true);
+      const archive = "select public.archive_chapter_seniority_entry($1) as v";
+      const remove = "select public.delete_chapter_seniority_entry($1) as v";
+      const restore = "select public.restore_chapter_seniority_entry($1) as v";
+      expect(await as(steward, archive, [ownEntry.value.id], "aal1")).toMatchObject({ ok: false, code: "42501" });
+      expect(await as(steward, remove, [ownEntry.value.id], "aal1")).toMatchObject({ ok: false, code: "42501" });
+      expect(await as(steward, archive, [otherEntry.value.id])).toMatchObject({ ok: false, code: "42501" });
+      expect(await as(steward, archive, [ownEntry.value.id])).toMatchObject({ ok: true, value: { archived: true } });
+      expect(await as(coordinator, archive, [otherEntry.value.id])).toMatchObject({ ok: true, value: { archived: true } });
+      expect(await as(steward, restore, [ownEntry.value.id], "aal1")).toMatchObject({ ok: false, code: "42501" });
+
+      const list = "select public.list_archived_chapter_seniority($1) as v";
+      const visible = await as(steward, list, [t.main]);
+      expect(visible.ok, visible.message).toBe(true);
+      expect(visible.value.items.map(({ id }) => id)).toEqual([ownEntry.value.id]);
+      expect(visible.value.unitScoped).toBe(true);
+      const chapterWide = await as(coordinator, list, [t.main]);
+      expect(chapterWide.value.unitScoped).toBe(false);
+      expect(chapterWide.value.items.map(({ id }) => id).sort()).toEqual([ownEntry.value.id, otherEntry.value.id].sort());
+      expect(await as(steward, restore, [otherEntry.value.id])).toMatchObject({ ok: false, code: "42501" });
+      await client.query("delete from private.chapter_unit_members where unit_id=$1 and user_id=$2", [unit, ownMember]);
+      expect((await as(steward, list, [t.main])).value).toMatchObject({ unitScoped: true, items: [] });
+      expect(await as(steward, restore, [ownEntry.value.id])).toMatchObject({ ok: false, code: "42501" });
+      // The entry the unit steward archived is still listed for chapter-wide staff after the member leaves the unit.
+      expect((await as(coordinator, list, [t.main])).value.items.map(({ id }) => id)).toContain(ownEntry.value.id);
+      expect(await as(coordinator, restore, [ownEntry.value.id])).toMatchObject({ ok: true, value: { restored: true } });
     } finally {
       await client.query("rollback");
     }
@@ -268,6 +344,60 @@ live("chapter seniority and bids on a disposable database", () => {
     }
   });
 
+  // #15968: a new round whose answer was lost was stored a second time by the next press.
+  it("stores a new round once however often it is sent with its first request key", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const steward = await person(t, t.main, { role: "steward" });
+      const colleague = await person(t, t.main, { role: "coordinator" });
+      const outsider = await person(t, t.main, { name: "Cy Junior" });
+      const key = "15968000-0000-4000-8000-000000000001";
+      const other = "15968000-0000-4000-8000-000000000002";
+      const send = (who, requestKey, subject = "November shift bid", chapter = t.main) => as(who,
+        "select public.save_chapter_bid_window(null, $1, $2, '2026-12-01T12:00:00Z', '2026-12-09T12:00:00Z', 'open', $3) as v", [chapter, subject, requestKey]);
+      const rounds = async () => (await client.query("select count(*)::int as n from private.chapter_bid_windows where chapter_id = $1", [t.main])).rows[0].n;
+
+      const made = await send(steward, key);
+      expect(made.ok, made.message).toBe(true);
+      expect(await send(steward, key)).toMatchObject({ ok: true, value: made.value });
+      expect(await send(steward, key, "  November shift bid ")).toMatchObject({ ok: true, value: made.value });
+      expect(await rounds()).toBe(1);
+
+      // Other words under a used key are refused, never dropped without a word.
+      expect(await send(steward, key, "December shift bid")).toMatchObject({ ok: false, code: "22023", detail: "bid_window_request_reused" });
+      // A new key is a new round, and so is each send without one, as before.
+      expect((await send(steward, other)).value.id).not.toBe(made.value.id);
+      expect((await send(steward, null)).value.id).not.toBe((await send(steward, null)).value.id);
+      expect(await rounds()).toBe(4);
+
+      // A colleague changed the round meanwhile: the late repeat finds it, and puts nothing back.
+      await client.query("update private.chapter_bid_windows set updated_at = created_at + interval '1 minute', subject = 'Changed by a colleague' where id = $1", [made.value.id]);
+      expect(await send(steward, key)).toMatchObject({ ok: true, value: made.value });
+      expect((await client.query("select subject from private.chapter_bid_windows where id = $1", [made.value.id])).rows[0].subject).toBe("Changed by a colleague");
+
+      // The key opens nothing, and counts only for the person and the chapter that used it.
+      expect(await send(outsider, key)).toMatchObject({ ok: false, code: "42501" });
+      expect(await send(steward, key, "November shift bid", t.east)).toMatchObject({ ok: false, code: "42501" });
+      const theirs = await send(colleague, key);
+      expect(theirs.ok, theirs.message).toBe(true);
+      expect(theirs.value.id).not.toBe(made.value.id);
+      expect(await rounds()).toBe(5);
+      // Neither the key nor the person can be read from the round.
+      const { rows } = await client.query("select to_jsonb(w)::text as v from private.chapter_bid_windows w where id = $1", [made.value.id]);
+      expect(rows[0].v).not.toContain(key);
+      expect(rows[0].v).not.toContain(steward);
+
+      // The old signature is gone, so a call that names no key finds this one.
+      const { rows: routines } = await client.query("select p.oid::regprocedure::text as sig, has_function_privilege('authenticated', p.oid, 'execute') as staff, has_function_privilege('anon', p.oid, 'execute') as visitor, has_function_privilege('service_role', p.oid, 'execute') as service from pg_proc p where p.proname = 'save_chapter_bid_window'");
+      expect(routines).toEqual([{ sig: "save_chapter_bid_window(uuid,text,text,timestamp with time zone,timestamp with time zone,text,uuid)", staff: true, visitor: false, service: false }]);
+      const named = await as(steward, "select public.save_chapter_bid_window(p_id => null, p_chapter_id => $1, p_subject => 'Sent without a key', p_opens_at => '2026-12-01T12:00:00Z', p_closes_at => '2026-12-09T12:00:00Z', p_status => 'open') as v", [t.main]);
+      expect(named.ok, named.message).toBe(true);
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
   it("opens a bid window, records bids beside seniority, and records awards", async () => {
     await client.query("begin");
     try {
@@ -297,7 +427,7 @@ live("chapter seniority and bids on a disposable database", () => {
       expect(await as(steward, "select public.save_chapter_bid_window(null, $1, 'Bad', now(), now() - interval '1 day', 'open') as v", [t.main])).toMatchObject({ ok: false, code: "22023" });
       expect(await as(junior, "select public.list_chapter_bid_windows($1) as v", [t.main])).toMatchObject({ ok: false, code: "42501" });
 
-      // A window that has not opened yet, or has closed by the clock, takes no bid (gate r1).
+      // A window that has not opened yet, or has closed by the clock, takes no bid.
       const later = await as(steward, "select public.save_chapter_bid_window(null, $1, 'December shift bid', now() + interval '2 days', now() + interval '5 days', 'open') as v", [t.main]);
       expect(await as(steward, "select public.record_chapter_bid($1, $2, 'Day run 1') as v", [later.value.id, junior])).toMatchObject({ ok: false, detail: "bid_window_closed" });
       const past = await as(steward, "select public.save_chapter_bid_window(null, $1, 'October shift bid', now() - interval '5 days', now() - interval '1 day', 'open') as v", [t.main]);
@@ -312,6 +442,13 @@ live("chapter seniority and bids on a disposable database", () => {
       // The member sees their own bid and nobody else's.
       const mine = await as(junior, "select public.get_my_seniority() as v");
       expect(mine.value.bids).toEqual([expect.objectContaining({ subject: "November shift bid", choice: "Day run 12", award: null })]);
+
+      const seniority = (await as(steward, "select public.list_chapter_seniority($1) as v", [t.main])).value.items[0];
+      expect((await as(steward, "select public.archive_chapter_seniority_entry($1) as v", [seniority.id])).ok).toBe(true);
+      const activeBids = (await as(steward, "select public.list_chapter_bid_window_bids($1) as v", [windowId])).value.bids;
+      expect(activeBids.map(({ name, seniorityDate, award }) => [name, seniorityDate, award])).toEqual([
+        ["Cy Junior", "2019-04-01", null], ["Ana Senior", null, "Day run 12"],
+      ]);
     } finally {
       await client.query("rollback");
     }

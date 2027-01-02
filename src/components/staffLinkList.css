@@ -1,0 +1,18 @@
+/* W2B: a titled card of links to existing desk pages (Steward open issues,
+   President resources). Semantic tokens keep both themes readable; the same
+   tokens as the steward hint card (stewardAmbientHint.css). */
+.staff-links { margin: 14px 0 0; padding: 14px 16px; border: 1px solid var(--sg-color-border); border-radius: 14px; background: var(--card); }
+.staff-links__title { margin: 0; font-family: var(--display); font-size: 15px; font-weight: 800; color: var(--ink); }
+.staff-links__sub { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--sg-color-sec); }
+.staff-links__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.staff-links__link { display: flex; flex-direction: column; gap: 2px; min-height: 44px; height: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--sg-color-border); border-radius: 10px; color: var(--ink); text-decoration: none; }
+.staff-links__link:hover { background: var(--sg-color-green-soft); }
+/* The ring follows the active theme (2.4): theme.ring, Union green by default. */
+.staff-links__link:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.staff-links__row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.staff-links__label { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.staff-links__count { padding: 1px 8px; border-radius: 999px; background: var(--sg-color-green-soft); color: var(--sg-color-green-text); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.staff-links__hint { font-size: 12.5px; line-height: 1.45; color: var(--sg-color-sec); overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .staff-links__link { transition: background-color .15s ease; }
+}

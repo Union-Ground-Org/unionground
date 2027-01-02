@@ -1,9 +1,11 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SiteIcon } from "./SiteIcon.jsx";
 import { BrandMark } from "./BrandMark.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { landingChrome } from "../lib/i18n/landingChromeCopy.js";
+import { siteHomeHref } from "../lib/siteHomeHref.js";
 import { useSiteLanguageSwitch } from "../lib/siteLanguageSwitch.js";
+import { SiteLanguageToggle } from "./SiteLanguageToggle.jsx";
 import "./siteChrome.css";
 
 // The one header of the signed-out site:
@@ -16,15 +18,6 @@ const SITE_LINKS = [
   ["/contact", "landing.contact"],
 ];
 
-// The header language toggle: its two halves in order, and for each
-// language on screen the one a tap switches to, with the catalogue key of that
-// language's own name.
-const LANGUAGE_TOGGLE = ["en", "es"];
-const LANGUAGE_SWITCH = {
-  en: { to: "es", nameKey: "auth.langSpanish" },
-  es: { to: "en", nameKey: "auth.langEnglish" },
-};
-
 // The mark is drawn twice and the stylesheet shows one: on its tile for the
 // paper header, and with no tile (gold arrow, white bar) on pine, where a pine
 // tile only shrinks the arrow. Both drawings are BrandMark.jsx's.
@@ -32,12 +25,12 @@ export function SiteMark({ size = 36 }) {
   return (
     <>
       <BrandMark size={size} className="site-mark site-mark--tile" />
-      <BrandMark size={size} className="site-mark site-mark--on-dark" />
+      <BrandMark size={size} variant="plain" className="site-mark site-mark--on-dark" />
     </>
   );
 }
 
-export function SiteHeader({ current, lang, onLanguageChange, onSignIn, signInHref = "/auth", signIn = true, pageLinks = [] }) {
+export function SiteHeader({ current, lang, onLanguageChange, onSignIn, signInHref = "/auth", signIn = true, pageLinks = [], demoAction }) {
   const context = useLang();
   const { t } = context;
   // A page that passes no handler takes the switch of the signed-out page
@@ -47,19 +40,49 @@ export function SiteHeader({ current, lang, onLanguageChange, onSignIn, signInHr
   const siteSwitch = useSiteLanguageSwitch();
   const changeLanguage = onLanguageChange ?? siteSwitch?.change;
   const pageLang = lang ?? context.lang ?? "en";
+  // Carry the header's displayed language to the public home, which cannot
+  // read the demo's saved choice across origins.
+  const homeHref = siteHomeHref(changeLanguage ? pageLang : undefined);
   const chrome = landingChrome(pageLang);
   const [open, setOpen] = useState(false);
+  const headerRef = useRef(null);
   const menuRef = useRef(null);
   const navId = useId();
-  const shownLang = LANGUAGE_SWITCH[pageLang] ? pageLang : "en";
-  const languageSwitch = LANGUAGE_SWITCH[shownLang];
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const header = headerRef.current;
+    const menu = menuRef.current;
+    const page = header.ownerDocument;
+    const view = page.defaultView;
+    const dismissOutside = (event) => {
+      if (!header.contains(event.target)) setOpen(false);
+    };
+    const dismissOnWideLayout = () => {
+      // The full navigation replaces the disclosure at desktop widths.
+      if (view.getComputedStyle(menu).display === "none") setOpen(false);
+    };
+    // Let a tap dismiss the disclosure even when the page target takes no
+    // focus. Capture the click without cancelling the target's own action.
+    page.addEventListener("click", dismissOutside, true);
+    view.addEventListener("resize", dismissOnWideLayout);
+    return () => {
+      page.removeEventListener("click", dismissOutside, true);
+      view.removeEventListener("resize", dismissOnWideLayout);
+    };
+  }, [open]);
 
   return (
-    <header className="site-head" onKeyDown={(event) => {
+    <header ref={headerRef} className="site-head" onBlur={(event) => {
+      // A folded menu must not cover the link that just received focus.
+      // Ignore a blur with no destination, such as pressing its scrollbar.
+      const next = event.relatedTarget;
+      if (open && next && !event.currentTarget.contains(next)) setOpen(false);
+    }} onKeyDown={(event) => {
       if (event.key === "Escape" && open) { setOpen(false); menuRef.current?.focus(); }
     }}>
       <div className="site-wrap site-head__row">
-        <a className="site-head__brand" href="/" aria-label={t("landing.homeLabel")}>
+        <a className="site-head__brand" href={homeHref} aria-label={t("landing.homeLabel")}>
           <SiteMark />
           <span className="site-head__name">{t("landing.wordmark")}</span>
         </a>
@@ -70,31 +93,29 @@ export function SiteHeader({ current, lang, onLanguageChange, onSignIn, signInHr
           <SiteIcon name="menu" />
         </button>
         <nav className={open ? "site-head__nav is-open" : "site-head__nav"} id={navId} aria-label={chrome.siteNav}
-          onClick={(event) => { if (event.target.closest?.("a")) setOpen(false); }}>
-          {SITE_LINKS.map(([href, labelKey]) => (
-            <a href={href} key={href} aria-current={current === href ? "page" : undefined}>{t(labelKey)}</a>
-          ))}
-          {pageLinks.map(({ href, label }) => <a className="site-head__jump" href={href} key={href}>{label}</a>)}
-          {changeLanguage && (
-            // One small toggle, not two pills . The filled half of the
-            // track is the language on screen. The button's name starts with
-            // the visible "EN ES" so voice control can say what it sees
-            //, then names the language it switches to, in
-            // that language.
-            <button className="land-lang" type="button" title={t(languageSwitch.nameKey)} onClick={() => changeLanguage(languageSwitch.to)}>
-              <span className="land-lang-track">
-                {LANGUAGE_TOGGLE.map((code) => (
-                  <span key={code} className="land-lang-option" data-current={code === shownLang ? "true" : undefined}>
-                    {code.toUpperCase()}
-                  </span>
-                ))}
-              </span>
-              <span className="sr-only" lang={languageSwitch.to}> {t(languageSwitch.nameKey)}</span>
-            </button>
-          )}
+          onClick={(event) => {
+            const link = event.target.closest?.("a");
+            if (!link) return;
+            const href = link.getAttribute("href");
+            if (href?.startsWith("#")) {
+              // Once the menu closes, let native fragment navigation focus
+              // the destination without adding it to the tab order.
+              const target = link.ownerDocument.getElementById(href.slice(1));
+              if (target && !target.hasAttribute("tabindex")) target.tabIndex = -1;
+            }
+            setOpen(false);
+          }}>
+          <div className="site-head__links">
+            {SITE_LINKS.map(([href, labelKey]) => (
+              <a href={href} key={href} aria-current={current === href ? "page" : undefined}>{t(labelKey)}</a>
+            ))}
+            {pageLinks.map(({ href, label }) => <a className="site-head__jump" href={href} key={href}>{label}</a>)}
+          </div>
+          {changeLanguage && <SiteLanguageToggle lang={pageLang} onChange={changeLanguage} />}
         </nav>
         {signIn && (
           <div className="site-head__tools">
+            {demoAction}
             {onSignIn
               ? <button className="site-head__signin" type="button" onClick={onSignIn}>{t("landing.signIn")}</button>
               : <a className="site-head__signin" href={signInHref}>{t("landing.signIn")}</a>}

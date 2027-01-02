@@ -56,12 +56,17 @@ describe("WhatMattersNowCard", () => {
     expect(onOpenCase).toHaveBeenCalledWith("c-urgent");
   });
 
+  it("titles an overdue filing deadline as passed in Spanish", async () => {
+    const { loadLanguage } = await import("../src/lib/i18n.js");
+    await loadLanguage("es");
+    render(<LanguageProvider lang="es"><WhatMattersNowCard data={data({ cases: [{ id: "c1", reference: "GR-1", status: "active", deadlineValue: day(-3) }] })} /></LanguageProvider>);
+    expect(screen.getByText("Venció un seguimiento del asunto")).toBeTruthy();
+  });
+
   // BUG-UG-MEMBER-HOME-PASSED-FILING-DEADLINE-READS-COMING-UP-20261107
 
-
-
   // Union Ground has no unfair labor practice deadline and no staff
-  // retaliation flag (owner decision, 2026-10-13). Even if an issue summary
+  // retaliation flag. Even if an issue summary
   // still carried those fields, the card ranks the issue itself and never
   // shows ULP copy or a message-the-steward action.
   it("never shows a ULP deadline, earliest ULP date or retaliation flag", () => {
@@ -104,12 +109,12 @@ describe("WhatMattersNowCard", () => {
     const onOpenEvents = vi.fn();
     renderCard({
       data: data({ events: [
-        { id: "e-other", title: "Other chapter", startsAt: at(1), chapterId: "ch-9" },
-        { id: "e1", title: "Chapter meeting", startsAt: at(2), chapterId: "ch-1", rsvpStatus: null },
+        { id: "e-other", title: "Other campaign", startsAt: at(1), chapterId: "ch-9" },
+        { id: "e1", title: "campaign meeting", startsAt: at(2), chapterId: "ch-1", rsvpStatus: null },
       ] }),
       onOpenEvents,
     });
-    expect(screen.getByText("Chapter meeting")).toBeTruthy();
+    expect(screen.getByText("campaign meeting")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "See meeting and RSVP" }));
     expect(onOpenEvents).toHaveBeenCalledWith("e1");
   });

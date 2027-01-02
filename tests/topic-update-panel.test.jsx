@@ -108,7 +108,7 @@ describe("TopicUpdatePanel", () => {
     const requestSend = fake();
     renderPanel(requestSend);
     await write();
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(true);
     expect(screen.getByText("Send yourself a test of this exact update first.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Send a test to me" }));
@@ -116,14 +116,14 @@ describe("TopicUpdatePanel", () => {
     const [, testPayload] = requestSend.mock.calls.find(([action]) => action === "test");
     expect(testPayload).toMatchObject({ topic: "chapter_updates", subject: "Spring meeting dates" });
     expect(testPayload.key).toMatch(/^[0-9a-f-]{36}$/);
-    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    await waitFor(() => expect(sendButton().hasAttribute("aria-disabled")).toBe(false));
 
     // Editing after the test needs a new test.
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Changed." } });
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(true);
     expect(screen.getByText("The update changed after your test. Send a new test before you send it.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello.\n\nThe spring meetings are set.\n" } });
-    expect(sendButton().disabled).toBe(false);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(false);
 
     fireEvent.click(sendButton());
     expect(screen.getByText("Send this update to 3 people?")).toBeTruthy();
@@ -136,7 +136,7 @@ describe("TopicUpdatePanel", () => {
     const [, sendPayload] = requestSend.mock.calls.find(([action]) => action === "send");
     expect(sendPayload).toMatchObject({ topic: "chapter_updates", subject: "Spring meeting dates", body: "Hello.\n\nThe spring meetings are set.", testSendId: TEST_ID });
     expect(sendPayload.key).not.toBe(testPayload.key);
-    await waitFor(() => expect(sendButton().disabled).toBe(true));
+    await waitFor(() => expect(sendButton().hasAttribute("aria-disabled")).toBe(true));
   });
 
   it.each([
@@ -153,17 +153,17 @@ describe("TopicUpdatePanel", () => {
     expect(screen.getByLabelText("Topic").disabled).toBe(false);
     for (const topic of topics) fireEvent.change(screen.getByLabelText("Topic"), { target: { value: topic } });
     answer();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" }).hasAttribute("aria-disabled")).toBe(false));
     expect(screen.queryByTitle("Preview of the email")).toBeNull();
     expect(screen.queryByText("Goes to 3 people.")).toBeNull();
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(true);
   });
 
   it("says why a topic cannot be sent today, has nobody, or mail is not set up", async () => {
     renderPanel(fake({ overview: () => ({ ...OVERVIEW, mail: { ready: false, missing: ["NOTIFY_FROM_ADDRESS"] } }) }));
     expect(await screen.findByText("Email sending is not set up yet. Missing setting: NOTIFY_FROM_ADDRESS.")).toBeTruthy();
     await write();
-    expect(screen.getByRole("button", { name: "Send a test to me" }).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Send a test to me" }).hasAttribute("aria-disabled")).toBe(true);
     fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "union_news" } });
     expect(screen.getByText("This topic already had its update today (Eastern). The next one can go out tomorrow.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Topic"), { target: { value: "public_meetings" } });
@@ -177,7 +177,7 @@ describe("TopicUpdatePanel", () => {
     await write();
     fireEvent.click(screen.getByRole("button", { name: "Send a test to me" }));
     expect(await screen.findByText("The test could not be sent. Try again in a few minutes.")).toBeTruthy();
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(true);
   });
 
   it("names a refusal from the route", async () => {
@@ -204,20 +204,20 @@ describe("TopicUpdatePanel keeps focus on the control whose write runs (record 8
     const requestSend = fake();
     renderPanel(requestSend);
     await write();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send a test to me" }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send a test to me" }).hasAttribute("aria-disabled")).toBe(false));
     const preview = screen.getByRole("button", { name: "Preview" });
     const refresh = screen.getByRole("button", { name: "Refresh" });
     let siblingsDuringPreview = null;
     await expectHeldWriteFocus(requestSend, preview, () => {
       fireEvent.click(preview);
-      queueMicrotask(() => { siblingsDuringPreview = [screen.getByRole("button", { name: "Send a test to me" }).disabled, refresh.disabled]; });
+      queueMicrotask(() => { siblingsDuringPreview = [screen.getByRole("button", { name: "Send a test to me" }).hasAttribute("aria-disabled"), refresh.hasAttribute("aria-disabled")]; });
     });
     expect(siblingsDuringPreview).toEqual([true, true]);
-    await waitFor(() => expect(refresh.disabled).toBe(false));
+    await waitFor(() => expect(refresh.hasAttribute("aria-disabled")).toBe(false));
     await expectHeldWriteFocus(requestSend, refresh);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send a test to me" }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send a test to me" }).hasAttribute("aria-disabled")).toBe(false));
     await expectHeldWriteFocus(requestSend, screen.getByRole("button", { name: "Send a test to me" }));
-    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    await waitFor(() => expect(sendButton().hasAttribute("aria-disabled")).toBe(false));
     fireEvent.click(sendButton());
     await expectHeldWriteFocus(requestSend, screen.getByRole("button", { name: "Yes, send it" }));
     expect(await screen.findByText(/Queued for 3 people\./)).toBeTruthy();
@@ -232,7 +232,7 @@ describe("TopicUpdatePanel moves focus to its status line when a queued send rem
     renderPanel(requestSend);
     await write();
     fireEvent.click(screen.getByRole("button", { name: "Send a test to me" }));
-    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    await waitFor(() => expect(sendButton().hasAttribute("aria-disabled")).toBe(false));
     fireEvent.click(sendButton());
     return screen.getByRole("button", { name: "Yes, send it" });
   }

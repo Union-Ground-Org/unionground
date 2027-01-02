@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "migration": "20261221067225_channel_posts_removed_reported_and_posting_rules.sql",
+  "migration_sha256": "d4389cf5e43993f2cf9fa2a0aa44f48a5d3792bb84641fc1392622bf7ddb87c4",
+  "add": [
+    {
+      "child": "private.chapter_post_removals",
+      "parent": "public.chapters",
+      "name": "chapter_post_removals_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_post_removals",
+      "parent": "public.organizations",
+      "name": "chapter_post_removals_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_post_removals",
+      "parent": "public.chapter_thread_posts",
+      "name": "chapter_post_removals_post_id_fkey",
+      "columns": "{post_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_post_removals",
+      "parent": "auth.users",
+      "name": "chapter_post_removals_removed_by_fkey",
+      "columns": "{removed_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_post_removals",
+      "parent": "public.chapter_threads",
+      "name": "chapter_post_removals_thread_id_fkey",
+      "columns": "{thread_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_post_reports",
+      "parent": "auth.users",
+      "name": "chapter_post_reports_decided_by_fkey",
+      "columns": "{decided_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_post_reports",
+      "parent": "public.chapter_thread_posts",
+      "name": "chapter_post_reports_post_id_fkey",
+      "columns": "{post_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_post_reports",
+      "parent": "auth.users",
+      "name": "chapter_post_reports_reporter_id_fkey",
+      "columns": "{reporter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

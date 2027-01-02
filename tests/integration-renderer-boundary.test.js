@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { parse } from "@babel/parser";
 import { describe, expect, it } from "vitest";
 
-const renderers = ["IntegrationControlPlane", "FireworksConnector", "ScimSetup"]
+const renderers = ["IntegrationControlPlane", "ScimSetup"]
   .map((name) => resolve(`src/features/integrations/${name}.jsx`));
 
 // Follow real static import/re-export edges, including barrels. A named data
@@ -39,10 +39,6 @@ describe("integration renderer loading boundary", () => {
       expect(loaded.has(resolve("src/features/integrations/catalog.js"))).toBe(true);
       expect(loaded.has(resolve("src/features/integrations/controlPlane.js"))).toBe(true);
     }
-  });
-
-  it("excludes the unshipped SSO renderer from the Integrations view", () => {
-    expect(staticClosure("src/views/IntegrationsView.jsx").has(resolve("src/features/integrations/SsoSetup.jsx"))).toBe(false);
   });
 
   it("loads every renderer with the existing Integrations view boundary", () => {

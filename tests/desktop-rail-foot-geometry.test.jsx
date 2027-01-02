@@ -13,6 +13,8 @@ import { BROWSER_HOOK_TIMEOUT } from "./helpers/browser-hook-timeout.js";
 // elsewhere could be highlighted under it. Real layout in desktop Chromium
 // with the shipped CSS: the palette sits below the list, and the open page's
 // row is scrolled into the list.
+// #12758: Fern and Proxy both carry the top bar's Search instead, so the rail
+// shows the palette row only when no workspace theme is set.
 const css = (await Promise.all(["sg-tokens.css", "styles.css", "components/OnboardingHud.css"]
   .map((path) => readFile(resolve("src", path), "utf8")))).join("\n");
 
@@ -23,7 +25,7 @@ afterAll(async () => { await browser?.close(); });
 it("keeps every list row clear of the palette and scrolls the open page's row into the list", async () => {
   const view = render(<LanguageProvider lang="en">
     <div className="sg-app sg-app--desktop" data-workspace-theme="union-ground">
-      <DesktopRail active="settings" activeHat="member" demo={false} memberId="member-a" onAsk={() => {}} onNavigate={() => {}} renderMode="desktop" workspaceTheme="union-ground" />
+      <DesktopRail active="settings" activeHat="member" demo={false} memberId="member-a" onAsk={() => {}} onNavigate={() => {}} renderMode="desktop" workspaceTheme={null} />
     </div>
   </LanguageProvider>);
   const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, reducedMotion: "reduce" });

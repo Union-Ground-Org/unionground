@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AdminView } from "../src/views/AdminView.jsx";
+import { recoverMemberSigninAddress } from "../src/lib/adminSigninRecoveryApi.js";
+import { t as translate } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { expectOneWriteFromOneTick, expectReadyRetryAfterThrowAtOnce } from "./helpers/busyWriteFocus.js";
@@ -11,6 +13,9 @@ import { siblingIdentityIn } from "../scripts/lib/sibling-deny-list.mjs";
 // sibling product; the wave-2 copy pass rewords it, so it is read from the
 // catalogue rather than pinned here.
 const VERIFIED = t("en", "admin.recoveryVerified");
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const target = {
   userId: "10000000-0000-4000-8000-000000000001",
@@ -52,6 +57,23 @@ async function pickTarget(card) {
 }
 
 describe("admin sign-in address recovery", () => {
+  // #12804 (U02-68, U02-72): the page ended after the search field.
+  it.each([
+    ["en", "Sign-in help: new password or address", "How sign-in help works", "Search for the worker by name.", "Search campaign workers by name", "Search workers"],
+    ["es", null, "Cómo funciona la ayuda para iniciar sesión", "Busca al trabajador por su nombre.", null, null],
+  ])("names the three steps under the search until a search runs (%s)", async (lang, title, stepsTitle, firstStep, searchLabel, searchButton) => {
+    renderAdmin({}, lang);
+    const steps = (await screen.findByRole("heading", { level: 3, name: stepsTitle })).closest("section");
+    expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(steps).getAllByRole("listitem")[0]).toHaveTextContent(firstStep);
+    if (lang !== "en") return;
+    const card = (await screen.findByRole("heading", { name: title })).closest("article");
+    fireEvent.change(within(card).getByRole("searchbox", { name: searchLabel }), { target: { value: "Maria" } });
+    fireEvent.click(within(card).getByRole("button", { name: searchButton }));
+    await within(card).findByRole("button", { name: `Choose ${targetActionName}` });
+    expect(screen.queryByRole("heading", { level: 3, name: stepsTitle })).toBeNull();
+  });
+
   it("selects by name, confirms out-of-product identity proof, and clears the sensitive draft", async () => {
     const { api, onNotice } = renderAdmin();
     const card = await recoveryCard();
@@ -61,11 +83,19 @@ describe("admin sign-in address recovery", () => {
     expect(within(card).getByText("With the campaign since 2024")).toBeInTheDocument();
 
     const submit = within(card).getByRole("button", { name: `Review address change for ${targetActionName}` });
-    expect(submit).toBeDisabled();
+    const reissue = within(card).getByRole("button", { name: `Reissue emailed password for ${targetActionName}` });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(submit).toHaveAccessibleDescription("Enter the new sign-in address.");
+    expect(reissue).toHaveAccessibleDescription("Tick the box to confirm you verified this worker's identity.");
+    fireEvent.click(submit);
+    expect(within(card).queryByRole("group", { name: `Change the sign-in address for ${targetActionName}?` })).not.toBeInTheDocument();
     fireEvent.change(within(card).getByLabelText("New sign-in address"), { target: { value: "maria.new@example.org" } });
+    expect(submit).toHaveAccessibleDescription("Tick the box to confirm you verified this worker's identity.");
+    expect(within(card).getByLabelText("New sign-in address")).toHaveValue("maria.new@example.org");
     fireEvent.change(within(card).getByLabelText("Recovery reason"), { target: { value: "address_retired" } });
     fireEvent.click(within(card).getByLabelText(VERIFIED));
-    expect(submit).not.toBeDisabled();
+    expect(submit).not.toHaveAttribute("aria-disabled");
+    expect(reissue).not.toHaveAttribute("aria-disabled");
     fireEvent.click(submit);
 
     const confirmation = within(card).getByRole("group", { name: `Change the sign-in address for ${targetActionName}?` });
@@ -76,7 +106,7 @@ describe("admin sign-in address recovery", () => {
       reason: "address_retired",
       identityVerified: true,
     }));
-    const status = await within(card).findByRole("status");
+    const status = await within(card).findByText(SPOKEN);
     expect(onNotice).toHaveBeenCalledWith("Sign-in address changed and prior sessions ended.");
     expect(status).toHaveTextContent("Reissue an emailed password if the worker also needs new credentials");
     expect(within(card).queryByDisplayValue("maria.new@example.org")).not.toBeInTheDocument();
@@ -109,6 +139,25 @@ describe("admin sign-in address recovery", () => {
       .toHaveTextContent("Use a personal email address. Government and employer email addresses can't be used for a Union Ground account.");
   });
 
+  // #16388: the server's answer to a visitor of the shared demo.
+  it.each([["en", "Practice only. The demo did not keep this."], ["es", "Solo para practicar. La demostración no guardó esto."]])("says it was practice in the shared demo and keeps the typed address (%s)", async (lang, said) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "practice-only", hint: "shared-demo-practice-only" }), { status: 403 })));
+    try {
+      renderAdmin({ recoverSigninAddress: (fields) => recoverMemberSigninAddress({ access_token: "demo-token" }, fields) }, lang);
+      const t = (key, vars) => translate(lang, key, vars);
+      const card = (await screen.findByRole("heading", { name: t("admin.recoveryTitle") })).closest("article");
+      fireEvent.change(within(card).getByRole("searchbox"), { target: { value: "Maria" } });
+      fireEvent.click(within(card).getByRole("button", { name: t("admin.recoverySearchButton") }));
+      fireEvent.click(await within(card).findByRole("button", { name: /Maria Fonseca/ }));
+      fireEvent.change(within(card).getByLabelText(t("admin.recoveryNewEmail")), { target: { value: "visitor.own@example.org" } });
+      fireEvent.click(within(card).getByLabelText(t("admin.recoveryVerified")));
+      fireEvent.click(within(card).getByText(t("admin.recoveryReview")).closest("button"));
+      fireEvent.click(within(card).getByText(t("admin.recoveryGo")).closest("button"));
+      expect(await within(card).findByRole("alert")).toHaveTextContent(said);
+      expect(within(card).getByLabelText(t("admin.recoveryNewEmail"))).toHaveValue("visitor.own@example.org");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("confirms a password reissue without claiming the address changed", async () => {
     const { api, onNotice } = renderAdmin();
     const card = await recoveryCard();
@@ -120,8 +169,8 @@ describe("admin sign-in address recovery", () => {
       identityVerified: true,
     }));
     expect(onNotice).toHaveBeenCalledWith("A new password was emailed and prior sessions were ended.");
-    expect(within(card).getByRole("status")).toHaveTextContent("A new password was emailed and prior sessions were ended");
-    expect(within(card).getByRole("status")).not.toHaveTextContent("sign-in address changed");
+    expect(within(card).getByText(SPOKEN)).toHaveTextContent("A new password was emailed and prior sessions were ended");
+    expect(within(card).getByText(SPOKEN)).not.toHaveTextContent("sign-in address changed");
   });
 
   it("describes password-reissue unavailability without exposing or inventing a provider cause", async () => {
@@ -227,13 +276,13 @@ describe("admin sign-in address recovery", () => {
     expect(await within(card).findByText("Sending…")).toBeInTheDocument();
     expect(within(card).queryByText("Changing…")).toBeNull();
     finish({ completed: true });
-    expect(await within(card).findByRole("status")).toHaveTextContent("A new password was emailed");
+    expect(await within(card).findByText(SPOKEN)).toHaveTextContent("A new password was emailed");
   });
 
   it("states the Admin hat in Spanish too", async () => {
     renderAdmin({}, "es");
     const card = (await screen.findByRole("heading", { name: "Ayuda para iniciar sesión: contraseña o dirección nueva" })).closest("article");
-    expect(within(card).getByText(/necesitas el escritorio de Admin/)).toBeInTheDocument();
+    expect(within(card).getByText(/necesitas el Escritorio de administración/)).toBeInTheDocument();
   });
 });
 

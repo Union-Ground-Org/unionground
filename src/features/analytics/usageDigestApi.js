@@ -13,7 +13,7 @@ export async function loadUsageDigests(client, hat) {
 
 // The optional Compass wording runs through the governed server path
 // (api/guide.js, mode usage_digest): quota reservation, dispatch
-// authorization, mesh with Fireworks failover, and an aggregate-only payload
+// authorization, Union Ground's own mesh, and an aggregate-only payload
 // the database assembles.
 export async function requestUsageDigestWording(session, hat, digestId, fetcher = globalThis.fetch) {
   if (!session?.access_token) throw Object.assign(new Error("session_expired"), { status: 401 });

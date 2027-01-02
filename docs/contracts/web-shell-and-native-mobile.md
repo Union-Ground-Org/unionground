@@ -4,7 +4,7 @@
 
 ## Web shell and native mobile contract
 
-Binding owner direction, recorded 2026-08-23:
+Binding direction, recorded 2026-08-23:
 
 - Do not mount a companion-phone iframe, fake phone bezel, or reserved phone
   column in the web app. Desktop content fills the remaining width after the

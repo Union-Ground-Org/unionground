@@ -4,14 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { homeContentBottomInset } from '../lib/chromeGeometry';
 import { legalAcceptanceVersions, type LegalAcceptanceState } from '../lib/legalAcceptance';
+import type { recordLegalAcceptance } from '../services/legalAcceptance';
+import type * as SignedOutLayoutModule from '../theme/signedOutLayout';
 
 const runtime = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0, effects: [] as (() => void | (() => void))[],
   load: vi.fn<() => Promise<LegalAcceptanceState>>(),
-  record: vi.fn<(versions: Record<string, string>, adultAttested: boolean) => Promise<boolean>>(),
+  record: vi.fn<typeof recordLegalAcceptance>(),
 }));
+// Named because the pinned Semgrep parser rejects an inline import type as a
+// generic argument in original<typeof import(...)>().
+type ReadingRegionsModule = typeof import('../lib/readingRegions');
 vi.mock('react', async (original) => ({
   ...await original<typeof React>(),
+  useContext: () => null,
   useCallback: <T,>(callback: T) => callback,
   useMemo: <T,>(factory: () => T) => factory(),
   useRef: <T,>(current: T) => {
@@ -20,6 +26,7 @@ vi.mock('react', async (original) => ({
     return runtime.slots[index] as { current: T };
   },
   useEffect: (effect: () => void | (() => void)) => { runtime.effects.push(effect); },
+  useLayoutEffect: (effect: () => void | (() => void)) => { runtime.effects.push(effect); },
   useState: <T,>(initial: T) => {
     const index = runtime.cursor++;
     if (index >= runtime.slots.length) runtime.slots[index] = initial;
@@ -32,6 +39,13 @@ vi.mock('react', async (original) => ({
 // The card now reads the store age signal module; a node test has no native
 // module, which the reader reports as an unavailable signal.
 vi.mock('../../modules/store-age-signal/src/StoreAgeSignalModule', () => ({ default: null }));
+// Screen reads the window edges through a hook; this test calls it outside a renderer.
+vi.mock('../lib/readingRegions', async (original) => ({
+  ...await original<ReadingRegionsModule>(),
+  useWindowEdges: () => ({ top: 0, left: 0, right: 0, bottom: 0 }),
+  useWindowMetrics: () => ({ width: 390, height: 844, fontScale: 1 }),
+  useReadingFrame: () => null,
+}));
 vi.mock('react-native', () => ({
   Animated: { ScrollView: 'ScrollView', View: 'View', event: vi.fn() },
   Platform: { OS: 'android' },
@@ -45,17 +59,25 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('react-native-screens/experimental', () => ({ ScrollViewMarker: 'ScrollViewMarker' }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+vi.mock('../lib/useAlertAnnouncement', () => ({ useAlertAnnouncement: () => undefined }));
 vi.mock('../lib/announce', () => ({ queueAccessibilityAnnouncement: vi.fn() }));
 vi.mock('../lib/chrome', () => ({
   contentStartInset: () => 52, screenBottomInset: () => 56,
   resetHomeScrollOffset: vi.fn(), syncHomeAwayFromTop: vi.fn(), useHomeScrollToTopRequests: () => 0,
 }));
 vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => true }));
+// Screen is called as a plain function here; no store demo Exit demo is drawn.
+vi.mock('../lib/tabRootExitBand', () => ({ useTabRootExitBand: () => false }));
+// Nor is it a condensing tab root (Messages, Pulse, Work).
+vi.mock('../lib/tabRootScroll', () => ({ useTabRootScrollReporter: () => () => undefined }));
 vi.mock('./PinnedHeader', () => ({ usePinnedHeaderChrome: () => null }));
 vi.mock('./NumberFlow', () => ({ NumberFlow: 'NumberFlow' }));
 vi.mock('./PressableScale', () => ({ PressableScale: 'PressableScale', usePressSpring: () => ({}) }));
 vi.mock('./RowHighlight', () => ({ HighlightList: 'HighlightList', HighlightRow: 'HighlightRow' }));
 vi.mock('./TopChrome', () => ({ TopRamp: 'TopRamp' }));
+// Screen reads the signed-out layout; this page is
+// not one of the signed-out screens.
+vi.mock('../theme/signedOutLayout', async (original) => ({ ...await original<typeof SignedOutLayoutModule>(), useSignedOutLayout: () => false, useSignedOutGutter: () => null }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({ background: '#fff' }) }));
 vi.mock('../services/legalAcceptance', () => ({ loadLegalAcceptance: runtime.load, recordLegalAcceptance: runtime.record }));
 vi.mock('../lib/config', () => ({ mobileConfig: { backendConfigured: true, supabaseUrl: 'https://live-project.example.test' } }));
@@ -65,7 +87,8 @@ vi.mock('../services/supabase', () => ({
   getSupabaseClient: () => ({ auth: { getSession: async () => ({ data: { session: acceptanceSession }, error: null }) } }),
 }));
 
-const { Screen, Button } = await import('./ui');
+const { Screen } = await import('./ui');
+const { HomeAccountButton } = await import('../features/HomeAccountButton');
 const { LegalAcceptanceCard } = await import('../features/LegalAcceptanceCard');
 
 type Element = React.ReactElement<{
@@ -131,7 +154,7 @@ describe('pending terms stay above Android Home navigation', () => {
     const cleanups = runtime.effects.map(effect => effect());
     expect(notify).toHaveBeenLastCalledWith(true);
     expect(runtime.record).not.toHaveBeenCalled();
-    elements(card).find(node => node.type === Button)?.props.onPress?.();
+    elements(card).find(node => node.type === HomeAccountButton)!.props.onPress!();
     expect(runtime.record).not.toHaveBeenCalled();
     cleanups.forEach(cleanup => cleanup?.());
     expect(notify).toHaveBeenLastCalledWith(false);
@@ -161,11 +184,11 @@ describe('pending terms stay above Android Home navigation', () => {
     fields?.props.onResidenceState?.('NY');
     fields?.props.onAgeAttested?.(true);
     card = renderCard(notify);
-    runtime.record.mockResolvedValue(true);
+    runtime.record.mockResolvedValue('recorded');
     runtime.load.mockResolvedValue({ versions: legalAcceptanceVersions(), acceptedAt: '2026-10-18T18:00:00Z' });
-    elements(card).find(node => node.type === Button)?.props.onPress?.();
+    elements(card).find(node => node.type === HomeAccountButton)!.props.onPress!();
     for (let i = 0; i < 12; i++) await Promise.resolve();
-    expect(runtime.record).toHaveBeenCalledWith(legalAcceptanceVersions(), 'NY', true, acceptanceSession);
+    expect(runtime.record).toHaveBeenCalledWith(legalAcceptanceVersions(), 'NY', true, acceptanceSession, expect.any(Function));
     expect(renderCard(notify)).toBeNull();
     runtime.effects.forEach(effect => effect());
     expect(notify).toHaveBeenLastCalledWith(false);

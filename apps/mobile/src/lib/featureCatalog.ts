@@ -1,4 +1,6 @@
-import { explicitLiveStaffHat } from './hatFunctions';
+export const RIGHTS_GUIDE_TITLE = Object.freeze({ en: 'Organizing rights', es: 'Derechos de organización' });
+
+import { functionName } from './functionMap';
 
 export const FEATURE_KEYS = [
   'voting',
@@ -13,6 +15,10 @@ export const FEATURE_KEYS = [
   'steward-requests',
   'steward-forms',
   'steward-broadcasts',
+  'steward-workload',
+  'steward-email-intake',
+  // #14666 S3: the workplace issue tracker of a chapter.
+  'steward-workplace-issues',
   'chapter-notices',
   'chapter-invitations',
   'rights',
@@ -24,6 +30,8 @@ export const FEATURE_KEYS = [
   'organizer',
   'steward',
   'coordinator',
+  'coordinator-people',
+  'coordinator-cases',
   'advisor',
   'admin',
   'vp',
@@ -37,6 +45,7 @@ export const FEATURE_KEYS = [
   'pay',
   'integrations',
   'operations',
+  'organization-groups',
   'analytics',
   'organization-map',
   'actions',
@@ -50,47 +59,59 @@ export const FEATURE_KEYS = [
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 export const FEATURE_TITLES: Record<FeatureKey, string> = {
-  voting: 'Votes',
-  rewards: 'Contributions',
-  cases: 'My issues',
-  forms: 'Forms',
-  workload: 'Workplace log',
-  numbers: 'My reports',
-  appointments: 'One-on-ones',
+  voting: functionName('voting'),
+  rewards: functionName('rewards'),
+  cases: functionName('cases'),
+  forms: functionName('forms'),
+  workload: functionName('workload'),
+  numbers: functionName('numbers'),
+  appointments: functionName('appointments'),
   'steward-appointments': 'One-on-one desk',
   'steward-caseload': 'Your issues',
   'steward-requests': 'Worker requests',
   'steward-forms': 'Forms review',
   'steward-broadcasts': 'Broadcasts',
-  'chapter-notices': 'Campaign notices',
+  // Record #14665, area 1: the website's Workload intelligence panel.
+  'steward-workload': 'Workload intelligence',
+  'steward-email-intake': 'Email intake',
+  'steward-workplace-issues': 'Workplace issues',
+  'chapter-notices': functionName('chapter-notices'),
   'chapter-invitations': 'Invitations',
-  rights: 'Organizing rights',
-  'member-support': 'Worker support',
-  chapter: 'My campaign',
-  voice: 'Be heard',
-  events: 'Meetings',
-  search: 'Search',
+  rights: functionName('rights'),
+  'member-support': functionName('member-support'),
+  chapter: functionName('my-union'),
+  voice: functionName('voice'),
+  events: functionName('events'),
+  search: functionName('search'),
   organizer: 'Organizing desk',
-  steward: 'Committee desk',
-  coordinator: 'Issue queue',
-  advisor: 'Campaign health',
+  steward: functionName('steward-desk'),
+  coordinator: functionName('coordinator-desk'),
+  'coordinator-people': functionName('coordinator-people'),
+  'coordinator-cases': 'Active issues',
+  advisor: functionName('advisor-desk'),
   admin: 'Workspace admin',
   vp: 'Campaign overview',
-  'events-desk': 'Meetings desk',
+  'events-desk': functionName('events-desk'),
   campaigns: 'Issue campaigns',
   tasks: 'Campaign work',
-  chapters: 'Campaigns',
-  'chapter-health': 'Health portfolio',
-  partners: 'Campaign agreements',
+  chapters: functionName('campaigns'),
+  'chapter-health': functionName('chapter-health'),
+  partners: functionName('chapter-handshakes'),
   'chapter-memberships': 'Campaign memberships',
-  pay: 'Pay tools',
-  integrations: 'Connected services',
-  operations: 'Operations health',
-  analytics: 'Organization analytics',
+  pay: functionName('pay'),
+  integrations: functionName('integrations'),
+  operations: functionName('operations'),
+  'organization-groups': functionName('organization-groups'),
+  analytics: functionName('analytics'),
   'organization-map': 'Power map',
-  actions: 'Collective actions',
-  qa: 'Worker questions',
+  actions: functionName('actions'),
+  qa: functionName('qa'),
   'org-structure': 'Workplace structure',
+};
+
+// The name a destination has for the person in this role.
+export function featureTitle(key: FeatureKey): string {
+  return FEATURE_TITLES[key];
 }
 
 export function isFeatureKey(value: string): value is FeatureKey {
@@ -104,20 +125,36 @@ export function isStaffDeskFeatureKey(value: string): value is StaffDeskFeatureK
   return (STAFF_DESK_FEATURE_KEYS as readonly string[]).includes(value);
 }
 
-// Organizing tools open on any organizing hat (web parity: the Worker hat never
+// A live staff identity must be unambiguous: several eligible roles remain
+// in the member identity until the person chooses one.
+export function explicitLiveStaffHat(roles: readonly string[]): StaffDeskFeatureKey | null {
+  const authorized = STAFF_DESK_FEATURE_KEYS.filter((role) => roles.includes(role));
+  return authorized.length === 1 ? authorized[0]! : null;
+}
+
+// Organizing tools open on the organizing hats the server reads them to (web parity: the Worker hat never
 // mounts the Campaign work, Meetings desk, or Issue campaigns authoring tools),
 // unlike desks which need the exact hat. Workers read meetings on
 // /feature/events and vote on /feature/voting.
 const STAFF_TOOL_FEATURE_KEYS = ['tasks', 'events-desk', 'campaigns', 'analytics', 'organization-map', 'partners'] as const;
+// The server reads the campaign's tasks and meetings to every member of the
+// campaign. Issue campaigns, agreements, analytics and the Power map it opens
+// to the other organizing roles, so the Organizer is offered the first two.
+const ORGANIZER_TOOL_FEATURE_KEYS: ReadonlySet<string> = new Set(['tasks', 'events-desk']);
 const ORGANIZATION_STAFF_TOOL_FEATURE_KEYS = new Set<FeatureKey>(['analytics', 'organization-map']);
 const LEADERSHIP_FEATURE_KEYS: readonly FeatureKey[] = ['chapter-health'];
 // #9099 parts 2 and 4: Chapter Administrator or President with that chapter
 // (or the organization): chapter notices (the website's notice-desk hats apart
 // from the steward) and invitations (the website's invitation desk).
 const CHAPTER_ADMIN_OR_PRESIDENT_FEATURE_KEYS: readonly FeatureKey[] = ['chapter-notices', 'chapter-invitations'];
-// Campaign-membership administration follows its RPCs exactly: an
-// organization administrator acts anywhere in the organization, a campaign
-// administrator inside their own campaign. No other hat, and no scope-free
+
+export function chapterAdminOrPresidentFeatureKey(value: string): FeatureKey | undefined {
+  return CHAPTER_ADMIN_OR_PRESIDENT_FEATURE_KEYS.find((key) => key === value);
+}
+
+// Chapter-membership administration follows its RPCs exactly: an
+// organization administrator acts anywhere in the organization, a chapter
+// administrator inside their own chapter. No other hat, and no scope-free
 // admin grant, opens it.
 const CHAPTER_ADMIN_FEATURE_KEYS = ['chapter-memberships'] as const;
 const CHAPTER_ADMIN_FEATURE_KEY_SET: ReadonlySet<string> = new Set(CHAPTER_ADMIN_FEATURE_KEYS);
@@ -126,21 +163,43 @@ export function isChapterAdminFeatureKey(value: string): boolean {
   return CHAPTER_ADMIN_FEATURE_KEY_SET.has(value);
 }
 const INTEGRATION_FEATURE_KEYS = ['integrations'] as const;
-const OPERATIONS_FEATURE_KEYS = ['operations'] as const;
+const OPERATIONS_FEATURE_KEYS = ['operations', 'organization-groups'] as const;
 
-// The committee's one-on-one desk is an organizing surface on its own key: it
-// needs the exact Committee hat (campaign scope when authenticated), so it
-// belongs to none of the lists above. The coverage census subtracts it from
-// the worker group.
-// The four Work-desk rows that each open their own steward screen. They are
+// The steward appointment desk is a staff surface on its own key: it needs the
+// exact steward hat (chapter scope when authenticated), so it belongs to none
+// of the lists above. The coverage census subtracts it from the member group.
+// The Work-desk rows that each open their own steward screen. They are
 // steward-only, like the appointment desk, and never a member surface.
-export type StewardDeskSectionKey = 'steward-caseload' | 'steward-requests' | 'steward-forms' | 'steward-broadcasts';
+export type StewardDeskSectionKey = 'steward-caseload' | 'steward-requests' | 'steward-forms' | 'steward-broadcasts' | 'steward-workload' | 'steward-email-intake' | 'steward-workplace-issues';
 const STEWARD_DESK_SECTION_KEY_SET: ReadonlySet<string> = new Set<StewardDeskSectionKey>([
   'steward-caseload',
   'steward-requests',
   'steward-forms',
   'steward-broadcasts',
+  'steward-workload',
+  'steward-email-intake',
+  'steward-workplace-issues',
 ]);
+
+/**
+ * Record #13874, the phone areas that draw their Buttons in button system B,
+ * by the function map's ids (config/function-map.json). Area 12: Cases,
+ * Member support and Forms (Messages has its own routes). Each later area
+ * adds its row here. Area 13: Voting, Events, Appointments and Collective actions.
+ * Area 14: the steward, coordinator, advisor, admin and president desks
+ * (Compass has its own route).
+ */
+export const SYSTEM_B_AREA_FEATURE_KEYS: Readonly<Partial<Record<'12' | '13' | '14', readonly FeatureKey[]>>> = {
+  '12': ['cases', 'member-support', 'forms'],
+  '13': ['voting', 'events', 'appointments', 'actions'],
+  '14': ['steward', 'steward-caseload', 'steward-requests', 'steward-appointments', 'steward-forms', 'steward-broadcasts', 'steward-workload', 'steward-email-intake', 'steward-workplace-issues',
+    'coordinator', 'coordinator-people', 'coordinator-cases', 'advisor', 'admin', 'chapter-memberships', 'chapter-invitations', 'vp'],
+};
+const SYSTEM_B_AREA_FEATURE_KEY_SET: ReadonlySet<string> = new Set(Object.values(SYSTEM_B_AREA_FEATURE_KEYS).flat());
+
+export function isSystemBAreaFeatureKey(value: string): boolean {
+  return SYSTEM_B_AREA_FEATURE_KEY_SET.has(value);
+}
 
 export function isStewardDeskSectionKey(value: string): boolean {
   return STEWARD_DESK_SECTION_KEY_SET.has(value);
@@ -152,6 +211,17 @@ export const STEWARD_DESK_TOOL_FEATURE_KEYS: readonly FeatureKey[] = [
   'steward-requests',
   'steward-forms',
   'steward-broadcasts',
+  'steward-workload',
+  'steward-email-intake',
+  'steward-workplace-issues',
+];
+
+// #13238: the Coordinator People card grid (selected chapter only; cross-chapter
+// view moves to a follow-up PR) opens beside Case queue under the exact
+// Coordinator hat (chapter or organization scope).
+export const COORDINATOR_DESK_TOOL_FEATURE_KEYS: readonly FeatureKey[] = [
+  'coordinator-people',
+  'coordinator-cases',
 ];
 
 export function isStaffOnlyFeatureKey(value: string): boolean {
@@ -165,31 +235,34 @@ export function isStaffOnlyFeatureKey(value: string): boolean {
     // routing must refuse it the same way it refuses the other desks rather
     // than emitting a worker-reachable feature route.
     || (STEWARD_DESK_TOOL_FEATURE_KEYS as readonly string[]).includes(value)
-    || (CHAPTER_ADMIN_OR_PRESIDENT_FEATURE_KEYS as readonly string[]).includes(value);
+    || (COORDINATOR_DESK_TOOL_FEATURE_KEYS as readonly string[]).includes(value)
+    || chapterAdminOrPresidentFeatureKey(value) !== undefined;
+}
+
+// What the fictional preview opens for the role its switcher shows.
+export function canOpenPreviewFeature(featureKey: FeatureKey, hat: string | null): boolean {
+  if (isStaffDeskFeatureKey(featureKey)) return hat === featureKey;
+  if ((LEADERSHIP_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'advisor' || hat === 'admin' || hat === 'vp';
+  if (isChapterAdminFeatureKey(featureKey)) return hat === 'admin';
+  if ((INTEGRATION_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'admin' || hat === 'vp';
+  if ((OPERATIONS_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'admin';
+  if ((STAFF_TOOL_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'organizer' ? ORGANIZER_TOOL_FEATURE_KEYS.has(featureKey) : hat !== null && hat !== 'member';
+  // The one-on-one desk owns its own screen; only the Committee hat opens
+  // it, in preview and live alike.
+  if (STEWARD_DESK_TOOL_FEATURE_KEYS.includes(featureKey)) return hat === 'steward';
+  if (COORDINATOR_DESK_TOOL_FEATURE_KEYS.includes(featureKey)) return hat === 'coordinator';
+  // Campaign notices and Invitations sit on the Admin and Campaign chair
+  // lists only, so a deep link opens them for those preview hats alone.
+  if (CHAPTER_ADMIN_OR_PRESIDENT_FEATURE_KEYS.includes(featureKey)) return hat === 'admin' || hat === 'vp';
+  return true;
 }
 
 export function canOpenFeature(
   mode: string,
   featureKey: FeatureKey,
-  hat: string | null,
   chapterRoles: readonly string[] = [],
   organizationRoles: readonly string[] = [],
 ): boolean {
-  if (mode === 'preview') {
-    if (isStaffDeskFeatureKey(featureKey)) return hat === featureKey;
-    if ((LEADERSHIP_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'advisor' || hat === 'admin' || hat === 'vp';
-    if (isChapterAdminFeatureKey(featureKey)) return hat === 'admin';
-    if ((INTEGRATION_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'admin' || hat === 'vp';
-    if ((OPERATIONS_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat === 'admin';
-    if ((STAFF_TOOL_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hat !== null && hat !== 'member';
-    // The one-on-one desk owns its own screen; only the Committee hat opens
-    // it, in preview and live alike.
-    if (STEWARD_DESK_TOOL_FEATURE_KEYS.includes(featureKey)) return hat === 'steward';
-    // Campaign notices and Invitations sit on the Admin and Campaign chair
-    // lists only, so a deep link opens them for those preview hats alone.
-    if (CHAPTER_ADMIN_OR_PRESIDENT_FEATURE_KEYS.includes(featureKey)) return hat === 'admin' || hat === 'vp';
-    return true;
-  }
   if (mode !== 'authenticated') return false;
   const activeRole = explicitLiveStaffHat([...new Set([...chapterRoles, ...organizationRoles])]);
   const hasChapterScope = activeRole !== null && chapterRoles.includes(activeRole);
@@ -214,6 +287,8 @@ export function canOpenFeature(
   // connections, so it needs the Committee hat with campaign scope. Anything
   // else gets the standard refusal instead of a desk that would 404 its RPCs.
   if (STEWARD_DESK_TOOL_FEATURE_KEYS.includes(featureKey)) return activeRole === 'steward' && hasChapterScope;
+  if (COORDINATOR_DESK_TOOL_FEATURE_KEYS.includes(featureKey)) return activeRole === 'coordinator' && (hasChapterScope || hasOrganizationScope);
+  if (featureKey === 'chapter-notices' && activeRole === 'coordinator') return hasChapterScope;
   // #9099 part 2: Chapter Administrator and President write chapter notices
   // (the website's notice desk hats, apart from the steward, whose composer
   // is on the Steward desk's Broadcasts). The audience RPC and the publish
@@ -229,11 +304,20 @@ export function canOpenFeature(
     return hasOrganizationScope && (activeRole === 'admin' || activeRole === 'vp');
   }
   if ((OPERATIONS_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hasOrganizationScope && activeRole === 'admin';
+  if (activeRole === 'organizer' && (STAFF_TOOL_FEATURE_KEYS as readonly string[]).includes(featureKey) && !ORGANIZER_TOOL_FEATURE_KEYS.has(featureKey)) return false;
   if (ORGANIZATION_STAFF_TOOL_FEATURE_KEYS.has(featureKey)) return hasOrganizationScope;
   // Campaign agreements carries the organization binding decision, which is
-  // the organization administrator's alone. Every other organizing hat still
-  // reaches this tool through its own campaign.
-  if (featureKey === 'partners') return hasChapterScope || (hasOrganizationScope && activeRole === 'admin');
+  // the organization administrator's alone, and the President's requests to
+  // start an agreement with another local, which the server admits for an
+  // organization-wide President too (#14922; list_chapter_handshake_requests
+  // and submit_chapter_handshake_request accept has_organization_role vp).
+  // Every other organizing hat still reaches this tool through its own campaign.
+  if (featureKey === 'partners') return hasChapterScope || (hasOrganizationScope && (activeRole === 'admin' || activeRole === 'vp'));
+  // The campaign registry admits an organization President to organization
+  // campaigns. The server still decides which chapter campaigns they can manage.
+  if (featureKey === 'campaigns') return hasChapterScope || (hasOrganizationScope && activeRole === 'vp');
+  // The task RPC accepts an organization President in their selected chapter.
+  if (featureKey === 'tasks' && activeRole === 'vp' && hasOrganizationScope) return true;
   if ((STAFF_TOOL_FEATURE_KEYS as readonly string[]).includes(featureKey)) return hasChapterScope;
   return true;
 }

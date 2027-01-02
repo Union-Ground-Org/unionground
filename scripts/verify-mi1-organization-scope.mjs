@@ -263,6 +263,10 @@ const ids = {
   orgCreatorProof: "50910000-0000-4000-8000-000000000013",
 };
 
+// Every live failure names the step it stopped in, so a break points at the
+// call (TEST-UG-MI1-ORGANIZATION-SCOPE-LIVE-PROOF-FAILS-AT-STEWARD-BROADCAST-20261206).
+let step = "start";
+
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -274,7 +278,9 @@ async function asRole(role, userId = null, aal = "aal1") {
   await client.query(`set local role ${role}`);
 }
 
-async function expectSqlState(label, statement, values, state) {
+// A message, when given, must match exactly: several refusals share one
+// SQLSTATE, and only the message shows which rule refused.
+async function expectSqlState(label, statement, values, state, message = null) {
   const savepoint = `mi1_${label.replace(/[^a-z0-9]/gi, "_")}`;
   await client.query(`savepoint ${savepoint}`);
   try {
@@ -282,6 +288,7 @@ async function expectSqlState(label, statement, values, state) {
     throw new Error(`${label}: expected SQLSTATE ${state}`);
   } catch (error) {
     assert(error.code === state, `${label}: expected SQLSTATE ${state}, got ${error.code || error.message}`);
+    assert(message === null || error.message === message, `${label}: expected "${message}", got "${error.message}"`);
   } finally {
     await client.query(`rollback to savepoint ${savepoint}`);
     await client.query(`release savepoint ${savepoint}`);
@@ -338,8 +345,10 @@ async function runConcurrentGuards(observer) {
   };
 
   for (const peer of Object.values(peers)) await peer.connect();
+  let primary;
   try {
     await observer.query("reset role");
+    step = "concurrency fixtures";
     await observer.query("begin");
     await observer.query(
       "insert into auth.users (id, email) values ($1, 'mi1-race-actor@example.invalid'), ($2, 'mi1-race-backup@example.invalid'), ($3, 'mi1-race-member@example.invalid')",
@@ -379,6 +388,14 @@ async function runConcurrentGuards(observer) {
       insert into public.member_role_chapters (user_id, role, chapter_id, granted_by) values
         ($1, 'admin', $2, $1), ($1, 'steward', $2, $1)
     `, [race.actor, race.chapter]);
+    // A steward grant needs a unit in its chapter
+    // (20261113115000_stewards_require_unit_with_carry_over.sql).
+    await observer.query(`
+      insert into private.chapter_role_scopes (user_id, chapter_id, role, unit_id)
+      select $1, unit.chapter_id, 'steward', unit.id
+      from private.chapter_units unit
+      where unit.chapter_id = $2 and unit.is_default
+    `, [race.actor, race.chapter]);
     await observer.query(
       "insert into public.org_security_policy (id, organization_id, require_staff_mfa) values (true, $1, false)",
       [race.org],
@@ -409,6 +426,7 @@ async function runConcurrentGuards(observer) {
     await prepareRaceSessions(observer, [race.actor, race.member]);
     await observer.query("commit");
 
+    step = "concurrent membership grant and revoke";
     // Queue grant before revoke behind a third-party tenant lock. Both RPCs
     // must acquire organization→member in the same order, complete without a
     // deadlock, and leave the later revocation as the deterministic state.
@@ -460,6 +478,7 @@ async function runConcurrentGuards(observer) {
     );
     await observer.query("update public.member_profiles set chapter_id = $2 where id = $1", [race.member, race.chapter]);
 
+    step = "ordinary requests queued behind the tenant lock";
     await peers.locker.query("begin");
     await peers.locker.query(
       "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('organization-role:' || $1::text, 509))",
@@ -486,6 +505,7 @@ async function runConcurrentGuards(observer) {
     }
     await peers.locker.query("commit");
 
+    step = "chapter create queued behind an admin revocation";
     // A chapter create queued behind the tenant authorization lock must use
     // the post-lock organization-admin state, not the stale precheck. The
     // revoker takes the case graph first, as every writer has since
@@ -527,6 +547,9 @@ async function runConcurrentGuards(observer) {
       "insert into public.member_chapter_memberships (user_id, chapter_id, status) values ($1, $2, 'active')",
       [race.member, race.chapterB],
     );
+    // The steward grant and its unit commit together; the unit check is
+    // deferred to commit (20261113115000_stewards_require_unit_with_carry_over.sql).
+    await observer.query("begin");
     await observer.query(
       "insert into public.member_roles (user_id, role, chapter_id, granted_by) values ($1, 'steward', $2, $3)",
       [race.member, race.chapter, race.actor],
@@ -535,7 +558,15 @@ async function runConcurrentGuards(observer) {
       "insert into public.member_role_chapters (user_id, role, chapter_id, granted_by) values ($1, 'steward', $2, $3)",
       [race.member, race.chapter, race.actor],
     );
+    await observer.query(`
+      insert into private.chapter_role_scopes (user_id, chapter_id, role, unit_id)
+      select $1, unit.chapter_id, 'steward', unit.id
+      from private.chapter_units unit
+      where unit.chapter_id = $2 and unit.is_default
+    `, [race.member, race.chapter]);
+    await observer.query("commit");
 
+    step = "chapter switch queued ahead of a task create";
     await peers.locker.query("begin");
     await peers.locker.query(
       "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('member-chapter:' || $1::text, 0))",
@@ -578,6 +609,7 @@ async function runConcurrentGuards(observer) {
     );
     await observer.query("update public.member_profiles set chapter_id = $2 where id = $1", [race.member, race.chapter]);
 
+    step = "chapter switch queued ahead of a task delete";
     // A chapter switch queued ahead of deletion must determine the exact
     // post-lock authorization scope. The stale chapter-A role cannot delete a
     // chapter-A task after the profile has moved to chapter B.
@@ -614,6 +646,7 @@ async function runConcurrentGuards(observer) {
     );
     await observer.query("update public.member_profiles set chapter_id = $2 where id = $1", [race.member, race.chapter]);
 
+    step = "chapter switch queued ahead of a task restore";
     // Establish a real deleted row through the guarded positive path, then
     // prove a switch queued ahead of restore cannot reuse stale chapter-A
     // authority. The denial must leave the deletion audit state unchanged.
@@ -670,6 +703,7 @@ async function runConcurrentGuards(observer) {
       "positive task restoration did not clear its audit state",
     );
 
+    step = "queued organization self-restoration";
     await peers.locker.query("begin");
     // The revoker enters through the case graph first, as the chapter create
     // race above explains.
@@ -699,6 +733,21 @@ async function runConcurrentGuards(observer) {
     );
     assert(result.rows[0].count === 0, "queued organization self-regrant created a role");
 
+    step = "queued chapter self-restoration";
+    // A chapter keeps a live Admin (#14660, 20261218238000): the backup admin
+    // holds the chapter's Admin role while the locker removes the actor's.
+    await observer.query(
+      "insert into public.member_chapter_memberships (user_id, chapter_id, status) values ($1, $2, 'active')",
+      [race.backupAdmin, race.chapter],
+    );
+    await observer.query(
+      "insert into public.member_roles (user_id, role, chapter_id, granted_by) values ($1, 'admin', $2, $1) on conflict (user_id, role) do nothing",
+      [race.backupAdmin, race.chapter],
+    );
+    await observer.query(
+      "insert into public.member_role_chapters (user_id, role, chapter_id, granted_by) values ($1, 'admin', $2, $1)",
+      [race.backupAdmin, race.chapter],
+    );
     await peers.locker.query("begin");
     // The revoker enters through the case graph first, as the chapter create
     // race above explains.
@@ -732,6 +781,24 @@ async function runConcurrentGuards(observer) {
     );
     assert(result.rows[0].count === 0, "queued chapter self-restoration recreated the admin role");
 
+    step = "concurrent publish race";
+    // Chapter-wide notices need chapter leadership, and a steward with a unit
+    // no longer qualifies (20261119180000_notice_publish_idempotency_key.sql).
+    // The races above revoked the actor's admin grants, so the fixture gives
+    // the chapter admin grant back before the publish race.
+    await observer.query(
+      "insert into public.member_roles (user_id, role, chapter_id, granted_by) values ($1, 'admin', $2, $3)",
+      [race.actor, race.chapter, race.backupAdmin],
+    );
+    await observer.query(
+      "insert into public.member_role_chapters (user_id, role, chapter_id, granted_by) values ($1, 'admin', $2, $3)",
+      [race.actor, race.chapter, race.backupAdmin],
+    );
+    // The actor is the chapter's Admin again, so the backup admin's stand-in
+    // chapter Admin role and membership go.
+    await observer.query("delete from public.member_role_chapters where user_id = $1 and chapter_id = $2", [race.backupAdmin, race.chapter]);
+    await observer.query("delete from public.member_roles where user_id = $1 and chapter_id = $2", [race.backupAdmin, race.chapter]);
+    await observer.query("delete from public.member_chapter_memberships where user_id = $1 and chapter_id = $2", [race.backupAdmin, race.chapter]);
     for (const peer of [peers.publishA, peers.publishB]) {
       await peer.query("begin");
       await authenticateClient(peer, race.actor);
@@ -763,7 +830,12 @@ async function runConcurrentGuards(observer) {
       [race.actor],
     );
     assert(result.rows[0].count === 5, "publish race did not finish at exactly five broadcasts");
-  } finally {
+  } catch (error) {
+    // Cleanup below must not hide the failure or the step it stopped in.
+    primary = error;
+  }
+  try {
+    if (!primary) step = "concurrency fixture cleanup";
     for (const peer of Object.values(peers)) {
       await peer.query("rollback").catch(() => {});
       await peer.end().catch(() => {});
@@ -779,10 +851,10 @@ async function runConcurrentGuards(observer) {
       "delete from public.member_admin_audit where actor = $1 or target_user in ($1, $2)",
       [race.actor, race.member],
     );
-    await observer.query("delete from public.member_role_chapters where user_id in ($1, $2)", [race.actor, race.member]);
-    await observer.query("delete from public.member_roles where user_id in ($1, $2)", [race.actor, race.member]);
+    await observer.query("delete from public.member_role_chapters where user_id in ($1, $2, $3)", [race.actor, race.member, race.backupAdmin]);
+    await observer.query("delete from public.member_roles where user_id in ($1, $2) or (user_id = $3 and chapter_id in ($4, $5))", [race.actor, race.member, race.backupAdmin, race.chapter, race.chapterB]);
     await observer.query("update public.member_profiles set chapter_id = null where id in ($1, $2)", [race.actor, race.member]);
-    await observer.query("delete from public.member_chapter_memberships where user_id in ($1, $2)", [race.actor, race.member]);
+    await observer.query("delete from public.member_chapter_memberships where user_id in ($1, $2, $3)", [race.actor, race.member, race.backupAdmin]);
     await observer.query("delete from public.organization_role_grants where organization_id = $1", [race.org]);
     await observer.query("delete from public.organization_memberships where organization_id = $1", [race.org]);
     await observer.query("delete from public.org_security_policy where organization_id = $1", [race.org]);
@@ -792,10 +864,14 @@ async function runConcurrentGuards(observer) {
     await observer.query("delete from public.organizations where id = $1", [race.org]);
     await observer.query("delete from auth.users where id in ($1, $2, $3)", [race.actor, race.backupAdmin, race.member]);
     await observer.query("commit");
+  } catch (cleanupError) {
+    if (!primary) throw cleanupError;
   }
+  if (primary) throw primary;
 }
 
 try {
+  step = "connect to a freshly reset database";
   await client.connect();
   await client.query("begin");
   const initial = await client.query("select count(*)::int count from public.organizations");
@@ -817,6 +893,7 @@ try {
       ('mi1-a', 'Shared chapter', 'shared', true, 1, $1),
       ('mi1-b', 'Shared chapter', 'shared', true, 1, $2)
   `, [ids.orgA, ids.orgB]);
+  step = "invitation acceptance enrolment";
   await client.query(`
     insert into public.member_invitations (
       id, normalized_email, full_name, first_name, initials, chapter_id,
@@ -860,6 +937,7 @@ try {
     "accepting invitation did not atomically enroll the organization-backed user",
   );
 
+  step = "organization creator deletion";
   await client.query("insert into auth.users (id, email) values ($1, 'mi1-creator@example.invalid')", [ids.creator]);
   await client.query(`
     insert into public.organizations (id, slug, name, created_by)
@@ -871,6 +949,7 @@ try {
     [ids.orgCreatorProof],
   );
   assert(result.rows.length === 1 && result.rows[0].created_by === null, "organization creator deletion did not preserve tenant history");
+  step = "two-organization fixtures";
   await client.query(`
     insert into public.organization_memberships (organization_id, user_id) values
       ($1, $3), ($2, $3), ($1, $4), ($2, $5)
@@ -915,6 +994,7 @@ try {
       ($1, 'admin', 'mi1-b'), ($2, 'admin', 'mi1-a')
   `, [ids.actor, ids.memberA]);
 
+  step = "foreign chapter admin without the MFA confounder";
   // Remove the MFA confounder before proving that an otherwise authorized
   // foreign admin cannot use or select another tenant's chapter.
   await client.query(
@@ -938,6 +1018,7 @@ try {
     [ids.orgB],
   );
 
+  step = "Org A steward positive control and suspension";
   await asRole("authenticated", ids.actor, "aal1");
   result = await client.query("select private.current_member_organization() org, public.member_has_role(array['steward']) allowed");
   assert(result.rows[0].org === ids.orgA && result.rows[0].allowed, "Org A chapter steward positive control failed");
@@ -951,9 +1032,26 @@ try {
   await asRole("postgres");
   await client.query("update public.organizations set status = 'active' where id = $1", [ids.orgA]);
   await asRole("authenticated", ids.actor, "aal1");
+  step = "staff visibility";
   result = await client.query("select public.staff_can_see_user($1, 'steward') same_org, public.staff_can_see_user($2, 'steward') foreign_org", [ids.memberA, ids.memberB]);
   assert(result.rows[0].same_org && !result.rows[0].foreign_org, "staff visibility crossed the selected tenant");
+  // A steward with no unit or committee no longer publishes chapter-wide
+  //, so
+  // the chapter-wide publish is now a denial for this steward, and the selected
+  // tenant's chapter admin is the positive control.
+  step = "chapter-wide broadcast by a steward without a unit";
+  await expectSqlState(
+    "chapter_steward_without_unit_chapter_broadcast",
+    "select public.publish_member_broadcast('Chapter proof denied', 'Denied', 'en', 'chapter')",
+    [],
+    "42501",
+    "chapter steward role required",
+  );
+  step = "chapter broadcast by the Org A chapter admin";
+  await asRole("authenticated", ids.memberA, "aal1");
   await client.query("select public.publish_member_broadcast('Chapter proof', 'Allowed', 'en', 'chapter')");
+  step = "organization broadcast by a chapter steward";
+  await asRole("authenticated", ids.actor, "aal1");
   await expectSqlState(
     "chapter_steward_org_broadcast",
     "select public.publish_member_broadcast('Org proof denied', 'Denied', 'en', 'organization')",
@@ -962,6 +1060,7 @@ try {
   );
 
   await asRole("postgres");
+  step = "foreign and global survey tasks";
   await client.query(
     "insert into public.chapter_workstreams (chapter_id, name, created_by) values ('mi1-a', 'General', $1)",
     [ids.actor],
@@ -999,6 +1098,7 @@ try {
   );
   assert(result.rows[0].count === 0, "foreign/global survey denial created an attachment side effect");
 
+  step = "last organization admin removal";
   await asRole("postgres");
   await client.query(
     "insert into public.organization_role_grants (organization_id, user_id, role, granted_by) values ($1, $2, 'admin', $2)",
@@ -1021,8 +1121,21 @@ try {
     "insert into public.member_admin_audit (actor, action, detail) values ($1, 'grant_role', $2::jsonb)",
     [ids.actor, JSON.stringify({ marker: "org-a" })],
   );
+  // An organization steward grant now needs a chapter and unit
+  // (20261113115000_stewards_require_unit_with_carry_over.sql), and an
+  // organization-wide broadcast needs an organization admin or vp
+  // (20261119180000_notice_publish_idempotency_key.sql). The bare steward
+  // grant is refused, and the actor publishes as Org A's organization admin.
+  step = "organization steward grant without a unit";
   await asRole("authenticated", ids.actor, "aal1");
-  await client.query("select public.set_member_organization_role($1, 'steward', true)", [ids.actor]);
+  await expectSqlState(
+    "organization_steward_without_unit",
+    "select public.set_member_organization_role($1, 'steward', true)",
+    [ids.actor],
+    "22023",
+    "steward access requires a chapter and unit",
+  );
+  step = "organization broadcast and Org A audit scope";
   const published = await client.query("select public.publish_member_broadcast('Org proof', 'Allowed', 'en', 'organization') value");
   const broadcastId = published.rows[0].value.broadcastId;
   result = await client.query("select public.get_admin_audit(20) value");
@@ -1038,12 +1151,14 @@ try {
     "Org A direct audit RLS scope failed",
   );
 
+  step = "Org B selection";
   await asRole("postgres");
   await client.query("update public.member_profiles set chapter_id = 'mi1-b' where id = $1", [ids.actor]);
   await asRole("authenticated", ids.actor, "aal1");
   result = await client.query("select private.current_member_organization() org, public.member_has_role(array['steward']) allowed, private.can_read_member_broadcast($1) can_read", [broadcastId]);
   assert(result.rows[0].org === ids.orgB && !result.rows[0].allowed && !result.rows[0].can_read, "Org B selection inherited Org A authorization");
 
+  step = "Org B MFA policy and audit scope";
   await asRole("postgres");
   await client.query("insert into public.organization_role_grants (organization_id, user_id, role, granted_by) values ($1, $2, 'admin', $2)", [ids.orgB, ids.actor]);
   await client.query(
@@ -1075,6 +1190,7 @@ try {
       && result.rows[0].value[0].marker === "org-b",
     "Org B direct audit RLS exposed another tenant",
   );
+  step = "staff two-step policy tenant targeting";
   // Staff two-step can no longer be turned off by an admin (by design since
   // 20261030201100_two_step_and_session_controls), so the tenant targeting of
   // the policy write is proved with the write that is allowed: Org A carries
@@ -1104,6 +1220,7 @@ try {
   policy = await policies();
   assert(policy.orgA === true && policy.orgB === true, "restoring the Org A sentinel changed Org B's policy");
 
+  step = "organization revocation fails closed";
   await client.query("update public.organization_memberships set status = 'revoked', revoked_at = now() where organization_id = $1 and user_id = $2", [ids.orgB, ids.actor]);
   await asRole("authenticated", ids.actor, "aal2");
   result = await client.query("select private.current_member_organization() org, private.can_read_member_broadcast($1) can_read", [broadcastId]);
@@ -1116,12 +1233,14 @@ try {
   assert(result.rows[0].status === "active", "proof unexpectedly cascaded chapter membership state");
 
   await client.query("rollback");
+  step = "concurrent guards";
   await runConcurrentGuards(client);
+  step = "cross-database security extensions";
   await runMi1XdbSecurityExtensions(url, client);
   process.stdout.write("MI1 organization-scope live verification passed; transactional scenarios rolled back and concurrency fixtures removed.\n");
 } catch (error) {
   try { await client.query("rollback"); } catch { /* connection/transaction may not exist */ }
-  fail(`MI1 exclusive live verification failed: ${error.message}`);
+  fail(`MI1 exclusive live verification failed at step "${step}": ${error.message}`);
 } finally {
   await client.end().catch(() => {});
 }

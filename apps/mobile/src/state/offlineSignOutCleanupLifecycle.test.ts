@@ -4,6 +4,8 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { readBiometricAvailability } from '../lib/biometricAvailability';
+
 const stores = vi.hoisted(() => ({
   purgeNotes: vi.fn(async (): Promise<void> => undefined),
   purgePublic: vi.fn(async (): Promise<void> => undefined),
@@ -69,6 +71,8 @@ async function harness(outcome: BootstrapOutcome) {
       if (outcome === 'biometric availability error') throw new Error('biometric hardware unavailable');
       return false;
     },
+    deviceCanConfirmOwner: async () => true,
+    readBiometricAvailability,
     boundColdSessionRead: async () => outcome === 'unavailable storage'
       ? { status: 'unavailable' } : { status: 'settled', value: await sessionRead },
     readPersistedMobileSession: vi.fn(async () => { throw new Error('secure storage unavailable'); }),

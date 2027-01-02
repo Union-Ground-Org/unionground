@@ -4,8 +4,8 @@ import type { MobileSessionWriter } from './supabase';
 //: the native survey surface reads and answers the
 // web-authored organization_surveys through the RPCs the web member surface
 // uses (get_member_engagement_snapshot, save_/submit_organization_survey_
-// session). The legacy member_surveys pulse reader and its
-// submit_survey_response writer are retired from the native app.
+// session). Surveys published from the chapter Campaigns workspace use
+// chapterSurveys.ts.
 import { getSupabaseClient } from './supabase';
 import {
   classifyQuarterlyGate,

@@ -1,0 +1,221 @@
+.sg-app[data-fern-layout] .screen[data-fern-events-desk] {
+  --fern-events-gutter: clamp(12px, 2.5vw, 28px);
+  min-width: 0;
+  padding-block: var(--fern-events-gutter);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] > :is(.phead, .fern-events-desk__stats, .xus-card, .empty-state, .xus-eline) {
+  box-sizing: border-box;
+  min-width: 0;
+  margin-inline: var(--fern-events-gutter);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] > .phead {
+  position: relative;
+  inset-block-start: auto;
+  align-items: center;
+  margin-block: 0 16px;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .phead__title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] :is(.phead__eyebrow, .phead__sub) {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px;
+  margin-block: 0 16px;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stat {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: clamp(14px, 2.4vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stat dt {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stat dd {
+  margin: 0;
+  color: var(--sg-light-brand-deep);
+  font: 800 clamp(24px, 3vw, 36px)/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stat:first-child {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-brand-tint-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stat:first-child dd {
+  color: var(--sg-light-on-primary);
+}
+/* The one dark
+   tile is the page's hero figure, so its number is the largest in the row
+   (from --sg-type-size-title on phones to --sg-type-size-hero on wide screens),
+   reading as the headline rather than a selection. */
+.sg-app[data-fern-layout] [data-fern-events-desk] .fern-events-desk__stat:first-child dd { font-size: clamp(var(--sg-type-size-title), 5vw, var(--sg-type-size-hero)); }
+
+.sg-app[data-fern-layout] [data-fern-events-desk] > :is(.xus-card, .empty-state, .xus-eline) {
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] > :is(.empty-state, .xus-eline) {
+  padding: 16px;
+}
+
+/* The reload notice stands above the figures, not against them. */
+.sg-app[data-fern-layout] [data-fern-events-desk] > .empty-state { margin-block-end: 16px; }
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-cardhead--actions {
+  padding: 14px clamp(14px, 2.4vw, 24px);
+  background: var(--sg-light-card-2);
+  border-radius: var(--sg-radius-card) var(--sg-radius-card) 0 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-cardhead--actions:empty {
+  display: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-event-group__title {
+  border: 0;
+  color: var(--sg-light-ink);
+  font-size: clamp(16px, 2vw, 22px);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-erow {
+  min-width: 0;
+  margin: 10px clamp(8px, 1.6vw, 16px);
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-event-drafts__list .xus-erow {
+  margin: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-etop--event > .xus-emain {
+  flex: 1 1 16rem;
+  max-width: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-etitle {
+  color: var(--sg-light-ink);
+  font-size: clamp(15px, 2vw, 20px);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-event-agenda {
+  margin-block-start: 10px;
+  padding: 12px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-fill);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-event-section {
+  border-color: var(--sg-light-line);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] :is(.xus-badge, .xus-event-scope-label) {
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  font-size: 11px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-badge--off {
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .event-authoring-form {
+  min-width: 0;
+  padding: clamp(12px, 2.4vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] :is(.xus-field, .xus-event-scope, .xus-event-confirm) {
+  min-width: 0;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-field > .xus-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+/* The desk's fields and buttons are 48px
+   tall in both looks. */
+.sg-app[data-fern-layout] [data-fern-events-desk] :is(.xus-input, .xus-btn) {
+  min-height: 48px;
+  max-width: 100%;
+  border-color: var(--sg-light-line-strong);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-btn {
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .xus-input[aria-invalid="true"] {
+  border-color: var(--sg-light-danger);
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] .sg-pager button {
+  min-inline-size: 48px;
+  min-block-size: 48px;
+}
+
+.sg-app[data-fern-layout] [data-fern-events-desk] :is(.xus-input, .xus-btn, .xus-event-check input, .sg-pager button):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-events-desk] :is(.fern-events-desk__stat, .xus-erow) {
+    animation: fern-events-desk-rise 240ms ease-out backwards;
+  }
+}
+
+@keyframes fern-events-desk-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}

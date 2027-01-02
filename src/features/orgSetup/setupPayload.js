@@ -11,7 +11,11 @@
 
 import { CATALOG_KEY_PATTERN, CATALOG_ORGANIZATION_NAME_MAX, dateOnly } from "../unionCatalog/catalogSearch.js";
 
-export const ROW_TYPES = Object.freeze(["chapter", "council", "office", "unit", "retiree_chapter"]);
+// These four become groups that chapters and people can sit in. A
+// council or an office stays a box in the chart; nothing else in the list is
+// ever read as a group.
+const GROUP_TYPES = new Set(["region", "district", "division", "department"]);
+export const ROW_TYPES = Object.freeze(["chapter", ...GROUP_TYPES, "council", "office", "unit", "retiree_chapter"]);
 export const MAX_ITEMS = 500;
 const CHAPTER_NAME_MAX = 120;
 export const NODE_LABEL_MAX = 160;
@@ -26,8 +30,15 @@ const TYPE_FOR_KIND = Object.freeze({
   chapter: "chapter", local: "chapter",
   unit: "unit", bargaining_unit: "unit",
   retiree_chapter: "retiree_chapter",
-  council: "council", district: "council", division: "council", region: "council", sector: "council",
-  department: "office", committee: "office", other: "office",
+  region: "region", district: "district", division: "division", department: "department",
+  council: "council", sector: "council",
+  committee: "office", other: "office",
+});
+
+const NODE_KIND_FOR_TYPE = Object.freeze({
+  chapter: "chapter", unit: "chapter", retiree_chapter: "chapter",
+  region: "division", district: "division", division: "division", council: "division",
+  department: "team", office: "team",
 });
 
 const ROLE_CLASS_FOR_SEAT = Object.freeze({ officer: "director", board: "functional" });
@@ -61,6 +72,11 @@ function list(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// A row whose source is a file held for privacy keeps its name and gives no
+// source and no source date: the answer marks it, or the row carries
+// this stand-in address where the database requires one.
+const sourceIsWithheld = (item) => item.sourceWithheld === true;
+
 // Only what the setup review may use (brief A13): names, kinds, the sub-unit
 // tree, source hosts and dates, officer and board seat titles and counts,
 // https document links, and the count of organizations listed under this
@@ -77,8 +93,8 @@ export function normalizeSetupProfile(data) {
       parentKey: typeof item.parentKey === "string" ? item.parentKey : null,
       kind: SUBUNIT_KINDS.has(item.kind) ? item.kind : "other",
       name,
-      sourceHost: httpsHost(item.sourceUrl)?.host ?? null,
-      asOf: dateOnly(item.asOf),
+      sourceHost: sourceIsWithheld(item) ? null : httpsHost(item.sourceUrl)?.host ?? null,
+      asOf: sourceIsWithheld(item) ? null : dateOnly(item.asOf),
     };
   }).filter(Boolean);
   const seats = list(data.seatOutlines).map((item) => {
@@ -90,7 +106,7 @@ export function normalizeSetupProfile(data) {
       subunitKey: typeof item.subunitKey === "string" ? item.subunitKey : null,
       seatClass: item.seatClass,
       title,
-      asOf: dateOnly(item.asOf),
+      asOf: sourceIsWithheld(item) ? null : dateOnly(item.asOf),
     };
   }).filter(Boolean);
   const documents = list(data.documents).map((item) => {
@@ -119,7 +135,7 @@ export function rowTypeForKind(kind) {
 }
 
 function nameLimitFor(type) {
-  return CHAPTER_TYPES.has(type) ? CHAPTER_NAME_MAX : NODE_LABEL_MAX;
+  return CHAPTER_TYPES.has(type) || GROUP_TYPES.has(type) ? CHAPTER_NAME_MAX : NODE_LABEL_MAX;
 }
 
 // Review rows from a normalized setup profile. Every public-record row starts
@@ -159,10 +175,14 @@ function folded(value) {
 
 // Per-row problems the dry run cannot see: a name that is too long (flagged,
 // never truncated) and a duplicate name, within the list or against a chapter
-// the organization already has.
-export function rowIssues(rows, existingChapterNames = []) {
+// the organization already has. With `groups` the import itself finds a public
+// record's chapter the organization already has, and two districts may share a
+// name when they sit in different places.
+export function rowIssues(rows, existingChapterNames = [], { groups = false } = {}) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const place = (row) => (groups && GROUP_TYPES.has(row.type) ? JSON.stringify([groupParent(row, byId)?.id ?? null, folded(row.name)]) : folded(row.name));
   const counts = new Map();
-  for (const row of rows) counts.set(folded(row.name), (counts.get(folded(row.name)) ?? 0) + 1);
+  for (const row of rows) counts.set(place(row), (counts.get(place(row)) ?? 0) + 1);
   const existing = new Set(existingChapterNames.map(folded));
   const issues = {};
   for (const row of rows) {
@@ -170,7 +190,8 @@ export function rowIssues(rows, existingChapterNames = []) {
     const found = [];
     if (!name) found.push("emptyName");
     else if (charLength(name) > nameLimitFor(row.type)) found.push("needsShorterName");
-    if (name && (counts.get(folded(name)) > 1 || existing.has(folded(name)))) found.push("duplicateName");
+    const mayExist = groups && (row.origin === "catalog" || GROUP_TYPES.has(row.type));
+    if (name && (counts.get(place(row)) > 1 || (existing.has(folded(name)) && !mayExist))) found.push("duplicateName");
     if (found.length) issues[row.id] = found;
   }
   return issues;
@@ -185,7 +206,8 @@ export function attestationIssues(attestation) {
   return found;
 }
 
-// Today's calendar date in Eastern time, as YYYY-MM-DD.
+// Today's calendar date in Eastern time, as YYYY-MM-DD: the day of a payload
+// built without one. The setup page passes its organization's own day.
 export function easternDate(now = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
@@ -224,6 +246,39 @@ export async function nodeKeyFor(rowId, salt = "") {
   return `cat.${(await sha256Hex(salt ? `${salt}|${rowId}` : rowId)).slice(0, 12)}`;
 }
 
+// The key a group or chapter keeps from one import to the next.
+function groupKeyFor(row) {
+  return `${row.origin === "catalog" ? "cat" : "own"}:${row.id}`;
+}
+
+const inTree = (row) => GROUP_TYPES.has(row.type) || CHAPTER_TYPES.has(row.type);
+
+// The nearest group or chapter above a row. A council or office between two of
+// them is a box in the chart only, so it is passed over.
+function groupParent(row, byId) {
+  const seen = new Set([row.id]);
+  let parent = byId.get(row.parentId);
+  while (parent && !inTree(parent) && !seen.has(parent.id)) {
+    seen.add(parent.id);
+    parent = byId.get(parent.parentId);
+  }
+  return parent && inTree(parent) ? parent : null;
+}
+
+// One item for each region, district, division, department and chapter,
+// under the nearest of them above it in the list.
+function groupItems(rows, chapterKeys) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return rows.filter(inTree).map((row) => {
+    const parent = groupParent(row, byId);
+    const item = { groupKey: groupKeyFor(row), kind: GROUP_TYPES.has(row.type) ? row.type : "chapter" };
+    if (parent) item.parentKey = groupKeyFor(parent);
+    if (chapterKeys.has(row.id)) item.chapterKey = chapterKeys.get(row.id);
+    else item.name = String(row.name ?? "").trim();
+    return item;
+  });
+}
+
 export function sourceLabelFor(releaseLabel, catalogKey) {
   return `Union Ground public-record catalog ${releaseLabel}, ${catalogKey}`.slice(0, SOURCE_LABEL_MAX);
 }
@@ -240,6 +295,10 @@ export async function buildSetupPayload({
   seatBadge = "",
   seatSubtitle = () => "",
   existingChapterIds = [],
+  // Send the groups part. The import then finds what the organization
+  // already has by key, so every key repeats from one import to the next and
+  // nothing is suffixed or salted.
+  groups = false,
   // The page builds once for the dry run and confirms that same body, so a
   // fresh salt per build is safe; tests pass a fixed one.
   nodeSalt = globalThis.crypto.randomUUID(),
@@ -251,17 +310,17 @@ export async function buildSetupPayload({
   // organization already has, and import_organization_structure UPDATES the
   // chapter that owns it: the existing chapter would be renamed and reordered
   // instead of a new one being created. A colliding row takes a suffixed
-  // identity for its chapter key, so setup only ever adds chapters (gate
-  // round 1 on). Node keys are salted per build: the client cannot read
+  // identity for its chapter key, so setup only ever adds chapters.
+  // Node keys are salted per build: the client cannot read
   // the chart's existing node keys, and an unsalted key repeats whenever the
-  // same record is confirmed again, even under a changed chart title (gate
-  // round 2 on), so every node but the root is new. The importer creates
+  // same record is confirmed again, even under a changed chart title,
+  // so every node but the root is new. The importer creates
   // cat.root only when absent and preserves an existing anchor and its content.
   const taken = new Set(existingChapterIds.filter((id) => typeof id === "string" && id));
   const identities = new Map();
   for (const row of included) {
     let identity = row.id;
-    if (CHAPTER_TYPES.has(row.type)) {
+    if (CHAPTER_TYPES.has(row.type) && !groups) {
       for (let attempt = 1; taken.has(await chapterKeyFor(organizationId, rootLabel, identity)); attempt += 1) {
         identity = `${row.id}#${attempt}`;
       }
@@ -269,8 +328,10 @@ export async function buildSetupPayload({
     }
     identities.set(row.id, identity);
   }
+  const salt = groups ? "" : nodeSalt;
   const nodeKeys = new Map();
-  for (const row of included) nodeKeys.set(row.id, await nodeKeyFor(identities.get(row.id), nodeSalt));
+  for (const row of included) nodeKeys.set(row.id, await nodeKeyFor(identities.get(row.id), salt));
+  const chapterKeys = new Map();
   const chapters = [];
   const nodes = [{ nodeKey: ROOT_NODE_KEY, nodeKind: "organization", label: rootLabel, sortOrder: 0 }];
   let order = 2;
@@ -279,13 +340,14 @@ export async function buildSetupPayload({
     const node = {
       nodeKey: nodeKeys.get(row.id),
       parentKey: nodeKeys.get(row.parentId) ?? ROOT_NODE_KEY,
-      nodeKind: CHAPTER_TYPES.has(row.type) ? "chapter" : row.type === "council" ? "division" : "team",
+      nodeKind: NODE_KIND_FOR_TYPE[row.type] ?? "team",
       label: name,
       sortOrder: index + 1,
     };
     if (CHAPTER_TYPES.has(row.type)) {
       const chapterKey = await chapterKeyFor(organizationId, rootLabel, identities.get(row.id));
       chapters.push({ chapterKey, name, orderIndex: order });
+      chapterKeys.set(row.id, chapterKey);
       order += 1;
       node.chapterKey = chapterKey;
     }
@@ -298,7 +360,7 @@ export async function buildSetupPayload({
   const room = Math.max(0, MAX_ITEMS - included.length);
   for (const [index, seat] of seats.filter((item) => ROLE_CLASS_FOR_SEAT[item.seatClass]).slice(0, room).entries()) {
     const node = {
-      nodeKey: await nodeKeyFor(`seat:${seat.key}`, nodeSalt),
+      nodeKey: await nodeKeyFor(`seat:${seat.key}`, salt),
       parentKey: nodeKeys.get(seat.subunitKey) ?? ROOT_NODE_KEY,
       nodeKind: "role",
       label: seat.title,
@@ -327,17 +389,70 @@ export async function buildSetupPayload({
   if (source?.releaseLabel && source?.catalogKey && source?.dataAsOf) {
     payload.sources = [{ sourceLabel: sourceLabelFor(source.releaseLabel, source.catalogKey), sourceAsOf: source.dataAsOf }];
   }
+  if (groups) payload.groups = { organizationId, items: groupItems(included, chapterKeys) };
   return payload;
 }
 
 // Import error codes the page has its own copy for.
 export const KNOWN_IMPORT_ERRORS = Object.freeze([
   "chapter_key_taken", "duplicate_key", "invalid_text", "unknown_parent", "payload_too_large", "write_refused",
+  "plan_changed", "group_is_chapter", "group_is_group", "group_same_as_unit", "group_listed_twice", "group_name_taken", "group_place_taken", "group_parent_refused", "group_not_ready", "group_box_elsewhere", "group_box_kind", "group_box_unassigned",
 ]);
 
+// A database without's import answers the groups part with this one
+// error and writes nothing. The page then sends the list as it did before.
+export function groupsNotSupported(result) {
+  return Array.isArray(result?.errors) && result.errors.some((item) => item?.code === "unknown_property" && item.path === "");
+}
+
+const text = (value) => (typeof value === "string" ? value : "");
+const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+
+// What a check says it would do with each row of the page's list, in the
+// list's order. A council, an office or a seat is a box in the chart, so its
+// answer comes from the boxes the chart already has. Null when the answer
+// carries no plan.
+export function importPlan(result, rows, payload) {
+  if (!Array.isArray(result?.groups?.rows)) return null;
+  const planned = new Map(result.groups.rows.map((item) => [item.key, item]));
+  const kept = new Set(list(result.groups.keptNodes));
+  const nodes = payload?.charts?.union?.nodes ?? [];
+  const lines = rows.slice(0, MAX_ITEMS).map((row, index) => {
+    const item = planned.get(groupKeyFor(row));
+    const boxed = !kept.has(nodes[index + 1]?.nodeKey);
+    const line = { id: row.id, name: row.name.trim(), type: row.type, origin: row.origin, box: boxed };
+    if (!item) return { ...line, action: boxed ? "create" : "keep", chartOnly: true };
+    const effects = item.effects;
+    return {
+      ...line, action: item.action, reason: item.reason, place: text(item.place), from: text(item.from), elsewhere: text(item.elsewhere),
+      link: item.relink === true && item.boxOnly !== true && row.origin === "catalog", relinked: item.relinked === true, linkedBox: text(item.linkedBox),
+      yours: { name: text(item.yours?.name), place: typeof item.yours?.place === "string" ? item.yours.place : null },
+      effects: effects ? {
+        gains: list(effects.gains), loses: list(effects.loses), gainsCount: count(effects.gainsCount), losesCount: count(effects.losesCount),
+        settings: effects.settingsReleased === true ? list(effects.settings) : [],
+        timeZone: text(effects.timeZone), timeZoneAfter: text(effects.timeZoneAfter),
+        noticesGained: count(effects.noticesGained), noticesLost: count(effects.noticesLost),
+      } : null,
+    };
+  });
+  const seats = nodes.slice(rows.length + 1).filter((node) => !kept.has(node.nodeKey)).length;
+  // The mark that links boxes comes with the boxes, so it is sent only where the page names every one.
+  const unchanged = result.groups.unchanged === true;
+  const linked = result.groups.rows.filter((item) => item.linkedBox);
+  const allNamed = !unchanged && linked.length === lines.filter((line) => line.linkedBox).length;
+  const boxMark = allNamed ? text(linked[0]?.boxMark) : "";
+  return { lines, seats, unchanged, seen: boxMark || text(result.groups.seen) };
+}
+
 // The row an import error path points at, when there is one. Paths look like
-// `chapters[3].name` or `charts.union.nodes[5].label`; the root node is index 0.
+// `chapters[3].name`, `groups.items[2].name` or `charts.union.nodes[5].label`;
+// the root node is index 0.
 export function rowForErrorPath(path, rows, payload) {
+  const group = /^groups\.items\[(\d+)\]/.exec(path ?? "");
+  if (group) {
+    const key = payload?.groups?.items?.[Number(group[1])]?.groupKey;
+    return rows.find((row) => groupKeyFor(row) === key) ?? null;
+  }
   const chapter = /^chapters\[(\d+)\]/.exec(path ?? "");
   if (chapter) {
     const key = payload?.chapters?.[Number(chapter[1])]?.chapterKey;

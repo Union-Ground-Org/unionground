@@ -69,6 +69,7 @@ describe('native campaign verification boundary', () => {
     const cases: Array<[Response | Error, string]> = [
       [reply(401, { error: 'unauthenticated' }), 'session-expired'],
       [reply(403, { error: 'not-permitted' }), 'not-permitted'],
+      [reply(403, { error: 'practice-only', hint: 'shared-demo-practice-only' }), 'practice-only'],
       [reply(409, { error: 'request-changed' }), 'request-changed'],
       [reply(503, { error: 'internal' }), 'outcome-unconfirmed'],
       [new Error('offline'), 'outcome-unconfirmed'],
@@ -90,7 +91,7 @@ describe('native campaign verification boundary', () => {
     expect(chapterVerificationEndpoint('https://sample.unionground.example')).toBe('https://sample.unionground.example/api/chapter-lifecycle-verification');
   });
 
-  // Gate round 1 on #8641: the SAMPLE-only checkout check threw "Portal origin
+  // #8641: the SAMPLE-only checkout check threw "Portal origin
   // is not trusted." on a Production build, before any request, so every
   // outcome button failed there.
   it('posts a Production decision to app.unionground.example, the portal paired with the Union Ground backend', async () => {
@@ -217,7 +218,7 @@ describe('native campaign verification boundary', () => {
     for (const locale of locales) {
       const verification = chapterVerificationCopy[locale].failure['outcome-unconfirmed'];
       expect(verification).not.toMatch(/has been re-read|se volvió a leer|Nothing was recorded|No se registró nada/u);
-      expect(verification).toMatch(/Re-read the request|Vuelva a leer la solicitud/u);
+      expect(verification).toMatch(/Re-read the request|Vuelve a leer la solicitud/u);
       for (const text of [chapterMembershipCopy[locale].membershipUnconfirmed('Ada'), chapterMembershipCopy[locale].roleUnconfirmed('Ada')]) {
         expect(text).toContain('Ada');
         expect(text).not.toMatch(/has been re-read|se volvió a leer/u);

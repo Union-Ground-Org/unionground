@@ -1,3 +1,6 @@
+import { provesRefusal } from '../../lib/memberApiError.js';
+import { callPeerMessageRpc } from './peerMessageRpc.js';
+
 // Presentation consumes server capabilities; it never computes edit eligibility.
 export const MESSAGE_QUICK_ACTION = 'like';
 
@@ -57,9 +60,10 @@ export function messageReminderProblem(remindAtMs, nowMs = Date.now()) {
 
 /**
  * @param {string | null} value
+ * @param {string} [operationKey] a reply's key: the same reply sent again under it is one reply
  * @returns {Promise<unknown>}
  */
-export async function messageActionRequest(client, sourceKind, messageId, action, value = null) {
+export async function messageActionRequest(client, sourceKind, messageId, action, value = null, operationKey = undefined) {
   if (!client || !['private', 'channel'].includes(sourceKind) || !messageId) throw new Error('Message unavailable.');
   const target = { p_source_kind: sourceKind, p_message_id: messageId };
   const request = action === 'state'
@@ -69,8 +73,11 @@ export async function messageActionRequest(client, sourceKind, messageId, action
       : action === 'edit' && sourceKind === 'private'
         ? ['edit_member_message', { p_message_id: messageId, p_body: value }]
         : ['act_on_member_message', { ...target, p_action: action, p_value: value }];
-  const { data, error } = await client.rpc(request[0], request[1]);
-  if (error) throw error;
+  const { data, error, status } = action === 'reply'
+    ? await callPeerMessageRpc((args) => client.rpc('reply_to_member_message', args), 'reply_to_member_message', request[1], operationKey)
+    : await client.rpc(request[0], request[1]);
+  // A gateway's 502 or 504 says nothing about the write (outbox.js reads it).
+  if (error) throw status >= 500 && !provesRefusal(error.code) ? Object.assign(error, { status }) : error;
   if (!data) throw new Error('Message action was not confirmed.');
   return data;
 }

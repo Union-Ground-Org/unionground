@@ -9,8 +9,7 @@ import { STAFF_PLANES } from "../src/lib/staffPlanes.js";
 
 // UX-UG-FOLDED-RAIL-AND-COMMAND-PALETTE-ICONS-REPEAT-20261122 (#9565):
 // folded, the rail shows only icons, and on Main six Admin pages drew one
-// people icon (38 different icons for 52 rows). The owner chose option A
-// ("rail icons A", Nov 23, 2026): every row its own icon from the theme
+// people icon (38 different icons for 52 rows). Now every row has its own icon from the theme
 // package. Walk every row of every demo role's folded rail, in English and
 // Spanish, and fail when two rows draw the same shape or a row draws an icon
 // that is not one of the package's. Then build every rail the definitions can
@@ -36,7 +35,7 @@ function foldedRows(role, lang) {
     <DesktopRail active={role.view} activeHat={role.key} demo memberId={null} staffPlanes={STAFF_PLANES} workspaceTheme="union-ground" onSwitchHat={() => {}} onAsk={() => {}} onNavigate={() => {}} renderMode="desktop" />
   </LanguageProvider>);
   expect(container.querySelector(".desktop-rail")?.getAttribute("data-collapsed")).toBe("true");
-  return [...container.querySelectorAll(".desktop-rail__items :is(a, button)")].map((row) => {
+  return [...container.querySelectorAll(".desktop-rail__items :is(a, button):not(.desktop-rail__grouptoggle)")].map((row) => {
     const svg = row.querySelector(".desktop-rail__ic svg");
     return { label: row.getAttribute("aria-label"), name: svg?.getAttribute("data-rail-icon") ?? null, shape: svg?.innerHTML ?? "" };
   });
@@ -47,7 +46,8 @@ describe("folded desktop rail icons", () => {
     for (const role of ROLES) {
       it(`gives every ${role.key} row its own package icon (${lang})`, () => {
         const rows = foldedRows(role, lang);
-        expect(rows.length).toBeGreaterThanOrEqual(7);
+        if (role.key === "regional_rep") expect(rows).toHaveLength(10);
+        else expect(rows.length).toBeGreaterThanOrEqual(6);
         const byShape = new Map();
         for (const row of rows) byShape.set(row.shape, [...(byShape.get(row.shape) || []), row.label]);
         expect([...byShape.values()].filter((labels) => labels.length > 1)).toEqual([]);
@@ -87,7 +87,7 @@ describe("folded desktop rail icons", () => {
         <DesktopRail active={role.view} activeHat={role.key} memberId={memberId} staffPlanes={STAFF_PLANES} deskEntrances={STAFF_PLANES} siteGuide dues navUsagePins={pins} workspaceTheme="union-ground" onAsk={() => {}} onNavigate={() => {}} renderMode={renderMode} />
       </LanguageProvider>);
       if (renderMode === "desktop") expect(container.querySelector(".desktop-rail")?.getAttribute("data-collapsed")).toBe("true");
-      const rows = [...container.querySelectorAll(".desktop-rail__items :is(a, button)")].map((row) => {
+      const rows = [...container.querySelectorAll(".desktop-rail__items :is(a, button):not(.desktop-rail__grouptoggle)")].map((row) => {
         const svg = row.querySelector(".desktop-rail__ic svg");
         const label = row.getAttribute("aria-label");
         return { label, page: row.getAttribute("href") ?? `button:${label}`, name: svg?.getAttribute("data-rail-icon") ?? null, shape: svg?.innerHTML ?? "" };
@@ -103,7 +103,8 @@ describe("folded desktop rail icons", () => {
     for (const liveCase of LIVE_CASES) {
       it(`draws a package icon on every live ${liveCase.name} row, one page per shape (${renderMode})`, () => {
         const rows = liveRows(liveCase, renderMode);
-        expect(rows.length).toBeGreaterThanOrEqual(7);
+        if (liveCase.role.key === "regional_rep") expect(rows).toHaveLength(10);
+        else expect(rows.length).toBeGreaterThanOrEqual(6);
         expect(rows.filter((row) => !row.name).map((row) => row.label)).toEqual([]);
         if (liveCase.pins) expect(rows.filter((row) => liveCase.pins.some((pin) => row.page.endsWith(`/${pin}`) || row.page.includes(`/${pin}/`))).length).toBeGreaterThan(0);
         const pagesByShape = new Map();

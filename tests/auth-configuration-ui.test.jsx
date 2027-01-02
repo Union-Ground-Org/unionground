@@ -108,7 +108,7 @@ describe("password-only sign-in", () => {
     fireEvent.change(container.querySelector('input[name="email"]'), { target: { value: "member@example.com" } });
     fireEvent.change(container.querySelector('input[name="password"]'), { target: { value: "correct-horse-battery-staple" } });
     fireEvent.submit(container.querySelector("form"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach Union Ground");
+    expect(await screen.findByText(/Could not reach Union Ground/, { selector: '[role="alert"]' })).toBeVisible();
     unmount();
 
     fetch.mockResolvedValueOnce({
@@ -120,7 +120,7 @@ describe("password-only sign-in", () => {
     fireEvent.change(second.container.querySelector('input[name="email"]'), { target: { value: "member@example.com" } });
     fireEvent.change(second.container.querySelector('input[name="password"]'), { target: { value: "correct-horse-battery-staple" } });
     fireEvent.submit(second.container.querySelector("form"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach Union Ground");
+    expect(await screen.findByText(/Could not reach Union Ground/, { selector: '[role="alert"]' })).toBeVisible();
   });
 });
 
@@ -154,6 +154,71 @@ describe("recovery-code settings", () => {
     expect(within(recoverySection).queryByText("RC-1111-2222-3333-4444")).toBeNull();
   });
 
+  it.each([
+    ["en", null, /could not confirm whether new recovery codes were created/i, /codes shown here were cleared/i],
+    ["es", "42501", /se rechazó la solicitud/i, /se borraron los códigos que aparecían aquí/i],
+  ])("explains a failed recovery-code replacement without restoring displayed codes (%s)", async (lang, refusal, reason, cleared) => {
+    const oldCode = "UG-1111-2222-3333-4444";
+    const newCode = "UG-5555-6666-7777-8888";
+    const rotation = vi.fn().mockResolvedValueOnce({ data: { generation: 2, codes: [oldCode] } });
+    if (refusal) rotation.mockResolvedValueOnce({ error: { code: refusal, message: "private backend detail" } });
+    else rotation.mockRejectedValueOnce(new Error("offline"));
+    rotation.mockResolvedValueOnce({ data: { generation: 3, codes: [newCode] } });
+    const client = securityClient({
+      rpc: vi.fn(async (name) => name === "get_mfa_recovery_code_status"
+        ? { data: { generation: 1, unusedCount: 4 }, error: null }
+        : rotation()),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<LanguageProvider lang={lang}><MfaSettings client={client} /></LanguageProvider>);
+    const name = lang === "en" ? "Replace recovery codes" : /reemplazar.*códigos de recuperación/i;
+    const replace = await screen.findByRole("button", { name });
+    const section = within(replace.closest("section"));
+    const unusedCount = lang === "en" ? /\bunused recovery codes/i : /códigos de recuperación sin usar/i;
+    expect(section.getByText(unusedCount)).toBeVisible();
+    fireEvent.click(replace);
+    expect(await section.findByText(oldCode)).toBeVisible();
+    fireEvent.click(replace);
+    await waitFor(() => expect(replace).not.toHaveAttribute("aria-disabled"));
+    expect(section.queryByText(oldCode)).not.toBeInTheDocument();
+    const alert = section.getByRole("alert");
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveTextContent(cleared);
+    expect(alert).not.toHaveTextContent("private backend detail");
+    expect(section.queryByText(unusedCount)).not.toBeInTheDocument();
+    fireEvent.click(replace);
+    expect(await section.findByText(newCode)).toBeVisible();
+    expect(section.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps a lost replacement reply unconfirmed when a later request is refused", async () => {
+    const newCode = "UG-5555-6666-7777-8888";
+    const rotation = vi.fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ error: { code: "42501", message: "aal2 required" } })
+      .mockResolvedValueOnce({ data: { generation: 3, codes: [newCode] } });
+    const client = securityClient({
+      rpc: vi.fn(async (name) => name === "get_mfa_recovery_code_status"
+        ? { data: { generation: 1, unusedCount: 4 }, error: null }
+        : rotation()),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderEnglish(<MfaSettings client={client} />);
+    const replace = await screen.findByRole("button", { name: "Replace recovery codes" });
+    const section = within(replace.closest("section"));
+    const uncertain = /could not confirm whether new recovery codes were created/i;
+    fireEvent.click(replace);
+    expect(await section.findByRole("alert")).toHaveTextContent(uncertain);
+    fireEvent.click(replace);
+    await waitFor(() => expect(replace).not.toHaveAttribute("aria-disabled"));
+    expect(rotation).toHaveBeenCalledTimes(2);
+    expect(section.getByRole("alert")).toHaveTextContent(uncertain);
+    expect(section.queryByText(/\bunused recovery codes/i)).not.toBeInTheDocument();
+    fireEvent.click(replace);
+    expect(await section.findByText(newCode)).toBeVisible();
+    expect(section.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("reports a bounded generation failure and honors a cancelled rotation", async () => {
     const client = securityClient({
       rpc: vi.fn(async (name) => {
@@ -172,7 +237,7 @@ describe("recovery-code settings", () => {
     confirm.mockReturnValueOnce(true);
     fireEvent.click(rotate);
     expect(await screen.findByText(
-      "Recovery codes could not be generated. Verify two-step sign-in and try again.",
+      /could not confirm whether new recovery codes were created/i,
       {},
       { timeout: 8_000 },
     )).toBeInTheDocument();

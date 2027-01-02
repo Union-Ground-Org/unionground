@@ -75,7 +75,9 @@ describe("memberApi signing calls", () => {
     });
   });
 
-  it("sends the reviewed answers and attachments with a typed signature, and goes once without them before that migration", async () => {
+  // Tooling ledger 648: both databases take the expectation, so a missing
+  // function is a failed signature, sent once with its review and never resent.
+  it("sends the reviewed answers and attachments with a typed signature, and never resends without them", async () => {
     const typed = client();
     const review = { templateKey: "grievance", answers: { summary: "x" }, dataVersion: null, attachmentIds: ["file-1"] };
     await signMemberForm(typed, "form-1", { kind: "typed", name: "Ana Pérez" }, true, review);
@@ -85,11 +87,13 @@ describe("memberApi signing calls", () => {
     });
     const older = { rpc: vi.fn()
       .mockResolvedValueOnce({ data: null, status: 404, error: { code: "PGRST202", message: "no function" } })
-      .mockResolvedValueOnce({ data: { ok: true }, error: null }) };
-    await signMemberForm(older, "form-1", { kind: "typed", name: "Ana Pérez" }, true, review);
-    // The fallback drops only the review; the typed name is never turned into a drawing.
-    expect(older.rpc).toHaveBeenLastCalledWith("sign_member_form", {
+      .mockResolvedValue({ data: { ok: true }, error: null }) };
+    const failed = await signMemberForm(older, "form-1", { kind: "typed", name: "Ana Pérez" }, true, review).catch((error) => error);
+    expect(failed.code).toBe("PGRST202");
+    expect(older.rpc).toHaveBeenCalledTimes(1);
+    expect(older.rpc).toHaveBeenCalledWith("sign_member_form", {
       p_form_id: "form-1", p_strokes: null, p_typed_name: "Ana Pérez", p_consent: true,
+      p_expected: { answers: { summary: "x" }, attachmentIds: ["file-1"] },
     });
   });
 
@@ -217,12 +221,12 @@ describe("FormFilingControls typed signing", () => {
 });
 
 describe("reviewer view of a typed signature", () => {
-  it("names the typed filer signature next to the account name, never for a drawn one", () => {
+  it("names the typed filer signature next to the account name, and says where a drawn one can be seen", () => {
     const t = translate("en");
     const { rerender } = render(<FilerSignatureKindNote status={{ filerSigned: true, filerSignatureKind: "typed", filerTypedName: "Ana M. Pérez" }} accountName="Ana Pérez" t={t} />);
     expect(screen.getByRole("note")).toHaveTextContent("Signed by typing a name, not drawn: “Ana M. Pérez” (account name: Ana Pérez).");
     rerender(<FilerSignatureKindNote status={{ filerSigned: true, filerSignatureKind: "drawn", filerTypedName: null }} accountName="Ana Pérez" t={t} />);
-    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.getByRole("note")).toHaveTextContent("The signature is drawn. The official filing copy (PDF) shows it once the form is approved.");
     rerender(<FilerSignatureKindNote status={{ filerSigned: false, filerSignatureKind: "typed", filerTypedName: "Ana" }} accountName="Ana Pérez" t={t} />);
     expect(screen.queryByRole("note")).toBeNull();
   });

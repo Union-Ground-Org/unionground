@@ -1,0 +1,62 @@
+/* Button system B on the Casework desk (2.17; record 13528 area 6): every
+   steward section, Email intake and Member requests included, with the dialogs
+   the desk opens, in every look, including the workspace layout. It lives in the desk's own sheet,
+   which loads with the desk, so the eager sheet does not grow. Green actions
+   are the primary, the soft and ghost ones the green-edged secondary, one 10px
+   shape; a held one has the dashed disabled look. The toolbar's filter chips
+   (aria-pressed) and its sort toggle keep their looks (the Compass card's
+   action follows the dark-band rule at the end of this sheet, area 10), and
+   so does a decorative label drawn with the button class (aria-hidden,
+   the forms row's Review).
+   A step that removes or revokes is the red-edged destructive kind. The pine
+   page header is a dark band: its button is the white primary. In a build
+   this sheet can load before the the workspace layout layout's fern-steward-tools.css, so
+   every rule here outweighs that sheet's rules (one class more), never
+   relying on order. */
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"], .cwk-toolbar__sort)) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"], .cwk-toolbar__sort)):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"], .cwk-toolbar__sort)):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn.cwk-btn--green:where(:not([aria-pressed], [aria-hidden="true"], .cwk-btn--strip, .cwk-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn.cwk-btn--green:where(:not([aria-pressed], [aria-hidden="true"], .cwk-btn--strip, .cwk-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn.cwk-btn--green:where(:not([aria-pressed], [aria-hidden="true"], .cwk-btn--strip, .cwk-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn.cwk-btn--destructive {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn.cwk-btn--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .phead__actions .cwk-btn {
+  border-color: var(--sg-button-on-dark-edge);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand);
+}
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-btn:not(.cwk-btn--gold):where(:not([aria-pressed], [aria-hidden="true"], .cwk-toolbar__sort)):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}
+/* Area 10: the Compass card on the desk is a pine dark band, so its Open
+   Compass action is the white primary with a Union green label (2.17: no
+   gold buttons; buttons on a dark band), not Main's gold. */
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-compass .cwk-btn.cwk-btn--gold {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-on-dark-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .cwk-screen .cwk-compass .cwk-btn.cwk-btn--gold:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-light-card-2); background: var(--sg-light-card-2); }

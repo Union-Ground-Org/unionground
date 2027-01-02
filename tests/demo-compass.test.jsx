@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { App } from "../src/App.jsx";
+import { Assistant } from "../src/components/FloatingControls.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
 
@@ -58,16 +61,29 @@ describe("demo Compass", () => {
   });
 
   it("answers a chip question with the fixture text and its source", async () => {
-    await openCompass();
-    fireEvent.click(screen.getByRole("button", { name: "How do we report employer pressure?" }));
-    await ask(screen.getByLabelText("Ask Union Ground Guide a question").value);
-    expect(await screen.findByText(CAPTIVE_BODY)).toBeInTheDocument();
-    expect(sourceRows()).toEqual([expect.arrayContaining(["PREVIEW · Organizing rights · captive meeting"])]);
-    expect(screen.getByText(/PREVIEW content is fictional/)).toBeInTheDocument();
-    // The question text appears at least twice: the suggestion chip and the
-    // member's bubble (double-render of the bubble itself is pinned at
-    // component level in Guide.test.jsx).
-    expect(screen.getAllByText("How do we report employer pressure?").length).toBeGreaterThanOrEqual(2);
+    // #14107 2A: full Compass offers a chip only where it fits the page it was
+    // opened from, so this opens it from Know your rights through the rail.
+    const realMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+    try {
+      window.history.replaceState({}, "", "/m/rights");
+      render(<App />);
+      const rail = await waitFor(() => { const element = document.querySelector(".desktop-rail"); if (!element) throw new Error("no rail yet"); return element; });
+      fireEvent.click(within(rail).getByRole("button", { name: /Union Ground Guide/ }));
+      await screen.findByRole("dialog", { name: "Union Ground Guide" });
+      fireEvent.click(screen.getByRole("button", { name: "Open the full Guide page" }));
+      fireEvent.click(screen.getByRole("button", { name: "What can a supervisor ask me about organizing?" }));
+      await ask(screen.getByLabelText("Ask Union Ground Guide a question").value);
+      expect(await screen.findByText(SUPERVISOR_BODY)).toBeInTheDocument();
+      expect(sourceRows()).toContainEqual(expect.arrayContaining(["PREVIEW · Organizing rights · supervisor questions"]));
+      expect(screen.getByText(/PREVIEW content is fictional/)).toBeInTheDocument();
+      // The question text appears at least twice: the suggestion chip and the
+      // member's bubble (double-render of the bubble itself is pinned at
+      // component level in Guide.test.jsx).
+      expect(screen.getAllByText("What can a supervisor ask me about organizing?").length).toBeGreaterThanOrEqual(2);
+    } finally {
+      window.matchMedia = realMatchMedia;
+    }
   });
 
   it("keeps a follow-up in the same thread and titles history with the first question", async () => {
@@ -116,5 +132,28 @@ describe("demo Compass", () => {
     // The demo append must be immutable: the module-level fixture is shared
     // by every test and primes every demo boot.
     expect(fallbackData.guideThreads).toEqual([]);
+  });
+});
+
+// Tooling ledger 1619 (#13633): in the live demo (the SAMPLE backend) what a
+// visitor types is answered but never saved, so
+// the panel must not say questions are saved to the member's account.
+describe("live demo Compass notice", () => {
+  it("says a live-demo question is not saved, in English and Spanish", () => {
+    const { unmount } = render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={vi.fn()} liveDemo /></LanguageProvider>);
+    expect(screen.getByText("In the demo, questions are processed by the portal's AI provider and not saved; each visitor starts clean.")).toBeInTheDocument();
+    expect(screen.queryByText(/saved to your member account/)).not.toBeInTheDocument();
+    unmount();
+    render(<LanguageProvider lang="es"><Assistant threads={[]} onClose={vi.fn()} onSend={vi.fn()} liveDemo /></LanguageProvider>);
+    expect(screen.getByText("En la demostración, las preguntas las procesa el proveedor de IA del portal y no se guardan; cada visitante empieza de cero.")).toBeInTheDocument();
+  });
+
+  it("keeps the worker sentence off the demo", () => {
+    render(<LanguageProvider lang="en"><Assistant threads={[]} onClose={vi.fn()} onSend={vi.fn()} /></LanguageProvider>);
+    expect(screen.getByText("Questions are processed by the portal's AI provider and saved to your account.")).toBeInTheDocument();
+  });
+
+  it("marks the panel as the live demo exactly when the app runs on the SAMPLE backend", () => {
+    expect(readFileSync("src/App.jsx", "utf8")).toContain('<Assistant sessionOperation={memberOperation} demo={demoActive} liveDemo={appBackendKind === "sample"}');
   });
 });

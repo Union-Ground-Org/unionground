@@ -5,13 +5,15 @@ vi.mock('../src/features/engagement/api.js', async importOriginal => ({...(await
 import { MessagesView } from '../src/views/MessagesView.jsx';
 it.each([true,false])('removal updates the mounted conversation and preview (desktop=%s)', async (desktop) => {
  const body = 'Removal verification content';
- const data={member:{id:'member-1'},conversations:[{id:'conv-1',counterpartRole:'steward',sender:'Chapter steward',initials:'CS',preview:body,dateLabel:'Jul 12',unread:0,scheduled:[{id:'s1',conversation_id:'conv-1',status:'pending',body,scheduled_for:'2026-07-11T10:00:00Z'},{id:'s2',conversation_id:'conv-1',status:'pending',body:'Keep unrelated draft',scheduled_for:'2026-07-12T10:00:00Z'}],messages:[{id:'m0',sender_kind:'steward',body:'Keep unrelated message',created_at:'2026-07-10T10:00:00Z'},{id:'m1',sender_kind:'member',sender_name:'Example',body,created_at:'2026-07-11T10:00:00Z',read_at:null}]}],broadcasts:[],product:{spaces:[],documents:[]}};
+ const data={member:{id:'member-1'},conversations:[{id:'conv-1',counterpartRole:'steward',sender:'Chapter steward',initials:'CS',preview:body,dateLabel:'Jul 12',unread:0,scheduled:[{id:'s1',conversation_id:'conv-1',status:'pending',body,scheduled_for:'2026-07-11T10:00:00Z'},{id:'s2',conversation_id:'conv-1',status:'pending',body:'Keep unrelated draft',scheduled_for:'2026-07-12T10:00:00Z'}],messages:[{id:'m0',sender_kind:'steward',body:'Keep unrelated message',created_at:'2026-07-10T10:00:00Z'},{id:'m1',user_id:'member-1',sender_kind:'member',sender_name:'Example',body,created_at:'2026-07-11T10:00:00Z',read_at:null}]}],broadcasts:[],product:{spaces:[],documents:[]}};
+ data.conversations[0].messages[1].resource = {documentId:'doc-1',title:'Shift roster',documentType:'PDF'};
  const api={toggleReaction:vi.fn(),toggleSaved:vi.fn(),remind:vi.fn(),redactMessage:vi.fn(async()=>({redacted:true}))};
  const onNotice=vi.fn();
  render(<MessagesView data={data} desktop={desktop} staffAccess engagementSession={{access_token:"test-session"}} messagingApi={api} onNotice={onNotice} onReadConversation={vi.fn().mockResolvedValue(null)} onReadBroadcast={vi.fn().mockResolvedValue(null)} onOpenTopics={vi.fn()} />);
  fireEvent.click(screen.getByRole('button',{name:'Message your committee contact'}));
  const pane=desktop ? screen.getByRole('region',{name:'Message detail'}) : screen.getByRole('dialog');
  expect(within(pane).getAllByText(body).length).toBeGreaterThan(0);
+ expect(within(pane).getByRole('link',{name:/Shift roster/})).toBeVisible();
  fireEvent.click(within(pane).getByText('Brief this thread'));
  expect(await within(pane).findByText('Derived removal verification content')).toBeInTheDocument();
  fireEvent.click(within(pane).getByText('Remove'));
@@ -20,6 +22,7 @@ it.each([true,false])('removal updates the mounted conversation and preview (des
  expect(api.redactMessage).toHaveBeenCalledWith('m1');
  expect(within(pane).queryByText(body)).not.toBeInTheDocument();
  expect(screen.queryByText(body)).not.toBeInTheDocument();
+ expect(screen.queryByText('Shift roster')).not.toBeInTheDocument();
  expect(screen.queryByText("Derived removal verification content")).not.toBeInTheDocument();
  expect(within(pane).getByText('Keep unrelated message')).toBeInTheDocument();
  expect(within(pane).queryByText(/Keep unrelated draft/)).not.toBeInTheDocument();

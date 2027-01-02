@@ -3,13 +3,14 @@ import { stubSessionWriter } from '../testing/stubSessionWriter';
 // BUG-UG-NATIVE-IOS-EVENT-FOLLOW-UP-TASK-OPENS-NOTHING-20261117 (#9080):
 // an event's "Create follow-up task" left a task titled "Follow up on event"
 // with nobody assigned, and "Open linked task" failed as "Action not confirmed"
-// when the worn role (an organization-wide grant) could not open Chapter work.
+// when the worn role (an organization-wide grant) could not open Chapter tasks.
 // These drive the sheet on both phones: create, then title, person and due date
 // saved through update_chapter_task_fields; and a linked task opening either in
-// Chapter work or, with the reason, in the task form.
-import { act, createElement as h } from 'react';
+// Chapter tasks or, with the reason, in the task form.
+import { act, createElement as h, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccessibilityInfo, getExposed, press, render, setPlatform, type, type Rendered } from '../testing/reactNativeStandIn';
+import { clearHeldDrafts } from '../testing/retainedDraftHarness';
 import palette from '../theme/palette.json';
 import { connectedRecordActions } from '../../../../src/features/connectedWorkflows/actions.js';
 
@@ -22,7 +23,9 @@ const port = vi.hoisted(() => ({
   app: {} as Record<string, unknown>,
   proof: null as Promise<void> | null,
 }));
+vi.mock('./ui', () => import('../testing/uiStandIn'));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
+vi.mock('expo-crypto', () => ({ randomUUID: () => '00000000-0000-4000-8000-000000000001' }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('./EventDiscussionReader', () => ({ EventDiscussionReader: () => null }));
 vi.mock('./ReminderPicker', () => ({ ReminderPicker: () => null }));
@@ -67,8 +70,12 @@ vi.mock('../services/supabase', () => ({ captureSessionWriter: (session: { user?
   }),
 }));
 
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: port.push }) }));
-vi.mock('../state/AppProvider', () => ({ useApp: () => port.app }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: port.push }) }));
+vi.mock('../state/AppProvider', async () => {
+  const { syncedApp } = await import('../testing/retainedDraftHarness');
+  return { useApp: () => syncedApp(port.app) };
+});
+vi.mock('./TaskQuickAddSheet', () => ({ TaskQuickAdd: () => null }));
 vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: () => null }));
 
 import { ConnectedRecordActions } from './ConnectedRecordActions';
@@ -84,7 +91,7 @@ let screen: Rendered | null = null;
 async function settle() {
   await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
 }
-async function open(props: { onNavigate?: (route: string) => void; canNavigate?: (route: string) => boolean } = {}) {
+async function open(props: { onNavigate?: (route: string) => void; canNavigate?: (route: string) => boolean; language?: 'en' | 'es'; eventSchedule?: { startsAt: string; endsAt?: string } } = {}) {
   screen = await render(h(ConnectedRecordActions, { reference: event, recordTitle: 'Campaign meeting', staffAccess: true, language: 'en', visible: true, renderTrigger: false, ...props }));
   await settle();
   return screen.container;
@@ -92,6 +99,17 @@ async function open(props: { onNavigate?: (route: string) => void; canNavigate?:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  port.app = {
+    mode: 'authenticated',
+    session: { user: { id: 'member-a' } },
+    organizationID: 'org-a',
+    dashboard: { member: { id: 'member-a', chapterID: 'chapter-a' } },
+    chapterMemberships: [{ chapterID: 'chapter-a', organizationID: 'org-a', selected: true }],
+    authorizedRoles: ['steward'],
+    chapterRoles: ['steward'],
+    organizationRoles: [],
+    chosenStaffRole: 'steward',
+  };
   port.proof = null;
   port.linked = null;
   port.row = { id: 'task-new', title: 'Follow up on meeting', assignee_id: null, assignee_name: '', start_date: null, due_date: null, updated_at: '2026-11-17T21:44:00Z' };
@@ -114,7 +132,22 @@ beforeEach(() => {
     throw new Error(`unexpected rpc ${name}`);
   });
 });
-afterEach(async () => { await screen?.unmount(); screen = null; setPlatform('ios'); });
+afterEach(async () => { await screen?.unmount(); screen = null; clearHeldDrafts(); setPlatform('ios'); });
+
+it.each<['en' | 'es', string]>([
+  ['en', 'Remind me…'],
+  ['es', 'Recordarme…'],
+])('hides reminders only after a meeting has passed in %s', async (language, remind) => {
+  const now = Date.now();
+  const eventSchedule = { startsAt: new Date(now - 120_000).toISOString(), endsAt: new Date(now - 60_000).toISOString() };
+  const past = await open({ language, eventSchedule });
+  expect(port.api.context).toHaveBeenCalled();
+  expect(past.textContent).not.toContain(remind);
+  await screen?.unmount();
+
+  const underWay = await open({ language, eventSchedule: { ...eventSchedule, endsAt: new Date(now + 60_000).toISOString() } });
+  expect(underWay.textContent).toContain(remind);
+});
 
 it.each<['en' | 'es', string, string, string, string, string]>([
   ['en', 'Save task', 'Task title', 'Due date (YYYY-MM-DD)',
@@ -140,6 +173,17 @@ it.each<['en' | 'es', string, string, string, string, string]>([
   save = getExposed(container, label);
   expect(save.getAttribute('aria-disabled')).toBeNull();
   expect(save.getAttribute('aria-description')).toBeNull();
+});
+
+it.each<['en' | 'es', string]>([
+  ['en', 'Open in Tasks'],
+  ['es', 'Abrir en Tareas'],
+])('labels the editor link to Campaign tasks in %s', async (language, label) => {
+  const onOpenInWork = vi.fn();
+  screen = await render(h(ConnectedTaskEditor, { taskId: 'task-new', language, onOpenInWork }));
+  await settle();
+  await press(getExposed(screen.container, label));
+  expect(onOpenInWork).toHaveBeenCalledOnce();
 });
 
 it('suppresses the task callback when the editor unmounts during its Auth proof', async () => {
@@ -263,28 +307,33 @@ describe.each(['ios', 'android'] as const)('meeting follow-up task on %s', (os) 
     speak.mockRestore();
   });
 
-  it('opens a linked task Campaign work would refuse in the task form, and names why', async () => {
+  it.each<['en' | 'es', string, string, string]>([
+    ['en', 'Task title', 'Open in Tasks',
+      'You can open Tasks only if you have a role in this campaign'],
+    ['es', 'Título de la tarea', 'Abrir en Tareas',
+      'Solo puedes abrir Tareas si tienes un rol en esta campaña'],
+  ])('opens a linked task in its form and explains why Campaign tasks is unavailable in %s', async (language, taskTitle, workLink, reason) => {
     setPlatform(os);
     port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
     const onNavigate = vi.fn();
-    const sheet = await open({ onNavigate, canNavigate: () => false });
-    await press(getExposed(sheet, 'Open linked task'));
+    const sheet = await open({ onNavigate, canNavigate: () => false, language });
+    await press(getExposed(sheet, language === 'es' ? 'Abrir tarea vinculada' : 'Open linked task'));
     await settle();
     expect(onNavigate).not.toHaveBeenCalled();
     expect(sheet.textContent).not.toContain('Action not confirmed');
-    expect(sheet.textContent).toContain('Campaign work opens only for a role held in this campaign');
-    expect((getExposed(sheet, 'Task title') as HTMLInputElement).value).toBe('Follow up on meeting');
-    expect(() => getExposed(sheet, 'Open in Campaign work')).toThrow();
+    expect(sheet.textContent).toContain(reason);
+    expect((getExposed(sheet, taskTitle) as HTMLInputElement).value).toBe('Follow up on meeting');
+    expect(() => getExposed(sheet, workLink)).toThrow();
   });
 
-  it('opens a linked task in Campaign work when the worn role can open it', async () => {
+  it('opens a linked task in Campaign tasks when the worn role can open it', async () => {
     setPlatform(os);
     port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
     const onNavigate = vi.fn();
     const sheet = await open({ onNavigate, canNavigate: () => true });
     await press(getExposed(sheet, 'Open linked task'));
     await settle();
-    expect(onNavigate).toHaveBeenCalledWith('/feature/tasks?source=task-new');
+    expect(onNavigate).toHaveBeenCalledWith('/task/task-new');
   });
 });
 
@@ -332,18 +381,17 @@ describe('follow-up task form refusals', () => {
   });
 });
 
-// The scoreboard's president holds an organization-wide President grant and no
-// chapter grant: the record sheet offers the task actions, Chapter work does not
-// open for that role, and the server still accepts the task writes.
+// The record sheet can offer a task when its editor is still available to a
+// staff role without a Chapter tasks shortcut.
 describe('the worn role decides where a linked task opens', () => {
   const app = (chapterRoles: string[], organizationRoles: string[]) => ({
     mode: 'authenticated', session: { user: { id: 'president-a' } }, organizationID: 'org-a',
     dashboard: { member: { chapterID: 'chapter-a', language: 'en' } },
     authorizedRoles: [...new Set([...chapterRoles, ...organizationRoles])], chapterRoles, organizationRoles,
   });
-  it('opens the task form for an organization-wide Campaign chair', async () => {
+  it('opens the task form for an organization-wide Advisor without Campaign tasks access', async () => {
     port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
-    port.app = app([], ['vp']);
+    port.app = app([], ['advisor']);
     screen = await render(h(WorkflowActions, { kind: 'event', id: event.id, recordTitle: 'Campaign meeting', visible: true }));
     await settle();
     await press(getExposed(screen.container, 'Open linked task'));
@@ -352,13 +400,85 @@ describe('the worn role decides where a linked task opens', () => {
     expect(screen.container.textContent).not.toContain('Action not confirmed');
     expect((getExposed(screen.container, 'Task title') as HTMLInputElement).value).toBe('Follow up on meeting');
   });
-  it('opens Campaign work for a Campaign chair held in this campaign', async () => {
+  it.each(['chapter', 'organization'])('opens Campaign tasks for a campaign chair with a %s grant', async (scope) => {
     port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
-    port.app = app(['vp'], []);
+    port.app = scope === 'chapter' ? app(['vp'], []) : app([], ['vp']);
     screen = await render(h(WorkflowActions, { kind: 'event', id: event.id, recordTitle: 'Campaign meeting', visible: true }));
     await settle();
     await press(getExposed(screen.container, 'Open linked task'));
     await settle();
-    expect(port.push).toHaveBeenCalledWith('/feature/tasks?source=task-new');
+    expect(port.push).toHaveBeenCalledWith('/task/task-new');
+  });
+});
+
+// #13692 (ledger 1484 (c)): closing the sheet unmounts its task form, and the
+// form's own lifetime drops its onSaved. A host that shows the linked task is
+// told through onTaskChanged as soon as the server accepts the write, even
+// after the sheet closed; the host's own account and thread scope decide
+// whether a read follows (conversationNamedItems.hook.test.tsx).
+describe('a task write that lands after the sheet closed', () => {
+  const sheetProps = (onTaskChanged: () => void, visible: boolean): ComponentProps<typeof ConnectedRecordActions> =>
+    ({ reference: event, recordTitle: 'Campaign meeting', staffAccess: true, language: 'en', visible, renderTrigger: false, onTaskChanged });
+
+  it('still tells the host when a save settles after the sheet closed', async () => {
+    port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
+    const onTaskChanged = vi.fn();
+    screen = await render(h(ConnectedRecordActions, sheetProps(onTaskChanged, true)));
+    await settle();
+    await press(getExposed(screen.container, 'Open linked task'));
+    await settle();
+    await type(getExposed(screen.container, 'Task title'), 'Collect the meeting sign-in sheets');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    port.rpc.mockImplementation(async (name: string, args: { p_fields?: Record<string, unknown> }) => {
+      if (name !== 'update_chapter_task_fields') return { data: [], error: null };
+      await held;
+      port.row = { ...port.row, title: args.p_fields?.title, updated_at: '2026-11-17T21:45:00Z' };
+      return { data: [{ ...port.row }], error: null };
+    });
+    await press(getExposed(screen.container, 'Save task'));
+    await settle();
+    await screen.rerender(h(ConnectedRecordActions, sheetProps(onTaskChanged, false)));
+    await settle();
+    expect(screen.container.textContent).not.toContain('Save task');
+    expect(onTaskChanged).not.toHaveBeenCalled();
+    await act(async () => { release(); });
+    await settle();
+    expect(port.rpc).toHaveBeenCalledWith('update_chapter_task_fields', expect.objectContaining({ p_task_id: 'task-new' }));
+    expect(onTaskChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('still tells the host when a task made here lands after the sheet closed', async () => {
+    const onTaskChanged = vi.fn();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    port.api.createTask = vi.fn(async () => {
+      await held;
+      port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
+      return { task: port.linked, attachment: null, created: true, taskKey: null, href: null };
+    });
+    screen = await render(h(ConnectedRecordActions, sheetProps(onTaskChanged, true)));
+    await settle();
+    await press(getExposed(screen.container, 'Create follow-up task'));
+    await settle();
+    await screen.rerender(h(ConnectedRecordActions, sheetProps(onTaskChanged, false)));
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+    expect(port.api.createTask).toHaveBeenCalledWith(event);
+    expect(onTaskChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not tell the host about a task that already existed', async () => {
+    const onTaskChanged = vi.fn();
+    port.api.createTask = vi.fn(async () => {
+      port.linked = { id: 'task-new', title: 'Follow up on meeting', status: 'backlog' };
+      return { task: port.linked, attachment: null, created: false, taskKey: null, href: null };
+    });
+    screen = await render(h(ConnectedRecordActions, sheetProps(onTaskChanged, true)));
+    await settle();
+    await press(getExposed(screen.container, 'Create follow-up task'));
+    await settle();
+    expect(onTaskChanged).not.toHaveBeenCalled();
   });
 });

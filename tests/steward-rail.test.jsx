@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -40,25 +40,28 @@ afterEach(() => {
 });
 
 describe("steward rail group", () => {
-  // Role-Derived Desk Entrance: The steward role
-  // is a Desks entry in the rail, never a Switch hat.
+  // The steward role
+  // is a desk entry, never a Switch hat. Since December 5, 2026
+  // (REQ-UG-RAIL-ONE-DESK-AT-A-TIME-20261205) the desks are offered
+  // by the line under the name, not a Desks group.
   it("never shows Switch hat on the empty SaaS surface, even with a steward role", async () => {
     stubMatchMedia(true);
     render(<App />);
     expect(screen.getByRole("heading", { name: "Welcome back, Darnell" })).toBeInTheDocument();
     const labels = [...document.querySelectorAll(".desktop-rail__grouplabel")].map((node) => node.textContent);
-    expect(labels).toEqual(["Desks", "Me", "Campaign", "Account"]);
+    expect(labels).toEqual(["Me", "Campaign", "Account"]);
     expect(document.querySelector(".desktop-rail__hat-switcher")).toBeNull();
     expect(document.querySelector(".staff-switcher")).toBeNull();
     expect(screen.queryByRole("group", { name: "Switch role" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Switch role" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Committee" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Committee" })).toHaveAttribute("href", "/m/steward");
-    expect(screen.queryByRole("link", { name: "Issue work" })).toBeNull();
-    // Union Ground's worker Work list is a Me destination beside Home;
-    // the staff Campaign work shortcut still never appears in Member chrome.
+    expect(screen.queryByRole("button", { name: "Steward" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Steward" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Working as Worker" }));
+    const desks = screen.getByRole("menu", { name: "Desks" });
+    expect(within(desks).getAllByRole("menuitemradio").map((node) => [node.textContent, node.getAttribute("aria-checked")])).toEqual([["Worker", "true"], ["Committee", "false"]]);
+    expect(screen.queryByRole("link", { name: "Committee desk" })).toBeNull();
+    // The worker's own Work list stays; the staff Work page is not linked.
     expect(screen.getByRole("link", { name: "Work" })).toHaveAttribute("href", "/m/work");
-    expect(screen.queryByRole("link", { name: "Campaign work" })).toBeNull();
   });
 
   it("keeps staff functions off the phone Member surface without a hat picker", () => {

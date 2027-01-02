@@ -15,7 +15,7 @@ const future = {
   status: "confirmed",
   stewardId: "steward-1",
   stewardName: "Maria Santos",
-  reasonCategory: "Private grievance details",
+  reasonCategory: "Private issue details",
   place: "https://private.example/meeting",
   email: "private@example.org",
   phone: "555-0100",
@@ -50,6 +50,79 @@ describe("chapter appointment supervision panel", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it.each([
+    ["en", "Office hours", "Confirmed", "One-on-one type unavailable", "One-on-one status unavailable"],
+    ["es", "Horas de oficina", "Confirmada", "Tipo de reunión individual no disponible", "Estado de la reunión individual no disponible"],
+  ])("keeps unfamiliar appointment types and statuses readable (%s)", async (lang, knownType, knownStatus, missingType, missingStatus) => {
+    const api = { loadChapterAppointments: vi.fn().mockResolvedValue({
+      rows: [future, { ...settled, appointmentType: "unrecognized_booking_type", status: "unrecognized_booking_status" }],
+      nextCursor: null,
+      total: 2,
+    }) };
+    renderPanel(api, { lang });
+
+    const known = within(await screen.findByRole("article", { name: future.memberName }));
+    expect(known.getByText(knownType)).toBeVisible();
+    expect(known.getByText(knownStatus)).toBeVisible();
+    const unfamiliar = within(screen.getByRole("article", { name: settled.memberName }));
+    expect(unfamiliar.getByText(missingType)).toBeVisible();
+    expect(unfamiliar.getByText(missingStatus)).toBeVisible();
+    expect(unfamiliar.queryByText(/unrecognized_booking/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Ask campaign committee members to set their weekly hours so workers can book one-on-ones that appear here."],
+    ["es", "Pide a quienes son miembros del comité en la campaña que publiquen su horario semanal para que los trabajadores puedan reservar reuniones individuales que aparecerán aquí."],
+  ])("explains how to get the first appointments after an empty load (%s)", async (lang, guidance) => {
+    const api = {
+      loadChapterAppointments: vi.fn().mockResolvedValue({ rows: [], nextCursor: null, total: 0 }),
+    };
+    renderPanel(api, { lang });
+
+    expect(screen.getByRole("status")).toBeVisible();
+    expect(screen.queryByText(guidance, { exact: false })).not.toBeInTheDocument();
+    expect(await screen.findByText(guidance, { exact: false })).toBeVisible();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Details for Darnell Foster", "Office hours", "Confirmed", "Assigned committee member"],
+    ["es", "Detalles de la reunión individual de Darnell Foster", "Horas de oficina", "Confirmada", "Miembro del comité asignado"],
+  ])("shows a compact booking with an accessible details button (%s)", async (lang, buttonName, type, status, stewardLabel) => {
+    const api = {
+      loadChapterAppointments: vi.fn().mockResolvedValue({ rows: [future, settled], nextCursor: null, total: 2 }),
+      loadChapterAppointmentCandidates: vi.fn(),
+      reassignChapterAppointment: vi.fn(),
+    };
+    renderPanel(api, { lang });
+
+    const booking = await screen.findByRole("article", { name: future.memberName });
+    const row = within(booking);
+    expect(row.getByText(type)).toBeVisible();
+    expect(row.getByText(status)).toBeVisible();
+    expect(row.getByText(/10:00/)).toBeVisible();
+    const details = row.getByRole("button", { name: buttonName, expanded: false });
+    const panel = document.getElementById(details.getAttribute("aria-controls"));
+    expect(panel).not.toBeVisible();
+
+    details.focus();
+    fireEvent.click(details);
+    expect(details).toHaveFocus();
+    expect(details).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel).getByText(stewardLabel)).toBeVisible();
+    expect(within(panel).getByText(future.stewardName)).toBeVisible();
+    expect(within(panel).getByText("30 min")).toBeVisible();
+    expect(within(screen.getByRole("article", { name: settled.memberName })).getByRole("button", { expanded: false })).toBeVisible();
+
+    fireEvent.click(details);
+    expect(details).toHaveFocus();
+    expect(details).toHaveAttribute("aria-expanded", "false");
+    expect(panel).not.toBeVisible();
+    expect(api.loadChapterAppointments).toHaveBeenCalledExactlyOnceWith({ cursor: null });
+    expect(api.loadChapterAppointmentCandidates).not.toHaveBeenCalled();
+    expect(api.reassignChapterAppointment).not.toHaveBeenCalled();
+  });
+
   it("renders only localized report-safe fields, the timezone, and true count", async () => {
     const api = {
       loadChapterAppointments: vi.fn().mockResolvedValue({ rows: [future, settled], nextCursor: null, total: 3 }),
@@ -62,13 +135,13 @@ describe("chapter appointment supervision panel", () => {
     expect(await screen.findByText("Darnell Foster")).toBeInTheDocument();
     expect(screen.getByText("Office hours")).toBeInTheDocument();
     expect(screen.getAllByText("30 min")).toHaveLength(2);
-    expect(screen.getByText("Thu, Aug 20, 2026, 10:00 AM ET – Thu, Aug 20, 2026, 10:30 AM ET")).toBeInTheDocument();
+    expect(screen.getByText(/Thu, Aug 20, 2026, 10:00\s*–\s*10:30 AM EDT/)).toBeInTheDocument();
     expect(screen.getByText("Confirmed")).toBeInTheDocument();
     expect(screen.getAllByText("Maria Santos").length).toBeGreaterThan(0);
-    expect(screen.getByText("Eastern — New York (ET)")).toBeInTheDocument();
+    expect(screen.getByText("New York — Eastern Time")).toBeInTheDocument();
     expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Reassign" })).toHaveLength(1);
-    expect(document.body.textContent).not.toMatch(/Private grievance|private\.example|private@example|555-0100/);
+    expect(document.body.textContent).not.toMatch(/Private issue|private\.example|private@example|555-0100/);
   });
 
   it("appends keyset pages and retires Load more at the end", async () => {
@@ -95,7 +168,7 @@ describe("chapter appointment supervision panel", () => {
     const rows = Array.from({ length: 50 }, (_, index) => ({
       ...future,
       id: `appointment-${index}`,
-      memberName: `Member ${index}`,
+      memberName: `Worker ${index}`,
     }));
     const api = {
       loadChapterAppointments: vi.fn().mockResolvedValue({
@@ -130,6 +203,25 @@ describe("chapter appointment supervision panel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Reassign" })).toHaveFocus());
   });
 
+  it("keeps Save reassignment focused while the appointment moves, and moves it once", async () => {
+    // Keep the suite's fixed clock but let animation frames and timeouts run
+    // for real, so the held write spans a real rendering update.
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-12T12:00:00Z") });
+    const api = {
+      loadChapterAppointments: vi.fn().mockResolvedValue({ rows: [future], nextCursor: null, total: 1 }),
+      loadChapterAppointmentCandidates: vi.fn().mockResolvedValue([{ id: "steward-2", name: "Nia Owens" }]),
+      reassignChapterAppointment: vi.fn(async () => ({})),
+    };
+    renderPanel(api);
+    fireEvent.click(await screen.findByRole("button", { name: "Reassign" }));
+    await screen.findByRole("option", { name: "Nia Owens" });
+    const form = screen.getByRole("form", { name: "Reassign one-on-one for Darnell Foster" });
+    fireEvent.change(within(form).getByRole("combobox", { name: "New committee member" }), { target: { value: "steward-2" } });
+    fireEvent.click(within(form).getByRole("checkbox", { name: /I confirm/ }));
+    await expectHeldWriteFocus(api.reassignChapterAppointment, within(form).getByRole("button", { name: "Save reassignment" }));
+    expect(api.reassignChapterAppointment).toHaveBeenCalledTimes(1);
+  });
 
   it("requires a candidate and explicit confirmation, deduplicates submit, and reloads on success", async () => {
     let finishWrite;
@@ -145,10 +237,10 @@ describe("chapter appointment supervision panel", () => {
     expect(await screen.findByRole("option", { name: "Nia Owens" })).toBeInTheDocument();
     const form = screen.getByRole("form", { name: "Reassign one-on-one for Darnell Foster" });
     const save = within(form).getByRole("button", { name: "Save reassignment" });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.change(within(form).getByRole("combobox", { name: "New committee member" }), { target: { value: "steward-2" } });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(within(form).getByRole("checkbox", { name: /I confirm/ }));
     fireEvent.submit(form);
     fireEvent.submit(form);
@@ -157,8 +249,37 @@ describe("chapter appointment supervision panel", () => {
 
     finishWrite({});
     await waitFor(() => expect(api.loadChapterAppointments).toHaveBeenCalledTimes(2));
-    expect(onNotice).toHaveBeenCalledWith("One-on-one reassigned");
+    const appointment = screen.getByRole("article", { name: future.memberName });
+    const receipt = await within(appointment).findByText("One-on-one reassigned");
+    expect(receipt.closest("[aria-live='polite']")).toBeInTheDocument();
+    expect(screen.getAllByText("One-on-one reassigned")).toEqual([receipt]);
+    expect(onNotice).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("button", { name: "Reassign" })).toHaveFocus());
+  });
+
+  it("keeps the Spanish receipt in the appointments panel if the row leaves the refreshed page", async () => {
+    const api = {
+      loadChapterAppointments: vi.fn()
+        .mockResolvedValueOnce({ rows: [future], nextCursor: null, total: 1 })
+        .mockResolvedValueOnce({ rows: [settled], nextCursor: null, total: 1 }),
+      loadChapterAppointmentCandidates: vi.fn().mockResolvedValue([{ id: "steward-2", name: "Nia Owens" }]),
+      reassignChapterAppointment: vi.fn().mockResolvedValue({}),
+    };
+    const { onNotice } = renderPanel(api, { lang: "es" });
+    fireEvent.click(await screen.findByRole("button", { name: "Reasignar" }));
+    await screen.findByRole("option", { name: "Nia Owens" });
+    const form = within(screen.getByRole("form", { name: `Reasignar reunión individual para ${future.memberName}` }));
+    fireEvent.change(form.getByRole("combobox", { name: "Nuevo miembro del comité" }), { target: { value: "steward-2" } });
+    fireEvent.click(form.getByRole("checkbox", { name: /Confirmo/ }));
+    fireEvent.click(form.getByRole("button", { name: "Guardar reasignación" }));
+
+    const newAppointment = await screen.findByRole("article", { name: settled.memberName });
+    const panel = newAppointment.closest("section");
+    const receipt = await within(panel).findByText("Reunión individual reasignada");
+    expect(receipt.closest("[aria-live='polite']")).toBeInTheDocument();
+    expect(newAppointment).not.toContainElement(receipt);
+    expect(screen.queryByRole("article", { name: future.memberName })).not.toBeInTheDocument();
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
   it("keeps the form operable after candidate and write failures", async () => {
@@ -198,7 +319,7 @@ describe("chapter appointment supervision panel", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No se pudieron cargar las reuniones individuales de la campaña.");
     fireEvent.click(screen.getByRole("button", { name: "Intentar de nuevo" }));
-    expect(await screen.findByText("No hay reuniones individuales en la campaña.")).toBeInTheDocument();
+    expect(await screen.findByText(/^No hay reuniones individuales en la campaña\./)).toBeInTheDocument();
   });
 });
 

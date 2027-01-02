@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { READ_DEADLINE_MS } from '../lib/readDeadline';
 vi.mock('./supabase', () => ({ createCapturedSessionRpcClient: vi.fn() }));
-import { arrangePulse, createPulseLayoutSession, layoutWithout, moveLayoutEntry, parsePulseLayout, standardLayoutEntries, type LayoutRpc, type PulseLayoutEntry } from './pulseLayout';
+import { arrangePulse, createPulseLayoutSession, layoutAsRead, layoutKind, layoutWithout, moveLayoutEntry, parsePulseLayout, parseSharedPulseLayouts, repeatPulseSteps, standardLayoutEntries, type LayoutRpc, type PulseLayoutEntry, type PulseStep } from './pulseLayout';
 
 type Call = { name: string; args: Record<string, unknown>; settle: (value: { data: unknown; error: unknown }) => void };
 function serverDouble() {
@@ -147,7 +147,7 @@ describe('Pulse layout session', () => {
     await expect(session.save(b)).rejects.toThrow('Your Pulse layout could not be saved.');
     expect(server.calls).toHaveLength(2);
   });
-  it('a read that starts drops writes queued before it and refuses every write until it lands (r1s1, r2s1)', async () => {
+  it('a read that starts drops writes queued before it and refuses every write until it lands', async () => {
     const server = serverDouble(), session = createPulseLayoutSession(server.client, 'chapter-a', 'vp');
     const first = session.load(); await flush(); server.calls[0]!.settle({ data: read, error: null }); await first;
     const sent = session.save(a); await flush(); const queued = session.save(b);
@@ -178,5 +178,165 @@ describe('Pulse layout session', () => {
     await expect(failing).rejects.toThrow('Your Pulse layout could not be checked.');
     await expect(session.save(a)).rejects.toThrow('Your Pulse layout could not be saved.');
     expect(server.calls).toHaveLength(2);
+  });
+});
+
+describe('shared Pulse layouts (#14614)', () => {
+  const share = '6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f';
+  it('keeps well-formed phone entries, trims names, drops empty shares and refuses a malformed answer', () => {
+    expect(parseSharedPulseLayouts([
+      { share, name: '  Dana Rivera ', entries: [{ key: 'fixed:poll', pinned: true }, { key: 'measure:my_actions', pinned: false }, { key: 'fixed:poll', pinned: false }, { key: 'BAD KEY', pinned: false }] },
+      { share: share.replace('6f', '7f'), name: '', entries: [{ key: 'fixed:week', pinned: 'yes' }] },
+    ])).toEqual([{ share, name: 'Dana Rivera', entries: [{ key: 'fixed:poll', pinned: true }] }]);
+    for (const value of [null, {}, [null], [{ share: 'dana', name: null, entries: [] }], [{ share, name: 7, entries: [] }], [{ share, name: null }]]) {
+      expect(() => parseSharedPulseLayouts(value), JSON.stringify(value)).toThrow('Your Pulse layout sharing could not be checked.');
+    }
+    expect(parsePulseLayout({ ...read, shared: true }).shared).toBe(true);
+    expect(parsePulseLayout(read)).not.toHaveProperty('shared');
+  });
+  it('shares through the bound campaign and hat, verifies the reply, and lists only the phone surface', async () => {
+    const server = serverDouble(), session = createPulseLayoutSession(server.client, 'chapter-a', 'member');
+    const sharing = session.share(true); await flush();
+    expect(server.calls[0]).toMatchObject({ name: 'share_pulse_board', args: { p_chapter_id: 'chapter-a', p_shared: true, p_hat: 'member' } });
+    // A reply that does not match is read back; here the read says it stands.
+    server.calls[0]!.settle({ data: { shared: false }, error: null }); await flush();
+    expect(server.calls[1]).toMatchObject({ name: 'get_pulse_layout', args: { p_chapter_id: 'chapter-a', p_hat: 'member' } });
+    server.calls[1]!.settle({ data: { ...read, shared: true }, error: null }); await expect(sharing).resolves.toBe(true);
+    const stopping = session.share(false); await flush();
+    server.calls[2]!.settle({ data: { shared: false }, error: null }); await expect(stopping).resolves.toBe(false);
+    const listing = session.listShared(); await flush();
+    expect(server.calls[3]).toMatchObject({ name: 'list_shared_pulse_boards', args: { p_chapter_id: 'chapter-a', p_surface: 'phone', p_hat: 'member' } });
+    server.calls[3]!.settle({ data: null, error: { code: '42501', message: 'layout unavailable' } });
+    await expect(listing).rejects.toThrow('Your Pulse layout sharing could not be checked.');
+  });
+  it('tells a refused share from one whose answer was lost', async () => {
+    const lost = { data: null, error: { code: '', message: 'network' }, status: 0 };
+    const server = serverDouble(), session = createPulseLayoutSession(server.client, 'chapter-a', 'member');
+    const refused = session.share(true); await flush();
+    server.calls[0]!.settle({ data: null, error: { code: '42501', message: 'layout unavailable' } });
+    await expect(refused).rejects.toMatchObject({ reason: 'refused' });
+    expect(server.calls).toHaveLength(1);
+    const unchanged = session.share(true); await flush();
+    server.calls[1]!.settle(lost); await flush();
+    server.calls[2]!.settle({ data: read, error: null });
+    await expect(unchanged).rejects.toMatchObject({ reason: 'not-saved' });
+    const unknown = session.share(true); await flush();
+    server.calls[3]!.settle(lost); await flush();
+    server.calls[4]!.settle(lost);
+    await expect(unknown).rejects.toMatchObject({ reason: 'unconfirmed' });
+    const now = session.sharedNow(); await flush();
+    server.calls[5]!.settle({ data: { ...read, shared: true }, error: null });
+    await expect(now).resolves.toBe(true);
+  });
+  it.each(['08006', '57P01', 'PGRST001'])('reads a share back after a dropped database connection (%s)', async (code) => {
+    const server = serverDouble(), session = createPulseLayoutSession(server.client, 'chapter-a', 'member');
+    const sharing = session.share(true); await flush();
+    server.calls[0]!.settle({ data: null, error: { code, message: 'connection lost' }, status: 500 } as never); await flush();
+    expect(server.calls[1]!.name).toBe('get_pulse_layout');
+    server.calls[1]!.settle({ data: { ...read, shared: true }, error: null });
+    await expect(sharing).resolves.toBe(true);
+  });
+});
+
+describe('a layout after cards were withdrawn (#16622)', () => {
+  const at = (key: string, pinned = false) => ({ key, pinned });
+  it('reads as the server answers it: the standard Pulse once its last card is gone, and an empty list as chosen', () => {
+    expect(layoutAsRead([at('a'), at('b', true)], ['b'])).toEqual([at('b', true)]);
+    expect(layoutAsRead([at('a')], ['b'])).toBeNull();
+    expect(layoutAsRead([], ['b'])).toEqual([]);
+    expect(layoutAsRead(null, ['b'])).toBeNull();
+  });
+});
+
+// #16622: what the person pressed is recorded and made again. Lower case is a
+// card, upper case a built chart; w is only on the shared layout, and withdrawn.
+describe('the presses made again on the layout that is saved (#16622)', () => {
+  type Press = string; // 'up k', 'down k', 'add k', 'off k', 'pin k', 'reset'
+  const keyOf = (letter: string) => (letter === letter.toUpperCase() ? `saved:${letter.toLowerCase()}` : `fixed:${letter}`);
+  const at = (letter: string) => ({ key: keyOf(letter), pinned: false }), list = (letters: string) => Array.from(letters, at);
+  const word = (entries: PulseLayoutEntry[] | null | undefined) => (entries ? entries.map(({ key, pinned }) => { const letter = key.slice(6); return `${key.startsWith('saved:') ? letter.toUpperCase() : letter}${pinned ? '*' : ''}`; }).join('') : entries);
+  function press(from: PulseLayoutEntry[], what: Press): PulseStep {
+    const [kind, letter = ''] = what.split(' '), key = keyOf(letter), made = { from, standard: false };
+    if (kind === 'reset') return { ...made, act: { kind: 'whole' }, to: null };
+    if (kind === 'add') return { ...made, act: { kind, key }, to: [...from, at(letter)] };
+    if (kind === 'off') return { ...made, act: { kind, key }, to: layoutWithout(from, key) };
+    if (kind === 'pin') return { ...made, act: { kind, key, pinned: true }, to: from.map((item) => (item.key === key ? { ...item, pinned: true } : item)) };
+    const direction = kind === 'up' ? -1 : 1, to = moveLayoutEntry(from, key, direction, new Set(from.map((item) => item.key)));
+    const peers = to.map((item) => item.key).filter((peer) => layoutKind(peer) === layoutKind(key)), index = peers.indexOf(key);
+    return { ...made, act: { kind: 'move', key, direction, above: peers.slice(0, index).reverse(), below: peers.slice(index + 1) }, to };
+  }
+  const all = [...'abcdkmnqwxABXYQ'].map(keyOf), read = (options = all, customized = true) => ({ customized, options });
+  function onSaved(saved: string, shown: string, presses: Press[], gone = 'w', cards = 'w') {
+    let on = list(shown);
+    const steps: PulseStep[] = [{ act: { kind: 'copy', entries: list(shown).filter(({ key }) => layoutKind(key) === 'card'), cards: list(cards).map(({ key }) => key) }, from: list(saved), standard: false, to: on }];
+    for (const what of presses) { const step = press(on, what); steps.push(step); on = step.to ?? []; }
+    return repeatPulseSteps(steps, read(all.filter((key) => !list(gone).some((item) => item.key === key))));
+  }
+  it.each<[string, string, string, Press[], string]>([
+    ['a built chart above another leaves the cards alone', 'abXY', 'wbaXY', ['up Y'], 'abYX'],
+    ['an added card keeps its move to the top', 'ab', 'wab', ['add c', 'up c', 'up c', 'up c'], 'cab'],
+    ['the lower card of two moved up', 'axb', 'wab', ['add c', 'up b'], 'baxc'],
+    ['the upper card of two moved down', 'axb', 'wab', ['add c', 'down a'], 'xbac'],
+    ['an Add leaves the order alone', 'aqb', 'wba', ['add n'], 'aqbn'],
+    ['a card already on the asked side stays', 'kxa', 'wak', ['up k', 'add n'], 'kxan'],
+    ['taken off, and pinned', 'aqb', 'wba', ['off b', 'pin a'], 'a*q'],
+    ['the passed card is gone: before the nearest one below', 'xbk', 'wakb', ['down k', 'up k', 'up k', 'add n'], 'xkbn'],
+    ['up and down again changes nothing, and the Add stays', 'kab', 'wabk', ['add n', 'up k', 'down k'], 'kabn'],
+  ])('%s', (_name, saved, shown, presses, wanted) => { expect(word(onSaved(saved, shown, presses, _name.startsWith('the passed') ? 'wa' : 'w')?.entries)).toBe(wanted); });
+  it('says when a moved card is there but has no neighbour left, and forgets it once a later move finds one', () => {
+    expect(onSaved('axb', 'w', ['add c', 'up c'])).toMatchObject({ entries: list('axbc'), unplaced: true });
+    expect(onSaved('axb', 'wa', ['add c', 'up c', 'up c'])).toMatchObject({ entries: list('caxb'), unplaced: false });
+    expect(onSaved('axb', 'wc', ['up c'])).toBeNull();
+  });
+  it('makes nothing again when only a copy with no card left, or nothing at all, would come of it', () => {
+    expect(onSaved('ab', 'w', [])).toBeNull();
+    expect(onSaved('ab', 'wn', ['off n'], 'w', 'wn')).toBeNull();
+    expect(onSaved('ab', 'wab', ['add n', 'off n'])).toBeNull();
+    expect(repeatPulseSteps([], read())).toBeNull();
+    // Every card of the change was withdrawn: this would leave an empty Pulse.
+    expect(repeatPulseSteps([press(list('wa'), 'off a')], read([keyOf('a')]))).toBeNull();
+  });
+  it('gives the Undo of the last press: the layout before it, and the saved one for a copy and the standard set', () => {
+    const add = press(list('ab'), 'add c'), off = press(add.to!, 'off a');
+    expect(word(repeatPulseSteps([add, off], read())!.back)).toBe('abc');
+    expect(word(repeatPulseSteps([add, press(add.to!, 'reset')], read())!.back)).toBe('ab');
+    expect(word(onSaved('ab', 'wn', [], '', 'wn')!.back)).toBe('ab');
+    // On the standard set, Undo goes back to the standard set and not to a list of it.
+    expect(repeatPulseSteps([{ ...press(list('ab'), 'off a'), standard: true }], read(all, false))).toMatchObject({ entries: list('b'), back: null });
+    // The read decides that, not what was on screen at the press: the own layout may have lost its last card since.
+    const shared: PulseStep = { act: { kind: 'copy', entries: list('m'), cards: [keyOf('m')] }, from: list('wX'), standard: false, to: list('mX') };
+    expect(repeatPulseSteps([shared], read([keyOf('m'), keyOf('X')], false))).toMatchObject({ entries: list('mX'), back: null });
+    expect(repeatPulseSteps([shared], read([keyOf('m'), keyOf('X')]))).toMatchObject({ entries: list('mX'), back: list('X') });
+    expect(repeatPulseSteps([{ ...shared, from: [], to: list('m') }], read())).toMatchObject({ entries: list('m'), back: [] });
+    expect(repeatPulseSteps([press(list('w'), 'reset')], read([keyOf('m')], false))).toBeNull();
+    // Undone: the copy before it stands, with its own Undo.
+    const copy: PulseStep = { act: { kind: 'copy', entries: list('m'), cards: [keyOf('m')] }, from: list('ab'), standard: false, to: list('m') };
+    const second: PulseStep = { act: { kind: 'copy', entries: list('n'), cards: [keyOf('n')] }, from: list('m'), standard: false, to: list('n') };
+    expect(repeatPulseSteps([copy, second, { act: { kind: 'whole' }, from: list('n'), standard: false, to: list('m') }], read())).toMatchObject({ steps: [copy], entries: list('m'), back: list('ab') });
+  });
+  const orders = (keys: string[]): string[][] => (keys.length < 2 ? [keys] : keys.flatMap((key) => orders(keys.filter((other) => other !== key)).map((rest) => [key, ...rest])));
+  it('puts the moved card on the side it was moved to, and moves no other card, on every small layout', () => {
+    let checked = 0;
+    for (const shown of ['abc', 'abXY']) for (const letter of shown) for (const way of ['up', 'down']) {
+      const step = press(list(shown), `${way} ${letter}`);
+      if (step.to === step.from || step.act.kind !== 'move') continue;
+      const passed = way === 'up' ? step.act.below[0]! : step.act.above[0]!, letters = [...shown, 'q', 'Q'];
+      for (let pick = 1; pick < 1 << letters.length; pick += 1) for (const order of orders(letters.filter((_, index) => (pick >> index) % 2 === 1).slice(0, 5))) {
+        const saved = order.join(''), copy: PulseStep = { act: { kind: 'copy', entries: list('w'), cards: [keyOf('w')] }, from: list(saved), standard: false, to: list(shown) };
+        const made = repeatPulseSteps([copy, step], read(all.filter((key) => key !== keyOf('w'))));
+        const result = made ? made.entries! : list(saved), keys = result.map(({ key }) => key), key = keyOf(letter);
+        checked += 1;
+        if (saved !== shown) expect(keys.filter((other) => other !== key)).toEqual(list(saved).map((item) => item.key).filter((other) => other !== key));
+        if (keys.includes(key) && keys.includes(passed)) expect(keys.indexOf(key) < keys.indexOf(passed)).toBe(way === 'up');
+      }
+    }
+    expect(checked).toBeGreaterThan(5000);
+  });
+  it('gives exactly what was on screen when it is made on the layout it came from', () => {
+    for (const presses of [['up Y', 'down a', 'add c', 'up c'], ['off b', 'pin a', 'up X'], ['down X', 'add n', 'off a']]) {
+      let on = list('aXbYd'); const steps = presses.map((what) => { const step = press(on, what); on = step.to!; return step; });
+      const usable = steps.filter((step) => step.to !== step.from);
+      expect(word(repeatPulseSteps(usable, read())!.entries)).toBe(word(on));
+    }
   });
 });

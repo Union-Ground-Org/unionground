@@ -35,6 +35,16 @@ describe("organization export schedule endpoint", () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it("refuses a non-GET request before any cron work even with the bearer", async () => {
+    process.env.CRON_SECRET = "cron-secret";
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const res = response();
+    await handler({ method: "POST", headers: { host: "unionground.org", ...CRON_TICK } }, res);
+    expect(res.statusCode).toBe(405);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   // BUG-UG-EXPORT-API-TEST-ACCEPTS-UNAUTHENTICATED-CRON-20261020: the cron
   // marker is a client-suppliable header, so it never authenticates alone.
   // BUG-UG-EIGHT-SCHEDULED-ROUTES-REFUSE-REAL-VERCEL-CRON-TICKS-20261117:
@@ -58,7 +68,7 @@ describe("organization export schedule endpoint", () => {
     const fetchMock = vi.fn(async () => { throw new Error("no network work is allowed for a refused caller"); });
     vi.stubGlobal("fetch", fetchMock);
     const res = response();
-    await handler({ method: "GET", headers: { host: "app.unionground.invalid", ...headers } }, res);
+    await handler({ method: "GET", headers: { host: "demo.example.com", ...headers } }, res);
     expect(res.statusCode).toBe(401);
     expect(res.payload).toEqual({ ok: false, error: "unauthorized" });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -69,7 +79,7 @@ describe("organization export schedule endpoint", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const res = response();
-    await handler({ method: "GET", headers: { host: "app.unionground.invalid", "x-vercel-cron": "1", authorization: "Bearer " } }, res);
+    await handler({ method: "GET", headers: { host: "demo.example.com", "x-vercel-cron": "1", authorization: "Bearer " } }, res);
     expect(res.statusCode).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -84,20 +94,15 @@ describe("organization export schedule endpoint", () => {
       SAMPLE_SUPABASE_URL: "https://sample.example.supabase.co",
       SAMPLE_SUPABASE_SERVICE_ROLE_KEY: "sample-secret",
     });
-    const fetchMock = vi.fn(async (url, options) => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ processed: 3 }),
-      text: async () => JSON.stringify({ processed: 3 }),
-      url,
-      options,
-    }));
+    const fetchMock = vi.fn(async (url) => Response.json(
+      url.endsWith("/rpc/claim_organization_export_deliveries") ? [] : { processed: 3 },
+    ));
     vi.stubGlobal("fetch", fetchMock);
     const res = response();
     await handler({
       method: "GET",
       headers: {
-        host: "app.unionground.invalid",
+        host: "demo.example.com",
         ...CRON_TICK,
       },
     }, res);
@@ -128,7 +133,7 @@ describe("organization export schedule endpoint", () => {
     await handler({
       method: "GET",
       headers: {
-        host: "app.unionground.invalid",
+        host: "demo.example.com",
         ...CRON_TICK,
       },
     }, res);
@@ -156,7 +161,7 @@ describe("organization export schedule endpoint", () => {
     await handler({
       method: "GET",
       headers: {
-        host: "app.unionground.invalid",
+        host: "demo.example.com",
         ...CRON_TICK,
       },
     }, res);
@@ -169,7 +174,7 @@ describe("organization export schedule endpoint", () => {
 // REQ-UG-SCHEDULED-EXPORTS-PARITY-20261001: queued email and SFTP runs are
 // settled every tick instead of staying queued.
 describe("organization export delivery worker", () => {
-  const CRON = { host: "app.unionground.invalid", ...CRON_TICK };
+  const CRON = { host: "demo.example.com", ...CRON_TICK };
   const BASE_ENV = {
     CRON_SECRET: "cron-test-secret-xxxxxxxxxxxxxxxxxxxxxxxx",
     VITE_SUPABASE_URL: "https://production-example.supabase.co",
@@ -195,7 +200,9 @@ describe("organization export delivery worker", () => {
       calls.push({ url, body, headers: options?.headers });
       if (url.endsWith("/rpc/run_due_organization_coordination_exports")) return reply({ processed: 1 });
       if (url.endsWith("/rpc/claim_organization_export_deliveries")) return claimFails ? reply({}, 500) : reply(queue.splice(0, body.p_limit));
-      if (url.endsWith("/rpc/complete_organization_export_delivery")) return reply({ ok: true });
+      if (url.endsWith("/rpc/complete_organization_export_delivery")) {
+        return reply({ runId: body.p_run_id, status: body.p_status });
+      }
       if (url === "https://api.resend.com/emails") return reply({ id: "email-1" }, resendOk ? 200 : 502);
       throw new Error(`unexpected ${url}`);
     });
@@ -233,7 +240,7 @@ describe("organization export delivery worker", () => {
       }
       if (url.endsWith("/rpc/complete_organization_export_delivery")) {
         clock += rpcMs;
-        return reply({ ok: true });
+        return reply({ runId: body.p_run_id, status: body.p_status });
       }
       if (url === "https://api.resend.com/emails") {
         clock += emailMs;
@@ -317,7 +324,7 @@ describe("organization export delivery worker", () => {
     // The backend is used only as an approved pair (api/_lib/providerBoundary.js),
     // so the notice's one link is that pair's own portal sign-in page.
     expect(emails[0].body.text.match(/https?:\/\/\S+/g)).toEqual(["https://app.unionground.test/m/coordination"]);
-    expect(emails[0].body.text).not.toContain("unionground.net");
+    expect(emails[0].body.text).not.toContain("unionground.org");
     expect(emails[0].body.text).toContain("no contiene los datos exportados");
     expect(emails[0].body).not.toHaveProperty("attachments");
     expect(completions(calls)).toEqual([

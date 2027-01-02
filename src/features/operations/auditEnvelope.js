@@ -155,6 +155,7 @@ export const AUDIT_EVENT_TYPES = Object.freeze({
     "case.created",
     "case.status_changed",
     "case.step_advanced",
+    "case.step_taken_back",
     "case.assigned",
     "case.restricted",
     "case.exported",
@@ -192,6 +193,9 @@ export const AUDIT_EVENT_TYPES = Object.freeze({
     "case.note_mentioned",
     "case.procedure_starter_loaded",
     "case.renamed",
+    "case.information_request_logged",
+    "case.information_request_answered",
+    "case.information_request_withdrawn",
   ]),
   messages: Object.freeze([
     "message.sent",

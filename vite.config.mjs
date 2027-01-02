@@ -11,9 +11,14 @@ import { publicRouteMetadataPlugin } from "./scripts/public-route-metadata.mjs";
 import { memberShellPreloadPlugin } from "./scripts/member-shell-build.mjs";
 import { appCodeSplitting, catalogueChunkGuardPlugin } from "./scripts/lib/app-chunks.mjs";
 import { legalPendingManifestPlugin } from "./scripts/lib/legal-pending-manifest.mjs";
+import { deferredEnglishPlugin } from "./scripts/lib/deferred-english.mjs";
+import { publicSpanishPlugin } from "./scripts/lib/public-spanish.mjs";
+import { sourceNotesPlugin } from "./scripts/lib/source-notes.mjs";
+import { publishedFingerprintsPlugin } from "./scripts/lib/published-fingerprints.mjs";
 import { runtimeConfigForRequest, serializeRuntimeConfig } from "./api/_lib/runtimeConfig.js";
 import { withOperator } from "./api/_lib/operator.js";
 import { validateBrowserEnvironmentKeys, validateBrowserProviderEnvironment } from "./src/lib/providerContract.js";
+import { applyBrandName } from "./src/lib/shared-core/brand.js";
 import { brandPlugin, resolveWebBrand } from "./scripts/lib/brand-vite-plugin.mjs";
 
 // The stylesheet transform only runs in builds and the dev server. Keeping
@@ -24,6 +29,7 @@ import { brandPlugin, resolveWebBrand } from "./scripts/lib/brand-vite-plugin.mj
 // again after switching from test to build mode.
 const { routeStylesPlugin } = await import(new URL("./scripts/lib/route-styles.mjs", import.meta.url).href);
 const { criticalFullStylesPlugin } = await import(new URL("./scripts/lib/critical-full-styles.mjs", import.meta.url).href);
+const { jsqrWithoutKanjiTablePlugin } = await import(new URL("./scripts/lib/jsqr-without-kanji-table.mjs", import.meta.url).href);
 
 function localCommit() {
   try {
@@ -164,10 +170,20 @@ export default defineConfig(({ mode, command }) => {
       },
     },
     legalPendingManifestPlugin(),
+    // check-in codes are ASCII; builds drop jsQR's Kanji-mode table.
+    !process.env.VITEST && jsqrWithoutKanjiTablePlugin(),
     // Tests read src/styles.css whole; builds and the dev server split it
     // into a critical sheet and per-route sheets (scripts/lib/route-styles.mjs).
     !process.env.VITEST && routeStylesPlugin(),
     !process.env.VITEST && catalogueChunkGuardPlugin(),
+    // A production build defers the English words only lazy views
+    // read; everywhere else (the dev server, the tests) its module is empty.
+    deferredEnglishPlugin(),
+    // A build gives a public page only its own Spanish.
+    publicSpanishPlugin(),
+    // How a source was taken and checked stays in our files; pages show the source itself.
+    !process.env.VITEST && sourceNotesPlugin(),
+    !process.env.VITEST && publishedFingerprintsPlugin(),
     mode === 'test' && (process.env.VITE_E2E_HARNESS === '1' || process.env.VITE_VISUAL_AUDIT === '1') && {
       name: 'isolated-assurance-fixtures',
       enforce: 'pre',
@@ -193,10 +209,25 @@ export default defineConfig(({ mode, command }) => {
       enforce: "pre",
       resolveId(id) {
         // These platform boundaries must be explicitly mocked by root tests.
-        if (["@expo/vector-icons", "@react-native-masked-view/masked-view", "expo-blur", "expo-crypto", "expo-linear-gradient", "expo-router", "react-native", "react-native-safe-area-context", "react-native-screens/experimental", "react-native-svg", "react-native-url-polyfill/auto"].includes(id)) return id;
+        // A literal dynamic import counts too: Vite resolves it when it
+        // transforms the importing file. tests/root-phone-package-imports.test.js
+        // fails when a file root tests load needs a package missing here.
+        if (["@expo/vector-icons", "@react-native-masked-view/masked-view", "expo-blur", "expo-crypto", "expo-linear-gradient", "expo-router", "expo-router/build/react-navigation/core/NavigationContext", "expo-sharing", "react-native", "react-native-safe-area-context", "react-native-screens/experimental", "react-native-svg", "react-native-url-polyfill/auto"].includes(id)) return id;
       },
     },
     brandPlugin(brand, { root: process.cwd() }),
+    // The two word-splitting plugins above read the catalogue from disk, after
+    // the brand plugin has passed, so their text takes the build's name here.
+    !brand.official && {
+      name: "brand-in-split-words",
+      enforce: "post",
+      transform(code, id) {
+        const file = id.split("?")[0];
+        if (!file.includes("/src/lib/i18n") && !file.includes("virtual:ug-english/")) return null;
+        const next = applyBrandName(code, brand.name);
+        return next === code ? null : { code: next, map: null };
+      },
+    },
     react(),
     runtimeConfigPlugin(mode),
     {

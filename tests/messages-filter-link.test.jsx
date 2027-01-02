@@ -6,10 +6,12 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 
-function show() {
+function show({ alt = false, desktop = false, lang = "en" } = {}) {
   render(
-    <LanguageProvider lang="en">
+    <LanguageProvider lang={lang}>
       <MessagesView
+        alt={alt}
+        desktop={desktop}
         data={{ member: { id: "member-1" }, conversations: [], broadcasts: [], product: { spaces: [], documents: [] } }}
         onSendMessage={vi.fn().mockResolvedValue({})}
         onReadConversation={vi.fn().mockResolvedValue(null)}
@@ -29,6 +31,19 @@ afterEach(() => {
 });
 
 describe("the Messages filter link", () => {
+  it.each([
+    [false, true, "en"],
+    [true, true, "es"],
+    [false, false, "es"],
+    [true, false, "en"],
+  ])("shows the first empty inbox with no layout chooser in front of it (alt %s, desktop %s, %s)", (alt, desktop, lang) => {
+    show({ alt, desktop, lang });
+    expect(screen.getByText(t(lang, "inbox.directEmpty"))).toBeVisible();
+    // #13571 retired the first-visit chooser; the layout is chosen in Settings.
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("opens the Announcements filter from ?filter=announcement", async () => {
     window.history.replaceState({}, "", "/m/messages?filter=announcement");
     show();

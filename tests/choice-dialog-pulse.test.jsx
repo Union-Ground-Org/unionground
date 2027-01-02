@@ -4,6 +4,9 @@ import { ChoiceDialog } from "../src/components/Dialogs.jsx";
 import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const PULSE = {
   id: "p1",
   kind: "pulse",
@@ -32,7 +35,7 @@ async function submitPulseAnswer(item, props) {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
   });
-  expect(screen.getByRole("status")).toHaveTextContent("Answer in!");
+  expect(screen.getByText(SPOKEN)).toHaveTextContent("Answer in!");
   return view;
 }
 
@@ -67,7 +70,7 @@ describe("choice dialog — pulse anonymity + celebration", () => {
     renderDialog({ ...PULSE, kind: "ballot", receiptCode: "SG-AAAA-BBBB" });
     expect(screen.queryByRole("button", { name: "Submit vote" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/your vote is final/i);
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(/your vote is final/i);
   });
 
   it("celebrates after a pulse answer lands, then self-dismisses", async () => {
@@ -80,7 +83,7 @@ describe("choice dialog — pulse anonymity + celebration", () => {
     });
     expect(onSubmit).toHaveBeenCalledWith("a");
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent("Answer in!");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Answer in!");
     act(() => vi.advanceTimersByTime(1800));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -160,5 +163,34 @@ describe("choice dialog — pulse celebration timer survives parent rerenders", 
     act(() => vi.advanceTimersByTime(2000));
     expect(first).not.toHaveBeenCalled();
     expect(second).not.toHaveBeenCalled();
+  });
+});
+
+// BUG-UNIONGROUND-PULSE-ANSWER-DIALOG-HIDES-THE-QUESTION-20261125 (#10083, seed
+// walk 28): Home's Answer opened the pulse dialog with its title, "Select the
+// best answer" and the answers, but never the question. Fictional pulse only.
+describe("choice dialog — the pulse question heads its answers (#10083)", () => {
+  const question = {
+    en: "What most often keeps you from a training you signed up for?",
+    es: "¿Qué le impide con más frecuencia ir a una capacitación en la que se inscribió?",
+  };
+  it.each([
+    ["en", "Select the best answer"],
+    ["es", "Selecciona la mejor respuesta"],
+  ])("names the answer group with the question, and keeps the prompt only when there is none (%s)", (lang, prompt) => {
+    const pulse = { ...PULSE, title: "Training access consultation", body: `  ${question[lang]}  ` };
+    const view = render(<LanguageProvider lang={lang}><ChoiceDialog item={pulse} onClose={vi.fn()} onSubmit={vi.fn()} /></LanguageProvider>);
+    const group = screen.getByRole("group", { name: question[lang] });
+    expect(group.querySelector("legend")).toHaveTextContent(question[lang]);
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    view.unmount();
+
+    const blank = render(<LanguageProvider lang={lang}><ChoiceDialog item={{ ...PULSE, body: "   " }} onClose={vi.fn()} onSubmit={vi.fn()} /></LanguageProvider>);
+    expect(screen.getByRole("group", { name: prompt })).toBeInTheDocument();
+    blank.unmount();
+
+    // A ballot's body describes it rather than asking; its prompt is unchanged.
+    render(<LanguageProvider lang={lang}><ChoiceDialog item={{ ...PULSE, kind: "ballot", body: question[lang] }} onClose={vi.fn()} onSubmit={vi.fn()} /></LanguageProvider>);
+    expect(screen.queryByRole("group", { name: question[lang] })).not.toBeInTheDocument();
   });
 });

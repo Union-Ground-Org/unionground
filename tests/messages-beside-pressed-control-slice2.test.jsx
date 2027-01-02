@@ -57,7 +57,8 @@ describe("a campaign draft that fails to save (W4-12)", () => {
     fireEvent.change(title, { target: { value: "Updated contract vote" } });
     const save = within(edit).getByRole("button", { name: en["campaigns.saveDraft"] });
     fireEvent.click(save);
-    expect(saveDraft).toHaveBeenCalledTimes(1);
+    // The save reads what is stored first.
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(1));
 
     const newCampaign = screen.getByRole("button", { name: en["campaigns.new"] });
     expect(newCampaign).toHaveAttribute("aria-busy", "true");

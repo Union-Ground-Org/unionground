@@ -1,0 +1,89 @@
+/* The signed-in website's one motion set, in the workspace layout's layout, which the workspace layout and
+   this theme share. Rebuilt from the
+   Fernly dashboard in CSS and View Transitions, no animation library: a view's
+   cards rise in with a short stagger on every switch to it, cards lift on
+   pointer hover and keyboard focus, buttons press down, and on a tab switch the
+   selected tab's pill slides to the new tab while the leaving view fades.
+   Loaded lazily by src/lib/viewMotion.js. Timings are the --sg-motion-* tokens
+   in src/sg-tokens.css. Transform and opacity only, so the work stays on the
+   compositor. Under Reduce Motion nothing here moves: the rises sit behind
+   no-preference, the universal guard in src/styles.css cancels animations and
+   transitions, and the reduce block at the end resets the lifts and presses.
+   The alternate shell keeps its own motion.
+
+   src/lib/viewMotion.js finds a view's cards (a class that names a card, or
+   the outermost card-sized surface) and marks them data-sg-card; a card
+   inside a card moves with its parent. The rules sit under #main-content or an explicit motion scope (the Kit frames)
+   so the shared rise wins over a page's own mount rise whatever order the
+   sheets load in. */
+
+/* ── Cards rise in (src/lib/viewMotion.js sets data-sg-rise and --view-rise-i) ──
+   Two identical keyframes, alternated, restart the rise on every switch
+   without a forced layout. A card waits at most the theme's staggerTotal.
+   A transform on a card makes it the containing block of everything fixed
+   inside it, which is then placed against the card instead of the screen. So
+   a card that holds anything fixed never rises, lifts or carries a transform
+   transition, live, even when that thing appears after the card was marked:
+   a dialog drawn in place, modal or not (a confirmation, a task cell's menu,
+   the task calendar's day popover); anything positioned fixed by its own
+   style (Tasks' drag clone and popovers); and a notice pinned to the
+   viewport (--toast-viewport-top). A page canvas as tall as the screen is
+   never a card (src/lib/viewMotion.js). */
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-rise]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])) {
+    animation-duration: var(--sg-motion-duration-rise);
+    animation-timing-function: var(--sg-motion-ease-emphasized);
+    animation-fill-mode: backwards;
+    animation-delay: min(calc(var(--view-rise-i, 0) * var(--sg-motion-stagger-rise)), var(--sg-motion-stagger-arrive-total));
+  }
+  .sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-rise="a"]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])) { animation-name: sg-view-rise-a; }
+  .sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-rise="b"]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])) { animation-name: sg-view-rise-b; }
+}
+@keyframes sg-view-rise-a { from { opacity: 0; transform: translateY(var(--sg-motion-distance-rise)); } }
+@keyframes sg-view-rise-b { from { opacity: 0; transform: translateY(var(--sg-motion-distance-rise)); } }
+
+/* ── Cards lift, buttons press ─────────────────────────── */
+.sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-card]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])) {
+  transition: transform var(--sg-motion-duration-default) var(--sg-motion-ease-standard);
+}
+.sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-card]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])):hover,
+.sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-card]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])):has(:focus-visible) {
+  transform: translateY(calc(-1 * var(--sg-motion-distance-lift)));
+}
+.sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) .sg-button:not(:disabled, [aria-disabled="true"]) {
+  transition: transform var(--sg-motion-duration-quick) var(--sg-motion-ease-standard);
+}
+.sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) .sg-button:not(:disabled, [aria-disabled="true"]):active {
+  transform: scale(var(--sg-motion-scale-press));
+}
+
+/* ── The tab switch (src/lib/viewMotion.js runTabSwitch) ──
+   Only while a switch runs: the pill slides without a bounce, the leaving view
+   fades out as the new one fades in, and clicks pass straight through the
+   transition to the page, so motion never delays input. A browser without
+   View Transitions switches at once. */
+:root[data-sg-tab-switch]:has(.sg-app[data-fern-layout]:not(.ugalt))::view-transition {
+  pointer-events: none;
+}
+:root[data-sg-tab-switch]:has(.sg-app[data-fern-layout]:not(.ugalt))::view-transition-old(root) {
+  animation: sg-fade-out var(--sg-motion-duration-leave) var(--sg-motion-ease-standard) both;
+}
+:root[data-sg-tab-switch]:has(.sg-app[data-fern-layout]:not(.ugalt))::view-transition-new(root) {
+  animation: sg-fade var(--sg-motion-duration-leave) var(--sg-motion-ease-standard) both;
+}
+:root[data-sg-tab-switch]:has(.sg-app[data-fern-layout]:not(.ugalt))::view-transition-group(sg-tab-pill) {
+  animation-duration: var(--sg-motion-duration-tab-pill);
+  animation-timing-function: var(--sg-motion-ease-standard);
+}
+
+/* Reduce Motion: no lift and no press (the guard in src/styles.css already
+   stops the rises and transitions). Same selectors, later in the file. */
+@media (prefers-reduced-motion: reduce) {
+  .sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-card]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])):hover,
+  .sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) [data-sg-card]:not(:has([aria-modal="true"], [role="dialog"], [style*="position: fixed"], [style*="position:fixed"], [style*="--toast-viewport-top"])):has(:focus-visible) {
+    transform: none;
+  }
+  .sg-app[data-fern-layout]:not(.ugalt) :is(#main-content, [data-sg-motion-scope]) .sg-button:not(:disabled, [aria-disabled="true"]):active {
+    transform: none;
+  }
+}

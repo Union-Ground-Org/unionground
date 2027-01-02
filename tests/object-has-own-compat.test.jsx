@@ -123,7 +123,7 @@ describe("web bootstrap without the native static method", () => {
       const { AuthScreen } = await import("../src/components/AuthScreen.jsx");
       const { LanguageProvider } = await import("../src/lib/LanguageContext.jsx");
       const client = { auth: { setSession: vi.fn(), signInWithPasskey: vi.fn() } };
-      return { App: () => <LanguageProvider lang={lang}><AuthScreen client={client} lang={lang} /></LanguageProvider> };
+      return { opensPublicPage: () => false, App: () => <LanguageProvider lang={lang}><AuthScreen client={client} lang={lang} /></LanguageProvider> };
     });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

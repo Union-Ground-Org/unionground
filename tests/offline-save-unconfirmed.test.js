@@ -1,15 +1,15 @@
-//  W2-1 (split from; its final r3s1/r4s1): a shared save that fails
+// A shared save that fails
 // with a network error once the request may have left says it could not be
 // confirmed and asks the person to check before sending again. It never says
 // "not saved" (a committed reply would then be sent twice) and never shows the
 // browser's "Failed to fetch".
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isUnconfirmedWrite, mutationFailureNotice } from "../src/App.jsx";
+import { mutationFailureNotice } from "../src/App.jsx";
 import { catalogue, t } from "../src/lib/i18n.js";
-import { sendMemberMessage, startMemberConversation } from "../src/lib/memberApi.js";
-import { MemberApiError } from "../src/lib/memberApiError.js";
-import { isOfflineError, isRequestTimeoutError } from "../src/lib/outbox.js";
+import { coordinatorAddCaseNote, isFormChangedSinceReview, scheduleMemberMessage, sendMemberMessage, signMemberForm, startMemberConversation, submitForm } from "../src/lib/memberApi.js";
+import { MemberApiError, withSoftRpcDeadline } from "../src/lib/memberApiError.js";
+import { isConfirmedRefusal, isOfflineError, isRequestTimeoutError, isUnansweredWrite } from "../src/lib/outbox.js";
 import { memberMutationResources } from "../src/lib/memberSessionLoader.js";
 import { createSessionBoundDataClient } from "../src/lib/sessionBoundDataClient.js";
 // Union Ground has no member PIN step-up; the extracted handlers still take the slot.
@@ -33,9 +33,9 @@ describe("the save-failure sentence", () => {
     expect(mutationFailureNotice(tr, Object.assign(new Error("x"), { name: "TimeoutError" }), null)).toBe(en["error.requestTimedOut"]);
   });
 
-  it("the banner no longer promises that every save will sync", () => {
-    expect(en["offline.banner"]).toMatch(/Some changes will sync .*others need a connection/);
-    expect(es["offline.banner"]).toMatch(/Algunos cambios .*otros necesitan conexión/);
+  it("the banner names examples of changes that can wait and actions that need a connection", () => {
+    expect(en["offline.banner"]).toMatch(/You're offline\..*RSVPs and profile edits can wait.*Booking one-on-ones and voting need a connection/);
+    expect(es["offline.banner"]).toMatch(/Sin conexión\..*confirmaciones de asistencia y los cambios de perfil pueden quedar pendientes.*Para reservar reuniones individuales o votar necesitas conexión/);
   });
 });
 
@@ -86,7 +86,7 @@ describe("the message handlers after a lost answer", () => {
     "setStepUpOpen", "setNotice", "mutationFailureNotice", "tr", "refresh", "captureProductAction", "captureSanitizedDiagnostic", "setDataError",
     "isRequestTimeoutError", "learningToastAction", "learningPeriod", "captureDemoAction", "view", "session", "data", "patchConversation",
     "conversationDateLabel", "lang", "memberMutationResources", "sendMemberMessage", "startMemberConversation", "sessionDataClient",
-    "memberLoaderRef", "setData", "isUnconfirmedWrite"];
+    "memberLoaderRef", "setData", "isUnansweredWrite", "sharedPersonaSession"];
   function build(answer, { enqueued = false } = {}) {
     const state = { notices: [], refreshes: [], conversation: { id: "c1", preview: "Hello", messages: [{ id: "m0", body: "Hello", created_at: "2026-11-22T12:00:00Z" }] } };
     const rpc = vi.fn(async () => answer);
@@ -97,8 +97,8 @@ describe("the message handlers after a lost answer", () => {
       { run: (fn) => fn(), wait: (value) => value, assertCurrent: () => {} }, false, { current: { user: { id: "member" } } },
       isOfflineError, async () => enqueued, isStepUpRequired, () => {}, () => {}, (notice) => state.notices.push(notice), mutationFailureNotice,
       tr, refresh, () => {}, () => {}, () => {}, isRequestTimeoutError, () => null, null, () => {}, "messages", { user: { id: "member" } },
-      { member: { fullName: "Member" } }, (_id, change) => { state.conversation = change(state.conversation); }, () => "now", "en",
-      memberMutationResources, sendMemberMessage, startMemberConversation, client, { current: null }, () => {}, isUnconfirmedWrite);
+      { member: { fullName: "Worker" } }, (_id, change) => { state.conversation = change(state.conversation); }, () => "now", "en",
+      memberMutationResources, sendMemberMessage, startMemberConversation, client, { current: null }, () => {}, isUnansweredWrite, false);
     return { state, rpc, refresh, ...made };
   }
   const lost = { data: null, error: { message: "TypeError: Failed to fetch", details: "", hint: "", code: "" } };
@@ -109,6 +109,81 @@ describe("the message handlers after a lost answer", () => {
     expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(state.refreshes[0]).toEqual({ resources: memberMutationResources("sendMemberMessage"), bubbles: 1 });
+  });
+
+  // #15727: a send that took too long got no answer either.
+  it.each([["a reply", "sendMemberMessage"], ["a new conversation", "startMemberConversation"]])("%s that timed out: says to check, never to try again, and reloads", async (_kind, resource) => {
+    const { state, refresh, handleSendMemberMessage, handleStartMemberConversation } = build({ data: null, error: { message: "TimeoutError: signal timed out", details: "", hint: "", code: "" } });
+    const send = resource === "sendMemberMessage" ? handleSendMemberMessage("c1", "See you at the meeting") : handleStartMemberConversation("First question");
+    await expect(send).rejects.toThrow();
+    expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(refresh).toHaveBeenCalledWith(expect.anything(), memberMutationResources(resource));
+  });
+
+  // A gateway can answer 502 or 504 after the message was stored (#15727).
+  it.each([502, 504])("a reply a gateway answered with %i: says to check, and reloads", async (status) => {
+    const { state, refresh, handleSendMemberMessage } = build({ data: null, status, error: { message: "upstream request timeout" } });
+    await expect(handleSendMemberMessage("c1", "See you at the meeting")).rejects.toMatchObject({ status });
+    expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  // The database connection was lost around the commit: the code says so, and
+  // proves nothing about the message (#16195).
+  it.each([[503, "PGRST001"], [503, "57P01"], [500, "08006"]])("a reply answered with %i and %s: says to check, and reloads", async (status, code) => {
+    const { state, refresh, handleSendMemberMessage } = build({ data: null, status, error: { message: "Database client error", details: "", hint: "", code } });
+    await expect(handleSendMemberMessage("c1", "See you at the meeting")).rejects.toMatchObject({ status, code });
+    expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["P0002", "conversation not found"],
+    ["55P03", "could not obtain lock on row"],
+    ["55000", "object not in prerequisite state"],
+    ["55006", "object in use"],
+    ["54000", "limit reached"],
+    ["57014", "canceling statement due to statement timeout"],
+  ])("a database refusal %s that travels as a 500 keeps its code and stays a refusal", async (code, message) => {
+    const { refresh, handleSendMemberMessage } = build({ data: null, status: 500, error: { message, details: "", hint: "", code } });
+    const failure = await handleSendMemberMessage("c1", "See you at the meeting").catch((error) => error);
+    expect(failure.code).toBe(code);
+    expect(failure.status).toBeUndefined();
+    expect(isConfirmedRefusal(failure)).toBe(true);
+    expect(isUnansweredWrite(failure)).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("a soft deadline leaves the message request running and reloads instead of confirming refusal", async () => {
+    let finish;
+    const request = new Promise((resolve) => { finish = resolve; });
+    const { state, refresh, handleSendMemberMessage } = build(await withSoftRpcDeadline(request, 0));
+    const failure = await handleSendMemberMessage("c1", "Still sending").catch((error) => error);
+    finish({ data: { messageId: "m1" }, error: null });
+    expect(failure.code).toBe("57014");
+    expect(isConfirmedRefusal(failure)).toBe(false);
+    expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[500, "soft deadline exceeded"], [504, "canceling statement due to statement timeout"]])(
+    "an ambiguous %i cancellation is not a proven message refusal", async (status, message) => {
+      const { handleSendMemberMessage, refresh } = build({ data: null, status, error: { code: "57014", message } });
+      const failure = await handleSendMemberMessage("c1", "Still sending").catch((error) => error);
+      expect(failure.status).toBe(status);
+      expect(isConfirmedRefusal(failure)).toBe(false);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+  it.each(["54000", "55P03", "57014"])("a %s response to scheduling does not settle a case note", async (code) => {
+    const message = code === "57014" ? "canceling statement due to statement timeout" : "database refusal";
+    const client = { rpc: async () => ({ data: null, status: 500, error: { code, message } }) };
+    const scheduled = await scheduleMemberMessage(client, "c1", "Hello", "2027-01-02T09:00:00Z").catch((error) => error);
+    expect(isConfirmedRefusal(scheduled)).toBe(true);
+    const note = await coordinatorAddCaseNote(client, "case", "Note").catch((error) => error);
+    expect(note).toMatchObject({ code, status: 500 });
+    expect(isConfirmedRefusal(note)).toBe(false);
+    expect(isUnansweredWrite(note)).toBe(true);
   });
 
   it("a reply the server refused: no reload, the refusal stands", async () => {
@@ -131,5 +206,77 @@ describe("the message handlers after a lost answer", () => {
     expect(outcome.status).toBe("queued");
     expect(state.notices.at(-1)).toBe(en["offline.queued"]);
     expect(state.notices).not.toContain(en["offline.unconfirmed"]);
+  });
+});
+
+describe("the form submit and sign handlers after a lost answer", () => {
+  const source = readFileSync("src/App.jsx", "utf8");
+  const slice = (from, to) => { const at = source.indexOf(from); return source.slice(at, source.indexOf(to, at)); };
+  const mutation = slice("  async function mutate(", "\n  function handlePlanAction");
+  const reload = slice("  async function reloadAfterUnconfirmedWrite(", "\n  const demoStewardContactRef");
+  const submitHandler = slice("  async function handleSubmitForm(", "\n  // REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111:");
+  const signHandler = slice("  async function handleSignForm(", "\n  function handleAddFormFile(");
+  const names = ["memberOperation", "demoActive", "sessionRef", "isOfflineError", "enqueueOffline", "isStepUpRequired", "setSessionRestricted",
+    "setStepUpOpen", "setNotice", "mutationFailureNotice", "tr", "refresh", "captureProductAction", "captureSanitizedDiagnostic", "setDataError",
+    "isRequestTimeoutError", "learningToastAction", "learningPeriod", "captureDemoAction", "view", "memberMutationResources", "submitForm",
+    "signMemberForm", "sessionDataClient", "isFormChangedSinceReview", "isUnansweredWrite", "formSubmittedNotice", "lang",
+    "demoDraftRowsRef", "demoFormSignaturesRef", "demoStewardApi", "data", "setData", "awardDemoPoints", "patchDemoForm"];
+
+  function build(answer) {
+    const state = { notices: [], refreshes: [] };
+    const rpc = vi.fn(async () => answer);
+    const client = createSessionBoundDataClient({ client: async () => ({ rpc }), session: async () => ({}) }, null);
+    const refresh = vi.fn(async (_session, resources) => { state.refreshes.push(resources); });
+    // eslint-disable-next-line no-new-func -- the test runs the real handler cut from the source
+    const made = new Function(...names, `${mutation}\n${reload}\n${submitHandler}\n${signHandler}\nreturn { handleSubmitForm, handleSignForm };`)(
+      { run: (fn) => fn(), wait: (value) => value, assertCurrent: () => {} }, false, { current: { user: { id: "member" } } },
+      isOfflineError, async () => false, isStepUpRequired, () => {}, () => {}, (notice) => state.notices.push(notice), mutationFailureNotice,
+      tr, refresh, () => {}, () => {}, () => {}, isRequestTimeoutError, () => null, null, () => {}, "forms",
+      memberMutationResources, submitForm, signMemberForm, client, isFormChangedSinceReview, isUnansweredWrite, () => null, "en",
+      { current: new Map() }, { current: new Map() }, { enqueueForm: () => {} }, { forms: [] }, () => {}, () => null, () => null);
+    return { state, rpc, refresh, ...made };
+  }
+
+  const lost = { data: null, error: { message: "TypeError: Failed to fetch", details: "", hint: "", code: "" } };
+  const review = { templateKey: "grievance", answers: { summary: "Shift change" }, dataVersion: 2, attachmentIds: [] };
+
+  it("refreshes member_forms and says to check when submit_form loses its reply", async () => {
+    const { state, refresh, handleSubmitForm } = build(lost);
+    await expect(handleSubmitForm("form-1", review)).rejects.toThrow();
+    expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(state.refreshes).toEqual([memberMutationResources("submitForm")]);
+  });
+
+  it.each([
+    ["timeout", { data: null, error: { message: "TimeoutError: signal timed out", details: "", hint: "", code: "" } }],
+    ["gateway 502", { data: null, status: 502, error: { message: "bad gateway" } }],
+    ["gateway 504", { data: null, status: 504, error: { message: "upstream request timeout" } }],
+  ])("refreshes member_forms on submit_form %s and says to check", async (_kind, answer) => {
+    const { state, refresh, handleSubmitForm } = build(answer);
+    await expect(handleSubmitForm("form-1", review)).rejects.toThrow();
+    expect(state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(refresh).toHaveBeenCalledWith(expect.anything(), memberMutationResources("submitForm"));
+  });
+
+  it("still refreshes member_forms on form_changed_since_review, and skips refresh on a confirmed refusal", async () => {
+    const changed = build({ data: null, status: 409, error: { message: "changed", details: "form_changed_since_review", code: "PT409" } });
+    await expect(changed.handleSubmitForm("form-1", review)).rejects.toThrow();
+    expect(changed.refresh).toHaveBeenCalledWith(expect.anything(), memberMutationResources("submitForm"));
+
+    const refused = build({ data: null, status: 403, error: { message: "not permitted", details: "", code: "42501" } });
+    await expect(refused.handleSubmitForm("form-1", review)).rejects.toThrow();
+    expect(refused.refresh).not.toHaveBeenCalled();
+  });
+
+  it("refreshes member_forms when sign_member_form loses its reply, and skips refresh on a confirmed refusal", async () => {
+    const dropped = build(lost);
+    await expect(dropped.handleSignForm("form-1", { strokes: [] }, true, review)).rejects.toThrow();
+    expect(dropped.state.notices.at(-1)).toBe(en["offline.unconfirmed"]);
+    expect(dropped.refresh).toHaveBeenCalledWith(expect.anything(), memberMutationResources("signMemberForm"));
+
+    const refused = build({ data: null, status: 403, error: { message: "not permitted", details: "", code: "42501" } });
+    await expect(refused.handleSignForm("form-1", { strokes: [] }, true, review)).rejects.toThrow();
+    expect(refused.refresh).not.toHaveBeenCalled();
   });
 });

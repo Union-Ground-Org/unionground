@@ -10,7 +10,10 @@ import { acceptanceScope, digest, INVITATION_TOKEN, invitationRuntimeConfig } fr
 // reading never uses up an acceptance), and one answer for every token that
 // is not a pending invitation. Nothing is claimed or changed.
 
-const ROLES = new Set(["steward", "coordinator", "advisor", "admin", "vp"]);
+// The starting access an invitation can carry and the page can name: the
+// staff roles and the three chapter offices (W18; record #14930). Anything
+// else, Regional rep included, is shown as Member.
+const ROLES = new Set(["steward", "organizer", "coordinator", "advisor", "admin", "vp", "secretary", "records", "treasurer"]);
 
 function secureJson(response, status, payload) {
   response.setHeader("Referrer-Policy", "no-referrer");

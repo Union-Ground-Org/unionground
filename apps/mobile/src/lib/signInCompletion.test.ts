@@ -36,7 +36,7 @@ describe('sign-in completion notices', () => {
   });
 });
 
-describe('the worker\'s own exit and a refresh outliving its resume (#7021 round 2)', () => {
+describe('the worker\'s own exit and a refresh outliving its resume (#7021)', () => {
   const token = (sessionID: string) => `header.${Buffer.from(JSON.stringify({ session_id: sessionID })).toString('base64url')}.signature`;
   const SID_A = '11111111-1111-4111-8111-111111111111';
   const SID_B = '22222222-2222-4222-8222-222222222222';
@@ -80,7 +80,7 @@ describe('the worker\'s own exit and a refresh outliving its resume (#7021 round
   });
 });
 
-describe('the provenance covers the whole resume check (#7021 round 3)', () => {
+describe('the provenance covers the whole resume check (#7021)', () => {
   it('covers the user lookup and the assurance read, each until Auth answers', async () => {
     const provenance = createResumeRefreshProvenance();
     const lineage = { userID: 'member', accessToken: `header.${Buffer.from(JSON.stringify({ session_id: '33333333-3333-4333-8333-333333333333' })).toString('base64url')}.signature` };

@@ -1,6 +1,7 @@
 import { adminRankChecked } from "./_lib/adminRank.js";
+import { languageOrDefault } from "./_lib/languageCopy.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
 import {
   activateStagedAuthUserPassword, generateMemberPassword, sendSignInPasswordEmail,
   stageAuthUserPassword, UUID,
@@ -80,6 +81,7 @@ export default async function handler(request, response) {
     operation = await supabaseRpc(config.url, config.publishableKey, token,
       "begin_member_password_reissue", { p_target_user: userId });
   } catch (error) {
+    if (withoutVerdict(error)) return json(response, 503, { error: "service-unavailable" });
     const status = Number(error?.status || 0);
     return json(response, status === 401 || status === 403 ? 403 : 409,
       { error: status === 401 || status === 403 ? "not-permitted" : "reissue-unavailable" });
@@ -153,6 +155,13 @@ export default async function handler(request, response) {
     await recordFailure(config, token, operationId, "auth_unavailable");
     return json(response, 502, { error: "reissue-incomplete" });
   }
+  // Only the Auth response that installed this credential can confirm its
+  // recipient. On a mismatch leave the unsent password under the recovery ban.
+  const stagedEmail = normalizeRecoveryEmail(staged.email);
+  if (stagedEmail !== email) {
+    await recordFailure(config, token, operationId, "auth_mismatch");
+    return json(response, 502, { error: "reissue-incomplete" });
+  }
   // The email's "Sent" time is the moment this credential was installed, so
   // it orders passwords by when each one replaced the last, not by delivery
   // latency. begin_member_password_reissue already serializes reissues per
@@ -167,8 +176,8 @@ export default async function handler(request, response) {
     delivered = await sendSignInPasswordEmail({
       resendKey: config.resendKey,
       from: config.from,
-      to: email,
-      locale: user.user_metadata?.language === "es" ? "es" : "en",
+      to: stagedEmail,
+      locale: languageOrDefault(user.user_metadata?.language),
       password,
       invitationId: operationId,
       reissuedAt: stagedAt,

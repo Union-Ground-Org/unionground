@@ -109,8 +109,8 @@ describe("both clients consume the reaction contract instead of a private list",
     expect(channelScreen).not.toContain("{message.reactions?.length ? (");
     expect(channelScreen).toContain("<MessageReactionPicker mine={[...mineByKind]}");
     expect(read("apps/mobile/src/components/MessageReactions.tsx")).toContain("MESSAGE_REACTION_CHOICES.map((choice)");
-    expect(channelScreen).toContain("accessibilityLabel={t('React to the message from {name}', { name: message.author })}");
-    expect(channelScreen).toContain("<AddReactionChip accessibilityLabel={t('React to the message from {name}', { name: message.author })}");
+    expect(channelScreen).toContain("accessibilityLabel={t('React to the message from {name}', { name: author })}");
+    expect(channelScreen).toContain("<AddReactionChip accessibilityLabel={t('React to the message from {name}', { name: author })}");
   });
 
   it("aggregates every kind so a zero-count kind is still offerable", () => {
@@ -190,12 +190,13 @@ describe("the unread contract is one implementation, conformance-tested", () => 
     expect(messagesView).toContain("countUnreadInboxItems(inboxItems)");
     expect(messagesView).toContain("isInboxItemUnread(item)");
     expect(memberApi).toContain('from("member_conversation_summaries")');
-    expect(memberApi).toContain('summaries.get(item.id)?.unread_count');
+    expect(memberApi).toContain("const unread = summary?.unread_count ?? 0");
+    expect(memberApi).toContain("directUnreadCount(threadMessages)");
     expect(mobileSupabase).toContain("from('member_conversation_summaries')");
     expect(mobileInbox).toContain("from './messagingShared'");
     expect(mobileInbox).toContain("inboxUnreadCount('direct'");
     expect(mobileSupabase).toContain("directUnreadCount(matching)");
     expect(mobileChannels).toContain("isChannelPostUnread(post, lastRead, data.userID)");
-    expect(memberApi).toContain("spaceReadCursor(space.id), user.id)");
+    expect(memberApi).toContain("channelUnreadCount(posts, spaceReadCursor(thread.space_id), user.id, { includeReplies: false })");
   });
 });

@@ -79,7 +79,7 @@ describe("mutation response arbitration", () => {
     expect(mergeExistingRows(current, receipts, localTaskRowWins).map((row) => row.status)).toEqual(["done", "in_progress"]);
   });
 
-  // A task write's confirmation (#8211, gate round 3 r3s1): replayed on every
+  // A task write's confirmation (#8211): replayed on every
   // projection, decorated from that projection's assignments each time.
   it("confirms a task write over a projection: decorated, never stale, an insert only when asked, a deletion always", () => {
     const projection = (tasks, extra = {}) => ({ tasks, taskAssignments: [
@@ -101,7 +101,7 @@ describe("mutation response arbitration", () => {
 describe("done-card window clock", () => {
   const now = Date.parse("2026-08-03T12:00:00Z");
 
-  it("ages a card out at the exact 60-day boundary without needing an event", () => {
+  it("ages a card out at the exact 60-day boundary without needing an meeting", () => {
     const expired = { id: "old", status: "done", doneAt: new Date(now - DONE_WINDOW_MS - 1).toISOString() };
     const boundary = { id: "edge", status: "done", doneAt: new Date(now - DONE_WINDOW_MS).toISOString() };
     const open = { id: "open", status: "in_progress", doneAt: null };

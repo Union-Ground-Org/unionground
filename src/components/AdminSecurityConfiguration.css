@@ -1,0 +1,43 @@
+/* A changed setting's default list, folded under
+   its facts line. Loaded only with the admin views that show the settings. */
+.xus-config-default { margin-top: 4px; color: var(--sec); font-size: var(--sg-type-size-meta); line-height: 1.4; }
+.xus-config-default > summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); font-weight: 700; cursor: pointer; }
+.xus-config-default > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.xus-config-default ul { margin: 0 0 4px; padding-left: 18px; color: var(--ink); }
+.xus-config-default li + li { margin-top: 2px; }
+/* A failed sign-in names its browser and
+   device; the raw user-agent string folds under "Full browser details". */
+.xus-login-agent { margin-top: 2px; color: var(--sec); font-size: var(--sg-type-size-meta); line-height: 1.4; }
+.xus-login-agent > summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); font-weight: 700; cursor: pointer; }
+.xus-login-agent > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.xus-login-agent code { display: block; padding: 6px 8px; border-radius: 6px; background: var(--card2); color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
+/* A label rename is one row, its name beside an
+   input sized for a short label, instead of a full-width input under it. */
+.xus-label-row .xus-field { display: grid; grid-template-columns: minmax(8rem, 16rem) minmax(0, 24rem); align-items: center; column-gap: var(--sg-space-s16); row-gap: var(--sg-space-s4); }
+@media (max-width: 760px) { .xus-label-row .xus-field { grid-template-columns: minmax(0, 1fr); } }
+
+/* The section index above a long settings list,
+   section headings that stay in view while their rows scroll, and the
+   intelligence group's sub-headings. */
+.xus-config-index ul { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.xus-config-index__link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--sg-radius-pill); background: var(--card); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.xus-config-index__link:hover { border-color: var(--primary); }
+.xus-config-index__link:focus-visible, .xus-config-index:focus-visible, .xus-config-group__title:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.xus-config-index__count { min-width: 20px; padding: 0 6px; border-radius: var(--sg-radius-pill); background: var(--muted); color: var(--sec); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
+/* The card clips its corners with overflow: hidden, which would make it the
+   headings' scroll container; clip keeps the corners without that. */
+#admin-configuration.xus-card { overflow: clip; }
+.xus-config-group__title { position: sticky; top: 0; z-index: 2; background: var(--card); }
+/* The phone shell's own top bar (.mobile-top) is sticky at top 0 above the
+   page, so there a section heading would slide under it; it stays put. */
+.sg-app:not(.sg-app--desktop, .sg-app--tablet) .xus-config-group__title { position: static; }
+/* The alternate shell's design header is sticky too; its sticky parts sit
+   below it at --ug-top-clear, as .ug-rec-sticky does. */
+.ugalt .xus-config-group__title { top: var(--ug-top-clear, 0px); }
+/* In the folded default view a heading is the toggle for its section. */
+.xus-config-group__toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.xus-config-group__toggle::after { content: ""; width: 8px; height: 8px; margin-inline-start: 4px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
+.xus-config-group__toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.xus-config-group__toggle:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.xus-config-subgroup { margin: 0; padding: 12px 20px 2px; color: var(--ink); font-size: 14px; font-weight: 750; }
+.xus-config-group__back { display: flex; justify-content: flex-end; }

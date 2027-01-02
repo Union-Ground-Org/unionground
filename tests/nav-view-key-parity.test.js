@@ -17,9 +17,8 @@ import { fileURLToPath } from "node:url";
 // item added to one list and mis-keyed in the other, including keys this test
 // has never heard of.
 //
-// Read as source text on purpose. mobileNav.js reaches into BottomNav.jsx (and
-// React with it) to compose its cards, so importing the arrays would pull the
-// whole rail in to check a data fact that is legible from the files.
+// Read as source text on purpose: the lists are data facts legible from the
+// files, and DesktopRail.jsx would pull React and the whole rail in.
 const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 // Items are single-line object literals in all three files. A `sectionId` item
@@ -38,12 +37,12 @@ function itemLiterals(source) {
 }
 
 // Rewards, appointments, forms, workload and actions are never written as
-// literals in either navigation list: both splice them in from BottomNav.jsx's
+// literals in either navigation list: both splice them in from railItems.js's
 // RAIL_EXTRA_ITEMS by key. A scan of the two lists alone therefore never sees
 // five live destinations, and the mis-keyed item this file exists to refuse
 // could ship inside any of them with every assertion below still green.
 const railExtraItems = itemLiterals(
-  read("../src/components/BottomNav.jsx").match(/export const RAIL_EXTRA_ITEMS = \[[\s\S]*?\n\];/)?.[0] ?? "",
+  read("../src/lib/railItems.js").match(/export const RAIL_EXTRA_ITEMS = \[[\s\S]*?\n\];/)?.[0] ?? "",
 );
 
 // `RAIL_EXTRA_ITEMS.find((item) => item.key === "forms")` — the composition

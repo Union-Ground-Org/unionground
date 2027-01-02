@@ -88,8 +88,8 @@ describe("public interest stop endpoint", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  // SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-  // 2026-09-25, SINGLE-USE EMAIL CONFIRMATION): the endpoint records a pending
+  // SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921:
+  // the endpoint records a pending
   // request keyed by the SHA-256 digest of a fresh token, mails the
   // fragment-only link once, and never calls the immediate stop function.
   it("records a pending request by token digest, mails the single-use link, and never stops directly", async () => {

@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
 // DEBT-UG-MEMBER-CASE-VISIBILITY-PREDICATE-SINGLE-SOURCE-20260917
-// (controller decision 2026-09-26: the NARROW variant from).
+// (the NARROW variant from).
 //
 // The member_cases restriction predicate was restated in the coordinator
 // SELECT policy and in two byte-identical by-id SECURITY DEFINER helpers.
@@ -236,9 +236,10 @@ live("the single predicate, the policies, the wrappers and the inline mirrors ag
     for (const who of [world.chapterCoordinator, world.caseCoordinator, world.grantee, world.officer]) await grantRole(who, "coordinator");
     await grantRole(world.outsider, "coordinator");
     await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'advisor',$2)", [world.org, world.officer.id]);
-    // An organization advisor who holds NO coordinator scope: the predicate
-    // clears the restriction for them (the advisor/admin/vp branch), but the
-    // coordinator SELECT policy's scope conjunct never admits them.
+    // An organization advisor who holds NO coordinator scope. Since #14655 an
+    // Advisor no longer clears a restriction (restricted cases are counted,
+    // never opened), and the coordinator SELECT policy's scope conjunct never
+    // admits them either.
     await client.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'advisor',$2)", [world.org, world.advisorOnly.id]);
 
     world.openCase = await seedCase({ restricted: false, steward: world.steward.id, coordinator: world.caseCoordinator.id, suffix: "open" });
@@ -272,9 +273,12 @@ live("the single predicate, the policies, the wrappers and the inline mirrors ag
 
   // Expected restriction clearance per actor on the restricted case. On the
   // open case the predicate is true for everyone by its first branch.
+  // #14655: the organization Advisor ("officer", "advisorOnly") clears it no
+  // longer; only the owner, the assigned steward and coordinator, a grantee,
+  // Admin and VP do.
   const clears = {
     owner: true, member: false, steward: true, chapterCoordinator: false,
-    caseCoordinator: true, grantee: true, officer: true, outsider: false, advisorOnly: true,
+    caseCoordinator: true, grantee: true, officer: false, outsider: false, advisorOnly: false,
   };
   // Who reaches the case rows at all: the owner through select_own, the
   // steward through select_steward, the organization's coordinators through
@@ -368,10 +372,10 @@ live("the single predicate, the policies, the wrappers and the inline mirrors ag
     }
   });
 
-  it("an advisor with no coordinator scope clears the restriction but reaches only the surfaces whose scope admits officers", async () => {
+  it("an advisor with no coordinator scope never clears the restriction and reaches only the surfaces whose scope admits officers", async () => {
     const who = world.advisorOnly;
-    // Restriction clearance: the predicate and both wrappers say yes.
-    expect(await predicate(who, world.restrictedCase)).toEqual({ row: true, caller: true, cleared: true });
+    // Restriction clearance (#14655): the predicate and both wrappers say no.
+    expect(await predicate(who, world.restrictedCase)).toEqual({ row: false, caller: false, cleared: false });
     // Case rows: no SELECT policy admits an advisor without coordinator scope.
     expect(await selects(who, world.openCase)).toBe(false);
     expect(await selects(who, world.restrictedCase)).toBe(false);
@@ -380,11 +384,12 @@ live("the single predicate, the policies, the wrappers and the inline mirrors ag
     expect(await searches(who, world.restrictedCase)).toBe(false);
     expect(await counts(who)).toBe(0);
     // The definer readers admit organization officers by their own scope rule
-    // and then apply the same restriction outcome the predicate gives.
+    // and then apply the same restriction outcome the predicate gives: the
+    // unrestricted case, not the restricted one.
     expect(await procedure(who, world.openCase)).toBe(true);
-    expect(await procedure(who, world.restrictedCase)).toBe(true);
+    expect(await procedure(who, world.restrictedCase)).toBe(false);
     expect(await reminderRead(who, world.openCase)).toBe(true);
-    expect(await reminderRead(who, world.restrictedCase)).toBe(true);
+    expect(await reminderRead(who, world.restrictedCase)).toBe(false);
   });
 
   it("a revoked steward hat loses the bypass everywhere the predicate is consumed", async () => {
@@ -413,6 +418,9 @@ live("the single predicate, the policies, the wrappers and the inline mirrors ag
         and p.prosrc ilike '%is_restricted%' and p.prosrc ilike '%casework_actor_has_active_grant%'
       order by 1`);
     expect(functions.map((row) => row.name)).toEqual([
+      // #15743 answers casework_staff_can_read and chapter_case_readable for a
+      // whole list of cases; its own test compares both for every person.
+      "private.case_reads_for_caller",
       "private.casework_staff_can_access",
       "private.member_case_row_visible",
       //  reads the analytics snapshot's cases once: the helper restates
@@ -421,10 +429,11 @@ live("the single predicate, the policies, the wrappers and the inline mirrors ag
       // The search body moved here unchanged under; the public
       // function only neutralizes its rows.
       "private.search_member_cases",
-      //  inlines the same bypass in the advisor desk so that desk does
+      // #13252 copies the Advisor overview's case set, bypass included, for its period read.
+      "public.get_advisor_desk_trends",
+      // #7577 inlines the same bypass in the advisor desk so that desk does
       // not call casework_staff_can_access once per case.
       "public.get_advisor_overview",
-      "public.list_share_case_destinations",
     ]);
     const { rows: policies } = await client.query(`
       select schemaname || '.' || tablename || '.' || policyname as name

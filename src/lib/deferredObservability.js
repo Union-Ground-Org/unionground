@@ -1,13 +1,15 @@
 import {
   applyDemoAnalyticsPreferenceFromUrl,
+  clearDemoAnalyticsIdentifiers,
   DEMO_ANALYTICS_PREFERENCE_KEY,
-  defaultBrowserStorage,
   isDemoAnalyticsEnabled,
   notifyDemoAnalyticsListeners,
   recordAnalyticsChoice,
   setProductAnalyticsSignal,
 } from "./analyticsPreference.js";
+import { noteError } from "./troubleshootingCapture.js";
 import { analyticsFlagValue } from "./posthogPrivacy.js";
+import { APP_READY_MARK } from "./appReadyMark.js";
 
 export { isDemoAnalyticsEnabled, productAnalyticsSignal, subscribeDemoAnalytics } from "./analyticsPreference.js";
 
@@ -20,6 +22,13 @@ export { isDemoAnalyticsEnabled, productAnalyticsSignal, subscribeDemoAnalytics 
 // functions, so every privacy scrub and consent check applies exactly as if
 // they had run at once.
 export const OBSERVABILITY_QUEUE_LIMIT = 100;
+// Never while the first screen loads. On a slow phone the browser's
+// first idle moment (or the 3 s idle timeout) came before the ug:app-ready
+// mark, and Sentry and PostHog (about 150 kB gzip) competed with the first
+// screen. A public page's idle start now waits for the mark, at most this
+// long. An error or diagnostic does not wait for it: a boot that hangs or dies
+// before its first screen must not lose its report when the tab closes.
+export const FIRST_SCREEN_LATEST_MS = 15_000;
 
 const CONTEXT = "syncObservabilityContext";
 const ANALYTICS_CALLS = new Set(["captureProductAction", "captureDemoAction"]);
@@ -27,6 +36,7 @@ const ANALYTICS_CALLS = new Set(["captureProductAction", "captureDemoAction"]);
 let runtime = null;
 let loading = null;
 let idleScheduled = false;
+let waitingForFirstScreen = false;
 let earlyListeners = false;
 const queue = [];
 const flagListeners = new Set();
@@ -50,7 +60,7 @@ function forward(name, call) {
 
 export function startObservability() {
   loading ??= import("./observability.js").then(async (module) => {
-    try { module.initObservability(); } catch { /* monitoring never breaks the page */ }
+    try { await module.initObservability(); } catch { /* monitoring never breaks the page */ }
     module.subscribeMemberFeatureFlags(() => flagListeners.forEach((listener) => listener()));
     stopEarlyListeners();
     while (queue.length) {
@@ -70,15 +80,62 @@ export function startObservability() {
   return loading;
 }
 
-function startWhenIdle() {
-  if (loading || idleScheduled || typeof window === "undefined") return;
+// Runs `run` once the app-ready mark exists, or FIRST_SCREEN_LATEST_MS from now
+// for a page that never sets it. Without PerformanceObserver it runs at once.
+function afterFirstScreen(run) {
+  const performance = globalThis.performance;
+  const Observer = globalThis.PerformanceObserver;
+  if (typeof Observer !== "function" || typeof performance?.getEntriesByName !== "function"
+    || performance.getEntriesByName(APP_READY_MARK).length) {
+    run();
+    return;
+  }
+  let done = false;
+  let observer = null;
+  const go = () => {
+    if (done) return;
+    done = true;
+    observer?.disconnect();
+    // A test page can be gone before the timer fires; nothing is left to report.
+    if (typeof window === "undefined") return;
+    window.clearTimeout(latest);
+    run();
+  };
+  const latest = window.setTimeout(go, FIRST_SCREEN_LATEST_MS);
+  try {
+    observer = new Observer((list) => { if (list.getEntriesByName(APP_READY_MARK).length) go(); });
+    observer.observe({ type: "mark", buffered: true });
+  } catch {
+    go(); // swallow-ok: a browser without mark observation starts as before
+  }
+}
+
+function startAtIdle() {
+  if (loading || idleScheduled) return;
   idleScheduled = true;
   const start = () => {
     idleScheduled = false;
+    if (typeof window === "undefined") return; // the page is gone, as above
     startObservability();
   };
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(start, { timeout: 3000 });
   else window.setTimeout(start, 1);
+}
+
+// A public page waits for its first screen; an error (afterFirstScreen: false)
+// starts at the next idle moment even while that wait is pending.
+function startWhenIdle({ afterFirstScreen: waitForMark = true } = {}) {
+  if (loading || typeof window === "undefined") return;
+  if (!waitForMark) {
+    startAtIdle();
+    return;
+  }
+  if (waitingForFirstScreen || idleScheduled) return;
+  waitingForFirstScreen = true;
+  afterFirstScreen(() => {
+    waitingForFirstScreen = false;
+    startAtIdle();
+  });
 }
 
 // Uncaught errors before the SDK has installed its own handlers.
@@ -86,7 +143,7 @@ function captureEarlyError(event) {
   const error = event.type === "unhandledrejection" ? event.reason : event.error;
   if (error == null) return;
   enqueue("captureViewError", (module) => module.captureViewError(error));
-  startWhenIdle();
+  startWhenIdle({ afterFirstScreen: false });
 }
 
 // Another tab changed the Product analytics switch before the runtime (and its
@@ -95,7 +152,9 @@ function captureEarlyError(event) {
 function followStoredChoice(event) {
   if (event.key !== null && event.key !== DEMO_ANALYTICS_PREFERENCE_KEY) return;
   discardQueuedAnalytics();
-  setProductAnalyticsSignal(isDemoAnalyticsEnabled());
+  const enabled = isDemoAnalyticsEnabled();
+  if (!enabled || event.newValue === "true") clearDemoAnalyticsIdentifiers({ preserveSharedIdentity: enabled });
+  setProductAnalyticsSignal(enabled);
   notifyDemoAnalyticsListeners();
 }
 
@@ -110,7 +169,8 @@ function stopEarlyListeners() {
 // main.jsx, before the first render: the demo's ?sg_analytics= command is
 // applied (and stripped from the address) now, as initObservability did.
 export function bootObservability() {
-  applyDemoAnalyticsPreferenceFromUrl();
+  const command = applyDemoAnalyticsPreferenceFromUrl();
+  if (!command && !isDemoAnalyticsEnabled()) clearDemoAnalyticsIdentifiers();
   if (typeof window === "undefined" || earlyListeners || runtime) return;
   window.addEventListener("error", captureEarlyError);
   window.addEventListener("unhandledrejection", captureEarlyError);
@@ -136,17 +196,20 @@ export function captureDemoAction(action, view = null) {
   return forward("captureDemoAction", (module) => module.captureDemoAction(action, view));
 }
 
-// Diagnostics and errors are worth loading the runtime for.
+// Diagnostics and errors are worth loading the runtime for, without waiting
+// for the first screen.
 function report(name, call) {
-  if (!runtime) startWhenIdle();
+  if (!runtime) startWhenIdle({ afterFirstScreen: false });
   return forward(name, call);
 }
 
 export function captureSanitizedDiagnostic(diagnostic) {
+  noteError({ name: diagnostic?.kind });
   return report("captureSanitizedDiagnostic", (module) => module.captureSanitizedDiagnostic(diagnostic));
 }
 
 export function captureViewError(error) {
+  noteError(error);
   return report("captureViewError", (module) => module.captureViewError(error));
 }
 
@@ -166,13 +229,15 @@ function discardQueuedAnalytics() {
 // previous choice is sent under the new one.
 export function setDemoAnalyticsEnabled(enabled, options = {}) {
   if (runtime) return runtime.setDemoAnalyticsEnabled(enabled, options);
-  const { storage = defaultBrowserStorage(), onSaved = null } = options;
+  const { storage, onSaved = null } = options;
   const saved = recordAnalyticsChoice(storage, !enabled);
+  if (!enabled) clearDemoAnalyticsIdentifiers({ storage });
   onSaved?.(saved);
   discardQueuedAnalytics();
-  setProductAnalyticsSignal(enabled);
+  const active = Boolean(enabled) && isDemoAnalyticsEnabled({ storage });
+  setProductAnalyticsSignal(active);
   notifyDemoAnalyticsListeners();
-  return Boolean(enabled);
+  return active;
 }
 
 // Member feature flags (#6248): each flag reads its default until the runtime

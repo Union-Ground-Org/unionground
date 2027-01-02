@@ -12,5 +12,7 @@
 .confirm-action__actions .dialog-primary,
 .confirm-action__actions .dialog-secondary { width: auto; min-height: 48px; margin-top: 0; padding: 0 20px; }
 .confirm-action__actions .dialog-primary:disabled { opacity: .55; cursor: not-allowed; }
+/* Button system B, in every look: a held confirm is the dashed disabled look at full opacity; a busy one stays dimmed. */
+.confirm-action__actions .dialog-primary:disabled:not([aria-busy="true"]) { opacity: 1; }
 .confirm-action__fact { margin: 0; line-height: 1.45; }
 .confirm-action__fact strong { font-weight: 700; }

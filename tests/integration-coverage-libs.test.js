@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // tests/setup.js registers Spanish only for DOM files; this node file reads it.
 import "../src/lib/i18n/allLanguages.js";
 import { createDemoCampaignApi } from "./fixtures/retired-pre-bot/src/lib/demoCampaigns.js";
-import { rpcErrorText, rpcErrorTextStrict, TRANSLATED_RPC_TOKENS } from "../src/lib/rpcErrorText.js";
+import { messageActionFailureKey } from "../src/features/messaging/messageActionFailure.js";
+import { t as translate } from "../src/lib/i18n.js";
+import { rpcErrorKeyStrict, rpcErrorTextStrict, rpcRefusalKey, TRANSLATED_RPC_TOKENS } from "../src/lib/rpcErrorText.js";
 import { MemberApiError } from "../src/lib/memberApi.js";
 
 afterEach(() => {
@@ -11,6 +13,39 @@ afterEach(() => {
   // case would inherit the fake clock or a stubbed global.
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("shared demo RPC refusal copy", () => {
+  const refusal = {
+    code: "42501",
+    details: null,
+    hint: "shared-demo-practice-only",
+    message: "messaging writes are practice only for shared demo accounts",
+  };
+  const fallbackKey = "inbox.actionNotConfirmed";
+  const renderers = {
+    rpcErrorTextStrict: (t, error) => rpcErrorTextStrict(t, error, t(fallbackKey)),
+    rpcErrorKeyStrict: (t, error) => t(rpcErrorKeyStrict(error, fallbackKey)),
+    rpcRefusalKey: (t, error) => t(rpcRefusalKey(error, fallbackKey)),
+    messageActionFailureKey: (t, error) => t(messageActionFailureKey(error, fallbackKey)),
+  };
+
+  it.each([
+    ["en", "Practice only. The demo did not keep this."],
+    ["es", "Solo para practicar. La demostración no guardó esto."],
+  ])("renders the exact refusal in %s from every formatter", (lang, expected) => {
+    const t = (key) => translate(lang, key);
+    const wrapped = new MemberApiError("Send message", refusal);
+    for (const [name, render] of Object.entries(renderers)) {
+      expect(render(t, refusal), name).toBe(expected);
+      expect(render(t, wrapped), name).toBe(expected);
+    }
+    const ordinary = { code: "42501", message: "message unavailable" };
+    expect(renderers.rpcErrorTextStrict(t, ordinary)).toBe(t(fallbackKey));
+    expect(renderers.rpcErrorKeyStrict(t, ordinary)).toBe(t(fallbackKey));
+    expect(renderers.rpcRefusalKey(t, ordinary)).toBe(t("rpcError.notPermitted"));
+    expect(renderers.messageActionFailureKey(t, ordinary)).toBe(t("inbox.sourceUnavailable"));
+  });
 });
 
 describe("integrated library behavior coverage", () => {
@@ -48,17 +83,10 @@ describe("integrated library behavior coverage", () => {
   it("maps only allowlisted RPC details and preserves safe fallbacks", () => {
     const t = vi.fn((key) => `translated:${key}`);
     expect(TRANSLATED_RPC_TOKENS.has("scan_code_used")).toBe(true);
-    expect(rpcErrorText(t, { details: " scan_code_used ", message: "raw" }, "fallback"))
-      .toBe("translated:rpcError.scan_code_used");
-    expect(rpcErrorText(t, { details: "unknown", message: "safe message" }, "fallback"))
-      .toBe("safe message");
-    expect(rpcErrorText(t, { name: "TimeoutError", message: "Request timed out" }, "fallback"))
-      .toBe("translated:error.requestTimedOut");
-    expect(rpcErrorText(t, new MemberApiError("Profile", {
+    expect(rpcRefusalKey({ details: "unknown", message: "raw message" }, "fallback")).toBe("fallback");
+    expect(rpcRefusalKey(new MemberApiError("Profile", {
       message: "TimeoutError: Request timed out",
-    }), "fallback")).toBe("translated:error.requestTimedOut");
-    expect(rpcErrorText(t, {}, "fallback")).toBe("translated:fallback");
-    expect(rpcErrorText(t, {}, "")).toBe("");
+    }), "fallback")).toBe("error.requestTimedOut");
     expect(rpcErrorTextStrict(t, { details: " scan_code_used ", message: "raw" }, "catalogue"))
       .toBe("translated:rpcError.scan_code_used");
     expect(rpcErrorTextStrict(t, { details: "unknown", message: "safe message" }, "catalogue"))
@@ -91,7 +119,7 @@ describe("integrated library behavior coverage", () => {
     for (const token of ["checkin_not_open", "checkin_code_invalid"]) {
       expect(TRANSLATED_RPC_TOKENS.has(token)).toBe(true);
       for (const lang of ["en", "es"]) {
-        const text = rpcErrorText((key) => t(lang, key), { details: token, message: "Check in: raw server text" }, "fallback");
+        const text = t(lang, rpcRefusalKey({ details: token, message: "Check in: raw server text" }, "fallback"));
         expect(text).toBe(t(lang, `rpcError.${token}`));
         expect(text).not.toContain("raw server text");
         expect(text).not.toContain("rpcError.");
@@ -100,3 +128,19 @@ describe("integrated library behavior coverage", () => {
     expect(t("es", "rpcError.checkin_not_open")).toMatch(/^El registro está abierto/);
   });
 });
+
+  it("explains frozen shared-demo account settings in both languages", () => {
+    const error = { code: "42501", hint: "shared-demo-account", message: "shared demo account access cannot be changed" };
+    const wrapped = new MemberApiError("Update sign-in policy", error);
+    const expected = {
+      en: "This shared demo account keeps its roles and sign-in settings fixed, so nothing changed.",
+      es: "Esta cuenta compartida de la demostración mantiene fijos sus roles y la configuración de acceso, así que no se cambió nada.",
+    };
+    for (const lang of ["en", "es"]) {
+      const tr = (key) => translate(lang, key);
+      expect(tr(rpcRefusalKey(error, "fallback"))).toBe(expected[lang]);
+      expect(tr(rpcRefusalKey(wrapped, "fallback"))).toBe(expected[lang]);
+      expect(rpcRefusalKey(error, "fallback")).toBe("rpcError.sharedDemoAccountFrozen");
+      expect(rpcRefusalKey(wrapped, "fallback")).toBe("rpcError.sharedDemoAccountFrozen");
+    }
+  });

@@ -103,7 +103,7 @@ describe("site guide page", () => {
   });
 });
 
-// Codex review on #6640: at 960px and up the layout is two columns (contents
+// #6640: at 960px and up the layout is two columns (contents
 // and sections); the search box spans both so neither is pushed out of place.
 describe("site guide search placement", () => {
   it("gives the search box a full-width row in the two-column layout", () => {

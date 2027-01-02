@@ -1,0 +1,204 @@
+.sg-app[data-fern-layout] .membership-card-screen,
+.sg-app[data-fern-layout] .mi1-pay-screen {
+  --fern-economics-inset: clamp(16px, 3vw, 28px);
+  inline-size: min(100%, var(--ug-wrap));
+  max-inline-size: var(--ug-wrap);
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding-inline: var(--fern-shell-gap);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.sg-app[data-fern-layout] .ug-pay-hero {
+  margin: 0 var(--fern-shell-gap);
+  padding-block: 0;
+  background: none;
+}
+.sg-app[data-fern-layout] .ug-pay-hero > .ug-wrap { inline-size: min(100%, var(--ug-wrap)); }
+.sg-app[data-fern-layout] .ug-pay-hero .ug-rec-pill {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  border-color: transparent;
+}
+
+.sg-app[data-fern-layout] .fern-economics-figures {
+  display: grid;
+  flex: 1 0 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.25rem), 1fr));
+  gap: 8px;
+  width: 100%;
+  margin: 10px 0 0;
+}
+.sg-app[data-fern-layout] .fern-economics-figures > div {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-economics-figures dt {
+  font-size: 12px;
+  font-weight: 700;
+}
+.sg-app[data-fern-layout] .fern-economics-figures dd {
+  margin: 0;
+  font: 800 clamp(19px, 2vw, 27px)/1.2 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+.sg-app[data-fern-layout] .fern-economics-figures .fern-economics-caption {
+  display: block;
+  margin-block-start: 4px;
+  font: 600 12px/1.4 var(--sg-font-family-body);
+}
+
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) :is(.xus-card, .ug-panel) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .ug-pay-hero .ug-rec-pill { text-transform: none; letter-spacing: normal; }
+
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sg-app[data-fern-layout] .ug-pay-body { margin-block-start: 16px; }
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) :is(.mwl-tabs, .ug-rec-seg) {
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+}
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) :is(.mwl-tab, .ug-rec-seg-tab) {
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+}
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) :is(.mwl-tab, .ug-rec-seg-tab):hover {
+  background: var(--sg-light-canvas);
+  color: var(--sg-light-ink);
+}
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) :is(.mwl-tab, .ug-rec-seg-tab):is([aria-pressed="true"], [aria-current="page"]) {
+  border-color: var(--sg-light-brand);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) .xus-card { overflow: visible; }
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) .mi1-pay__calculation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+}
+.sg-app[data-fern-layout] .mi1-pay__calculation > :is(.xus-formgrid, .xus-form) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  min-width: 0;
+  align-items: start;
+}
+.sg-app[data-fern-layout] .mi1-pay__calculation > form button[type="submit"] { grid-column: 1 / -1; justify-self: start; }
+.sg-app[data-fern-layout] .mi1-pay__calculation > :not(form) {
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .mi1-pay__result { min-width: 0; }
+.sg-app[data-fern-layout] .mi1-pay__result p { margin-block: 6px; }
+.sg-app[data-fern-layout] .mi1-pay__result strong { font-variant-numeric: tabular-nums; }
+.sg-app[data-fern-layout] .mi1-pay__result .mi1-pay__table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sg-app[data-fern-layout] .mi1-pay__table :is(th, td) {
+  padding: 8px 4px;
+  border-block-end: 1px solid var(--sg-light-line);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+/* Money keeps the right edge in the workspace layout too (the rule above
+   set every cell back to start), so rates compare down the column. */
+.sg-app[data-fern-layout] .mi1-pay__table :is(th, td).mi1-pay__num { text-align: end; }
+/* The pay-scale table also sits in a result card, so the fixed layout above
+   turned its Grade and Step columns' 1% (payTools.css) into about
+   10px: "BW-1" broke one character a line and the headers were cut to
+   "G S". The scale table lays out by its content, and those two columns keep
+   their words whole, so they take only the room they need. */
+.sg-app[data-fern-layout] .mi1-pay__result .mi1-pay__table-scroll > .mi1-pay__table { table-layout: auto; }
+.sg-app[data-fern-layout] .mi1-pay__table-scroll > .mi1-pay__table :is(th, td):is(:nth-child(1), :nth-child(2)) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.sg-app[data-fern-layout] .ug-pay-hero .ug-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 48px;
+  min-height: 48px;
+}
+.sg-app[data-fern-layout] .ug-pay-hero a:focus-visible {
+  outline: 3px solid var(--sg-light-on-primary);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) .xus-input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  border-color: var(--sg-light-line-strong);
+}
+.sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) .xus-input[aria-invalid="true"] {
+  border-color: var(--sg-light-danger);
+}
+
+/* Scoped like the rule above that sets one column, which out-ranked
+   this one, so the result and hint never sat beside the form and a wide card
+   was left a third to a half empty. */
+@container (min-width: 41rem) {
+  .sg-app[data-fern-layout] :is([data-mi1-surface="pay-tools"], .ug-pay-body) .mi1-pay__calculation:has(> :not(form)) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
+@keyframes fern-member-economics-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.sg-app[data-fern-layout] .mi1-pay__result .mi1-pay__headline {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  font-weight: 700;
+}
+.sg-app[data-fern-layout] .mi1-pay__headline strong {
+  font: 800 clamp(22px, 3vw, 32px)/1.2 var(--sg-font-family-display);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-app[data-fern-layout] .ug-pay-body .ug-rec-seg-tab { transition: none; }
+}
+
+/* On Pay
+   the tab row sits on the hero's and the calculator card's edge (the screen's
+   inset), not 16px inside it, so the page has one left edge. */
+.sg-app[data-fern-layout] .mi1-pay-screen > .mwl-tabs { margin-inline: 0; }
+
+/* In this theme the pay
+   tools' segment tabs are controls and keep the strong line. */
+.sg-app[data-workspace-theme="union-ground"] :is([data-mi1-surface="pay-tools"], .ug-pay-body) :is(.mwl-tab, .ug-rec-seg-tab):not([aria-pressed="true"], [aria-current="page"]) {
+  border-color: var(--sg-light-line-strong);
+}

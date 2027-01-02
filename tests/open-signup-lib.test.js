@@ -244,8 +244,8 @@ describe("configuration", () => {
   });
 
   it.each([
-    "http://unionground.net", SAMPLE_ORIGIN, "https://feature.vercel.app",
-    "https://example.invalid", `${PORTAL_ORIGIN}:8443`, "https://user:pass@unionground.net",
+    "http://unionground.org", SAMPLE_ORIGIN, "https://feature.vercel.app",
+    "https://example.invalid", `${PORTAL_ORIGIN}:8443`, "https://user:pass@unionground.org",
   ])("refuses to send confirmation links to %s", (origin) => {
     expect(openSignupConfig(backend, { ...env, INVITATION_APP_ORIGIN: origin })).toBeNull();
   });

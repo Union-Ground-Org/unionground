@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import * as failure from '../services/signOutFailure';
 import { prepareMySignOut } from '../services/sessionSignOut';
+import { SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS, startSignOutLimit } from '../services/signOutLimit';
 
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));
 import { createAccountLocalTeardown, ACCOUNT_CLEANUP_MESSAGE } from '../services/accountLocalTeardown';
@@ -21,7 +22,7 @@ import { createResumeRefreshProvenance, createSignInCompletion } from '../lib/si
 // controlled boundaries, the same way signOutHandler.test.ts does — rather
 // than a re-implementation of its ordering and catch blocks.
 const provider = readFileSync(new URL('./AppProvider.tsx', import.meta.url), 'utf8');
-const callback = provider.match(/const signOut = useCallback\((async[\s\S]*?), \[mode, session, sessionResumeGuard, sessionSignOutAttempts, setSession\]\);/)?.[1];
+const callback = provider.match(/const signOut = useCallback\((async[\s\S]*?), \[mode, session, finishMfaRecovery, sessionResumeGuard, sessionSignOutAttempts, setSession\]\);/)?.[1];
 if (!callback) throw new Error('Provider sign-out callback was not found');
 const executable = ts.transpile(`const handler = ${callback}; handler;`, { target: ts.ScriptTarget.ES2022 });
 
@@ -40,7 +41,7 @@ function build(options: Options = {}) {
   const environment = {
     captureSessionWriter: (session: { user?: { id?: string } } | null) => stubSessionWriter(() => ({}), session?.user?.id ?? 'signed-out'),
     sessionRetryOwner: { current: null }, setSessionRetryInFlight: vi.fn(),
-    ...failure,
+    ...failure, startSignOutLimit, SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS,
     purgeHomeWidgets: vi.fn(),
     signInCompletion: createSignInCompletion(), resumeRefreshProvenance: createResumeRefreshProvenance(), setSignInNotice: vi.fn(),
     ACCOUNT_CLEANUP_MESSAGE,
@@ -95,7 +96,7 @@ function build(options: Options = {}) {
 
 const REFUSED_PREPARE = async () => ({
   data: null,
-  error: { code: '42501', message: 'worker session required' },
+  error: { code: '42501', message: 'member session required' },
   status: 403,
 });
 
@@ -123,6 +124,14 @@ describe('sign out everywhere carries the global scope to the server', () => {
       p_expected_user_id: 'test-member',
     });
     expect(run.revoke.mock.calls[0]?.[1]).toBe('local');
+  });
+
+  it('never reaches the Auth boundary without a live session', async () => {
+    const run = build({ mode: 'signedOut' });
+    await run.handler({ scope: 'global', silent: true });
+    expect(run.rpc).not.toHaveBeenCalled();
+    expect(run.revoke).not.toHaveBeenCalled();
+    expect(run.setMode).not.toHaveBeenCalled();
   });
 
   it('refuses to promote a preview exit to a server-wide revoke', async () => {

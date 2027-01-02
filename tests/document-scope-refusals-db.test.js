@@ -94,4 +94,61 @@ live("chapter document scope refusals (#9277)", () => {
       assert.deepEqual(present, missing, `${kind}-two document differs from missing`);
     } finally { await q("rollback to savepoint document_scenario"); }
   });
+
+  // #12411: archive keeps the document; restore returns it as a draft at the
+  // same version, publishes nothing, and checks the edit authority again.
+  async function call(actor, sql, args) {
+    await q("savepoint restore_call");
+    try {
+      await q("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: actor, role: "authenticated", aal: "aal2", session_id: sessions.get(actor) })]);
+      await q("set local role authenticated");
+      const value = (await one(sql, args)).value;
+      await q("reset role");
+      await q("release savepoint restore_call");
+      return { ok: true, value };
+    } catch (error) {
+      await q("rollback to savepoint restore_call");
+      return { ok: false, code: error.code, message: error.message };
+    }
+  }
+  const archive = (actor, id) => call(actor, "select public.update_chapter_document_content($1,'Fictional document','other','','Fictional contents','chapter','archive') as value", [id]);
+  const restore = (actor, id, version) => call(actor, "select public.restore_chapter_document($1,$2) as value", [id, version]);
+  const stateOf = (id) => one("select status,version,published_at,title,body from public.chapter_documents where id=$1", [id]);
+
+  it("restores an archived document as a draft at the same version, publishing nothing (#12411)", async () => {
+    await q("savepoint restore_scenario");
+    try {
+      const own = await document({ unit: units[0] });
+      await q("set local session_replication_role=replica");
+      await q("update public.chapter_documents set status='published', version=3, published_at=timestamptz '2026-01-02 03:04:05+00' where id=$1", [own.id]);
+      await q("set local session_replication_role=origin");
+      assert.equal(success(await archive(steward, own.id)).status, "archived");
+      const archived = await stateOf(own.id);
+      assert.equal(archived.status, "archived");
+
+      // Not yet archived, a stale version and a caller without the role are refused, without writes.
+      assert.deepEqual(await restore(steward, own.id, 2), { ok: false, code: "PT409", message: "document changed; reload before restoring" });
+      await q("savepoint restore_without_role");
+      await q("delete from public.member_role_chapters where user_id=$1", [steward]);
+      await q("delete from public.member_roles where user_id=$1", [steward]);
+      assert.deepEqual(await restore(steward, own.id, 3), { ok: false, code: "42501", message: "document outside access scope" });
+      await q("rollback to savepoint restore_without_role");
+      assert.deepEqual(await stateOf(own.id), archived, "a refused restore changed the document");
+
+      assert.deepEqual(success(await restore(steward, own.id, 3)), { id: own.id, status: "draft", version: 3 });
+      const restored = await stateOf(own.id);
+      assert.deepEqual({ ...restored, status: archived.status }, archived, "restore changed more than the status");
+      assert.equal(restored.status, "draft");
+      assert.deepEqual(await restore(steward, own.id, 3), { ok: false, code: "55000", message: "document is not archived" });
+
+      // A neighbour unit's archived document is refused like a missing one.
+      const foreign = await document({ unit: units[1] });
+      await q("set local session_replication_role=replica");
+      await q("update public.chapter_documents set status='archived' where id=$1", [foreign.id]);
+      await q("set local session_replication_role=origin");
+      assert.deepEqual(await restore(steward, foreign.id, 1), { ok: false, code: "22023", message: "document unavailable" });
+      assert.deepEqual(await restore(steward, uuid(), 1), { ok: false, code: "22023", message: "document unavailable" });
+      assert.equal(success(await restore(admin, foreign.id, 1)).status, "draft", "organization administration remains authorized");
+    } finally { await q("rollback to savepoint restore_scenario"); }
+  });
 });

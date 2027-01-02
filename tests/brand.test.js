@@ -238,8 +238,9 @@ describe("bundle identity check (scripts/verify-web-bundle-identity.mjs)", () =>
   it("lets only an official build name the official service's hosts", () => {
     const out = mkdtempSync(join(tmpdir(), "unionground-brand-identity-"));
     try {
-      writeFileSync(join(out, "app.js"), 'const hosts=["unionground.org","app.unionground.net"];');
-      expect(scanWebBundle(out).hits.join("\n")).toMatch(/unionground\.net \(application host\)/);
+      const hosts = JSON.parse(read("config", "official-domains.json")).webHosts;
+      writeFileSync(join(out, "app.js"), `const hosts=${JSON.stringify(hosts)};`);
+      expect(scanWebBundle(out).hits.join("\n")).toMatch(/ \(application host\)/);
       expect(scanWebBundle(out, { allowedHosts: JSON.parse(brandDefines(official, root).__UNIONGROUND_OFFICIAL_HOSTS__) }).hits).toEqual([]);
     } finally {
       rmSync(out, { recursive: true, force: true });

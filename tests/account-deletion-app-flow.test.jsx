@@ -157,10 +157,10 @@ describe("App deletion completion through the authenticated UI", () => {
     stubs.clearSession.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     await submitDeletion();
     expect(await screen.findByRole("heading", { name: deletionCompletionCopy.en.title })).toHaveFocus();
-    expect(screen.getByRole("button", { name: deletionCompletionCopy.en.continue })).toBeDisabled();
+    expect(screen.getByRole("button", { name: deletionCompletionCopy.en.continue })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText(audited ? deletionCompletionCopy.en.body : deletionCompletionCopy.en.pending)).toHaveAttribute("role", "status");
     expect(screen.queryByRole("button", { name: "Permanently delete my account" })).toBeNull();
-    expect(stubs.clearSession).toHaveBeenCalledWith(session, { explicitSignOut: true });
+    expect(stubs.clearSession).toHaveBeenCalledWith(session, { explicitSignOut: true, onMatched: expect.any(Function) });
     await act(async () => finish(true));
     fireEvent.click(await screen.findByRole("button", { name: deletionCompletionCopy.en.continue }));
     expect(await screen.findByRole("heading", { name: "Sign in to Union Ground" })).toBeInTheDocument();
@@ -210,7 +210,7 @@ describe("App deletion completion through the authenticated UI", () => {
     await submitDeletion();
     expect(await screen.findByRole("heading", { name: deletionCompletionCopy.en.title })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: deletionCompletionCopy.en.continue })).toBeEnabled();
-    expect(stubs.clearSession).toHaveBeenCalledWith(session, { explicitSignOut: true });
+    expect(stubs.clearSession).toHaveBeenCalledWith(session, { explicitSignOut: true, onMatched: expect.any(Function) });
   });
 
   it("preserves a replacement login while the departing account's purge is pending", async () => {

@@ -10,8 +10,7 @@ import "./signInOrbit.css";
 //
 // The orbit itself is the shared engine in ./orbit/UnionOrbit.jsx, which the
 // home page draws too (UX-UG-ONE-ORBIT-ENGINE-FOR-HOME-AND-SIGN-IN-20261113):
-// the package's capability icons, never a union's logo (owner answers of
-// November 13, 2026, choice 5). Here it is decorative beside the story, sized
+// the package's capability icons, never a union's logo. Here it is decorative beside the story, sized
 // by signInOrbit.css at the reference's desktop sizes times 0.8.
 export { ORBIT_RINGS } from "./orbit/UnionOrbit.jsx";
 

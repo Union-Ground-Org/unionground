@@ -4,7 +4,7 @@ import { fnBody, loadMigrationSql } from "./helpers/migration.js";
 
 const sql = loadMigrationSql("20260826157000_mi1_fable_review_repairs");
 
-describe("MI1 Fable exact-head repair definitions", () => {
+describe("integration repair definitions", () => {
   it("claims only sendable webhooks without exceeding the attempt ceiling", () => {
     const claim = fnBody(sql, "public.claim_integration_webhook_deliveries");
     expect(claim).toContain("w.secret_ref is not null");

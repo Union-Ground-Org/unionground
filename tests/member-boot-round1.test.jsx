@@ -11,14 +11,15 @@ import {loadMemberApp} from '../src/lib/memberApi.js';
 const harness = vi.hoisted(() => {
   const user = {id:'member-1',email:'member@example.test'};
   const session = {user, access_token:'fictional-test-token'};
-  const state = {fail:null,delay:null,pending:[],operations:[],rows:{},authChanged:null};
+  const state = {fail:null,delay:null,pending:[],operations:[],rows:{},authChanged:null,language:'en'};
   const execute = async resource => {
     state.operations.push(resource);
     if(state.delay===resource) await new Promise(resolve=>state.pending.push(resolve));
     if(state.fail===resource) return {data:null,error:{message:'isolated lazy failure'}};
-    if(resource==='table:member_profiles') return {data:{id:user.id,first_name:'Darnell',full_name:'Darnell Foster',initials:'DF',language:'en',chapter_id:'chapter-1'},error:null};
+    if(resource==='table:member_profiles') return {data:{id:user.id,first_name:'Darnell',full_name:'Darnell Foster',initials:'DF',language:state.language,chapter_id:'chapter-1'},error:null};
     if(resource in state.rows) return {data:structuredClone(state.rows[resource]),error:null};
     if(resource==='rpc:get_member_rewards_summary') return {data:{actionsYtd:100},error:null};
+    if(resource==='rpc:get_member_organization_configuration') return {data:{regionalFormats:{country:'US'}},error:null};
     return {data:resource.startsWith('rpc:')?null:[],error:null};
   };
   const client = {
@@ -37,12 +38,39 @@ vi.mock('../src/lib/guideApi.js',()=>({requestGuideReply:async()=>({answer:'A re
 beforeEach(()=>{
   vi.stubEnv("MODE", "authenticated-test");
   harness.state.fail=null; harness.state.delay=null;harness.state.operations=[];harness.state.rows={};harness.state.pending=[];
+  harness.state.language = 'en';
   localStorage.clear();sessionStorage.clear();
   window.history.replaceState({},'', '/m');window.scrollTo=vi.fn();
   global.fetch=vi.fn().mockRejectedValue(new Error('offline test'));
 });
 afterEach(()=>{cleanup();vi.unstubAllEnvs();});
 async function navigate(path){await act(async()=>{window.history.pushState({},'',path);window.dispatchEvent(new PopStateEvent('popstate'));});}
+
+it.each([
+  ['en', 'Weingarten · Organizing rights'],
+  ['es', 'Weingarten · Derechos de organización'],
+])('names the rights guide in the Home lesson in %s', async (lang, title) => {
+  harness.state.language = lang;
+  harness.state.rows['table:member_rights_lessons'] = [{ id: 'weingarten', title: 'Representation', label: 'Weingarten', total_steps: 2 }];
+  render(<App />);
+  expect(await screen.findByText(/^Weingarten · /)).toHaveTextContent(title);
+});
+
+it.each([
+  [[], 'No committee member is named for your campaign yet.'],
+  [[{ id: 'member-1', name: 'Darnell Foster' }], 'No other committee member is named for your campaign to contact.'],
+])('checks coverage on a direct Rights visit with roster %j', async (roster, fallback) => {
+  window.history.replaceState({}, '', '/m/rights');
+  harness.state.rows['rpc:get_member_chapter_stewards'] = roster;
+  harness.state.rows['rpc:get_member_steward_message_available'] = false;
+  harness.state.rows['table:member_rights_lessons'] = [{
+    id: 'weingarten', title: 'Representation', label: 'Weingarten', steps: ['Stay calm'], script: 'Please stop the meeting.',
+  }];
+  render(<App />);
+  await waitFor(() => expect(harness.state.operations).toContain('rpc:get_member_steward_message_available'));
+  expect((await screen.findAllByText(fallback, { exact: false })).length).toBeGreaterThan(0);
+  expect(screen.queryByRole('button', { name: 'Request' })).not.toBeInTheDocument();
+});
 
 it('injected Messages failure leaves the real shell and Home usable and renders a route-local error',async()=>{
   harness.state.fail='table:member_conversations';
@@ -60,7 +88,8 @@ it('injected Messages failure leaves the real shell and Home usable and renders 
 });
 
 it('REPRO: leave a pending route and return; completed request leaves it permanently loading',async()=>{
-  harness.state.rows['table:member_conversations']=[{id:'cached-thread',title:'Cached conversation',initials:'CC'}];
+  harness.state.rows['table:member_conversation_summaries']=[{conversation_id:'cached-thread',unread_count:0}];
+  harness.state.rows['table:member_conversations']=[{id:'cached-thread',user_id:'member-1',updated_at:'2026-09-06T00:00:00Z',title:'Cached conversation',initials:'CC'}];
   render(<App/>);
   await screen.findByRole('heading',{name:/Darnell/});
   harness.state.delay='table:member_conversations';
@@ -70,14 +99,16 @@ it('REPRO: leave a pending route and return; completed request leaves it permane
   await screen.findByRole('heading',{name:/Darnell/});
   harness.state.delay=null;
   await act(async()=>{harness.state.pending.forEach(resolve=>resolve());});
-  const count=harness.state.operations.length;
+  // A remounted Messages view refreshes its Threads badge; route data stays cached.
+  const routeOperations = () => harness.state.operations.filter(resource => resource !== 'rpc:count_my_unread_reply_threads');
+  const count=routeOperations().length;
   await navigate('/m/messages');
   // Data can finish off-route before the lazy page module arrives. Wait for
   // both the page and its cached rows, rather than guessing a render delay.
   await screen.findByRole('heading',{name:'Messages',level:1});
   expect(await screen.findByRole('button',{name:/Cached conversation/})).toBeInTheDocument();
   expect(document.querySelector('.view-loading')).toBeNull(); expect(document.querySelector('.view-error')).toBeNull(); expect(document.querySelector('.sg-app')).not.toBeNull();
-  expect(harness.state.operations.length).toBe(count);
+  expect(routeOperations().length).toBe(count);
 });
 
 it('REPRO: token refresh cancels pending route and suppresses its completion',async()=>{

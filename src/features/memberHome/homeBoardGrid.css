@@ -1,0 +1,28 @@
+/* Home is one ordered list of cards the person can rearrange. Four
+   columns over 900px of content (quarter, half and full-width cards), two
+   over 600px, one below; the phone branch is one column. Imported by
+   HomeBoard.jsx, so it ships with Home's route sheet, not the full sheet; the
+   rearranging controls load later with homeBoard.css. */
+.home--desktop { container: home-board / inline-size; }
+.home-board { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; min-width: 0; }
+.home-board__card { position: relative; min-width: 0; }
+.home-board__card:has(> .fern-home-card) { display: grid; align-self: stretch; }
+/* A card whose part draws nothing (an empty nudge slot) takes no place. */
+.home-board__card:not(:has(> :not(.home-board__controls))) { display: none; }
+/* A staff Home card's content lives in a host that moves between boards
+   (StaffHomeBoard.jsx); the slot and host draw no box of their own, and a
+   card whose host is empty takes no place either. */
+.home-board__slot, .home-board__host { display: contents; }
+.home-board__card:has(> .home-board__slot > .home-board__host:empty) { display: none; }
+@container home-board (width > 600px) {
+  .home-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-board__card:is(.home-board__card--wide, .home-board__card--half) { grid-column: 1 / -1; }
+}
+@container home-board (width > 900px) {
+  .home-board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  /* As specific as the two-column rule above, so it wins here. */
+  .home-board__card.home-board__card--half { grid-column: span 2; }
+  /* A row card (member Home's next deadline) is one column in two columns
+     and the whole row in four. */
+  .home-board__card.home-board__card--row { grid-column: 1 / -1; }
+}

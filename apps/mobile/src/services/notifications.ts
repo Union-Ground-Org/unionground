@@ -6,7 +6,10 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { mobileConfig } from '../lib/config';
+import { inStoreDemoSpace } from '../lib/deviceStoreSpace';
 import { sessionIDFromAccessToken } from '../lib/sessionLineage';
+import { sampleHatForSession } from './sampleSession';
 import { classifySignOutFailure, SignOutRpcRejectionError, tagSignOutProvenance } from './signOutFailure';
 import { getSupabaseClient } from './supabase';
 
@@ -30,6 +33,10 @@ export type NativePushState = {
   registered: boolean;
   provider: NativePushRegistration['provider'] | null;
 };
+
+function inactiveNativePushState(): NativePushState {
+  return { enabled: false, registered: false, provider: null };
+}
 
 type NativeInstallationRow = {
   installationId: string;
@@ -73,7 +80,7 @@ async function trackedRegistration<T>(task: (identity: NotificationSessionIdenti
   // Capture the caller's identity now, while serializing the whole token
   // operation in observation order. An older native lookup or backend write
   // must finish before a newer rotation can become the stored token.
-  const identity = currentNotificationIdentity();
+  const identity = currentNotificationIdentity({ registering: true });
   // A predecessor may still be pending when identity verification rejects.
   // Observe that rejection immediately; the queued task still propagates it.
   void identity.catch(() => undefined);
@@ -92,6 +99,7 @@ async function trackedRegistration<T>(task: (identity: NotificationSessionIdenti
 }
 
 export async function pauseNativePushRegistration(): Promise<void> {
+  if (inStoreDemoSpace()) return;
   // A depth counter makes concurrent owners independent: an Account disable
   // cannot release the sign-out barrier, and a session refresh cannot reopen
   // registration while cleanup is in progress.
@@ -132,6 +140,7 @@ function replayDeferredNativePushSyncIfReady(): void {
 }
 
 export function resumeNativePushRegistration(): void {
+  if (inStoreDemoSpace()) return;
   const wasSuspended = registrationSuspendDepth > 0;
   registrationSuspendDepth = Math.max(0, registrationSuspendDepth - 1);
   if (!wasSuspended || registrationSuspendDepth > 0) return;
@@ -162,7 +171,7 @@ async function capturedNotificationIdentity(
   return { userID, sessionHandle: await sessionHandleFromAccessToken(accessToken) };
 }
 
-async function currentNotificationIdentity(): Promise<NotificationSessionIdentity> {
+async function currentNotificationIdentity({ registering = false } = {}): Promise<NotificationSessionIdentity> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error('The secure mobile backend is not configured.');
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
@@ -175,6 +184,9 @@ async function currentNotificationIdentity(): Promise<NotificationSessionIdentit
   const userID = data.user?.id?.trim().toLowerCase() ?? '';
   if (error || userID !== sessionUserID || !userIdPattern.test(userID)) {
     throw new Error('Union Ground could not verify the notification owner.');
+  }
+  if (registering && sampleHatForSession(mobileConfig, { user: data.user })) {
+    throw new Error('Push registration is unavailable for a shared demo account.');
   }
   return {
     userID,
@@ -364,6 +376,7 @@ export async function deleteNativePushInstallationForSignOut(
   expectedAccessToken: string,
   isCurrent: () => boolean,
 ): Promise<void> {
+  if (inStoreDemoSpace()) return;
   // This exact installation id survives token rotation and session refreshes.
   // Delete it after the registration barrier drains, before broader session
   // cleanup, so an older-but-still-live session handle cannot orphan the row.
@@ -373,6 +386,7 @@ export async function deleteNativePushInstallationForSignOut(
 }
 
 export async function configureNotificationCategories(): Promise<void> {
+  if (inStoreDemoSpace()) return;
   await Notifications.setNotificationCategoryAsync(
     'UNION_UPDATE',
     [{
@@ -395,7 +409,10 @@ export async function configureNotificationCategories(): Promise<void> {
   }
 }
 
-export async function requestNativePushRegistration(): Promise<NativePushRegistration> {
+async function requestNativePushRegistration(): Promise<NativePushRegistration> {
+  // The device token and push owner belong to the installed app, not a
+  // backend. The demo cannot register a second owner or change permissions.
+  if (inStoreDemoSpace()) throw new Error('Native push is unavailable in the store demo.');
   if (!Device.isDevice) throw new Error('Push notifications require a physical device.');
   const current = await Notifications.getPermissionsAsync();
   const permission = current.granted
@@ -411,6 +428,7 @@ export async function requestNativePushRegistration(): Promise<NativePushRegistr
 }
 
 export async function enableNativePushNotifications(): Promise<NativePushState> {
+  if (inStoreDemoSpace()) throw new Error('Native push is unavailable in the store demo.');
   const state = await trackedRegistration(async (expectedIdentity) => {
     const registration = await requestNativePushRegistration();
     await registerWithBackend(registration, expectedIdentity);
@@ -422,6 +440,7 @@ export async function enableNativePushNotifications(): Promise<NativePushState> 
 }
 
 export async function disableNativePushNotifications(): Promise<NativePushState> {
+  if (inStoreDemoSpace()) return inactiveNativePushState();
   // Server deletion precedes the local preference change. A transient network
   // failure therefore leaves the device visibly enabled and retryable instead
   // of claiming success while a live token remains attached to the member.
@@ -447,6 +466,7 @@ export async function clearNativePushPreferenceForSignOut(
   expectedUserIDValue: string,
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
+  if (inStoreDemoSpace()) return;
   // prepare_my_signout removes the server row first. Clearing this flag before
   // Supabase Auth sign-out prevents a later user on the shared phone from
   // inheriting automatic token registration. Removing the installation id as
@@ -470,6 +490,7 @@ export async function clearNativePushPreferenceForSignOut(
 }
 
 export async function readNativePushState(): Promise<NativePushState> {
+  if (inStoreDemoSpace()) return inactiveNativePushState();
   const expectedIdentity = await currentNotificationIdentity();
   if (!(await preferenceEnabled(expectedIdentity.userID))) return { enabled: false, registered: false, provider: null };
   const currentInstallationID = await installationID(false, expectedIdentity.userID);
@@ -488,6 +509,7 @@ export async function readNativePushState(): Promise<NativePushState> {
 }
 
 export async function syncNativePushRegistration(token?: Notifications.DevicePushToken): Promise<NativePushState> {
+  if (inStoreDemoSpace()) return inactiveNativePushState();
   const state = await trackedRegistration(async (expectedIdentity) => {
     if (!(await preferenceEnabled(expectedIdentity.userID))) return { enabled: false, registered: false, provider: null } satisfies NativePushState;
     if (!Device.isDevice) return { enabled: true, registered: false, provider: null } satisfies NativePushState;
@@ -517,12 +539,14 @@ export async function syncNativePushRegistration(token?: Notifications.DevicePus
 }
 
 export function startNativePushTokenRotationListener(onFailure: () => void): { remove(): void } {
+  if (inStoreDemoSpace()) return { remove: () => undefined };
   return Notifications.addPushTokenListener((token) => {
     void syncNativePushRegistration(token).catch(onFailure);
   });
 }
 
 export async function clearAppBadge(): Promise<void> {
+  if (inStoreDemoSpace()) return;
   await Notifications.setBadgeCountAsync(0).catch(() => false);
 }
 
@@ -530,6 +554,7 @@ export async function clearAppBadge(): Promise<void> {
 // preference only — no backend registration, so the demo account can exercise
 // the full enable/disable/test flow without a live session.
 export async function requestLocalNotificationPermission(): Promise<boolean> {
+  if (inStoreDemoSpace()) return false;
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
   const next = await Notifications.requestPermissionsAsync();
@@ -551,18 +576,16 @@ export async function readLocalNotificationState(): Promise<NativePushState> {
 }
 
 export async function clearLocalNotificationPreference(): Promise<void> {
+  if (inStoreDemoSpace()) return;
   await savePreviewPreference(false);
   await clearAppBadge();
 }
 
-export async function sendTestNotification(): Promise<boolean> {
+export async function sendTestNotification(content: { title: string; body: string }): Promise<boolean> {
   const granted = await requestLocalNotificationPermission();
   if (!granted) return false;
   await Notifications.scheduleNotificationAsync({
-    content: {
-      title: 'Union Ground test',
-      body: 'Notifications are working. Protected worker details never appear in previews.',
-    },
+    content,
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: 2,

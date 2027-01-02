@@ -33,6 +33,10 @@ const host = vi.hoisted(() => {
 });
 
 vi.mock('react', async (original) => ({ ...await original<typeof React>(), useState: host.useState, useRef: host.useRef, useCallback: host.useCallback, useEffect: host.useEffect, useMemo: host.useMemo, useSyncExternalStore: host.useSyncExternalStore }));
+vi.mock('../../lib/useSessionViewerTimeZone', async () => {
+  const { heldClock } = await import('../../testing/heldClock');
+  return { useSessionViewerTimeZone: () => heldClock };
+});
 vi.mock('react-native', () => ({ View: 'View', Text: 'Text', StyleSheet: { create: (v: unknown) => v, hairlineWidth: 1 }, Alert: { alert: (_title: string, _message: string, actions: typeof host.alertActions) => { host.alertActions = actions; } } }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 vi.mock('expo-router', () => ({ useIsFocused: () => true, useNavigation: () => ({ setOptions: vi.fn() }) }));
@@ -41,7 +45,9 @@ vi.mock('./LearningControls', () => Object.fromEntries(['LearningCheckRow', 'Lea
 vi.mock('./LearningItemView', () => ({ LearningItemView: 'LearningItemView' }));
 vi.mock('../../lib/screenBack', () => ({ useScreenBackInterceptor: vi.fn() }));
 vi.mock('../../services/haptics', () => ({ haptics: { success: vi.fn(), warning: vi.fn() } }));
-vi.mock('../../services/supabase', () => ({ createCapturedSessionRpcClient: vi.fn() }));
+// The editor's group clock (#11991) reads the group's zones through the
+// session writer; this suite does not exercise zones.
+vi.mock('../../services/supabase', () => ({ createCapturedSessionRpcClient: vi.fn(), captureSessionWriter: vi.fn(() => ({})) }));
 // The signed-in chapter officer the provider syncs into the draft holder.
 vi.mock('../../state/AppProvider', async () => (await import('../../testing/retainedDraftHarness')).appProviderStandIn);
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'attempt-1' }));

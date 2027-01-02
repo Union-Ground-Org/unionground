@@ -97,11 +97,24 @@ describe("steward request rows open the request", () => {
       Worker: "Renata Cole",
       Topic: "Weingarten",
       Status: "Requested",
-      "Requested on": new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date("2026-07-20T14:00:00Z")),
+      "Requested on": "Jul 20, 2026, 10:00 AM EDT",
     });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(document.querySelector(".app-dialog")).toBeNull());
     await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it.each([
+    ["en", "Jul 20, 2026, 10:00 AM EDT"],
+    ["es", "20 jul 2026, 10:00 a. m. EDT"],
+  ])("shows the same group date and time on the request row and detail (%s)", async (lang, stamp) => {
+    renderDesk(makeApi(), lang);
+    const opener = await (await requests()).findByRole("button", { name: "Renata Cole" });
+    const row = opener.closest(".cwk-request");
+    expect(within(row).getByText(stamp)).toBeVisible();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Renata Cole" });
+    expect(within(dialog).getByText(stamp)).toBeVisible();
   });
 
   it("keeps Acknowledge and Close on the row working without opening the detail", async () => {
@@ -176,7 +189,7 @@ describe("steward request rows open the request", () => {
     const dialog = await screen.findByRole("dialog", { name: "Renata Cole" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close request" }));
     await confirmClose();
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Request close refused"));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("That committee action could not be saved."));
     expect(screen.getByRole("dialog", { name: "Renata Cole" })).toBe(dialog);
     expect(within(dialog).getByText("Status").nextElementSibling).toHaveTextContent("Requested");
     expect(within(dialog).getByRole("button", { name: "Acknowledge" })).toBeEnabled();

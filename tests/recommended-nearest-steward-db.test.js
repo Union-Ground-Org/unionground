@@ -50,14 +50,14 @@ const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 live("recommended and nearest steward on a disposable database", () => {
   let db;
 
-  async function recommend(userId, chapter = CHAPTER) {
+  async function recommend(userId, chapter = CHAPTER, at = null) {
     await db.query("savepoint as_user");
     try {
       await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({
         sub: userId, role: "authenticated", session_id: SESSION[userId], aal: "aal2",
       })]);
       await db.query("set local role authenticated");
-      const row = (await db.query("select public.recommend_organization_coverage($1, now()) result", [chapter])).rows[0].result;
+      const row = (await db.query("select public.recommend_organization_coverage($1, coalesce($2::timestamptz, now())) result", [chapter, at])).rows[0].result;
       await db.query("reset role");
       await db.query("select set_config('request.jwt.claims', '', true)");
       await db.query("release savepoint as_user");
@@ -154,6 +154,57 @@ live("recommended and nearest steward on a disposable database", () => {
       contactRoute: "member_message",
       steward: { name: "Sam Site", contact: { conversation: true, email: "sam.site@example.invalid", phone: null } },
     });
+  });
+
+  it.each([false, true])("uses the organization clock only for null and empty schedule zones (released: %s)", async (released) => {
+    await db.query("savepoint coverage_zones");
+    try {
+      // A fixture-only answer, not a change to the platform release setting.
+      if (released) await db.query(`create or replace function private.group_time_zones_released(p_organization_id uuid)
+        returns boolean language sql stable security definer set search_path = ''
+        as $$ select p_organization_id = '${ID.org}'::uuid $$`);
+      await db.query("set local time zone 'Pacific/Honolulu'");
+      await db.query("update public.organizations set time_zone='Asia/Tokyo' where id=$1", [ID.org]);
+      await db.query("update public.chapters set time_zone='America/Phoenix' where id=$1", [CHAPTER]);
+      const id = (await schedule(ID.stewardSite, "0 minutes")).rows[0].id;
+      const window = async (timezone, dayOfWeek = 1, startMinute = 0, endMinute = 30) => {
+        const config = { timezone, dayOfWeek, startMinute, endMinute, stewardUserId: ID.stewardSite };
+        await db.query("update public.organization_coordination_records set config=$1 where id=$2", [config, id]);
+        return config;
+      };
+      const at = (instant) => recommend(ID.member, CHAPTER, instant);
+      const covered = { state: "covered", source: "schedule", recordId: id, recommendedUserId: ID.stewardSite };
+      const outside = { state: "nearest", source: "nearest" };
+      for (const zone of [null, "", "America/New_York", "Asia/Tokyo"]) {
+        const config = await window(zone);
+        const tokyo = zone ? zone === "Asia/Tokyo" : released;
+        const start = tokyo ? "2026-03-08T15:00Z" : "2026-03-09T04:00Z";
+        expect(await at("2026-03-08T15:00Z")).toMatchObject(tokyo ? covered : outside);
+        expect(await at("2026-03-09T04:00Z")).toMatchObject(tokyo ? outside : covered);
+        expect(await at(new Date(Date.parse(start) - 1))).toMatchObject(outside);
+        expect(await at(new Date(Date.parse(start) + 30 * 60000))).toMatchObject(outside);
+        expect((await recommend(ID.outsider, CHAPTER, start)).steward).toBeNull();
+        expect((await db.query("select config from public.organization_coordination_records where id=$1", [id])).rows[0].config).toEqual(config);
+      }
+      await window("Unknown/Region");
+      await expect(at("2026-03-08T15:00Z")).rejects.toMatchObject({ code: "22023" });
+      await expect(db.query("update public.organization_coordination_records set config=config-'timezone' where id=$1", [id]))
+        .rejects.toMatchObject({ code: "23514" });
+    } finally { await db.query("rollback to savepoint coverage_zones"); }
+  });
+
+  it("checks the supplied instant through the spring gap and both occurrences of a fall hour", async () => {
+    await db.query("savepoint dst_window");
+    try {
+      const id = (await schedule(ID.stewardSite, "0 minutes")).rows[0].id;
+      // Sunday 01:30 to 03:00, end exclusive. This lookup never schedules a send.
+      await db.query(`update public.organization_coordination_records set config=config ||
+        '{"timezone":"America/Los_Angeles","dayOfWeek":0,"startMinute":90,"endMinute":180}'::jsonb where id=$1`, [id]);
+      for (const [instant, state] of [
+        ["2026-03-08T09:59:59Z", "covered"], ["2026-03-08T10:00Z", "nearest"],
+        ["2026-11-01T08:30Z", "covered"], ["2026-11-01T09:30Z", "covered"], ["2026-11-01T11:00Z", "nearest"],
+      ]) expect((await recommend(ID.member, CHAPTER, instant)).state, instant).toBe(state);
+    } finally { await db.query("rollback to savepoint dst_window"); }
   });
 
   it("breaks a tie between equally ranked schedules by proximity, and by recency when matching is off", async () => {

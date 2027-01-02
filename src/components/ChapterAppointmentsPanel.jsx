@@ -1,18 +1,39 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BusyButton, BusyInput, BusySelect } from "./BusyControls.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { formatEasternTimestamp } from "../lib/easternTimestamp.js";
+import { Globe } from "lucide-react";
+import { formatGroupTimestampRange } from "../lib/easternTimestamp.js";
 import { rpcErrorTextStrict } from "../lib/rpcErrorText.js";
+import { useGroupTimeZones, zoneForGroup, zonePlaceLabel } from "../lib/groupTimeZones.js";
+import { homeViewerTimeZone } from "../lib/homeFeed.js";
+import { Chip } from "./Chip.jsx";
+import { appointmentTone } from "../lib/statusTone.js";
+import "./ChapterAppointmentsPanel.css";
+import { saveMayHaveLanded } from "../lib/lostReply.js";
 
-function appointmentTimeRange(startsAt, endsAt, lang) {
-  return `${formatEasternTimestamp(startsAt, lang, { weekday: "short" }).text} – ${formatEasternTimestamp(endsAt, lang, { weekday: "short" }).text}`;
+function revealReassignmentReceipt(node) {
+  node?.scrollIntoView?.({ block: "nearest" });
 }
 
-export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
+function appointmentLabel(t, key, fallbackKey) {
+  const label = t(key);
+  return label === key ? t(fallbackKey) : label;
+}
+
+export function ChapterAppointmentsPanel({ api, chapterId = null }) {
   const { t, lang } = useLang();
+  const zones = useGroupTimeZones()?.zones;
+  const viewerZone = homeViewerTimeZone(zones, chapterId);
+  const owningZone = zoneForGroup(zones, { chapterId });
   const [rows, setRows] = useState([]);
+  // The moment the list is split into upcoming and past: fixed per mount so a
+  // row does not jump groups while the page is open.
+  const [listedAt] = useState(() => Date.now());
   const [cursor, setCursor] = useState(null);
   const [total, setTotal] = useState(null);
+  // The count speaks after "Load more" only: beside a reassignment receipt
+  // Orca may say one of the two lines and drop the other.
+  const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(true);
   // Error states keep the raw refusal plus a catalogue fallback key and are
   // translated during render (see errorText below): storing translated copy
@@ -21,6 +42,8 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
   // alert on an otherwise re-translated panel.
   const [loadError, setLoadError] = useState(null);
   const [moreError, setMoreError] = useState(null);
+  const detailsPrefix = useId();
+  const [expandedId, setExpandedId] = useState(null);
   const [openId, setOpenId] = useState(null);
   const candidateScope = useMemo(() => ({ api, appointmentId: openId }), [api, openId]);
   const activeCandidateScope = useRef(null);
@@ -34,6 +57,8 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
+  const [receipt, setReceipt] = useState(null);
+  const receiptId = receipt && receipt.api === api ? receipt.appointmentId : null;
   const writeInFlight = useRef(false);
   const formRef = useRef(null);
   const reassignButtons = useRef(new Map());
@@ -68,6 +93,7 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
       const page = await api.loadChapterAppointments({ cursor: after });
       setRows((current) => append ? [...current, ...page.rows] : page.rows);
       setCursor(page.nextCursor);
+      setAdded(append);
       setTotal((current) => page.total ?? current ?? 0);
     } catch (error) {
       // A refused read arrives as raw database policy text; the alert must
@@ -108,6 +134,7 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
     setSelectedId("");
     setConfirmed(false);
     setSaveError(null);
+    setReceipt(null);
   }
 
   function closeReassignment() {
@@ -135,9 +162,9 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
       setSelectedId("");
       setConfirmed(false);
       await load();
-      onNotice(t("appointmentSupervision.success"));
+      setReceipt({ api, appointmentId: openId });
     } catch (error) {
-      setSaveError({ error, fallbackKey: "appointmentSupervision.failure" });
+      setSaveError(saveMayHaveLanded(error) ? { error: null, fallbackKey: "offline.unconfirmed" } : { error, fallbackKey: "appointmentSupervision.failure" });
     } finally {
       writeInFlight.current = false;
       setSaving(false);
@@ -159,8 +186,10 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
           <h2 id="chapter-appts-title">{t("appointmentSupervision.title")}</h2>
           <p>{t("appointmentSupervision.privacy")}</p>
         </div>
+        {/* The zone is a labelled chip, not stray text. */}
         <p className="chapter-appts__timezone">
-          {t("settings.zoneNewYork")} (ET)
+          <Globe size={14} aria-hidden="true" />
+          {zonePlaceLabel(viewerZone, lang)}
         </p>
       </header>
 
@@ -180,36 +209,69 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
       ) : null}
 
       {rows.length > 0 ? (
-        <ul className="chapter-appts__list">
-          {rows.map((appointment) => {
+        <ul className="chapter-appts__list" role="list">
+          {rows.map((appointment, index) => {
+            // Upcoming and long-past appointments
+            // looked the same; a heading marks where each group starts.
+            const groupOf = (row) => (Date.parse(row.startsAt) >= listedAt ? "upcoming" : "past");
+            const group = groupOf(appointment);
+            const groupStarts = index === 0 || groupOf(rows[index - 1]) !== group;
             const canReassign = appointment.status === "confirmed"
               && Date.parse(appointment.startsAt) > Date.now();
             const formOpen = openId === appointment.id;
+            const hasReceipt = receiptId === appointment.id;
+            const detailsOpen = expandedId === appointment.id;
+            const detailsId = `${detailsPrefix}-${appointment.id}`;
             return (
-              <li key={appointment.id}>
+              <Fragment key={appointment.id}>
+              {groupStarts ? <li className="chapter-appts__group"><h3>{t(`appointmentSupervision.group.${group}`)}</h3></li> : null}
+              <li>
                 <article className="chapter-appts__row" aria-label={appointment.memberName}>
-                  <div className="chapter-appts__meta">
-                    <p><span>{t("appointmentSupervision.member")}</span><strong>{appointment.memberName}</strong></p>
-                    <p><span>{t("appointmentSupervision.type")}</span><strong>{t(`appointmentSupervision.type.${appointment.appointmentType}`)}</strong></p>
-                    <p><span>{t("appointmentSupervision.duration")}</span><strong>{t("appointmentSupervision.minutes", { minutes: appointment.durationMinutes })}</strong></p>
-                    <p><span>{t("appointmentSupervision.time")}</span><strong>{appointmentTimeRange(appointment.startsAt, appointment.endsAt, lang)}</strong></p>
-                    <p><span>{t("appointmentSupervision.status")}</span><strong>{t(`appointmentSupervision.status.${appointment.status}`)}</strong></p>
-                    <p><span>{t("appointmentSupervision.steward")}</span><strong>{appointment.stewardName}</strong></p>
+                  <div className="chapter-appts__row-head">
+                    <p className="chapter-appts__summary">
+                      <strong>{appointment.memberName}</strong>
+                      <span>{appointmentLabel(t, `appointmentSupervision.type.${appointment.appointmentType}`, "appointmentSupervision.typeUnavailable")}</span>
+                      <span>{formatGroupTimestampRange(appointment.startsAt, appointment.endsAt, lang, viewerZone, owningZone)}</span>
+                      {/* The status is a chip, not plain text. */}
+                      <span><Chip tone={appointmentTone(appointment.status, appointment.endsAt)} size="compact" data-status={appointment.status}>{appointmentLabel(t, `appointmentSupervision.status.${appointment.status}`, "appointmentSupervision.statusUnavailable")}</Chip></span>
+                    </p>
+                    <div className="chapter-appts__row-actions">
+                      {canReassign && !formOpen ? (
+                        <button
+                          ref={(node) => {
+                            if (node) reassignButtons.current.set(appointment.id, node);
+                            else reassignButtons.current.delete(appointment.id);
+                          }}
+                          className="chapter-appts__reassign"
+                          type="button"
+                          onClick={() => openReassignment(appointment.id)}
+                        >
+                          {t("appointmentSupervision.reassign")}
+                        </button>
+                      ) : null}
+                      {/* Details is the group's last button, so it
+                          keeps the row's right edge whether or not Reassign is offered. */}
+                      <button
+                        className="chapter-appts__details"
+                        type="button"
+                        aria-label={t(detailsOpen ? "appointmentSupervision.hideDetailsFor" : "appointmentSupervision.detailsFor", { name: appointment.memberName })}
+                        aria-expanded={detailsOpen}
+                        aria-controls={detailsId}
+                        onClick={() => setExpandedId((current) => current === appointment.id ? null : appointment.id)}
+                      >
+                        {/* The label says what a press does next,
+                            and its accessible name says the same. */}
+                        {t(detailsOpen ? "appointmentSupervision.hideDetails" : "appointmentSupervision.details")}
+                      </button>
+                    </div>
                   </div>
-
-                  {canReassign && !formOpen ? (
-                    <button
-                      ref={(node) => {
-                        if (node) reassignButtons.current.set(appointment.id, node);
-                        else reassignButtons.current.delete(appointment.id);
-                      }}
-                      className="chapter-appts__reassign"
-                      type="button"
-                      onClick={() => openReassignment(appointment.id)}
-                    >
-                      {t("appointmentSupervision.reassign")}
-                    </button>
-                  ) : null}
+                  <div className={hasReceipt ? undefined : "sr-only"} aria-live="polite" aria-atomic="true">
+                    {hasReceipt && <p ref={revealReassignmentReceipt} className="chapter-appts__state">{t("appointmentSupervision.success")}</p>}
+                  </div>
+                  <dl className="chapter-appts__meta" id={detailsId} hidden={!detailsOpen}>
+                    <div><dt>{t("appointmentSupervision.steward")}</dt><dd>{appointment.stewardName}</dd></div>
+                    <div><dt>{t("appointmentSupervision.duration")}</dt><dd>{t("appointmentSupervision.minutes", { minutes: appointment.durationMinutes })}</dd></div>
+                  </dl>
 
                   {formOpen ? (
                     <form
@@ -258,7 +320,8 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
                         <BusyButton type="button" pending={saving} onClick={closeReassignment}>
                           {t("appointmentSupervision.cancel")}
                         </BusyButton>
-                        <BusyButton type="submit" pending={saving} disabled={!selectedId || !confirmed}>
+                        {/* blocked-control: candidateLoading, candidateErrorText or candidateEmpty above explains why no Steward can be selected. */}
+                        <BusyButton type="submit" pending={saving} disabledReason={candidates?.length ? t(selectedId ? "appointmentSupervision.confirmNeeded" : "appointmentSupervision.selectPrompt") : null} disabled={!selectedId || !confirmed}>
                           {saving ? t("appointmentSupervision.saving") : t("appointmentSupervision.save")}
                         </BusyButton>
                       </div>
@@ -266,21 +329,27 @@ export function ChapterAppointmentsPanel({ api, onNotice = () => {} }) {
                   ) : null}
                 </article>
               </li>
+              </Fragment>
             );
           })}
         </ul>
       ) : null}
 
+      <div aria-live="polite" aria-atomic="true">
+        {receiptId && !rows.some((appointment) => appointment.id === receiptId) && (
+          <p ref={revealReassignmentReceipt} className="chapter-appts__showing">{t("appointmentSupervision.success")}</p>
+        )}
+      </div>
       {rows.length > 0 && total != null ? (
-        <p className="chapter-appts__showing" role="status">
+        <p className="chapter-appts__showing" aria-live={added ? "polite" : undefined} aria-atomic={added ? "true" : undefined}>
           {t("appointmentSupervision.showing", { shown: rows.length, total })}
         </p>
       ) : null}
       {moreError ? <p className="chapter-appts__save-error" role="alert">{moreErrorText}</p> : null}
       {cursor && (total == null || rows.length < total) ? (
-        <button className="chapter-appts__more" type="button" disabled={loading} onClick={() => load({ after: cursor, append: true })}>
+        <BusyButton className="chapter-appts__more" type="button" pending={loading} onClick={() => load({ after: cursor, append: true })}>
           {loading ? t("appointmentSupervision.loadingMore") : t("appointmentSupervision.loadMore")}
-        </button>
+        </BusyButton>
       ) : null}
     </section>
   );

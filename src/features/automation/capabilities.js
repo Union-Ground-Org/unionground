@@ -18,22 +18,22 @@ const trigger = (id, source, en, es, thresholdMode, statuses = [], extra = []) =
 
 export const AUTOMATION_TRIGGER_METADATA = Object.freeze([
   trigger("overdue_task", "task", "Task overdue", "Tarea vencida", "past", TASK_STATUSES),
-  trigger("case_deadline", "case", "Case deadline approaching", "Plazo de caso cercano", "future", ["active"]),
-  trigger("unassigned_case", "case", "Case without an assignee", "Caso sin responsable", "none", ["active"]),
+  trigger("case_deadline", "case", "Issue deadline approaching", "Plazo de asunto cercano", "future", ["active"]),
+  trigger("unassigned_case", "case", "Issue without an assignee", "Asunto sin responsable", "none", ["active"]),
   trigger("task_due", "task", "Task due soon", "Tarea próxima a vencer", "future", TASK_STATUSES),
   trigger("blocked_task", "task", "Task blocked", "Tarea bloqueada", "none", TASK_STATUSES),
   trigger("unassigned_task", "task", "Task without an assignee", "Tarea sin responsable", "none", TASK_STATUSES),
   trigger("stale_task", "task", "Task without recent progress", "Tarea sin progreso reciente", "past", TASK_STATUSES),
   trigger("review_task", "task", "Task awaiting review", "Tarea pendiente de revisión", "past", ["needs_review"]),
-  trigger("casework_deadline", "case", "Tracked casework deadline", "Plazo registrado del caso", "future", ["active", "missed"], ["deadlineKind"]),
-  trigger("incomplete_case_checklist", "case", "Required case checklist unfinished", "Lista obligatoria del caso incompleta", "none"),
-  trigger("appointment_upcoming", "appointment", "Appointment approaching", "Cita próxima", "future", ["confirmed"]),
-  trigger("appointment_followup", "appointment", "Appointment follow-up needed", "Seguimiento de cita pendiente", "past", ["completed", "no_show"]),
-  trigger("event_upcoming", "event", "Event approaching", "Evento próximo", "future"),
-  trigger("event_followup", "event", "Event follow-up needed", "Seguimiento de evento pendiente", "past"),
+  trigger("casework_deadline", "case", "Tracked issue deadline", "Plazo registrado del asunto", "future", ["active", "missed"], ["deadlineKind"]),
+  trigger("incomplete_case_checklist", "case", "Required issue checklist unfinished", "Lista obligatoria del asunto incompleta", "none"),
+  trigger("appointment_upcoming", "appointment", "One-on-one approaching", "Reunión individual próxima", "future", ["confirmed"]),
+  trigger("appointment_followup", "appointment", "One-on-one follow-up needed", "Seguimiento de reunión individual pendiente", "past", ["completed", "no_show"]),
+  trigger("event_upcoming", "event", "Meeting approaching", "Reunión próxima", "future"),
+  trigger("event_followup", "event", "Meeting follow-up needed", "Seguimiento de reunión pendiente", "past"),
   // Restored old-app recipe (lib/crm/automation-recipes.ts stale_contact_followup):
   // a member with an active case and no recorded contact inside the window.
-  trigger("stale_member_contact", "case", "Member contact gone quiet", "Contacto con el miembro sin actividad", "past", ["active"]),
+  trigger("stale_member_contact", "case", "Worker contact gone quiet", "Contacto con el trabajador sin actividad", "past", ["active"]),
 ]);
 
 const action = (id, sources, en, es) => Object.freeze({ id, sources: Object.freeze(sources), label: Object.freeze({ en, es }) });

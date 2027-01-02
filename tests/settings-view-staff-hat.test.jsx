@@ -27,7 +27,6 @@ const REFUSED_UNDER_STEWARD = [
   "events",
   "voice",
   "forms",
-  "workload",
   "numbers",
 ];
 
@@ -70,6 +69,7 @@ describe("More hub rows under a staff hat", () => {
     for (const view of REFUSED_UNDER_STEWARD) expect(views).toContain(view);
     expect(views).toContain("appointments");
     expect(views).toContain("hub");
+    expect(views).toContain("workload");
   });
 
   it("offers no row the steward hat's route guard would refuse", () => {

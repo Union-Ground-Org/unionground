@@ -51,9 +51,9 @@ describe("visual audit browser runner", () => {
       mode: "credential-free-preview",
       initialBatch: { status: "not-applicable", reason: "credential-free-preview" },
     });
-    expect(resolveInitialStewardDeskProofMode({ targetUrl: "https://app.example.org" }))
+    expect(resolveInitialStewardDeskProofMode({ targetUrl: "https://demo.example.com" }))
       .toEqual({ mode: "required", initialBatch: null });
-    for (const targetUrl of ["https://app.example.org", "https://127.0.0.1", "http://app.example.org"]) {
+    for (const targetUrl of ["https://demo.example.com", "https://127.0.0.1", "http://demo.example.com"]) {
       expect(() => resolveInitialStewardDeskProofMode({
         requestedMode: "credential-free-preview",
         targetUrl,
@@ -563,13 +563,13 @@ describe("visual audit browser runner", () => {
         <div class="home-orb" style="width:44px;height:44px"></div>
         <div class="loading-screen" role="status">Shell chunk</div>
         <main>
-          <div class="view-loading" role="status">Route chunk</div>
+          <div class="coordinator-route-loading" role="status">Route chunk</div>
           <nav aria-label="Hydrated navigation"><a href="#one">One</a></nav>
         </main>
       `);
       await page.evaluate(() => {
         window.setTimeout(() => {
-          for (const surface of document.querySelectorAll(".loading-screen, .view-loading")) {
+          for (const surface of document.querySelectorAll(".loading-screen, .coordinator-route-loading")) {
             surface.remove();
           }
         }, 100);
@@ -577,7 +577,7 @@ describe("visual audit browser runner", () => {
 
       await settleVisualAuditSurface(page, 1500);
 
-      expect(await page.locator(".loading-screen, .view-loading").count()).toBe(0);
+      expect(await page.locator(".loading-screen, .coordinator-route-loading").count()).toBe(0);
       expect(await page.locator("nav a").allTextContents()).toEqual(["One"]);
     } finally {
       await browser.close();
@@ -823,6 +823,23 @@ describe("visual audit browser runner", () => {
       // The accessibility-only content remains in the DOM and accessibility tree.
       expect(await page.locator("#heading").getAttribute("aria-hidden")).toBeNull();
       expect(await page.locator("#status").getAttribute("aria-live")).toBe("polite");
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("measures a 47px control against the phone and desktop bounds", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+      await page.setContent('<button style="width:47px;height:48px">Go</button>');
+      const targets = async () => classifyVisualMeasurements(await page.evaluate(collectVisualMeasurements))
+        .failures.filter(finding => finding.rule === "small-target");
+      expect(await targets()).toMatchObject([{ minimumTarget: 48 }]);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      expect(await targets()).toHaveLength(0);
+      await page.locator("button").evaluate(button => { button.parentElement.className = "home"; });
+      expect(await targets()).toMatchObject([{ minimumTarget: 48 }]);
     } finally {
       await browser.close();
     }

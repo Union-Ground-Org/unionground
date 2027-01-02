@@ -378,6 +378,22 @@ export function mentionIdsForBody(body, picked) {
   return ids;
 }
 
+/**
+ * The picked covered Regional reps the send
+ * will mention. Each gets the author's name and the channel's name only, and
+ * the composer says so for each of them. It reads the same mentionIdsForBody
+ * call the send runs, so the line never promises a notice the send
+ * drops (a shorter name inside a longer one, or past the per-post cap).
+ * @template {{ id: string, name: string, nameOnly?: boolean }} T
+ * @param {string} body
+ * @param {ReadonlyArray<T> | null | undefined} picked
+ * @returns {T[]}
+ */
+export function nameOnlyMentionsInDraft(body, picked) {
+  const sent = new Set(mentionIdsForBody(body, picked || []));
+  return (picked || []).filter((person) => person?.nameOnly === true && sent.has(person.id));
+}
+
 /** @param {unknown} error */
 export function isChannelControlDisabled(error) {
   const value = /** @type {Record<string, unknown> | null} */ (error && typeof error === "object" ? error : null);

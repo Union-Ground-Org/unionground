@@ -24,6 +24,7 @@ export function chapterVerificationEndpoint(origin: string = resolvePortalApiOri
 export type ChapterVerificationFailure =
   | 'session-expired'
   | 'not-permitted'
+  | 'practice-only'
   | 'request-changed'
   | 'outcome-unconfirmed';
 
@@ -39,6 +40,8 @@ export class ChapterVerificationError extends Error {
 
 function failureFor(status: number, code: string): ChapterVerificationFailure {
   if (status === 401) return 'session-expired';
+  // The shared demo's own answer, also a 403.
+  if (code === 'practice-only') return 'practice-only';
   if (status === 403 || code === 'not-permitted') return 'not-permitted';
   if (status === 409 || code === 'request-changed') return 'request-changed';
   return 'outcome-unconfirmed';

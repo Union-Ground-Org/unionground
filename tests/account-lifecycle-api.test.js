@@ -89,6 +89,55 @@ describe("account lifecycle deletion endpoint", () => {
     ]);
   });
 
+  // #15744: the mark lets the database tell the Steward and the chapter's leaders.
+  const byPath = (answers) => vi.fn(async (url) => {
+    const [, answer] = Object.entries(answers).find(([part]) => String(url).includes(part)) ?? [];
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  const happy = () => ({
+    "/rpc/authorize_member_account_deletion": response({ requestId, deletionToken, userId }),
+    "/rpc/mark_member_account_deletion_notice_shown": response({ marked: true }),
+    "/rpc/claim_member_account_deletion": response({ claimed: true }),
+    "/auth/v1/admin/users/": response(null, 204),
+    "/rpc/mark_member_account_deletion_auth_completed": response({ marked: true }),
+    "/rpc/finalize_member_account_deletion": response({ recorded: true }),
+    "/rpc/member_account_deletion_has_terminal_audit": response({ audited: true }),
+  });
+  const run = async (body) => {
+    const res = responseRecorder();
+    await handler({ method: "POST", headers: { authorization: `Bearer ${accessToken}` }, body: { confirmation: "DELETE MY ACCOUNT", ...body } }, res);
+    return { res, paths: global.fetch.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1)) };
+  };
+
+  it("records that the person read who will be told, before the account is deleted", async () => {
+    global.fetch = byPath(happy());
+    const { res, paths } = await run({ leadersNoticeShown: true });
+    expect(res.statusCode).toBe(200);
+    expect(paths.indexOf("mark_member_account_deletion_notice_shown")).toBeGreaterThan(paths.indexOf("authorize_member_account_deletion"));
+    expect(paths.indexOf("mark_member_account_deletion_notice_shown")).toBeLessThan(paths.indexOf("claim_member_account_deletion"));
+    const call = global.fetch.mock.calls.find(([url]) => String(url).includes("notice_shown"));
+    expect(JSON.parse(call[1].body)).toEqual({ p_request_id: requestId });
+    expect(call[1].headers.apikey).toBe("sb_secret_service-role-key");
+  });
+
+  it.each([undefined, false, "true", 1])("records nothing when the app says %s", async (leadersNoticeShown) => {
+    global.fetch = byPath(happy());
+    const { res, paths } = await run({ leadersNoticeShown });
+    expect(res.statusCode).toBe(200);
+    expect(paths).not.toContain("mark_member_account_deletion_notice_shown");
+  });
+
+  it.each([
+    ["is lost", () => new Error("transport failed")],
+    ["is not known to the database yet", () => response({ code: "PGRST202" }, 404)],
+  ])("deletes the account although the record %s", async (_case, answer) => {
+    global.fetch = byPath({ ...happy(), "/rpc/mark_member_account_deletion_notice_shown": answer() });
+    const { res } = await run({ leadersNoticeShown: true });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ deleted: true, audited: true });
+  });
+
   it("still finalizes even when the durability marker call itself fails, and never blocks the response on it", async () => {
     global.fetch = vi.fn()
       .mockResolvedValueOnce(response({ requestId, deletionToken, userId }))
@@ -212,6 +261,19 @@ describe("account lifecycle deletion endpoint", () => {
     expect(res.body).not.toContain("socket included sensitive request body");
   });
 
+  // 404: Auth no longer knows the account. 408: it gave no verdict. Neither says that the account stays.
+  it.each([404, 408])("does not call the account not deleted when GoTrue answers %i, and keeps the durable request processing", async (status) => {
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(response({ requestId, deletionToken, userId }))
+      .mockResolvedValueOnce(response({ claimed: true }))
+      .mockResolvedValueOnce(response({ error_code: "user_not_found" }, status));
+    const res = responseRecorder();
+    await handler({ method: "POST", headers: { authorization: `Bearer ${accessToken}` }, body: { confirmation: "DELETE MY ACCOUNT" } }, res);
+    expect(res.statusCode).toBe(502);
+    expect(JSON.parse(res.body)).toEqual({ error: "account-delete-indeterminate" });
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
   it("reports an explicit provider 4xx refusal as definitive while preserving the bounded audit code", async () => {
     global.fetch = vi.fn()
       .mockResolvedValueOnce(response({ requestId, deletionToken, userId }))
@@ -271,5 +333,16 @@ describe("account lifecycle deployment budget", () => {
     const functionTimeoutMs = config.functions?.["api/account-lifecycle.js"]?.maxDuration * 1_000;
     expect(ACCOUNT_DELETION_CLIENT_TIMEOUT_MS).toBeGreaterThan(ACCOUNT_DELETION_SERVER_TIMEOUT_MS);
     expect(functionTimeoutMs).toBeGreaterThan(ACCOUNT_DELETION_CLIENT_TIMEOUT_MS);
+  });
+});
+
+describe("account lifecycle shared demo personas", () => {
+const tokenFor = (email) => `h.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.s`;
+  it("still lets any other fictional SAMPLE account reach the authorization step", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("stop after the first upstream call"));
+    const res = responseRecorder();
+    await handler({ method: "POST", headers: { authorization: `Bearer ${tokenFor("kayla.doyle@loadtest.example.com")}` }, body: { confirmation: "DELETE MY ACCOUNT" } }, res);
+    // Past the persona refusal: the request went upstream for authorization.
+    expect(global.fetch).toHaveBeenCalled();
   });
 });

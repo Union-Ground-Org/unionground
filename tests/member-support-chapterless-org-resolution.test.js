@@ -1,9 +1,9 @@
 // @vitest-environment node
 // BUG-UG-MEMBER-SUPPORT-RPCS-REQUIRE-HOME-CHAPTER-FOR-CHAPTERLESS-STAFF-20260921.
 //
-// tests/member-support-db.test.js proves the behaviour against a live database,
-// but that suite is gated behind RUN_LOCAL_DB_TESTS, so these static pins are
-// what keeps the repair from silently regressing in the ordinary lane.
+// tests/member-support-db.test.js proves the behaviour against a live database
+// in the required database lane (since December 11, 2026); these static pins
+// also keep the repair from silently regressing in the ordinary lane.
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";

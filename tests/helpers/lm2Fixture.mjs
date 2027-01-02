@@ -1,8 +1,8 @@
 // REQ-UG-LM2-TRANSPARENCY-20261012: a small, clearly fictional
 // artifact (file numbers 900001 and up, example.test URLs, "Test" union names)
-// in the exact shape 's derive_lm_summaries.py writes, so the loader,
+// in the exact shape derive_lm_summaries.py writes, so the loader,
 // the RPCs and the view run without any filer's real data. Every record is
-// made by P0's stamp().
+// made by stamp().
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

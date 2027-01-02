@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { nativeCatalogLabel, nativeUiText } from './nativeUiCopy';
 import * as privacyPolicyModule from './privacyPolicy';
 
 type OpenPrivacyPolicy = (openUrl: (url: string) => Promise<unknown>) => Promise<void>;
@@ -56,7 +57,8 @@ describe('published Union Ground site', () => {
 describe('Account privacy-policy control (Q19 defect 11)', () => {
   it('announces a link, not a button', () => {
     expect(accountScreen).toContain('accessibilityRole="link"');
-    expect(accountScreen).toContain('accessibilityLabel={privacyPolicyLinkLabel}');
+    expect(accountScreen).toContain('accessibilityLabel={t(privacyPolicyLinkLabel)}');
+    expect(accountScreen).toContain('accessibilityHint={catalogLabel(privacyPolicyLinkHint)}');
     expect(privacyPolicyModule.privacyPolicyLinkLabel).toBe('Privacy policy');
     // The old two-step button label must not come back on this screen.
     expect(accountScreen).not.toContain('accessibilityLabel="Read privacy policy"');
@@ -77,7 +79,7 @@ describe('Account privacy-policy control (Q19 defect 11)', () => {
   it('keeps the disabled and busy states honest while the browser is opening', () => {
     expect(accountScreen).toContain('accessibilityState={{ busy: privacyLinkBusy, disabled: privacyLinkBusy }}');
     expect(accountScreen).toContain('disabled={privacyLinkBusy}');
-    expect(accountScreen).toContain('{privacyLinkError ? <Notice>{privacyLinkError}</Notice> : null}');
+    expect(accountScreen).toContain('{privacyLinkError ? <Notice>{catalogLabel(privacyLinkError)}</Notice> : null}');
   });
 
   it('keeps the in-app reader as a distinctly labelled secondary control', () => {

@@ -35,11 +35,18 @@ const host = vi.hoisted(() => {
   };
 });
 vi.mock('./guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null, NativeCoachMark: () => null, NativeOrgStartGuide: () => null }));
-vi.mock('react', async (original) => ({ ...await original<typeof React>(), useState: host.useState, useRef: host.useRef, useMemo: host.useMemo, useCallback: host.useCallback, useEffect: host.useEffect, useLayoutEffect: host.useEffect }));
+vi.mock('react', async (original) => ({ ...await original<typeof React>(), useState: host.useState, useRef: host.useRef, useMemo: host.useMemo, useCallback: host.useCallback, useEffect: host.useEffect, useLayoutEffect: host.useEffect, useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }));
 vi.mock('react-native', () => ({ View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', Alert: { alert: vi.fn() }, Platform: host.platform, StyleSheet: { create: (value: unknown) => value } }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'test-id' }));
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading', Notice: 'Notice', Screen: 'Screen', StateMessage: 'StateMessage' }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: vi.fn() }) }));
+// The hook host has no context: outside a Screen the keyboard reveal does nothing.
+vi.mock('../components/useFittedChips', () => ({ useFittedChips: () => ({ onLayout: () => undefined, cell: null, allowFontScaling: true, fitted: null }) }));
+vi.mock('../components/ScreenKeyboardReveal', () => ({ useRevealAboveKeyboard: () => ({ reveal: () => undefined, release: () => undefined }) }));
+vi.mock('../components/keyboardDockContext', () => {
+  const dock = { show: () => undefined, heightRef: { current: 0 }, subscribe: () => () => undefined };
+  return { NO_DOCK: dock, useKeyboardDock: () => dock };
+});
+vi.mock('../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading', Notice: 'Notice', Screen: 'Screen', StateMessage: 'StateMessage', StepMark: 'StepMark', StatusPill: 'StatusPill' }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => host.app }));
 vi.mock('../lib/config', () => ({ mobileConfig: { portalBaseUrl: 'https://example.test' } }));

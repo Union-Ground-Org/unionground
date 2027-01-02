@@ -282,7 +282,7 @@ describe("requestAutomationDraft", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(requestAutomationDraft({ intent: "Draft work", capabilities, opportunities }))
-      .resolves.toEqual({ ok: false, reason: "unauthorized" });
+      .resolves.toEqual({ ok: false, reason: "session_required" });
     await expect(requestAutomationDraft({ accessToken: "token", intent: "Draft work", capabilities: null, opportunities }))
       .resolves.toEqual({ ok: false, reason: "invalid_ai_result" });
     await expect(requestAutomationDraft({ accessToken: "token", intent: "Draft work", capabilities, opportunities: new Array(9).fill(opportunities[0]) }))
@@ -309,13 +309,23 @@ describe("requestAutomationDraft", () => {
   });
 
   it.each([
-    [401, { code: "unauthorized" }, "unauthorized"],
+    [401, { error: "Your session expired. Sign in again." }, "session_required"],
+    [401, { code: "unauthorized" }, "session_required"],
+    [403, { code: "unauthorized" }, "unauthorized"],
+    [403, { error: "step-up-required" }, "mfa_required"],
     [403, { code: "mfa_required" }, "mfa_required"],
+    [403, { error: "untrusted-origin" }, "request_refused"],
+    [400, { code: "assistant_privacy_denied" }, "request_refused"],
+    [400, null, "request_refused"],
+    [429, { code: "role_rate_limit" }, "role_rate_limit"],
+    [429, { code: "shared_rate_limit" }, "shared_rate_limit"],
+    [429, {}, "rate_limited"],
     [503, { code: "governance_unavailable" }, "governance_unavailable"],
     [503, { code: "compass_paused" }, "governance_unavailable"],
-    [502, { code: "gateway_unavailable" }, "gateway_unavailable"],
+    [503, {}, "gateway_unavailable"],
+    [502, { code: "gateway_unavailable" }, "request_refused"],
     [502, { code: "invalid_ai_result" }, "invalid_ai_result"],
-  ])("maps a %i response to %s", async (status, payload, reason) => {
+  ])("maps HTTP %i with payload %j to %s", async (status, payload, reason) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(payload, status)));
     await expect(requestAutomationDraft({ accessToken: "token", intent: "Draft work", capabilities, opportunities, locale: "en" }))
       .resolves.toEqual({ ok: false, reason });
@@ -327,7 +337,7 @@ describe("requestAutomationDraft", () => {
       .resolves.toEqual({ ok: false, reason: "aborted" });
   });
 
-  it("fails closed for unreadable error bodies and ordinary transport failures", async () => {
+  it("maps an unreadable 5xx body to unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: false,
       status: 502,
@@ -335,7 +345,9 @@ describe("requestAutomationDraft", () => {
     }));
     await expect(requestAutomationDraft({ accessToken: "token", intent: "Draft work", capabilities, opportunities }))
       .resolves.toEqual({ ok: false, reason: "gateway_unavailable" });
+  });
 
+  it("maps a thrown network error to unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     await expect(requestAutomationDraft({ accessToken: "token", intent: "Draft work", capabilities, opportunities }))
       .resolves.toEqual({ ok: false, reason: "gateway_unavailable" });

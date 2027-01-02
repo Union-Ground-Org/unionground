@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { fnBody, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { filesAfterCaseWords, filesOverCaseWords, filesStandingOn, findMigrationName, fnBody, latestFnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
 
 // stripComments is load-bearing for the whole migration-pin suite: every
 // "the migration must NOT do X" assertion in ~30 files is only sound if what it
@@ -64,6 +64,21 @@ describe("loadMigrationSql", () => {
   });
 });
 
+describe("filesAfterCaseWords", () => {
+  it("finds every later file that writes a function 067228 or a file found before it wrote, in apply order, and no other", () => {
+    const found = filesAfterCaseWords();
+    expect(found).toEqual([...found].sort());
+    // The names once written by hand are all found from the files.
+    expect(found).toEqual(expect.arrayContaining(filesOverCaseWords()));
+    expect(found).toContain("20261221067257_started_case_once_and_sent_reminders_stay_sent.sql");
+    // 067271 writes functions 067266 wrote, and 067266 cannot be undone beneath it.
+    expect(found).toContain("20261221067271_leadership_and_handoff_rows_name_the_step.sql");
+    expect(filesStandingOn(findMigrationName("president_reviews_and_casework_retry_keys"))).toContain("20261221067271_leadership_and_handoff_rows_name_the_step.sql");
+    // Later files that write none of those functions.
+    expect(found.filter((name) => /_(?:name_searches_accent_typed_alone|channel_reminders_conversation_unions_and_topic_rule)\.sql$/.test(name))).toEqual([]);
+  });
+});
+
 describe("fnBody", () => {
   const sql = loadMigrationSql("member_events_rsvp_checkin");
 
@@ -96,13 +111,7 @@ describe("latestFnBody", () => {
     // 20261015110000 re-emits it again; the later one is the live body.
     expect(latestFnBody("get_admin_org_structure")).toBe(
       fnBody(
-        stripComments(loadMigrationSql("20261015110000_unionground_staff_roster_organizer.sql")),
-        "get_admin_org_structure",
-      ),
-    );
-    expect(latestFnBody("get_admin_org_structure")).not.toBe(
-      fnBody(
-        stripComments(loadMigrationSql("20260918070000_admin_org_structure_single_pass.sql")),
+        stripComments(loadMigrationSql("20261130182514_org_admin_without_chapter_reaches_org_structure.sql")),
         "get_admin_org_structure",
       ),
     );
@@ -130,6 +139,19 @@ describe("latestFnBody", () => {
   it("treats drop function if exists as a drop", () => {
     expect(() => latestFnBody("set_my_dues_financial_identity")).toThrow(
       /dropped without recreation in 20260831211500_mi1_dues_review_repairs\.sql/,
+    );
+  });
+
+  it("returns identical results and errors across cached repeat lookups", () => {
+    expect(latestFnBody("get_admin_org_structure")).toBe(latestFnBody("get_admin_org_structure"));
+    expect(() => latestFnBody("grant_member_role")).toThrow(
+      /dropped without recreation in 20260917050000_retire_superseded_role_grant_rpcs\.sql/,
+    );
+    expect(() => latestFnBody("no_such_function_anywhere_in_migrations")).toThrow(
+      /not declared in any migration/,
+    );
+    expect(() => latestFnBody("no_such_function_anywhere_in_migrations")).toThrow(
+      /not declared in any migration/,
     );
   });
 });

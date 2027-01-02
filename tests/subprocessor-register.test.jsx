@@ -1,4 +1,3 @@
-import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -11,6 +10,16 @@ import { register, withoutReviewNote, appendProviderAmendment, appendProviderNot
 import { subprocessorsCatalogue } from "../src/lib/i18n/subprocessors.js";
 import { hasRetiredProjectName } from "../scripts/lib/retired-project-names.mjs";
 import { siblingIdentityIn } from "../scripts/lib/sibling-deny-list.mjs";
+import { formatCalendarDay } from "../src/lib/i18n/zonedDates.js";
+// Fixture rows date themselves after the newest published history row, so a
+// later published notice or amendment never makes a fixture predate the
+// register it is appended to. daysAfterNewest(0) is the newest row's own day.
+const NEWEST_ANNOUNCED = register.history.at(-1).announced;
+const daysAfterNewest = (days) => {
+  const at = new Date(`${NEWEST_ANNOUNCED}T00:00:00Z`);
+  at.setUTCDate(at.getUTCDate() + days);
+  return at.toISOString().slice(0, 10);
+};
 
 const read = (file) => readFileSync(file, "utf8");
 // The register's evidence also points at donor-repository records that are not
@@ -155,7 +164,7 @@ describe("public subprocessor register", () => {
     expect(text).toContain(register.copy.en.title);
     for (const provider of register.providers) {
       expect(text).toContain(withoutReviewNote(provider.en.country));
-      expect(text).toContain(provider.en.scope);
+      expect(text).toContain(provider.en.scope.replace("demo.example.com", "the public demo"));
       for (const source of provider.sources || []) expect(text).toContain(source.en);
     }
     for (const event of register.history.filter(({ kind }) => kind === "amendment")) expect(text).toContain(event.summary.en);
@@ -174,12 +183,22 @@ describe("public subprocessor register", () => {
     for (const provider of register.providers) {
       expect(html).toContain(provider.name);
       expect(text).toContain(withoutReviewNote(provider[lang].country));
-      expect(text).toContain(provider[lang].scope);
+      const siteName = lang === "es" ? "la demo pública" : "the public demo";
+      expect(text).toContain(provider[lang].scope.replace("demo.example.com", siteName));
       expect(register.history.some((entry) => entry.providers.includes(provider.id))).toBe(true);
     }
+    // #12789: each amendment's earlier wording is one tap away, in a closed
+    // "Previous wording" disclosure under the summary of what changed.
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const earlier = [...doc.querySelectorAll("details.legal-earlier")];
+    expect(earlier).toHaveLength(register.history.filter(({ kind }) => kind === "amendment").length);
     for (const event of register.history.filter(({ kind }) => kind === "amendment")) {
       expect(text).toContain(event.summary[lang]);
-      expect(text).toContain(`${register.copy[lang].previousScope}: ${event.previous[lang].scope}`);
+      const scope = event.previous[lang].scope.replace("demo.example.com", lang === "es" ? "la demo pública" : "the public demo");
+      const disclosure = earlier.find((node) => node.querySelector("p").textContent === scope);
+      expect(disclosure, event.summary.en).toBeTruthy();
+      expect(disclosure.hasAttribute("open")).toBe(false);
+      expect(disclosure.querySelector("summary").textContent).toBe(register.copy[lang].previousScope);
     }
     // Read the decoded text: React escapes the apostrophe in Union Ground's copy.
     expect(text).toContain(register.copy[lang].notice);
@@ -187,11 +206,34 @@ describe("public subprocessor register", () => {
     expect(text).toContain(register.copy[lang].remedy);
     expect(text).toContain(register.copy[lang].notOperative);
   });
+  // #12789 (rules 11 and 12): one ruled table with the same columns in every
+  // row, a status word beside each location that is not confirmed, the "Not
+  // listed" note under its own heading, and the history newest first with
+  // dates written as "Dec 6, 2026".
+  it.each(["en", "es"])("sets the register as a table, flags unconfirmed locations and dates the history newest first in %s", (lang) => {
+    const html = renderToStaticMarkup(<LanguageProvider lang={lang}><SubprocessorRegisterView /></LanguageProvider>);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const rows = [...doc.querySelectorAll("table.legal-table tbody tr")];
+    expect(rows.map((row) => row.id)).toEqual(register.providers.map(({ id }) => `provider-${id}`));
+    for (const row of rows) expect(row.querySelectorAll("th, td")).toHaveLength(3);
+    const flagged = rows.filter((row) => row.querySelector(".legal-status")).map((row) => row.id.replace("provider-", ""));
+    expect(flagged).toEqual(register.providers.filter((provider) => withoutReviewNote(provider[lang].country) !== provider[lang].country).map(({ id }) => id));
+    // Every location here depends on the operator, so none is marked unconfirmed.
+    expect(flagged).toEqual([]);
+    const heading = doc.querySelector("h3.legal-subheading");
+    expect(heading.nextElementSibling.textContent).toBe(register.copy[lang].pending);
+    const dates = [...doc.querySelectorAll(".legal-history__date")].map((node) => node.getAttribute("dateTime"));
+    expect(dates).toEqual(register.history.map(({ announced }) => announced).reverse());
+    expect(doc.body.textContent).not.toContain(`${register.copy[lang].amended}: ${register.copy[lang].amended}`);
+    const newest = doc.querySelector(".legal-history__date");
+    expect(newest.textContent).not.toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
   it("publishes a routable static document and a privacy link", () => {
     expect(read("src/AppRouter.jsx")).toContain('"/subprocessors": SubprocessorRegisterView');
     expect(read("scripts/public-route-metadata.mjs")).toContain('"/subprocessors"');
     expect(read("src/lib/publicPageMetadata.js")).toContain('"/subprocessors"');
-    expect(read("src/views/LegalView.jsx")).toContain('href="/subprocessors"');
+    // #12815: the privacy page lists Subprocessors under Related pages.
+    expect(read("src/views/LegalView.jsx")).toContain('["/subprocessors", "subprocessors.title"]');
   });
   it.each(["en", "es"])("shows operator-dependent processing for each supported provider in %s", (lang) => {
     const location = lang === "en"
@@ -223,12 +265,12 @@ describe("public subprocessor register", () => {
   it("appends an immutable dated notice and refuses less than 15 days", () => {
     const provider = { ...register.providers[0], id: "fixture", name: "Fixture provider" };
     const before = structuredClone(register);
-    expect(() => appendProviderNotice(before, provider, "2026-11-06", "2026-11-20")).toThrow(/15/);
-    const next = appendProviderNotice(before, provider, "2026-11-06", "2026-11-21");
+    expect(() => appendProviderNotice(before, provider, daysAfterNewest(0), daysAfterNewest(14))).toThrow(/15/);
+    const next = appendProviderNotice(before, provider, daysAfterNewest(0), daysAfterNewest(15));
     expect(before).toEqual(register);
     expect(next.history.slice(0, -1)).toEqual(register.history);
-    expect(next.history.at(-1)).toMatchObject({ announced: "2026-11-06", starts: "2026-11-21", providers: ["fixture"] });
-    expect(() => appendProviderNotice(next, provider, "2026-11-07", "2026-11-22")).toThrow(/duplicate/);
+    expect(next.history.at(-1)).toMatchObject({ announced: daysAfterNewest(0), starts: daysAfterNewest(15), providers: ["fixture"] });
+    expect(() => appendProviderNotice(next, provider, daysAfterNewest(1), daysAfterNewest(16))).toThrow(/duplicate/);
   });
   it("keeps every retained change byte-identical", () => {
     expectRetainedRegister(readBaseRegister(), register);
@@ -341,11 +383,11 @@ describe("public subprocessor register", () => {
     expectRetainedRegister(register, changed);
   });
   it.each([
-    ["2026-11-07", "2026-11-21"],
+    [daysAfterNewest(1), daysAfterNewest(15)],
     ["2026-11-31", "2026-12-16"],
     ["2027-02-14", "2027-02-30"],
-    ["2026-11-07T00:00:00Z", "2026-11-22"],
-    ["2026-11-07", "2026-11-22T00:00:00Z"],
+    [`${daysAfterNewest(1)}T00:00:00Z`, daysAfterNewest(16)],
+    [daysAfterNewest(1), `${daysAfterNewest(16)}T00:00:00Z`],
   ])("rejects an invalid or short notice from %s to %s", (announced, starts) => {
     const changed = structuredClone(register);
     changed.providers.push({ ...register.providers[0], id: "fixture", name: "Fixture provider", starts });
@@ -354,8 +396,8 @@ describe("public subprocessor register", () => {
   });
   it("rejects a provider whose processing date differs from its advance notice", () => {
     const provider = { ...register.providers[0], id: "fixture", name: "Fixture provider" };
-    const changed = appendProviderNotice(register, provider, "2026-11-06", "2026-11-21");
-    changed.providers.at(-1).starts = "2026-11-15";
+    const changed = appendProviderNotice(register, provider, daysAfterNewest(0), daysAfterNewest(15));
+    changed.providers.at(-1).starts = daysAfterNewest(9);
     expect(() => expectRetainedRegister(register, changed)).toThrow();
   });
   it("rejects a rewritten or removed history entry", () => {
@@ -368,27 +410,27 @@ describe("public subprocessor register", () => {
   });
   it.each([
     ["a short notice naming a retained provider", (changed) => {
-      changed.history.push({ kind: "notice", announced: "2026-10-11", starts: "2026-10-12", providers: ["resend"] });
+      changed.history.push({ kind: "notice", announced: daysAfterNewest(2), starts: daysAfterNewest(3), providers: ["resend"] });
     }],
     ["a valid-length notice naming a retained provider", (changed) => {
-      changed.history.push({ kind: "notice", announced: "2026-10-11", starts: "2026-10-26", providers: ["resend"] });
+      changed.history.push({ kind: "notice", announced: daysAfterNewest(2), starts: daysAfterNewest(17), providers: ["resend"] });
     }],
     ["a later invalid notice for a new provider", (changed) => {
       changed.history.push({ kind: "notice", announced: "2027-02-14", starts: "2027-02-30", providers: ["fixture"] });
     }],
     ["a second new provider announced out of order", (changed) => {
-      changed.providers.push({ ...register.providers[0], id: "second", name: "Second provider", starts: "2026-10-25" });
-      changed.history.push({ kind: "notice", announced: "2026-10-10", starts: "2026-10-25", providers: ["second"] });
+      changed.providers.push({ ...register.providers[0], id: "second", name: "Second provider", starts: daysAfterNewest(15) });
+      changed.history.push({ kind: "notice", announced: daysAfterNewest(0), starts: daysAfterNewest(15), providers: ["second"] });
     }],
     ["a notice for a provider with no row", (changed) => {
-      changed.history.push({ kind: "notice", announced: "2026-11-10", starts: "2026-11-25", providers: ["absent"] });
+      changed.history.push({ kind: "notice", announced: daysAfterNewest(4), starts: daysAfterNewest(19), providers: ["absent"] });
     }],
     ["a non-notice row", (changed) => {
-      changed.history.push({ kind: "baseline", announced: "2026-11-10", providers: ["fixture"] });
+      changed.history.push({ kind: "baseline", announced: daysAfterNewest(4), providers: ["fixture"] });
     }],
   ])("rejects an appended history row that is %s", (_label, mutate) => {
     const provider = { ...register.providers[0], id: "fixture", name: "Fixture provider" };
-    const changed = appendProviderNotice(register, provider, "2026-11-07", "2026-11-22");
+    const changed = appendProviderNotice(register, provider, daysAfterNewest(1), daysAfterNewest(16));
     expectRetainedRegister(register, changed);
     mutate(changed);
     expect(() => expectRetainedRegister(register, changed)).toThrow();
@@ -415,7 +457,7 @@ describe("public subprocessor register", () => {
   };
   const amendedRegister = () => {
     const base = amendmentBase();
-    return { base, changed: appendProviderAmendment(base, narrowedResend(base), "2026-11-07", amendmentSummary) };
+    return { base, changed: appendProviderAmendment(base, narrowedResend(base), daysAfterNewest(1), amendmentSummary) };
   };
 
   it("accepts a dated amendment that narrows a retained provider's scope and drops only dead proof", () => {
@@ -423,13 +465,13 @@ describe("public subprocessor register", () => {
     const { base, changed } = amendedRegister();
     expect(changed.history.slice(0, -1)).toEqual(base.history);
     expect(changed.history.at(-1)).toEqual({
-      kind: "amendment", announced: "2026-11-07", providers: ["resend"], summary: amendmentSummary,
+      kind: "amendment", announced: daysAfterNewest(1), providers: ["resend"], summary: amendmentSummary,
       previous: base.providers.find(({ id }) => id === "resend"),
     });
     expectRetainedRegister(base, changed);
     // A later notice still replays after the amendment.
     const provider = { ...register.providers[0], id: "fixture", name: "Fixture provider" };
-    expectRetainedRegister(base, appendProviderNotice(changed, provider, "2026-11-07", "2026-11-22"));
+    expectRetainedRegister(base, appendProviderNotice(changed, provider, daysAfterNewest(1), daysAfterNewest(16)));
   });
   it.each([
     ["a location change", (provider) => { provider.en.country = "Ireland"; }],
@@ -446,12 +488,12 @@ describe("public subprocessor register", () => {
     const base = amendmentBase();
     const provider = narrowedResend(base);
     mutate(provider, base);
-    expect(() => appendProviderAmendment(base, provider, "2026-11-07", amendmentSummary)).toThrow();
+    expect(() => appendProviderAmendment(base, provider, daysAfterNewest(1), amendmentSummary)).toThrow();
   });
   it.each([
     ["has an invalid date", ["2026-02-30", amendmentSummary]],
     ["predates the last history row", ["2026-10-09", amendmentSummary]],
-    ["lacks a Spanish summary", ["2026-11-07", { en: "Narrowed." }]],
+    ["lacks a Spanish summary", [daysAfterNewest(1), { en: "Narrowed." }]],
   ])("refuses an amendment that %s", (_label, [announced, summary]) => {
     const base = amendmentBase();
     expect(() => appendProviderAmendment(base, narrowedResend(base), announced, summary)).toThrow();
@@ -496,7 +538,7 @@ describe("public subprocessor register", () => {
       const resend = structuredClone(changed.providers.find(({ id }) => id === "resend"));
       resend.en.scope = "Email delivery: invitations only, without message content.";
       resend.es.scope = "Entrega de correo: solo invitaciones, sin contenido.";
-      return appendProviderAmendment(changed, resend, "2026-11-08", amendmentSummary);
+      return appendProviderAmendment(changed, resend, daysAfterNewest(2), amendmentSummary);
     }],
     ["a later edit to the amended row", ({ changed }) => {
       changed.providers.find(({ id }) => id === "resend").en.country = "Ireland";
@@ -562,8 +604,11 @@ describe("public subprocessor register", () => {
     const text = new DOMParser().parseFromString(html, "text/html").body.textContent;
     const copy = register.copy[lang];
     // The provider entry carries the start date, and so does its history line.
-    expect(text).toContain(`${copy.starts}: ${announced.starts}`);
-    expect(text).toContain(`${copy.starts}: 2026-11-03.`);
+    // #12789 (rule 13): dates read "Nov 3, 2026"; the calendar date stays in dateTime.
+    expect(text).toContain(`${copy.starts}: ${formatCalendarDay(announced.starts, lang)}`);
+    expect(html).toContain(`dateTime="${announced.starts}"`);
+    expect(text).toContain(`${copy.starts}: ${formatCalendarDay("2026-11-03", lang)}.`);
+    expect(html).toContain('dateTime="2026-11-03"');
     expect(text).toContain("retired-mailer");
     // The baseline event keeps its own sentence, not a start date.
     expect(text).toContain(copy.baseline);
@@ -590,7 +635,9 @@ describe("public subprocessor register", () => {
   });
 
   it("ships a capability baseline without another deployment’s notices", () => {
-    expectRetainedRegister(null, register);
+    expectRetainedRegister(null, { ...register, history: register.history.slice(0, 1) });
+    // Later rows are this edition's own amendments: never a notice of a provider.
+    expect(register.history.slice(1).map(({ kind }) => kind).filter((kind) => kind !== "amendment")).toEqual([]);
     for (const provider of register.providers) expect(provider.starts).toBeUndefined();
   });
 

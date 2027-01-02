@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
+import { ChevronLeft, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "../components/BrandMark.jsx";
 import { BusyButton } from "../components/BusyControls.jsx";
@@ -26,6 +26,7 @@ const FAILURE_KEYS = {
   offline: "auth.passwordUnreachable",
   unavailable: "reset.unavailable",
 };
+const FINISH_UNCONFIRMED = "reset.finishUnconfirmed";
 
 // /reset-password (REQ-UG-SELF-SERVICE-PASSWORD-RESET-20261006).
 // Without a token it asks for an email address and gives the same answer for
@@ -53,6 +54,10 @@ export function PasswordResetView({ fetcher = (...args) => fetch(...args), readT
   const resendAlertRef = useRef(null);
   const [recovery, setRecovery] = useState(null);
   const [email, setEmail] = useState("");
+  // The request button stays a solid primary; an
+  // empty or malformed address is refused at Send with a message tied to the
+  // field, instead of a pale button that looked disabled.
+  const [emailError, setEmailError] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -168,6 +173,15 @@ export function PasswordResetView({ fetcher = (...args) => fetch(...args), readT
 
   function submitRequest(event) {
     event.preventDefault();
+    const field = emailRef.current;
+    const problem = !email.trim() ? "reset.emailRequired" : field && !field.checkValidity() ? "reset.emailInvalid" : "";
+    setEmailError(problem);
+    if (problem) {
+      // An earlier server refusal no longer applies to this attempt.
+      setFailure("");
+      field?.focus();
+      return undefined;
+    }
     return runBusyWrite(busyWriteRef, "reset", () => submitRequestNow(), event);
   }
 
@@ -193,6 +207,10 @@ export function PasswordResetView({ fetcher = (...args) => fetch(...args), readT
     setFailure("");
     const result = await finishPasswordReset(fetcher, { state: recovery.state, code, password });
     setBusy(false);
+    if (result.status === "offline") {
+      setFailure(FINISH_UNCONFIRMED);
+      return;
+    }
     setCode("");
     if (result.status === "completed") {
       clearPendingReset();
@@ -248,10 +266,15 @@ export function PasswordResetView({ fetcher = (...args) => fetch(...args), readT
   const lengthId = "reset-password-length";
   const codeHintId = "reset-code-hint";
   const failureMessage = failure && (
-    <p ref={messageRef} tabIndex="-1" className="auth-message auth-message--error" role="alert"><SupportText text={t(failure)} /></p>
+    <p ref={messageRef} tabIndex="-1" className="auth-message auth-message--error" role="alert">
+      <SupportText text={t(failure)} />
+      {recovery && failure !== FINISH_UNCONFIRMED && <> {t("reset.finishCodeCleared")}</>}
+    </p>
   );
-  const fallback = <LockedOutRemedies recoveryCodes={false} />;
-  const signInLink = <p className="sgauth-recovery"><a href="/auth">{t("reset.backToSignIn")}</a></p>;
+  // The same help behind the sign-in card's one "Locked out?" disclosure, so
+  // the card leads with its one action.
+  const fallback = <LockedOutRemedies collapsed />;
+  const signInLink = <p className="sgauth-recovery"><a className="iac-back" href="/auth"><ChevronLeft size={16} aria-hidden="true" />{t("reset.backToSignIn")}</a></p>;
 
   return (
     <main className="auth-screen">
@@ -269,15 +292,16 @@ export function PasswordResetView({ fetcher = (...args) => fetch(...args), readT
             <>
               <h1 id="reset-title">{t("reset.requestTitle")}</h1>
               <p>{t("reset.requestIntro")}</p>
-              <form onSubmit={submitRequest}>
+              <form onSubmit={submitRequest} noValidate>
                 <label>
                   <span>{t("auth.email")}</span>
                   <div>
                     <Mail size={18} aria-hidden="true" />
-                    <input ref={emailRef} name="email" type="email" autoComplete="email" required placeholder={t("authlink.emailPlaceholder")} value={email} onChange={(event) => setEmail(event.target.value)} />
+                    <input ref={emailRef} name="email" type="email" autoComplete="email" required placeholder={t("authlink.emailPlaceholder")} value={email} aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? "reset-email-error" : undefined} onChange={(event) => { setEmail(event.target.value); if (emailError) setEmailError(""); }} />
                   </div>
                 </label>
-                <BusyButton className="auth-submit" type="submit" pending={busy} disabled={!email.trim()}>
+                {emailError && <p id="reset-email-error" className="auth-message auth-message--error" role="alert">{t(emailError)}</p>}
+                <BusyButton className="auth-submit" type="submit" pending={busy}>
                   {busy ? t("auth.working") : t("reset.requestSubmit")}
                 </BusyButton>
               </form>

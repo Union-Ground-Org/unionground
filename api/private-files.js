@@ -1,13 +1,14 @@
-import { decryptInspectedCaseDocument } from "./_lib/sensitiveCaseDocuments.js";
+import { decryptInspectedCaseDocument, decryptInspectedEvidenceLogDocument } from "./_lib/sensitiveCaseDocuments.js";
 import { decryptInspectedFormDocument, sealedFormInspectionRow } from "./_lib/sensitiveFormDocuments.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { bearerToken, json, methodGuard, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import { downloadPrivateObjectBytes } from "./_lib/privateFileDownload.js";
 import { inspectPrivateFileInWorker } from "./_lib/privateFileInspection.js";
+import { readPrivateFileSignatureObservation } from "./_lib/privateFileSignaturePolicy.js";
 import { privateFileScannerPolicy, scanPrivateFileWithClamd } from "./_lib/privateFileScanner.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BUCKETS = { case: "case-files", task: "chapter-task-files", form: "member-form-files", knowledge: "organization-knowledge" };
+const BUCKETS = { case: "case-files", evidence_log: "case-files", task: "chapter-task-files", form: "member-form-files", knowledge: "organization-knowledge" };
 // The 60-second attempt lease is the only thing a busy caller waits on; the
 // quota window is an hour. Seconds, because that is what Retry-After carries.
 //
@@ -82,6 +83,20 @@ const STRUCTURAL_REJECTION = /^private-file-(?:executable(?:-|$)|(?:mime|size|te
 // server conditions wearing a structural prefix. They stay 503.
 const STRUCTURAL_EXCEPTIONS = /budget|busy|decoder-contract/;
 
+function canPreserveLapsedKnowledgeVerdict(error) {
+  if (error?.blockedReplyParsed !== false) return false;
+  if (error.message === "private-file-scanner-unavailable" && error.replyStarted === false) {
+    return ["initial-version", "file-stream", "final-version"].includes(error.scanPhase);
+  }
+  if (error.replyStarted !== true) return false;
+  // A missing or mismatched observation can prevent the scan from starting
+  // or invalidate an attestation after a clean stream reply.
+  if (error.message === "private-file-scanner-stale-signatures") {
+    return ["initial-version", "final-version"].includes(error.scanPhase);
+  }
+  return error.scanPhase === "final-version" && error.message === "private-file-scanner-signatures-changed";
+}
+
 // The scanner policy is read and validated as one unit — host, port, both ends
 // of the mutual TLS material, the pinned server SubjectPublicKeyInfo and the
 // minimum engine version. A drifted or half-configured deployment resolves to
@@ -139,6 +154,9 @@ export default async function handler(request, response) {
     noteRefusal(body.kind, "reauth");
     return json(response, REFUSAL.reauth.status, { error: REFUSAL.reauth.error });
   }
+  if (target?.uploadExpired === true) {
+    return json(response, 410, { error: "private-upload-expired" });
+  }
   // Both waits are server-known, so the client never has to guess one. The
   // busy hint is one attempt lease turnaround; the quota hint is the hourly
   // window. A client that honours these does not spend its remaining quota on
@@ -170,8 +188,10 @@ export default async function handler(request, response) {
     // file: its stored bytes cannot match the plaintext hash, so it is opened
     // before the same inspection and scan.
     const sealedForm = body.kind === "form" ? await sealedFormInspectionRow(backend, target) : null;
-    const stored = await downloadPrivateObjectBytes(backend, body.kind === "case" || sealedForm ? { ...target, sha256: null } : target, { signal: AbortSignal.timeout(10000) });
+    const isSealed = body.kind === "case" || body.kind === "evidence_log" || Boolean(sealedForm);
+    const stored = await downloadPrivateObjectBytes(backend, isSealed ? { ...target, sha256: null } : target, { signal: AbortSignal.timeout(10000) });
     const bytes = body.kind === "case" ? await decryptInspectedCaseDocument(backend, target, stored)
+      : body.kind === "evidence_log" ? await decryptInspectedEvidenceLogDocument(backend, target, stored)
       : sealedForm ? decryptInspectedFormDocument(backend, sealedForm, stored) : stored;
     let inspected;
     try {
@@ -183,7 +203,21 @@ export default async function handler(request, response) {
         && !STRUCTURAL_EXCEPTIONS.test(error.message);
       throw error;
     }
-    const scan = await scanPrivateFileWithClamd(bytes, { config, timeoutMs: 20000 });
+    let scan;
+    try {
+      scan = await scanPrivateFileWithClamd(bytes, {
+        config, timeoutMs: 20000,
+        getSignatureObservation: (options) => readPrivateFileSignatureObservation(backend, options),
+      });
+    } catch (error) {
+      if (body.kind !== "knowledge" || inspected.mimeType !== target.mimeType
+        || !canPreserveLapsedKnowledgeVerdict(error)) throw error;
+      // The writer can retain only the exact object's expired clean verdict.
+      // If an older writer rejects this outcome, let the lease expire. In
+      // either case there is no new attestation and no successful response.
+      await finish("unavailable").catch(() => {}); // swallow-ok: return 503 and let the lease expire
+      return json(response, 503, { error: "file-check-unavailable" });
+    }
     if (scan.sha256 !== inspected.sha256 || scan.sizeBytes !== inspected.sizeBytes
       || inspected.mimeType !== target.mimeType || !["clean", "blocked"].includes(scan.verdict)) throw new Error("inspection-mismatch");
     const result = await finish(scan.verdict, scan);
@@ -194,17 +228,9 @@ export default async function handler(request, response) {
     // An expired/superseded attempt cannot overwrite a later verdict. If the
     // verdict write is unavailable the object remains quarantined by default.
     //
-    // A deliberate structural refusal is recorded as `blocked`: it is a
-    // permanent decision about these exact bytes, and `failed` — "we could not
-    // decide" — is retryable and indistinguishable from a scanner outage.
-    // Since 20260906020000, `private.record_private_upload_scan` admits a
-    // provenance-free `blocked` (all five scanner-provenance arguments null
-    // together, so a partial claim is still validated in full), which is what
-    // a refusal raised BEFORE the scan ran can honestly supply, so such a
-    // refusal records the verdict it deserves. The `failed` fallback below
-    // therefore now covers only a ledger write that is itself unavailable, so
-    // the row is never left merely `pending`.
-    // Every one of pending/failed/blocked denies every gate.
+    // A structural refusal before scanning is blocked with all five provenance
+    // fields null. Other undecided checks record failed, including a failed
+    // scanner version check after a stream verdict.
     const recorded = structuralRejection
       && await finish("blocked").then((result) => result?.status === "blocked", () => false);
     if (!recorded) await finish("failed").catch(() => {});

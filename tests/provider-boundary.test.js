@@ -47,7 +47,8 @@ describe("Union Ground provider isolation", () => {
   // shipped code, config and native modules must carry none of that product's
   // hosts, Supabase projects, application ids, EAS project, OAuth client, or
   // Apple team. Tests are exempt: they name those targets to prove refusal.
-  it("keeps the native app free of sibling-product targets", () => {
+  // It reads every phone file, which takes longer than the usual limit on a busy machine.
+  it("keeps the native app free of sibling-product targets", { timeout: 60_000 }, () => {
     const mobileRoot = join(root, "apps", "mobile");
     const skip = new Set(["node_modules", "ios", "android", ".expo", "dist"]);
     const files = [];

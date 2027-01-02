@@ -12,7 +12,7 @@ const recoveryRoute = readFileSync(new URL("../api/mfa-recovery.js", import.meta
 
 describe("CR-100 passkeys", () => {
   // Union Ground leaves passkey, security-key and store-account sign-in
-  // out (owner decision). The web client never opts into Supabase WebAuthn and
+  // out. The web client never opts into Supabase WebAuthn and
   // no screen offers passkey sign-in, enrollment, or management.
   it("keeps the web client and screens free of passkey sign-in and enrollment", () => {
     expect(supabaseClient).not.toMatch(/passkey\s*:\s*true/);

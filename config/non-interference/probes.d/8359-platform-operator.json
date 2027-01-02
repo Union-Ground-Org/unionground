@@ -1,0 +1,173 @@
+{
+  "note": "#8359 platform operator: the operator-only functions, run by the platformOperator persona alone. Each probe gives the arguments the operator needs to reach the body. The operator's platform-wide answers are compared exactly across neighbour worlds.",
+  "functions": {
+    "attest_compass_ai_provider(p_evidence_ref text, p_expires_at timestamp with time zone, p_confirm_zero_data_retention boolean, p_confirm_disallow_prompt_training boolean, p_status text)": {
+      "reason": "The platform operator records a verified provider attestation that expires in 30 days.",
+      "arguments": {
+        "p_evidence_ref": "Fictional non-interference attestation",
+        "p_expires_at": "@b8359o__expiry",
+        "p_confirm_zero_data_retention": true,
+        "p_confirm_disallow_prompt_training": true,
+        "p_status": "verified"
+      }
+    },
+    "get_admin_reward_economy(p_organization_id uuid)": {
+      "reason": "The platform operator reads an organization's own reward catalog, with that organization's catalog switch released for the call.",
+      "arguments": {
+        "p_organization_id": "$organizationId"
+      },
+      "release": "features.engagement_voice.organization_rewards"
+    },
+    "get_platform_announcement_publisher_workspace(p_limit integer, p_after_id uuid, p_audit_before bigint)": {
+      "reason": "The platform updates publisher reads the first page of the platform's posts and audit.",
+      "arguments": {
+        "p_limit": 20,
+        "p_after_id": null,
+        "p_audit_before": null
+      }
+    },
+    "list_platform_follow_status(p_after uuid, p_limit integer)": {
+      "reason": "The platform updates publisher reads the first page of organizations' follow status.",
+      "arguments": {
+        "p_after": null,
+        "p_limit": 20
+      }
+    },
+    "publish_platform_announcement(p_id uuid, p_expected_revision integer)": {
+      "reason": "The publisher publishes the platform's reviewed update at its revision.",
+      "arguments": {
+        "p_id": "@b8359o__reviewed",
+        "p_expected_revision": 1
+      }
+    },
+    "review_platform_announcement(p_id uuid, p_expected_revision integer)": {
+      "reason": "The publisher marks the platform's draft update reviewed at its revision.",
+      "arguments": {
+        "p_id": "@b8359o__draft",
+        "p_expected_revision": 1
+      }
+    },
+    "save_platform_announcement_draft(p_id uuid, p_expected_revision integer, p_title_en text, p_title_es text, p_body_en text, p_body_es text, p_expires_at timestamp with time zone, p_supersedes_id uuid)": {
+      "reason": "The publisher edits the platform's draft update at its revision.",
+      "arguments": {
+        "p_id": "@b8359o__draft",
+        "p_expected_revision": 1,
+        "p_title_en": "Fictional edited platform update",
+        "p_title_es": "Fictional edited platform update",
+        "p_body_en": "Fictional edited body",
+        "p_body_es": "Fictional edited body",
+        "p_expires_at": "@b8359o__expiry",
+        "p_supersedes_id": null
+      }
+    },
+    "save_reward_item(p_key text, p_label_en text, p_label_es text, p_icon text, p_bucket text, p_min_tier smallint, p_fulfillment text, p_sort integer, p_active boolean, p_effect_kind text, p_effect_config jsonb)": {
+      "reason": "The platform operator saves an existing entry of the platform's default reward catalog.",
+      "arguments": {
+        "p_key": "swag-line",
+        "p_label_en": "Front of the swag line",
+        "p_label_es": "Primero en la fila de swag",
+        "p_icon": "\ud83c\udf55",
+        "p_bucket": "util",
+        "p_min_tier": 2,
+        "p_fulfillment": "event",
+        "p_sort": 20,
+        "p_active": true,
+        "p_effect_kind": "fulfillment",
+        "p_effect_config": "{}"
+      }
+    },
+    "save_reward_item(p_key text, p_label_en text, p_label_es text, p_icon text, p_bucket text, p_min_tier smallint, p_fulfillment text, p_sort integer, p_active boolean, p_effect_kind text, p_effect_config jsonb, p_organization_id uuid)": {
+      "reason": "The platform operator saves an existing entry of an organization's own reward catalog (copied from the platform defaults on its first write), with that organization's catalog switch released for the call.",
+      "arguments": {
+        "p_key": "swag-line",
+        "p_label_en": "Front of the swag line",
+        "p_label_es": "Primero en la fila de swag",
+        "p_icon": "\ud83c\udf55",
+        "p_bucket": "util",
+        "p_min_tier": 2,
+        "p_fulfillment": "event",
+        "p_sort": 20,
+        "p_active": true,
+        "p_effect_kind": "fulfillment",
+        "p_effect_config": "{}",
+        "p_organization_id": "$organizationId"
+      },
+      "release": "features.engagement_voice.organization_rewards"
+    },
+    "save_reward_point_rule(p_action_kind text, p_points integer, p_weekly_cap integer)": {
+      "reason": "The platform operator saves an existing entry of the platform's default reward catalog.",
+      "arguments": {
+        "p_action_kind": "vote",
+        "p_points": 20,
+        "p_weekly_cap": 5
+      }
+    },
+    "save_reward_point_rule(p_action_kind text, p_points integer, p_weekly_cap integer, p_organization_id uuid)": {
+      "reason": "The platform operator saves an existing entry of an organization's own reward catalog (copied from the platform defaults on its first write), with that organization's catalog switch released for the call.",
+      "arguments": {
+        "p_action_kind": "vote",
+        "p_points": 20,
+        "p_weekly_cap": 5,
+        "p_organization_id": "$organizationId"
+      },
+      "release": "features.engagement_voice.organization_rewards"
+    },
+    "save_reward_tier(p_tier smallint, p_name text, p_min_points integer)": {
+      "reason": "The platform operator saves an existing entry of the platform's default reward catalog.",
+      "arguments": {
+        "p_tier": 1,
+        "p_name": "Member",
+        "p_min_points": 0
+      }
+    },
+    "save_reward_tier(p_tier smallint, p_name text, p_min_points integer, p_organization_id uuid)": {
+      "reason": "The platform operator saves an existing entry of an organization's own reward catalog (copied from the platform defaults on its first write), with that organization's catalog switch released for the call.",
+      "arguments": {
+        "p_tier": 1,
+        "p_name": "Member",
+        "p_min_points": 0,
+        "p_organization_id": "$organizationId"
+      },
+      "release": "features.engagement_voice.organization_rewards"
+    },
+    "set_compass_ai_enabled(p_enabled boolean)": {
+      "reason": "The platform operator turns Compass AI off (turning it on needs a current attestation for the policy's own gateway).",
+      "arguments": {
+        "p_enabled": false
+      }
+    },
+    "set_compass_ai_role_limit(p_role text, p_hourly_limit integer)": {
+      "reason": "The platform operator sets the members' hourly Compass limit.",
+      "arguments": {
+        "p_role": "member",
+        "p_hourly_limit": 10
+      }
+    },
+    "set_platform_setting_release(p_key text, p_release_at timestamp with time zone, p_reason text, p_actor text)": {
+      "reason": "The platform operator moves a held feature switch's release to a fixed far date.",
+      "arguments": {
+        "p_key": "@b8359o__releaseKey",
+        "p_release_at": "2099-01-01T00:00:00+00:00",
+        "p_reason": "Fictional non-interference proof",
+        "p_actor": null
+      }
+    },
+    "shift_platform_setting_releases(p_from date, p_weeks integer, p_expected jsonb, p_reason text, p_actor text)": {
+      "reason": "The platform operator shifts the (empty) set of holds from a far date by one week, with the matching empty preview.",
+      "arguments": {
+        "p_from": "2099-01-01",
+        "p_weeks": 1,
+        "p_expected": "{}",
+        "p_reason": "Fictional non-interference proof",
+        "p_actor": null
+      }
+    },
+    "withdraw_platform_announcement(p_id uuid, p_expected_revision integer)": {
+      "reason": "The publisher withdraws the platform's published update at its revision.",
+      "arguments": {
+        "p_id": "@b8359o__published",
+        "p_expected_revision": 1
+      }
+    }
+  }
+}

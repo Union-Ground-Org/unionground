@@ -68,8 +68,8 @@ export function legalAcceptanceRequirement(state, instruments) {
 // read from the shared source here and checked again by the database, so a
 // stale tab cannot record agreement to text it did not show. residenceState is
 // the state the person chose (src/lib/residenceRegions.js) and ageAttested is
-// their answer to the age attestation that state selects (owner decision of
-// October 16, 2026). Nothing is sent without both, and the database derives
+// their answer to the age attestation that state selects.
+// Nothing is sent without both, and the database derives
 // which attestation was given from the state, not from this client.
 export async function recordLegalAcceptance(client, versions = currentLegalVersions(), residenceState = "", ageAttested = false) {
   return await recordLegalAcceptanceOutcome(client, versions, residenceState, ageAttested) === "recorded";
@@ -83,8 +83,8 @@ export async function recordLegalAcceptance(client, versions = currentLegalVersi
 // current" until 9:53 AM ET, and every member behind on terms was locked out.
 // That refusal is a fact about this deployment, not about the member, so it is
 // reported apart from an ordinary failure: "recorded", "unavailable" (the
-// database does not hold the versions this site shows, in either direction)
-// or "failed".
+// database does not hold the versions this site shows, in either direction),
+// "organization-required" (the caller has no eligible scope) or "failed".
 export const LEGAL_ACCEPTANCE_PACK_UNAVAILABLE = "legal versions not current";
 
 export async function recordLegalAcceptanceOutcome(client, versions = currentLegalVersions(), residenceState = "", ageAttested = false) {
@@ -95,7 +95,11 @@ export async function recordLegalAcceptanceOutcome(client, versions = currentLeg
       p_residence_state: residenceState,
       p_age_attested: true,
     });
-    if (error) return error.code === "22023" && error.message === LEGAL_ACCEPTANCE_PACK_UNAVAILABLE ? "unavailable" : "failed";
+    if (error) {
+      if (error.code === "22023" && error.message === LEGAL_ACCEPTANCE_PACK_UNAVAILABLE) return "unavailable";
+      if (error.code === "22023" && error.message === "organization required") return "organization-required";
+      return "failed";
+    }
     return data?.recorded === true ? "recorded" : "failed";
   } catch {
     return "failed";

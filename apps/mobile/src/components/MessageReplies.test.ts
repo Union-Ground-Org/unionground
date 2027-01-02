@@ -109,7 +109,7 @@ vi.mock('../../../../src/features/messaging/replies.js', () => ({
   messageReplyPage: (...args: unknown[]) => replyApi.page(...args),
 }));
 
-vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: 'NativeMessageActions' }));
+vi.mock('./WorkflowActions', () => ({ WorkflowMessageActions: 'NativeMessageActions' }));
 vi.mock('../features/SavedPulseCharts', () => ({ LiveChartMessage: 'LiveChartMessage' }));
 vi.mock('./ui', () => ({ Body: 'Body', Button: 'Button' }));
 vi.mock('../services/supabase', () => ({ getSupabaseClient: () => ({}) }));
@@ -118,6 +118,8 @@ vi.mock('../lib/useNativeUi', async () => {
   const { nativeUiText } = await import('../lib/nativeUiCopy');
   return { useNativeUi: () => ({ language: ui.language, t: nativeUiText(ui.language) }) };
 });
+// #9530: reply times read on the reader's delivered group clock; the hook's own read is tested in its suite.
+vi.mock('../lib/useSessionViewerTimeZone', () => ({ useSessionViewerTimeZone: () => ({ viewerZone: 'America/Los_Angeles' }) }));
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => motion.reduced }));
 vi.mock('../theme/ThemeProvider', () => ({
@@ -132,6 +134,8 @@ type RenderNode = {
   type?: unknown;
   props?: {
     children?: unknown;
+    separateName?: unknown;
+    accessibilityLabel?: unknown;
     label?: unknown;
     enabled?: unknown;
     body?: unknown;
@@ -239,10 +243,46 @@ describe('MessageReplies refresh recovery', () => {
     for (const action of actions.slice(0, 2)) {
       expect(action.props?.enabled).toBe(true);
       expect(action.props?.children).toMatchObject({ type: 'LiveChartMessage', props: { body: reference } });
+      // #14614: named in words, and not one element around the chart.
+      expect(action.props?.separateName).toBe(true);
+      expect(action.props?.accessibilityLabel).toMatch(/: Shared chart$/);
     }
+    expect(actions[2]?.props?.separateName).toBe(false);
     expect(actions[2]?.props?.enabled).toBe(false);
     expect(visibleText(actions[2]).join('')).toBe('Message removed.');
   });
+
+  it('shows a channel reply someone else removed as removed, from its removed_at alone', async () => {
+    replyApi.page = async () => ({
+      ...firstPage,
+      parent: { ...firstPage.parent, removed_at: '2026-12-24T16:00:00.000Z' },
+      replies: [{ ...firstPage.replies[0]!, body: 'This post was removed.', removed_at: '2026-12-24T16:05:00.000Z' }],
+    });
+    renderReplies({ sourceKind: 'channel' });
+    harness.runNextEffect();
+    await flushAsyncWork();
+    const tree = JSON.stringify(renderReplies({ sourceKind: 'channel' }));
+    expect(tree).toContain('2026-12-24T16:00:00.000Z');
+    expect(tree).toContain('2026-12-24T16:05:00.000Z');
+    expect(tree).not.toContain('Original post');
+    expect(tree).not.toContain('First reply');
+  });
+  it.each<['en' | 'es', string, string]>([
+    ['en', 'Avery · Sep 20, 2026, 5:00 AM PDT', 'Blair · Sep 20, 2026, 5:01 AM PDT'],
+    ['es', 'Avery · 20 sept 2026, 5:00 a. m. PDT', 'Blair · 20 sept 2026, 5:01 a. m. PDT'],
+  ])('shows reply times on the group clock with the zone in %s', async (language, parent, reply) => {
+    ui.language = language;
+    try {
+      replyApi.page = () => Promise.resolve(firstPage);
+      renderReplies();
+      harness.runNextEffect();
+      await flushAsyncWork();
+      const text = visibleText(renderReplies()).join('');
+      expect(text).toContain(parent);
+      expect(text).toContain(reply);
+    } finally { ui.language = 'en'; }
+  });
+
   it('lets the next background refresh recover after a request never settles', async () => {
     vi.useFakeTimers();
     let calls = 0;
@@ -520,7 +560,7 @@ describe('reply count label', () => {
   });
 
   it('labels the channel and conversation reply pills and the replies header with it', () => {
-    const own = { '../../app/channel/[id].tsx': '<ReplyCountControl count={replyCounts[message.id] ?? 0} onPress={() => setReplyParent(message.id)} />', '../../app/conversation/[id].tsx': "<ReplyCountControl count={replyCounts[message.id] ?? 0} align={mine ? 'end' : 'start'} onPress={() => setReplyParent(message.id)} />" };
+    const own = { '../../app/channel/[id].tsx': '<ReplyCountControl count={replyCounts[message.id] ?? 0} onPress={() => setReplyParent(message.id)} />' };
     for (const [path, call] of Object.entries(own)) {
       const screen = readFileSync(new URL(path, import.meta.url), 'utf8');
       expect(screen, path).toContain(call);
@@ -537,6 +577,12 @@ describe('reply count label', () => {
     expect(channel).toContain("reactions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', rowGap: 0, columnGap: spacing.sm },");
     const replies = readFileSync(new URL('./MessageReplies.tsx', import.meta.url), 'utf8');
     expect(replies).toContain('{replyCountLabel(page.count, t)}');
+    // #13576: in a conversation between two people the count
+    // is a mark on the bubble's corner, read with the message in these words.
+    const conversation = readFileSync(new URL('../../app/conversation/[id].tsx', import.meta.url), 'utf8');
+    expect(conversation).not.toContain('<ReplyCountControl');
+    expect(conversation).toContain('replies > 0 ? replyCountLabel(replies, t) : null');
+    expect(conversation).toContain('<BubbleCornerMarks mine={mine} replies={replies} onOpenReplies={() => setReplyParent(message.id)} onLongPress={openMenu}');
   });
 });
 
@@ -713,8 +759,7 @@ describe('reply count control', () => {
 
   it('uses it under replies in a channel and a conversation and in the replies header', () => {
     const sites = {
-      '../../app/channel/[id].tsx': '<ParentMessageControl align="start" beforeBody author={messages.find((row) => row.id === message.parentMessageID)?.author} onPress={() => setReplyParent(message.parentMessageID ?? null)} />',
-      '../../app/conversation/[id].tsx': "<ParentMessageControl align={mine ? 'end' : 'start'} author={threadMessages.find((row) => row.id === message.parentMessageID)?.senderName} onPress={() => setReplyParent(message.parentMessageID ?? null)} />",
+      '../../app/channel/[id].tsx': '<ParentMessageControl align="start" beforeBody author={postAuthorName(messages.find((row) => row.id === message.parentMessageID)?.author, t)} onPress={() => setReplyParent(message.parentMessageID ?? null)} />',
       './MessageReplies.tsx': '<ParentMessageControl align="start" onPress={() => onOpenParent(page.parent.parent_id!)} />',
     };
     for (const [path, call] of Object.entries(sites)) {
@@ -722,5 +767,12 @@ describe('reply count control', () => {
       expect(source, path).toContain(call);
       expect(source, path).not.toContain('<Button label="View parent message"');
     }
+    // #13576: a reply in a conversation between two people
+    // quotes what it answers inside its bubble, headed in the same words.
+    const conversation = readFileSync(new URL('../../app/conversation/[id].tsx', import.meta.url), 'utf8');
+    expect(conversation).not.toContain('<ParentMessageControl');
+    expect(conversation).toContain('const quoteHeading = quoted ? parentMessageLabel(parentAuthor, t) : null;');
+    // Press and hold on the quote still opens the message's menu.
+    expect(conversation).toContain('<BubbleQuote heading={quoteHeading} text={quoteText} onPress={() => setReplyParent(quoted)} onLongPress={openMenu} />');
   });
 });

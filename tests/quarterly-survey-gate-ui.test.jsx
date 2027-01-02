@@ -4,14 +4,15 @@
 // gate is locked or unknown; a failed read is locked with a retry; the page
 // itself only once the server says it is open.
 import { readFileSync } from "node:fs";
+import { useEffect } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QuarterlySurveyGate, gateLocksPage, gateOpensPage, gateStatusFor, quarterLabel } from "../src/features/engagement/QuarterlySurveyGate.jsx";
+import { QuarterlySurveyGate, gateLocksPage, gateOpensPage, gateStatusFor } from "../src/features/engagement/QuarterlySurveyGate.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
 import { buildMi1AnalyticsActor } from "../src/lib/mi1AnalyticsWiring.js";
+import { useWorkspaceDocumentTitle } from "../src/lib/workspaceTitle.js";
 import { AnalyticsCoreView } from "../src/views/AnalyticsCoreView.jsx";
-
 const read = (path) => readFileSync(path, "utf8");
 
 function clientReturning(...results) {
@@ -33,12 +34,6 @@ afterEach(cleanup);
 const LOCKED = { periodKey: "2026-Q4", surveyId: "survey-q4", required: true, completed: false, unlocked: false, reason: "incomplete", gateEnabled: true };
 
 describe("quarterly survey gate helpers", () => {
-  it("labels a period key and refuses anything else", () => {
-    expect(quarterLabel("2026-Q4")).toBe("Q4 2026");
-    expect(quarterLabel("2026-Q5")).toBe("");
-    expect(quarterLabel(null)).toBe("");
-  });
-
   it("locks only on an explicit server lock that names the survey, and opens only on an explicit unlock", () => {
     expect(gateLocksPage(LOCKED)).toBe(true);
     expect(gateLocksPage({ ...LOCKED, unlocked: true })).toBe(false);
@@ -52,16 +47,68 @@ describe("quarterly survey gate helpers", () => {
 });
 
 describe("QuarterlySurveyGate", () => {
+  it.each([
+    ["en", "My reports", "Worker"],
+    ["es", "Mis informes", "Trabajador"],
+    ["en", "Organization analytics", "Advisor"],
+    ["es", "Analítica de la organización", "Asesor"],
+  ])("keeps the heading and tab title across survey-gate states (%s, %s)", async (lang, pageTitle, role) => {
+    const client = clientReturning(
+      { data: LOCKED, error: null },
+      { data: null, error: { code: "42501", message: "denied" } },
+      { data: { ...LOCKED, unlocked: true }, error: null },
+    );
+    const openProtectedPage = vi.fn();
+    function ProtectedPage() {
+      useEffect(openProtectedPage, []);
+      return <><h1>{pageTitle}</h1><p>Protected chart</p></>;
+    }
+    function Workspace({ organizationId }) {
+      useWorkspaceDocumentTitle(role);
+      return <main id="main-content">
+        <QuarterlySurveyGate client={client} organizationId={organizationId} pageTitle={pageTitle}>
+          <ProtectedPage />
+        </QuarterlySurveyGate>
+      </main>;
+    }
+    const view = (id) => <LanguageProvider lang={lang}><Workspace organizationId={id} /></LanguageProvider>;
+    document.title = "Previous workspace";
+    const { rerender } = render(view("org-1"));
+    const heading = screen.getByRole("heading", { level: 1, name: pageTitle });
+    expect(screen.getByTestId("quarterly-gate-checking")).toBeVisible();
+    expect(document.title).toBe(`${pageTitle} · ${role} | Union Ground`);
+    expect(await screen.findByTestId("quarterly-survey-banner")).toHaveAttribute("data-quarterly-gate", "locked");
+    expect(heading).toBeVisible();
+    rerender(view("org-2"));
+    await screen.findByTestId("quarterly-survey-banner-retry");
+    expect(heading).toBeVisible();
+    expect(document.title).toBe(`${pageTitle} · ${role} | Union Ground`);
+    expect(openProtectedPage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("quarterly-survey-banner-retry"));
+    expect(await screen.findByText("Protected chart")).toBeVisible();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    // Ledger 1369: the page shows when React commits the gate's open state, which
+    // a promise sets outside act, so React may run the page's own effect in a
+    // later task; on a loaded machine that task came after findByText had
+    // resolved and the page was counted as never opened. Wait for the effect,
+    // and still require exactly one opening.
+    await waitFor(() => expect(openProtectedPage).toHaveBeenCalled());
+    expect(openProtectedPage).toHaveBeenCalledOnce();
+    expect(document.title).toBe(`${pageTitle} · ${role} | Union Ground`);
+  });
+
   it("shows the banner instead of the page while locked, and the banner opens the survey", async () => {
     const client = clientReturning({ data: LOCKED, error: null });
     const { onTakeSurvey } = renderGate({ client });
     expect(screen.getByTestId("quarterly-gate-checking")).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
     expect(screen.queryByText("Build a chart")).toBeNull();
     const banner = await screen.findByTestId("quarterly-survey-banner");
     expect(client.rpc).toHaveBeenCalledWith("get_quarterly_survey_gate", {});
     expect(banner).toHaveAttribute("role", "status");
     expect(banner).toHaveAttribute("data-quarterly-gate", "locked");
-    expect(banner.textContent).toContain("Unlock your Q4 2026 stats and charts");
+    expect(banner.textContent).toContain("Unlock your stats and charts for the fourth quarter of 2026");
+    expect(banner.textContent).toContain("Take this quarter’s survey to help your campaign advocate with real data. Completing it unlocks these stats and charts.");
     // The locked page is not rendered at all.
     expect(screen.queryByText("Build a chart")).toBeNull();
     expect(screen.queryByTestId("quarterly-gate-content")).toBeNull();
@@ -74,7 +121,14 @@ describe("QuarterlySurveyGate", () => {
     renderGate({ client: clientReturning({ data: LOCKED, error: null }), lang: "es" });
     const banner = await screen.findByTestId("quarterly-survey-banner");
     expect(banner.textContent).toContain(catalogue.es["quarterlyGate.cta"]);
-    expect(banner.textContent).toContain("Q4 2026");
+    expect(banner.textContent).toContain("Responde la encuesta de este trimestre para ayudar a tu campaña a defender tus intereses con datos reales. Al completarla, podrás ver estas estadísticas y gráficos.");
+    expect(banner.textContent).toContain("Desbloquea tus estadísticas y gráficas del cuarto trimestre de 2026");
+  });
+
+  it.each(["2026-Q5", null])("uses the generic banner when the quarter is %s", async (periodKey) => {
+    renderGate({ client: clientReturning({ data: { ...LOCKED, periodKey }, error: null }) });
+    const banner = await screen.findByTestId("quarterly-survey-banner");
+    expect(banner).toHaveTextContent("Unlock this quarter’s stats and charts");
   });
 
   it.each([
@@ -258,7 +312,7 @@ describe("a failed analytics load and the survey gate", () => {
 describe("give-to-view wiring", () => {
   it("gates reports, workload and the analytics desk in the web shell and links to the survey", () => {
     const app = read("src/App.jsx");
-    expect(app).toContain("numbers: quarterlySurveyGate(<NumbersView");
+    expect(app).toMatch(/numbers: quarterlySurveyGate\(<NumbersView[^\n]+tr\("reports\.title"\)\)/);
     // REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030: on
     // the web the gate covers the workload stats it unlocks; the log, its
     // history and reminders stay usable.
@@ -266,12 +320,12 @@ describe("give-to-view wiring", () => {
     // The organization-role check comes first
     // (REQ-UG-ROLE-WORKSPACE-REFUSALS-20261030); the desk itself is
     // still behind the survey gate.
-    expect(app).toContain('views.analytics = organizationWorkspace("analytics", "nav.analytics", () => quarterlySurveyGate(<AnalyticsCoreView');
+    expect(app).toMatch(/views\.analytics = organizationWorkspace\("analytics", "nav\.analytics", \(\) => quarterlySurveyGate\(<AnalyticsCoreView[^\n]+tr\("analytics\.title"\)\)/);
     expect(app).toContain("sessionKey={session?.user?.id ?? null}");
     expect(app).toMatch(/navigate\("voice", surveyId \? `\/m\/voice\?survey=\$\{encodeURIComponent\(surveyId\)\}`/);
   });
 
-  it("gates the native reports, workload and analytics screens", () => {
+  it("gates native reports, workload comparisons and analytics", () => {
     const lived = read("apps/mobile/src/features/LiveLivedInScreens.tsx");
     const workload = lived.slice(lived.indexOf("function LiveWorkloadScreen"), lived.indexOf("function LiveRightsScreen"));
     const reports = lived.slice(lived.indexOf("function LiveReportsScreen"), lived.indexOf("const REPORT_CARD_COPY"));

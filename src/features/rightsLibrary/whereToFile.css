@@ -1,0 +1,218 @@
+/* Rights → Pay and proof → Where to file. Semantic tokens only so this theme and
+   the workspace layout stay readable and meet contrast, target-size (44px+) and focus rules. */
+.where-to-file {
+  margin-top: 20px;
+  display: grid;
+  gap: 14px;
+  color: var(--sg-color-ink);
+}
+
+.where-to-file__kicker {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sg-color-sec);
+}
+
+.where-to-file__header h2 {
+  margin: 0;
+  font-family: var(--sg-font-family-display);
+  font-weight: 800;
+  font-size: 19px;
+}
+
+.where-to-file__subtitle {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--sg-color-sec);
+}
+
+.where-to-file__disclaimer {
+  border-radius: 14px;
+  border: 1px solid var(--learn-hairline, var(--sg-color-border));
+  background: var(--sg-color-card);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.where-to-file__disclaimer p {
+  margin: 0;
+}
+
+.where-to-file__steward {
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--sg-color-ink);
+  background: transparent;
+  color: var(--sg-color-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.where-to-file__picker {
+  display: grid;
+  gap: 6px;
+  max-width: 420px;
+}
+
+.where-to-file__picker label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.where-to-file__picker select {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--learn-hairline, var(--sg-color-border));
+  background: var(--sg-color-card);
+  color: var(--sg-color-ink);
+  font: inherit;
+}
+
+.where-to-file__hint,
+.where-to-file__muted {
+  margin: 0;
+  font-size: 13px;
+  color: var(--sg-color-sec);
+}
+
+.where-to-file__grid,
+.where-to-file__federal-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.where-to-file__card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  border-radius: 14px;
+  border: 1px solid var(--learn-hairline, var(--sg-color-border));
+  background: var(--sg-color-card);
+  padding: 14px;
+}
+
+.where-to-file__card--focused {
+  border-color: var(--sg-light-brand);
+  box-shadow: 0 0 0 2px var(--sg-light-brand-tint);
+}
+
+.where-to-file__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.where-to-file__category {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--sg-color-sec);
+}
+
+.where-to-file__review-tag {
+  font-size: 11.5px;
+  color: var(--sg-color-sec);
+}
+
+.where-to-file__agency {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.where-to-file__scope,
+.where-to-file__federal-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.where-to-file__details {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.where-to-file__details dt {
+  font-weight: 700;
+  color: var(--sg-color-sec);
+  font-size: 12px;
+}
+
+.where-to-file__details dd {
+  margin: 0 0 4px;
+  line-height: 1.45;
+}
+
+.where-to-file__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.where-to-file__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--learn-hairline, var(--sg-color-border));
+  color: var(--sg-color-ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.where-to-file__link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.where-to-file__link:focus-visible,
+.where-to-file__steward:focus-visible,
+.where-to-file__picker select:focus-visible,
+.where-to-file__jump:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+}
+
+.where-to-file__federal {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.where-to-file__federal h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.where-to-file__jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--learn-hairline, var(--sg-color-border));
+  background: transparent;
+  color: var(--sg-color-ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}

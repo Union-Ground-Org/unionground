@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CARRY_LIMITS,
+  KEEP_WINDOW_MS,
   MANIFEST_NAME,
   carryPreviousAssets,
   isHashedAssetName,
@@ -21,6 +22,8 @@ import {
 } from "../scripts/carry-previous-assets.mjs";
 
 const HOSTED = { VERCEL: "1", VERCEL_ENV: "production" };
+const NOW = Date.UTC(2026, 11, 5, 23, 0, 0);
+const HOUR = 60 * 60 * 1000;
 
 let directory;
 let server;
@@ -48,7 +51,7 @@ function makeBuild(assets, publicNames = ["archivo-latin.woff2", "favicon.svg"])
   return { dist, publicAssets };
 }
 
-const entry = async (name, text, origin = "own") => ({ name, sha256: await sha256Hex(Buffer.from(text)), bytes: Buffer.byteLength(text), origin });
+const entry = async (name, text, origin = "own", retiredAt) => ({ name, sha256: await sha256Hex(Buffer.from(text)), bytes: Buffer.byteLength(text), origin, ...(retiredAt === undefined ? {} : { retiredAt }) });
 const entries = (...rows) => Promise.all(rows.map((row) => entry(...row)));
 const liveManifest = async (files) => JSON.stringify({ version: 1, build: "a".repeat(40), files: await files });
 
@@ -131,7 +134,10 @@ describe("the hosted-build signal", () => {
   });
 
   it("reads only the public Production host, over HTTPS", () => {
-    expect(CARRY_LIMITS.timeoutMs).toBe(20_000);
+    expect(CARRY_LIMITS.timeoutMs).toBe(60_000);
+    // Ledger 1121: about twice the measured 26 MB carry, since every byte is paid transfer, and a per-file limit.
+    expect(CARRY_LIMITS.maxBytes).toBe(64 * 1024 * 1024);
+    expect(CARRY_LIMITS.fileTimeoutMs).toBe(15_000);
   });
 });
 
@@ -144,33 +150,147 @@ describe("carrying the live build's files", () => {
       "/assets/critical-0123456789ab.css": "old critical",
     });
     const { lines, log } = collect();
-    const summary = await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: { ...HOSTED, ASSET_CARRY_PRODUCTION_ORIGIN: `${host.origin}/` }, log });
+    const summary = await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: { ...HOSTED, ASSET_CARRY_PRODUCTION_ORIGIN: `${host.origin}/` }, log, now: NOW });
     expect(readFileSync(join(dist, "assets", "index-OLDOLD01.js"), "utf8")).toBe("old entry");
     expect(readFileSync(join(dist, "assets", "critical-0123456789ab.css"), "utf8")).toBe("old critical");
     expect(summary.carried.map((file) => file.name)).toEqual(["critical-0123456789ab.css", "index-OLDOLD01.js"]);
     // The file both builds share is not fetched again.
     expect(host.requests).not.toContain("/assets/vendor-react-SAMESAME.js");
     expect(readManifest(dist).files).toEqual([
-      await entry("critical-0123456789ab.css", "old critical", "carried"),
+      await entry("critical-0123456789ab.css", "old critical", "carried", NOW),
       await entry("index-NEWNEW01.js", "new entry"),
-      await entry("index-OLDOLD01.js", "old entry", "carried"),
+      await entry("index-OLDOLD01.js", "old entry", "carried", NOW),
       await entry("vendor-react-SAMESAME.js", "react"),
     ]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/carried 2 files/);
   });
 
-  it("carries one generation only: files the live build itself carried are never copied again", async () => {
+  // BUG-UNIONGROUND-DEPLOY-REMOVES-SCREENS-FROM-OPEN-TABS-20261205: a tab
+  // loaded several deploys ago still opens its own build's screens.
+  it("keeps files the live build carried while they are inside the keep window, with their first stamp, and leaves older ones behind", async () => {
     const { dist, publicAssets } = makeBuild({ "index-NEWNEW01.js": "new entry" });
     const host = await fakeHost({
-      "/asset-manifest.json": await liveManifest(entries(["index-OLDOLD01.js", "old entry"], ["index-OLDEST01.js", "oldest entry", "carried"])),
+      "/asset-manifest.json": await liveManifest(entries(
+        ["index-OLDOLD01.js", "old entry"],
+        ["AdminView-RECENT01.js", "an hour old", "carried", NOW - HOUR],
+        ["AdminView-EDGE0001.js", "at the window", "carried", NOW - KEEP_WINDOW_MS],
+        ["AdminView-UNSTAMP1.js", "carried before stamps", "carried"],
+        ["AdminView-EXPIRED1.js", "too old", "carried", NOW - KEEP_WINDOW_MS - 1],
+        ["AdminView-FUTURE01.js", "stamped ahead", "carried", NOW + HOUR],
+      )),
       "/assets/index-OLDOLD01.js": "old entry",
-      "/assets/index-OLDEST01.js": "oldest entry",
+      "/assets/AdminView-RECENT01.js": "an hour old",
+      "/assets/AdminView-EDGE0001.js": "at the window",
+      "/assets/AdminView-UNSTAMP1.js": "carried before stamps",
+      "/assets/AdminView-EXPIRED1.js": "too old",
+      "/assets/AdminView-FUTURE01.js": "stamped ahead",
     });
-    await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log: () => {} });
-    expect(host.requests).not.toContain("/assets/index-OLDEST01.js");
-    expect(existsSync(join(dist, "assets", "index-OLDEST01.js"))).toBe(false);
-    expect(readManifest(dist).files.map((file) => [file.name, file.origin])).toEqual([["index-NEWNEW01.js", "own"], ["index-OLDOLD01.js", "carried"]]);
+    const { lines, log } = collect();
+    await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log, now: NOW });
+    expect(host.requests).not.toContain("/assets/AdminView-EXPIRED1.js");
+    expect(existsSync(join(dist, "assets", "AdminView-EXPIRED1.js"))).toBe(false);
+    expect(readFileSync(join(dist, "assets", "AdminView-RECENT01.js"), "utf8")).toBe("an hour old");
+    expect(readManifest(dist).files.map((file) => [file.name, file.origin, file.retiredAt])).toEqual([
+      ["AdminView-EDGE0001.js", "carried", NOW - KEEP_WINDOW_MS],
+      ["AdminView-FUTURE01.js", "carried", NOW],
+      ["AdminView-RECENT01.js", "carried", NOW - HOUR],
+      ["AdminView-UNSTAMP1.js", "carried", NOW],
+      ["index-NEWNEW01.js", "own", undefined],
+      ["index-OLDOLD01.js", "carried", NOW],
+    ]);
+    expect(lines.at(-1)).toMatch(/carried 5 files .*; 1 older than the keep window left behind/);
+  });
+
+  it("keeps a page's files for at least 12 hours of deploys, then lets them go", async () => {
+    const KEEP = "AdminView-KEEPME01.js";
+    let live = await liveManifest(entries([KEEP, "admin desk"]));
+    let at = NOW;
+    let stillThere = 0;
+    for (let deploy = 1; deploy <= 16; deploy += 1) {
+      at += HOUR;
+      const { dist, publicAssets } = makeBuild({ [`index-DEPLOY${String(deploy).padStart(2, "0")}.js`]: `entry ${deploy}` });
+      const host = await fakeHost({ "/asset-manifest.json": live, [`/assets/${KEEP}`]: "admin desk" });
+      await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log: () => {}, now: at });
+      if (existsSync(join(dist, "assets", KEEP))) stillThere = deploy;
+      live = readFileSync(join(dist, MANIFEST_NAME), "utf8");
+      await new Promise((resolve) => { server.close(resolve); server.closeAllConnections?.(); });
+      server = undefined;
+      rmSync(directory, { recursive: true, force: true });
+      directory = undefined;
+    }
+    // Retired by the first deploy, kept through deploy 14 (13 hours later).
+    expect(stillThere).toBe(14);
+  });
+
+  it("spends a short byte budget on the newest builds' files first", async () => {
+    const { dist, publicAssets } = makeBuild({ "index-NEWNEW01.js": "new entry" });
+    const older = "o".repeat(100);
+    const newer = "n".repeat(100);
+    const host = await fakeHost({
+      "/asset-manifest.json": await liveManifest(entries(["chunk-OLDER001.js", older, "carried", NOW - 5 * HOUR], ["chunk-NEWER001.js", newer, "carried", NOW - HOUR])),
+      "/assets/chunk-OLDER001.js": older,
+      "/assets/chunk-NEWER001.js": newer,
+    });
+    const summary = await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log: () => {}, limits: { maxBytes: 150 }, now: NOW });
+    expect(summary.carried.map((file) => file.name)).toEqual(["chunk-NEWER001.js"]);
+    expect(existsSync(join(dist, "assets", "chunk-OLDER001.js"))).toBe(false);
+  });
+
+  it("drops only a file whose fetch fails or stalls past its own limit, and carries the rest (ledger 1121)", async () => {
+    const { dist, publicAssets } = makeBuild({ "index-NEWNEW01.js": "new entry" });
+    const host = await fakeHost({
+      "/asset-manifest.json": await liveManifest(entries(["index-OLDOLD01.js", "old entry"], ["chunk-RESET001.js", "reset"], ["chunk-STALLED1.js", "stalled"])),
+      "/assets/index-OLDOLD01.js": "old entry",
+      "/assets/chunk-RESET001.js": (request) => { request.socket.destroy(); },
+      "/assets/chunk-STALLED1.js": (request, response) => { response.writeHead(200); response.write("sta"); },
+    });
+    const { lines, log } = collect();
+    const summary = await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log, limits: { fileTimeoutMs: 300 } });
+    expect(summary.carried.map((file) => file.name)).toEqual(["index-OLDOLD01.js"]);
+    expect(readFileSync(join(dist, "assets", "index-OLDOLD01.js"), "utf8")).toBe("old entry");
+    for (const name of ["chunk-RESET001.js", "chunk-STALLED1.js"]) expect(existsSync(join(dist, "assets", name))).toBe(false);
+    expect(lines.filter((line) => /dropped chunk-RESET001\.js: fetch failed/.test(line))).toHaveLength(1);
+    expect(lines.filter((line) => /dropped chunk-STALLED1\.js: no full answer within 300 ms/.test(line))).toHaveLength(1);
+    expect(lines.at(-1)).toMatch(/carried 1 files/);
+    expect(readManifest(dist).files.map((file) => file.name)).toEqual(["index-NEWNEW01.js", "index-OLDOLD01.js"]);
+  });
+
+  it("keeps the files verified before the total time ran out, and leaves the rest (ledger 1121)", async () => {
+    const { dist, publicAssets } = makeBuild({ "index-NEWNEW01.js": "new entry" });
+    const host = await fakeHost({
+      "/asset-manifest.json": await liveManifest(entries(["index-OLDOLD01.js", "old entry"], ["chunk-STALLED1.js", "stalled"])),
+      "/assets/index-OLDOLD01.js": "old entry",
+      "/assets/chunk-STALLED1.js": (request, response) => { response.writeHead(200); response.write("sta"); },
+    });
+    const { lines, log } = collect();
+    const summary = await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log, limits: { timeoutMs: 300 } });
+    expect(summary.carried.map((file) => file.name)).toEqual(["index-OLDOLD01.js"]);
+    expect(existsSync(join(dist, "assets", "chunk-STALLED1.js"))).toBe(false);
+    expect(lines).toContainEqual(expect.stringMatching(/total time ran out; 1 verified files are kept and 0 were not tried/));
+    expect(lines).toContainEqual(expect.stringMatching(/dropped chunk-STALLED1\.js: the total time ran out/));
+    expect(lines.at(-1)).toMatch(/carried 1 files/);
+  });
+
+  it("gives a dropped file's reserved bytes back to the budget (ledger 1121)", async () => {
+    // One file at a time, newest first: the first two fail (404, then bytes that do not verify); without
+    // their bytes back the third would get only 20 bytes of its 80 and be dropped.
+    const wanted = "w".repeat(80);
+    for (const [name, route] of [["chunk-MISSING1.js", undefined], ["chunk-TAMPER01.js", "x".repeat(100)]]) {
+      const { dist, publicAssets } = makeBuild({ "index-NEWNEW01.js": "new entry" });
+      const host = await fakeHost({
+        "/asset-manifest.json": await liveManifest(entries([name, "y".repeat(100), "carried", NOW - HOUR], ["chunk-WANTED01.js", wanted, "carried", NOW - 2 * HOUR])),
+        ...(route === undefined ? {} : { [`/assets/${name}`]: route }),
+        "/assets/chunk-WANTED01.js": wanted,
+      });
+      const summary = await runAssetCarry({ distDir: dist, publicAssetsDir: publicAssets, env: HOSTED, origin: host.origin, log: () => {},
+        limits: { maxBytes: 120, concurrency: 1 }, now: NOW });
+      expect(summary.carried.map((file) => file.name), name).toEqual(["chunk-WANTED01.js"]);
+      await new Promise((resolve) => { server.close(resolve); });
+      server = undefined;
+      rmSync(directory, { recursive: true, force: true });
+      directory = undefined;
+    }
   });
 
   it("drops a file whose bytes do not match the live manifest's sha256, with one log line, and keeps the rest", async () => {
@@ -285,11 +405,9 @@ describe("the soft fail: one log line, no carry, the build goes on", () => {
     expect(line).toMatch(/no carry/);
   });
 
-  it("when the total time runs out, even after some files arrived", async () => {
+  it("when the total time runs out before the live manifest arrives", async () => {
     const { line } = await softFail({
-      "/asset-manifest.json": await liveManifest(entries(["index-OLDOLD01.js", "old entry"], ["chunk-STALLED1.js", "stalled"])),
-      "/assets/index-OLDOLD01.js": "old entry",
-      "/assets/chunk-STALLED1.js": (request, response) => { response.writeHead(200); response.write("sta"); },
+      "/asset-manifest.json": (request, response) => { response.writeHead(200); response.write("{"); },
     }, { limits: { timeoutMs: 300 } });
     expect(line).toMatch(/no carry/);
     expect(line).toMatch(/time/);

@@ -167,13 +167,14 @@ live("survey report floor 25 on an owned disposable database", () => {
   it("holds the window floor on the responses inside the window", async () => {
     responseIds.push(await submit(respondents[24]));
     const recent = new Date(Date.now() - 86_400_000).toISOString();
-    expect((await reads.window(admin, recent)).value).toMatchObject({ available: false, responseCount: 1, privacyMinResponses: 25, questions: [] });
+    expect(await reads.window(admin, recent)).toMatchObject({ code: "22023", message: "survey report requires whole survey" });
     expect(await reads.windowExport(admin, recent)).toMatchObject({ code: "22023" });
   });
 
-  // Gate round 2 (r2g2): with 25 responses, a question answered by fewer than
-  // 25 people is withheld in both reports and left out of both exports.
-  it("withholds each question answered by fewer than the floor, in both reports and both exports", async () => {
+  // #13672: the floor counts the
+  // whole survey's respondents, not one answer. With 25 responses, a question
+  // fewer than 25 answered shows its own total in both reports and both exports.
+  it("shows each question with its own total once the whole survey reaches the floor, in both reports and both exports", async () => {
     responseIds.push(await submit(respondents[24]));
     const optional = randomUUID(), partial = randomUUID();
     const RARE = "only-three-people-answered-this";
@@ -184,7 +185,7 @@ live("survey report floor 25 on an owned disposable database", () => {
       if (index < 24) await db.query("insert into public.organization_survey_answers(organization_id,session_id,question_id,value) values ($1,$2,$3,$4::jsonb)", [org, session, partial, JSON.stringify(RARE)]);
     }
     const shapes = (payload) => payload.questions.map((item) => [item.id, item.withheld, item.answered, item.distribution.length]);
-    const expected = [[question, false, 25, 1], [optional, true, null, 0], [partial, true, null, 0]];
+    const expected = [[question, false, 25, 1], [optional, false, 3, 1], [partial, false, 24, 0]];
     const report = (await reads.report(admin)).value;
     expect(report).toMatchObject({ available: true, responseCount: 25 });
     expect(shapes(report)).toEqual(expected);
@@ -196,19 +197,17 @@ live("survey report floor 25 on an owned disposable database", () => {
     for (const payload of [exported, csv]) {
       expect(shapes(payload)).toEqual(expected);
       expect(payload.responses).toHaveLength(25);
-      expect(payload.responses.every((row) => Object.keys(row.answers).join() === question)).toBe(true);
-      expect(JSON.stringify(payload)).not.toContain(RARE);
+      expect(payload.responses.filter((row) => row.answers[partial] === RARE)).toHaveLength(24);
+      expect(payload.responses.filter((row) => row.answers[optional] === "x")).toHaveLength(3);
     }
-    // At 25 answers the question is released again.
-    await db.query("insert into public.organization_survey_answers(organization_id,session_id,question_id,value) values ($1,$2,$3,$4::jsonb)", [org, responseIds[24], partial, JSON.stringify(RARE)]);
-    expect(shapes((await reads.report(admin)).value)[2]).toEqual([partial, false, 25, 0]);
-    const released = (await reads.windowExport(admin)).value;
-    expect(released.responses.every((row) => Object.keys(row.answers).sort().join() === [question, partial].sort().join())).toBe(true);
+    // Under the floor for the whole survey nothing is released, as before
+    // ("withholds every reader at 24 responses although the survey floor is 3").
   });
 
-  // Gate round 3 (r3s1): a blank optional answer is stored as an empty value.
-  // Three real answers and 22 blanks are 3 answers, not 25.
-  it("counts no blank answer toward a question's floor", async () => {
+  // A blank optional answer is stored as an empty value.
+  // Three real answers and 22 blanks are 3 answers, not 25 (#13672: the
+  // question shows that total; the floor is on the whole survey).
+  it("counts no blank answer in a question's total", async () => {
     responseIds.push(await submit(respondents[24]));
     const optional = randomUUID();
     const REAL = "one-of-three-real-answers";
@@ -223,11 +222,10 @@ live("survey report floor 25 on an owned disposable database", () => {
     const csv = () => as(admin, "select public.export_organization_survey_window($1,null,null,'csv') v", [survey]);
     for (const payload of [(await reads.report(admin)).value, (await reads.window(admin)).value, (await reads.exported(admin)).value, (await csv()).value]) {
       expect(payload).toMatchObject({ available: true, responseCount: 25 });
-      expect(shape(payload)).toMatchObject({ withheld: true, answered: null, distribution: [] });
-      expect(JSON.stringify(payload)).not.toContain(REAL);
-      if (payload.responses) expect(payload.responses.some((row) => optional in row.answers)).toBe(false);
+      expect(shape(payload)).toMatchObject({ withheld: false, answered: 3 });
+      if (payload.responses) expect(payload.responses.filter((row) => row.answers[optional] === REAL)).toHaveLength(3);
     }
-    // Twenty-five real answers release the question everywhere.
+    // Twenty-five real answers count 25 everywhere.
     await db.query("update public.organization_survey_answers set value = $2::jsonb where question_id = $1", [optional, JSON.stringify(REAL)]);
     for (const payload of [(await reads.report(admin)).value, (await reads.window(admin)).value, (await reads.exported(admin)).value, (await csv()).value]) {
       expect(shape(payload)).toMatchObject({ withheld: false, answered: 25 });
@@ -268,9 +266,8 @@ live("survey report floor 25 on an owned disposable database", () => {
     for (const sql of readers) {
       const payload = (await as(admin, sql, [open])).value;
       expect(payload).toMatchObject({ available: true, responseCount: 25 });
-      expect(payload.questions.map((item) => [item.id, item.withheld, item.answered])).toEqual([[required, false, 25], [optional, true, null]]);
-      expect(JSON.stringify(payload)).not.toContain(REAL);
-      if (payload.responses) expect(payload.responses.some((row) => optional in row.answers)).toBe(false);
+      expect(payload.questions.map((item) => [item.id, item.withheld, item.answered])).toEqual([[required, false, 25], [optional, false, 3]]);
+      if (payload.responses) expect(payload.responses.filter((row) => row.answers[optional] === REAL)).toHaveLength(3);
     }
   });
 
@@ -293,5 +290,73 @@ live("survey report floor 25 on an owned disposable database", () => {
     expect((await reads.window(admin)).value).toMatchObject({ available: false, responseCount: 25, privacyMinResponses: 40 });
     expect(await reads.windowExport(admin)).toMatchObject({ code: "22023" });
     expect((await reads.worksites(admin)).value).toEqual({ privacyMinResponses: 40, withheld: true, groups: [] });
+  });
+
+  // #13672: the survey's creator
+  // waives the 25 minimum before the survey opens; its own Privacy floor then
+  // applies to every reader. Bargaining surveys keep 25.
+  const waive = (user, waived, id = survey) => as(user, "select public.set_organization_survey_floor_waiver($1,$2) v", [id, waived]);
+  const setFloor = (user, value) => as(user, "select public.set_organization_survey_privacy_floor($1,$2) v", [survey, value]);
+  const status = (value) => db.query("update public.organization_surveys set status=$2 where id=$1", [survey, value]);
+
+  it("lets the creator waive the floor before the survey opens, so every reader uses the survey's own number (#13672)", async () => {
+    await status("draft");
+    expect((await setFloor(admin, 5)).code).toBe("");
+    const projected = (await waive(admin, true)).value;
+    expect(projected).toMatchObject({ status: "draft", privacyMinResponses: 5, floorWaived: true, floorWaivable: true });
+    await status("open");
+    const snapshot = await as(unrelated, "select public.get_member_engagement_snapshot() v");
+    expect(snapshot.value.surveys).toContainEqual(expect.objectContaining({ id: survey, floorWaived: true }));
+    await status("closed");
+    expect((await reads.report(admin)).value).toMatchObject({ available: true, responseCount: 24, privacyMinResponses: 5 });
+    expect((await reads.window(admin)).value).toMatchObject({ available: true, responseCount: 24, privacyMinResponses: 5 });
+    expect((await reads.exported(admin)).value.responses).toHaveLength(24);
+    expect((await reads.worksites(admin)).value).toMatchObject({ privacyMinResponses: 5, withheld: false });
+    const lane = (await db.query("select private.organization_survey_review_lane($1,$2) v", [org, survey])).rows[0].v;
+    expect(lane).toEqual({ state: "ready", responseCount: 24, privacyMinResponses: 5 });
+    expect((await db.query("select private.survey_operations_state($1) v", [survey])).rows[0].v).toMatchObject({ reviewReady: true });
+    const audit = (await db.query("select metadata from public.organization_audit_events where organization_id=$1 and event_type='survey_privacy_floor_changed' and metadata ? 'action'", [org])).rows;
+    expect(audit.map((row) => row.metadata.action)).toEqual(["floor_waived"]);
+    // Turned off after it closed: the 25 minimum is back everywhere.
+    expect((await waive(admin, false)).value).toMatchObject({ floorWaived: false, floorWaivable: false });
+    expect((await reads.report(admin)).value).toMatchObject({ available: false, privacyMinResponses: 25 });
+  });
+
+  it("refuses the waiver to anyone but the creator, after the survey opens, and on a bargaining survey (#13672)", async () => {
+    await status("draft");
+    await db.query("update public.organization_surveys set created_by=$2 where id=$1", [survey, respondents[0]]);
+    expect(await waive(admin, true)).toMatchObject({ code: "42501" });
+    await db.query("update public.organization_surveys set created_by=$2 where id=$1", [survey, admin]);
+    await status("open");
+    expect(await waive(admin, true)).toMatchObject({ code: "22023", message: "the privacy floor can be waived only before the survey opens" });
+    expect((await reads.report(admin)).value).toMatchObject({ available: false, privacyMinResponses: 25 });
+    // A direct write of the column meets the same rule.
+    const direct = await as(admin, "update public.organization_surveys set floor_waived_at=now() where id=$1 returning 1 v", [survey]);
+    expect(direct.code === "42501" || direct.value === undefined).toBe(true);
+    expect((await db.query("select floor_waived_at from public.organization_surveys where id=$1", [survey])).rows[0].floor_waived_at).toBeNull();
+    // Bargaining: the trigger refuses, and the floor helper would ignore it anyway.
+    await status("draft");
+    await db.query("update public.organization_surveys set privacy_min_responses=25 where id=$1", [survey]);
+    await db.query("update public.organization_survey_questions set section_key='bargaining-v1:priorities' where id=$1", [question]);
+    expect(await waive(admin, true)).toMatchObject({ code: "22023", message: "a bargaining survey keeps a privacy floor of at least 25" });
+  });
+
+  it("keeps another authorized editor from lowering the creator's waived draft floor", async () => {
+    await status("draft");
+    expect((await setFloor(admin, 8)).code).toBe("");
+    expect((await waive(admin, true)).code).toBe("");
+    await db.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values ($1,$2,'admin',$3)", [org, unrelated, admin]);
+    expect(await setFloor(unrelated, 3)).toMatchObject({ code: "42501" });
+    expect((await setFloor(admin, 3)).code).toBe("");
+  });
+
+  it("keeps a waived survey's own floor from going lower after it opens, while it can still go up (#13672)", async () => {
+    await status("draft");
+    expect((await setFloor(admin, 8)).code).toBe("");
+    expect((await waive(admin, true)).code).toBe("");
+    await status("open");
+    expect(await setFloor(admin, 4)).toMatchObject({ code: "22023", message: "a waived survey's privacy floor can be lowered only before it opens" });
+    expect((await setFloor(admin, 12)).code).toBe("");
+    expect((await reads.report(admin)).value).toMatchObject({ available: true, privacyMinResponses: 12 });
   });
 });

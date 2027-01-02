@@ -6,7 +6,7 @@
 // protocol and hazard sources. The prompt now says plainly when no source
 // answers, and the API lists only the sources an answer names.
 import { describe, expect, it } from "vitest";
-import { compassCitedSources, splitCompassAnswerSources } from "../api/_lib/compassCitedSources.js";
+import { compassAnswerReliesOnSource, compassCitedSources, splitCompassAnswerSources, withoutRepeatedReferences } from "../api/_lib/compassCitedSources.js";
 import { COMPASS_SOURCES_USED_INSTRUCTION, buildGuideMessages } from "../api/_lib/compassPrompts.js";
 
 const overtime = { id: "kb:ot", kind: "contract", title: "Know Your Contract: Mandatory overtime (Article 9)", ref: "County CBA 2025–2028 · Article 9" };
@@ -14,12 +14,12 @@ const heat = { id: "kb:heat", kind: "contract", title: "Know Your Contract: Heal
 const grievance = { id: "kb:griev", kind: "contract", title: "Know Your Contract: The grievance procedure, step by step (Article 14)", ref: "County CBA 2025–2028 · Article 14" };
 const hazards = { id: "kb:haz", kind: "rights", title: "Reporting hazards and refusing unsafe work", ref: "Safety rights · Article 16" };
 const steward = { id: "kb:faq", kind: "faq", title: "How do I reach a steward?", ref: "FAQ · Representation" };
-const guide = { id: "guide:open-a-case", kind: "product_guide", title: "Opening a case", ref: "Union Ground guide" };
+const guide = { id: "guide:open-a-case", kind: "product_guide", title: "Opening an issue", ref: "Union Ground guide" };
 const audit = [overtime, heat, grievance, hazards];
 
 describe("compassCitedSources", () => {
   it("lists nothing for the audit's non-answer", () => {
-    expect(compassCitedSources("I don't have a verified answer about schedule change notice in your contract. Contact your chapter steward.", audit)).toEqual([]);
+    expect(compassCitedSources("I don't have a verified answer about schedule change notice in your contract. Contact your campaign steward.", audit)).toEqual([]);
   });
 
   it("lists only the article an answer cites, in English or Spanish, with or without a section", () => {
@@ -37,7 +37,7 @@ describe("compassCitedSources", () => {
   });
 
   it("keeps product-guide sources, which only come with a matching how-to question", () => {
-    expect(compassCitedSources("Open My cases and choose Start a new case.", [guide, heat])).toEqual([guide]);
+    expect(compassCitedSources("Open My issues and choose Start a new issue.", [guide, heat])).toEqual([guide]);
   });
 
   it("tolerates missing answers and source lists", () => {
@@ -135,7 +135,7 @@ const SINGLE_NUMBER = [
   // By design: a singular head with a list keeps only its first number.
   ["Article 9, 12 and 14 cover this.", ["kb:sched"]],
   ["Article 9-14 is not a range.", ["kb:sched"]],
-  // Gate P2: an ordinary word after a plural list does not end it.
+  // An ordinary word after a plural list does not end it.
   ["Articles 9 and 14 work together to define the grievance process.", ["kb:sched", "kb:griev"]],
   ["Articles 9 and 14 full days apart.", ["kb:sched"]],
 ];
@@ -154,9 +154,9 @@ describe("a singular citation takes exactly one number", () => {
 // line is missing or names a source that was not sent.
 describe("provider-reported source attribution", () => {
   const sent = (rows) => rows.map((row, index) => ({ ...row, index }));
-  const handbook = { id: "kb:handbook", kind: "faq", title: "Steward handbook", ref: "Chapter library · Steward handbook" };
-  const notes = { id: "kb:notes", kind: "faq", title: "Chapter meeting notes", ref: "Chapter library · Meeting notes" };
-  const handbookHeat = { id: "kb:handbook-heat", kind: "faq", title: "Heat handbook", ref: "Chapter library · Heat handbook" };
+  const handbook = { id: "kb:handbook", kind: "faq", title: "Steward handbook", ref: "Campaign library · Steward handbook" };
+  const notes = { id: "kb:notes", kind: "faq", title: "Chapter meeting notes", ref: "Campaign library · Meeting notes" };
+  const handbookHeat = { id: "kb:handbook-heat", kind: "faq", title: "Heat handbook", ref: "Campaign library · Heat handbook" };
   const discipline = { id: "kb:discipline", kind: "contract", title: "Know Your Contract: Discipline and just cause (Article 12)", ref: "County CBA 2025–2028 · Article 12" };
   const heatRule = { id: "kb:heat", kind: "contract", title: "Know Your Contract: Health, safety and the heat protocol (Article 16)", ref: "County CBA 2025–2028 · Article 16" };
   const schedule = { id: "kb:sched", kind: "contract", title: "Know Your Contract: Schedule changes and notice (Article 9)", ref: "County CBA 2025–2028 · Article 9" };
@@ -197,21 +197,21 @@ describe("provider-reported source attribution", () => {
     expect(splitCompassAnswerSources(`${answer} Used: the handbook`)).toEqual({ answer: `${answer} Used: the handbook`, used: null });
   });
 
-  // r3s1: two generic sources; only the rule the answer used is listed.
-  it("lists only the generic source the answer used, not notes that share its words (r3s1)", () => {
+  // Two generic sources; only the rule the answer used is listed.
+  it("lists only the generic source the answer used, not notes that share its words", () => {
     const answer = "The heat handbook rule from the minutes protocol gives you a 15-minute cool-down break every two hours.";
     expect(ids(`${answer}\nUsed: S2`, [notes, handbookHeat])).toEqual(["kb:handbook-heat"]);
     // Without a Used line no generic source is listed on shared words.
     expect(ids("A 15-minute cool-down break every two hours, per the minutes protocol.", [notes, handbookHeat])).toEqual([]);
   });
 
-  // r3s2: another source naming Article 12 never vetoes the handbook the answer used.
-  it("keeps the generic handbook the answer used beside a source that names Article 12 (r3s2)", () => {
+  // Another source naming Article 12 never vetoes the handbook the answer used.
+  it("keeps the generic handbook the answer used beside a source that names Article 12", () => {
     expect(ids("Article 12 gives you the right to a steward in that meeting.\nUsed: S2", [discipline, handbook])).toEqual(["kb:handbook"]);
   });
 
-  // r3s3: attribution does not depend on the answer's language.
-  it("lists the English handbook for a faithful Spanish answer (r3s3)", () => {
+  // Attribution does not depend on the answer's language.
+  it("lists the English handbook for a faithful Spanish answer", () => {
     expect(ids("El Artículo 12 te da derecho a un delegado en esa reunión.\nUsed: S1", [handbook])).toEqual(["kb:handbook"]);
   });
 
@@ -231,14 +231,66 @@ describe("provider-reported source attribution", () => {
 });
 
 describe("the question prompt for a question no source answers", () => {
-  const prompt = (role) => buildGuideMessages("Can my supervisor change my schedule without notice?", { activePlanKinds: [] }, [], [], role)[0].content;
+  const prompt = (role) => buildGuideMessages("Can my supervisor change my schedule without notice?", { activePlanKinds: [] }, [], [], role, { stewardAvailable: true })[0].content;
 
   it.each(["member", "steward"])("says so first and plainly, and names only sources that answer, for a %s", (role) => {
     expect(prompt(role)).toContain("If no source answers the question, say so first, in one plain sentence (for example, that no organizing source covers it), then ");
     expect(prompt(role)).toContain("Name only sources that answer the question; never mention or summarize a source about something else.");
-    expect(prompt(role)).toContain("When a source answers the question, start with its title and its rule, with no preamble.");
+    expect(prompt(role)).toContain("When a source answers the question, lead with the member's option, with no preamble:");
     expect(prompt(role)).not.toContain("Start with the relevant source title and its rule");
     expect(prompt(role)).toContain(COMPASS_SOURCES_USED_INSTRUCTION);
   });
 
+});
+
+// BUG-UNIONGROUND-COMPASS-OWN-MODEL-CITATION-PARENTHETICAL-20261208 (#13214):
+// our own trained model repeats the source line's reference after the title.
+describe("a reference repeated in parentheses after a cited title", () => {
+  it("is removed from the answer the reader sees, in English and Spanish, with every attribution form", () => {
+    expect(splitCompassAnswerSources("Article 12 (Contract · Article 12) says the employer shall not discipline without just cause.\nUsed: S1"))
+      .toEqual({ answer: "Article 12 says the employer shall not discipline without just cause.", used: [1] });
+    expect(splitCompassAnswerSources("El Artículo 12 (Contrato · Artículo 12) exige causa justa. Used: S1"))
+      .toEqual({ answer: "El Artículo 12 exige causa justa.", used: [1] });
+    expect(splitCompassAnswerSources("Mandatory overtime (County CBA 2025–2028 · Article 9) caps forced shifts at two a month."))
+      .toEqual({ answer: "Mandatory overtime caps forced shifts at two a month.", used: null });
+  });
+
+  it("leaves every other parenthetical and an answer without one exactly as written", () => {
+    for (const text of [
+      "Article 12 says the employer needs just cause (a fair reason) before discipline.",
+      "File within 30 calendar days (Article 14).",
+      "Ask your steward (they can attend the meeting).\nwith a second line (and more)",
+      "A middle dot outside parentheses · stays.",
+      "An unclosed (Contract · Article 12 stays",
+    ]) {
+      expect(withoutRepeatedReferences(text)).toBe(text);
+      expect(splitCompassAnswerSources(text).answer).toBe(text);
+    }
+    expect(withoutRepeatedReferences(undefined)).toBe("");
+  });
+
+  it("does not reach across lines or into nested parentheses", () => {
+    expect(withoutRepeatedReferences("Article 12 (Contract\n· Article 12) says")).toBe("Article 12 (Contract\n· Article 12) says");
+    expect(withoutRepeatedReferences("Article 12 (Contract (2026) · Article 12) says")).toBe("Article 12 (Contract (2026) · Article 12) says");
+  });
+});
+
+// Ledger 1624: the product guide's unconditional place in the cited list is
+// not evidence that an answer relied on a source.
+describe("compassAnswerReliesOnSource", () => {
+  const indexed = (rows) => rows.map((row, index) => ({ ...row, index }));
+  it("does not count the product guide's fallback place as reliance", () => {
+    const refusal = "I don't have a verified answer about that yet. Please ask your campaign steward.";
+    expect(compassCitedSources(refusal, indexed([guide, overtime]), null).map((source) => source.id)).toEqual(["guide:open-a-case"]);
+    expect(compassAnswerReliesOnSource(refusal, indexed([guide, overtime]), null)).toBe(false);
+  });
+  it("counts a valid Used line that names a source, and never Used: none", () => {
+    expect(compassAnswerReliesOnSource("Overtime is offered by seniority.", indexed([overtime]), [1])).toBe(true);
+    expect(compassAnswerReliesOnSource("Nothing covers that.", indexed([overtime]), [])).toBe(false);
+  });
+  it("falls back to a real title or article match when the Used line is missing or names a source not sent", () => {
+    expect(compassAnswerReliesOnSource("Article 9 says overtime goes by seniority.", indexed([overtime]), null)).toBe(true);
+    expect(compassAnswerReliesOnSource("See Opening an issue for the steps.", indexed([guide]), [7])).toBe(true);
+    expect(compassAnswerReliesOnSource("I can't say.", indexed([overtime]), [7])).toBe(false);
+  });
 });

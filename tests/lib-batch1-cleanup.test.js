@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { FORM_TEMPLATES } from "../src/lib/formTemplates.js";
-import { NOTIFICATION_TOPIC_KEYS, loadAdminDesk, loadCoordinatorDesk, loadMemberApp } from "../src/lib/memberApi.js";
+import { NOTIFICATION_TOPIC_KEYS, deadlineLabel, loadAdminDesk, loadCoordinatorDesk, loadMemberApp } from "../src/lib/memberApi.js";
 
 // Same generic chainable fake the other memberApi tests use, plus a recorder
 // for the filter columns: the self-scope assertions below are about the query
@@ -35,7 +35,7 @@ const PROFILE = {
   first_name: "Darnell",
   full_name: "Darnell Foster",
   initials: "DF",
-  role_line: "Member",
+  role_line: "Worker",
   member_since: 2023,
   language: "en",
   notification_prefs: { deadlines: true, cases: true, forms: true, votes: true, events: true },
@@ -88,7 +88,7 @@ describe("memberApi self-scoped reads (L16)", () => {
     // ack.test.js resolves its source reads this way.
     const src = readFileSync(resolve(process.cwd(), "src/lib/memberApi.js"), "utf8");
     const start = src.indexOf("export async function loadMemberApp(");
-    const end = src.indexOf('const profile = requireRow(requests[0], "Profile");', start);
+    const end = src.indexOf('const profile = requireData(requests[0], "Profile");', start);
     expect(start, "loadMemberApp has moved or been renamed").toBeGreaterThan(-1);
     expect(end, "the loader's Promise.all block no longer ends where expected").toBeGreaterThan(start);
     return src.slice(start, end);
@@ -121,6 +121,9 @@ describe("memberApi self-scoped reads (L16)", () => {
     // active capacity-building kinds, not a per-member feed.
     "member_recognition_rules",
     "member_kb_articles",
+    // #9496: the organization's case-type catalog is one shared list per
+    // organization; its RLS policy returns only the caller's organization.
+    "organization_case_types",
     // Shared chapter work is intentionally chapter-scoped by RLS rather than
     // self-scoped to one creator; the four coordination views need the same rows.
     "chapter_tasks",
@@ -136,12 +139,14 @@ describe("memberApi self-scoped reads (L16)", () => {
     "chapter_documents",
     "chapter_records",
     "chapter_handshakes",
-    // Partner targets are verified chapter bindings. The nested union_orgs
-    // projection is reachable only through this RLS-scoped binding catalogue.
+    // #16292: the loader asks list_verified_partner_chapters. This table read
+    // runs only when that function is not on the database yet, and it asks
+    // for the same directory fields the function returns.
     "chapter_union_org_bindings",
     // These two feeds intentionally combine the member's own rows with
     // role-gated chapter/admin rows, which cannot be expressed as user_id=.
-    "member_intake_reports",
+    // member_intake_reports left this list with #16466: the loader reads it
+    // through readIntakeReports, which names its columns.
     "chapter_governance_requests",
     // The chapter's workstream vocabulary is a chapter catalogue (select to
     // every chapter member under chapter RLS), like chapter_tasks above.
@@ -246,7 +251,7 @@ describe("memberApi overdue rule (L09)", () => {
     { id: "c5", user_id: "user-1", status: "resolved", deadline: "2020-01-01", title: "Resolved", reference: "G-5" },
   ];
 
-  it("is a boolean on the member loader for every deadline shape", async () => {
+  it("is a boolean on the worker loader for every deadline shape", async () => {
     const client = fakeClient({
       tables: { member_profiles: { data: PROFILE, error: null }, member_cases: { data: cases, error: null } },
       rpcs: MEMBER_RPCS,
@@ -286,15 +291,20 @@ describe("memberApi date formatters (WL-31)", () => {
   );
 
   it("renders the pinned en-US labels byte for byte", async () => {
+    expect(deadlineLabel("2026-07-24", "en")).toBe("Jul 24");
+    // #9530: the Coordinator queue prints the case's stored day with its year.
     const desk = await coordinatorDesk("en");
-    expect(desk.cases[0].deadlineLabel).toBe("Jul 24");
+    expect(desk.cases[0].deadlineLabel).toBe("Jul 24, 2026");
   });
 
   it("does not leak a cached formatter across languages", async () => {
+    const enLabel = deadlineLabel("2026-07-24", "en");
+    expect(deadlineLabel("2026-07-24", "es")).toBe(new Intl.DateTimeFormat("es", { month: "short", day: "numeric" }).format(new Date("2026-07-24T12:00:00")));
+    expect(deadlineLabel("2026-07-24", "en")).toBe(enLabel);
     const en = await coordinatorDesk("en");
     const es = await coordinatorDesk("es");
     const enAgain = await coordinatorDesk("en");
-    expect(es.cases[0].deadlineLabel).toBe(new Intl.DateTimeFormat("es", { month: "short", day: "numeric" }).format(new Date("2026-07-24T12:00:00")));
+    expect(es.cases[0].deadlineLabel).toBe("24 jul 2026");
     expect(es.cases[0].deadlineLabel).not.toBe(en.cases[0].deadlineLabel);
     expect(enAgain.cases[0].deadlineLabel).toBe(en.cases[0].deadlineLabel);
   });

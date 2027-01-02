@@ -23,7 +23,7 @@ final class DrillRows: DrillChannel {
     ("rights", "Know your rights"), ("chapter", "My chapter"), ("voice", "Be heard"),
     ("events", "Events"), ("search", "Search"), ("chapters", "Chapters"),
     ("member-support", "Member support"), ("pay", "Pay tools"), ("dues", "Dues"),
-    ("actions", "Digital Picket Line"), ("qa", "Member questions"),
+    ("actions", "Collective actions"), ("qa", "Member questions"),
   ]
 
   private let staffDesks = [

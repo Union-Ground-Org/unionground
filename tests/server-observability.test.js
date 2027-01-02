@@ -159,7 +159,7 @@ describe("API monitoring through PostHog error tracking", () => {
 
   it("is a no-op without the server token and a relay host over https", async () => {
     vi.stubEnv("POSTHOG_PROJECT_TOKEN", "phc_fixture");
-    vi.stubEnv("POSTHOG_HOST", "http://e.unionground.net");
+    vi.stubEnv("POSTHOG_HOST", "http://e.example.org");
     const { captureServerFailure, initServerPosthog } = await import("../api/_lib/observability.js");
     expect(initServerPosthog()).toBe(false);
     expect(captureServerFailure(500)).toBe(false);
@@ -168,7 +168,7 @@ describe("API monitoring through PostHog error tracking", () => {
 
   it("reports a 5xx as the fixed error under the diagnostics identity, with the scrubber and the private fetch installed, independent of Sentry", async () => {
     vi.stubEnv("POSTHOG_PROJECT_TOKEN", "phc_fixture");
-    vi.stubEnv("POSTHOG_HOST", "https://e.unionground.net");
+    vi.stubEnv("POSTHOG_HOST", "https://e.example.org");
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "b".repeat(40));
     vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
@@ -178,7 +178,7 @@ describe("API monitoring through PostHog error tracking", () => {
     expect(posthog.PostHog).toHaveBeenCalledTimes(1);
     const [token, options] = posthog.PostHog.mock.calls[0];
     expect(token).toBe("phc_fixture");
-    expect(options).toMatchObject({ host: "https://e.unionground.net", flushAt: 1, flushInterval: 0, disableCompression: true, disableGeoip: true, enableExceptionAutocapture: false, featureFlagsPollingInterval: 0 });
+    expect(options).toMatchObject({ host: "https://e.example.org", flushAt: 1, flushInterval: 0, disableCompression: true, disableGeoip: true, enableExceptionAutocapture: false, featureFlagsPollingInterval: 0 });
     expect(typeof options.fetch).toBe("function");
     expect(posthog.client.captureException).toHaveBeenCalledTimes(1);
     const [error, distinctId, properties] = posthog.client.captureException.mock.calls[0];
@@ -208,7 +208,7 @@ describe("API monitoring through PostHog error tracking", () => {
     const fetchImpl = vi.fn(async (url, init) => { calls.push([url, init]); return { status: 200, ok: true, text: async () => "{}" }; });
     const { privatePostHogFetch } = await import("../src/lib/posthogPrivacy.js");
     const send = privatePostHogFetch(fetchImpl, { surface: "api", environment: "production" });
-    await send("https://e.unionground.net/batch/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: "phc_fixture", batch: [{ event: "$exception", properties: { $exception_list: [{ type: "Error" }], $ip: "203.0.113.9" } }] }) });
+    await send("https://e.example.org/batch/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: "phc_fixture", batch: [{ event: "$exception", properties: { $exception_list: [{ type: "Error" }], $ip: "203.0.113.9" } }] }) });
     expect(calls).toHaveLength(1);
     expect(calls[0][1].body).not.toContain("203.0.113.9");
   });

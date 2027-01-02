@@ -45,6 +45,10 @@ function payInputFeedback(presentation, rules, input) {
       return {};
   }
 
+  // A currency without a minor unit takes a whole amount paid.
+  if (field === "amountPaid" && details.wholeUnits) {
+    return { amountPaid: ["pay.inputAmountPaidWhole", MAX_CONVERTIBLE_DOLLARS] };
+  }
   if (field === "hours" && input) {
     return Object.fromEntries(Object.entries(input.hours)
       .filter(([bucket, value]) => !normalizeHours({ [bucket]: value }))

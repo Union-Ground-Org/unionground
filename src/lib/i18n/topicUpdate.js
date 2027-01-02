@@ -1,4 +1,4 @@
-// REQ-UG-INTAKE-QUEUE-EMAIL-THE-OPT-IN-LIST-20261118: the only
+// The only
 // declaration of every `topicUpdate.` key, the "Email an update" panel of
 // People waiting. The panel registers the English table itself
 // (features/topicUpdateStrings.js); es.js spreads the Spanish one.

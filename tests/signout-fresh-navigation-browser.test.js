@@ -1,24 +1,42 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect } from "@playwright/test";
-import { createServer } from "vite";
-import react from "@vitejs/plugin-react";
+import { chromium } from "@playwright/test";
+import { expect as browserExpect } from "./helpers/browser-expect.js";
+import { createServer as createHttpsServer } from "node:https";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
-import { SUPABASE_ORIGIN, SUPABASE_REF } from "./helpers/fictional-provider.js";
+import { createRunCertificate, trustFlag } from "../scripts/lib/web-performance-http2.mjs";
+import { serveBuiltApp } from "./helpers/built-app.mjs";
 
 const userId = "00000000-0000-4000-8000-000000000102";
-const backend = SUPABASE_ORIGIN;
-const storageKey = `sb-${SUPABASE_REF}-auth-token`;
-let browser, server, origin, cache;
-// Every full document load (goto, reload, new page) boots the whole dev
-// module graph; App.jsx alone is over 500 KB. On a loaded runner the boot
-// after a reload can outrun Playwright's fixed 30 s defaults, so each boot
-// (and the navigation that starts it) waits on the runner-scaled budget.
-const bootTimeout = runnerTimeout(30000);
+// A build talks to one project only, the hosted one it is pinned to
+// (src/lib/providerShape.js). This fictional one is answered on this machine.
+const projectRef = "signout-session";
+const backendHost = `${projectRef}.supabase.co`;
+const storageKey = "sb-signout-session-auth-token";
+let browser, server, origin, cache, backendServer, backend;
+// Ledger 1369: no Playwright route() here. Any request interception makes
+// Chromium pause every request (Fetch.enable on "*") and turns the HTTP cache
+// off for the context, so each reload and new page refetched every file
+// through the test process. The synthetic provider is a local
+// HTTP server Chromium reaches under its own host name (so the session's
+// storage key is unchanged), /api answers from the dev server, and every other
+// host fails to resolve, as the old route's abort did.
+const profiles = new Map();
+const sessionOf = (authorization = "") => {
+  try { return JSON.parse(Buffer.from(authorization.split(".")[1] ?? "", "base64url").toString()).session_id ?? null; } catch { return null; }
+};
+// Every full document load (goto, reload, new page) boots the app; each boot
+// waits for its booted control on the runner-scaled budget before acting, and
+// the navigation that starts a boot gets the same budget (runs 40261164069,
+// 40368171255 and 43182633916). Tooling ledger 1369: the app is served built
+// (tests/helpers/built-app.mjs), because the dev server's unbundled module
+// graph could not reach lazyView's 10 s shell deadline on a starved worker
+// and the app then stopped on "This page didn't load".
+const bootTimeout = runnerTimeout(60_000);
 
 function session(id) {
   const expires = Math.floor(Date.now() / 1000) + 3600;
@@ -30,25 +48,62 @@ function session(id) {
   };
 }
 
+// The synthetic provider: only what sign-out needs, each request logged
+// against the profile whose session sent it.
+function provider(request, response) {
+  const url = new URL(request.url, backend);
+  const cors = {
+    "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "access-control-allow-headers": request.headers["access-control-request-headers"] ?? "*",
+  };
+  if (request.method === "OPTIONS") { response.writeHead(204, cors); return response.end(); }
+  const visit = profiles.get(sessionOf(request.headers.authorization));
+  visit?.requests.push({ path: url.pathname, scope: url.searchParams.get("scope"), method: request.method });
+  const json = (status, body) => { response.writeHead(status, { ...cors, "content-type": "application/json" }); response.end(JSON.stringify(body)); };
+  request.resume();
+  request.on("end", async () => {
+    if (url.pathname === "/rest/v1/rpc/prepare_my_signout") {
+      if (visit?.prepareDelayMs) await new Promise(resolve => setTimeout(resolve, visit.prepareDelayMs));
+      return json(200, { serverCleanupComplete: true });
+    }
+    if (url.pathname === "/auth/v1/logout") { response.writeHead(204, cors); return response.end(); }
+    if (url.pathname === "/auth/v1/user") return json(200, visit?.user ?? null);
+    // A failed member-data load exposes the real App sign-out control without
+    // inventing member records. Only the synthetic provider boundary is mocked.
+    return json(503, { message: "Synthetic data unavailable" });
+  });
+}
+
 beforeAll(async () => {
   cache = await mkdtemp(join(tmpdir(), "signout-browser-"));
-  // The build pins its one Union Ground project; the fictional ref stands in.
-  vi.stubEnv("VITE_UNIONGROUND_SUPABASE_REF", SUPABASE_REF);
-  server = await createServer({
-    configFile: false, envFile: false, root: fileURLToPath(new URL("..", import.meta.url)),
-    cacheDir: cache, plugins: [react()], logLevel: "error",
-    define: { __BUILD_SHA__: JSON.stringify("0000000000000000000000000000000000000000") },
-    // This fixed-source browser test never needs HMR or a repository watcher.
-    server: { host: "127.0.0.1", port: 0, watch: null },
+  const certificate = createRunCertificate();
+  backendServer = createHttpsServer({ key: certificate.key, cert: certificate.cert }, provider);
+  await new Promise(resolve => backendServer.listen(0, "127.0.0.1", resolve));
+  backend = `https://${backendHost}`;
+  ({ server, origin } = await serveBuiltApp({
+    root: fileURLToPath(new URL("..", import.meta.url)), outDir: join(cache, "dist"),
+    define: { "import.meta.env.VITE_UNIONGROUND_SUPABASE_REF": JSON.stringify(projectRef) },
+    middleware(request, response, next) {
+      if (!request.url?.startsWith("/api/")) return next();
+      if (request.url.split("?")[0] === "/api/runtime-config") {
+        response.setHeader("content-type", "application/javascript");
+        return response.end("");
+      }
+      response.statusCode = 503;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ message: "Synthetic data unavailable" }));
+    },
+  }));
+  browser = await chromium.launch({
+    headless: true,
+    args: [`--host-resolver-rules=MAP ${backendHost}:443 127.0.0.1:${backendServer.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, trustFlag(certificate)],
   });
-  await server.listen();
-  origin = `http://127.0.0.1:${server.httpServer.address().port}`;
-  browser = await chromium.launch({ headless: true });
 }, runnerTimeout(60000));
 
 afterAll(async () => {
   await browser?.close();
   await server?.close();
+  await new Promise(resolve => (backendServer ? backendServer.close(resolve) : resolve()));
   if (cache) await rm(cache, { recursive: true, force: true });
 });
 
@@ -57,26 +112,7 @@ async function profile(captured, { prepareDelayMs = 0 } = {}) {
   // Covers every goto, reload and back navigation, and pages opened later.
   context.setDefaultNavigationTimeout(bootTimeout);
   const requests = [];
-  await context.routeWebSocket("**", socket => socket.close());
-  await context.route("**/*", async route => {
-    const request = route.request(), url = new URL(request.url());
-    if (url.origin === origin && !url.pathname.startsWith("/api/")) return route.continue();
-    if (url.origin === origin && url.pathname === "/api/runtime-config") {
-      return route.fulfill({ contentType: "application/javascript", body: "" });
-    }
-    if (url.origin !== backend && url.origin !== origin) return route.abort("blockedbyclient");
-    requests.push({ path: url.pathname, scope: url.searchParams.get("scope"), method: request.method() });
-    const headers = { "access-control-allow-origin": "*" };
-    if (url.pathname === "/rest/v1/rpc/prepare_my_signout") {
-      if (prepareDelayMs) await new Promise(resolve => setTimeout(resolve, prepareDelayMs));
-      return route.fulfill({ json: { serverCleanupComplete: true }, headers });
-    }
-    if (url.pathname === "/auth/v1/logout") return route.fulfill({ status: 204, headers });
-    if (url.pathname === "/auth/v1/user") return route.fulfill({ json: captured?.user || null, headers });
-    // A failed member-data load exposes the real App sign-out control without
-    // inventing member records. Only the synthetic provider boundary is mocked.
-    return route.fulfill({ status: 503, json: { message: "Synthetic data unavailable" }, headers });
-  });
+  if (captured) profiles.set(sessionOf(captured.access_token), { requests, prepareDelayMs, user: captured.user });
   await context.addInitScript(({ backend, captured, storageKey }) => {
     globalThis.__UNIONGROUND_RUNTIME_CONFIG__ = {
       configured: true, surface: "saas", supabaseUrl: backend,

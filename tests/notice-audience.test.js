@@ -12,6 +12,24 @@ function backend(office = {}) {
 }
 
 describe("notice audiences from current grants", () => {
+  it("uses only confirmed coordinator audiences even when another office can post more widely", async () => {
+    const role = "coordinator";
+    const actor = { ...context, role, includeGroups: true };
+    const office = { unscopedNotices: true, coordinatorUnscopedNotices: true };
+    const client = backend(office);
+    const [chapter] = await loadNoticeAudiences(client, actor);
+    expect(chapter).toMatchObject({ kind: "chapter" });
+    await publishNoticeForAudience(client, "Meeting", "Body", "es", chapter, actor);
+    expect(client.rpc).toHaveBeenLastCalledWith("publish_chapter_office_notice", expect.objectContaining({ p_chapter: "chapter-a", p_unit: null, p_committee: null }));
+    office.coordinatorUnscopedNotices = false;
+    office.scopes = [unitScope, { ...unitScope, role }];
+    expect(await loadNoticeAudiences(client, actor)).toEqual([expect.objectContaining({ kind: "unit", unitId })]);
+    for (const attempt of [chapter, "organization", "unit:other"]) {
+      await expect(publishNoticeForAudience(client, "Meeting", "Body", "es", attempt, actor)).rejects.toMatchObject({ code: NOTICE_AUDIENCE_UNAVAILABLE });
+    }
+    expect(client.rpc.mock.calls.filter(([name]) => name !== "get_chapter_office_access")).toHaveLength(1);
+  });
+
   it("uses the steward grant, not membership in another unit or an organization steward grant", async () => {
     const client = backend({ organizationRoles: ["steward"], memberUnits: ["unit-b"] });
     const choices = await loadNoticeAudiences(client, context);
@@ -131,5 +149,46 @@ describe("notice audiences from current grants", () => {
     await expect(publishNoticeAudience(client, "Title", "Body", "en", { value: `unit:${unitId}`, kind: "unit", chapterId: "chapter-a", unitId })).rejects.toMatchObject({ code: code === "42501" ? NOTICE_AUDIENCE_UNAVAILABLE : code });
     expect(client.rpc).toHaveBeenCalledTimes(1);
     expect(client.rpc).not.toHaveBeenCalledWith("publish_member_broadcast", expect.anything());
+  });
+
+  describe("with a decision guide (#14697)", () => {
+    const guide = { version: 1, title: "Meeting time", start: "Read the choices", finish: "Answer the poll", steps: [{ type: "action", label: "Compare the times" }] };
+    const key = "00000000-0000-4000-8000-000000000001";
+    const ok = () => ({ rpc: vi.fn().mockResolvedValue({ data: { broadcastId: "n1" }, error: null }) });
+
+    it.each([
+      [{ value: "group:g1", kind: "group", chapterId: "chapter-a", groupId: "g1" }, { p_audience_scope: "group", p_chapter: null, p_unit: null, p_committee: null, p_group: "g1" }],
+      [{ value: "organization", kind: "organization", chapterId: "chapter-a" }, { p_audience_scope: "organization", p_chapter: null, p_unit: null, p_committee: null, p_group: null }],
+      [{ value: "chapter", kind: "chapter", chapterId: "chapter-a" }, { p_audience_scope: "chapter", p_chapter: "chapter-a", p_unit: null, p_committee: null, p_group: null }],
+      [{ value: `unit:${unitId}`, kind: "unit", chapterId: "chapter-a", unitId }, { p_audience_scope: "chapter", p_chapter: "chapter-a", p_unit: unitId, p_committee: null, p_group: null }],
+      [{ value: "committee:c1", kind: "committee", chapterId: "chapter-a", committeeId: "c1" }, { p_audience_scope: "chapter", p_chapter: "chapter-a", p_unit: null, p_committee: "c1", p_group: null }],
+    ])("sends the guide with the same audience and retry key: %o", async (audience, scope) => {
+      const client = ok();
+      await expect(publishNoticeAudience(client, " Title ", " Body ", "es", audience, key, guide)).resolves.toEqual({ broadcastId: "n1" });
+      expect(client.rpc).toHaveBeenCalledTimes(1);
+      expect(client.rpc).toHaveBeenCalledWith("publish_notice_with_decision_guide", {
+        p_title: "Title", p_body: "Body", p_locale: "es", ...scope, p_decision_guide: guide, p_idempotency_key: key,
+      });
+    });
+
+    it("refuses an invalid guide before anything is sent", async () => {
+      const client = ok();
+      await expect(publishNoticeAudience(client, "Title", "Body", "en", { value: "chapter", kind: "chapter", chapterId: "chapter-a" }, key, { ...guide, steps: [{ type: "action", label: " padded " }] }))
+        .rejects.toMatchObject({ code: "decision_guide_invalid" });
+      expect(client.rpc).not.toHaveBeenCalled();
+    });
+
+    it("keeps the plain writers when no guide is attached", async () => {
+      const client = ok();
+      await publishNoticeAudience(client, "Title", "Body", "en", { value: "chapter", kind: "chapter", chapterId: "chapter-a" }, key, null);
+      expect(client.rpc).toHaveBeenCalledWith("publish_chapter_office_notice", expect.not.objectContaining({ p_decision_guide: expect.anything() }));
+    });
+
+    it("treats a guide-writer scope refusal like the plain writers", async () => {
+      const client = { rpc: vi.fn().mockResolvedValue({ data: null, error: { code: "42501" } }) };
+      await expect(publishNoticeAudience(client, "Title", "Body", "en", { value: `unit:${unitId}`, kind: "unit", chapterId: "chapter-a", unitId }, key, guide))
+        .rejects.toMatchObject({ code: NOTICE_AUDIENCE_UNAVAILABLE });
+      expect(client.rpc).toHaveBeenCalledTimes(1);
+    });
   });
 });

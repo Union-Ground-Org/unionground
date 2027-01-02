@@ -17,6 +17,7 @@ describe("member CSV column preservation", () => {
     const parsed = parseMemberOperationsCsv('\uFEFFemail,department,notes\r\nmember@example.test,"Finance, Payroll","Weekly\nreview: ""approved"""\r\n');
     expect(parsed).toEqual({
       headers: ["email", "department", "notes"],
+      names: { email: "email", department: "department", notes: "notes" },
       rows: [{ email: "member@example.test", department: "Finance, Payroll", notes: 'Weekly\nreview: "approved"' }],
     });
   });

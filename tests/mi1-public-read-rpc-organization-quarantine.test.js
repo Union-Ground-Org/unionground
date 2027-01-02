@@ -28,15 +28,17 @@ const PUBLIC_READ_RPCS = [
   { name: "get_public_chapter_microsite", predicate: "record.organization_id is not null" },
 ];
 
-// The newest migration that (re)defines `name`, with its comments stripped, so
-// a quarantine conjunct can never be satisfied by a comment quoting one.
+// Every migration with its comments stripped, so a quarantine conjunct can never
+// be satisfied by a comment quoting one. Stripped once for the whole file: doing
+// it again for each name took this test to its time limit (#16791).
+let stripped = null;
+const strippedMigrations = () => (stripped ??= migrationFiles().map((entry) => ({ name: entry.name, code: stripComments(entry.sql) })));
+
+// The newest migration that (re)defines `name`.
 function lastDefinition(name) {
   const declares = new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+public\\.${name}\\s*\\(`, "i");
-  const emitters = migrationFiles()
-    .map((entry) => ({ name: entry.name, code: stripComments(entry.sql) }))
-    .filter((entry) => declares.test(entry.code));
-  if (!emitters.length) throw new Error(`no migration declares public.${name}`);
-  const last = emitters.at(-1);
+  const last = strippedMigrations().findLast((entry) => declares.test(entry.code));
+  if (!last) throw new Error(`no migration declares public.${name}`);
   return { migration: last.name, body: fnBody(last.code, `public.${name}`) };
 }
 

@@ -1,0 +1,1281 @@
+{
+  "version": 1,
+  "about": "One list of the product's functions: the id, the one name, and where each function lives on every surface. The standards list (config/function-map.json) says how it is kept; tests/function-map.test.js fails when a route is missing from it or an entry has no screen.",
+  "surfaces": [
+    {
+      "id": "public-site",
+      "name": "Public website"
+    },
+    {
+      "id": "website",
+      "name": "Signed-in website"
+    },
+    {
+      "id": "iphone",
+      "name": "iPhone app"
+    },
+    {
+      "id": "android",
+      "name": "Android app"
+    },
+    {
+      "id": "outside-the-screen",
+      "name": "Outside the screen"
+    },
+    {
+      "id": "behind-the-scenes",
+      "name": "Behind the scenes"
+    }
+  ],
+  "groups": [
+    {
+      "id": "member",
+      "name": "What a member uses"
+    },
+    {
+      "id": "staff",
+      "name": "What staff use"
+    },
+    {
+      "id": "account",
+      "name": "Account"
+    },
+    {
+      "id": "public",
+      "name": "The public website"
+    },
+    {
+      "id": "platform",
+      "name": "Work that belongs to no single function"
+    }
+  ],
+  "functions": [
+    {
+      "id": "home",
+      "name": "Home",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Signed-in Home",
+      "web": [
+        "today"
+      ],
+      "apps": {
+        "routes": [
+          "(tabs)/home.tsx"
+        ]
+      },
+      "switches": [
+        "features.home.onboarding_nudge",
+        "features.home.passkey_nudge",
+        "features.home.reactivation_welcome_back",
+        "features.home.steward_ambient_hints",
+        "features.home.unread_message_takeover",
+        "features.home.usage_based_navigation",
+        "features.home.what_matters_now"
+      ]
+    },
+    {
+      "id": "messages",
+      "name": "Messages",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Messages",
+      "web": [
+        "messages"
+      ],
+      "apps": {
+        "keys": [
+          "messages",
+          "steward-messages"
+        ],
+        "routes": [
+          "(tabs)/messages.tsx",
+          "channel/[id].tsx",
+          "conversation/[id].tsx",
+          "peer-conversation/[id].tsx",
+          "task-conversation/[id].tsx",
+          "mentions.tsx",
+          "catch-up.tsx",
+          "later.tsx",
+          "threads.tsx",
+          "reported-posts.tsx"
+        ]
+      },
+      "switches": [
+        "features.messaging.channel_mute",
+        "features.messaging.channel_notification_levels",
+        "features.messaging.channel_pinning",
+        "features.messaging.here_mentions",
+        "features.messaging.keyword_alerts",
+        "features.messaging.mention_search",
+        "features.messaging.mentions",
+        "features.messaging.remind_here",
+        "features.messaging.steward_email_auto_route_cases",
+        "features.messaging.steward_email_auto_route_knowledge"
+      ]
+    },
+    {
+      "id": "message-threads",
+      "name": "Threads",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Messages (#13574; native tile and list pending)",
+      "webInside": "messages"
+    },
+    {
+      "id": "my-work",
+      "name": "My work",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 My work (phone apps)",
+      "web": ["work"],
+      "apps": {
+        "routes": [
+          "(tabs)/work.tsx",
+          "reminders.tsx",
+          "task/[id].tsx"
+        ]
+      }
+    },
+    {
+      "id": "pulse",
+      "name": "Pulse",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Pulse and charts",
+      "web": [
+        "pulse"
+      ],
+      "apps": {
+        "routes": [
+          "(tabs)/pulse.tsx"
+        ]
+      },
+      "switches": [
+        "features.analytics.weekly_checkin",
+        "features.engagement_voice.contextual_pulses"
+      ]
+    },
+    {
+      "id": "cases",
+      "name": "My issues",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Cases and grievances",
+      "web": [
+        "cases"
+      ],
+      "apps": {
+        "keys": [
+          "cases"
+        ],
+        "routes": [
+          "case/[id].tsx"
+        ]
+      },
+      "switches": [
+        "features.cases.shut_off_and_legal_threat",
+        "features.cases.wage_claim_deadlines",
+        "features.casework.deadline_reminders",
+        "features.casework.gc_escalation_flags",
+        "features.casework.gc_escalation_notify",
+        "features.casework.mark_missed_deadlines",
+        "features.casework.nearest_steward_matching",
+        "features.casework.next_action_queue",
+        "features.casework.retaliation_timing_detector",
+        "features.casework.starter_procedure_template",
+        "features.casework.strength_auto_suggest",
+        "features.casework.ulp_deadline"
+      ]
+    },
+    {
+      "id": "member-case-filing",
+      "name": "Open an issue",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Cases and grievances",
+      "webInside": "cases",
+      "appsInside": "cases"
+    },
+    {
+      "id": "forms",
+      "name": "Forms",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Forms",
+      "web": [
+        "forms"
+      ],
+      "apps": {
+        "keys": [
+          "forms"
+        ]
+      }
+    },
+    {
+      "id": "voting",
+      "name": "Voting",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Voting and surveys",
+      "web": [
+        "voting"
+      ],
+      "publicPaths": [
+        "/verify"
+      ],
+      "apps": {
+        "keys": [
+          "voting"
+        ]
+      },
+      "switches": [
+        "features.engagement_voice.bargaining_survey_template",
+        "features.engagement_voice.quarterly_survey_gate",
+        "features.engagement_voice.survey_follow_up_automation",
+        "features.engagement_voice.survey_report_exports",
+        "features.engagement_voice.survey_scheduled_reminders",
+        "features.governance.officer_removal_ballots"
+      ]
+    },
+    {
+      "id": "events",
+      "name": "Meetings",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Events",
+      "web": [
+        "events"
+      ],
+      "publicPaths": [
+        "/events/:eventId"
+      ],
+      "apps": {
+        "keys": [
+          "events",
+          "vp-events"
+        ],
+        "routes": [
+          "public/events/[id].tsx"
+        ]
+      }
+    },
+    {
+      "id": "appointments",
+      "name": "One-on-ones",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Appointments",
+      "web": [
+        "appointments"
+      ],
+      "apps": {
+        "keys": [
+          "appointments"
+        ]
+      }
+    },
+    {
+      "id": "rewards",
+      "name": "Contributions",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Rewards",
+      "web": [
+        "rewards"
+      ],
+      "apps": {
+        "keys": [
+          "rewards"
+        ]
+      },
+      "switches": [
+        "features.engagement_voice.organization_rewards"
+      ]
+    },
+    {
+      "id": "workload",
+      "name": "Workplace log",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Workload log",
+      "web": [
+        "workload"
+      ],
+      "apps": {
+        "keys": [
+          "workload"
+        ]
+      }
+    },
+    {
+      "id": "numbers",
+      "name": "My reports",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 My reports",
+      "web": [
+        "numbers"
+      ],
+      "apps": {
+        "keys": [
+          "numbers"
+        ]
+      }
+    },
+    {
+      "id": "pay",
+      "name": "Pay tools",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Pay tools",
+      "web": [
+        "pay"
+      ],
+      "apps": {
+        "keys": [
+          "pay"
+        ]
+      }
+    },
+    {
+      "id": "rights",
+      "name": "Organizing rights",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Know your rights guide",
+      "web": [
+        "rights"
+      ],
+      "apps": {
+        "keys": [
+          "rights"
+        ]
+      },
+      "switches": [
+        "features.learn.glossary",
+        "features.rights.law_library",
+        "features.rights.pay_practice_cards",
+        "features.rights.where_to_file"
+      ]
+    },
+    {
+      "id": "pay-and-proof-log",
+      "name": "Pay and proof log",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Know your rights guide",
+      "webInside": "rights",
+      "appsInside": "rights",
+      "switches": [
+        "features.rights.pay_and_proof_log",
+        "features.rights.pay_offer_ranges"
+      ]
+    },
+    {
+      "id": "evidence-pack",
+      "name": "Evidence pack",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Know your rights guide",
+      "webInside": "rights",
+      "appsInside": "rights",
+      "switches": [
+        "features.rights.evidence_pack"
+      ]
+    },
+    {
+      "id": "member-support",
+      "name": "Worker support",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Member support",
+      "web": [
+        "memberSupport"
+      ],
+      "apps": {
+        "keys": [
+          "member-support"
+        ]
+      },
+      "switches": [
+        "features.guidance_onboarding.auto_enroll_onboarding",
+        "features.guidance_onboarding.badge_achievements",
+        "features.guidance_onboarding.feature_drip",
+        "features.guidance_onboarding.hud_tooltips",
+        "features.guidance_onboarding.learning_period",
+        "features.guidance_onboarding.new_member_starter_items",
+        "features.guidance_onboarding.progressive_disclosure",
+        "features.guidance_onboarding.staff_step_overrides",
+        "features.guidance_onboarding.stalled_flag"
+      ]
+    },
+    {
+      "id": "voice",
+      "name": "Be heard",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.3",
+      "web": [
+        "voice"
+      ],
+      "apps": {
+        "keys": [
+          "voice"
+        ]
+      }
+    },
+    {
+      "id": "qa",
+      "name": "Worker questions",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Member questions",
+      "web": [
+        "qa"
+      ],
+      "apps": {
+        "keys": [
+          "qa"
+        ]
+      }
+    },
+    {
+      "id": "actions",
+      "name": "Collective actions",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Collective actions",
+      "switches": [
+        "features.notifications.collective_action_published"
+      ],
+      "web": [
+        "actions"
+      ],
+      "apps": {
+        "keys": [
+          "actions"
+        ]
+      }
+    },
+    {
+      "id": "search",
+      "name": "Search",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Search (phone apps)",
+      "web": [
+        "search"
+      ],
+      "apps": {
+        "keys": [
+          "search"
+        ]
+      }
+    },
+    {
+      "id": "notifications",
+      "name": "Notifications",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.3",
+      "webInside": "shell",
+      "apps": {
+        "keys": [
+          "notifications"
+        ],
+        "routes": [
+          "notifications.tsx",
+          "notification-channel.tsx"
+        ]
+      },
+      "switches": [
+        "features.notifications.member_account_deleted",
+        "features.notifications.steward_deadline_reminders"
+      ]
+    },
+    {
+      "id": "updates",
+      "name": "Updates",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.3",
+      "web": [
+        "updates"
+      ]
+    },
+    {
+      "id": "profile-settings",
+      "name": "Settings",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Settings (looks)",
+      "web": [
+        "settings"
+      ],
+      "apps": {
+        "keys": [
+          "profile",
+          "settings"
+        ],
+        "routes": [
+          "account.tsx"
+        ]
+      }
+    },
+    {
+      "id": "chapter-profile-photo",
+      "name": "Profile photo",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Profile photo",
+      "webInside": "settings",
+      "appsInside": "account.tsx"
+    },
+    {
+      "id": "my-union",
+      "name": "My campaign",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.3",
+      "web": [
+        "hub"
+      ],
+      "apps": {
+        "keys": [
+          "my-union",
+          "hub",
+          "chapter"
+        ],
+        "routes": [
+          "union.tsx",
+          "officer-contact.tsx"
+        ]
+      },
+      "switches": [
+        "features.governance.chapter_leadership_recovery"
+      ]
+    },
+    {
+      "id": "org-structure",
+      "name": "Org structure",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Organization charts",
+      "web": [
+        "orgStructure"
+      ],
+      "apps": {
+        "keys": [
+          "org-structure"
+        ]
+      }
+    },
+    {
+      "id": "organization-groups",
+      "name": "Organization groups",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Organization groups",
+      "webInside": "admin",
+      "apps": {
+        "keys": [
+          "organization-groups"
+        ]
+      }
+    },
+    {
+      "id": "compass",
+      "name": "Guide",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 Compass (the assistant)",
+      "webInside": "shell",
+      "apps": {
+        "keys": [
+          "compass"
+        ],
+        "routes": [
+          "compass.tsx"
+        ]
+      },
+      "switches": [
+        "features.ai_assistant.action_offers",
+        "features.ai_assistant.case_context_includes_narrative",
+        "features.ai_assistant.case_help",
+        "features.ai_assistant.contextual_nudges",
+        "features.ai_assistant.enabled",
+        "features.ai_assistant.field_notes_packet",
+        "features.ai_assistant.page_aware_help",
+        "features.ai_assistant.staff_data_answers",
+        "features.ai_assistant.suggested_questions"
+      ]
+    },
+    {
+      "id": "guide",
+      "name": "Site guide",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.3",
+      "web": [
+        "siteGuide"
+      ],
+      "switches": [
+        "features.guidance_onboarding.coach_marks",
+        "features.guidance_onboarding.feature_guides",
+        "features.guidance_onboarding.site_guide",
+        "features.guidance_onboarding.spotlight"
+      ]
+    },
+    {
+      "id": "access-history",
+      "name": "Access history",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.3",
+      "web": [
+        "accessHistory"
+      ]
+    },
+    {
+      "id": "tasks",
+      "name": "Tasks",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Tasks",
+      "web": [
+        "tasks"
+      ],
+      "apps": {
+        "keys": [
+          "tasks"
+        ]
+      },
+      "switches": [
+        "features.tasks.coop_checkoff_lists"
+      ]
+    },
+    {
+      "id": "steward-action-plans",
+      "name": "Committee action planning",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Tasks, My work and Compass",
+      "webInside": "tasks",
+      "appsInside": "compass.tsx"
+    },
+    {
+      "id": "steward-desk",
+      "name": "Committee desk",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "steward"
+      ],
+      "apps": {
+        "keys": [
+          "steward",
+          "steward-caseload",
+          "steward-requests",
+          "steward-appointments",
+          "steward-forms",
+          "steward-broadcasts",
+          "steward-workload",
+          "steward-email-intake",
+          "steward-workplace-issues"
+        ],
+        "routes": [
+          "workplace-issue/[id].tsx"
+        ]
+      },
+      "switches": [
+        "features.attention.dashboard",
+        "features.attention.guided_portal",
+        "features.attention.member_surfaces",
+        "features.attention.navigation",
+        "features.casework.steward_lost_case",
+        "features.steward.workplace_issues"
+      ]
+    },
+    {
+      "id": "staff-case-intake",
+      "name": "Open an issue for a worker",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Cases and grievances",
+      "appsInside": [
+        "steward",
+        "coordinator-cases"
+      ]
+    },
+    {
+      "id": "claim-unassigned-case",
+      "name": "Claim an unassigned issue",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Cases and grievances",
+      "appsInside": "steward"
+    },
+    {
+      "id": "convert-report-to-case",
+      "name": "Turn a report into an issue",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Intake reports",
+      "appsInside": "steward-forms"
+    },
+    {
+      "id": "open-case-from-form",
+      "name": "Approve and open an issue",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Cases and grievances",
+      "appsInside": "steward-forms"
+    },
+    {
+      "id": "coordinator-desk",
+      "name": "Issue queue",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "coordinator"
+      ],
+      "apps": {
+        "keys": [
+          "coordinator",
+          "coordinator-cases",
+          "coordinator-deadlines",
+          "coordinator-funnel",
+          "coordinator-articles"
+        ]
+      }
+    },
+    {
+      "id": "coordinator-people",
+      "name": "People",
+      "kind": "function",
+      "group": "staff",
+      "standard": "2.16",
+      "webInside": "coordinator",
+      "webInsidePaths": [
+        "/m/coordinator/people"
+      ],
+      "apps": {
+        "keys": [
+          "coordinator-people"
+        ],
+        "scope": "selected-chapter-only"
+      }
+    },
+    {
+      "id": "casework-hub",
+      "name": "Issue hub",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1",
+      "webInside": "steward",
+      "webInsidePaths": [
+        "/m/steward/casework-hub"
+      ],
+      "apps": {
+        "keys": [
+          "casework-hub"
+        ],
+        "scope": "selected-chapter-only"
+      }
+    },
+    {
+      "id": "advisor-desk",
+      "name": "Campaign health",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "advisor"
+      ],
+      "apps": {
+        "keys": [
+          "advisor"
+        ]
+      }
+    },
+    {
+      "id": "admin-desk",
+      "name": "Campaign admin",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "admin"
+      ],
+      "apps": {
+        "keys": [
+          "admin",
+          "admin-access",
+          "chapter-memberships",
+          "chapter-invitations"
+        ]
+      },
+      "switches": [
+        "features.admin_desk.two_person_rule",
+        "features.governance.group_time_zones",
+        "features.governance.per_unit_settings",
+        "features.guidance_onboarding.org_start_guide",
+        "features.member_invitations.roster_office"
+      ]
+    },
+    {
+      "id": "president-desk",
+      "name": "Leadership overview",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "vp"
+      ],
+      "apps": {
+        "keys": [
+          "vp"
+        ]
+      }
+    },
+    {
+      "id": "chapter-notices",
+      "name": "Campaign notices",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Chapter notices",
+      "webInside": "messages",
+      "apps": {
+        "keys": [
+          "chapter-notices"
+        ]
+      }
+    },
+    {
+      "id": "chapter-health",
+      "name": "Health portfolio",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Chapter health",
+      "webInside": "analytics",
+      "apps": {
+        "keys": [
+          "chapter-health"
+        ]
+      }
+    },
+    {
+      "id": "events-desk",
+      "name": "Meetings desk",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Events",
+      "web": [
+        "eventsDesk"
+      ],
+      "apps": {
+        "keys": [
+          "events-desk",
+          "admin-events"
+        ]
+      }
+    },
+    {
+      "id": "campaigns",
+      "name": "Campaigns",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": ["campaigns", "organize"],
+      "apps": {
+        "keys": [
+          "campaigns"
+        ]
+      },
+      "switches": [
+        "features.engagement_voice.live_poll_auto_open_close",
+        "features.engagement_voice.weekly_question_priority_slot"
+      ]
+    },
+    {
+      "id": "analytics",
+      "name": "Organization analytics",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Organization analytics",
+      "web": [
+        "analytics"
+      ],
+      "apps": {
+        "keys": [
+          "analytics"
+        ]
+      },
+      "switches": [
+        "features.analytics.ai_usage_digest",
+        "features.analytics.ai_usage_digest_wording",
+        "features.analytics.engagement_event_producers",
+        "features.analytics.filtered_export_xlsx"
+      ]
+    },
+    {
+      "id": "organization-map",
+      "name": "Organization map",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Organization charts",
+      "web": [
+        "organizationMap"
+      ],
+      "apps": {
+        "keys": [
+          "organization-map"
+        ]
+      },
+      "switches": [
+        "features.intelligence.issue_signals",
+        "features.intelligence.issue_signals_contract_rights_family",
+        "features.intelligence.issue_signals_retaliation_family",
+        "features.intelligence.pay_practice_signals",
+        "features.intelligence.neuro_map",
+        "features.intelligence.neuro_map_auto_progress",
+        "features.intelligence.neuro_map_derived_graph",
+        "features.intelligence.weekly_digest",
+        "features.intelligence.weekly_digest_ai"
+      ]
+    },
+    {
+      "id": "chapter-handshakes",
+      "name": "Campaign agreements",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Chapter handshakes",
+      "webInside": "admin",
+      "webInsideAlso": [
+        {
+          "view": "vp",
+          "paths": [
+            "/m/vp/handshake-documents"
+          ]
+        }
+      ],
+      "apps": {
+        "keys": [
+          "partners"
+        ]
+      }
+    },
+    {
+      "id": "app-feedback",
+      "name": "App feedback",
+      "kind": "function",
+      "group": "member",
+      "standard": "4.1 App feedback (to Union Ground's developers)",
+      "webInside": "admin"
+    },
+    {
+      "id": "operations",
+      "name": "Operations health",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Operations (the owner's dashboard)",
+      "webInside": "admin",
+      "apps": {
+        "keys": [
+          "operations"
+        ]
+      },
+      "switches": [
+        "features.intelligence.trusted_source_health_check"
+      ]
+    },
+    {
+      "id": "integrations",
+      "name": "Connected services",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "integrations"
+      ],
+      "apps": {
+        "keys": [
+          "integrations"
+        ]
+      },
+      "switches": [
+        "features.integrations.drive_case_meeting_folders",
+        "features.integrations.org_calendar_push",
+        "features.integrations.scim"
+      ]
+    },
+    {
+      "id": "coordination",
+      "name": "Coordination and network",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "coordination"
+      ],
+      "switches": [
+        "features.automation.scheduled_dataset_exports"
+      ]
+    },
+    {
+      "id": "automations",
+      "name": "Automations",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.1 Automations and recipes",
+      "web": [
+        "automations"
+      ],
+      "switches": [
+        "features.automation.alert_routing",
+        "features.automation.default_recipes",
+        "features.automation.event_announcement_drafts",
+        "features.automation.first_signin_welcome_email",
+        "features.automation.minutes_pre_event_notice",
+        "features.automation.poll_low_participation_alert",
+        "features.automation.poll_results_notice",
+        "features.automation.welcome_sequence_auto"
+      ]
+    },
+    {
+      "id": "qa-queue",
+      "name": "Q&A queue",
+      "kind": "function",
+      "group": "staff",
+      "standard": "4.3",
+      "web": [
+        "qaQueue"
+      ]
+    },
+    {
+      "id": "sign-in",
+      "name": "Sign-in",
+      "kind": "function",
+      "group": "account",
+      "standard": "4.1 Sign-in",
+      "publicPaths": [
+        "/auth",
+        "/signin",
+        "/sign-in",
+        "/login",
+        "/reset-password",
+        "/app/reset-password",
+        "/signup",
+        "/signup/confirm"
+      ],
+      "apps": {
+        "routes": [
+          "sign-in.tsx",
+          "mfa-challenge.tsx",
+          "auth/callback.tsx",
+          "auth/provider-callback.tsx",
+          "welcome.tsx"
+        ]
+      },
+      "switches": [
+        "features.identity_providers.apple",
+        "features.identity_providers.google",
+        "features.mfa_recovery_code_enrollment",
+        "features.passkey_enrollment",
+        "features.public_pages.sign_in_design_2",
+        "features.public_pages.sign_in_design_3",
+        "features.public_pages.sign_in_design_4",
+        "features.security.member_pin_restricted_sessions",
+        "features.security.member_pin_signin",
+        "features.security.sso"
+      ]
+    },
+    {
+      "id": "invitations",
+      "name": "Accounts and invitations",
+      "kind": "function",
+      "group": "account",
+      "standard": "4.1 Accounts and invitations",
+      "publicPaths": [
+        "/invite",
+        "/app/invite",
+        "/join",
+        "/request-invite",
+        "/ask-your-union"
+      ],
+      "switches": [
+        "features.member_invitations.enabled"
+      ]
+    },
+    {
+      "id": "public-home",
+      "name": "Public home",
+      "kind": "function",
+      "group": "public",
+      "standard": "4.2 Home",
+      "publicPaths": [
+        "/"
+      ]
+    },
+    {
+      "id": "find-your-union",
+      "name": "Campaigns",
+      "kind": "function",
+      "group": "public",
+      "standard": "4.2 Find your union",
+      "publicPaths": [
+        "/chapters",
+        "/unions",
+        "/unions/map",
+        "/unions/resources",
+        "/chapters/:code",
+        "/chapters/:code/:section",
+        "/chapters/:code/:section/:page",
+        "/orgs/:slug",
+        "/unions/claim/confirm"
+      ],
+      "apps": {
+        "keys": [
+          "discover",
+          "chapters"
+        ],
+        "routes": [
+          "public/chapters.tsx",
+          "public/chapters/[code].tsx",
+          "public/chapters/[code]/[section].tsx",
+          "public/chapters/[code]/[section]/[page].tsx",
+          "public/unions.tsx",
+          "public/unions/[key].tsx"
+        ]
+      },
+      "switches": [
+        "features.public_pages.catalog_fillable_forms_public",
+        "features.public_pages.unions_map_3d"
+      ]
+    },
+    {
+      "id": "public-information",
+      "name": "About and contact pages",
+      "kind": "function",
+      "group": "public",
+      "standard": "4.2 Pricing",
+      "publicPaths": [
+        "/about",
+        "/contact",
+        "/pricing",
+        "/press",
+        "/pilot",
+        "/trust",
+        "/guides",
+        "/guides/grievance-deadlines",
+        "/guides/grievance-form",
+        "/guides/weingarten-rights",
+        "/get-app"
+      ]
+    },
+    {
+      "id": "legal",
+      "name": "Legal and disclosure pages",
+      "kind": "function",
+      "group": "public",
+      "standard": "4.2 Legal and disclosure pages",
+      "publicPaths": [
+        "/privacy",
+        "/subprocessors",
+        "/telemetry",
+        "/privacy/deletion-request",
+        "/terms",
+        "/accessibility",
+        "/accessibility/statement",
+        "/ai-disclosure",
+        "/retention",
+        "/legal/privacy",
+        "/legal/terms",
+        "/legal/accessibility",
+        "/legal/ai-disclosure",
+        "/legal/retention",
+        "/legal/changelog"
+      ],
+      "apps": {
+        "routes": [
+          "legal/[page].tsx"
+        ]
+      }
+    },
+    {
+      "id": "offline-and-device",
+      "name": "Offline and device entry points",
+      "kind": "function",
+      "group": "account",
+      "standard": "4.1 Phone Home, native shell",
+      "apps": {
+        "routes": [
+          "offline.tsx",
+          "share-intake.tsx",
+          "os-quick-action/[id].tsx"
+        ]
+      },
+      "switches": [
+        "features.public_pages.phone_offline_and_low_data",
+        "features.public_pages.phone_widgets_and_shortcuts"
+      ]
+    },
+    {
+      "id": "component-kit",
+      "name": "Component Kit",
+      "kind": "area",
+      "group": "platform",
+      "surfaces": [
+        "website",
+        "iphone",
+        "android"
+      ],
+      "standard": "2.16"
+    },
+    {
+      "id": "structure-time-language",
+      "name": "Structure, time zones and languages",
+      "kind": "area",
+      "group": "platform",
+      "surfaces": [
+        "website",
+        "iphone",
+        "android"
+      ],
+      "standard": "2.3"
+    },
+    {
+      "id": "outside-the-screen",
+      "name": "Email, push, widgets, print and error pages",
+      "kind": "area",
+      "group": "platform",
+      "surfaces": [
+        "outside-the-screen"
+      ],
+      "standard": "3.6"
+    },
+    {
+      "id": "store-releases",
+      "name": "Store releases",
+      "kind": "area",
+      "group": "platform",
+      "surfaces": [
+        "iphone",
+        "android"
+      ],
+      "standard": "4.1 Native releases"
+    },
+    {
+      "id": "operations-and-tooling",
+      "name": "Operations and tooling",
+      "kind": "area",
+      "group": "platform",
+      "surfaces": [
+        "behind-the-scenes"
+      ]
+    }
+  ]
+}

@@ -6,13 +6,16 @@ describe("MI1 analytics mobile wiring", () => {
     const catalog = readFileSync("apps/mobile/src/lib/featureCatalog.ts", "utf8");
     const hats = readFileSync("apps/mobile/src/lib/hatFunctions.ts", "utf8");
     expect(catalog).toContain("'analytics'");
-    expect(catalog).toContain("analytics: 'Organization analytics'");
+    // The page and the menu row take the name from the function list, so the two cannot differ.
+    const named = JSON.parse(readFileSync("config/function-map.json", "utf8")).functions.find((entry) => entry.id === "analytics");
+    expect(named.name).toBe("Organization analytics");
+    expect(catalog).toContain("analytics: functionName('analytics')");
     expect(catalog).toContain("const STAFF_TOOL_FEATURE_KEYS = ['tasks', 'events-desk', 'campaigns', 'analytics', 'organization-map', 'partners']");
     expect(hats).toContain("key: 'analytics'");
-    expect(hats).toContain("Organization analytics");
-    // One per non-worker hat: organizer, steward (Committee), coordinator,
-    // advisor, admin and vp. Union Ground adds the Organizer hat.
-    expect(hats.match(/organizationAnalytics,/g)?.length).toBe(6);
+    expect(hats).toContain("key: 'analytics', label: functionName('analytics')");
+    // One per hat the server reads analytics to: steward (Committee),
+    // coordinator, advisor, admin and vp.
+    expect(hats.match(/organizationAnalytics,/g)?.length).toBe(5);
   });
 
   it("reuses shared engines and backed preview history without mounting the web desk or other domains", () => {

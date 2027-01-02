@@ -34,6 +34,7 @@ vi.mock('react-native', async () => {
     'data-behavior': behavior,
   }, children);
   return {
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     Platform: { OS: 'ios' },
     // #9963: the composer announces its status lines through the app's queue on iOS.
     AccessibilityInfo: { announceForAccessibility: () => {}, announceForAccessibilityWithOptions: () => {} },

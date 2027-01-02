@@ -58,9 +58,18 @@ describe("roster import duplicate matching", () => {
     expect(screen.getByText(/Pat Pending — Skipped: already has a pending invitation/)).toBeInTheDocument();
     expect(screen.getByText(t("en", "roster.matched", { count: 1 }))).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send 1 invitations" }));
-    await screen.findByText(/Nu Person — Invitation accepted/);
+    await screen.findByText(/Nu Person — Sent, if the address is eligible/);
     expect(api.inviteMember).toHaveBeenCalledTimes(1);
     expect(api.inviteMember.mock.calls[0][0].email).toBe("new@example.invalid");
+  });
+
+  it("speaks Spanish on the same controls", () => {
+    wrap(<DirectoryCard initial={{ items: PEOPLE, nextCursor: null }} api={{ loadMemberDirectory: vi.fn(), exportMemberDirectory: vi.fn() }} />, "es");
+    expect(screen.getByLabelText("Rol")).toBeInTheDocument();
+    expect(screen.getByLabelText("Campaña")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Invitar una lista desde CSV" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Exportar como CSV" })).toBeInTheDocument();
+    expect(screen.getByText(t("es", "admin.command.directoryExportNote"))).toBeInTheDocument();
   });
 });
 
@@ -126,11 +135,11 @@ describe("finding the roster import", () => {
       const guide = buildSiteGuide({ t: (key, values) => t(lang, key, values), roles: ["admin", "vp"] });
       const admin = guide.sections.find((section) => section.key === "admin");
       expect(admin.destinations.map((item) => item.path)).toEqual(expect.arrayContaining(["/m/admin/roster-import", "/m/admin/member-directory"]));
-      expect(admin.body).toContain(t(lang, "admin.command.directoryTitle"));
+      expect(admin.body.toLocaleLowerCase(lang)).toContain(t(lang, "admin.command.directoryTitle").toLocaleLowerCase(lang));
       expect(admin.body).toContain(t(lang, "roster.importTitle"));
       expect(admin.steps[0]).toContain(t(lang, "roster.importTitle"));
       const vp = guide.sections.find((section) => section.key === "vp");
-      expect(vp.body).toContain(t(lang, "admin.command.directoryTitle"));
+      expect(vp.body.toLocaleLowerCase(lang)).toContain(t(lang, "admin.command.directoryTitle").toLocaleLowerCase(lang));
       // A President invites plain members on their own desk; only
       // the roster import stays with the administrator .
       expect(vp.body).toContain(t(lang, "admin.inviteTitle"));

@@ -1,0 +1,30 @@
+.xus-form-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--sg-space-s16);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+/* The shared control styles reset every fieldset; this one is a card. */
+.sg-controls.sg-controls fieldset.xus-form-group { padding: var(--sg-space-s16); }
+
+.xus-form-group > legend {
+  /* Keep the native group name and lay it out inside the card. */
+  float: inline-start;
+  inline-size: 100%;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.xus-form-group > label.xus-field {
+  align-items: stretch;
+}
+
+.xus-form-group:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}

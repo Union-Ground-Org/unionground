@@ -23,7 +23,7 @@ describe("automation sharing contract (offline)", () => {
     expect(Object.keys(shard.functions)).toEqual(AUTOMATION_READERS.map(([name, args]) => signature(name, args)));
     const merged = readList(new URL("probes.json", ROOT)).functions;
     for (const [sig, probe] of Object.entries(shard.functions)) expect(merged[sig]).toEqual(probe);
-    expect(shard.functions[signature(...AUTOMATION_READERS[0])].arguments).toEqual({ p_page: 1, p_page_size: 50, p_search: "C334 shared", p_status: null });
+    expect(shard.functions[signature(...AUTOMATION_READERS[0])].arguments).toEqual({ p_page: 1, p_page_size: 50, p_search: "Probe shared", p_status: null });
     expect(PROOF_FILES).toContain("tests/automation-readers-sharing-db.test.js");
   });
 
@@ -190,7 +190,7 @@ live("automation sharing with discriminating organization/chapter/unit neighbour
   it.each(["assigneeId", "recipientId"])("the real validator refuses an ordinary member as %s", async (field) => {
     await db.query("savepoint ordinary_target");
     await as("admin");
-    const spec = { schemaVersion: 2, name: "C334 ordinary target refused", triggerKind: "overdue_task", thresholdDays: 1,
+    const spec = { schemaVersion: 2, name: "Probe ordinary target refused", triggerKind: "overdue_task", thresholdDays: 1,
       taskPriority: "medium", cadence: "daily", conditions: { chapterId: f.chapter },
       actionKind: field === "assigneeId" ? "assign_task" : "notify_in_app", actionConfig: { [field]: f.people.ordinary.id } };
     await expect(db.query("select public.mi1_save_automation_definition_v2($1::jsonb)", [JSON.stringify(spec)]))
@@ -216,7 +216,7 @@ live("automation sharing with discriminating organization/chapter/unit neighbour
   it.each(AUTOMATION_READERS)("refuses the ordinary member %s", async (name, args) => {
     await db.query("savepoint ordinary_reader");
     await as("ordinary");
-    const sql = args ? `select public.${name}(1,50,'C334 shared',null)` : `select public.${name}()`;
+    const sql = args ? `select public.${name}(1,50,'Probe shared',null)` : `select public.${name}()`;
     await expect(db.query(sql)).rejects.toMatchObject({ code: "42501" });
     await db.query("rollback to savepoint ordinary_reader"); await owner(); await db.query("release savepoint ordinary_reader");
   });

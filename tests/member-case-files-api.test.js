@@ -115,7 +115,7 @@ describe("resuming an ambiguous evidence upload", () => {
     const file = new File(["data"], "proof.pdf", { type: "application/pdf" });
     const phases = [];
     let failure;
-    const pending = add(mock.client, "record-1", file, { onPhase: (phase) => phases.push(phase) })
+    const pending = add(mock.client, "record-1", file, { expectedChapterId: "filing-chapter", onPhase: (phase) => phases.push(phase) })
       .catch((error) => { failure = error; });
     await vi.advanceTimersByTimeAsync(139000);
     expect(failure).toMatchObject({ privateFileCode: "pending-check", retryUpload: expect.any(Function) });
@@ -131,7 +131,10 @@ describe("resuming an ambiguous evidence upload", () => {
     mock.server.impl.mockImplementation(async (_url, init) => jsonResponse(200, {
       status: "clean", fileId: JSON.parse(init.body).fileId,
     }));
-    const row = await add(mock.client, "record-1", file, { retryUpload: failure.retryUpload });
+    const row = await add(mock.client, "record-1", file, { retryUpload: failure.retryUpload, expectedChapterId: "changed" });
+    for (const [name, args] of mock.rpc.mock.calls) {
+      if (/^(begin|confirm)_/.test(name)) expect(args.p_expected_chapter_id).toBe(kind === "case" ? "filing-chapter" : undefined);
+    }
     expect(row.id).toBe(id);
     expect(mock.server.body(3)).toEqual({ kind, fileId: id });
     expect(mock.rpc.mock.calls.filter(([name]) => name.startsWith("begin_"))).toHaveLength(1);
@@ -178,6 +181,40 @@ describe("resuming an ambiguous evidence upload", () => {
 });
 
 describe("member case file API", () => {
+  it("does not register a case upload if its scope changes during file preparation", async () => {
+    const mock = clientWith();
+    const file = new File(["data"], "proof.pdf", { type: "application/pdf" });
+    let current = true;
+    const pending = addMemberCaseFile(mock.client, "case-1", file, { isScopeCurrent: () => current });
+    current = false;
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(mock.rpc).not.toHaveBeenCalled();
+    expect(mock.upload).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("stops confirmation when scope retires after inspection or a lost confirm (retry: %s)", async (retry) => {
+    let current = true;
+    const mock = clientWith({ inspection: inspectionServer(({ fileId }) => {
+      if (!retry) current = false;
+      return jsonResponse(200, { fileId, status: "clean" });
+    }) });
+    const original = mock.rpc.getMockImplementation();
+    mock.rpc.mockImplementation(async (name, args) => {
+      if (name === "confirm_member_case_file_upload") {
+        current = false;
+        throw new Error("response lost");
+      }
+      return original(name, args);
+    });
+    const file = new File(["data"], "proof.pdf", { type: "application/pdf" });
+    await expect(addMemberCaseFile(mock.client, "case-1", file, { isScopeCurrent: () => current }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(mock.upload).toHaveBeenCalledOnce();
+    expect(mock.rpc.mock.calls.map(([rpc]) => rpc)).toEqual(["begin_member_case_file_upload",
+      ...(retry ? ["confirm_member_case_file_upload"] : []),
+    ]);
+  });
+
   it("normalizes database and RPC row shapes", () => {
     expect(memberCaseFileFromRow({
       id: "f", case_id: "c", user_id: "u", bucket_id: "case-files", object_name: "u/c/f/a.pdf",
@@ -200,7 +237,7 @@ describe("member case file API", () => {
     });
     // The server's mimeType, never the browser's guess: a guess that disagrees
     // with the minted row is a self-inflicted refusal.
-    expect(uploadSensitiveCaseFile).toHaveBeenCalledWith(mock.client, fileId, file);
+    expect(uploadSensitiveCaseFile).toHaveBeenCalledWith(mock.client, fileId, file, "", undefined);
     expect(mock.client.storage.from).not.toHaveBeenCalled();
     expect(mock.rpc).toHaveBeenNthCalledWith(2, "confirm_member_case_file_upload", { p_file_id: fileId });
     expect(mock.rpc).toHaveBeenCalledTimes(2);
@@ -241,6 +278,57 @@ describe("member case file API", () => {
     expect(confirmations).toHaveLength(2);
     expect(new Set(confirmations).size).toBe(1);
     expect(mock.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("keeps the original file after a lost confirmation only if scope has not changed (mismatch: %s)", async (mismatch) => {
+    const mock = clientWith();
+    const controller = new AbortController();
+    const unavailable = new Error("Could not verify case upload scope");
+    const confirmRpc = "confirm_member_case_file_upload";
+    const inner = mock.rpc.getMockImplementation();
+    let committed;
+    mock.rpc.mockImplementation(async (name, args) => {
+      const result = await inner(name, args);
+      if (name !== confirmRpc) return result;
+      if (!committed) {
+        committed = result.data;
+        throw new TypeError("Response lost after commit");
+      }
+      return { data: committed, error: null };
+    });
+    const file = new File(["data"], "proof.pdf", { type: "application/pdf" });
+    const assertUploadScopeCurrent = vi.fn(async () => {
+      if (!committed) return;
+      if (!mismatch) throw unavailable;
+      controller.abort();
+      controller.signal.throwIfAborted();
+    });
+
+    const failure = await addMemberCaseFile(mock.client, "case-1", file, {
+      signal: controller.signal, assertUploadScopeCurrent,
+    }).catch((error) => error);
+    expect(committed.id).toBe(mock.beganId());
+    expect(mock.rpc.mock.calls.map(([name]) => name)).toEqual(["begin_member_case_file_upload", confirmRpc]);
+    if (mismatch) {
+      expect(failure).toMatchObject({ name: "AbortError" });
+      expect(failure).not.toHaveProperty("retryUpload");
+      return;
+    }
+
+    expect(failure).toBe(unavailable);
+    expect(failure.retryUpload).toEqual(expect.any(Function));
+    await expect(addMemberCaseFile(mock.client, "case-1", file, {
+      retryUpload: failure.retryUpload,
+      assertUploadScopeCurrent: async () => { throw new Error("Case scope is still unavailable"); },
+    })).rejects.toMatchObject({ retryUpload: failure.retryUpload });
+
+    const row = await addMemberCaseFile(mock.client, "case-1", file, {
+      retryUpload: failure.retryUpload, assertUploadScopeCurrent: async () => {},
+    });
+    expect(row).toMatchObject({ id: committed.id, confirmedAt: committed.confirmedAt });
+    expect(mock.rpc.mock.calls.map(([name]) => name)).toEqual(["begin_member_case_file_upload", confirmRpc, confirmRpc]);
+    expect(mock.rpc).toHaveBeenLastCalledWith(confirmRpc, { p_file_id: committed.id });
+    expect(mock.upload).toHaveBeenCalledOnce();
   });
 
   it("re-asks once for an ambiguous confirmation error and then gives up", async () => {
@@ -620,9 +708,51 @@ describe("authenticated private file reads", () => {
     expect(mock.rpc).not.toHaveBeenCalled();
   });
 
+  it.each(["case", "task", "form"])("returns an unavailable %s re-check and waits for a fresh click", async (kind) => {
+    vi.useFakeTimers();
+    const fileId = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    const inspection = inspectionServer((body, call) => call === 1
+      ? jsonResponse(503, { error: "file-check-unavailable" })
+      : jsonResponse(200, { status: "clean", fileId: body.fileId }));
+    const { client } = clientWith({ inspection });
+    const firstClick = recheckPrivateFile(client, kind, fileId).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(4000);
+
+    expect(inspection.impl).toHaveBeenCalledOnce();
+    expect(await firstClick).toMatchObject({ code: "unavailable", privateFileCode: "pending-check" });
+
+    await expect(recheckPrivateFile(client, kind, fileId)).resolves.toEqual({ fileId, status: "clean" });
+    expect(inspection.impl).toHaveBeenCalledTimes(2);
+    expect(inspection.body(1)).toEqual({ kind, fileId });
+  });
+
   it("surfaces a rejection from a re-check as permanent", async () => {
     const mock = clientWith({ inspection: inspectionServer(jsonResponse(422, { error: "private-file-pdf-javascript" })) });
     await expect(recheckPrivateFile(mock.client, "case", "0f1e2d3c-4b5a-4968-8776-655443322110"))
       .rejects.toMatchObject({ privateFileCode: "rejected" });
+  });
+});
+
+describe("a case file bound to its chapter", () => {
+  const file = () => new File(["data"], "proof.pdf", { type: "application/pdf" });
+  async function upload(installed) {
+    const mock = clientWith();
+    vi.stubGlobal("fetch", mock.server?.impl ?? inspectionServer().impl);
+    const answer = mock.rpc.getMockImplementation();
+    mock.rpc.mockImplementation(async (name, args) => (name === "casework_list_escalation_flags" ? installed : answer(name, args)));
+    await addMemberCaseFile(mock.client, "case-1", file(), { expectedChapterId: "ch-1" });
+    return mock.rpc.mock.calls.filter(([name]) => /^(begin|confirm)_/.test(name));
+  }
+
+  it("names the chapter in begin and confirm where the database checks it", async () => {
+    const calls = await upload({ data: [], error: null });
+    expect(calls.map(([name]) => name)).toEqual(["begin_member_case_file_upload", "confirm_member_case_file_upload"]);
+    for (const [, args] of calls) expect(args.p_expected_chapter_id).toBe("ch-1");
+  });
+
+  it.each(["PGRST202", "42883"])("uploads once, as before, where the database answers %s", async (code) => {
+    const calls = await upload({ data: null, error: { code, message: "missing" } });
+    expect(calls.map(([name]) => name)).toEqual(["begin_member_case_file_upload", "confirm_member_case_file_upload"]);
+    for (const [, args] of calls) expect(args).not.toHaveProperty("p_expected_chapter_id");
   });
 });

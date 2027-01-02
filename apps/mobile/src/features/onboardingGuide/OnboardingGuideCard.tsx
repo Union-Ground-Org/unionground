@@ -15,6 +15,7 @@ import { useNativeUi } from '../../lib/useNativeUi';
 import { haptics } from '../../services/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../../theme/tokens';
+import { GettingStartedDemoPractice } from './GettingStartedDemoPractice';
 
 import { typeface } from '../../theme/typeface';
 // `href` lets a host send the CTA somewhere other than the copy table's route.
@@ -66,11 +67,14 @@ export function OnboardingGuideCard({ guide, href }: { guide: OnboardingGuide; h
 // opens the checklist itself (FeatureScreen opens it only for
 // ?source=onboarding; the plain route lands on the Rights tab).
 export function OnboardingGuideHomeSlot({ guide, loadFailed = false, onRetry, children = null }: { guide: OnboardingGuide; loadFailed?: boolean; onRetry?: () => void; children?: ReactNode }) {
-  if (loadFailed) return <OnboardingGuideLoadFailedCard onRetry={onRetry} />;
   const presentation = homeOnboardingGuidePresentation(guide);
-  if (presentation === 'card') return <OnboardingGuideCard guide={guide} href={ONBOARDING_CHECKLIST_HREF} />;
-  if (presentation === 'entry') return <OnboardingGuideEntry guide={guide} />;
-  return <>{children}</>;
+  let content = children;
+  if (loadFailed) content = <OnboardingGuideLoadFailedCard onRetry={onRetry} />;
+  else if (presentation === 'card') content = <OnboardingGuideCard guide={guide} href={ONBOARDING_CHECKLIST_HREF} />;
+  else if (presentation === 'entry') content = <>
+    <OnboardingGuideEntry guide={guide} />
+  </>;
+  return <>{content}<GettingStartedDemoPractice /></>;
 }
 
 // BUG-UG-GUIDE-LOAD-FAILURE-HIDES-GUIDANCE-20261018: the guide read

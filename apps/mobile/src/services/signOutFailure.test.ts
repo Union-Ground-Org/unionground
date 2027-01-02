@@ -3,16 +3,23 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
+  GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE,
+  GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP,
+  GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE,
   SignOutRpcRejectionError,
   SignOutServiceRejectionError,
   classifySignOutFailure,
+  globalSignOutIncompleteSignedOutMessage,
+  localizeSignOutMessage,
   runLocalSignOutStep,
   signOutCleanupRejection,
   signOutFailureMessage,
+  signOutFilesMessage,
   tagSignOutProvenance,
   type SignOutFailureKind,
   type SignOutRpcResponse,
 } from './signOutFailure';
+import { nativeCatalogLabel } from '../lib/nativeUiCopy';
 
 // The exact shape `@supabase/postgrest-js` returns when the platform fetch
 // fails before any server answers: an empty code and status 0, because those
@@ -49,7 +56,7 @@ function nonJsonServiceRejection(status = 502, statusText = 'Bad Gateway') {
 // expects — a proxy or CDN success page, a truncated payload. `processResponse`
 // still yields `error: { message }` with no code, and the response status is a
 // real 200: the service answered, so this is a service problem and never the
-// member's connection. Round-2 Codex review, P2-1 named this exact shape.
+// member's connection.
 function malformedSuccessRejection() {
   return {
     data: null,
@@ -101,7 +108,7 @@ describe('account sign-out failure diagnosis', () => {
     response.error.code = code;
     const result = await signOutThrough(async () => response);
     expect(result.kind).toBe('transport');
-    expect(result.message).toBe('Sign-out is incomplete. Notifications may be paused; reconnect and finish signing out.');
+    expect(result.message).toBe('You are still signed in on this phone. Sign-out is incomplete. Notifications may be paused; reconnect and finish signing out.');
   });
 
   it('keeps the reconnect copy for a genuine transport failure', async () => {
@@ -110,7 +117,7 @@ describe('account sign-out failure diagnosis', () => {
     expect(result.completed).toBe(false);
     expect(result.kind).toBe('transport');
     expect(result.message).toBe(
-      'Sign-out is incomplete. Notifications may be paused; reconnect and finish signing out.',
+      'You are still signed in on this phone. Sign-out is incomplete. Notifications may be paused; reconnect and finish signing out.',
     );
     expect(result.message).toContain('reconnect');
   });
@@ -121,8 +128,8 @@ describe('account sign-out failure diagnosis', () => {
     expect(result.completed).toBe(false);
     expect(result.kind).toBe('service');
     expect(result.message).toBe(
-      'Sign-out is incomplete because the service refused the request, not because of your connection. '
-      + 'Notifications may be paused; try again shortly, and tell your campaign administrator if it keeps happening.',
+      'You are still signed in on this phone. Sign-out is incomplete because the service refused the request, not because of your connection. '
+      + 'Notifications may be paused; try again shortly, and tell your campaign Admin if it keeps happening.',
     );
     // The defect this record fixes: a well-connected member was told to
     // reconnect, so the reconnect instruction must be absent here.
@@ -135,15 +142,15 @@ describe('account sign-out failure diagnosis', () => {
   it('names a service problem for a code-less non-JSON 5xx, whose status lives only on the response', async () => {
     const result = await signOutThrough(async () => nonJsonServiceRejection());
 
-    // Round-1 Codex review, P2: the handler destructured `{ data, error }`, so
+    // The handler destructured `{ data, error }`, so
     // the response-level 502 never reached classification and a service answer
     // was diagnosed as a dropped connection.
     expect(result.completed).toBe(false);
     expect(result.kind).toBe('service');
     expect(result.message).not.toContain('reconnect');
     expect(result.message).toBe(
-      'Sign-out is incomplete because the service refused the request, not because of your connection. '
-      + 'Notifications may be paused; try again shortly, and tell your campaign administrator if it keeps happening.',
+      'You are still signed in on this phone. Sign-out is incomplete because the service refused the request, not because of your connection. '
+      + 'Notifications may be paused; try again shortly, and tell your campaign Admin if it keeps happening.',
     );
     // The provenance survives on the rejection, not only in the verdict.
     expect(result.rejection).toBeInstanceOf(SignOutRpcRejectionError);
@@ -154,7 +161,7 @@ describe('account sign-out failure diagnosis', () => {
   });
 
   it('names a service problem for a malformed HTTP 200 the service actually answered', async () => {
-    // Round-2 Codex review, P2-1: a non-JSON 200 is still a PostgREST answer.
+    // A non-JSON 200 is still a PostgREST answer.
     // Classifying by the operation's provenance — the RPC answered — rather than
     // by the status floor keeps it a service problem, not a dropped connection.
     const result = await signOutThrough(async () => malformedSuccessRejection());
@@ -257,7 +264,7 @@ describe('sign-out failure provenance', () => {
   it('classifies a tagged local native failure as local, and an untagged one never as service', () => {
     const nativeFailure = Object.assign(new Error('SecureStore write failed'), { code: 'E_SECURESTORE' });
 
-    // Round-2 Codex review, P2-1: a device error code must never be read as a
+    // A device error code must never be read as a
     // server answer. Untagged, the conservative connectivity diagnosis stands.
     expect(classifySignOutFailure(nativeFailure)).toBe('transport');
     // Tagged at the local operation boundary, its provenance is honoured.
@@ -429,10 +436,10 @@ describe('account sign-out handler wiring', () => {
   });
 
   it('hands the whole PostgREST response to the classifier, not just data and error', () => {
-    // Round-1 Codex review, P2: `const { data: cleanup, error: cleanupError }`
+    // `const { data: cleanup, error: cleanupError }`
     // discarded the response-level HTTP status, which is the only evidence a
     // code-less non-JSON 4xx/5xx leaves that the service answered.
-    expect(signOut).toContain('const cleanupResponse = await prepareMySignOut(serverCleanupClient, scope, expectedUserID);');
+    expect(signOut).toContain('const cleanupResponse = await server.wait(() => prepareMySignOut(serverCleanupClient, scope, expectedUserID));');
     expect(signOut).not.toMatch(/const \{[^}]*\berror\b[^}]*\} = await serverCleanupClient\.rpc\(/);
     expect(signOut).not.toContain('signOutCleanupRejection(cleanupError');
   });
@@ -453,7 +460,7 @@ describe('account sign-out handler wiring', () => {
   });
 
   it('pins the unconditional return that ends the catch, and catches its deletion', () => {
-    // Round-1 Codex review, P3: the earlier assertion found the *first* return
+    // The earlier assertion found the *first* return
     // after the classifier, which is the guarded `if (!signOutStillCurrent())
     // return;`. Deleting the unconditional return at the end of the catch —
     // which is what actually stops the success path from running after a
@@ -465,19 +472,19 @@ describe('account sign-out handler wiring', () => {
     expect(mutant).not.toBe(signOut);
     expect(failClosedViolations(signOut)).toEqual([]);
     expect(failClosedViolations(mutant)).toEqual(['the server sign-out catch does not end in an unconditional return']);
-    // Deleting the guarded return instead must not be mistaken for it.
-    const guardedMutant = signOut.replace('        if (!signOutStillCurrent()) return;\n        finishSignOutAttempt();', '        finishSignOutAttempt();');
+    // Deleting the guarded returns instead must not be mistaken for it.
+    const guardedMutant = signOut.replace(body, body.replaceAll('        if (!signOutStillCurrent()) return;\n', ''));
     expect(guardedMutant).not.toBe(signOut);
     expect(failClosedViolations(guardedMutant)).toEqual(['the server sign-out catch no longer re-checks that the attempt is current']);
   });
 
   it('tags native and client-side cleanup steps as local at their boundary, and leaves the RPC steps as service', () => {
-    // Round-2 Codex review, P2-1: the failing operation decides provenance. The
+    // The failing operation decides provenance. The
     // native/local steps are wrapped so a device error code is classified local,
     // while the RPC steps keep their own service provenance and are not wrapped.
-    expect(signOut).toContain('await runLocalSignOutStep(() => pauseNativePushRegistration());');
-    expect(signOut).toContain('runLocalSignOutStep(() => clearNativePushPreferenceForSignOut(');
-    expect(signOut).toContain('runLocalSignOutStep(() => revokeAndClearCapturedMobileSession(');
+    expect(signOut).toContain('await runLocalSignOutStep(() => server.wait(() => pauseNativePushRegistration()));');
+    expect(signOut).toContain('runLocalSignOutStep(() => server.wait(() => clearNativePushPreferenceForSignOut(');
+    expect(signOut).toContain('runLocalSignOutStep(() => server.wait(() => (revocation = revokeAndClearCapturedMobileSession(');
     expect(signOut).toContain(
       "tagSignOutProvenance(new Error('The persisted session changed during sign-out.'), 'local')",
     );
@@ -488,8 +495,62 @@ describe('account sign-out handler wiring', () => {
   it('leaves the offline-lock attachment-cleanup message to its own record', () => {
     // BUG-UG-MOBILE-SIGNOUT-CACHE-PURGE-ABORT-20260905 owns this copy; this
     // record must not have altered it.
-    expect(signOut).toContain(
-      "setSignOutError('Union Ground could not clear temporary attachments. You remain signed in; keep the app open and try again.');",
-    );
+    expect(signOut).toContain('setSignOutError(signOutFilesMessage(cleanupStep, attachmentCleanupFailure,');
+  });
+
+  // #16924: the old words asked to keep the app open, which is the one thing that never helped.
+  it('says what helps when the phone’s own files keep it signed in, in both languages', () => {
+    const messages = [
+      signOutFilesMessage('purge-attachment-cache', { code: 'cleanup', unsentFile: true }),
+      signOutFilesMessage('purge-attachment-cache', { code: 'cleanup', fileBusy: true }),
+      signOutFilesMessage('purge-attachment-cache', new Error('late')),
+      signOutFilesMessage('pending-share-upload', { unsentFile: true }),
+      signOutFilesMessage('pending-share-upload', new Error('late'), 'no-answer'),
+    ];
+    expect(new Set(messages).size).toBe(5);
+    expect(messages[0]).toContain('Send it or discard it');
+    for (const message of messages) {
+      expect(message).toMatch(/^You are still signed in,? because .*close the app completely, open it again and sign out/iu);
+      expect(message).not.toMatch(/keep the app open/iu);
+      const spanish = localizeSignOutMessage(message, (text) => nativeCatalogLabel('es', text));
+      expect(spanish).toMatch(/^Tu sesión sigue abierta porque .*cierra la aplicación por completo, ábrela de nuevo y cierra sesión/iu);
+    }
+  });
+
+  it('translates standalone and composed sign-out messages into Spanish across all surfaces', () => {
+    const tr = (text: string) => nativeCatalogLabel('es', text);
+    const incompleteEs = localizeSignOutMessage(GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE, tr);
+    expect(incompleteEs).not.toBe(GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE);
+    expect(incompleteEs).toContain('Cerrar sesión en todas partes quedó incompleto');
+    expect(incompleteEs).not.toMatch(/\busted(?:es)?\b/i);
+
+    const signedOutEs = localizeSignOutMessage(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE, tr);
+    expect(signedOutEs).not.toBe(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE);
+    expect(signedOutEs).toContain('Se cerró la sesión en este dispositivo');
+    expect(signedOutEs).not.toMatch(/\busted(?:es)?\b/i);
+
+    const accountCleanup = 'You are signed out. Account-local cleanup is still pending on this phone; keep the app open to retry.';
+    const offlineCleanup = 'You are signed out. Offline cleanup is still pending on this phone; keep the app open to retry. Notes stay locked until cleanup succeeds.';
+    expect(readFileSync(fileURLToPath(new URL('./accountLocalTeardown.ts', import.meta.url)), 'utf8')).toContain(accountCleanup);
+    expect(readFileSync(fileURLToPath(new URL('./offlineSignOutCleanup.ts', import.meta.url)), 'utf8')).toContain(offlineCleanup);
+    for (const cleanup of [accountCleanup, offlineCleanup]) {
+      const composed = globalSignOutIncompleteSignedOutMessage(cleanup);
+      const translated = localizeSignOutMessage(composed, tr);
+      expect(translated).toBe(`${tr(cleanup)} ${tr(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP)}`);
+      expect(translated).not.toContain(cleanup);
+      expect(translated).not.toContain(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP);
+      expect(translated).not.toMatch(/\busted(?:es)?\b/i);
+      expect(globalSignOutIncompleteSignedOutMessage(cleanup, tr)).toBe(translated);
+    }
+
+    for (const file of [
+      '../../app/_layout.tsx',
+      '../features/NativeSignOut.tsx',
+      '../features/NativeSessionsCard.tsx',
+      '../components/EmailAuthScreen.tsx',
+    ]) {
+      const source = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
+      expect(source, file).toContain('localizeSignOutMessage(');
+    }
   });
 });

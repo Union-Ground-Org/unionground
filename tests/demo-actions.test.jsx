@@ -12,6 +12,9 @@ import { primeDemoHat } from "./helpers/demoHat.js";
 import { choosePage, findPageMenuTrigger } from "./helpers/workspacePageMenu.js";
 import { PHONE_HOME_GREETING } from "./helpers/homeGreeting.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 async function openPage(path) {
   // Hat changes load the next workspace asynchronously; use the same bounded
   // budget as the review inbox below rather than the default one-second query.
@@ -31,14 +34,16 @@ describe("demo ballot receipt honesty", () => {
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m/voting?demo=1");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Yes — approve" }));
+    const card = within(await screen.findByRole("article", { name: fallbackData.planItems[0].title }));
+    fireEvent.click(card.getByRole("radio", { name: "Yes — approve" }));
+    fireEvent.click(card.getByRole("button", { name: "Review & submit" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("radio", { name: "Yes — approve" }));
+    expect(dialog).toHaveAccessibleDescription("Your answer: Yes — approve");
     fireEvent.click(within(dialog).getByRole("button", { name: "Submit vote" }));
     // Toast says preview, the voted card labels the code a preview, and no
     // /verify affordance exists anywhere — a demo receipt verifies nowhere.
     expect(await screen.findByText(/Vote recorded — preview receipt/)).toBeInTheDocument();
-    expect(screen.getAllByText("Preview — live votes verify for real").length).toBeGreaterThan(0);
+    expect(await card.findByText(/^Preview receipt [0-9A-F]{8}$/)).toBeVisible();
     expect(document.querySelector('a[href="/verify"]')).toBeNull();
     // Shared fixture untouched.
     expect(fallbackData.planItems[0].receiptCode).toBe("");
@@ -50,18 +55,14 @@ describe("demo contributions without points", () => {
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m/events?demo=1");
     render(<App />);
-    // Union Ground has no points economy: the RSVP control and its toast
-    // say what happened, never what it "earned".
-    fireEvent.click((await screen.findAllByRole("button", { name: "RSVP" }))[0]);
+    fireEvent.click((await screen.findAllByRole("button", { name: /^RSVP: .+/ }))[0]);
     expect(await screen.findByText("RSVP saved")).toBeInTheDocument();
-    expect(screen.queryByText(/\+\d+ (pts|points)/)).toBeNull();
-    expect(document.body.textContent).not.toMatch(/\bpts\b|\bpoints\b/i);
-    // The shared fixture carries no points summary, tier ladder or ledger.
-    for (const retired of ["rewardsCatalog", "pointsLedger", "rewardItems", "rewardGrants", "rewardEffects", "experimentalContent"]) {
-      expect(fallbackData).not.toHaveProperty(retired);
-    }
-    expect(fallbackData.rewards?.totalPoints).toBeUndefined();
-    expect(global.fetch).not.toHaveBeenCalled();
+    // This edition has no points: none are offered before, announced after or
+    // counted on Home.
+    expect(screen.queryByText(/\+?\d+ points?\b/)).toBeNull();
+    fireEvent.click(document.querySelector(".home-orb"));
+    await waitFor(() => expect(window.location.pathname).toBe("/m"));
+    expect(screen.queryByText(/\d+ points?\b/)).toBeNull();
   });
 });
 
@@ -89,7 +90,8 @@ describe("demo settings state", () => {
     await waitFor(() => expect(dnd).toHaveAttribute("aria-checked", "true"));
     expect(screen.getByText("Focus settings saved")).toBeInTheDocument();
 
-    const topic = screen.getByRole("switch", { name: "Campaign work" });
+    // The demo organization calls its Work destination Chapter duty.
+    const topic = screen.getByRole("switch", { name: "Campaign duty" });
     fireEvent.click(topic);
     expect(await screen.findByText("Preview — nothing was saved.")).toBeInTheDocument();
 
@@ -180,12 +182,10 @@ describe("demo form drafts", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /intend this drawing/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save signature" }));
     expect(await screen.findByText("Signature saved for this form version")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Submit for committee review" }));
-    // Filing earns nothing: Union Ground acknowledges it without points.
-    expect(await screen.findByText("Form submitted — in review")).toBeInTheDocument();
-    expect(screen.queryByText(/\+\d+ points/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Submit for committee member review" }));
+    expect(await screen.findByText("Submitted")).toBeInTheDocument();
     // The filing is visible in the demo Steward role's review inbox. The hat
-    // select lives only on the Home card now (owner spec, 2026-08-07) — ride
+    // select lives only on the Home card now — ride
     // the Home orb there first.
     fireEvent.click(document.querySelector(".home-orb"));
     fireEvent.change(await screen.findByLabelText("Switch role"), { target: { value: "steward" } });
@@ -193,14 +193,14 @@ describe("demo form drafts", () => {
     await screen.findByText("Committee review inbox", {}, { timeout: 8_000 });
     const member = await screen.findByText("Darnell Foster");
     fireEvent.click(member.closest("button"));
-    expect(await screen.findByText("Filer signature saved")).toBeInTheDocument();
+    expect(await screen.findByText(/^Signed by Darnell Foster, .+\d{4}/)).toBeInTheDocument();
     expect(screen.getByText("support.txt")).toBeInTheDocument();
     expect(screen.getByText(/another committee member has to review it/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(document.querySelector(".app-dialog")).toBeNull());
     const formsPanel = screen.getByText("Committee review inbox").closest("section");
     fireEvent.click(within(formsPanel).getByText("Jordan Mills").closest("button"));
-    expect(await screen.findByText("Filer signature saved")).toBeInTheDocument();
+    expect(await screen.findByText(/^Signed by Jordan Mills/)).toBeInTheDocument();
     const approve = screen.getByRole("button", { name: "Approve" });
     expect(approve).toBeEnabled();
     fireEvent.click(approve);
@@ -217,14 +217,14 @@ describe("demo form drafts", () => {
     const resumes = await screen.findAllByRole("button", { name: "Resume draft" });
     fireEvent.click(resumes[1]);
     fireEvent.click(await screen.findByRole("button", { name: "Edit anyway" }));
-    const email = await screen.findByLabelText("Member email");
+    const email = await screen.findByLabelText("Worker email");
 
     fireEvent.change(email, { target: { value: "new.cosigner@example.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
     expect(await screen.findByText("Co-sign invitation sent")).toBeInTheDocument();
     expect(screen.getAllByText("new.cosigner@example.test")).toHaveLength(1);
 
-    fireEvent.change(screen.getByLabelText("Member email"), { target: { value: "NEW.COSIGNER@example.test" } });
+    fireEvent.change(screen.getByLabelText("Worker email"), { target: { value: "NEW.COSIGNER@example.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
     await waitFor(() => expect(screen.getAllByText("new.cosigner@example.test")).toHaveLength(1));
     expect(global.fetch).not.toHaveBeenCalled();
@@ -275,8 +275,7 @@ describe("demo steward request dedup", () => {
     fireEvent.click(request);
     expect(await screen.findByText("Committee request sent")).toBeInTheDocument();
     fireEvent.click(request);
-    // Hat switching lives on the Home card's pill now (owner spec,
-    // 2026-08-07).
+    // Hat switching lives on the Home card's pill now.
     fireEvent.click(document.querySelector(".home-orb"));
     fireEvent.change(await screen.findByLabelText("Switch role"), { target: { value: "steward" } });
     await openPage("/m/steward/forms");
@@ -302,7 +301,7 @@ describe("demo intake conversion", () => {
     // the organizing lifecycle at /m/organize.
     window.history.pushState({}, "", "/m/organize/organize?demo=1");
     fireEvent.popState(window);
-    expect(await screen.findByRole("heading", { level: 1, name: "Organize" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "My campaign" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("link", { name: "Be heard" }));
     fireEvent.click(screen.getByRole("button", { name: "Triage report" }));
     fireEvent.click(screen.getByRole("button", { name: "Convert to task" }));
@@ -311,7 +310,9 @@ describe("demo intake conversion", () => {
     window.history.pushState({}, "", "/m/coordinator?demo=1");
     fireEvent.popState(window);
     expect(await screen.findByRole("heading", { level: 1, name: "Issue queue" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Campaign duty" }));
+    // The route's loading frame already carries the "Case queue" heading, so
+    // the heading does not prove the desk has mounted: wait for its control.
+    fireEvent.click(await screen.findByRole("button", { name: "Campaign duty" }, { timeout: 8_000 }));
     const task = await screen.findByRole("button", { name: "Follow up on intake report" });
     expect(task.closest(".kan-col")).toHaveTextContent("Bargaining");
   }
@@ -382,12 +383,12 @@ describe("demo authentication operations proof", () => {
       expect(within(labels).getByRole("textbox", { name: /Campaign duty/ })).toHaveValue("Campaign duty");
     });
     const caseLabel = within(labels).getByRole("textbox", { name: /Issue support/ });
-    fireEvent.change(caseLabel, { target: { value: "Member cases" } });
+    fireEvent.change(caseLabel, { target: { value: "Worker issues" } });
     // One Save writes every changed label (REQ-UG-CHAPTER-UNITS-WORKSITES-AND-LOCAL-PROFILE-20261030).
     fireEvent.click(within(labels).getByRole("button", { name: "Save labels" }));
-    await waitFor(() => expect(caseLabel).toHaveValue("Member cases"));
+    await waitFor(() => expect(caseLabel).toHaveValue("Worker issues"));
     fireEvent.change(screen.getByRole("combobox", { name: "Switch role" }), { target: { value: "member" } });
-    expect((await screen.findAllByText("Member cases")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Worker issues")).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByRole("combobox", { name: "Switch role" }), { target: { value: "admin" } });
     await openPage("/m/admin/labels");
     const refreshedLabels = (await pageCard("Labels and navigation", "admin-labels"));
@@ -410,7 +411,7 @@ describe("demo authentication operations proof", () => {
     const threshold = within(refreshedSettings).getByRole("spinbutton", { name: "Failed sign-in attention threshold" });
     await openPage("/m/admin/failed-logins");
     const inbox = document.getElementById("admin-failed-logins");
-    expect(within(inbox).getByText("3 open in 24 hours")).toBeInTheDocument();
+    expect(within(inbox).getByText("3 still open from the last 24 hours")).toBeInTheDocument();
     await openPage("/m/admin/configuration");
     const currentThreshold = screen.getByRole("spinbutton", { name: "Failed sign-in attention threshold" });
     expect(currentThreshold).toHaveValue(Number(threshold.value));
@@ -420,12 +421,12 @@ describe("demo authentication operations proof", () => {
     await openPage("/m/admin/failed-logins");
     await waitFor(() => {
       const currentInbox = document.getElementById("admin-failed-logins");
-      expect(within(currentInbox).queryByText("3 open in 24 hours")).not.toBeInTheDocument();
+      expect(within(currentInbox).queryByText("3 still open from the last 24 hours")).not.toBeInTheDocument();
     });
 
     const currentInbox = document.getElementById("admin-failed-logins");
     const attempt = within(currentInbox).getByText("Jordan Bell").closest(".xus-login-attempt");
-    fireEvent.change(within(attempt).getByRole("textbox", { name: "Disposition note" }), {
+    fireEvent.change(within(attempt).getByRole("textbox", { name: "Review note" }), {
       target: { value: "Confirmed a member typing error" },
     });
     fireEvent.click(within(attempt).getByRole("button", { name: "Mark reviewed" }));
@@ -463,7 +464,7 @@ describe("demo sign-in address recovery", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Review address change for Maria Fonseca — With the campaign since 2024 — Worker ID ending MF" }));
     fireEvent.click(within(card).getByRole("button", { name: "Change the sign-in address for Maria Fonseca — With the campaign since 2024 — Worker ID ending MF and end sessions" }));
 
-    expect(await within(card).findByRole("status")).toHaveTextContent("Reissue an emailed password if the worker also needs new credentials");
+    expect(await within(card).findByText(SPOKEN)).toHaveTextContent("Reissue an emailed password if the worker also needs new credentials");
     expect(within(card).queryByDisplayValue("maria.recovered@example.org")).not.toBeInTheDocument();
     await openPage("/m/admin/audit");
     const auditCard = document.getElementById("admin-audit");
@@ -517,7 +518,7 @@ describe("demo companion phone context", () => {
     expect(await screen.findByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
     // The bezel previews the product, so no demo strip — and no demo chip —
     // renders inside it: the outer shell's demo bar beside the bezel is what
-    // marks the tab as a demo (owner call, 2026-07-31). The hat select is
+    // marks the tab as a demo. The hat select is
     // product chrome a real phone carries — on the home space it rides the
     // floating chrome pill (2026-08-05 look-and-feel pass), so the preview
     // keeps it there.

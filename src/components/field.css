@@ -7,3 +7,32 @@
 .sg-field__hint,.sg-field__error{margin:0;font-size:13px;line-height:1.35}
 .sg-field__hint{color:var(--sec)}.sg-field__error{color:var(--destructive);font-weight:700}
 @media(max-width:600px),(pointer:coarse){.sg-field :is(input,select,textarea){font-size:17px}}
+/* The rest of the shared
+   field set. A form or toolbar opts in with .sg-controls (or a control takes its own class):
+   selects drop the system chevron for the field's own, checkboxes and radios draw a 22 px
+   mark centred in their 44 px target instead of a 44 px hollow square, date and time boxes take the field
+   frame, fieldsets are plain groups whose legend is a heading (no notched browser frame),
+   and .sg-switch turns an on/off checkbox into a switch. Values come from the tokens. */
+:is(.sg-controls.sg-controls select,select.sg-select){appearance:none;-webkit-appearance:none;box-sizing:border-box;min-height:48px;max-width:100%;padding:0 40px 0 12px;border:1px solid var(--control-border);border-radius:12px;background-color:var(--card);background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:right 19px center,right 14px center;background-size:5px 5px,5px 5px;background-repeat:no-repeat;color:var(--ink);font:inherit;font-size:16px;font-weight:400}
+.sg-controls.sg-controls input:where([type="date"],[type="time"],[type="datetime-local"],[type="number"]){box-sizing:border-box;min-height:48px;max-width:100%;padding:0 12px;border:1px solid var(--control-border);border-radius:12px;background:var(--card);color:var(--ink);font:inherit;font-size:16px;font-weight:400}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check){appearance:none;-webkit-appearance:none;position:relative;box-sizing:border-box;width:44px;height:44px;min-width:44px;min-height:44px;flex:none;margin:0;padding:0;border:0;background:none;cursor:pointer}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check)::before{content:"";position:absolute;inset:11px;box-sizing:border-box;border:2px solid var(--control-border);border-radius:6px;background:var(--card)}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check)[type="radio"]::before{border-radius:50%}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check):is(:checked,:indeterminate)::before{border-color:var(--primary);background:var(--primary)}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check)[type="checkbox"]:checked::after{content:"";position:absolute;left:18px;top:14px;width:6px;height:12px;border:solid var(--primary-foreground);border-width:0 2px 2px 0;transform:rotate(45deg)}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check)[type="checkbox"]:indeterminate::after{content:"";position:absolute;left:15px;top:21px;width:14px;height:2px;background:var(--primary-foreground)}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check)[type="radio"]:checked::after{content:"";position:absolute;inset:18px;border-radius:50%;background:var(--primary-foreground)}
+:is(.sg-controls.sg-controls input:is([type="checkbox"],[type="radio"]):not(.sg-switch),input.sg-check.sg-check):disabled{opacity:.55;cursor:default}
+.sg-controls.sg-controls :where(label:has(>input:is([type="checkbox"],[type="radio"]))){display:inline-flex;align-items:center;gap:2px;min-height:44px;font-weight:600}
+.sg-controls.sg-controls fieldset{min-inline-size:0;margin:0;padding:0;border:0}
+.sg-controls.sg-controls fieldset>legend{float:left;width:100%;margin:0 0 8px;padding:0;color:var(--ink);font-size:15px;font-weight:800}
+.sg-controls.sg-controls fieldset>legend+*{clear:left}
+.sg-controls.sg-controls fieldset fieldset{padding:16px;border:1px solid var(--sg-color-border);border-radius:12px}
+input.sg-switch{appearance:none;-webkit-appearance:none;position:relative;box-sizing:border-box;flex:none;width:52px;height:44px;min-width:52px;min-height:44px;margin:0;padding:0;border:0;background:none;cursor:pointer}
+input.sg-switch::before{content:"";position:absolute;top:9px;left:4px;width:44px;height:26px;box-sizing:border-box;border-radius:999px;background:var(--muted);box-shadow:inset 0 0 0 1px var(--control-border)}
+input.sg-switch::after{content:"";position:absolute;top:12px;left:7px;width:20px;height:20px;border-radius:50%;background:var(--card);box-shadow:0 0 0 1px var(--control-border);transition:transform .15s ease}
+input.sg-switch:checked::before{background:var(--primary);box-shadow:none}
+input.sg-switch:checked::after{transform:translateX(18px);box-shadow:none}
+input.sg-switch:disabled{opacity:.55;cursor:default}
+@media (prefers-reduced-motion:reduce){input.sg-switch::after{transition:none}}
+:is(.sg-controls.sg-controls select,select.sg-select,.sg-controls.sg-controls input,input.sg-switch,input.sg-check):focus-visible{outline:2px solid var(--primary);outline-offset:-6px}

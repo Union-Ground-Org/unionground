@@ -114,7 +114,7 @@ live('import authorization, dry run, source provenance, root preservation, idemp
     expect(await rootSnapshot()).toEqual(savedRoot);
     await c.query('rollback to savepoint setup_root');
     // The kept anchor keeps its saved parent and member, so dry run and commit
-    // must judge the chart the import leaves behind (gate round 3 on #4101).
+    // must judge the chart the import leaves behind (#4101).
     const chart = (nodes) => ({ ...payload, charts: { union: { nodes } } });
     const anchor = { nodeKey: 'cat.root', nodeKind: 'organization', label: 'Anchor' };
     const unit = (nodeKey, parentKey) => ({ nodeKey, nodeKind: 'division', label: nodeKey, ...(parentKey ? { parentKey } : {}) });

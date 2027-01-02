@@ -8,7 +8,7 @@
 // member_admin_audit window public.notify_member_mfa_reset is bound to, that
 // the drain writes the member's notice when no audit row exists or ever will,
 // or that a reset already notified can never be notified twice — all three are
-// behaviour of rows and clocks, not of statements. Each case runs inside one
+// behaviour of rows and clocks, not of statements. Except for the two-client ordering proofs, each case runs inside one
 // transaction and rolls back; nothing here touches a hosted database.
 //
 // TWO CLOCKS, ONE TRANSACTION. begin_mfa_reset stamps invalid_before with
@@ -20,9 +20,10 @@
 // discharges. Every case therefore back-dates the boundary row it just created,
 // which is also the honest fixture: the defect is about a notice owed for a
 // reset that happened a while ago.
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { expect, it } from "vitest";
+import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
 const live = process.env.RUN_MFA_RESET_PENDING_NOTICE_DB_TESTS === "1" ? it : it.skip;
 
@@ -30,11 +31,7 @@ const EN_TITLE = "Two-step sign-in was reset by an administrator";
 const ES_TITLE = "Un administrador restableció la verificación en dos pasos";
 
 async function connect() {
-  const url = new URL(process.env.SUPABASE_DB_URL);
-  expect(["localhost", "127.0.0.1"]).toContain(url.hostname);
-  expect(Number(url.port)).toBeGreaterThanOrEqual(55000);
-  expect(Number(url.port)).toBeLessThanOrEqual(59999);
-  const client = new pg.Client({ connectionString: url.toString() });
+  const client = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), ssl: false });
   await client.connect();
   await client.query("set statement_timeout = '10s'");
   return client;
@@ -294,4 +291,285 @@ live("both authorities are tenant-scoped and self-denying, and only the queue is
       created_at: expect.anything(),
     }]);
   } finally { await c.query("rollback"); await c.end(); }
+});
+
+// The immediate attempt and the dispatcher share one receipt. A blocked
+// notification insert must not consume a mark or break the account sweep.
+async function incomplete(c, member, resetAt, queueOnly = false) {
+  await c.query("select set_config('request.headers',$1,true)", [JSON.stringify({
+    "x-ug-reset-at": resetAt, ...(queueOnly ? { "x-ug-queue-only": "1" } : {}),
+  })]);
+  return (await c.query("select public.notify_member_mfa_reset_incomplete($1) v", [member])).rows[0].v;
+}
+
+async function sweep(c) {
+  await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ role: "service_role" })]);
+  expect((await c.query("select public.claim_account_notice_mail(null, 0) v")).rows[0].v).toEqual([]);
+}
+
+live("a failed incomplete notice survives both delivery failures and is retried once in Spanish", async () => {
+  const c = await connect(); await c.query("begin");
+  try {
+    const t = await tenant(c);
+    const admin = await person(c, t); await staff(c, t, admin, "admin");
+    const member = await person(c, t, { language: "es" });
+    await actAs(c, admin);
+    const { resetAt } = (await c.query("select public.begin_mfa_reset($1) v", [member])).rows[0].v;
+    expect(resetAt).toBeTruthy();
+    expect(await incomplete(c, member, resetAt, true)).toMatchObject({ pending: true });
+    expect(await notices(c, member)).toEqual([]);
+    await c.query(`alter table public.member_notifications add constraint proof_block_notice
+      check (title <> 'El restablecimiento de la verificación en dos pasos no terminó') not valid`);
+    expect(await incomplete(c, member, resetAt)).toMatchObject({ notified: false, pending: true });
+    await sweep(c);
+    expect(await notices(c, member)).toEqual([]);
+    await c.query("alter table public.member_notifications drop constraint proof_block_notice");
+    await c.query(`update private.member_mfa_reset_boundaries
+      set incomplete_notice_due_at = incomplete_notice_due_at - interval '2 minutes',
+          invalid_before = invalid_before - interval '1 hour' where user_id=$1`, [member]);
+    await sweep(c);
+    await sweep(c);
+    expect(await notices(c, member)).toMatchObject([{
+      title: "El restablecimiento de la verificación en dos pasos no terminó",
+      body: expect.stringContaining("Tu autenticador no se quitó"),
+    }]);
+    expect(await boundary(c, member)).toMatchObject({ notice_owed_at: null, notice_sent_at: null });
+  } finally {
+    await c.query("rollback"); await c.end();
+  }
+});
+
+live("an incomplete notice cannot cross callers or resets and settles only once in either order", async () => {
+  const c = await connect(); await c.query("begin");
+  try {
+    const t = await tenant(c);
+    const admin = await person(c, t); await staff(c, t, admin, "admin");
+    const other = await person(c, t); await staff(c, t, other, "admin");
+    const member = await person(c, t);
+    await actAs(c, admin);
+    const begin = async () => (await c.query("select public.begin_mfa_reset($1) v", [member])).rows[0].v.resetAt;
+    const first = await begin();
+    await incomplete(c, member, first, true);
+    await actAs(c, other);
+    const send = "select public.notify_member_mfa_reset_incomplete($1)";
+    await refuses(c, send, [member]);
+    await actAs(c, admin);
+    const next = await begin();
+    await refuses(c, send, [member]); // same caller but still carrying the first instant
+    await sweep(c);
+    expect(await notices(c, member)).toEqual([]);
+    await actAs(c, admin);
+    expect(await incomplete(c, member, next, true)).toMatchObject({ pending: true });
+    await sweep(c);
+    await actAs(c, admin);
+    expect(await incomplete(c, member, next)).toMatchObject({ duplicate: true });
+    expect(await notices(c, member)).toHaveLength(1);
+
+    const last = await begin();
+    await incomplete(c, member, last, true);
+    expect(await incomplete(c, member, last)).toMatchObject({ notified: true });
+    expect(await incomplete(c, member, last, true)).toMatchObject({ duplicate: true });
+    await sweep(c);
+    const rows = await notices(c, member);
+    expect(rows.map(row => row.title)).toEqual(Array(2).fill("Two-step sign-in reset did not finish"));
+  } finally {
+    await c.query("rollback"); await c.end();
+  }
+});
+
+// #15368: model a claim after begin_mfa_reset (which clears old claims).
+const sha256 = text => createHash("sha256").update(text).digest("hex");
+async function claim(c, member) {
+  const token = randomBytes(32).toString("hex");
+  const code = randomBytes(12).toString("hex").toUpperCase();
+  await c.query(`insert into public.mfa_recovery_codes
+    (user_id,generation,code_prefix,code_hash,claimed_at,claim_expires_at,claim_token_hash,claim_session_handle)
+    values ($1,1,$2,$3,now(),now()+interval '2 minutes',$4,$5)`,
+  [member, code.slice(0, 8), sha256(code), sha256(token), randomBytes(32).toString("hex")]);
+  await c.query("insert into private.member_mfa_recovery_locks(user_id,claim_token_hash) values ($1,$2)",
+    [member, sha256(token)]);
+  return token;
+}
+
+async function finalize(c, member, token) {
+  await c.query(`select set_config('request.jwt.claims','{"role":"service_role"}',true)`);
+  await c.query("set local role service_role");
+  const result = await c.query("select public.finalize_mfa_recovery_code($1,$2) ok", [member, token]);
+  await c.query("reset role");
+  return result.rows[0].ok;
+}
+
+async function mark(c, admin, member) {
+  await actAs(c, admin);
+  const { resetAt } = (await c.query("select public.begin_mfa_reset($1) v", [member])).rows[0].v;
+  expect(await incomplete(c, member, resetAt, true)).toMatchObject({ pending: true });
+  expect(await receipt(c, member)).toEqual({ pending: true, sent: false });
+  return resetAt;
+}
+
+async function receipt(c, member) {
+  return (await c.query(`select incomplete_notice_due_at is not null as pending, incomplete_notice_sent as sent
+    from private.member_mfa_reset_boundaries where user_id=$1`, [member])).rows[0];
+}
+
+async function checkTrail(c, member, recovery, incompleteTitle) {
+  const rows = await notices(c, member);
+  expect(rows.map(r => r.title).sort()).toEqual([recovery, incompleteTitle].filter(Boolean).sort());
+  expect(rows.filter(r => /still works|sigue funcionando/.test(r.body))).toHaveLength(incompleteTitle ? 1 : 0);
+  expect(await receipt(c, member)).toEqual({ pending: false, sent: Boolean(incompleteTitle) });
+  const counts = (await c.query(`select
+    (select count(*)::int from public.member_admin_audit where actor=$1 and target_user=$1 and action='mfa_recovery_code_used') as audits,
+    (select count(*)::int from private.account_notice_mail where user_id=$1 and notice='recovery_code_used') as mail`,
+  [member])).rows[0];
+  expect(counts).toEqual({ audits: recovery ? 1 : 0, mail: recovery ? 1 : 0 });
+}
+
+const recoveryEn = "A recovery code was used on your account";
+const recoveryEs = "Se usó un código de recuperación en tu cuenta";
+const incompleteEn = "Two-step sign-in reset did not finish";
+const incompleteEs = "El restablecimiento de la verificación en dos pasos no terminó";
+
+live.each(["en", "es"])("only a newer successful recovery supersedes the same member's retry (%s)", async language => {
+  const c = await connect(); await c.query("begin");
+  try {
+    const t = await tenant(c);
+    const admin = await person(c, t); await staff(c, t, admin, "admin");
+    const member = await person(c, t, { language });
+    const other = await person(c, t, { language });
+    const old = await person(c, t, { language });
+    const recovered = language === "es" ? recoveryEs : recoveryEn;
+    const advice = language === "es" ? incompleteEs : incompleteEn;
+    const initial = await mark(c, admin, member);
+    if (language === "es") {
+      await c.query(`alter table public.member_notifications add constraint proof_block_notice
+        check (title <> 'El restablecimiento de la verificación en dos pasos no terminó') not valid`);
+      expect(await incomplete(c, member, initial)).toMatchObject({ pending: true });
+      await sweep(c);
+      await c.query("alter table public.member_notifications drop constraint proof_block_notice");
+      expect((await c.query(`select incomplete_notice_due_at > clock_timestamp() as backed_off
+        from private.member_mfa_reset_boundaries where user_id=$1`, [member])).rows[0].backed_off).toBe(true);
+    }
+    expect(await notices(c, member)).toEqual([]);
+    await ageReset(c, member, "2 minutes");
+    await actAs(c, admin);
+    await c.query("select public.queue_member_mfa_reset_notice($1)", [member]);
+    const ordinary = await boundary(c, member);
+    expect(ordinary.pending).toBe(true);
+    await mark(c, admin, other);
+    await ageReset(c, other, "1 minute");
+    await claim(c, other);
+    expect(await finalize(c, other, randomBytes(32).toString("hex"))).toBe(false);
+    expect(await finalize(c, old, await claim(c, old))).toBe(true);
+    await mark(c, admin, old);
+    expect(await finalize(c, member, await claim(c, member))).toBe(true);
+    const { reset_at, newer } = (await c.query(`update private.member_mfa_reset_boundaries
+      set incomplete_notice_due_at = now() where user_id=$1
+      returning to_jsonb(invalid_before) as reset_at, invalid_before < now() as newer`, [member])).rows[0];
+    expect(newer).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      await sweep(c);
+      expect(await boundary(c, member)).toEqual(ordinary);
+      await checkTrail(c, member, recovered, null);
+      await checkTrail(c, other, null, advice);
+      await checkTrail(c, old, recovered, advice);
+      await actAs(c, admin);
+      for (const queueOnly of [true, false]) {
+        expect(await incomplete(c, member, reset_at, queueOnly))
+          .toEqual({ userId: member, notified: false, duplicate: false, pending: false });
+        expect(await receipt(c, member)).toEqual({ pending: false, sent: false });
+      }
+    }
+  } finally {
+    await c.query("rollback"); await c.end();
+  }
+});
+
+// Commit only synthetic fixtures in the owned disposable stack. The second
+// client must actually wait on the first, not just run a later retry.
+live.each([
+  ["recovery", "commit", recoveryEn, null],
+  ["recovery", "rollback", null, incompleteEn],
+  ["sweep", "commit", recoveryEn, incompleteEn],
+  ["two sweeps", "commit", null, incompleteEn],
+  ["two sweeps after recovery", "commit", recoveryEn, null],
+])("%s first (%s): concurrent work settles once", async (first, finish, recovery, advice) => {
+  const c = await connect();
+  const other = await connect();
+  let fixture;
+  try {
+    await c.query("begin");
+    const t = await tenant(c);
+    const admin = await person(c, t); await staff(c, t, admin, "admin");
+    const member = await person(c, t);
+    const resetAt = await mark(c, admin, member);
+    const token = await claim(c, member);
+    await c.query("commit");
+    fixture = { t, admin, member };
+
+    if (first === "two sweeps after recovery") {
+      await c.query("begin");
+      expect(await finalize(c, member, token)).toBe(true);
+      await c.query("commit");
+    }
+    await c.query("begin");
+    await other.query("begin");
+    if (first === "recovery") expect(await finalize(c, member, token)).toBe(true);
+    else await sweep(c);
+    const waiting = (first === "sweep" ? finalize(other, member, token) : sweep(other))
+      .catch(error => error);
+    await expect.poll(async () => (await c.query(
+      "select pg_backend_pid() = any(pg_blocking_pids($1)) blocked", [other.processID],
+    )).rows[0].blocked, { timeout: 5000 }).toBe(true);
+    await c.query(finish);
+    expect(await waiting).toBe(first === "sweep" ? true : undefined);
+    await other.query("commit");
+
+    await c.query("begin");
+    await checkTrail(c, member, recovery, advice);
+    await actAs(c, admin);
+    expect(await incomplete(c, member, resetAt)).toMatchObject({ notified: false, duplicate: Boolean(advice) });
+    await sweep(c);
+    await checkTrail(c, member, recovery, advice);
+  } finally {
+    await c.query("rollback");
+    await other.end();
+    try {
+      if (fixture) {
+        const { t, admin, member } = fixture;
+        await c.query("begin");
+        await c.query("delete from public.member_admin_audit where target_user=$1", [member]);
+        // The account guard refuses deletion while this is the tenant's only Admin.
+        await c.query("delete from public.organization_role_grants where organization_id=$1 and user_id=$2 and role='admin'",
+          [t.org, admin]);
+        await c.query("delete from auth.users where id = any($1::uuid[])", [[admin, member]]);
+        await c.query("delete from public.chapters where id=$1", [t.chapter]);
+        await c.query("delete from public.dues_member_subjects where organization_id=$1", [t.org]);
+        await c.query("delete from public.organizations where id=$1", [t.org]);
+        await c.query("commit");
+      }
+    } finally { await c.end(); }
+  }
+}, 30000);
+
+live("an exact reset and recovery timestamp tie settles once", async () => {
+  const c = await connect(); await c.query("begin");
+  try {
+    const t = await tenant(c);
+    const admin = await person(c, t); await staff(c, t, admin, "admin");
+    const member = await person(c, t);
+    await mark(c, admin, member);
+    await c.query("update private.member_mfa_reset_boundaries set invalid_before=now() where user_id=$1", [member]);
+    expect(await finalize(c, member, await claim(c, member))).toBe(true);
+    expect((await c.query(`select a.created_at=b.invalid_before and r.used_at=b.invalid_before as tied
+      from private.member_mfa_reset_boundaries b join public.mfa_recovery_codes r using(user_id)
+      join public.member_admin_audit a on a.target_user=b.user_id and a.action='mfa_recovery_code_used'
+      where b.user_id=$1`, [member])).rows[0].tied).toBe(true);
+    await sweep(c);
+    const state = await receipt(c, member);
+    expect(state.pending).toBe(false);
+    await sweep(c);
+    await checkTrail(c, member, recoveryEn, state.sent ? incompleteEn : null);
+  } finally {
+    await c.query("rollback"); await c.end();
+  }
 });

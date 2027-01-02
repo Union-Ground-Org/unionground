@@ -3,7 +3,9 @@ import { BusyButton, BusyInput } from "../../components/BusyControls.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
 import { CHAPTER_NOTICE_GLOWS, createNoticeGlowApi, forgetNoticeChapters, noticeTileGlow } from "./noticeGlow.js";
+import { sharedDemoPracticeRefusalKey } from "../../lib/rpcErrorText.js";
 import "./noticeGlow.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // REQ-UG-CHAPTER-NOTICE-GLOW-COLOURS-20261113 (#8627).
 
@@ -111,7 +113,7 @@ export function NoticeGlowControl({ client, chapterId }) {
       {retrying
         ? <p key="loading" role="status">{t("noticeGlow.loading")}</p>
         : <p key="failed" role="alert">{t("noticeGlow.loadError")}</p>}
-      {/* #9995 Sol r1: leaving Try again while it is still on the page cancels the pending focus move. */}
+      {/* #9995: leaving Try again while it is still on the page cancels the pending focus move. */}
       <BusyButton ref={retryRef} type="button" pending={retrying} onClick={() => void retry()} onBlur={(event) => { if (event.currentTarget.isConnected) focusChoiceRef.current = false; }}>{t("noticeGlow.retry")}</BusyButton>
     </div>;
   }
@@ -128,7 +130,7 @@ export function NoticeGlowControl({ client, chapterId }) {
       if (current !== generation.current) return;
       next = { ...value, glow: colour };
       try { next = await api.load(chapterId); } catch { outcome = "reloadError"; }
-    } catch { outcome = "saveError"; }
+    } catch (error) { outcome = sharedDemoPracticeRefusalKey(error) ? "practice" : "saveError"; }
     if (current !== generation.current) return;
     setValue(next);
     setStatus(outcome);
@@ -146,6 +148,6 @@ export function NoticeGlowControl({ client, chapterId }) {
         </label>
       ))}
     </div>
-    {status ? <p role={status === "saved" ? "status" : "alert"}>{t(`noticeGlow.${status}`)}</p> : null}
+    {status ? <SpokenMessage urgent={status !== "saved"}>{t(status === "practice" ? "rpcError.sharedDemoPracticeOnly" : `noticeGlow.${status}`)}</SpokenMessage> : null}
   </fieldset>;
 }

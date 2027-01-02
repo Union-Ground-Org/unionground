@@ -9,6 +9,9 @@ import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 
 // REQ-UG-FORMS-DISCARD-DRAFT-AND-TEMPLATE-SIGNATURE-20261111 (#8281): discard only.
 const migration = readFileSync(new URL("../supabase/migrations/20261120020852_forms_discard_draft.sql", import.meta.url), "utf8");
+// #12411 (saved form drafts line): a discarded draft is archived, listed for
+// its author and restored as a draft.
+const archive = readFileSync(new URL("../supabase/migrations/20261206093700_archive_member_form_drafts.sql", import.meta.url), "utf8");
 const runner = readFileSync(new URL("../scripts/run-required-db-proofs.mjs", import.meta.url), "utf8");
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 
@@ -25,6 +28,22 @@ describe("discarding a saved form draft (static)", () => {
   // dropped two-argument approve_form is not recreated, and save_form_draft is
   // left to 20261113114500, whose save naming its form is refused once that
   // form is no longer the caller's open draft.
+  it("archives instead of deleting, and keeps every writer's draft-only rule", () => {
+    expect(archive).toContain("set status = 'archived', archived_at = pg_catalog.clock_timestamp(), updated_at = pg_catalog.now()");
+    // The one delete left is the fallback for a draft the per-unit trigger
+    // refuses to re-stamp (a chapter or unit its author has left).
+    expect(archive.match(/delete from public\.member_forms/gu)).toHaveLength(1);
+    expect(archive.indexOf("delete from public.member_forms")).toBeGreaterThan(archive.indexOf("exception when insufficient_privilege then"));
+    expect(archive).toContain("using (public.form_is_owned_by_caller(form_id) or not private.member_form_is_archived(form_id));");
+    expect(archive).toContain("check (status in ('draft', 'submitted', 'in_review', 'approved', 'returned', 'archived'))");
+    expect(archive).toContain("using (status <> 'archived' or user_id = (select auth.uid()))");
+    expect(archive).toContain("raise exception 'form restore not authorized' using errcode = '42501';");
+    for (const name of ["list_my_archived_member_forms(timestamptz, uuid)", "restore_member_form_draft(uuid)"]) {
+      expect(archive).toContain(`revoke all on function public.${name} from public, anon, authenticated, service_role;`);
+      expect(archive).toContain(`grant execute on function public.${name} to authenticated;`);
+    }
+  });
+
   it("is in the proof lane and the contract", () => {
     expect(PROOF_FILES).toContain("tests/forms-discard-draft-db.test.js");
     expect(runner).toContain('RUN_FORMS_DISCARD_DB_TESTS: "1"');
@@ -124,9 +143,12 @@ live("discarding a saved form draft (live)", () => {
 
     const own = await call(member, ids.member, ids.memberSession, "select public.discard_form_draft($1) r", [formId]);
     expect(own.code, own.message).toBeUndefined();
-    expect(own.rows[0].r).toEqual({ formId, discarded: true });
-    expect(await row(formId)).toBeNull();
-    expect((await admin.query("select count(*)::int n from private.member_form_signatures where form_id=$1", [formId])).rows[0].n).toBe(0);
+    // #12411: archived with its signature, not deleted.
+    expect(own.rows[0].r).toEqual({ formId, discarded: true, archived: true });
+    expect(await row(formId)).toEqual({ status: "archived" });
+    expect((await admin.query("select count(*)::int n from private.member_form_signatures where form_id=$1", [formId])).rows[0].n).toBe(1);
+    const again = await call(member, ids.member, ids.memberSession, "select public.discard_form_draft($1)", [formId]);
+    expect([again.code, again.message]).toEqual(["22023", "form not found"]);
   });
 
   it("never discards a form once it was submitted", async () => {
@@ -151,7 +173,7 @@ live("discarding a saved form draft (live)", () => {
     expect(kept.rows[0].id).toBe(formId);
     expect((await admin.query("select answers->>'narrative' n from public.member_forms where id=$1", [formId])).rows[0].n).toBe("Edited in tab A");
 
-    // Tab B discards it; tab A's pending autosave arrives afterwards.
+    // Tab B discards (archives) it; tab A's pending autosave arrives afterwards.
     expect((await call(member, ids.member, ids.memberSession, "select public.discard_form_draft($1)", [formId])).code).toBeUndefined();
     const late = await bound(formId, { narrative: "Discarded answers" });
     expect([late.code, late.message]).toEqual(["PT409", "form no longer editable"]);
@@ -168,5 +190,97 @@ live("discarding a saved form draft (live)", () => {
     const wrongTemplate = await bound(fresh.rows[0].id, {}, member, ids.member, ids.memberSession, "service_request");
     expect(wrongTemplate.code).toBe("PT409");
     expect((await admin.query("select answers from public.member_forms where id=$1", [fresh.rows[0].id])).rows[0].answers).toEqual({});
+  });
+
+  // #12411: the author lists the archived draft and restores it as a draft.
+  // Nobody else sees or restores it, nothing writes into it while archived,
+  // and a restore checks the author's chapter membership and open drafts.
+  it("lists an archived draft for its author only and restores it as a draft after checking again", async () => {
+    const list = async (client = member, user = ids.member, session = ids.memberSession) =>
+      call(client, user, session, "select public.list_my_archived_member_forms() v");
+    const restore = (formId, client = member, user = ids.member, session = ids.memberSession) =>
+      call(client, user, session, "select public.restore_member_form_draft($1) v", [formId]);
+    const formId = await completeDraft(member, ids.member, ids.memberSession, "service_request");
+    expect((await call(member, ids.member, ids.memberSession, "select public.sign_member_form($1,$2::jsonb,true)", [formId, strokes])).code).toBeUndefined();
+    expect((await call(member, ids.member, ids.memberSession, "select public.discard_form_draft($1)", [formId])).code).toBeUndefined();
+
+    const listed = await list();
+    expect(listed.code, listed.message).toBeUndefined();
+    expect(listed.rows[0].v.forms).toContainEqual(expect.objectContaining({ id: formId, templateKey: "service_request" }));
+    expect(listed.rows[0].v.forms.find((form) => form.id === formId)).not.toHaveProperty("answers");
+    expect((await list(other, ids.other, ids.otherSession)).rows[0].v.forms.map((form) => form.id)).not.toContain(formId);
+    // The table itself shows the archived row to its author only.
+    expect((await call(other, ids.other, ids.otherSession, "select count(*)::int n from public.member_forms where id=$1", [formId])).rows[0].n).toBe(0);
+    expect((await call(steward, ids.steward, ids.stewardSession, "select count(*)::int n from public.member_forms where id=$1", [formId])).rows[0].n).toBe(0);
+    expect((await call(member, ids.member, ids.memberSession, "select status from public.member_forms where id=$1", [formId])).rows).toEqual([{ status: "archived" }]);
+
+    // Nothing saves, signs or submits into an archived draft.
+    const save = await call(member, ids.member, ids.memberSession, "select public.save_form_draft('service_request','{}'::jsonb,1,$1) id", [formId]);
+    expect([save.code, save.message]).toEqual(["PT409", "form no longer editable"]);
+    const sign = await call(member, ids.member, ids.memberSession, "select public.sign_member_form($1,$2::jsonb,true)", [formId, strokes]);
+    expect(sign.code).toBe("22023");
+    const submit = await call(member, ids.member, ids.memberSession, "select public.submit_form($1)", [formId]);
+    expect(submit.code).toBe("22023");
+    // The action log is closed to members here, so an archived draft is never counted as filed.
+    expect((await call(member, ids.member, ids.memberSession,
+      "insert into public.member_action_log(user_id,action_key,action_kind) values($1,$2,'form')", [ids.member, `form-${formId}`])).code).toBe("42501");
+    expect((await admin.query("select count(*)::int n from public.member_action_log where user_id=$1 and action_key=$2", [ids.member, `form-${formId}`])).rows[0].n).toBe(0);
+    expect((await admin.query("select count(*)::int n from public.member_point_events where user_id=$1 and action_key=$2", [ids.member, `form-${formId}`])).rows[0].n).toBe(0);
+
+    // Someone else's restore reads like a missing form.
+    const foreign = await restore(formId, other, ids.other, ids.otherSession);
+    const missing = await restore(randomUUID(), other, ids.other, ids.otherSession);
+    expect([foreign.code, foreign.message]).toEqual(["22023", "form not found"]);
+    expect([missing.code, missing.message]).toEqual([foreign.code, foreign.message]);
+
+    // A new draft of the same form may start; the archived one waits for it.
+    const fresh = await call(member, ids.member, ids.memberSession, "select public.save_form_draft('service_request','{}'::jsonb,0) id");
+    expect(fresh.code, fresh.message).toBeUndefined();
+    const blocked = await restore(formId);
+    expect([blocked.code, blocked.message]).toEqual(["22023", "another draft of this form is open"]);
+    expect((await call(member, ids.member, ids.memberSession, "select public.discard_form_draft($1)", [fresh.rows[0].id])).code).toBeUndefined();
+
+    // A draft started in a chapter is not restored once the author's
+    // membership of that chapter lapsed. While per-unit settings are held a
+    // new draft carries no chapter, so the fixture stamps one directly.
+    await admin.query("update public.member_forms set settings_scope=$2::jsonb where id=$1", [formId, JSON.stringify({ chapterId: chapter })]);
+    await admin.query("update public.member_chapter_memberships set status='revoked', revoked_at=now() where user_id=$1 and chapter_id=$2", [ids.member, chapter]);
+    const lapsed = await restore(formId);
+    await admin.query("update public.member_chapter_memberships set status='active', revoked_at=null where user_id=$1 and chapter_id=$2", [ids.member, chapter]);
+    await admin.query("update public.member_forms set settings_scope='{}'::jsonb where id=$1", [formId]);
+    expect([lapsed.code, lapsed.message]).toEqual(["42501", "form restore not authorized"]);
+
+    const restored = await restore(formId);
+    expect(restored.code, restored.message).toBeUndefined();
+    expect(restored.rows[0].v).toEqual({ formId, restored: true });
+    expect((await admin.query("select status, archived_at from public.member_forms where id=$1", [formId])).rows).toEqual([{ status: "draft", archived_at: null }]);
+    expect((await admin.query("select count(*)::int n from private.member_form_signatures where form_id=$1", [formId])).rows[0].n).toBe(1);
+    expect((await list()).rows[0].v.forms.map((form) => form.id)).not.toContain(formId);
+    const twice = await restore(formId);
+    expect([twice.code, twice.message]).toEqual(["22023", "form not found"]);
+  });
+
+  // #12411: an invitation on an archived draft is
+  // read by the draft's author only, so an invitee never holds a request they
+  // cannot preview or answer; it returns with the draft.
+  it("hides co-signer invitations on an archived draft from the invitee until it is restored", async () => {
+    const invitee = `${ids.other}@forms-discard-proof.invalid`;
+    const seenByInvitee = async (formId) => {
+      await other.query("begin");
+      await other.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: ids.other, email: invitee, role: "authenticated", session_id: ids.otherSession, aal: "aal2" })]);
+      await other.query("set local role authenticated");
+      const rows = (await other.query("select count(*)::int n from public.member_form_cosigners where form_id=$1", [formId])).rows[0].n;
+      await other.query("commit");
+      return rows;
+    };
+    const formId = await completeDraft(member, ids.member, ids.memberSession, "alliance_grievance");
+    const invited = await call(member, ids.member, ids.memberSession, "select public.invite_cosigner($1,$2) v", [formId, invitee]);
+    expect(invited.code, invited.message).toBeUndefined();
+    expect(await seenByInvitee(formId)).toBe(1);
+    expect((await call(member, ids.member, ids.memberSession, "select public.discard_form_draft($1)", [formId])).code).toBeUndefined();
+    expect(await seenByInvitee(formId)).toBe(0);
+    expect((await call(member, ids.member, ids.memberSession, "select count(*)::int n from public.member_form_cosigners where form_id=$1", [formId])).rows[0].n).toBe(1);
+    expect((await call(member, ids.member, ids.memberSession, "select public.restore_member_form_draft($1) v", [formId])).code).toBeUndefined();
+    expect(await seenByInvitee(formId)).toBe(1);
   });
 });

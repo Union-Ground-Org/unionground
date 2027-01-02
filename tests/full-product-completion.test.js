@@ -33,6 +33,7 @@ describe("full product completion", () => {
 
   it("exposes topics in Messages and public legal routes", () => {
     const messages = read("src/views/MessagesView.jsx");
+    const inboxItems = read("src/features/messaging/memberInboxUnreadItems.js");
     const api = read("src/lib/memberApi.js");
     const legal = read("src/views/LegalView.jsx");
     const css = read("src/styles.css");
@@ -41,17 +42,24 @@ describe("full product completion", () => {
     // Channels section of the single sectioned inbox list, still sourced from
     // the threads nested under each space (never a stale top-level collection),
     // and each row opens its exact thread through onOpenTopics.
-    expect(messages).toContain("data.product?.spaces");
-    expect(messages).toContain(".flatMap((space) => space.threads || [])");
+    expect(messages).toContain("memberInboxUnreadItems(data, taskThreads, peerWorkspace)");
+    expect(messages).toContain("unreadItems.channels.map");
+    expect(inboxItems).toContain("data.product?.spaces");
+    expect(inboxItems).toContain(".flatMap((space) => space.threads ?? [])");
     expect(messages).toContain('t("inbox.channels")');
     expect(messages).toContain('item.sourceType === "channel"');
     expect(messages).toContain("onOpenTopics(item.source.id)");
     expect(messages).not.toContain("data.product?.threads");
+    expect(inboxItems).not.toContain("data.product?.threads");
     // The newest 1,000 posts, newest first, read one past the window so a full
     // window says where earlier posts start (#8078, channelHistory.js).
     expect(api).toContain("Promise.resolve(channelWindowRead(client)).then(channelWindow)");
     expect(read("src/features/messaging/channelHistory.js")).toContain('.order("created_at", { ascending: false }).order("id", { ascending: false })\n    .limit(cappedLimit(CHANNEL_WINDOW))');
-    expect(api).toContain("threadPostRows.filter((post) => post.thread_id === thread.id).reverse()");
+    expect(api).toContain("for (const post of threadPostRows) {");
+    expect(api).toContain("const threadId = post.thread_id;");
+    expect(api).toContain("postsByThreadId.set(threadId, [post]);");
+    expect(api).toContain("const posts = postsByThreadId.get(thread.id) ?? [];");
+    expect(api).toContain('posts: [...posts].reverse().map((post) => ({ ...post, ...utilitiesFor("channel", post.id) }))');
     expect(legal).toContain('t("legal.publicInformation")');
     expect(css).toMatch(/\.legal-page\s*\{[\s\S]*color: var\(--foreground\);[\s\S]*background: var\(--card\);/);
     for (const route of ["/about", "/privacy", "/terms", "/accessibility"]) expect(app).toContain(`"${route}"`);

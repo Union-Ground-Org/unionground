@@ -1,3 +1,4 @@
+import type * as FeatureCatalog from '../lib/featureCatalog';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import palette from '../theme/palette.json';
@@ -36,19 +37,32 @@ const host = vi.hoisted(() => {
   };
 });
 vi.mock('react', async (original) => ({ ...await original<typeof React>(), useState: host.useState, useRef: host.useRef, useMemo: host.useMemo, useCallback: host.useCallback, useEffect: host.useEffect, useLayoutEffect: host.useEffect }));
+vi.mock('../lib/useSessionViewerTimeZone', async () => {
+  const { heldClock } = await import('../testing/heldClock');
+  return { useSessionViewerTimeZone: () => heldClock };
+});
 vi.mock('react-native', () => ({ View: 'View', Text: 'Text', TextInput: 'TextInput', StyleSheet: { create: (value: unknown) => value } }));
 vi.mock('expo-router', () => ({ Redirect: 'Redirect', useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('./HomeAccountButton', () => ({ HomeAccountButton: 'Button' }));
 vi.mock('../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading', Screen: 'Screen', StateMessage: 'StateMessage' }));
+vi.mock('../components/KeyboardActionDock', () => ({ ActionsWithDock: 'ActionsWithDock' }));
+vi.mock('../components/keyboardRevealBlocks', () => ({
+  useKeyboardRevealBlocks: () => () => ({ fieldFor: () => ({}), docked: false }),
+}));
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: 'PinnedHeaderScreen' }));
 vi.mock('../components/ReminderPicker', () => ({ ReminderPicker: 'ReminderPicker' }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => host.app }));
+vi.mock('../lib/outcomeAnnouncement', () => ({ useOutcomeAnnouncement: () => undefined }));
 // The organization has PIN sign-in on and released (#8586).
 vi.mock('../services/memberSwitches', () => ({ useMemberSwitch: () => true }));
 vi.mock('../services/supabase', () => ({ captureSessionWriter: () => ({ check: async () => 'current' }), getSupabaseClient: () => ({}), loadMyMemberPinStatus: host.loadStatus, saveMyMemberPin: vi.fn(), removeMyMemberPin: vi.fn(), endMyMemberPinSessions: vi.fn() }));
 vi.mock('../lib/connectedWorkflows', () => ({ connectedWorkflowApi: () => ({ listReminders: host.listReminders, updateReminder: host.updateReminder }) }));
 vi.mock('../lib/connectedWorkflowRoutes', () => ({ nativeWorkflowRoute: () => null }));
-vi.mock('../lib/featureCatalog', () => ({ canOpenFeature: () => true, isFeatureKey: () => true }));
+vi.mock('../lib/featureCatalog', async (importOriginal) => {
+  const catalog = await importOriginal<typeof FeatureCatalog>();
+  return { ...catalog, canOpenFeature: () => true, isFeatureKey: () => true };
+});
 vi.mock('../../../../src/features/messaging/remindHere.js', () => ({ listChannelHereReminders: host.channelHistory }));
 
 import RemindersRoute from '../../app/reminders';
@@ -79,6 +93,7 @@ beforeEach(() => {
 });
 afterEach(() => host.dispose());
 
+
 describe('native restore review regressions', () => {
   it('shows the creator reminder once with its management actions and retains received history', async () => {
     host.listReminders.mockResolvedValue({ items: [{ id: 'owned', kind: 'channel_here', status: 'delivered', remindAt: '2026-10-03T08:00:00Z', title: 'general', note: 'Owned note' }], nextCursor: null });
@@ -89,7 +104,7 @@ describe('native restore review regressions', () => {
     drawReminders(); await settle(); const tree = drawReminders();
     expect(elements(tree).filter((node) => node.type === 'Card')).toHaveLength(2);
     expect(elements(tree).filter((node) => node.type === 'Body' && React.Children.toArray(node.props.children).join('').includes('Owned note'))).toHaveLength(1);
-    expect(buttonLabels(tree)).toEqual(['Complete', 'Cancel']);
+    expect(buttonLabels(tree)).toEqual(['Complete', 'Delete reminder']);
     const complete = elements(tree).find((node) => node.props.label === 'Complete');
     (complete?.props.onPress as () => void)(); await settle();
     expect(host.updateReminder).toHaveBeenCalledWith('owned', 'complete', undefined);

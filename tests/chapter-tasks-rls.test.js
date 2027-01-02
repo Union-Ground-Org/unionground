@@ -133,7 +133,7 @@ describeIf("chapter_tasks — staff-only writes (2026-07-27 decision)", () => {
     expect(error.code).toBe("22023");
   });
 
-  it("refuses an assignee from another chapter", async () => {
+  it("refuses an assignee from another campaign", async () => {
     const outsider = process.env.OTHER_CHAPTER_USER_ID;
     if (!outsider) return;
     const { error } = await asStaff

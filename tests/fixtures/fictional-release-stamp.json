@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "generatorVersion": "legal-release-1",
+  "release": {
+    "baseCommit": "0000000000000000000000000000000000000000",
+    "date": "2027-01-01",
+    "migrationId": "20270101000000",
+    "generatorVersion": "legal-release-1",
+    "consumed": [
+      {
+        "name": "FICTIONAL.json",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "versions": {
+      "privacy-policy": "1.0.0",
+      "terms-of-use": "1.0.0",
+      "accessibility-statement": "1.0.0",
+      "ai-disclosure": "1.0.0",
+      "retention-schedule": "1.0.0"
+    },
+    "material": {
+      "privacy-policy": true,
+      "terms-of-use": true,
+      "accessibility-statement": true,
+      "ai-disclosure": true,
+      "retention-schedule": true
+    },
+    "gatedPaths": [],
+    "migrationSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "contentSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "privacyEffective": "2027-01-01"
+  },
+  "surfaces": {
+    "src/lib/legalInstruments.js": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "src/lib/legalContent.js": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "apps/mobile/src/lib/legalInstrumentText.ts": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "apps/mobile/src/lib/legalDocuments.ts": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "src/data/telemetryDisclosure.json": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "docs/legal/telemetry-disclosure-20261010.md": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "docs/legal/data-policy-20261009.md": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "docs/legal/data-policy-20261009-es.md": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "src/lib/i18n.js#legal-lines": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "src/lib/i18n/es.js#legal-lines": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "config/legal-catalogue-pins": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "config/telemetry-disclosure-sources.d": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "legal-validator": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  }
+}

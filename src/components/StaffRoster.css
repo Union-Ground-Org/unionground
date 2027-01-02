@@ -1,0 +1,18 @@
+/* A roster cell is the avatar beside the name block, with the role chips
+   under the name, left-aligned. The chips used to wrap to a second line at
+   the cell's right edge, leaving its lower left empty in every cell. Kept in
+   the roster's own stylesheet: the full sheet stays as it is. */
+.ach-roster__grid > .ach-roster__row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 6px; align-items: start; }
+.ach-roster__grid > .ach-roster__row > .ach-roster__avatar { grid-row: 1 / span 2; }
+.ach-roster__grid > .ach-roster__row > :not(.ach-roster__avatar) { grid-column: 2; }
+.ach-roster__grid > .ach-roster__row > .ach-roster__chips { justify-content: flex-start; margin-inline-start: 0; }
+/* The avatar wears the senior desk's role marker colour and each
+   role chip leads with that desk's marker square, as on the rail. White
+   initials measure 4.68:1 or more on every role colour. */
+.ach-roster .ach-roster__grid > .ach-roster__row > .ach-roster__avatar[data-role] { background: var(--ach-role); color: var(--sg-light-on-primary); }
+.ach-roster [data-role="steward"] { --ach-role: var(--sg-light-role-steward); }
+.ach-roster [data-role="coordinator"] { --ach-role: var(--sg-light-role-coordinator); }
+.ach-roster [data-role="advisor"] { --ach-role: var(--sg-light-role-advisor); }
+.ach-roster [data-role="admin"] { --ach-role: var(--sg-light-role-admin); }
+.ach-roster [data-role="vp"] { --ach-role: var(--sg-light-role-president); }
+.ach-roster .reward-chip[data-role]::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ach-role); }

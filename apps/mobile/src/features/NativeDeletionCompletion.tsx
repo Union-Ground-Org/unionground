@@ -27,6 +27,6 @@ export function NativeDeletionCompletion() {
     {deletionCleanup === 'failed' ? <Notice>{copy.cleanupFailed}</Notice> : null}
     {deletionCleanup === 'failed'
       ? <Button label={copy.retry} onPress={() => { void retryDeletionCleanup(); }} />
-      : <Button label={copy.continue} disabled={deletionCleanup !== 'done'} onPress={acknowledgeDeletion} />}
+      : <Button label={copy.continue} disabled={deletionCleanup !== 'done'} disabledReason={copy.cleanup} disabledReasonInline={false} onPress={acknowledgeDeletion} />}
   </Screen>;
 }

@@ -82,6 +82,19 @@ describe("event form summary box", () => {
     openCreate("es");
     expect(screen.getByLabelText("Resumen")).toHaveAccessibleDescription("Se muestra como un solo párrafo, así que los saltos de línea se convierten en espacios.");
   });
+
+  it("sends an edited summary without line breaks", async () => {
+    const updateEvent = vi.fn().mockResolvedValue({ updated: true });
+    render(<LanguageProvider lang="en"><EventAuthoringCard
+      events={[{ id: "meeting", title: "Meeting", startsAt: "2026-11-01T15:00:27Z", location: "Hall", summary: "Agenda", checkInCode: "SG-VALID" }]}
+      api={{ updateEvent }} onNotice={vi.fn()} reload={vi.fn()}
+    /></LanguageProvider>);
+    openPastEvents();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "First line\r\nsecond line\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateEvent).toHaveBeenCalledWith("meeting", expect.objectContaining({ summary: "First line second line" })));
+  });
 });
 
 describe("steward message-to-event summary box", () => {
@@ -149,7 +162,7 @@ describe("steward message-to-event summary box", () => {
   it.each([
     ["en", "Meeting title", "Create campaign-only meeting", "Use at least 3 characters after trimming spaces at the start and end", " abc "],
     ["es", "Título de la reunión", "Crear reunión solo para la campaña", "Escribe al menos 3 caracteres sin contar los espacios del principio y del final", " 😀😀😀 "],
-  ])("keeps titles below the trimmed minimum at the Steward form in %s",
+  ])("keeps titles below the trimmed minimum at the committee member form in %s",
     async (lang, titleLabel, submitLabel, titleRule, validTitle) => {
       const { api, dialog } = await openMessageEvent(lang);
       const title = dialog.getByLabelText(titleLabel);
@@ -217,6 +230,6 @@ describe("steward message-to-event summary box", () => {
     expect(summary).toHaveValue("Overtime rules. Bring your schedule.");
     summary.value = "Overtime rules.\nBring your schedule.";
     fireEvent.click(dialog.getByRole("button", { name: "Create campaign-only meeting" }));
-    await waitFor(() => expect(api.createEventFromMessage).toHaveBeenCalledWith("m-1", expect.objectContaining({ summary: "Overtime rules. Bring your schedule." })));
+    await waitFor(() => expect(api.createEventFromMessage).toHaveBeenCalledWith("m-1", expect.objectContaining({ startsAt: "2026-11-20T23:00:00.000Z", summary: "Overtime rules. Bring your schedule." })));
   });
 });

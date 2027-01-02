@@ -1,9 +1,20 @@
+import { isShippedLanguage } from "../../src/lib/languages.js";
+import { brandText } from "./brand.js";
+import { languageForCopy, usDateLocale } from "./languageCopy.js";
+
 // The event exception consumes only the service RPC's leased source-event
 // projection. Claimed notification text and arbitrary metadata are never copy.
-import { brandText } from "./brand.js";
-const CHANGES = {
-  en: { created: "New event", rescheduled: "Event rescheduled", cancelled: "Event cancelled", restored: "Event restored", reminder: "Event reminder" },
-  es: { created: "Nuevo evento", rescheduled: "Evento reprogramado", cancelled: "Evento cancelado", restored: "Evento restaurado", reminder: "Recordatorio del evento" },
+const COPY = {
+  en: {
+    dateLabel: "Date",
+    action: "Open your Union Ground notifications to read the update.",
+    changes: { created: "New event", rescheduled: "Event rescheduled", cancelled: "Event cancelled", restored: "Event restored", reminder: "Event reminder" },
+  },
+  es: {
+    dateLabel: "Fecha",
+    action: "Abre tus notificaciones de Union Ground para leer el aviso.",
+    changes: { created: "Nuevo evento", rescheduled: "Evento reprogramado", cancelled: "Evento cancelado", restored: "Evento restaurado", reminder: "Recordatorio del evento" },
+  },
 };
 
 export function eventEmailLeaseMatches(projection, row) {
@@ -12,17 +23,19 @@ export function eventEmailLeaseMatches(projection, row) {
     && projection.attempt === row.attempt
     && projection.leaseEpoch === row.leaseEpoch
     && projection.email === row.email
-    && ["en", "es"].includes(projection.lang);
+    && isShippedLanguage(projection.lang);
 }
 
 export function eventEmailTemplate(projection, row) {
   if (row.kind !== "events" || projection?.status !== "authorized"
       || !eventEmailLeaseMatches(projection, row)) return null;
   const { title, startsAt, change, lang, timeZone } = projection;
+  const copyLanguage = languageForCopy(COPY, lang);
+  const copy = COPY[copyLanguage];
   if (typeof title !== "string" || title !== title.trim()
       || [...title].length < 3 || [...title].length > 120
       || /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(title)
-      || !Object.hasOwn(CHANGES[lang], change)
+      || !Object.hasOwn(copy.changes, change)
       || typeof timeZone !== "string" || timeZone.length < 1 || timeZone.length > 64
       || typeof startsAt !== "string" || startsAt.length > 40
       || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(startsAt)) return null;
@@ -32,16 +45,14 @@ export function eventEmailTemplate(projection, row) {
   // Later retries still recheck access, but never change this request's copy.
   let when;
   try {
-    when = new Intl.DateTimeFormat(lang === "es" ? "es-US" : "en-US", {
+    when = new Intl.DateTimeFormat(usDateLocale(copyLanguage), {
       timeZone, year: "numeric", month: "long", day: "numeric",
       hour: "numeric", minute: "2-digit", timeZoneName: "short",
     }).format(date);
   } catch { return null; }
-  const open = brandText(lang === "es" ? "Abre Union Ground para ver los detalles." : "Open Union Ground for details.");
+  const changeLabel = copy.changes[change];
   return {
-    subject: `${CHANGES[lang][change]}: ${title}`,
-    body: lang === "es"
-      ? `${CHANGES[lang][change]}. ${title}. Fecha: ${when}. ${open}`
-      : `${CHANGES[lang][change]}. ${title}. Date: ${when}. ${open}`,
+    subject: `${changeLabel}: ${title}`,
+    body: `${changeLabel}. ${title}. ${copy.dateLabel}: ${when}. ${brandText(copy.action)}`,
   };
 }

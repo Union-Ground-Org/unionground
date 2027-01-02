@@ -259,7 +259,7 @@ live("survey follow-up and exports on a disposable database", () => {
     await db.query("release savepoint more");
     const recent = new Date(Date.now() - 86_400_000).toISOString();
     const narrow = await as(ids.owner, "select public.get_organization_survey_report_window($1, $2, null) r", [ids.survey, recent]);
-    expect(narrow.rows[0].r).toMatchObject({ available: false, responseCount: 23, privacyMinResponses: 25, questions: [] });
+    expect(narrow).toMatchObject({ code: "22023", message: "survey report requires whole survey" });
     expect((await as(ids.owner, "select public.export_organization_survey_window($1, $2, null, 'csv') r", [ids.survey, recent])).code).toBe("22023");
     const full = await as(ids.owner, "select public.export_organization_survey_window($1, null, null, 'xlsx') r", [ids.survey]);
     expect(full.code).toBe("");

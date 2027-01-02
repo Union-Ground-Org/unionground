@@ -21,6 +21,12 @@ function clientWith(overrides = {}) {
 afterEach(() => vi.useRealTimers());
 
 describe("bounded independent steward desk reads", () => {
+  it.each([{ data: null }, { data: [], refreshFailure: { message: "offline" } }])("does not confirm an empty deadline list from a partial read: %j", async (reply) => {
+    const member_cases = { data: [{ id: "case-1", user_id: "member-b", status: "active", deadline: null }] };
+    const desk = await loadStewardDesk(clientWith({ member_cases, casework_deadlines: reply }), { caseloadOnly: true });
+    expect(desk.caseload[0].stepDeadlinesUnread).toBe(true);
+  });
+
   it("keeps requests usable when the forms queue fails, without claiming an empty forms inbox", async () => {
     const desk = await loadStewardDesk(clientWith({ list_steward_forms: { data: null, error: { code: "57014", message: "statement timeout" } } }));
     expect(desk.queue[0].id).toBe("request-1");
@@ -41,6 +47,25 @@ describe("bounded independent steward desk reads", () => {
     await vi.advanceTimersByTimeAsync(8_000);
     expect(desk?.queue[0].id).toBe("request-1");
     expect(desk?.workloadIntelligence).toEqual({ available: false, reason: "read_error" });
+    await pending;
+  });
+
+  // #16003: an optional question about the request rows, under the same limit.
+  it("shows the desk after five seconds although the held list never answers, and asks it as soon as the rows are there", async () => {
+    vi.useFakeTimers();
+    let desk;
+    const client = clientWith({
+      list_steward_requests: { data: [{ id: "request-1", user_id: "member-a", member_name: "Member A", status: "acknowledged" }], error: null },
+      get_steward_workload_intelligence: new Promise((resolve) => setTimeout(() => resolve({ data: {}, error: null }), 1_000)),
+      list_steward_requests_i_hold: new Promise(() => {}),
+    });
+    const pending = loadStewardDesk(client).then((value) => { desk = value; });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(client.rpc.mock.calls.filter(([name]) => name === "list_steward_requests_i_hold")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(desk?.queue).toHaveLength(1);
+    expect(desk.queue[0]).toMatchObject({ id: "request-1" });
+    expect(desk.queue[0].heldByMe).toBeUndefined();
     await pending;
   });
 
@@ -96,6 +121,58 @@ describe("bounded independent steward desk reads", () => {
     expect(desk?.caseload[0].updates).toHaveLength(1);
     expect(desk?.caseUpdatesUnavailable).toBe(false);
     await pending;
+  });
+
+  it("labels the caseload chapter facet with its readable chapter name", async () => {
+    const desk = await loadStewardDesk(clientWith({
+      member_cases: { data: [{ id: "case-1", user_id: "member-b", chapter_id: "tv-transport-facilities", status: "active", updated_at: "2026-10-13T12:00:00Z" }], error: null },
+      chapters: { data: [{ id: "tv-transport-facilities", name: "Transportation & Facilities" }], error: null },
+    }));
+    expect(desk.caseload[0]).toMatchObject({ chapterId: "tv-transport-facilities", chapterName: "Transportation & Facilities" });
+  });
+
+  // Ledger 1570: a failed step-deadline read is said, not silently replaced by
+  // each case's own deadline.
+  it("says when the caseload's step deadlines could not be read", async () => {
+    const cases = { data: [{ id: "case-1", user_id: "member-b", status: "active", deadline: "2026-12-20", updated_at: "2026-10-13T12:00:00Z" }], error: null };
+    const failed = await loadStewardDesk(clientWith({ member_cases: cases, casework_deadlines: { data: null, error: { code: "57014", message: "statement timeout" } } }), { caseloadOnly: true });
+    expect(failed.caseClocksUnavailable).toBe(true);
+    // #14158: the case itself says its step deadlines were not read, so the
+    // meeting guide and a message to the member never call them absent.
+    expect(failed.caseload[0]).toMatchObject({ id: "case-1", stepDeadlinesUnread: true });
+    const read = await loadStewardDesk(clientWith({ member_cases: cases }), { caseloadOnly: true });
+    expect(read.caseClocksUnavailable).toBe(false);
+    expect(read.caseload[0]).not.toHaveProperty("stepDeadlinesUnread");
+    // The Member requests page opens the same case window and reads none of them.
+    const requests = await loadStewardDesk(clientWith({ member_cases: cases }), { requestsOnly: true });
+    expect(requests.caseClocksUnavailable).toBe(false);
+    expect(requests.caseload[0]).toMatchObject({ id: "case-1", stepDeadlinesUnread: true });
+  });
+
+  // Ledger 1570, #13812: with 101 active cases the step
+  // deadlines are read in two batches. When batch two fails, batch one's
+  // deadlines stay (case 0 keeps its Dec 11 step, not its Dec 30 case date),
+  // and the desk is told some could not load.
+  it("keeps the step deadlines of a batch that was read when another batch fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T15:00:00Z"));
+    const active = Array.from({ length: 101 }, (_, i) => ({ id: `case-${i}`, user_id: "member-b", status: "active", deadline: "2026-12-30", updated_at: "2026-10-13T12:00:00Z", time_zone: "America/New_York" }));
+    let caseReads = 0;
+    let clockReads = 0;
+    const client = clientWith({
+      member_cases: () => (caseReads++ === 0 ? { data: active, error: null } : { data: [], error: null }),
+      casework_deadlines: () => (clockReads++ === 0
+        ? { data: [{ case_id: "case-0", id: "step-1", label: "Step 2 reply", due_at: "2026-12-11T22:00:00Z", status: "active", time_zone: "America/New_York" }], error: null }
+        : { data: null, error: { code: "57014", message: "statement timeout" } }),
+    });
+    const desk = await loadStewardDesk(client, { caseloadOnly: true });
+    expect(clockReads).toBe(2);
+    expect(desk.caseClocksUnavailable).toBe(true);
+    expect(desk.caseload.filter((row) => row.stepDeadlinesUnread).map((row) => row.id)).toEqual(["case-100"]);
+    const first = desk.caseload.find((item) => item.id === "case-0");
+    expect(first.nextDeadline).toMatchObject({ dueOn: "2026-12-11" });
+    const last = desk.caseload.find((item) => item.id === "case-100");
+    expect(last.nextDeadline).toMatchObject({ dueOn: "2026-12-30" });
   });
 
   it("marks caseload names unavailable when the name lookup fails, instead of the generic Member", async () => {

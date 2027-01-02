@@ -303,7 +303,7 @@ describe("the widened words and forms still withhold what the minimizer exists t
     }
   });
 
-  it("widens the member question only: training and source text keep the stricter rules", () => {
+  it("widens the worker question only: training and source text keep the stricter rules", () => {
     for (const question of ORDINARY.filter((item) => /supervisor|paid|cancel|will |sick leave/u.test(item))) {
       expect(unchangedCompassTrainingText(question, 1200), question).toBeNull();
       expect(() => minimizeCompassEmbeddingSource(question), question).toThrow("Compass minimization failed");

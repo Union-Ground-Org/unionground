@@ -1,0 +1,87 @@
+{
+  "note": "#8359 fixture classes (handoff from: functions whose body needs a fixture the proof did not hold. Each probe gives the arguments a permitted persona needs to reach the body.",
+  "functions": {
+    "authorize_issue_intelligence_digest_ai(p_selected_hat text, p_digest_id uuid)": {
+      "reason": "Organization staff wearing the administrator hat authorize a Compass summary of their organization's stored weekly issue digest, with both held digest switches released for the call; another organization's digest is refused like a missing one.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_digest_id": "@b8359d__issueDigest"
+      },
+      "release": [
+        "features.intelligence.weekly_digest",
+        "features.intelligence.weekly_digest_ai"
+      ]
+    },
+    "casework_add_management_addendum(p_entry_id uuid, p_body text)": {
+      "reason": "Case staff add a correction addendum to a management behavior entry logged on the variant's own case; another world's entry is refused like a missing one.",
+      "arguments": {
+        "p_entry_id": "@b8359m__managementEntry",
+        "p_body": "Fictional NI addendum"
+      }
+    },
+    "casework_scan_retaliation_patterns(p_chapter_id text)": {
+      "reason": "A chapter coordinator scans their chapter for retaliation patterns under the trusted-write ticket the per-call setup stages the product's way (the maintainers, Dec 7, 8:23 PM ET); another chapter is refused like a missing one.",
+      "arguments": {
+        "p_chapter_id": "$chapterId"
+      }
+    },
+    "casework_submit_retaliation_report(p_case_id uuid, p_incident_at timestamp with time zone, p_management_person text, p_protected_activity text, p_adverse_action text, p_requested_support text, p_idempotency_key uuid)": {
+      "reason": "A member submits an encrypted retaliation report on their own case under the trusted-write ticket the per-call setup stages the product's way (the maintainers, Dec 7, 8:23 PM ET); another member's case is refused like a missing one.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_incident_at": "2026-11-15T15:00:00+00:00",
+        "p_management_person": "[encrypted]",
+        "p_protected_activity": "[encrypted]",
+        "p_adverse_action": "[encrypted]",
+        "p_requested_support": null,
+        "p_idempotency_key": "c0000000-0000-4000-8000-00000000f8a1"
+      }
+    },
+    "casework_withdraw_retaliation_report(p_report_id uuid, p_reason text)": {
+      "reason": "A member withdraws their own submitted retaliation report (submitted and ticketed for this call only by the per-call setup, the product's way; the maintainers, Dec 7, 8:23 PM ET); another report is refused like a missing one.",
+      "arguments": {
+        "p_report_id": "@b8359r__withdrawReport",
+        "p_reason": "[encrypted]"
+      }
+    },
+    "claim_chapter_leadership(p_chapter_id text)": {
+      "reason": "A member of an old chapter of their organization whose leaders have all gone claims its leadership (the chapter is joined and selected for this call only, by the per-call setup); another chapter is refused like any chapter but the caller's own.",
+      "arguments": {
+        "p_chapter_id": "@b8359l__leadershipChapter"
+      }
+    },
+    "create_dues_checkout_reservation(p_obligation_id uuid, p_idempotency_key text)": {
+      "reason": "The member retries the checkout they already opened for their own obligation under the same key and gets that reservation back; another organization's obligation is refused like a missing one.",
+      "arguments": {
+        "p_obligation_id": "@b8359d__obligation",
+        "p_idempotency_key": "ni-8359-dues-checkout-replay"
+      }
+    },
+    "create_event_from_member_message(p_message_id uuid, p_event_id text, p_title text, p_starts_at timestamp with time zone, p_location text, p_summary text, p_check_in_code text)": {
+      "reason": "An organization administrator turns a message of their own conversation into a chapter meeting under a fixed id; the call rolls back, so the id stays free. Another organization's message is refused like a missing one.",
+      "arguments": {
+        "p_message_id": "@b8359m__adminMessage",
+        "p_event_id": "ni-8359-evt-from-message",
+        "p_title": "Fictional NI meeting from a message",
+        "p_starts_at": "2026-12-01T15:00:00+00:00",
+        "p_location": "Fictional hall",
+        "p_summary": "Fictional meeting from a message summary",
+        "p_check_in_code": null
+      }
+    },
+    "execute_organization_automation_run(p_run_id uuid, p_confirmation text)": {
+      "reason": "An organization automation approver executes a fresh preview of an active, approved definition of their organization with its exact phrase while automation is enabled; no source qualifies, so the run completes as no_op and is rolled back. Another organization's run is refused like a missing one.",
+      "arguments": {
+        "p_run_id": "@b8359c__executeRun",
+        "p_confirmation": "RUN B8359C00"
+      }
+    },
+    "undo_my_learning_action(p_entry_id uuid, p_expected_version integer)": {
+      "reason": "A member undoes their own simulated practice action (version 1) while their organization's learning period runs; the period and the entry exist only for this call (per-call setup).",
+      "arguments": {
+        "p_entry_id": "@b8359l__entry",
+        "p_expected_version": 1
+      }
+    }
+  }
+}

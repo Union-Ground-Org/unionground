@@ -18,3 +18,18 @@ export function withLoadDeadline(work, timeoutMs = SHELL_LOAD_DEADLINE_MS) {
     }),
   ]).finally(() => globalThis.clearTimeout(timer));
 }
+
+// A desk read that may take a read started before the desk mounted
+// applies its own deadlines (the started read's wait, then a full one for the
+// desk's own read), so useDesk must not cut it short with a second clock that
+// started at the take. Such a read is marked; an unmarked one keeps useDesk's.
+const OWNS_LOAD_DEADLINE = Symbol("ownsLoadDeadline");
+
+export function markOwnsLoadDeadline(promise) {
+  promise[OWNS_LOAD_DEADLINE] = true;
+  return promise;
+}
+
+export function ownsLoadDeadline(work) {
+  return Boolean(work && work[OWNS_LOAD_DEADLINE] === true);
+}

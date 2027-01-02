@@ -12,7 +12,8 @@ afterEach(() => { loader?.dispose(); loader = null; });
 
 function harness() {
   const tables = {
-    member_conversations: [{ id: "conv-1", title: "Chapter steward", initials: "CS", counterpart_role: "steward", created_at: "2026-07-01T00:00:00Z", updated_at: "2026-07-12T10:00:00Z" }],
+    member_conversation_summaries: [{ conversation_id: "conv-1", unread_count: 1 }],
+    member_conversations: [{ id: "conv-1", user_id: "member-1", title: "Chapter steward", initials: "CS", counterpart_role: "steward", created_at: "2026-07-01T00:00:00Z", updated_at: "2026-07-12T10:00:00Z" }],
     member_messages: [{ id: "m1", conversation_id: "conv-1", sender_kind: "steward", sender_name: "Chapter steward", body: "Hello", created_at: "2026-07-12T10:00:00Z", read_at: null }],
     chapter_documents: [{ id: "doc-1", title: "Overtime policy", document_type: "policy", status: "published" }],
   };
@@ -86,7 +87,7 @@ it("changes nothing when the share returns no message", async () => {
 it("the App's member messaging api routes sendResource through that share (source check)", () => {
   const source = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   const api = source.slice(source.indexOf("const sessionMessagingApi = {"));
-  expect(api.slice(0, api.indexOf("loadTaskLanding:"))).toMatch(/sendResource: \(conversationId, documentId, body\) => memberOperation\.run\(\(\) => shareAndConfirmResource\(\{/);
+  expect(api.slice(0, api.indexOf("loadTaskLanding:"))).toMatch(/sendResource: \(conversationId, documentId, body, operationKey\) => memberOperation\.run\(\(\) => shareAndConfirmResource\(\{/);
 });
 
 it("builds rows with the member's own text and a fallback sender, and does nothing without a loader", () => {
@@ -98,4 +99,20 @@ it("builds rows with the member's own text and a fallback sender, and does nothi
   confirmSharedResource({ confirmRows: (resource, apply) => calls.push([resource, apply([{ id: "shared-2" }, { id: "other", message_id: "x" }])]) }, rows);
   expect(calls.map(([resource]) => resource)).toEqual(["table:member_messages", "table:member_message_resources"]);
   expect(calls[0][1].filter((row) => row.id === "shared-2")).toHaveLength(1);
+});
+
+// #15782: the first share was saved and its answer lost; the page read it again,
+// with a reaction and a later reply, before the person sent it once more.
+it("a share sent again keeps the row that was already read, in its place", async () => {
+  const tables = harness();
+  const saved = { id: "shared-9", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "Shared resource", created_at: "2026-07-12T11:00:00Z", read_at: null };
+  tables.member_messages.push(saved, { ...saved, id: "later", sender_kind: "steward", body: "Thanks", created_at: "2026-07-12T12:00:00Z" });
+  tables.member_message_resources = [{ id: "link-9", message_id: "shared-9", document_id: "doc-1", created_at: "2026-07-12T11:00:00Z" }];
+  await loader.loadRoute("messages");
+  const before = { id: "conv-1", preview: "Thanks", dateLabel: "Jul 12", messages: [{ ...saved, reactions: ["thumbs_up"], saved: true }, { id: "later", body: "Thanks" }] };
+  let open = before;
+  await shareAndConfirmResource({ send: async () => ({ messageId: "shared-9" }), loader, patchConversation: (_id, fn) => { open = fn(open); }, userId: "member-1", senderName: "Member", documents: [], formatDate: () => "today" }, "conv-1", "doc-1", "", "key-1");
+  expect(open).toEqual(before);
+  expect(conversation(await loader.loadRoute("messages")).messages.map((message) => [message.id, message.created_at])).toEqual([
+    ["m1", "2026-07-12T10:00:00Z"], ["shared-9", "2026-07-12T11:00:00Z"], ["later", "2026-07-12T12:00:00Z"]]);
 });

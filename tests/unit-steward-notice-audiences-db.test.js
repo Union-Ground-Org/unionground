@@ -8,6 +8,7 @@ import {sourceTransactionProblem} from '../scripts/hosted-migration-apply-runner
 import {assertDisposableProofUrl} from '../scripts/run-required-db-proofs.mjs';
 
 const sql=loadMigrationSql('unit_steward_notice_audiences');
+const archiveSql=loadMigrationSql('archive_member_broadcasts');
 describe('unit notice migration contract',()=>{
   it('passes the real hosted transaction guard',()=>{
     expect(sourceTransactionProblem(sql)).toBeNull();
@@ -33,12 +34,34 @@ describe('unit notice migration contract',()=>{
       // whole installed definition is exactly this one.
       const definitionMd5=createHash('md5').update(definition).digest('hex');
       const keyed=loadMigrationSql('notice_publish_idempotency_key').includes(`is distinct from '${definitionMd5}' then\n    raise exception 'unreviewed predecessor: ${name}'`);
-      if(!later&&!eastern&&!keyed)expect(entry?.bodyMd5,name).toBe(definitionMd5);
+      const archived=archiveSql.includes(`'${definitionMd5}'`);
+      // #9491 S4 (notice_audiences_follow_group_chain) replaces the audience readers
+      // behind a check that the stored body is exactly this one.
+      const grouped=loadMigrationSql('notice_audiences_follow_group_chain').includes(`is distinct from '${bodyMd5}' then\n    raise exception 'unreviewed predecessor: ${name}(`);
+      if(!later&&!eastern&&!keyed&&!archived&&!grouped)expect(entry?.bodyMd5,name).toBe(definitionMd5);
       if(['public.publish_member_broadcast','public.publish_chapter_office_notice','public.retract_member_broadcast'].includes(name)){
         const lock=definition.indexOf('perform private.lock_case_graph(');
         expect(lock,name).toBeGreaterThanOrEqual(0);
         expect(lock,name).toBeLessThan(definition.indexOf('declare'));
       }
+    }
+  });
+  it('pins the archive migration’s installed replacements without SQL terminators', () => {
+    const contract = JSON.parse(readFileSync(new URL('../scripts/db-contract.json', import.meta.url), 'utf8'));
+    const definitions = [...archiveSql.matchAll(/(CREATE OR REPLACE FUNCTION (public\.[a-z_]+)\([\s\S]*?\$function\$);/g)];
+    expect(definitions.map(([, , name]) => name)).toEqual([
+      'public.retract_member_broadcast', 'public.list_steward_broadcasts', 'public.list_my_member_notices',
+    ]);
+    const grouped = loadMigrationSql('notice_audiences_follow_group_chain');
+    // #15018 replaces retract_member_broadcast behind a check of its catalog md5.
+    const chapterless = loadMigrationSql('regional_rep_without_profile_chapter_posts_regional_notice');
+    for (const [, definition, name] of definitions) {
+      if (chapterless.includes(`raise exception 'unreviewed predecessor: ${name}(`)) continue;
+      const entry = contract.functions.find((row) => row.sig.startsWith(`${name}(`));
+      // #9491 S4 replaces two of them behind a check that the stored body is exactly this one.
+      const body = definition.slice(definition.indexOf('$function$') + '$function$'.length, definition.lastIndexOf('$function$'));
+      if (grouped.includes(`is distinct from '${createHash('md5').update(body).digest('hex')}' then\n    raise exception 'unreviewed predecessor: ${name}(`)) continue;
+      expect(entry?.bodyMd5, name).toBe(createHash('md5').update(`${definition}\n`).digest('hex'));
     }
   });
   it('keeps the new authorization helper private and preserves recipient filtering',()=>{
@@ -154,6 +177,55 @@ live('unit-steward notices on an owned rollback database',()=>{
     }
   });
 
+  it('archives a sent notice and restores only its original audience and receipts, with no queued resend', async () => {
+    const id = (await publish(f.unitA)).broadcastId;
+    const managed = async (archived) => (await one('select public.list_manageable_member_broadcasts($1,20,null,null) v', [archived])).notices;
+    const recipientRows = async () => (await db.query('select id from public.member_broadcasts where id=$1', [id])).rows;
+    const deliveryRows = async () => (await db.query(`select recipient_user_id, state, last_error_code
+      from public.engagement_delivery_outbox where source_kind='broadcast' and source_id=$1 order by recipient_user_id`, [id])).rows;
+    await as('a');
+    await db.query('insert into public.member_broadcast_receipts(broadcast_id,user_id) values($1,$2)', [id, f.people.a.id]);
+    await owner();
+    const before = await deliveryRows();
+    expect(before).toHaveLength(2);
+    await as('steward');
+    expect((await one('select public.retract_member_broadcast($1) v', [id])).retracted).toBe(true);
+    expect(await managed(true)).toContainEqual(expect.objectContaining({ id, retractedAt: expect.any(String) }));
+    expect(await managed(false)).toEqual([]);
+    expect((await one('select public.list_my_member_notices() v')).notices.some((notice) => notice.id === id)).toBe(false);
+    expect((await db.query("select id from public.list_steward_broadcasts('all') where id=$1", [id])).rows).toEqual([]);
+    for (const name of ['a', 'b', 'foreign']) {
+      await as(name);
+      expect(await recipientRows()).toEqual([]);
+      expect(await managed(true)).toEqual([]);
+      await denied('select public.restore_member_broadcast($1)', [id]);
+    }
+    await as('steward', 'aal1');
+    await denied('select public.restore_member_broadcast($1)', [id]);
+    await denied('select public.list_manageable_member_broadcasts(true,20,null,null)');
+    await owner();
+    expect(await one('select archived_by v from public.member_broadcasts where id=$1', [id])).toBe(f.people.steward.id);
+    await as('lead');
+    expect(await managed(true)).toContainEqual(expect.objectContaining({ id }));
+    expect((await one('select public.restore_member_broadcast($1) v', [id])).restored).toBe(true);
+    expect(await managed(true)).toEqual([]);
+    expect(await managed(false)).toContainEqual(expect.objectContaining({ id, retractedAt: null, readCount: null, audienceCount: null }));
+    await denied('select public.get_member_notice_receipts($1)', [id]);
+    await as('a');
+    expect(await recipientRows()).toEqual([{ id }]);
+    await as('b');
+    expect(await recipientRows()).toEqual([]);
+    expect((await managed(false)).some((notice) => notice.id === id)).toBe(false);
+    await as('foreign');
+    expect((await managed(false)).some((notice) => notice.id === id)).toBe(false);
+    await as('steward');
+    expect((await one('select public.list_my_member_notices() v')).notices).toContainEqual(expect.objectContaining({ id, retractedAt: null, readCount: 1, audienceCount: 2 }));
+    expect(await managed(false)).toContainEqual(expect.objectContaining({ id, retractedAt: null, readCount: 1, audienceCount: 2 }));
+    await owner();
+    expect(await deliveryRows()).toEqual(before.map((row) => ({ ...row, state: 'suppressed', last_error_code: 'skipped_broadcast_archived' })));
+    expect(await one('select archived_by v from public.member_broadcasts where id=$1', [id])).toBeNull();
+  });
+
   it('revokes former-unit receipt access, but the author can still retract a former-unit notice',async()=>{
     const id=(await publish(f.unitA)).broadcastId;
     expect((await one('select public.retract_member_broadcast($1) v',[id])).retracted).toBe(true);
@@ -162,6 +234,8 @@ live('unit-steward notices on an owned rollback database',()=>{
     await one("select public.set_member_access_role($1,$2,'steward',true,$3,null) v",[f.people.steward.id,f.chapter,f.unitB]);
     await as('steward');
     await denied('select public.get_member_notice_receipts($1)',[retained]);
+    const managed=(await one('select public.list_manageable_member_broadcasts(false,20,null,null) v')).notices;
+    expect(managed).toContainEqual(expect.objectContaining({ id: retained, readCount: null, audienceCount: null }));
     expect(await one('select public.get_broadcast_read_counts_for($1) v',[[retained]])).toEqual([]);
     // ruling on (#8713): retraction follows authorship.
     expect((await one('select public.retract_member_broadcast($1) v',[retained])).retracted).toBe(true);
@@ -323,6 +397,34 @@ live('unit-steward notices on an owned rollback database',()=>{
     const id=(await one("select public.publish_chapter_office_notice($1,'Fictional chapter notice','Body','en',null,null) v",[f.chapter])).broadcastId;
     await owner();
     expect((await db.query('select audience_scope,access_unit_id from public.member_broadcasts where id=$1',[id])).rows[0]).toEqual({audience_scope:'chapter',access_unit_id:null});
+  });
+
+  it('grants only the enabled coordinator audience, even with another office',async()=>{
+    const person=f.people.legacy.id;
+    const office=()=>one('select public.get_chapter_office_access() v');
+    const assign=async(unit)=>{
+      await as('admin');
+      await one("select public.set_member_access_role($1,$2,'coordinator',true,$3,null) v",[person,f.chapter,unit]);
+      await as('legacy');
+    };
+    await assign(null);
+    expect((await office()).coordinatorUnscopedNotices).toBe(true);
+    expect((await publish(null)).broadcastId).toBeTruthy();
+    await denied("select public.publish_member_broadcast('Fictional','Body','en','organization')");
+    await assign(f.unitA);
+    expect((await office()).coordinatorUnscopedNotices).toBe(false);
+    expect((await publish(f.unitA)).broadcastId).toBeTruthy();
+    await denied("select public.publish_chapter_office_notice($1,'Fictional','Body','en',$2,null)",[f.chapter,f.unitB]);
+    await denied("select public.publish_member_broadcast('Fictional','Body','en','chapter')");
+    await as('admin');
+    await one("select public.set_chapter_role_capability($1,'coordinator','notices',false) v",[f.chapter]);
+    await as('legacy');
+    expect((await office()).notices).toBe(false);
+    await denied("select public.publish_chapter_office_notice($1,'Fictional','Body','en',$2,null)",[f.chapter,f.unitA]);
+    await as('admin');
+    await one("select public.set_member_access_role($1,$2,'secretary',true,null,null) v",[person,f.chapter]);
+    await as('legacy');
+    expect(await office()).toMatchObject({unscopedNotices:true,coordinatorUnscopedNotices:false});
   });
 
   it('keeps the current MFA requirement',async()=>{

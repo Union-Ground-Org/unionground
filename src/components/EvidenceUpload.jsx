@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { BusyButton, BusyInput } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { isHeicUpload, normalizeUploadFile } from "../lib/heicNormalization.js";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { isStepUpRequired } from "../lib/sessionRestriction.js";
+import { isRequestTimeoutError, isUnconfirmedWrite } from "../lib/outbox.js";
+import { EvidenceUploadPracticeContext } from "../lib/evidenceUploadPractice.js";
+import { uploadPracticeErrorKey, UPLOAD_PRACTICE_NOTICE_KEY } from "../lib/attachmentPracticeHint.js";
 import {
   EVIDENCE_UPLOAD_ACCEPT,
   evidenceUploadText,
@@ -17,6 +21,7 @@ import {
   validatePreparedUpload,
 } from "../lib/evidenceUpload.js";
 import "./EvidenceUpload.css";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // PICKING A FILE IS NOT UPLOADING IT.
 //
@@ -64,9 +69,20 @@ function notify(callback, value) {
  * @param {string|number} [props.scopeKey] Identity of the entity being attached
  *   to. A change discards the staged file and makes every in-flight result land
  *   on the floor.
+ * @param {boolean} [props.practiceOnly] Practice without calling the upload handler.
+ * @param {boolean} [props.holdUnconfirmedRetry] Require checking the case before sending again
+ *   when the upload lacks both a decision and a safe reconciliation action.
+ * @param {boolean} [props.showUnconfirmedWrite] Show check-first guidance when
+ *   the connection drops before the upload provides a reconciliation action.
  */
-export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange, scopeKey }) {
-  const { lang } = useLang();
+export function EvidenceUpload({ practiceOnly = false, ...props }) {
+  const practiceScope = useContext(EvidenceUploadPracticeContext);
+  // A different demo identity owns a new picker and a new practice result.
+  return <ScopedEvidenceUpload key={practiceScope} {...props} practice={practiceOnly || practiceScope !== null} />;
+}
+
+function ScopedEvidenceUpload({ onUpload, disabled = false, label, onBusyChange, scopeKey, showUnconfirmedWrite = false, holdUnconfirmedRetry = false, practice }) {
+  const { lang, t } = useLang();
   const text = useCallback((key, vars) => evidenceUploadText(lang, key, vars), [lang]);
 
   const headingId = useId();
@@ -97,14 +113,18 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
   // React commits the uploading stage.
   const busyWriteRef = useRef(new Set());
   const permanent = uploadErrorIsPermanent(errorToken);
+  const checkFirst = holdUnconfirmedRetry && errorToken === "unconfirmed";
 
   const busyCallback = useRef(onBusyChange);
   // Declared before the reporting effect so the two always run in this order on
   // the same commit: a host that passes a fresh arrow every render still gets
   // the current one called.
-  useEffect(() => { busyCallback.current = onBusyChange; }, [onBusyChange]);
+  useLayoutEffect(() => { busyCallback.current = onBusyChange; }, [onBusyChange]);
   const reportedBusy = useRef(false);
-  useEffect(() => {
+  // Before paint, not after it: the host locks this panel's own buttons from
+  // this report, so a late "finished" would show Upload or Try again still
+  // locked, and a press in that moment would be ignored in silence.
+  useLayoutEffect(() => {
     if (reportedBusy.current === busy) return;
     reportedBusy.current = busy;
     notify(busyCallback.current, busy);
@@ -133,9 +153,15 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
     return generation.current;
   }, [revokePreview]);
 
+  // The scope this panel last reset for. A fresh panel has nothing to drop,
+  // and its mount effect can run after a file was already picked (a picker
+  // that appears from an async check), which would silently drop that pick.
+  const resetScopeKey = useRef(scopeKey);
   useEffect(() => {
     // The host pointed this panel at a different entity. Whatever was staged
     // belonged to the previous one.
+    if (Object.is(resetScopeKey.current, scopeKey)) return;
+    resetScopeKey.current = scopeKey;
     discard();
     setStage("idle");
     setErrorToken(null);
@@ -227,8 +253,15 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
   // The lock is held per entity (record 8435): a re-scoped panel can upload to
   // the new entity at once, while the entity whose upload is still running
   // refuses a second one, also after the panel leaves it and comes back.
-  const upload = useCallback(() => runBusyWrite(busyWriteRef, `upload:${scopeKey ?? ""}`, async () => {
-    if (!selection || busy || permanent) return;
+  const upload = useCallback((trigger) => runBusyWrite(busyWriteRef, `upload:${scopeKey ?? ""}`, async () => {
+    if (!selection || busy || permanent || checkFirst) return;
+    if (practice) {
+      // Practice removes the Upload button; keep the visitor in the picker.
+      if (trigger.ownerDocument.activeElement === trigger) inputRef.current?.focus();
+      discard();
+      setStage("practiced");
+      return;
+    }
     // NOT a new generation: the staged file stays valid, and this upload claims
     // the generation it was staged under. A `disabled` flip from the host's own
     // onBusyChange therefore cannot reach it.
@@ -249,14 +282,31 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
       });
     } catch (error) {
       if (generation.current !== request) return;
+      if (uploadPracticeErrorKey(error)) {
+        discard();
+        setStage("practiced");
+        return;
+      }
       // The selection and the edited name are kept: a retryable failure is
       // retried from here, and a permanent one still shows which file was
       // refused until a different file is chosen.
       setStage("staged");
-      setErrorToken(uploadErrorToken(error));
-      if (typeof error?.retryUpload === "function") {
+      if (error?.code === "expired" || error?.hint === "private-upload-expired") {
+        setErrorToken("expired");
+        setSelection((current) => current === selection ? { ...current, attemptFile: null, retryUpload: null, registrationRetry: false } : current);
+        return;
+      }
+      const canReconcile = typeof error?.retryUpload === "function";
+      const uploadToken = uploadErrorToken(error);
+      if (isStepUpRequired(error)) setErrorToken("stepUp");
+      else setErrorToken(!canReconcile && ((showUnconfirmedWrite && isUnconfirmedWrite(error))
+        || (holdUnconfirmedRetry && !uploadErrorIsPermanent(uploadToken)
+          && (isUnconfirmedWrite(error) || isRequestTimeoutError(error) || error?.status === 0 || error?.status >= 500)))
+        ? "unconfirmed"
+        : uploadToken);
+      if (canReconcile) {
         setSelection((current) => current === selection
-          ? { ...current, attemptFile: file, retryUpload: error.retryUpload }
+          ? { ...current, attemptFile: file, retryUpload: error.retryUpload, registrationRetry: uploadToken === "registrationUnconfirmed" }
           : current);
       }
       return;
@@ -264,9 +314,12 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
     if (generation.current !== request) return;
     discard();
     setStage("done");
-  }), [selection, stem, busy, permanent, onUpload, discard, scopeKey]);
+  }), [selection, stem, busy, permanent, checkFirst, practice, onUpload, discard, scopeKey, showUnconfirmedWrite, holdUnconfirmedRetry]);
 
-  const stageText = stage === "idle" ? "" : text(`evidenceUpload.stage.${stage}`);
+  const stageCopy = stage === "staged" && practice ? "stagedPractice" : stage;
+  const stageText = stage === "practiced" ? t(UPLOAD_PRACTICE_NOTICE_KEY) : stage === "idle" ? "" : text(`evidenceUpload.stage.${stageCopy}`);
+  const resumesUploadCheck = selection?.retryUpload && !selection.registrationRetry;
+  const errorCopyToken = resumesUploadCheck && !permanent && errorToken !== "rateLimited" && errorToken !== "stepUp" ? "reconcile" : errorToken;
   const finalName = selection ? uploadFinalName(selection.file, stem) : "";
   const extension = selection ? splitUploadName(selection.file.name).extension : "";
 
@@ -276,7 +329,7 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
       <li>{text("evidenceUpload.formats")}</li>
       <li>{text("evidenceUpload.size")}</li>
       <li>{text("evidenceUpload.conversion")}</li>
-      <li>{text("evidenceUpload.inspection")}</li>
+      <li>{text(practice ? "evidenceUpload.practice" : "evidenceUpload.inspection")}</li>
     </ul>
     <div className="evidence-upload__pick">
       <label className="evidence-upload__pick-label" htmlFor={fileId}>
@@ -295,9 +348,10 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
     </div>
     {/* Mounted at all times: a live region added to the DOM alongside its first
         message is not announced by every screen reader. */}
-    <p className="evidence-upload__stage" role="status" aria-live="polite">{stageText}</p>
+    <SpokenMessage className="evidence-upload__stage">{stageText}</SpokenMessage>
     {errorToken && <div className="evidence-upload__error" role="alert">
-      <p>{text(`evidenceUpload.error.${selection?.retryUpload && !permanent && errorToken !== "rateLimited" ? "reconcile" : errorToken}`)}</p>
+      <p>{errorCopyToken === "stepUp" ? t("stepUp.notice") : errorCopyToken === "expired" ? t("privateUpload.expired")
+        : errorCopyToken === "unconfirmed" ? t("offline.unconfirmed") : text(`evidenceUpload.error.${errorCopyToken}`)}</p>
       {permanent && <p>{text("evidenceUpload.permanent")}</p>}
     </div>}
     {selection && <div className="evidence-upload__staged">
@@ -350,16 +404,16 @@ export function EvidenceUpload({ onUpload, disabled = false, label, onBusyChange
         </p>}
       </div>
       <div className="evidence-upload__actions">
-        {!permanent && <BusyButton
+        {!permanent && !checkFirst && <BusyButton
           type="button"
           className="dialog-primary evidence-upload__upload"
-          pending={busy} disabled={disabled}
-          onClick={() => void upload()}
+          pending={busy || disabled}
+          onClick={(event) => void upload(event.currentTarget)}
         >{selection.retryUpload ? text("evidenceUpload.reconcile") : errorToken ? text("evidenceUpload.retry") : text("evidenceUpload.upload")}</BusyButton>}
         <BusyButton
           type="button"
           className="dialog-secondary evidence-upload__cancel"
-          pending={busy} disabled={disabled}
+          pending={busy || disabled}
           onClick={cancel}
         >{text("evidenceUpload.cancel")}</BusyButton>
       </div>

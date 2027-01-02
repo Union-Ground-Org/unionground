@@ -26,20 +26,42 @@ const UNLABELED_TIME_FORMATTER = [
   { selector: "MemberExpression[computed=true][property.value='formatDateTime']", message: UNLABELED_TIME_MESSAGE },
 ];
 
-// UX-UG-TIMES-SHOWN-WITHOUT-A-ZONE-AND-IN-SEVERAL-FORMATS-20261122
-// (#9530): the bare stamp, dateTimeFormat(lang) with no options or a Date's
-// toLocaleString() with no arguments, printed "21/8/2025, 1:00:00 p. m."
+// UX-UG-TIMES-SHOWN-WITHOUT-A-ZONE-AND-IN-SEVERAL-FORMATS-20261122: the bare stamp, dateTimeFormat(lang) with no options or a Date's
+// toLocaleString with no arguments, printed "21/8/2025, 1:00:00 p. m."
 // with seconds and no zone on the Casework hub and the Admin desks. The
-// selectors are syntax only: they catch dateTimeFormat(x).format(...) and
-// new Date(...).toLocaleString(). A Date held in a variable and then
-// .toLocaleString() is not caught, and a zero-argument toLocaleString() on
-// any value is not refused, because that would also refuse number formatting.
+// A locale alone still prints the browser's full default stamp. Check known
+// dates and formatters (including local const bindings), not number formatters
+// or receivers whose type and initializer are unknown.
 const BARE_STAMP_MESSAGE =
   "A bare date-and-time stamp shows seconds and no zone. Use formatGroupMoment (a moment) or formatCalendarDay (a day) from src/lib/i18n/zonedDates.js.";
 const BARE_STAMP = [
   { selector: "CallExpression[callee.property.name='format'][callee.object.type='CallExpression'][callee.object.callee.name='dateTimeFormat'][callee.object.arguments.length<2]", message: BARE_STAMP_MESSAGE },
-  { selector: "CallExpression[callee.property.name='toLocaleString'][arguments.length=0][callee.object.type='NewExpression'][callee.object.callee.name='Date']", message: BARE_STAMP_MESSAGE },
+  { selector: "CallExpression[callee.property.name='toLocaleString'][arguments.length<2][callee.object.type='NewExpression'][callee.object.callee.name='Date']", message: BARE_STAMP_MESSAGE },
 ];
+const bareStampBindings = {
+  meta: { schema: [] },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const { callee, arguments: args } = node;
+        if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier" || callee.computed) return;
+        const method = callee.property.name;
+        if (method !== "format" && (method !== "toLocaleString" || args.length >= 2)) return;
+        let variable;
+        for (let scope = context.sourceCode.getScope(node); scope && !variable; scope = scope.upper) {
+          variable = scope.set.get(callee.object.name);
+        }
+        const binding = variable?.defs[0];
+        if (binding?.parent?.kind !== "const") return;
+        const init = binding.node.init;
+        if ((method === "toLocaleString" && init?.type === "NewExpression" && init.callee.name === "Date")
+          || (method === "format" && init?.type === "CallExpression" && init.callee.name === "dateTimeFormat" && init.arguments.length < 2)) {
+          context.report({ node, message: BARE_STAMP_MESSAGE });
+        }
+      },
+    };
+  },
+};
 
 export default [
   {
@@ -78,13 +100,14 @@ export default [
         ecmaFeatures: { jsx: true },
       },
     },
-    plugins: { "react-hooks": reactHooks },
+    plugins: { "react-hooks": reactHooks, "ug-dates": { rules: { "no-bare-stamp-binding": bareStampBindings } } },
     rules: {
       ...js.configs.recommended.rules,
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
       "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "no-restricted-syntax": ["error", ...UNLABELED_TIME_FORMATTER, ...BARE_STAMP],
+      "ug-dates/no-bare-stamp-binding": "error",
     },
   },
 

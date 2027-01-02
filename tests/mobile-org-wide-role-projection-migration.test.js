@@ -26,7 +26,8 @@ describe("mobile organization-wide staff role projection", () => {
   it("projects organization-wide roles alongside chapter-scoped roles for each active membership", () => {
     const body = latestFunctionBody("get_my_chapter_memberships");
 
-    expect(body).toContain("from public.member_role_chapters rc");
+    expect(body).toContain("from private.effective_chapter_roles rc");
+    expect(body).toContain("from public.organization_role_grants g");
     expect(body).toContain("from public.member_roles r");
     expect(body).toContain("r.chapter_id is null");
     expect(body).toContain("r.user_id = m.user_id");

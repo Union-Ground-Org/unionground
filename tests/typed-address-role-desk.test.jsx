@@ -42,6 +42,36 @@ function reload(path, roles) {
 const refusals = () => [...document.querySelectorAll("[data-staff-route-refusal] p")].map((node) => node.textContent);
 
 describe("a typed or reloaded staff address", () => {
+  it.each(["steward", "coordinator", "advisor", "vp", "member"])(
+    "keeps the %s hat when opening an older personal Workload submission by URL",
+    async (hat) => {
+      writeActingHat(OWN_ID, hat);
+      arrive("/m/workload/history", hat === "member" ? [] : [hat]);
+      expect(await screen.findByText("covered a colleague's caseload")).toBeVisible();
+      expect(window.location.pathname).toBe("/m/workload/history");
+      expect(readActingHat()).toEqual({ userId: OWN_ID, hat });
+    },
+  );
+
+  it("opens personal Workload history from the President's rail", async () => {
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: query === "(min-width: 1024px)",
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    try {
+      writeActingHat(OWN_ID, "vp");
+      arrive("/m/vp", ["vp"]);
+      const historyLink = await screen.findByRole("link", { name: "Workplace log" });
+      expect(historyLink).toHaveAttribute("href", "/m/workload/history");
+      fireEvent.click(historyLink);
+      expect(await screen.findByText("covered a colleague's caseload")).toBeVisible();
+      expect(window.location.pathname).toBe("/m/workload/history");
+      expect(readActingHat()).toEqual({ userId: OWN_ID, hat: "vp" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["/m/tasks"],
     ["/m/campaigns"],
@@ -66,6 +96,16 @@ describe("a typed or reloaded staff address", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/m"));
     expect(refusals()).toEqual(["Tasks opens from your Campaign chair desk. Switch to Campaign chair and it opens there."]);
     expect(readActingHat()).toEqual({ userId: OWN_ID, hat: "member" });
+  });
+
+  it("omits the excluded membership card without changing the worn hat", async () => {
+    writeActingHat(OWN_ID, "steward");
+    arrive("/m/guide", ["steward"]);
+    expect(await screen.findByRole("heading", { name: "Site guide" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Worker card" })).toBeNull();
+    expect(window.location.pathname).toBe("/m/guide");
+    expect(readActingHat()).toEqual({ userId: OWN_ID, hat: "steward" });
+    expect(refusals()).toEqual([]);
   });
 
   // UX-UG-STAFF-LINKS-FROM-WRONG-DESK-LAND-ON-HOME-OR-OVERVIEW-20261111:
@@ -107,7 +147,7 @@ describe("a typed or reloaded staff address", () => {
     expect(readActingHat()).toEqual({ userId: OWN_ID, hat: "admin" });
   });
 
-  it("omits the excluded membership card without changing the worn hat", async () => {
+  it("opens the membership card from the Site guide under Member when Steward is worn", async () => {
     writeActingHat(OWN_ID, "steward");
     arrive("/m/guide", ["steward"]);
     expect(await screen.findByRole("heading", { name: "Site guide" })).toBeInTheDocument();
@@ -130,6 +170,31 @@ describe("a typed or reloaded staff address", () => {
     expect(await screen.findByRole("heading", { name: PHONE_HOME_GREETING })).toBeInTheDocument();
     await waitFor(() => expect(window.location.pathname).toBe("/m"));
     expect(refusals()).toEqual(["The Admin desk needs the Admin role, so Home opened instead."]);
+  });
+
+  it("keeps a desk chosen from the Desks entrance after a reload and a typed address", async () => {
+    arrive("/m", ["coordinator"]);
+    const desks = screen.getByRole("navigation", { name: "Desks" });
+    fireEvent.click(within(desks).getByRole("button", { name: "Campaign lead" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/m/coordinator"));
+    await waitFor(() => expect(readActingHat()).toEqual({ userId: OWN_ID, hat: "coordinator" }));
+
+    // A page Member could also open keeps the worn Coordinator hat.
+    reload("/m/settings/notifications", ["coordinator"]);
+    expect(await screen.findByRole("switch", { name: "Campaign work" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/m/settings/notifications");
+    expect(readActingHat()).toEqual({ userId: OWN_ID, hat: "coordinator" });
+
+    // A typed shared tool opens under the hat the person chose.
+    reload("/m/tasks", ["coordinator"]);
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/m/tasks");
+    expect(refusals()).toEqual([]);
+
+    // Phone Home under a staff hat is that desk's card home, not Member Home.
+    reload("/m", ["coordinator"]);
+    const reloadedDesks = await screen.findByRole("navigation", { name: "Desks" });
+    expect(within(reloadedDesks).getByRole("button", { name: "Campaign lead" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("says a staff tool is for campaign staff to a person with no staff role", async () => {

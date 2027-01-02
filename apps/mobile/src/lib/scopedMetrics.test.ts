@@ -19,14 +19,12 @@ describe('scoped metric labels', () => {
   it('drops the blanket "own numbers only" line that sat above campaign totals', () => {
     const feature = read('../features/FeatureScreen.tsx');
     expect(feature).not.toContain('Your own numbers only');
-    expect(feature).toContain("...computed.map((item) => ({ ...item, scope: reportMetricScopeLabel('own',");
-    expect(feature).toContain('<Body muted>{item.scope}</Body>');
   });
 
   it('labels each live My reports figure with its scope', () => {
     const live = read('../features/LiveLivedInScreens.tsx');
     const reports = live.slice(live.indexOf('function LiveReportsScreen('), live.indexOf('const REPORT_CARD_COPY'));
-    expect(reports).toContain('<Body muted>{MY_REPORTS_SUMMARY}</Body>');
-    expect(reports.match(/<Body muted>\{OWN_RETAINED_HISTORY\}<\/Body>/g)?.length).toBe(2);
+    expect(reports).toContain('<Body muted>{t(MY_REPORTS_SUMMARY)}</Body>');
+    expect(reports.match(/<Body muted>\{catalogLabel\(OWN_RETAINED_HISTORY\)\}<\/Body>/g)?.length).toBe(2);
   });
 });

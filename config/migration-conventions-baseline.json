@@ -128,13 +128,16 @@
     "20261015160000_unionground_organizer_invitations.sql",
     "20261019195958_db_contract_mfa_entry_guards.sql",
     "20261019212500_db_assurance_unused_values.sql",
-    "20261028174500_sealed_fmla_form_answers.sql"
+    "20261028174500_sealed_fmla_form_answers.sql",
+    "20261202225119_shared_demo_file_write_refusal.sql"
   ],
   "duplicateSlugExempt": [
     "20260720203555_create_demo_member_app.sql",
     "20260720203604_fresh_member_workflows.sql",
     "20260721001634_member_guide_threads_and_ai_rate_limit.sql",
-    "20260826161000_uniondemo_org_seed.sql"
+    "20260826161000_uniondemo_org_seed.sql",
+    "20261206050000_legal_pack_release.sql",
+    "20261210140000_legal_pack_release.sql"
   ],
   "publicTableGrantExempt": [
     {
@@ -166,6 +169,16 @@
       "migration": "20261030214501_ballot_nominations_and_minutes_approval.sql",
       "table": "ballot_nominations",
       "reason": "REQ-UG-ELECTIONS-MINUTES-NOMINATIONS-FORMS-20261030: nominations and seconds are read and written only through the SECURITY DEFINER functions nominate_for_ballot, second_ballot_nomination, get_open_ballot_nominations, set_ballot_nominations_period and export_ballot_nominations, which check ballot eligibility and the nomination window. The migration revokes all from public, anon, authenticated and service_role on purpose; a Data API grant would let a member read or write nominations around those checks."
+    },
+    {
+      "migration": "20261214221500_fight_exploitation_rights_and_casework.sql",
+      "table": "sensitive_evidence_log_chunks",
+      "reason": "REQ-UNIONGROUND-RECORD-IT-NOW-EVIDENCE-LOG-20261214 (#14375): temporary ciphertext chunks are reached only by the service-role client in api/sensitive-case-files.js and api/private-files.js after caller-JWT upload-target or inspection authorization. The migration deliberately revokes all privileges from PUBLIC, anon and authenticated, and scripts/db-contract.json pins empty privileges for both client roles. Service-role SELECT/INSERT/UPDATE/DELETE supports encrypted chunk upload, assembly and cleanup; granting authenticated would widen direct member access."
+    },
+    {
+      "migration": "20261218171000_civic_official_photos_and_resolver_worker.sql",
+      "table": "civic_official_photos",
+      "reason": "REQ-UNIONGROUND-CIVIC-OFFICIAL-PHOTOS-SELF-HOSTED-20261217 (#14548): copies of officials' photos are read and written only by the service role (the /civic-photos route and the officer photo copy route) and the resolver worker role. The migration revokes all from public, anon and authenticated on purpose and grants service_role and civic_resolver_worker only; scripts/db-contract.json pins empty privileges for anon and authenticated. A client grant would add nothing members need, since they load photos through the site route."
     }
   ],
   "publicTableGrantEditedExempt": [
@@ -200,6 +213,14 @@
     {
       "migration": "20261113144500_deadlines_and_desks_eastern_day.sql",
       "reason": "BUG-UG-STORED-RETALIATION-FLAGS-KEEP-A-UTC-DAY-DEADLINE-20261117 (#9003): the file was applied nowhere when it was edited (history 873 on both hosted databases). The edit replaces its two refusal checks with a stored-flag correction (an update of public.casework_retaliation_flags and audit inserts) and moves one date bound in a function body. It creates no table and adds or changes no grant or revoke statement."
+    },
+    {
+      "migration": "20261202153643_member_bid_award_notices.sql",
+      "reason": "REQ-UNIONGROUND-NATIVE-SENIORITY-LIST-AND-BID-RESULTS-WITH-AWARD-NOTICE-20261201 (#11244, #11490): SAMPLE rehearsal rolled back on December 2, 2026, at 1:42 PM ET. Neither hosted database recorded this migration. The edit records the membership helper review receipt and adds the trigger's first case-graph lock call. No table creation, grant, or revoke statement changes."
+    },
+    {
+      "migration": "20261221067238_coordinator_queue_lists_every_covered_chapter.sql",
+      "reason": "BUG-UNIONGROUND-CASE-QUEUE-HIDES-CHAPTERS-A-COORDINATOR-COVERS-WITHOUT-MEMBERSHIP-20261225 (#16459, #16514, PR #16708): neither hosted database had recorded this migration when it was looked at on December 29, 2026 (SAMPLE 8:55 PM ET, Production 8:57 PM ET; 1,403 versions, newest 20261221067237). The edit keeps three new private functions, private.notify_member, private.case_reads_for_caller and the update of the writer's lifecycle review entry. It takes out two new public functions, eight replaced functions, one dropped function and the schema reload, and rewrites the opening check and two function comments. Neither version creates or alters a table, or grants or revokes anything on one. No grant or revoke statement is added; the three function grants and the two revokes of the public functions go with them."
     }
   ]
 }

@@ -120,11 +120,13 @@ describe("cron job-health sync incremental migration", () => {
     expect(body).toContain("from cron.job_run_details d join cron.job j on j.jobid = d.jobid");
   });
 
-  it("keeps eighteen live cases in the required proof lane and the floor counts every one of them", () => {
+  it("keeps thirty live cases in the required proof lane and the floor counts every one of them", () => {
     const liveProof = readFileSync(new URL("./cron-job-health-sync-db.test.js", import.meta.url), "utf8");
     const runner = readFileSync(new URL("../scripts/run-required-db-proofs.mjs", import.meta.url), "utf8");
     const cases = (liveProof.match(/^\s{2}it\(/gm) || []).length;
-    expect(cases).toBe(18);
+    // Ledger 1141 added the lock-timeout deferral case. #14420 added seven
+    // cursor-history cases and four consumer cases.
+    expect(cases).toBe(30);
     expect(liveProof).not.toMatch(/\b(it|describe)\.(skip|only|todo)\(/);
     expect(PROOF_FILES).toContain("tests/cron-job-health-sync-db.test.js");
     expect(runner).toContain('RUN_CRON_JOB_HEALTH_SYNC_DB_TESTS: "1"');
@@ -140,7 +142,7 @@ describe("cron job-health sync incremental migration", () => {
     expect(PROOF_FILES).toContain("tests/automation-shared-intelligence-v3-db.test.js");
     // The membership-card single-use nonce proof adds five required cases: the
     // fourth is its anon-only exposure proof and the fifth the live-row
-    // allocation ceiling the Codex review of PR #1871 required.
+    // allocation ceiling of PR #1871.
     expect(PROOF_FILES).toContain("tests/membership-card-single-use-db.test.js");
     // BUG-UG-AUTH-BOOKKEEPING-CASE-GRAPH-LOCK-20260908 adds 15 live cases.
     expect(PROOF_FILES).toContain("tests/auth-bookkeeping-lock-scope-db.test.js");
@@ -241,12 +243,26 @@ const boundMirrorBody = fnBody(boundSql, mirrorSignature);
 // BUG-UG-CRON-MIRROR-HOURLY-FULL-READ-REPEATS-WHOLE-HISTORY-COST-20261108 (#7562) then
 // replaced the hourly whole-history read with a probe of the run ids no run
 // held, so it owns the live body now.
-const reconcileMigrationName = findMigrationName("cron_mirror_reconciles_free_run_ids");
 const reconcileSql = stripComments(loadMigrationSql("cron_mirror_reconciles_free_run_ids"));
-const currentMirrorBody = fnBody(reconcileSql, mirrorSignature);
+// Ledger 1141 then mirrored a lock-timeout failure as a skipped lock_busy
+// deferral; it restates #7562's body with only that mapping changed, so it
+// owns the live body now.
+const deferMigrationName = findMigrationName("scheduled_jobs_defer_lock_waits");
+const deferSql = stripComments(loadMigrationSql("scheduled_jobs_defer_lock_waits"));
+const organizingMigrationName = findMigrationName("coordinator_people_timeline");
+const organizingSql = stripComments(loadMigrationSql(organizingMigrationName));
+// #15632 then added the weekly photo cleanup to every list, so it owns the
+// live mirror, catalog, alert claim and constraint now.
+const photoCleanupMigrationName = findMigrationName("civic_photo_cleanup_weekly");
+const photoCleanupSql = stripComments(loadMigrationSql("civic_photo_cleanup_weekly"));
+// #13762 area 7 then added weekly-checkin-tick to the same lists and nothing
+// else, so its client migration owns the live bodies now.
+const weeklyMigrationName = findMigrationName("weekly_checkin_client");
+const weeklySql = stripComments(loadMigrationSql(weeklyMigrationName));
+const currentMirrorBody = fnBody(weeklySql, mirrorSignature);
 const dispatcherMigrationName = findMigrationName("stagger_cron_starts_and_dispatch_minutes");
 const dispatcherSql = stripComments(loadMigrationSql("stagger_cron_starts_and_dispatch_minutes"));
-const currentHealthBody = fnBody(dispatcherSql, "public.list_organization_job_health()");
+const currentHealthBody = fnBody(weeklySql, "public.list_organization_job_health()");
 
 // The one job a migration schedules at HEAD that the health desk deliberately
 // does not mirror. The name must still be scheduled, so the exclusion cannot
@@ -317,7 +333,9 @@ function lastMigrationContaining(needle) {
 
 const allMigrationSql = migrationFiles().map((entry) => entry.sql).join("\n");
 const mirrorAllowlist = quotedList(currentMirrorBody, "where j.jobname in (", ")");
-const checkConstraintJobs = quotedList(dispatcherSql, "check (job_name in (", ")");
+const monitorMigrationName = weeklyMigrationName;
+const monitorRegistration = loadMigrationSql(monitorMigrationName);
+const checkConstraintJobs = quotedList(monitorRegistration, "check (job_name in (", ")");
 const healthCatalogJobs = quotedList(currentHealthBody, "pg_catalog.unnest(array[", "]");
 
 describe("cron health mirror covers every scheduled production job", () => {
@@ -341,11 +359,44 @@ describe("cron health mirror covers every scheduled production job", () => {
   });
 
   it("is the last definition of the mirror, the constraint and the admin catalog", () => {
-    expect(lastMigrationContaining(`create or replace function ${mirrorSignature}`)).toBe(reconcileMigrationName);
-    expect(quotedList(fnBody(coverageSql, mirrorSignature), "where j.jobname in (", ")")).toEqual(mirrorAllowlist);
-    expect(lastMigrationContaining("add constraint organization_job_runs_job_name_check")).toBe(dispatcherMigrationName);
+    expect(lastMigrationContaining(`create or replace function ${mirrorSignature}`)).toBe(weeklyMigrationName);
+    const weekly = "'weekly-checkin-tick', ";
+    for (const signature of [mirrorSignature, "public.list_organization_job_health()", "public.claim_scheduled_job_alerts"]) {
+      const body = fnBody(weeklySql, signature);
+      expect(body.split(weekly)).toHaveLength(2);
+      expect(body.replace(weekly, "")).toBe(fnBody(photoCleanupSql, signature));
+    }
+    const photoCleanup = "'civic-photo-cleanup-weekly', ";
+    for (const [signature, predecessor] of [
+      [mirrorSignature, organizingSql],
+      ["public.list_organization_job_health()", organizingSql],
+      ["public.claim_scheduled_job_alerts", stripComments(loadMigrationSql("task_history_and_service_updates_part1"))],
+    ]) {
+      const body = fnBody(photoCleanupSql, signature);
+      expect(body.split(photoCleanup)).toHaveLength(2);
+      expect(body.replace(photoCleanup, "")).toBe(fnBody(predecessor, signature));
+    }
+    expect(fnBody(organizingSql, mirrorSignature).replace("'coordinator-people-timeline-archive', ", ""))
+      .toBe(fnBody(deferSql, mirrorSignature));
+    expect(fnBody(organizingSql, "public.list_organization_job_health()").replace("'coordinator-people-timeline-archive', ", ""))
+      .toBe(fnBody(dispatcherSql, "public.list_organization_job_health()"));
+    const claim = "public.claim_scheduled_job_alerts";
+    const recorders = fnBody(stripComments(loadMigrationSql("three_scheduled_route_run_recorders")), claim);
+    const optIns = ",\n    'platform-announcements-dispatch-tick', 'private-upload-signature-observer-tick'";
+    expect(recorders).toContain(optIns);
+    expect(recorders.replace(optIns, "")).toBe(fnBody(stripComments(loadMigrationSql("only_deferred_scheduled_job_goes_overdue")), claim));
+    expect(fnBody(organizingSql, claim).replace("'coordinator-people-timeline-archive', ", "")).toBe(recorders);
+    // Outside the outcome mapping the live body is #7562's, word for word.
+    const mapping = / {2}with candidate as \([\s\S]*?\) lock_wait\n/;
+    const previousMapping = / {2}with candidate as \([\s\S]*?from cron\.job_run_details d join cron\.job j on j\.jobid = d\.jobid\n/;
+    const blankLines = /^[ \t]*\n/gm;
+    expect(fnBody(deferSql, mirrorSignature).replace(mapping, "").replace(blankLines, ""))
+      .toBe(fnBody(reconcileSql, mirrorSignature).replace(previousMapping, "").replace(blankLines, ""));
+    expect(quotedList(fnBody(coverageSql, mirrorSignature), "where j.jobname in (", ")"))
+      .toEqual(mirrorAllowlist.filter(name => !["coordinator-people-timeline-archive", "civic-photo-cleanup-weekly", "weekly-checkin-tick"].includes(name)));
+    expect(lastMigrationContaining("add constraint organization_job_runs_job_name_check")).toBe(monitorMigrationName);
     expect(lastMigrationContaining("create or replace function public.list_organization_job_health()"))
-      .toBe(dispatcherMigrationName);
+      .toBe(weeklyMigrationName);
   });
 
   it("bounds mirror reads while retaining the same lock and immutable cron history", () => {
@@ -428,7 +479,20 @@ describe("cron health mirror covers every scheduled production job", () => {
 
   it("admits every mirrored jobname in the constraint, the admin catalog and PRODUCT_JOBS", () => {
     const registered = PRODUCT_JOBS.map((job) => job.jobName).sort();
-    expect(checkConstraintJobs).toEqual(healthCatalogJobs);
+    // Operator-only Vercel recorders and the monitor itself are reserved
+    // without widening the mirror or the admin catalogue.
+    expect(checkConstraintJobs).toEqual([
+      ...healthCatalogJobs,
+      "calendar-sync-tick",
+      "constant-contact-sync-tick",
+      "engagement-delivery-tick",
+      "google-activations-tick",
+      "intake-topic-send-dispatch-tick",
+      "organization-exports-tick",
+      "platform-announcements-dispatch-tick",
+      "private-upload-signature-observer-tick",
+      "scheduled-job-alerts-tick",
+    ].sort());
     // Dues, the public event RSVP, union catalog claims, ULP deadlines and SSO
     // are left out of Union Ground. Their schema (and these jobs) stay in
     // the database, inert, but the web operations panel registers none of
@@ -440,6 +504,7 @@ describe("cron health mirror covers every scheduled production job", () => {
       "organization-claim-retention",
       "casework-ulp-deadline-tick",
       "sso-identity-link-sweep",
+      "civic-photo-cleanup-weekly",
     ];
     for (const jobName of leftOutJobs) {
       expect(healthCatalogJobs).toContain(jobName);
@@ -614,7 +679,7 @@ describe("cron health mirror covers every scheduled production job", () => {
       "where refilled.runid >= pg_catalog.lower(free.ids) and refilled.runid < pg_catalog.upper(free.ids)",
       // A held run leaves the list only once it is mirrored or started before
       // the window; the probe flags a listed run once it started inside the
-      // window (#7622 r1s1/r2s1 and the Muse comparison).
+      // window (#7622 and the Muse comparison).
       "and refilled.start_time >= window_start",
       "filter (where held.start_time < window_start or exists (",
       "where held_mirror.job_name = held_job.jobname",
@@ -646,7 +711,8 @@ describe("cron health mirror covers every scheduled production job", () => {
   it("admits the reads before the gate only for this exact installed source", () => {
     // The installed-catalogue inventory requires every graph writer to take the
     // gate first unless its exact source is a reviewed pre-gate read.
-    const raw = loadMigrationSql("cron_mirror_reconciles_free_run_ids");
+    // #13762's restatement is the installed source now.
+    const raw = loadMigrationSql(weeklyMigrationName);
     const declared = raw.indexOf(`create or replace function ${mirrorSignature}`);
     expect(declared).toBeGreaterThan(-1);
     const start = raw.indexOf("as $function$", declared) + "as $function$".length;
@@ -685,8 +751,82 @@ describe("cron health mirror covers every scheduled production job", () => {
     const entry = dbContract.functions.find((fn) => fn.sig === mirrorSignature);
     for (const pin of entry.bodyContains) expect(currentMirrorBody).toContain(pin);
     const constraint = dbContract.constraints.find((c) => c.name === "organization_job_runs_job_name_check");
+    // Refuse to remove an installed registration even when there is no row
+    // yet for that job. The migration compares the two validated checks.
+    expect(monitorRegistration).toContain("pg_catalog.pg_get_expr(c.conbin, c.conrelid)");
+    expect(monitorRegistration).toContain("Missing previously registered organization job name");
     for (const pin of constraint.defContains) expect(checkConstraintJobs).toContain(pin);
     const contractCron = new Set(dbContract.cron.map((job) => job.jobname));
     for (const jobName of mirrorAllowlist) expect(contractCron).toContain(jobName);
+  });
+});
+
+// OPS-UNIONGROUND-CRON-MIRROR-TRANSITION-EVIDENCE-20261216 (#14420): the cursor
+// history is proved live by tests/cron-job-health-sync-db.test.js; these pins
+// keep the reviewed shape of the migration, its rollback and its contract.
+describe("cron mirror cursor history migration", () => {
+  const historyName = "20261218173000_cron_mirror_cursor_history.sql";
+  const historySql = readFileSync(new URL(`../supabase/migrations/${historyName}`, import.meta.url), "utf8");
+  const historyCode = stripComments(historySql);
+  const rollbackSql = stripComments(readFileSync(new URL(`../supabase/rollback/${historyName}`, import.meta.url), "utf8"));
+  const created = ["private.cron_mirror_cursor_history", "private.capture_cron_mirror_cursor()",
+    "private.reject_cron_mirror_history_change()", "private.cron_mirror_cursor_history_page(bigint, integer)",
+    "private.cron_mirror_cursor_transition_evidence(text, timestamptz, timestamptz)"];
+
+  it("applies after the writer it observes, as one whole-line transaction with bounded waits", () => {
+    expect(historyName > "20261211153000_coordinator_people_timeline.sql").toBe(true);
+    expect(migrationNames()).toContain(historyName);
+    for (const text of [historySql, readFileSync(new URL(`../supabase/rollback/${historyName}`, import.meta.url), "utf8")]) {
+      expect(text.match(/^begin;$/gmu)).toHaveLength(1);
+      expect(text.match(/^commit;$/gmu)).toHaveLength(1);
+      expect(text).toContain("set local lock_timeout = '5s';\nset local statement_timeout = '60s';");
+    }
+  });
+
+  it("leaves the writer, the schedule and the state row alone and pins no routine hash", () => {
+    expect(historyCode).not.toMatch(/function\s+private\.sync_organization_job_runs_from_cron_history/iu);
+    expect(historyCode).not.toMatch(/cron\.(schedule|unschedule|alter_job)|\bgrant\b|sha256|md5|pg_get_functiondef/iu);
+    expect(historyCode).not.toMatch(/alter table private\.cron_job_health_mirror_state|free_runids/iu);
+    const capture = dbContract.functions.find((entry) => entry.sig === "private.capture_cron_mirror_cursor()");
+    expect(capture).toMatchObject({ secdef: false, exec: "" });
+    expect(capture.sourceMd5).toBeUndefined();
+  });
+
+  it("keeps the history private and append only, and appends with the writer's own rights", () => {
+    expect(historyCode).toContain("alter table private.cron_mirror_cursor_history force row level security;");
+    expect(historyCode).toContain("revoke all on table private.cron_mirror_cursor_history from public, anon, authenticated, service_role;");
+    expect(historyCode).toContain("revoke all on sequence private.cron_mirror_cursor_history_event_id_seq from public, anon, authenticated, service_role;");
+    expect(historyCode).not.toMatch(/create policy|security definer/iu);
+    expect(historyCode.match(/^revoke all on function private\./gmu)).toHaveLength(4);
+    expect(historyCode).toMatch(/after insert or update or delete on private\.cron_job_health_mirror_state\s+for each row execute function private\.capture_cron_mirror_cursor\(\)/u);
+    expect(historyCode).toMatch(/after truncate on private\.cron_job_health_mirror_state\s+for each statement/u);
+    expect(historyCode.indexOf("create trigger cron_mirror_cursor_written")).toBeGreaterThan(historyCode.indexOf("create function private.cron_mirror_cursor_transition_evidence"));
+  });
+
+  it("bounds every read and the retention", () => {
+    expect(historyCode).toContain("p_limit < 1 or p_limit > 500");
+    expect(historyCode).toContain("p_until - p_since > interval '1 day'");
+    expect(historyCode.match(/interval '730 days'/gu)).toHaveLength(2);
+    expect(historyCode).toMatch(/order by oldest\.event_id\s+limit 2/u);
+  });
+
+  it("has a rollback that removes exactly what the migration created and has a contract entry for each object", () => {
+    for (const object of created) {
+      const name = object.replace(/\(.*$/u, "").replace(/^private\./u, "");
+      expect(rollbackSql).toContain(`private.${name}`);
+    }
+    expect(rollbackSql.match(/delete from [a-z_.]+/giu)).toEqual(["delete from private.account_lifecycle_trigger_review"]);
+    expect(rollbackSql).not.toMatch(/\bupdate\b|\binsert\b|\btruncate\b|alter table|sync_organization_job_runs_from_cron_history/iu);
+    const sigs = new Set(dbContract.functions.map((entry) => entry.sig));
+    for (const sig of ["private.capture_cron_mirror_cursor()", "private.reject_cron_mirror_history_change()",
+      "private.cron_mirror_cursor_history_page(p_after_event_id bigint, p_limit integer)",
+      "private.cron_mirror_cursor_transition_evidence(p_cursor text, p_since timestamp with time zone, p_until timestamp with time zone)"]) {
+      expect(sigs).toContain(sig);
+    }
+    const grants = dbContract.tableGrants.filter((entry) => entry.table === "private.cron_mirror_cursor_history");
+    expect(grants.map((entry) => [entry.role, entry.privileges])).toEqual([["anon", ""], ["authenticated", ""], ["service_role", ""]]);
+    const triggers = dbContract.triggers.filter((entry) => entry.function.includes("cron_mirror"));
+    expect(triggers.map((entry) => entry.name).sort()).toEqual(["cron_mirror_cursor_truncated", "cron_mirror_cursor_written",
+      "cron_mirror_history_append_only", "cron_mirror_history_no_truncate"]);
   });
 });

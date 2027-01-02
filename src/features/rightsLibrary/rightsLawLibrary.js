@@ -11,12 +11,105 @@
 // whose record it cannot show.
 
 export const RIGHTS_LIBRARY_SWITCH = "features.rights.law_library";
+export const WHERE_TO_FILE_SWITCH = "features.rights.where_to_file";
+
+export const WHERE_TO_FILE_CATEGORIES = Object.freeze([
+  "wages",
+  "retaliation",
+  "discrimination",
+  "safety",
+  "lawyer_referral",
+]);
 
 export function rightsLibraryEnabled(configuration) {
   return configuration?.switches?.[RIGHTS_LIBRARY_SWITCH] === true;
 }
 
+// Like the pay and proof cards, for organizations in the United States only:
+// every agency, law and deadline in the directory is a United States one.
+export function whereToFileEnabled(configuration) {
+  return configuration?.switches?.[WHERE_TO_FILE_SWITCH] === true && configuration?.regionalFormats?.country === "US";
+}
+
+export function whereToFileCategoryForContext(value) {
+  const text = String(value || "").toLowerCase();
+  if (!text) return null;
+  if (/\bequal[\s-]+pay\b/.test(text)) return "discrimination";
+  if (/\b(?:wages?|pay(?:check|roll|ment|ing|day|s)?|unpaid|overtime|deduct(?:ion|ions|ed|ing)?|tips?|tipped|salary|salaries|hours?|misclassif(?:y|ied|ication)|1099)\b/.test(text)) return "wages";
+  if (/\b(?:safety|osha|hazards?|injur(?:y|ies|ed)|ppe|unsafe|violence)\b/.test(text)) return "safety";
+  if (/\b(?:discriminat\w*|harass\w*|accommodat\w*|pregnan\w*|disabilit\w*|civil[\s-]+rights?)\b/.test(text)) return "discrimination";
+  if (/\b(?:retaliat\w*|shut[\s-]*off|deactivat\w*|legal[\s-]+threats?|whistleblow\w*|weingarten|section[\s-]*7|disciplin\w*|terminat\w*|fir(?:e|ed|ing)|ulp|pip|loudermill)\b/.test(text)) return "retaliation";
+  return null;
+}
+
+// A case's type decides the topic; its title only when the type names none
+// ("Other" titled "Unpaid overtime").
+export function whereToFileCategoryForCase({ type = null, title = null } = {}) {
+  return whereToFileCategoryForContext(type) ?? whereToFileCategoryForContext(title);
+}
+
+export function whereToFilePath({ category = null } = {}) {
+  const params = new URLSearchParams({ section: "where-to-file" });
+  if (category && WHERE_TO_FILE_CATEGORIES.includes(category)) params.set("category", category);
+  return `/m/rights?${params.toString()}`;
+}
+
+export function resolveRouteProvenance(route, agencyById) {
+  if (route?.provenance) return route.provenance;
+  const primary = route?.agency_id ? agencyById?.get(route.agency_id) : null;
+  if (primary?.provenance) return primary.provenance;
+  const federal = route?.federal_agency_id ? agencyById?.get(route.federal_agency_id) : null;
+  return federal?.provenance ?? null;
+}
+
+// A court period read in another text than the agency's window credits that
+// text too: one of the file's source records, or an agency's own deadline.
+export function courtActionProvenance(route, routeProvenance, file) {
+  const id = route?.court_action?.provenance_id;
+  if (!id || id === routeProvenance?.provenance_id) return null;
+  const rows = [...(file?.source_records ?? []), ...whereToFileAgencies(file).flatMap((agency) => agency.deadlines ?? [])];
+  return rows.find((row) => row?.provenance?.provenance_id === id)?.provenance ?? null;
+}
+
+export { formatFilingPeriod } from "../../lib/i18n/filingPeriod.js";
+
+export function whereToFileAgencies(file) {
+  return [
+    ...(Array.isArray(file?.agencies) ? file.agencies : []),
+    ...(Array.isArray(file?.referral_agencies) ? file.referral_agencies : []),
+  ];
+}
+
+// The Spanish wording is a file of its own. English readers never wait for it,
+// and without it the directory opens in English, marked as English; the next
+// visit asks for it again.
+async function loadAgencyFile(lang) {
+  const [agencies, spanish] = await Promise.all([
+    import("../../../data/reference/labor-rights/agencies.json"),
+    lang === "es" ? import("./whereToFileSpanish.json").catch(() => null) : null, // swallow-ok: English, marked as English
+  ]);
+  return { ...assertAgencies(agencies.default), spanish: spanish?.default.phrases ?? {} };
+}
+
+export async function loadWhereToFileDirectory(lang = "en") {
+  const validated = await loadAgencyFile(lang);
+  if (!Array.isArray(validated.referral_routes) || !Array.isArray(validated.referral_agencies)) {
+    throw new Error("rights library refused: missing referral routes in agencies file");
+  }
+  return validated;
+}
+
+// A card's own wording (how to file, a deadline's start and longer wording, a
+// citation with words in it) in the reader's language. The Spanish is keyed by
+// the exact English, so a changed phrase never keeps an old translation; the
+// directory test refuses one without Spanish. English stays marked as English.
+export function whereToFileWords(text, lang, file) {
+  const spanish = lang === "es" ? file?.spanish?.[text] : null;
+  return spanish ? { text: spanish, lang: "es" } : { text, lang: "en" };
+}
+
 const RIGHTS_LIBRARY_SCHEMA = "union-ground/rights-law-library/v1";
+const FILING_JURISDICTIONS_SCHEMA = "union-ground/filing-jurisdictions/v1";
 
 export function assertAgencies(agencies) {
   const lists = [agencies?.agencies, agencies?.scenarios, agencies?.concepts, agencies?.excluded, agencies?.source_records];
@@ -33,9 +126,15 @@ export function assertDocuments(documents) {
   return documents;
 }
 
-export async function loadRightsLawAgencies() {
-  const agencies = await import("../../../data/reference/labor-rights/agencies.json");
-  return assertAgencies(agencies.default);
+export async function loadRightsLawAgencies(lang = "en") {
+  const [agencies, filing] = await Promise.all([
+    loadAgencyFile(lang),
+    import("../../../data/reference/labor-rights/filing-jurisdictions.json"),
+  ]);
+  if (filing.default?.schema !== FILING_JURISDICTIONS_SCHEMA || !Array.isArray(filing.default.jurisdictions)) {
+    throw new Error("rights library refused: unexpected filing jurisdiction file shape");
+  }
+  return { ...agencies, filingJurisdictions: filing.default.jurisdictions };
 }
 
 export async function loadRightsLawDocuments() {

@@ -461,8 +461,7 @@ every suite passed during the November 11 outage.
 ## Runners
 
 Every job runs on GitHub's standard `ubuntu-24.04` runner, written as a fixed
-label. Never Blacksmith (its app is not installed here; owner ruling,
-November 9, 2026), never a self-hosted or larger runner, and never a repository
+label. Never Blacksmith (its app is not installed here), never a self-hosted or larger runner, and never a repository
 variable. `.github/actionlint.yaml` declares no custom label and no variable,
 so actionlint rejects both. One workflow outside `check` reads a secret: the
 hand-dispatched `mobile-ios-eas.yml` reads `EXPO_TOKEN` from its protected

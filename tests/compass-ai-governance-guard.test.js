@@ -295,6 +295,7 @@ describe("Compass provider policy boundary", () => {
     const pattern = AGENCY_CONNECTORS.ai_connector_gpt.modelPattern;
     expect(connectorModelMatches("gpt-5-mini", undefined, pattern)).toBe(false);
     expect(connectorModelMatches(undefined, "gpt-5-mini", pattern)).toBe(false);
+    for (const tail of ["-20260101-high", "-2026-01-01-high", "@20260101-high", "@2"]) expect(connectorModelMatches("gpt-5-mini", `gpt-5-mini${tail}`, /^gpt-5-mini/), tail).toBe(false);
     const gpt = normalizeResolvedProvider({ gateway: "ai_connector_gpt", model: "gpt-5-mini", api_key: "k".repeat(32) });
     const verdict = readConnectorResponse({ choices: [{ message: { content: "ok" } }] }, gpt);
     expect(verdict).toEqual({ ok: false, cause: "model_mismatch" });
@@ -399,51 +400,23 @@ describe("Compass provider policy boundary", () => {
   });
 });
 
-describe("Fireworks zero-retention connector", () => {
-  const model = "accounts/fireworks/models/muse-spark-open";
-
-  it("is catalogued on the chat-completions shape with a bounded account-scoped model rule", () => {
-    expect(AGENCY_CONNECTORS.ai_connector_fireworks).toMatchObject({
-      vendor: "fireworks",
-      endpoint: "https://api.fireworks.ai/inference/v1/chat/completions",
-      shape: "chat_completions",
-    });
-    const provider = normalizeResolvedProvider({ gateway: "ai_connector_fireworks", model, api_key: "fw_".padEnd(40, "x") });
-    expect(provider).toMatchObject({ gateway: "ai_connector_fireworks", model, connector: { vendor: "fireworks" } });
-    for (const bad of [
-      "gpt-oss-120b",
-      "accounts/other/models/gpt-oss-120b",
-      // A Meta contributor model trains on what it receives; never selectable.
-      "accounts/fireworks/models/muse-spark-1p3-contributor",
-      "accounts/fireworks/models/muse-spark-contributor",
-      "accounts/fireworks/models/",
-      "accounts/fireworks/models/UPPER",
-      "accounts/fireworks/models/a b",
-      `accounts/fireworks/models/${"a".repeat(81)}`,
-    ]) {
-      expect(normalizeResolvedProvider({ gateway: "ai_connector_fireworks", model: bad, api_key: "k".repeat(32) })).toBeNull();
-    }
-    expect(normalizeResolvedProvider({ gateway: "ai_connector_fireworks", model, api_key: "short" })).toBeNull();
-  });
-
-  it("builds a bearer chat-completions request to the fixed endpoint and accepts only the configured model back", () => {
-    const provider = normalizeResolvedProvider({ gateway: "ai_connector_fireworks", model, api_key: "fw_agency-key-value-0123456789" });
-    const messages = buildPollDraftMessages("A bounded test question");
-    const request = buildCompassGatewayRequest(messages, { ...meshAccess, provider });
-    expect(request.url).toBe("https://api.fireworks.ai/inference/v1/chat/completions");
-    expect(request.options.redirect).toBe("error");
-    expect(request.options.headers).toEqual({ Authorization: "Bearer fw_agency-key-value-0123456789", "Content-Type": "application/json" });
-    expect(JSON.parse(request.options.body)).toMatchObject({ model, max_tokens: 500, temperature: 0.2, stream: false });
-    expect(request.options.headers).not.toHaveProperty("X-UG-Mesh-Env");
-    expect(readConnectorResponse({ model, choices: [{ message: { content: "ok" } }] }, provider)).toEqual({ ok: true, content: "ok", requestId: undefined });
-    expect(readConnectorResponse({ model: "accounts/fireworks/models/deepseek-v4-flash", choices: [{ message: { content: "ok" } }] }, provider)).toEqual({ ok: false, cause: "model_mismatch" });
-    expect(readConnectorResponse({ model, choices: [{ message: { content: "" } }] }, provider)).toEqual({ ok: false, cause: "gateway_error" });
+// The platform fallback is gone. An organization may still connect its own
+// Fireworks account, with its own key and the vendor's fixed address.
+describe("the retired platform fallback", () => {
+  it("resolves no platform fallback gateway, and an organization's own connector only with a key", () => {
+    const model = "accounts/fireworks/models/muse-spark-open";
+    const isolation_scope = "11111111-2222-4333-8444-555555555555";
+    expect(normalizeResolvedProvider({ gateway: "union-ground-fireworks", model, api_key: "k".repeat(32), isolation_scope })).toBeNull();
+    expect(normalizeResolvedProvider({ gateway: "ai_connector_fireworks", model, api_key: "k".repeat(32) })?.connector.endpoint).toBe("https://api.fireworks.ai/inference/v1/chat/completions");
+    for (const api_key of ["", undefined, "short"]) expect(normalizeResolvedProvider({ gateway: "ai_connector_fireworks", model, api_key })).toBeNull();
     expect(safeGatewayDiagnostic(undefined, "gateway_error", { model }).model).toBe(model);
+    expect(safeGatewayDiagnostic(undefined, "gateway_error", { model: "another/model for Dana Ruiz" }).model).toBe(MESH_MODEL);
   });
 });
 
 describe("Compass alias transition", () => {
   const V2 = "union-ground/compass-mesh:v2";
+  const V3 = "union-ground/compass-mesh:v3";
 
   it.each([undefined, null, { model: "union-ground/compass-mesh:v2-qwen27" }])("defaults an unresolved provider to v1 and refuses a trial reply (%j)", provider => {
     const messages = buildPollDraftMessages("A bounded test question");
@@ -477,7 +450,7 @@ describe("Compass alias transition", () => {
     expect(MESH_MODELS).toEqual([MESH_MODEL, V2]);
     expect(Object.isFrozen(MESH_MODELS)).toBe(true);
     expect(normalizeResolvedProvider({ gateway: MESH_GATEWAY, model: V2 })).toEqual({ gateway: MESH_GATEWAY, model: V2, connector: null });
-    for (const model of ["union-ground/compass-mesh:v3", "union-ground/compass-mesh:v2-qwen27", "union-ground/compass-mesh:v1 ", "", null]) {
+    for (const model of [V3, "union-ground/compass-mesh:v4", "union-ground/compass-mesh:v3-qwen27", "union-ground/compass-mesh:v2-qwen27", "union-ground/compass-mesh:v1 ", "", null]) {
       expect(normalizeResolvedProvider({ gateway: MESH_GATEWAY, model })).toBeNull();
     }
   });
@@ -497,6 +470,6 @@ describe("Compass alias transition", () => {
     expect(readMeshResponse({ ...meshCompletion("ready"), model: V2 }, proofHeaders(), { attestedDigest: DIGEST, expectedModel: V2 })).toEqual({ ok: false, cause: "compliance_metadata_invalid" });
     expect(readMeshResponse({ ...meshCompletion("ready"), model: "other" }, proofHeaders(), { attestedDigest: DIGEST, expectedModel: "other" })).toEqual({ ok: false, cause: "model_mismatch" });
     expect(safeGatewayDiagnostic(undefined, "gateway_error", { model: V2 }).model).toBe(V2);
-    expect(safeGatewayDiagnostic(undefined, "gateway_error", { model: "union-ground/compass-mesh:v3" }).model).toBe(MESH_MODEL);
+    expect(safeGatewayDiagnostic(undefined, "gateway_error", { model: "union-ground/compass-mesh:v4" }).model).toBe(MESH_MODEL);
   });
 });

@@ -1,25 +1,18 @@
 // Copy and ordering helpers shared by the Home drawers: the Work widgets and
 // the features deck. Pure functions, so tests execute them without React
 // Native and every widget states a status, a date, or a default the same way.
+import { mobileScreenFormatter } from './organizationRegionalFormats';
 
 // Every preview chapter is a fictional Massachusetts local, so its events are
 // stated in Eastern time on every device: a Boston meeting at 2:00 PM reads
 // 2:00 PM from a Pacific phone too, and it turns "Past" at the Boston instant.
 export const EVENT_TIME_ZONE = 'America/New_York';
 
-// Sentence-cases a stored status ("requested", "on_ballot") for a row label.
-// Values that already read as labels ("Member action") pass through unchanged.
-export function statusLabel(status: string): string {
-  const cleaned = status.replaceAll('_', ' ').trim();
-  if (!cleaned) return '';
-  return `${cleaned[0]!.toUpperCase()}${cleaned.slice(1)}`;
-}
-
 // One date grammar for every event row: weekday, month and day, the year only
 // when it is not the current one, then the time. "Sun, Aug 30 · 2:00 PM" and
 // "Sun, Aug 24, 2025 · 6:00 PM" therefore differ only by the year they need.
 // The input is an offset-aware instant; the output is read in the event zone.
-export function formatEventWhen(startsAt: string, now: Date = new Date(), timeZone: string = EVENT_TIME_ZONE): string {
+export function formatEventWhen(startsAt: string, now: Date = new Date(), timeZone: string = EVENT_TIME_ZONE, language: 'en' | 'es' = 'en'): string {
   const date = new Date(startsAt);
   if (Number.isNaN(date.getTime())) return startsAt;
   // Hermes' iOS formatter does not reliably supply formatToParts fields.
@@ -28,17 +21,18 @@ export function formatEventWhen(startsAt: string, now: Date = new Date(), timeZo
   const years = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric' });
   const dateLabel = new Intl.DateTimeFormat('en-US', {
     timeZone, weekday: 'short', month: 'short', day: 'numeric',
-    ...(years.format(date) === years.format(now) ? {} : { year: 'numeric' as const }),
+    year: years.format(date) === years.format(now) ? undefined : 'numeric',
   }).format(date);
   const clock = new Intl.DateTimeFormat('en-US', {
     timeZone, hour: 'numeric', minute: '2-digit', hour12: false,
   }).format(date).trim();
   const digits = /^(\d{1,2}):(\d{2})$/.exec(clock);
   // Preserve a readable native clock if an engine varies the en-US pattern.
-  if (!digits || Number(digits[1]) > 24 || Number(digits[2]) > 59) return `${dateLabel} · ${clock}`;
+  if (!digits || Number(digits[1]) > 24 || Number(digits[2]) > 59) return `${language === 'es' ? spanishEventDate(date, now, timeZone) : dateLabel} · ${clock}`;
   const nativeHour = Number(digits[1]);
   // h24 locales return 24 at midnight; h23 locales return 0.
   const hour = nativeHour % 24;
+  if (language === 'es') return `${spanishEventDate(date, now, timeZone)} · ${hour % 12 || 12}:${digits[2]} ${hour < 12 ? 'a. m.' : 'p. m.'}`;
   return `${dateLabel} · ${hour % 12 || 12}:${digits[2]} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
@@ -69,6 +63,18 @@ const TERMINAL_TASK_STATUS = /^(done|completed?|closed|resolved|cancell?ed|archi
 
 export function isOpenTaskStatus(status: string): boolean {
   return !TERMINAL_TASK_STATUS.test(status.trim());
+}
+
+// Record 15003: the Spanish event line reads day first with "p. m.":
+// "dom, 30 ago · 2:00 p. m.". The date goes through the shared screen
+// formatter the case and booking screens use (#14910); the clock reuses the
+// digits read above.
+function spanishEventDate(date: Date, now: Date, timeZone: string): string {
+  const years = mobileScreenFormatter('es', { timeZone, year: 'numeric' });
+  return mobileScreenFormatter('es', {
+    timeZone, weekday: 'short', month: 'short', day: 'numeric',
+    year: years.format(date) === years.format(now) ? undefined : 'numeric',
+  }).format(date).replace(/[\u00A0\u202F]/g, ' ');
 }
 
 // Default deck shortcuts take one destination from each group before filling

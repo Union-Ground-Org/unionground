@@ -11,7 +11,7 @@ import { t } from "../src/lib/i18n.js";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { AdminAttention, adminAttentionItems } from "../src/features/orgSetup/AdminAttention.jsx";
 import { adminAttentionCatalogue } from "../src/lib/i18n/adminAttention.js";
-import { auditText } from "../src/views/AdminView.jsx";
+import { AdminView, auditText } from "../src/views/AdminView.jsx";
 import { loadAdminDesk } from "../src/lib/memberApi.js";
 import { WhatMattersNowCard } from "../src/features/memberHome/WhatMattersNowCard.jsx";
 import { AuditLogPanel, actorReference, auditActorIds } from "../src/features/operations/AuditLogPanel.jsx";
@@ -21,6 +21,9 @@ import { GoalBreakdown } from "../src/features/organizationIntelligence/GoalBrea
 import { createOrganizationIntelligenceAdapter } from "../src/features/organizationIntelligence/adapter.js";
 import { createWiredOrganizationIntelligenceAdapter } from "../src/lib/organizationIntelligenceWiring.js";
 import { canViewCollectiveActionGoalBreakdown } from "../src/features/organizationIntelligence/authorization.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const tEn = (key, vars) => t("en", key, vars);
 const NOW = Date.parse("2026-10-30T21:00:00Z");
@@ -102,12 +105,60 @@ describe("Needs your attention on the admin overview", () => {
     });
   });
 
+  it.each([
+    ["en", "Your two-step setup wasn’t confirmed by this check"],
+    ["es", "Esta revisión no pudo confirmar que hayas configurado el inicio de sesión en dos pasos"],
+  ])("addresses the reader when only their two-step setup is unconfirmed (%s)", (lang, notice) => {
+    render(<LanguageProvider lang={lang}><AdminAttention desk={{ mfaPolicy: {
+      staffTotal: 2, staffEnrolled: 1, callerEnrolled: false,
+    } }} now={NOW} /></LanguageProvider>);
+    expect(screen.getByText(notice)).toBeVisible();
+  });
+
+  it("keeps the general notice when the reader is not confirmed to be the only one", () => {
+    const badge = (policy) => <LanguageProvider lang="en"><AdminAttention desk={{ mfaPolicy: policy }} now={NOW} /></LanguageProvider>;
+    const { rerender } = render(badge({ staffTotal: 2, staffEnrolled: 1 }));
+    expect(screen.getByText("Two-step setup not confirmed for 1 staff member")).toBeVisible();
+    rerender(badge({ staffTotal: 2, staffEnrolled: 0, callerEnrolled: false }));
+    expect(screen.getByText("Two-step setup not confirmed for 2 staff members")).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Two-step setup not confirmed for 2 staff members", "This check did not confirm setup for 2 of 4 staff members."],
+    ["es", "No se pudo confirmar si 2 integrantes del personal configuraron el inicio de sesión en dos pasos", "Esta revisión no pudo confirmar la configuración de 2 de 4 integrantes del personal."],
+  ])("describes the same unconfirmed staff setup count on Overview and Two-step sign-in status (%s)", async (lang, overview, status) => {
+    // The reader may be counted through their own verified key sign-in. The
+    // desk has no evidence of other staff members' key sign-ins.
+    const loadDesk = vi.fn().mockResolvedValue({ ...DESK, roster: [], events: [], audit: [],
+      mfaPolicy: { ...DESK.mfaPolicy, staffEnrolled: 2 },
+    });
+    const data = { member: { initials: "AR" }, rewardItems: [] };
+    const api = { loadDesk };
+    const navigate = vi.fn();
+    const renderPage = (path) => {
+      window.history.replaceState({}, "", path);
+      return <LanguageProvider lang={lang}>
+        <WorkspacePages view="admin" hat="admin" location={window.location.href} navigate={navigate} menu={false}>
+          <AdminView data={data} api={api} onNotice={vi.fn()} />
+        </WorkspacePages>
+      </LanguageProvider>;
+    };
+    const page = render(renderPage("/m/admin"));
+    const attention = await screen.findByRole("region", { name: t(lang, "adminAttention.title") });
+    const overviewLink = within(attention).getByRole("link", { name: /two-step|dos pasos/i });
+    fireEvent.click(overviewLink);
+    expect(navigate).toHaveBeenCalledWith("admin", "/m/admin/mfa", null, { replace: false });
+    page.rerender(renderPage(navigate.mock.lastCall[1]));
+    expect(await screen.findByText(status)).toBeVisible();
+    expect(overviewLink).toHaveTextContent(overview);
+  });
+
   it("lists only what is waiting, from the desk the overview already loaded", () => {
     expect(adminAttentionItems(DESK, NOW)).toEqual({
       items: [
         { key: "invitationsFailed", count: 1, sectionId: "admin-invitations" },
         { key: "invitationsPending", count: 2, sectionId: "admin-invitations" },
-        { key: "failedLogins", count: 1, sectionId: "admin-failed-logins" },
+        { key: "failedLogins", count: 1, sectionId: "admin-failed-logins", atLeast: true },
         { key: "staffTwoStep", count: 1, sectionId: "admin-mfa" },
         { key: "governance", count: 2, sectionId: "admin-governance" },
       ],
@@ -115,7 +166,7 @@ describe("Needs your attention on the admin overview", () => {
     });
   });
 
-  it("counts every open sign-in report and only rewards still waiting (gate r1)", () => {
+  it("counts every open sign-in report, and no reward claim", () => {
     const desk = {
       invitations: { items: [] }, mfaPolicy: { staffTotal: 1, staffEnrolled: 1 }, governance: [],
       // The page holds only reviewed reports; the uncapped count says one is open.
@@ -124,16 +175,32 @@ describe("Needs your attention on the admin overview", () => {
     };
     expect(adminAttentionItems(desk, NOW).items).toEqual([
       { key: "failedLogins", count: 1, sectionId: "admin-failed-logins" },
-      { key: "rewardClaims", count: 2, sectionId: "admin-rewards" },
     ]);
     expect(adminAttentionItems({ ...desk, failedLoginInbox: { openCount: 0, items: [{ id: "x", status: "open" }] }, rewardQueue: [{ id: "r2", status: "delivered" }] }, NOW).items).toEqual([]);
   });
 
+  it.each([
+    ["en", "40 open failed sign-in reports in total", "At least 1 open in the failed sign-in inbox"],
+    ["es", "40 avisos abiertos de inicio de sesión fallido en total", "Al menos 1 abiertos en la bandeja de inicios de sesión fallidos"],
+  ])("labels the open sign-in backlog and the partial count in %s", (lang, totalLabel, fallbackLabel) => {
+    const inbox = { openCount: 40, openLast24Hours: 30, items: [{ id: "login", status: "open" }] };
+    const renderOverview = (failedLoginInbox) => (
+      <LanguageProvider lang={lang}>
+        <AdminAttention desk={{ failedLoginInbox }} now={NOW} />
+      </LanguageProvider>
+    );
+    const view = render(renderOverview(inbox));
+    expect(screen.getByText(totalLabel)).toBeInTheDocument();
+
+    view.rerender(renderOverview({ items: inbox.items }));
+    expect(screen.getByText(fallbackLabel)).toBeInTheDocument();
+  });
+
   it("never reads an unreadable list as nothing waiting", () => {
     const result = adminAttentionItems({ invitations: null, failedLoginInbox: null, mfaPolicy: null, governance: null, rewardQueue: null }, NOW);
-    expect(result).toEqual({ items: [], unreadable: ["invitations", "failedLogins", "staffTwoStep", "governance", "rewardClaims"] });
+    expect(result).toEqual({ items: [], unreadable: ["invitations", "failedLogins", "staffTwoStep", "governance"] });
     render(<LanguageProvider lang="en"><AdminAttention desk={{ invitations: null }} now={NOW} /></LanguageProvider>);
-    expect(screen.getByRole("status")).toHaveTextContent(tEn("adminAttention.unreadable"));
+    expect(screen.getByText(SPOKEN)).toHaveTextContent(tEn("adminAttention.unreadable"));
     expect(screen.queryByText(tEn("adminAttention.none"))).toBeNull();
   });
 
@@ -144,7 +211,7 @@ describe("Needs your attention on the admin overview", () => {
     render(<LanguageProvider lang="es"><AdminAttention desk={{ ...DESK, rewardQueue: [{ id: "r1", status: "claimed" }] }} now={NOW} /></LanguageProvider>);
     const list = screen.getByRole("heading", { name: t("es", "adminAttention.title") }).closest("section");
     expect(within(list).getByText("2 invitaciones esperan ser aceptadas")).toBeInTheDocument();
-    expect(within(list).getByText("1 solicitud de recompensa por revisar")).toBeInTheDocument();
+    expect(within(list).queryByText(/recompensa/)).toBeNull();
   });
 
   it("opens the page for an item when the workspace has it", () => {
@@ -157,7 +224,7 @@ describe("Needs your attention on the admin overview", () => {
         </WorkspacePages>
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("link", { name: "1 staff member has not turned on two-step sign-in" }));
+    fireEvent.click(screen.getByRole("link", { name: "Two-step setup not confirmed for 1 staff member" }));
     expect(navigate).toHaveBeenCalledWith("admin", expect.stringContaining("/m/admin"), null, { replace: false });
   });
 
@@ -247,9 +314,9 @@ describe("a collective action's goal by shift and classification", () => {
     expect(load).toHaveBeenCalledWith({ actionId: "a1" });
     expect(await within(details).findByText(tEn("goalBreakdown.total", { count: 4, target: 221 }))).toBeInTheDocument();
     const shift = within(details).getByText(tEn("goalBreakdown.shift")).closest("div");
-    expect(within(shift).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Night2", `${tEn("goalBreakdown.notShared")}2`]);
+    expect(within(shift).getAllByRole("listitem").map((row) => row.textContent)).toEqual([`Night${tEn("goalBreakdown.hidden")}`, `${tEn("goalBreakdown.notShared")}${tEn("goalBreakdown.hidden")}`]);
     const classification = within(details).getByText(tEn("goalBreakdown.classification")).closest("div");
-    expect(within(classification).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Picker1", `${tEn("goalBreakdown.notShared")}1`, `${tEn("goalBreakdown.notShared")}2`]);
+    expect(within(classification).getAllByRole("listitem").map((row) => row.textContent)).toEqual([`Picker${tEn("goalBreakdown.hidden")}`, ...Array(2).fill(`${tEn("goalBreakdown.notShared")}${tEn("goalBreakdown.hidden")}`)]);
     expect(within(details).getByText(tEn("goalBreakdown.note"))).toBeInTheDocument();
   });
 
@@ -267,7 +334,7 @@ describe("a collective action's goal by shift and classification", () => {
     await waitFor(() => expect(screen.getByText(tEn("goalBreakdown.total", { count: 4, target: 221 }))).toBeInTheDocument());
   });
 
-  it("keeps the newest count when an older read lands later (final P2)", async () => {
+  it("keeps the newest count when an older read lands later", async () => {
     let releaseOld;
     const load = vi.fn()
       .mockImplementationOnce(() => new Promise((resolve) => { releaseOld = () => resolve({ ...payload, participantCount: 4 }); }))

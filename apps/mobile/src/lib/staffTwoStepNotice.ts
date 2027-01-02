@@ -7,12 +7,17 @@ import { isApprovedBackend, UNIONGROUND_UNPROVISIONED_PORTAL_ORIGIN, type Mobile
 // points to the one place two-step can be set up today: the website.
 export const STAFF_TWO_STEP_NOTICE_TITLE = 'Your staff tools are paused';
 
-export type StaffTwoStepSettings = {
+export const TWO_STEP_ACCOUNT_PROTECTION = 'Two-step sign-in adds a code from an authenticator app to protect your account if someone learns your password.';
+
+const STAFF_TWO_STEP_BODY = 'Your organization requires a code from an authenticator app at sign-in to protect staff tools if someone learns your password.';
+const TWO_STEP_ACTION = 'Set up two-step sign-in on the Union Ground website';
+const TWO_STEP_OPEN_FAILED = 'Union Ground could not open the page. In a browser, go to Settings > Security on the Union Ground website.';
+
+type StaffTwoStepSettings = {
   url: string;
-  host: string;
-  body: string;
-  action: string;
-  openFailed: string;
+  body: typeof STAFF_TWO_STEP_BODY;
+  action: typeof TWO_STEP_ACTION;
+  openFailed: typeof TWO_STEP_OPEN_FAILED;
 };
 
 const SECURITY_PATH = '/m/settings/security';
@@ -24,13 +29,11 @@ export function staffTwoStepSettings(
   config: Pick<MobileConfig, 'backendConfigured' | 'supabaseUrl' | 'portalBaseUrl'> = mobileConfig,
 ): StaffTwoStepSettings {
   const origin = isApprovedBackend(config) ? config.portalBaseUrl : UNIONGROUND_UNPROVISIONED_PORTAL_ORIGIN;
-  const host = new URL(origin).host;
   return {
     url: `${origin}${SECURITY_PATH}`,
-    host,
-    body: `Your organization requires two-step sign-in for staff, and this account has no second step yet. Set it up on ${host}, then sign in here again to bring your staff tools back.`,
-    action: `Set up two-step on ${host}`,
-    openFailed: `The page could not be opened. Visit ${host}${SECURITY_PATH} in a browser.`,
+    body: STAFF_TWO_STEP_BODY,
+    action: TWO_STEP_ACTION,
+    openFailed: TWO_STEP_OPEN_FAILED,
   };
 }
 

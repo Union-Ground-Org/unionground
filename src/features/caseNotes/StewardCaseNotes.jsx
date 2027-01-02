@@ -1,12 +1,20 @@
 import { prepareBusyWrite } from "../../lib/busyWrite.js";
 import { BusyButton, BusyInput, BusyTextarea } from "../../components/BusyControls.jsx";
+import { CaseNoteReaders } from "../../components/CaseNoteReaders.jsx";
+import { CaseNoteTemplatePicker } from "../../components/CaseNoteTemplatePicker.jsx";
+import { CASE_NOTE_MAX_LENGTH, caseNoteTemplateCopy, insertTemplateIntoDraft } from "../casework/noteTemplates.js";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useFormDoubts, useKeptAgain, useKeptDraft } from "../../lib/keptDrafts.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { caseRowLine } from "../../lib/caseRowLine.js";
 import { dateTimeFormat } from "../../lib/i18n.js";
-import { rpcErrorTextStrict } from "../../lib/rpcErrorText.js";
+import { agreedNoteOutline } from "../../lib/stewardMeetingGuide.js";
+import { isConfirmedRefusal } from "../../lib/outbox.js";
+import { rpcErrorTextStrict, sharedDemoPracticeRefusalKey } from "../../lib/rpcErrorText.js";
+import { otherNotes, sendNote } from "./unansweredNote.js";
 import { routineMissing, todayIso } from "./api.js";
 import "../../lib/i18n/features/caseNotesStrings.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // REQ-UG-STEWARD-CASE-NOTES-AND-STEP-DEADLINES-20261030 (findings 44
 // and 48): a steward adds a dated note to a case they hold, and sees every
@@ -17,15 +25,43 @@ function dayLabel(value, lang) {
   return parsed ? dateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }).format(parsed) : "";
 }
 
-// `onAdd(caseId, body, occurredOn)` is api.addStewardCaseNote; `onSaved`
+// `onAdd(caseId, body, occurredOn, requestKey)` is api.addStewardCaseNote; `onSaved`
 // reloads the desk so the case's notes and history show the new note.
-export function StewardCaseNoteForm({ caseId, onAdd, onSaved = () => {}, onNotice = () => {} }) {
+// `agreedRequest` counts the presses of the meeting guide's "Start a note on
+// what was agreed": each puts that outline under what is typed here,
+// once, and moves to the box. `occurredOn` is null until the date is changed.
+// `request` is the last send's key with its words and day: the same note sent
+// again after a lost answer goes under the same key and is stored once.
+const EMPTY_NOTE = { body: "", occurredOn: null, request: null };
+export function StewardCaseNoteForm({ caseId, caseReference = "", handoffContext, agreedRequest = 0, onAdd, onSaved = () => {}, onNotice = () => {} }) {
   const busyWriteRef = useRef(new Set());
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const headingId = useId();
-  const formRef = useRef(null);
-  const [busy, setBusy] = useState(false);
+  const noteRef = useRef(null);
+  const [typed, setTyped, saved, kept] = useKeptDraft(`case:${caseId}:note`, EMPTY_NOTE, {
+    label: () => t("steward.leave.caseNote", { reference: caseReference }).trim(),
+    isEmpty: (value) => value.body === "" && value.occurredOn === null,
+  });
+  const doubts = useFormDoubts(`case:${caseId}:note`);
+  const draft = typed.body;
+  const setDraft = useCallback((body) => setTyped((now) => ({ ...now, body, request: null })), [setTyped]);
+  const [saving, setBusy] = useState(false);
+  const busy = saving || kept.saving;
   const [state, setState] = useState("idle");
+  const askedRef = useRef(agreedRequest);
+  useEffect(() => {
+    if (!agreedRequest || askedRef.current === agreedRequest) return;
+    askedRef.current = agreedRequest;
+    noteRef.current?.focus();
+    if (busy) return;
+    const outline = agreedNoteOutline(lang);
+    if (draft.includes(outline.split("\n")[0])) return;
+    const next = insertTemplateIntoDraft(draft, outline, CASE_NOTE_MAX_LENGTH);
+    setState(next.ok ? "idle" : "outlineTooLong");
+    if (next.ok) setDraft(next.body);
+  }, [agreedRequest, busy, draft, lang, setDraft]);
+  // Saved after its page was left: the case history here shows it.
+  useKeptAgain(`case:${caseId}:note`, ({ stored }) => { if (stored) onSaved?.(); });
   if (!onAdd) return null;
   async function submit(event) {
     return prepareBusyWrite(busyWriteRef, "busy", () => {
@@ -34,18 +70,32 @@ export function StewardCaseNoteForm({ caseId, onAdd, onSaved = () => {}, onNotic
       const form = new FormData(event.currentTarget);
       const body = String(form.get("note") || "").trim();
       if (!body) return;
+      // Words left as they were sent keep the day of that try, also over midnight. Entered
+      // again they are the same note only for the day the form shows now.
+      const on = typed.request ? typed.request.on : String(form.get("occurredOn") || "") || null;
+      const request = Object.assign(sendNote(doubts, typed.request, [body, on]), { on });
+      const sent = { ...typed, request };
+      setTyped(sent);
       return async (releaseBusyWrite) => {
         setBusy(true);
         setState("idle");
         try {
-          await onAdd(caseId, body, String(form.get("occurredOn") || "") || null);
-          formRef.current?.reset();
+          await kept.save(() => onAdd(caseId, body, request.on, request.key));
+          doubts.current = otherNotes(request);
+          saved(sent);
           setState("saved");
           onNotice(t("caseNotes.stewardSaved"));
           onSaved?.();
         } catch (error) {
-          setState(routineMissing(error) ? "unavailable" : "failed");
-          if (!routineMissing(error)) onNotice(rpcErrorTextStrict(t, error, t("caseNotes.stewardFailed")));
+          // Only an answer that proves nothing was saved says so. After
+          // any other failure the note may be stored, so the history beside it
+          // is read once more. Saving again is safe unless the note went out
+          // without its key.
+          const unconfirmed = !routineMissing(error) && !isConfirmedRefusal(error);
+          if (unconfirmed) request.lost = "caseNotes.stewardSendAgain";
+          setState(routineMissing(error) ? "unavailable" : unconfirmed ? error?.keyless === false ? "sendAgain" : "unconfirmed" : sharedDemoPracticeRefusalKey(error) ? "practice" : "failed");
+          if (unconfirmed) onSaved?.();
+          else if (!routineMissing(error)) onNotice(rpcErrorTextStrict(t, error, t("caseNotes.stewardFailed")));
         } finally {
           setBusy(false);
           releaseBusyWrite();
@@ -55,16 +105,24 @@ export function StewardCaseNoteForm({ caseId, onAdd, onSaved = () => {}, onNotic
   }
   return <section className="cwk-case-note" aria-labelledby={headingId}>
     <h4 id={headingId}>{t("caseNotes.stewardTitle")}</h4>
-    <form ref={formRef} className="stack-form" onSubmit={submit}>
-      <label>{t("caseNotes.stewardBody")}<BusyTextarea name="note" maxLength={4000} required pending={busy} /></label>
-      <small>{t("caseNotes.noteAudience")}</small>
-      <label>{t("caseNotes.dateLabel")}<BusyInput type="date" name="occurredOn" defaultValue={todayIso()} max={todayIso()} pending={busy} /></label>
+    <form className="stack-form" onSubmit={submit} data-kept={`case:${caseId}:note`}>
+      <label>{t("caseNotes.stewardBody")}<BusyTextarea name="note" ref={noteRef} value={draft} data-unsaved={draft !== ""}
+        onChange={(event) => setDraft(event.target.value)} maxLength={CASE_NOTE_MAX_LENGTH} required pending={busy} /></label>
+      <CaseNoteTemplatePicker draft={draft} onDraftChange={setDraft} inputRef={noteRef}
+        maxLength={CASE_NOTE_MAX_LENGTH} lang={lang} pending={busy} handoffContext={handoffContext} />
+      <CaseNoteReaders t={t} />
+      <label>{t("caseNotes.dateLabel")}<BusyInput type="date" name="occurredOn" value={typed.occurredOn ?? todayIso()} data-unsaved={typed.occurredOn !== null}
+        onChange={(event) => { const { value } = event.target; setTyped((now) => ({ ...now, occurredOn: value === todayIso() ? null : value, request: null })); }} max={todayIso()} pending={busy} /></label>
       <small>{t("caseNotes.dateHelp")}</small>
       <BusyButton className="cwk-btn cwk-btn--soft" type="submit" pending={busy}>{busy ? t("caseNotes.stewardSaving") : t("caseNotes.stewardSave")}</BusyButton>
     </form>
-    {state === "saved" && <p role="status">{t("caseNotes.stewardSaved")}</p>}
+    {state === "saved" && <SpokenMessage>{t("caseNotes.stewardSaved")}</SpokenMessage>}
     {state === "failed" && <p role="alert">{t("caseNotes.stewardFailed")}</p>}
-    {state === "unavailable" && <p role="status">{t("caseNotes.stewardUnavailable")}</p>}
+    {state === "practice" && <p role="alert">{t("rpcError.sharedDemoPracticeOnly")}</p>}
+    {state === "sendAgain" && <p role="alert">{t("caseNotes.stewardSendAgain")}</p>}
+    {state === "unconfirmed" && <p role="alert">{t("caseNotes.stewardUnconfirmed")}</p>}
+    {state === "outlineTooLong" && <p role="alert">{caseNoteTemplateCopy(lang).tooLong(CASE_NOTE_MAX_LENGTH)}</p>}
+    {state === "unavailable" && <SpokenMessage>{t("caseNotes.stewardUnavailable")}</SpokenMessage>}
   </section>;
 }
 
@@ -103,10 +161,10 @@ export function StewardDeadlineList({ load, onOpenCase = null, refreshKey = null
     </div>
     {view.state === "loading" && <p className="cwk-empty" role="status">{t("app.loading")}</p>}
     {view.state === "unavailable" && <p className="cwk-empty">{t("caseNotes.deadlinesUnavailable")}</p>}
-    {view.state === "error" && <p className="cwk-empty" role="status">
+    {view.state === "error" && <SpokenMessage className="cwk-empty">
       {t("caseNotes.deadlinesFailed")}{" "}
       <button className="cwk-btn cwk-btn--ghost" type="button" onClick={() => void refresh()}>{t("caseNotes.retry")}</button>
-    </p>}
+    </SpokenMessage>}
     {view.state === "ready" && view.truncated && <p className="cwk-panel__note" role="note">{t("caseNotes.deadlinesTruncated", { count: view.rows.length })}</p>}
     {view.state === "ready" && view.rows.length === 0 && <p className="cwk-empty">{t("caseNotes.deadlinesEmpty")}</p>}
     {view.state === "ready" && view.rows.length > 0 && <ul className="detail-record__list">

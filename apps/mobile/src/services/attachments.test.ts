@@ -1,4 +1,7 @@
 import { stubSessionWriter } from '../testing/stubSessionWriter';
+import { stubAttachmentWriter } from '../testing/stubAttachmentWriter';
+import { createFailClosedAuthFetch } from './authFetch';
+import { nativeCatalogLabel } from '../lib/nativeUiCopy';
 import { getSupabaseClient } from './supabase';
 import { inspectPrivateFileBytes } from '../../../../api/_lib/privateFileSafety.js';
 import sharp from 'sharp';
@@ -149,12 +152,24 @@ vi.mock('expo-file-system', () => {
     }
 
     get exists() { return mocks.directories.has(this.uri); }
-    create() { mocks.directories.add(this.uri); }
+    create(options?: { intermediates?: boolean }) {
+      if (options?.intermediates) mocks.directories.add(this.uri.slice(0, this.uri.lastIndexOf('/')));
+      mocks.directories.add(this.uri);
+    }
+    delete() {
+      const prefix = `${this.uri}/`;
+      for (const [uri, record] of mocks.files) if (uri.startsWith(prefix)) record.exists = false;
+      mocks.directories.delete(this.uri);
+    }
     list() {
       const prefix = `${this.uri}/`;
-      return [...mocks.files.entries()]
+      const files = [...mocks.files.entries()]
         .filter(([uri, record]) => record.exists && uri.startsWith(prefix) && !uri.slice(prefix.length).includes('/'))
         .map(([uri]) => new MockFile(uri));
+      const directories = [...mocks.directories]
+        .filter(uri => uri.startsWith(prefix) && !uri.slice(prefix.length).includes('/'))
+        .map(uri => new MockDirectory(uri));
+      return [...files, ...directories];
     }
   }
 
@@ -175,15 +190,19 @@ vi.mock('expo-image-manipulator', () => ({
   SaveFormat: { JPEG: 'jpeg' },
 }));
 
+import { onAccessDoubted } from '../lib/accessDoubt';
 import {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   MAX_ATTACHMENT_BYTES,
   AttachmentError,
+  type AttachmentTarget,
   cleanupAttachmentCandidate,
+  createCasePacketCacheFile,
   copyStagedAttachmentCandidate,
   discardInterruptedCameraCapture,
   openAuthorizedAttachment as rawopenAuthorizedAttachment,
   pickAuthorizedDocument,
+  purgeAttachmentCache,
   readStagedTextPreview,
   recheckAuthorizedAttachment as rawrecheckAuthorizedAttachment,
   reconcileAuthorizedAttachmentUpload as rawreconcileAuthorizedAttachmentUpload,
@@ -197,7 +216,10 @@ import * as attachmentService from './attachments';
 // in attachmentWriters.session.test.ts. Existing policy assertions stay intact.
 const uploadAuthorizedAttachment: typeof rawuploadAuthorizedAttachment = (target, candidate, options = {}) => rawuploadAuthorizedAttachment(target, candidate, { ...options, writer: stubSessionWriter(getSupabaseClient) });
 const reconcileAuthorizedAttachmentUpload: typeof rawreconcileAuthorizedAttachmentUpload = (target, id, options = {}) => rawreconcileAuthorizedAttachmentUpload(target, id, { ...options, writer: stubSessionWriter(getSupabaseClient) });
-const openAuthorizedAttachment: typeof rawopenAuthorizedAttachment = (target, id) => rawopenAuthorizedAttachment(target, id, stubSessionWriter(getSupabaseClient));
+// #15959: a case file asks for its entry in the member's access history first. A
+// fixture that does not answer that call itself gets the entry.
+const recorded = { rpc: async () => ({ data: { ok: true, recorded: true }, error: null }) };
+const openAuthorizedAttachment = (target: Parameters<typeof rawopenAuthorizedAttachment>[0], id: string, own = false) => rawopenAuthorizedAttachment(target, id, stubSessionWriter(() => ({ ...recorded, ...getSupabaseClient() })), 'Abrir archivo adjunto autorizado', own);
 const removeAuthorizedAttachment: typeof rawremoveAuthorizedAttachment = (target, id) => rawremoveAuthorizedAttachment(target, id, stubSessionWriter(getSupabaseClient));
 const recheckAuthorizedAttachment: typeof rawrecheckAuthorizedAttachment = (target, id) => rawrecheckAuthorizedAttachment(target, id, stubSessionWriter(getSupabaseClient));
 import {
@@ -218,7 +240,8 @@ type AttachmentQueryFixture = {
 
 const configSource = readFileSync(fileURLToPath(new URL('../../app.config.ts', import.meta.url)), 'utf8');
 const caseSource = readFileSync(fileURLToPath(new URL('../../app/issue/[id].tsx', import.meta.url)), 'utf8');
-const taskSource = readFileSync(fileURLToPath(new URL('../features/LiveLivedInScreens.tsx', import.meta.url)), 'utf8');
+// #13579 area 3: a task's files are on its own screen (#13580); the Chapter tasks list is retired.
+const taskSource = readFileSync(fileURLToPath(new URL('../features/TaskScreen.tsx', import.meta.url)), 'utf8');
 
 describe('native authorized attachment policy', () => {
   beforeEach(() => {
@@ -274,6 +297,39 @@ describe('native authorized attachment policy', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('checks the export session and route guard for each native HTTP chunk and sends the refreshed bearer', async () => {
+    const windowBytes = 1024 * 1024;
+    const getSession = vi.fn()
+      .mockResolvedValueOnce({ data: { session: { access_token: 'first-token' } } })
+      .mockResolvedValueOnce({ data: { session: { access_token: 'refreshed-token' } } });
+    const writer = stubSessionWriter(() => ({ auth: { getSession } }));
+    const assertCurrent = vi.fn();
+    const headers = { 'X-Sensitive-Total-Bytes': String(windowBytes + 1), 'X-Sensitive-Data-Version': 'stable-version' };
+    mocks.fetchImpl.mockResolvedValueOnce(new Response(new Uint8Array(windowBytes), { headers }))
+      .mockResolvedValueOnce(new Response(Uint8Array.of(7), { headers }));
+    const content = await attachmentService.readAuthorizedCaseAttachmentBytes('file-a', writer, undefined, {
+      maxBytes: windowBytes + 1, assertCurrent,
+    });
+    expect(new Uint8Array(content).at(-1)).toBe(7);
+    expect(getSession).toHaveBeenCalledTimes(2);
+    expect(assertCurrent).toHaveBeenCalledTimes(2);
+    const calls = mocks.fetchImpl.mock.calls as [string, RequestInit][];
+    expect(calls.map(([, init]) => new Headers(init.headers).get('authorization'))).toEqual(['Bearer first-token', 'Bearer refreshed-token']);
+  });
+
+  // The opening of a file and the case packet both read here.
+  it.each([
+    [403, 'not-authorized', 1], [403, 'step-up-required', 0], [401, 'not-authorized', 0], [409, 'file-recheck-required', 0], [503, 'sensitive-document-unavailable', 0],
+  ] as [number, string, number][])('asks whether the issue is still open when the file endpoint answers %s %s: %s times', async (status, error, times) => {
+    const doubted = vi.fn();
+    const stop = onAccessDoubted(doubted);
+    const session = async () => ({ access_token: 'token', user: { id: 'member-a' } });
+    mocks.fetchImpl.mockResolvedValueOnce(new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } }));
+    await expect(attachmentService.readAuthorizedCaseAttachmentBytes('file-a', { session } as never)).rejects.toThrow();
+    stop();
+    expect(doubted).toHaveBeenCalledTimes(times);
   });
 
   it('normalizes the Android CSV provider alias without accepting a mismatched filename', () => {
@@ -340,6 +396,18 @@ describe('native authorized attachment policy', () => {
 
     expect(mocks.pendingCameraResult).toHaveBeenCalledOnce();
     expect(mocks.files.get(uri)?.exists).toBe(false);
+  });
+
+  it('keeps an issue packet while it is handed off and removes its file and opaque directory together', async () => {
+    const packet = await createCasePacketCacheFile(() => true);
+    expect(packet.file.uri).toMatch(/\/case-packet\.zip$/u);
+    packet.file.write(Uint8Array.of(1, 2, 3));
+    await expect(purgeAttachmentCache()).resolves.toBe(false);
+    expect(packet.file.exists).toBe(true);
+    await packet.cleanup();
+    expect(packet.file.exists).toBe(false);
+    expect(mocks.directories.has(packet.file.uri.slice(0, packet.file.uri.lastIndexOf('/')))).toBe(false);
+    await expect(purgeAttachmentCache()).resolves.toBe(true);
   });
 
   it('consumes an unowned interrupted camera result before signout completes', async () => {
@@ -750,7 +818,7 @@ describe('native authorized attachment policy', () => {
     const rpc = vi.fn()
       .mockResolvedValueOnce({
         data: null,
-        error: { message: 'gateway lost the committed response' },
+        error: { code: '42501', message: 'gateway lost the committed response' },
         status: 500,
         statusText: 'Internal Server Error',
       })
@@ -797,6 +865,164 @@ describe('native authorized attachment policy', () => {
       validateAttachmentCandidate({ uri, filename: 'begin-wrong-abort-id.pdf', mimeType: 'application/pdf', sizeBytes: 3 }),
     )).rejects.toMatchObject({ code: 'cleanup' });
     expect(rpc).toHaveBeenNthCalledWith(2, 'abort_member_case_file_upload', { p_file_id: fileID });
+  });
+
+  it.each([
+    { status: 0, error: { message: 'Failed to fetch' }, code: 'upload',
+      message: 'The connection was lost before the attachment could upload. Try again.',
+      spanish: 'Se perdió la conexión antes de que se pudiera subir el archivo adjunto. Vuelve a intentarlo.' },
+    { status: 401, error: { message: 'JWT expired' }, code: 'upload',
+      message: 'Sign in again before uploading this attachment.',
+      spanish: 'Vuelve a iniciar sesión antes de subir este archivo adjunto.' },
+    { status: 403, error: { code: '42501', message: 'authentication required' }, code: 'upload',
+      message: 'Verify your sign-in before uploading this attachment.',
+      spanish: 'Verifica tu inicio de sesión antes de subir este archivo adjunto.' },
+    { status: 403, error: { code: '42501', message: 'Practice only', hint: 'shared-demo-practice-only' }, code: 'upload',
+      message: 'Practice only. The demo did not keep this.',
+      spanish: 'Solo para practicar. La demostración no guardó esto.' },
+    { status: 403, error: { code: '42501', message: 'staff role required' }, code: 'authorization',
+      message: 'Access to upload attachments was refused.',
+      spanish: 'Se denegó el acceso para subir archivos adjuntos.' },
+    { status: 400, error: { code: '22023', message: 'case unavailable' }, code: 'authorization',
+      message: 'This record is unavailable for attachments.',
+      spanish: 'Este registro no está disponible para adjuntar archivos.' },
+    { status: 400, error: { code: '22023', message: 'file name must be 1-160 characters without path separators' }, code: 'upload',
+      message: 'Use a file name of 1 to 160 characters with no folders or control characters.',
+      spanish: 'Usa un nombre de archivo de 1 a 160 caracteres, sin separadores de ruta ni caracteres de control.' },
+    { status: 400, error: { code: '22023', message: 'file must be between 1 byte and 10 MB' }, code: 'upload',
+      message: 'Choose a file up to 10 MB that is not empty.',
+      spanish: 'Elige un archivo de hasta 10 MB que no esté vacío.' },
+    { status: 400, error: { code: '22023', message: 'file type is not accepted' }, code: 'upload',
+      message: 'The service did not accept this file type. Choose another file.',
+      spanish: 'El servicio no aceptó este tipo de archivo. Elige otro archivo.' },
+    { status: 429, error: { message: 'Too Many Requests' }, code: 'upload',
+      message: 'Too many attachment upload requests. Wait a moment and try again.',
+      spanish: 'Hay demasiadas solicitudes para subir archivos adjuntos. Espera un momento y vuelve a intentarlo.' },
+    { status: 503, error: { code: '42501', message: 'staff role required' }, code: 'upload',
+      message: 'The service couldn’t start the attachment upload. Try again in a moment.',
+      spanish: 'El servicio no pudo iniciar la carga del archivo adjunto. Vuelve a intentarlo en un momento.' },
+    { status: 400, error: { message: 'Unexpected reply' }, code: 'upload',
+      message: 'The attachment upload couldn’t start. Try again.',
+      spanish: 'No se pudo iniciar la carga del archivo adjunto. Vuelve a intentarlo.' },
+  ])('explains a registration failure without uploading file bytes ($message)', async ({ status, error, code, message, spanish }) => {
+    const uri = 'file:///cache/registration.pdf';
+    const fileID = '00000000-0000-4000-8000-000000000000';
+    mocks.files.set(uri, { bytes: new Uint8Array([1, 2, 3]), exists: true });
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: null, error, status })
+      .mockResolvedValueOnce({ data: { absent: true, id: fileID }, error: null });
+    const storage = vi.fn();
+    mocks.client = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) },
+      rpc,
+      storage: { from: storage },
+    };
+
+    await expect(uploadAuthorizedAttachment(
+      { kind: 'case', id: '22222222-2222-4222-8222-222222222222' },
+      validateAttachmentCandidate({ uri, filename: 'registration.pdf', mimeType: 'application/pdf', sizeBytes: 3 }),
+      { fileID, cleanupCandidate: false },
+    )).rejects.toMatchObject({ code, message, registrationFailure: message });
+
+    expect(nativeCatalogLabel('es', message)).toBe(spanish);
+    expect(rpc).toHaveBeenNthCalledWith(2, 'abort_member_case_file_upload', { p_file_id: fileID });
+    expect(storage).not.toHaveBeenCalled();
+    expect(mocks.requests).toEqual([]);
+    expect(mocks.files.get(uri)?.exists).toBe(true);
+  });
+
+  it.each([
+    { kind: 'case', status: 401, error: { message: 'Unauthorized' }, code: 'upload',
+      reason: 'Sign in again before uploading this attachment.' },
+    { kind: 'case', status: 401, error: { code: 'PGRST303', message: 'JWT expired' }, code: 'upload',
+      reason: 'Sign in again before uploading this attachment.' },
+    { kind: 'task', status: 403, error: { code: '42501', message: 'authentication required' }, code: 'upload',
+      reason: 'Verify your sign-in before uploading this attachment.' },
+    { kind: 'task', status: 403, error: { code: '42501', message: 'staff role required' }, code: 'authorization',
+      reason: 'Access to upload attachments was refused.' },
+    { kind: 'case', status: 400, error: { code: '22023', message: 'file type is not accepted' }, code: 'upload',
+      reason: 'The service did not accept this file type. Choose another file.' },
+  ] satisfies { kind: AttachmentTarget['kind']; status: number; error: { code?: string; message: string }; code: string; reason: string }[])('keeps a confirmed registration refusal out of upload recovery ($reason)', async ({ kind, status, error, code, reason }) => {
+    const uri = 'file:///cache/registration-refused.pdf';
+    mocks.files.set(uri, { bytes: new Uint8Array([1, 2, 3]), exists: true });
+    const rpc = vi.fn().mockResolvedValue({ data: null, error, status });
+    const storage = vi.fn();
+    mocks.client = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) },
+      rpc,
+      storage: { from: storage },
+    };
+
+    await expect(uploadAuthorizedAttachment(
+      { kind, id: '22222222-2222-4222-8222-222222222222' },
+      validateAttachmentCandidate({ uri, filename: 'registration-refused.pdf', mimeType: 'application/pdf', sizeBytes: 3 }),
+    )).rejects.toMatchObject({ code, message: reason, pendingUploadID: undefined });
+
+    expect(mocks.cryptoUUID).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledOnce();
+    expect(storage).not.toHaveBeenCalled();
+    expect(mocks.requests).toEqual([]);
+    expect(mocks.files.get(uri)?.exists).toBe(false);
+  });
+
+  it.each([
+    { status: 403, error: { code: '42501', message: 'authentication required' }, code: 'upload',
+      reason: 'Verify your sign-in before uploading this attachment.' },
+    { status: 0, error: { message: 'Failed to fetch' }, code: 'cleanup',
+      reason: 'The connection was lost before the attachment could upload. Try again.' },
+  ])('uses the newly reserved share ID and retains recovery only for an unconfirmed result ($status)', async ({ status, error, code, reason }) => {
+    const uri = 'file:///cache/reserved-share.pdf';
+    const fileID = '11111111-1111-4111-8111-111111111111';
+    mocks.files.set(uri, { bytes: new Uint8Array([1, 2, 3]), exists: true });
+    const rpc = vi.fn().mockResolvedValue({ data: null, status, error });
+    const storage = vi.fn();
+    mocks.client = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) },
+      rpc,
+      storage: { from: storage },
+    };
+
+    await expect(uploadAuthorizedAttachment(
+      { kind: 'case', id: '22222222-2222-4222-8222-222222222222' },
+      validateAttachmentCandidate({ uri, filename: 'reserved-share.pdf', mimeType: 'application/pdf', sizeBytes: 3 }),
+      { newFileID: fileID },
+    )).rejects.toMatchObject({ code, registrationFailure: reason, pendingUploadID: status === 0 ? fileID : undefined });
+    expect(rpc).toHaveBeenNthCalledWith(1, 'begin_member_case_file_upload', expect.objectContaining({ p_file_id: fileID }));
+    expect(rpc).toHaveBeenCalledTimes(status === 0 ? 2 : 1);
+    if (status === 0) expect(rpc).toHaveBeenNthCalledWith(2, 'abort_member_case_file_upload', { p_file_id: fileID });
+    expect(mocks.cryptoUUID).not.toHaveBeenCalled();
+    expect(storage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: 'case', status: 401, error: { message: 'JWT expired' },
+      reason: 'Sign in again before uploading this attachment.' },
+    { kind: 'task', status: 403, error: { code: '42501', message: 'authentication required' },
+      reason: 'Verify your sign-in before uploading this attachment.' },
+    { kind: 'case', status: 0, error: { message: 'Failed to fetch' },
+      reason: 'The connection was lost before the attachment could upload. Try again.' },
+  ] satisfies { kind: AttachmentTarget['kind']; status: number; error: { code?: string; message: string }; reason: string }[])('keeps the registration reason when cleanup is also unconfirmed ($status)', async ({ kind, status, error, reason }) => {
+    const uri = 'file:///cache/registration-cleanup.pdf';
+    const fileID = '00000000-0000-4000-8000-000000000000';
+    mocks.files.set(uri, { bytes: new Uint8Array([1, 2, 3]), exists: true });
+    const rpc = vi.fn().mockResolvedValue({ data: null, error, status });
+    const storage = vi.fn();
+    mocks.client = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) },
+      rpc,
+      storage: { from: storage },
+    };
+
+    await expect(uploadAuthorizedAttachment(
+      { kind, id: '22222222-2222-4222-8222-222222222222' },
+      validateAttachmentCandidate({ uri, filename: 'registration-cleanup.pdf', mimeType: 'application/pdf', sizeBytes: 3 }),
+      { fileID },
+    )).rejects.toMatchObject({ code: 'cleanup', pendingUploadID: fileID, registrationFailure: reason });
+
+    expect(rpc).toHaveBeenNthCalledWith(2, kind === 'case' ? 'abort_member_case_file_upload' : 'abort_chapter_task_file_upload', { p_file_id: fileID });
+    expect(storage).not.toHaveBeenCalled();
+    expect(mocks.requests).toEqual([]);
+    expect(mocks.files.get(uri)?.exists).not.toBe(true);
   });
 
   it('aborts the caller-minted pending row when a successful begin response is malformed', async () => {
@@ -1232,7 +1458,7 @@ describe('native authorized attachment policy', () => {
     await expect(removeAuthorizedAttachment(
       { kind: 'case', id: '22222222-2222-4222-8222-222222222222' },
       '11111111-1111-4111-8111-111111111111',
-    )).resolves.toBeUndefined();
+    )).resolves.toEqual({ archived: false });
 
     expect(rpc).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledWith('request_member_case_file_removal', {
@@ -1295,7 +1521,7 @@ describe('native authorized attachment policy', () => {
     await expect(removeAuthorizedAttachment(
       { kind: 'case', id: '22222222-2222-4222-8222-222222222222' },
       '11111111-1111-4111-8111-111111111111',
-    )).resolves.toBeUndefined();
+    )).resolves.toEqual({ archived: false });
 
     expect(mocks.events).toEqual([
       'refresh-authorization',
@@ -1455,7 +1681,7 @@ describe('native authorized attachment policy', () => {
     await expect(removeAuthorizedAttachment(
       { kind: 'task', id: '22222222-2222-4222-8222-222222222222' },
       '11111111-1111-4111-8111-111111111111',
-    )).resolves.toBeUndefined();
+    )).resolves.toEqual({ archived: true });
     expect(rpc).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledWith('request_chapter_task_file_removal', {
       p_file_id: '11111111-1111-4111-8111-111111111111',
@@ -1499,6 +1725,7 @@ describe('native authorized attachment policy', () => {
       { kind: 'task', id: '22222222-2222-4222-8222-222222222222' },
       '11111111-1111-4111-8111-111111111111',
       writer,
+      'Open authorized attachment',
     );
     if (ownership === 'current') await opening;
     else await expect(opening).rejects.toMatchObject({ code: ownership === 'changed' ? 'authorization' : 'open' });
@@ -1562,9 +1789,10 @@ describe('native authorized attachment policy', () => {
         auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) },
         from: vi.fn(() => query),
       };
-      mocks.shareAsync.mockImplementation(async (uri: string, options: { mimeType: string }) => {
+      mocks.shareAsync.mockImplementation(async (uri: string, options: { mimeType: string; dialogTitle: string }) => {
         expect(uri).not.toContain('private-evidence');
         expect(options.mimeType).toBe(mimeType);
+        expect(options.dialogTitle).toBe('Abrir archivo adjunto autorizado');
         expect(mocks.files.get(uri)).toMatchObject({ exists: true, bytes: new Uint8Array([7, 7, 7]) });
       });
       await openAuthorizedAttachment({ kind: 'case', id: '22222222-2222-4222-8222-222222222222' },
@@ -1572,6 +1800,28 @@ describe('native authorized attachment policy', () => {
       expect(mocks.shareAsync).toHaveBeenCalledOnce();
       expect([...mocks.files.values()].every((file) => !file.exists)).toBe(true);
     });
+
+  // #15959: the entry in the member's access history comes before the file.
+  it.each<[string, { code: string; message: string }, boolean, string]>([
+    ['refused', { code: '42501', message: 'not authorized' }, false, 'This file did not open, because you do not have access to it.'],
+    ['without a union', { code: '55000', message: 'no union to record this opening in' }, false, 'This file did not open, because no union is recorded for the issue or form it belongs to.'],
+    ['not written', { code: '08006', message: 'connection failure' }, true, 'This file did not open, because the opening could not be written to the worker’s access history. Try again.'],
+  ])('fetches no issue file when its entry was %s', async (_case: string, error: { code: string; message: string }, openAgain: boolean, message: string) => {
+    const row = { id: '11111111-1111-4111-8111-111111111111', case_id: '22222222-2222-4222-8222-222222222222', bucket_id: 'case-files', object_name: 'private/path',
+      filename: 'evidence.pdf', mime_type: 'application/pdf', size_bytes: 3, created_at: '2026-08-25T18:00:00Z' };
+    const query: AttachmentQueryFixture = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: row, error: null }) };
+    const rpc = vi.fn(async () => ({ data: null, error }));
+    mocks.client = { auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) }, from: vi.fn(() => query), rpc };
+    await expect(openAuthorizedAttachment({ kind: 'case', id: row.case_id }, row.id)).rejects.toMatchObject({ code: 'open', openAgain, message });
+    expect(rpc).toHaveBeenCalledWith('record_member_file_opening', { p_kind: 'case_file', p_id: row.id });
+    expect(mocks.fetchImpl).not.toHaveBeenCalled();
+    expect(mocks.shareAsync).not.toHaveBeenCalled();
+    // One's own case never waits for an entry, so a lost request cannot close it.
+    rpc.mockClear();
+    await openAuthorizedAttachment({ kind: 'case', id: row.case_id }, row.id, true);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(mocks.shareAsync).toHaveBeenCalledOnce();
+  });
 
   it.each<[number, 'load' | 'authorization']>([[503, 'load'], [0, 'load'], [401, 'authorization'], [403, 'authorization']])(
     'distinguishes authentication transport status %s from a rejected session', async (status, code) => {
@@ -1648,6 +1898,27 @@ describe('native authorized attachment policy', () => {
     await expect(recheckAuthorizedAttachment(target, '11111111-1111-4111-8111-111111111111'))
       .rejects.toMatchObject({ code: 'open', rejected: true, recheckable: false });
     expect(mocks.requests).toHaveLength(1);
+
+    vi.useFakeTimers();
+    try {
+      mocks.requests.length = 0;
+      mocks.inspection = { status: 409 };
+      const firstClick = recheckAuthorizedAttachment(target, '11111111-1111-4111-8111-111111111111')
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.requests).toHaveLength(1);
+      mocks.inspection = { status: 503 };
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(mocks.requests).toHaveLength(2);
+      expect(await firstClick).toMatchObject({ code: 'open', recheckable: true, rejected: false });
+
+      mocks.inspection = null;
+      await expect(recheckAuthorizedAttachment(target, '11111111-1111-4111-8111-111111111111')).resolves.toBeUndefined();
+      expect(mocks.requests).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('removes the downloaded copy when the viewer handoff fails after the bytes land', async () => {
@@ -2030,6 +2301,68 @@ describe('native authorized attachment policy', () => {
     expect(rendered).not.toContain('private/server-minted-path');
   });
 
+  it.each(['inspection', 'confirmation', 'answered'])('reports whether recovery heard back during %s', async (step) => {
+    const phases: string[] = [];
+    const id = '00000000-0000-4000-8000-000000000000';
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'unavailable' }, status: step === 'answered' ? 503 : 0 });
+    mocks.client = { auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) }, rpc };
+    if (step === 'inspection') mocks.fetchImpl.mockRejectedValue(new TypeError('network error'));
+    vi.useFakeTimers();
+    try {
+      const result = reconcileAuthorizedAttachmentUpload({ kind: 'case', id }, id, { onRequest: phase => phases.push(phase) });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await result).toEqual({ status: 'uncertain' });
+      expect(phases.at(-1)).toBe(step === 'answered' ? 'local' : 'no-answer');
+      expect(rpc).toHaveBeenCalledTimes(step === 'inspection' ? 0 : 1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  // #16989 (3): the second try comes after a wait on the phone, which is still a wait for the first answer.
+  it('keeps saying that no answer came while a file check waits for its next try', async () => {
+    const phases: string[] = [];
+    const id = '00000000-0000-4000-8000-000000000000';
+    mocks.client = { auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) }, rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'unavailable' }, status: 503 }) };
+    mocks.fetchImpl.mockRejectedValueOnce(new TypeError('network error')).mockResolvedValue(Response.json({}, { status: 503 }));
+    vi.useFakeTimers();
+    try {
+      const result = reconcileAuthorizedAttachmentUpload({ kind: 'case', id }, id, { onRequest: phase => phases.push(phase) });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(mocks.fetchImpl).toHaveBeenCalledOnce();
+      expect(phases.at(-1)).toBe('no-answer');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(mocks.fetchImpl).toHaveBeenCalledTimes(2);
+      expect(phases.at(-1)).toBe('local');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await result).toEqual({ status: 'uncertain' });
+    } finally { vi.useRealTimers(); }
+  });
+
+  // #16989 (2): each step reads the sign-in, and an expired one is renewed over the network there.
+  it.each([1, 2, 3, 4].flatMap((read) => [[read, true], [read, false]] as [number, boolean][]))('names a renewal without an answer at read %i of the sign-in (offline: %s)', async (read, offline) => {
+    const phases: string[] = [];
+    const id = '00000000-0000-4000-8000-000000000000';
+    const origin = 'https://sample-boundary.supabase.co';
+    const renew = createFailClosedAuthFetch(origin, async () => { if (offline) throw new TypeError('network error'); return Response.json({}, { status: 400 }); });
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'unavailable' }, status: 503 });
+    mocks.client = { auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) }, rpc };
+    mocks.fetchImpl.mockImplementation(async () => Response.json({ fileId: id, status: 'clean' }));
+    let reads = 0;
+    const writer = stubAttachmentWriter(() => mocks.client, 'user');
+    const { client, session } = writer;
+    const due = async () => {
+      reads += 1;
+      if (reads !== read) return;
+      await renew(`${origin}/auth/v1/token?grant_type=refresh_token`).catch(() => undefined);
+      throw new Error('The account changed before this was sent.');
+    };
+    writer.client = async () => { await due(); return client(); };
+    writer.session = async () => { await due(); return session(); };
+    expect(await rawreconcileAuthorizedAttachmentUpload({ kind: 'case', id }, id, { writer, onRequest: phase => phases.push(phase) })).toEqual({ status: 'uncertain' });
+    expect(reads).toBe(read);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(phases.at(-1) ?? 'local').toBe(offline ? 'no-answer' : 'local');
+  });
+
   it('re-establishes the verdict before an idempotent reconciliation confirm', async () => {
     const fileID = '00000000-0000-4000-8000-000000000000';
     const target = { kind: 'case' as const, id: '22222222-2222-4222-8222-222222222222' };
@@ -2384,9 +2717,9 @@ describe('native authorized attachment policy', () => {
     expect(accessSource).toContain("redirect: 'error'");
     expect(accessSource).not.toContain('File.downloadFileAsync(');
     expect(serviceSource).toContain('await cleanupLocalURI(downloadedURI)');
-    expect(serviceSource).toContain('await requireCurrentSession(client)');
+    expect(serviceSource).toContain('await requireCurrentSession(client, target.kind)');
     expect(serviceSource).toContain("request: 'request_member_case_file_removal'");
-    expect(serviceSource).toContain('requestedRemovalFromRow(target, result.data, fresh.id, removalID)');
+    expect(serviceSource).toContain('requestedRemovalFromRow(target, reply, fresh.id, removalID)');
     expect(serviceSource).not.toContain('const probe = await bucket.download(fresh.objectName)');
     expect(serviceSource).not.toContain('const removal = await bucket.remove([fresh.objectName])');
     expect(serviceSource).not.toContain('bucket.upload(fresh.objectName');
@@ -2400,7 +2733,8 @@ describe('native authorized attachment policy', () => {
     expect(panelSource).toContain("nextError.code === 'authorization'");
     expect(panelSource).toContain('setAttachments([])');
     expect(panelSource).toContain("accessibilityLiveRegion=\"assertive\"");
-    expect(panelSource).toContain("Alert.alert(\n      'Remove attachment?'");
+    expect(panelSource).toContain("Alert.alert(\n      t(archiveWording ? 'Archive file?' : 'Remove attachment?')");
+    expect(panelSource).toContain("t(archiveWording ? 'You can restore it from Archived files.' : 'This deletes the file from the private record. This action cannot be undone.')");
     expect(caseSource).toContain("target={{ kind: 'case', id: item.id }}");
     expect(taskSource).toContain("target={{ kind: 'task', id: task.id }}");
   });
@@ -2500,8 +2834,8 @@ describe('staged attachment selections', () => {
   it('states the same ceiling and format set the service actually enforces', () => {
     expect(ATTACHMENT_UPLOAD_CEILING_BYTES).toBe(MAX_ATTACHMENT_BYTES);
     expect(ATTACHMENT_UPLOAD_CEILING_BYTES).toBe(10485760);
-    expect(ATTACHMENT_LIMIT_NOTICE).toContain('10,485,760 bytes');
-    expect(ATTACHMENT_LIMIT_NOTICE).toContain('up to 10 MiB');
+    expect(ATTACHMENT_LIMIT_NOTICE).toContain('up to 10 MB.');
+    expect(ATTACHMENT_LIMIT_NOTICE).not.toMatch(/bytes|MiB/);
     // Every uploadable type has a member-facing label, and nothing that cannot
     // be uploaded is named as an accepted format.
     for (const mimeType of ALLOWED_ATTACHMENT_MIME_TYPES) {
@@ -2512,17 +2846,17 @@ describe('staged attachment selections', () => {
       expect(ATTACHMENT_LIMIT_NOTICE).toContain(extension);
     }
     // HEIC appears only as a conversion input, never as something that uploads.
-    expect(ATTACHMENT_LIMIT_NOTICE).toMatch(/HEIC and HEIF photos are converted to JPG on this device/);
+    expect(ATTACHMENT_LIMIT_NOTICE).toMatch(/HEIC and HEIF photos become JPG first/);
   });
 
   it('duplicates the staged bytes under the worker name and leaves the selection in place', async () => {
     mocks.files.set(STAGED_URI, { bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46]), exists: true });
 
-    const copy = await copyStagedAttachmentCandidate(stagedPdf(), 'Grievance packet 2026-09.pdf');
+    const copy = await copyStagedAttachmentCandidate(stagedPdf(), 'Issue packet 2026-09.pdf');
 
     expect(copy).toMatchObject({
       uri: COPY_URI,
-      filename: 'Grievance packet 2026-09.pdf',
+      filename: 'Issue packet 2026-09.pdf',
       mimeType: 'application/pdf',
       sizeBytes: 4,
     });
@@ -2650,6 +2984,26 @@ describe('staged attachment selections', () => {
     expect(mocks.files.get(STAGED_URI)?.exists).toBe(true);
   });
 
+  // #16989 (1): a sign-out can wait for this upload, so it says when it waits for the server and when it works on the phone.
+  it('says for every step of an upload whether it waits for the server', async () => {
+    mocks.files.set(STAGED_URI, { bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46]), exists: true });
+    mocks.files.set(COPY_URI, { bytes: new Uint8Array(), exists: false, deleteEvent: 'delete' });
+    const row = pendingRow('scan.pdf', 4);
+    mocks.client = {
+      auth: { getUser: vi.fn(async () => { mocks.events.push('sign-in'); return { data: { user: { id: 'user' } }, error: null }; }) },
+      rpc: vi.fn().mockImplementationOnce(async () => { mocks.events.push('begin'); return { data: row, error: null }; })
+        .mockImplementationOnce(async () => { mocks.events.push('confirm'); return { data: { ...row, confirmedAt: '2026-09-28T18:00:05Z' }, error: null }; }),
+      storage: { from: vi.fn(() => ({ upload: vi.fn() })) },
+    };
+    const copy = await copyStagedAttachmentCandidate(stagedPdf(), 'scan.pdf');
+    mocks.events.length = 0;
+    await uploadAuthorizedAttachment(CASE, copy, { onRequest: (phase) => { mocks.events.push(phase); } });
+    expect(mocks.events).toEqual([
+      'waiting', 'sign-in', 'local', 'waiting', 'begin', 'local', 'waiting', 'upload', 'local', 'delete',
+      'waiting', 'inspect', 'local', 'waiting', 'confirm', 'local',
+    ]);
+  });
+
   it('reads only a bounded window for the text preview and closes the handle', async () => {
     const line = 'campaign supply ledger — año 2026\n';
     const uri = 'file:///cache/ug-attachment-cache-v1/55555555-5555-4555-8555-555555555555.csv';
@@ -2712,5 +3066,113 @@ describe('staged attachment selections', () => {
     }
     // And no preview text can reach the accessibility channel either.
     expect(panelSource).not.toMatch(/queueAnnouncement\([^)]*preview/);
+  });
+});
+
+describe('the export attachment list beyond the API row cap', () => {
+  const CASE = '22222222-2222-4222-8222-222222222222';
+  const UNVERIFIED = { code: 'load', message: 'The full attachment list could not be verified.' };
+  type Row = { id: string; case_id: string; bucket_id: string; object_name: string; filename: string; mime_type: string; size_bytes: number; created_at: string };
+  type Reply = { data: Row[] | null; count: number | null; error: { message: string } | null };
+  type Sent = { head: boolean; cursor: string | null; limit: number | null; order: Array<[string, boolean]> };
+  type ExportRead = NonNullable<Parameters<typeof attachmentService.listAuthorizedAttachments>[1]>;
+  // Newest first, as the list is read: three upload times, ties broken by id.
+  const row = (index: number, day = 17 - Math.floor(index / 400)): Row => ({
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, case_id: CASE, bucket_id: 'case-files',
+    object_name: `synthetic/${index}`, filename: `evidence-${index}.txt`, mime_type: 'text/plain', size_bytes: 1024,
+    created_at: `2026-12-${day}T00:30:00Z`,
+  });
+  const afterRow = ({ id, created_at }: Row) => `created_at.lt."${created_at}",and(created_at.eq."${created_at}",id.gt."${id}")`;
+
+  // The table as it stands when each request arrives, answered as the API
+  // would: the rows after the cursor, in order, cut at the smaller of the
+  // limit and the API's own cap, with the exact count of what the cursor leaves.
+  function table(count: number, options: { cap?: number; onRequest?: (request: number) => void } = {}) {
+    const state = { rows: Array.from({ length: count }, (_, index) => row(index)), sent: [] as Sent[], controller: new AbortController() };
+    // Handed over through the module's client stand-in, which types it.
+    mocks.client = { from: (name: string) => {
+      const sent: Sent = { head: false, cursor: null, limit: null, order: [] };
+      let signal: AbortSignal | undefined;
+      const answer = async (): Promise<Reply> => {
+        expect(name).toBe('member_case_files');
+        options.onRequest?.(state.sent.length);
+        state.sent.push(sent);
+        if (signal?.aborted) return { data: null, count: null, error: { message: 'AbortError: This operation was aborted' } };
+        const after = sent.cursor?.match(/^created_at\.lt\."([^"]+)",and\(created_at\.eq\."\1",id\.gt\."([^"]+)"\)$/);
+        if (sent.cursor && !after) throw new Error(`unexpected cursor ${sent.cursor}`);
+        const [, at = '', id = ''] = after ?? [];
+        const left = state.rows
+          .filter((value) => !after || value.created_at < at || (value.created_at === at && value.id > id))
+          .sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
+        if (sent.head) return { data: null, count: left.length, error: null };
+        return { data: left.slice(0, Math.min(sent.limit ?? left.length, options.cap ?? 1000)), count: left.length, error: null };
+      };
+      const query = {
+        select: (_columns: string, selection?: { count?: string; head?: boolean }) => {
+          expect(selection?.count).toBe('exact');
+          sent.head = selection?.head === true;
+          return query;
+        },
+        eq: (column: string, value: string) => { expect([column, value]).toEqual(['case_id', CASE]); return query; },
+        or: (filter: string) => { sent.cursor = filter; return query; },
+        order: (column: string, direction: { ascending: boolean }) => { sent.order.push([column, direction.ascending]); return query; },
+        limit: (value: number) => { sent.limit = value; return query; },
+        abortSignal: (value: AbortSignal) => { signal = value; return query; },
+        then: <T>(resolve: (reply: Reply) => T) => answer().then(resolve),
+      };
+      return query;
+    } };
+    const exportRead: ExportRead = { client: getSupabaseClient()!, signal: state.controller.signal };
+    return { state, list: () => attachmentService.listAuthorizedAttachments({ kind: 'case', id: CASE }, exportRead) };
+  }
+
+  it('reads 1,001 attachments in keyset pages whose exact counts agree, then confirms the total', async () => {
+    const { state, list } = table(1001);
+    const expected = state.rows.map(({ id }) => id);
+    const files = await list();
+    expect(files.map(({ id }) => id)).toEqual(expected);
+    const pageOrder: Sent['order'] = [['created_at', false], ['id', true]];
+    expect(state.sent).toEqual([
+      { head: false, cursor: null, limit: 500, order: pageOrder },
+      { head: false, cursor: afterRow(row(499)), limit: 500, order: pageOrder },
+      { head: false, cursor: afterRow(row(999)), limit: 500, order: pageOrder },
+      { head: true, cursor: null, limit: null, order: [] },
+    ]);
+  });
+
+  it('reads a list that fits one page in one request', async () => {
+    const { state, list } = table(500);
+    await expect(list()).resolves.toHaveLength(500);
+    expect(state.sent).toHaveLength(1);
+  });
+
+  it.each<[string, (rows: Row[]) => void]>([
+    ['an attachment added while reading, which sorts ahead of the pages read', (rows) => { rows.push(row(2000, 18)); }],
+    ['an attachment removed from a page already read', (rows) => { rows.splice(10, 1); }],
+    ['an attachment removed from a page not yet read', (rows) => { rows.splice(700, 1); }],
+    ['one removed and one added, so the total stays the same', (rows) => { rows.splice(700, 1); rows.push(row(2000, 18)); }],
+  ])('refuses a list that changes between pages: %s', async (_reason, change) => {
+    const { state, list } = table(1001, { onRequest: (request) => { if (request === 1) change(state.rows); } });
+    await expect(list()).rejects.toMatchObject(UNVERIFIED);
+    expect(state.sent.length).toBeGreaterThan(1);
+  });
+
+  it('refuses a page the API cut short of its count', async () => {
+    const { state, list } = table(1001, { cap: 300 });
+    await expect(list()).rejects.toMatchObject(UNVERIFIED);
+    expect(state.sent).toHaveLength(1);
+  });
+
+  it('stops at a cancellation during the second page and sends nothing more', async () => {
+    const { state, list } = table(1001, { onRequest: (request) => { if (request === 1) state.controller.abort(); } });
+    await expect(list()).rejects.toMatchObject({ code: 'load' });
+    expect(state.sent).toHaveLength(2);
+  });
+
+  it('sends nothing once cancelled', async () => {
+    const { state, list } = table(1001);
+    state.controller.abort();
+    await expect(list()).rejects.toMatchObject(UNVERIFIED);
+    expect(state.sent).toEqual([]);
   });
 });

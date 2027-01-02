@@ -100,9 +100,9 @@ describe("steward desk scale latency migration", () => {
     expect(PROOF_FILES).toContain("tests/steward-desk-scale-latency-db.test.js");
   });
 
-  it("retains the unchanged chapter-role dependency pin and refuses non-disposable profiler targets", () => {
+  it("pins effective chapter roles and refuses non-disposable profiler targets", () => {
     const staffVisible = contract.functions.find((item) => item.sig === "private.staff_visible_member_ids(p_role text)");
-    expect(staffVisible.bodyContains).toContain("public.member_role_chapters");
+    expect(staffVisible.bodyContains).toContain("private.effective_chapter_roles");
     expect(assertDisposableProfileUrl("postgresql://postgres:postgres@127.0.0.1:55362/postgres"))
       .toBe("postgresql://postgres:postgres@127.0.0.1:55362/postgres");
     expect(() => assertDisposableProfileUrl("postgresql://postgres:postgres@not-local.example.invalid:5432/postgres"))

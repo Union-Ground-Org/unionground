@@ -1,0 +1,571 @@
+.fern-home-heading {
+  display: grid;
+  gap: 6px;
+  padding-block-start: 14px;
+}
+
+.fern-home-heading h1 {
+  margin: 0;
+  color: var(--foreground);
+  font: 650 clamp(28px, 3.3vw, 44px)/1.14 var(--display);
+  letter-spacing: var(--ug-fern-tight-tracking, -0.04em);
+  overflow-wrap: anywhere;
+}
+
+.fern-home-heading p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.fern-home-heading__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fern-home {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  container-type: inline-size;
+  color: var(--foreground);
+}
+
+.fern-home-stats,
+.fern-home-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.fern-home-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+
+/* The stat tiles of one row share subgrid rows (label,
+   number, note), so every number sits on one line. The Points tile's note
+   used to lift its number about 47px above the others'. A subgrid takes the
+   parent's row gap, so the space between wrapped rows of tiles is the tile's
+   bottom margin. */
+.fern-home-stats { row-gap: 0; }
+.fern-home-stats > .fern-home-stat { grid-row: span 3; grid-template-rows: subgrid; row-gap: 6px; margin-bottom: 16px; }
+
+@container (width > 900px) {
+  .fern-home-grid > :is(.fern-home-week, .fern-home-team) {
+    grid-column: span 2;
+  }
+
+  .fern-home-grid > :is(.fern-home-ballots, .fern-home-clock) {
+    grid-column: 4;
+  }
+
+  .fern-home-grid > .fern-home-clock {
+    grid-row: 2;
+  }
+
+  .fern-home-grid:not(:has(.fern-home-announcement)) > .fern-home-week,
+  .fern-home-grid:not(:has(.fern-home-gauge)) > .fern-home-team {
+    grid-column: span 3;
+  }
+
+  .fern-home-grid:not(:has(.fern-home-week)) > .fern-home-announcement,
+  .fern-home-grid:not(:has(.fern-home-team)) > .fern-home-gauge {
+    grid-column: span 3;
+  }
+
+  .fern-home-grid:not(:has(.fern-home-ballots)) > .fern-home-clock {
+    grid-row: auto;
+  }
+}
+
+.fern-home-card,
+.fern-home-team > :is(.home-steward, .ug-src-card) {
+  min-width: 0;
+  padding: clamp(16px, 2cqw, 22px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.fern-home-card h2,
+.fern-home-team h2 {
+  margin: 0;
+  color: inherit;
+  font: 650 18px/1.25 var(--display);
+  letter-spacing: var(--ug-fern-tight-tracking, -0.025em);
+}
+
+.fern-home-card :is(p, div:where([data-spoken])) {
+  margin: 6px 0 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.fern-home-card__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  justify-content: space-between;
+}
+
+.fern-home-pill {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 48px;
+  min-height: 48px;
+  border: 1px solid var(--sg-light-brand-deep);
+  border-radius: var(--sg-radius-pill);
+  padding: 8px 15px;
+  background: var(--card);
+  color: var(--card-foreground);
+  font: 650 13px/1.3 var(--sg-font-family-body);
+  text-align: center;
+}
+
+.fern-home-pill:hover {
+  background: var(--secondary);
+}
+
+.fern-home-pill--primary {
+  background: var(--sg-light-brand-2);
+  color: var(--primary-foreground);
+}
+
+.fern-home-pill--primary:hover {
+  background: var(--sg-light-brand-deep);
+}
+
+.fern-home :focus-visible,
+.fern-home-heading :focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.fern-home .fern-home-clock :focus-visible {
+  outline-color: var(--sg-light-accent-on-dark);
+}
+
+.fern-home :is(button, a):active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.fern-home-stat {
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+  gap: 6px;
+  min-height: 150px;
+  font: 650 15px/1.3 var(--sg-font-family-body);
+  text-align: start;
+}
+
+button.fern-home-stat:hover {
+  background: var(--secondary);
+}
+
+/* The hover fill is the chip's own tint, so the arrow
+   chip's circle vanished while the tile lifted. On hover the chip takes the
+   card colour and stays a circle. */
+button.fern-home-stat:hover .fern-home-stat__icon {
+  background: var(--sg-light-card);
+}
+
+/* In this theme a card
+   takes the light card line and a card that is a button keeps the strong one;
+   the dark cards draw their line in their own fill. */
+.sg-app[data-workspace-theme="union-ground"] .fern-home-card,
+.sg-app[data-workspace-theme="union-ground"] .fern-home-team > :is(.home-steward, .ug-src-card) {
+  border: 1px solid var(--sg-light-line);
+}
+
+.sg-app[data-workspace-theme="union-ground"] button.fern-home-stat {
+  border-color: var(--sg-light-line-strong);
+}
+
+.sg-app[data-workspace-theme="union-ground"] .fern-home-clock {
+  border-color: var(--sg-light-brand-deep);
+}
+
+.fern-home-clock {
+  background: var(--sg-light-brand-deep);
+  color: var(--primary-foreground);
+}
+
+.fern-home-stat__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.fern-home-stat__icon,
+.fern-home-ballots__icon,
+.fern-home-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.fern-home-avatar {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.fern-home-stat strong,
+.fern-home-clock__value strong {
+  font-size: clamp(32px, 5.5cqw, 50px);
+  font-weight: 650;
+  letter-spacing: var(--ug-fern-tight-tracking, -0.04em);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.fern-home-stat__note {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.fern-home-clock :is(p, div:where([data-spoken])) {
+  color: var(--primary-foreground);
+}
+
+.fern-home-week__bars,
+.fern-home-ballots__rows {
+  padding: 0;
+  list-style: none;
+}
+
+.fern-home-week__bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(4px, 1cqw, 12px);
+  margin: 16px 0 0;
+}
+
+.fern-home-week__bars li {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.fern-home-week__bars li[aria-current="date"] {
+  color: var(--foreground);
+  font-weight: 750;
+}
+
+.fern-home-week__track,
+.fern-home-week__fill {
+  display: block;
+  height: clamp(64px, 11cqw, 122px);
+  border-radius: var(--sg-radius-pill);
+}
+
+.fern-home-week__track {
+  display: flex;
+  align-items: end;
+  background: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.fern-home-week__fill {
+  width: 100%;
+  background: var(--sg-light-brand);
+}
+
+.fern-home-week__bars li[aria-current="date"] .fern-home-week__track {
+  border-color: var(--control-border);
+}
+
+.fern-home-announcement,
+.fern-home-clock,
+.fern-home-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.fern-home-announcement h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fern-home-announcement h3 {
+  margin: 6px 0 0;
+  color: var(--sg-light-brand-text);
+  font: 680 20px/1.2 var(--display);
+}
+
+.fern-home-announcement .fern-home-pill,
+.fern-home-gauge .fern-home-pill {
+  margin-top: auto;
+}
+
+.fern-home-ballots__rows {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 0;
+}
+
+.fern-home-ballots__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 5px;
+  border: 0;
+  border-radius: var(--sg-radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+
+button.fern-home-ballots__row:hover {
+  background: var(--secondary);
+}
+
+.fern-home-ballots__details {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+}
+
+.fern-home-ballots__details small,
+.fern-home-ballots__points {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.fern-home-meter {
+  display: block;
+  height: 6px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--secondary);
+}
+
+.fern-home-meter__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sg-light-brand);
+}
+
+.fern-home-clock__step {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Due soon and Late are words on their soft colours. */
+.fern-home-clock__soon,
+.fern-home-clock__late { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.fern-home-clock__soon { background: var(--sg-light-due-soft); color: var(--sg-light-due); }
+.fern-home-clock__late { background: var(--sg-light-danger-soft); color: var(--sg-light-danger); }
+.fern-home-clock__name { font-weight: 700; }
+
+.fern-home-clock__value,
+.fern-home-clock__status {
+  margin-block: auto;
+  padding-block: 8px;
+  text-align: center;
+}
+
+.fern-home-clock__value strong {
+  display: block;
+}
+
+.fern-home-digit {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.fern-home-digit__roll {
+  display: block;
+}
+
+.fern-home-clock__value > span {
+  font-size: 12px;
+}
+
+.fern-home-gauge__dial {
+  position: relative;
+  width: min(100%, 185px);
+  margin-inline: auto;
+}
+
+.fern-home-gauge__dial svg {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke-width: 12;
+}
+
+.fern-home-gauge__track {
+  stroke: var(--secondary);
+}
+
+.fern-home-gauge__fill {
+  stroke: var(--sg-light-brand);
+}
+
+.fern-home-gauge__dial > div {
+  position: absolute;
+  inset: auto 18% 7%;
+  display: grid;
+  text-align: center;
+  font-size: 11px;
+}
+
+.fern-home-gauge__dial strong {
+  font-size: clamp(18px, 3cqw, 31px);
+  line-height: 1.15;
+}
+
+.fern-home-team > section {
+  height: 100%;
+}
+
+.fern-home-team__label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.fern-home-team :is(button, a) {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+.fern-home-team .home-steward__row {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.fern-home-team .home-steward__actions {
+  grid-column: 2;
+}
+
+.fern-home-alt {
+  display: grid;
+  gap: 16px;
+  padding-block: 16px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fern-home-heading h1 {
+    width: fit-content;
+    animation: fern-heading-rise var(--sg-motion-duration-moderate) var(--sg-motion-ease-emphasized);
+  }
+
+  .fern-home-card,
+  .fern-home-team {
+    animation: fern-home-rise .65s cubic-bezier(.22, 1, .36, 1) backwards;
+    animation-delay: calc(.07s * var(--fern-home-index, 2));
+  }
+
+  .fern-home-digit__roll {
+    animation: fern-home-digit .3s ease-out both;
+  }
+
+  .fern-home-gauge__dial[data-arrival="playing"] .fern-home-gauge__fill {
+    animation: fern-home-gauge .8s ease-out both;
+  }
+}
+
+@keyframes fern-home-rise {
+  from { transform: translateY(20px) scale(.985); }
+  to { transform: none; }
+}
+
+@keyframes fern-home-digit {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+
+@keyframes fern-home-gauge {
+  from { stroke-dasharray: 0 100; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fern-home :is(button, a):active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@container (max-width: 900px) {
+  .fern-home-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fern-home-grid > .fern-home-team,
+  .fern-home-grid > .fern-home-week {
+    grid-column: span 2;
+  }
+}
+
+@container (max-width: 530px) {
+  .fern-home-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fern-home-grid > .fern-home-team,
+  .fern-home-grid > .fern-home-week {
+    grid-column: auto;
+  }
+
+  .fern-home-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  /* Two tiles share a phone's width: the label is a size smaller, so its
+     longest word ("Votaciones") stays whole beside the arrow. */
+  .fern-home-stat__head { font-size: 13px; }
+
+  .fern-home-stat {
+    min-height: 126px;
+  }
+}
+
+/* Home's quick
+   actions are System B buttons in the workspace layout and in this theme: 10px corners, a 1.5px
+   green edge and white secondaries; the primary keeps its fill, edged in it.
+   The rule takes the heading's whole row: Cast a vote, Talk to
+   your steward, Search, the alternate Home's Messages in Talk to your
+   steward's place, and My reports at phone width, so the row is one shape. */
+.fern-home-heading__actions .fern-home-pill {
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+}
+.fern-home-heading__actions .fern-home-pill:hover { background: var(--sg-button-secondary-hover); }
+.fern-home-heading__actions .fern-home-pill.fern-home-pill--primary {
+  border-color: var(--sg-light-brand-2);
+  background: var(--sg-light-brand-2);
+  color: var(--primary-foreground);
+}
+.fern-home-heading__actions .fern-home-pill.fern-home-pill--primary:hover { border-color: var(--sg-light-brand-deep); background: var(--sg-light-brand-deep); }

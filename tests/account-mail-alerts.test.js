@@ -29,7 +29,7 @@ describe("account mail failure records", () => {
   it("names the closed vocabulary of failure kinds", () => {
     expect(ACCOUNT_MAIL_FAILURE_KINDS).toEqual([
       "signup_confirmation_send_failed", "signup_turnstile_unavailable", "reset_send_failed", "reset_send_unconfirmed",
-      "recovery_notice_send_failed", "provider_bounced", "provider_failed", "provider_suppressed", "provider_complained", "provider_delivery_delayed",
+      "recovery_notice_send_failed", "sign_in_link_queue_failed", "provider_bounced", "provider_failed", "provider_suppressed", "provider_complained", "provider_delivery_delayed",
     ]);
   });
 

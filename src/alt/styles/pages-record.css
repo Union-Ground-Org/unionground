@@ -49,7 +49,7 @@
 .ugalt .ug-rec-clauses { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .ugalt .ug-rec-clause article { padding: 18px 20px; border-radius: 18px; background: #fff; }
 .ugalt .ug-rec-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.ugalt .ug-rec-clause h3 { margin: 0 0 6px; font-size: 19px; letter-spacing: -.02em; }
+.ugalt .ug-rec-clause h3 { margin: 0 0 6px; font-size: 19px; letter-spacing: var(--ug-fern-tight-tracking, -.02em); }
 .ugalt .ug-rec-summary { margin: 0; color: var(--ug-ink-2); white-space: pre-wrap; }
 .ugalt .ug-rec-meta { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--ug-ink-2); font-size: 14.5px; }
 .ugalt .ug-rec-meta svg { width: 16px; height: 16px; flex: none; }
@@ -79,11 +79,13 @@
 
 /* ── Chapters (pages/chapters.js) ───────────────────────────────────────── */
 .ugalt .ug-rec-ch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; }
+/* Its buttons wrap their words instead of passing a phone's edge. */
+.ugalt .ug-rec-ch-head .ug-btn { max-width: 100%; white-space: normal; line-height: 1.2; }
 .ugalt .ug-rec-ch-title { flex: 1; min-width: 260px; }
 .ugalt .ug-rec-ch-title h1 { font-size: clamp(38px, calc(4.4 * var(--ug-vw)), 62px); }
 .ugalt .ug-rec-ch-title .ug-lede { margin-top: 10px; }
 .ugalt .ug-rec-dir { position: relative; margin-top: 8px; }
-.ugalt .ug-rec-section-h { margin: 26px 0 16px; font-size: 28px; letter-spacing: -.03em; }
+.ugalt .ug-rec-section-h { margin: 26px 0 16px; font-size: 28px; letter-spacing: var(--ug-fern-tight-tracking, -.03em); }
 .ugalt .ug-rec-ch-card { position: relative; width: 100%; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ugalt .ug-rec-ch-card .ug-ch-top { margin-bottom: 12px; }
 .ugalt .ug-rec-ch-card[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ug-hero); }
@@ -115,6 +117,8 @@
 .ugalt .ug-rec-workspace .hub2 { padding-bottom: 0; }
 
 @media (max-width: 760px) {
+  /* Centred under the first day, as every other mark is, so it clears "today". */
+  .ugalt .ug-rec-axis .ug-ax span:first-child { transform: translateX(-50%); }
   .ugalt .ug-rec-parts > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .ugalt .ug-rec-sticky { position: static; }
 }

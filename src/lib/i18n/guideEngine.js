@@ -1,12 +1,12 @@
 import { guideEngineCatalogueSpanish } from "./locales/es/namespaces/guideEngine.js";
-// REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP1-20261022: the guide
+// The guide
 // engine's own lines (src/features/onboardingGuideEngine). This is a namespace
 // chunk in the sense of ./runtime.js: it holds every `guideEngine.` key and is
-// read through the same lookup() as the barrel's t(), by the engine's
+// read through the same lookup as the barrel's t, by the engine's
 // renderGuideCopy. It joined the en and es barrels with port step 2, when
 // member surfaces first rendered it.
-// The English and Spanish lines are the Batch E copy register's, approved as
-// written by the owner on October 22, 2026 (decision 6). Seven lines are the
+// The English and Spanish lines are the Batch E copy register's, kept as
+// written there. Seven lines are the
 // port's own, because the product changed after the prototype or the prototype
 // had no product-today line: why.r7.guided counts the core items instead of
 // saying nine (the site guide joined them), why.r11.staffOutOfOrder,
@@ -14,13 +14,13 @@ import { guideEngineCatalogueSpanish } from "./locales/es/namespaces/guideEngine
 // why.r28.today, why.r38.newMemberNav (the first-14-days navigation outlives a
 // failed guide call), and why.r9.starterShows / why.r9.passkeyShows (another
 // Home reminder took the slot).
-// Port step 3 (REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP3-20261029)
+// Port step 3
 // added the org-start guide's lines from the same register, after the step-2
 // lines; nine are the port's own: org.lock.adminOnlyNoName (no administrator
 // to name), orgPage.why.onboardingReviewed (the switch review is recorded now),
 // the five orgPage.contacts lines (the product had no backup or spokespeople
 // screen), why.r35.off and why.r35.notRead.
-// Port step 4 (REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP4-20261029)
+// Port step 4
 // added the staff feature guides' lines from the same register, after the
 // step-3 lines. The port wrote the Spanish of six lines the prototype wrote in
 // English only (feature.casework, .settings, .people, .leadership,
@@ -28,7 +28,7 @@ import { guideEngineCatalogueSpanish } from "./locales/es/namespaces/guideEngine
 // sf.ask lines (the register names sample people), feature.chapterHealth, the
 // five sf.first role actions and sf.can.advisor.numbers / sf.can.vp.attention
 // (the product's own first actions), and the six why.r29 lines.
-// REQ-UG-NAVIGATION-HELP-AND-SETUP-COPY-20261030 (finding 84) made
+// made
 // four guide-list lines plain, because "Optional", "One of this role's core
 // features." and "Not yet" read as a contradiction side by side: fg.optional,
 // fg.notYet, why.r36.core and why.r36.rest, in both languages.
@@ -48,14 +48,14 @@ export const guideEngineCatalogue = {
     "guideEngine.fg.default.memberSupport": "Find who helps with what.",
     "guideEngine.fg.default.messages": "Send and read messages.",
     "guideEngine.fg.default.pulse": "See what workers are raising.",
-    "guideEngine.fg.default.rights": "Read what your contract protects.",
+    "guideEngine.fg.default.rights": "Read what the law protects when you organize.",
     "guideEngine.fg.default.settings": "Choose how Union Ground reaches you.",
     "guideEngine.fg.doneBeforeOpened": "Done before you opened this guide",
     "guideEngine.fg.doneGroup": "Done ({n})",
     "guideEngine.fg.gotIt": "Got it",
     "guideEngine.fg.member.askName": "{name}, your committee contact",
-    "guideEngine.fg.member.canHelp": "Ask the committee for help with a problem at work.",
-    "guideEngine.fg.member.canRights": "Read your rights and ask the Guide about your contract.",
+    "guideEngine.fg.member.canHelp": "Ask your committee member for help with a problem at work.",
+    "guideEngine.fg.member.canRights": "Read your rights and ask the Guide about organizing at work.",
     "guideEngine.fg.member.canSettings": "Update your campaign and how we reach you.",
     "guideEngine.fg.member.canVote": "Vote, RSVP and tell your campaign what's going on.",
     "guideEngine.fg.member.neverPost": "Post a coworker's health, discipline or personal details.",
@@ -76,13 +76,13 @@ export const guideEngineCatalogue = {
     "guideEngine.fg.yourGuides": "Your guides",
     "guideEngine.mode.exists_today": "The product today",
     "guideEngine.ring.steps": "{done} of {total} done",
-    "guideEngine.role.admin": "Campaign Administrator",
-    "guideEngine.role.advisor": "Campaign Advisor",
+    "guideEngine.role.admin": "Admin",
+    "guideEngine.role.advisor": "Advisor",
     "guideEngine.role.coordinator": "Campaign lead",
     "guideEngine.role.member": "Worker",
     "guideEngine.role.steward": "Committee member",
-    "guideEngine.role.vpChapter": "Campaign lead",
-    "guideEngine.role.vpOrg": "Vice Campaign chair",
+    "guideEngine.role.vpChapter": "Campaign chair",
+    "guideEngine.role.vpOrg": "Campaign chair",
     "guideEngine.row.done": "Done",
     "guideEngine.stage.activate": "activate",
     "guideEngine.stage.complete": "complete",
@@ -193,7 +193,6 @@ export const guideEngineCatalogue = {
     "guideEngine.org.cardTitleUnderway": "Finish setting up {org}",
     "guideEngine.org.content": "Post your first content",
     "guideEngine.org.continue": "Continue setup",
-    // UX-UG-ORG-START-GUIDE-LOAD-FAILURE-SHOWS-NO-MESSAGE-20261118 (#9132).
     "guideEngine.org.loadFailed": "The setup steps could not load.",
     "guideEngine.org.reload": "Reload",
     "guideEngine.org.done": "Done",
@@ -201,11 +200,11 @@ export const guideEngineCatalogue = {
     "guideEngine.org.liveBody": "Workers can now join, find their committee member and get help. This guide is done; feature guides stay available from Home.",
     "guideEngine.org.liveDone": "Done",
     "guideEngine.org.liveTitle": "{org} is live",
-    "guideEngine.org.lock.adminOnly": "Only an administrator can do this. Ask {name}.",
-    "guideEngine.org.lock.adminOnlyNoName": "Only an administrator can do this.",
+    "guideEngine.org.lock.adminOnly": "Only an Admin can do this. Ask {name}.",
+    "guideEngine.org.lock.adminOnlyNoName": "Only an Admin can do this.",
     "guideEngine.org.next": "Next: {title}",
     "guideEngine.org.notYet": "Not yet",
-    "guideEngine.org.nothingForYou": "Nothing here needs you; an administrator finishes the rest.",
+    "guideEngine.org.nothingForYou": "Nothing here needs you; an Admin finishes the rest.",
     "guideEngine.org.onboarding": "Turn on worker onboarding",
     "guideEngine.org.people": "Bring in your people",
     "guideEngine.org.ring": "{done} of {total} milestones",
@@ -272,19 +271,19 @@ export const guideEngineCatalogue = {
     "guideEngine.orgPage.open.structure": "Set up campaigns and worksites",
     "guideEngine.orgPage.open.support": "Set up worker support",
     "guideEngine.orgPage.state.done": "Done",
-    "guideEngine.orgPage.state.needsAdmin": "Needs an administrator",
+    "guideEngine.orgPage.state.needsAdmin": "Needs an Admin",
     "guideEngine.orgPage.state.next": "Next",
     "guideEngine.orgPage.state.notYet": "Not yet",
     "guideEngine.orgPage.subTitle": "What has to exist",
-    "guideEngine.orgPage.who.admin": "Administrators only",
+    "guideEngine.orgPage.who.admin": "Admins only",
     "guideEngine.orgPage.who.any": "Any organization-wide role",
     "guideEngine.orgPage.whoCanTitle": "Who can do it",
     "guideEngine.orgPage.whoLine": "{name} · {role}",
     "guideEngine.orgPage.whoTitle": "Who can see it",
-    "guideEngine.orgPage.why.backups": "Someone can approve and speak for the campaign when the campaign lead is away.",
+    "guideEngine.orgPage.why.backups": "Someone can approve and speak for the campaign when the campaign chair is away.",
     "guideEngine.orgPage.why.ballot": "Workers can vote as soon as the first vote opens, and nobody can see how a person voted.",
     "guideEngine.orgPage.why.content": "Workers find something useful on their first visit.",
-    "guideEngine.orgPage.why.onboardingReviewed": "New workers get a short checklist that helps them find their committee member and their rights. An administrator confirms the five guide switches once.",
+    "guideEngine.orgPage.why.onboardingReviewed": "New workers get a short checklist that helps them find their committee member and their rights. An Admin confirms the five guide switches once.",
     "guideEngine.orgPage.why.people": "People can only sign in once they are invited or given a role.",
     "guideEngine.orgPage.why.structure": "Workers pick their campaign and worksite when they join, so these have to exist first.",
     "guideEngine.orgPage.why.support": "Workers can ask for help from their first day.",
@@ -312,17 +311,17 @@ export const guideEngineCatalogue = {
     "guideEngine.fg.admin.neverData": "Send worker data outside Union Ground.",
     "guideEngine.fg.admin.neverReset": "Reset someone's sign-in without checking it's really them.",
     "guideEngine.fg.admin.neverRole": "Change someone's role without a request on record.",
-    "guideEngine.fg.advisor.canConsult": "Answer consult requests from committee members and the campaign lead.",
-    "guideEngine.fg.advisor.canGrants": "Recommend on grants. The Campaign Administrator decides.",
+    "guideEngine.fg.advisor.canConsult": "Answer consult requests from committee members and the campaign chair.",
+    "guideEngine.fg.advisor.canGrants": "Give and remove committee member, campaign lead and Advisor in the campaigns you manage. Only an Admin gives Admin, campaign chair or an office.",
     "guideEngine.fg.advisor.neverContact": "Contact a worker about an issue a committee member hasn't shared.",
     "guideEngine.fg.advisor.neverPromise": "Promise a worker an outcome.",
     "guideEngine.fg.advisor.neverRecords": "See a worker's private records unless a committee member shares them with you.",
     "guideEngine.fg.advisor.neverSmall": "See numbers for groups smaller than 25 workers.",
     "guideEngine.fg.advisor.neverVote": "See how anyone voted.",
     "guideEngine.fg.coordinator.canAssign": "Assign and reassign committee members.",
-    "guideEngine.fg.coordinator.canBoard": "Send decisions to the executive board.",
+    "guideEngine.fg.coordinator.canOutcome": "Record the outcome of an issue. The worker is told.",
     "guideEngine.fg.coordinator.canDeadlines": "Set deadline reminders for the campaign's issues.",
-    "guideEngine.fg.coordinator.neverExport": "Export worker data. The Campaign Administrator handles exports.",
+    "guideEngine.fg.coordinator.neverShareExport": "Share an exported issue list with anyone who doesn't work on those issues. Every export is recorded.",
     "guideEngine.fg.coordinator.neverOther": "Open issues from other campaigns.",
     "guideEngine.fg.coordinator.neverPost": "Post issue details in channels or group messages.",
     "guideEngine.fg.coordinator.neverReassign": "Reassign an issue without telling the committee member and the worker.",
@@ -342,10 +341,10 @@ export const guideEngineCatalogue = {
     "guideEngine.interstitial.againGuides": "Working as {role} · {n} guides left",
     "guideEngine.ring.features": "{done} of {total} feature guides done",
     "guideEngine.sf.ask.admin": "your organization's leadership",
-    "guideEngine.sf.ask.advisor": "your Campaign Administrator",
-    "guideEngine.sf.ask.coordinator": "your Campaign Advisor",
-    "guideEngine.sf.ask.steward": "your Campaign lead",
-    "guideEngine.sf.ask.vp": "your Campaign Administrator about access",
+    "guideEngine.sf.ask.advisor": "your Admin",
+    "guideEngine.sf.ask.coordinator": "your Advisor",
+    "guideEngine.sf.ask.steward": "your campaign lead",
+    "guideEngine.sf.ask.vp": "your Admin about access",
     "guideEngine.sf.can.advisor.numbers": "See your campaign's numbers and where workers need attention.",
     "guideEngine.sf.can.vp.attention": "See which issues need leadership's attention and mark them reviewed.",
     "guideEngine.sf.cardAllDone": "Every feature guide is done. They stay here if you want them again.",
@@ -368,12 +367,12 @@ export const guideEngineCatalogue = {
     "guideEngine.fg.admin.canUnitStewards": "Place every committee member in one of the units you create.",
     "guideEngine.fg.admin.neverUnitLeft": "Leave a committee member on the campaign's starting unit once you have created your own units.",
     "guideEngine.fg.vp.canUnits": "See whether your campaign's units and committee members are set up, and move a committee member to another unit.",
-    "guideEngine.fg.vp.neverUnits": "Create units or make someone a committee member. Your Campaign Administrator does that.",
+    "guideEngine.fg.vp.neverUnits": "Create units or make someone a committee member. Your Admin does that.",
     "guideEngine.sf.first.units": "Set up your campaign's units",
     "guideEngine.sf.first.units.vp": "See how your campaign's units are set up",
     "guideEngine.sf.units.about": "How units work",
     "guideEngine.sf.units.assign": "Place every committee member in one of your units",
-    "guideEngine.sf.units.assignStatus": "{done} of {total} committee members are in one of your units",
+    "guideEngine.sf.units.assignStatus": "{done} of {total} Committee members are in one of your units",
     "guideEngine.sf.units.check": "Your campaign's units",
     "guideEngine.sf.units.checkStewards": "Committee members in your units",
     "guideEngine.sf.units.create": "Create your campaign's units",

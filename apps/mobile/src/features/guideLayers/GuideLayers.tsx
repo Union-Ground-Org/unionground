@@ -1,3 +1,5 @@
+import { ReasonedPressable } from '../../components/ReasonedPressable';
+import { usePageWidth } from '../../lib/sideTabTools';
 import { useBusinessDraftState } from '../../lib/useBusinessDraftState';
 import { BUSINESS_SAVED_STALE, checkBusinessContinuation, settleBusinessWrite } from '../../lib/businessWriteContinuation';
 import { useNativeUi } from '../../lib/useNativeUi';
@@ -13,6 +15,7 @@ import { useBusinessRequests, useBusinessWriter, useBusinessState, useBusinessOp
 import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
+import { useWindowMetrics } from '../../lib/readingRegions';
 import { Text } from '../../components/Text';
 
 import { coachMarkDecision, memberFeatureGuides } from '../../../../../src/features/onboardingGuideEngine/memberLayers.js';
@@ -20,6 +23,7 @@ import { orgStartGuide } from '../../../../../src/features/onboardingGuideEngine
 import { Body, Button, Card, Heading, Notice } from '../../components/ui';
 import { haptics } from '../../services/haptics';
 import { useNativeFeatureFlag } from '../../services/nativeFeatureFlag';
+import { useMemberNavigationLabels } from '../../services/memberSwitches';
 import { useApp } from '../../state/AppProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../../theme/tokens';
@@ -29,7 +33,8 @@ import {
   acknowledgeOrganizationStartCelebration,
   coachMarkShownThisSession,
   createGuideText,
-  guideText,
+  createStructureGuideText,
+  guideTextFor,
   loadFeatureMarks,
   loadGuideSwitches,
   loadOrganizationStartGuide,
@@ -48,6 +53,7 @@ import {
 } from './guideLayersData';
 
 import { typeface } from '../../theme/typeface';
+import { NativeGuidePractice } from './NativeGuidePractice';
 /** The guidance switches for a live session, re-read when the screen gains focus. */
 export function useGuideSwitches(): GuideSwitches {
   const { mode, session } = useApp();
@@ -63,34 +69,49 @@ export function useGuideSwitches(): GuideSwitches {
 }
 
 // The stored marks for this user. Nothing is shown or recorded until the
-// stored record has loaded, so a first render can never overwrite it. Marks go
-// through the shared store (recordFeatureMark), and every mounted guide takes
-// the merged record it reports, so a guide kept mounted on another tab never
-// writes back a stale copy.
-function useFeatureMarks(userId: string | null, on: boolean) {
+// stored record has loaded, so a first render can never overwrite it. A shared
+// SAMPLE persona is different: its SecureStore belongs to the device, not the
+// visitor, so guide marks stay in the current demo visit instead.
+type DemoVisit = { practised: readonly string[]; practise: (key: string) => void };
+const demoGuideMarkKey = (kind: FeatureMarkKind, feature: string) => `guide:${kind}:${feature}`;
+
+function marksFromDemo(visit: DemoVisit): FeatureMarks {
+  const marks = (kind: FeatureMarkKind) => Object.fromEntries(
+    visit.practised
+      .filter((key) => key.startsWith(`guide:${kind}:`))
+      .map((key) => [key.slice(`guide:${kind}:`.length), 1]),
+  );
+  return { seen: marks('seen'), got: marks('got'), reopen: marks('reopen'), acted: marks('acted') };
+}
+
+function useFeatureMarks(userId: string | null, on: boolean, demoVisit: DemoVisit | null) {
   const [state, setState] = useState<{ userId: string | null; marks: FeatureMarks }>({ userId: null, marks: NO_FEATURE_MARKS });
   // This guide's own marks still in the queue. While any is, a record reported
   // for an earlier mark would hide the later one, so it waits for its own.
   const pending = useRef(0);
   useEffect(() => {
-    if (!on || !userId) return undefined;
+    if (!on || !userId || demoVisit) return undefined;
     let live = true;
     const stop = subscribeFeatureMarks((who, marks) => { if (live && who === userId && pending.current === 0) setState({ userId, marks }); });
     void loadFeatureMarks(userId).then((stored) => { if (live) setState({ userId, marks: stored }); });
     return () => { live = false; stop(); };
-  }, [userId, on]);
-  const loaded = on && Boolean(userId) && state.userId === userId;
+  }, [userId, on, demoVisit]);
+  const loaded = on && Boolean(userId) && (demoVisit ? true : state.userId === userId);
   const mark = useCallback((kind: FeatureMarkKind, feature: string) => {
     if (!on || !userId || !loaded) return;
     const now = Date.now();
+    if (demoVisit) {
+      demoVisit.practise(demoGuideMarkKey(kind, feature));
+      return;
+    }
     // The card answers at once; the stored record follows in its turn.
     setState((current) => current.userId === userId ? { userId, marks: withFeatureMark(current.marks, kind, feature, now) } : current);
     pending.current += 1;
     void recordFeatureMark(userId, kind, feature, now).finally(() => { pending.current -= 1; }).then((stored) => {
       if (stored && pending.current === 0) setState((current) => current.userId === userId ? { userId, marks: stored } : current);
     });
-  }, [on, userId, loaded]);
-  return { marks: loaded ? state.marks : NO_FEATURE_MARKS, loaded, mark };
+  }, [demoVisit, on, userId, loaded]);
+  return { marks: loaded ? (demoVisit ? marksFromDemo(demoVisit) : state.marks) : NO_FEATURE_MARKS, loaded, mark };
 }
 
 export function isMemberOnly(...roleSets: (readonly string[] | null | undefined)[]): boolean {
@@ -118,7 +139,7 @@ export const NATIVE_FEATURE_NAMES: Record<string, string> = {
   messages: 'Messages',
   pulse: 'Campaign pulse',
   ballots: 'Votes',
-  settings: 'Account',
+  settings: 'Settings',
 };
 
 /**
@@ -126,13 +147,17 @@ export const NATIVE_FEATURE_NAMES: Record<string, string> = {
  * member reaches it. Its first-action button finishes the guide for the two
  * guides whose first action is looking; Got it closes it.
  */
-export function NativeFeatureGuide({ feature, stewardName = null, onShowing }: { feature: keyof typeof FEATURE_VIEWS; stewardName?: string | null; onShowing?: (showing: boolean) => void }) {
+export function NativeFeatureGuide({ feature, stewardName = null, onShowing, blocksPractice }: { feature: keyof typeof FEATURE_VIEWS; stewardName?: string | null; onShowing?: (showing: boolean) => void; blocksPractice?: () => boolean }) {
   const theme = useTheme();
+  const metrics = useWindowMetrics();
+  const pageWidth = usePageWidth(metrics.width);
+  const wideActions = pageWidth >= 560 && metrics.fontScale < 1.4;
   const { catalogLabel } = useNativeUi();
-  const { mode, session, organizationRoles, chapterRoles, authorizedRoles } = useApp();
+  const { mode, session, organizationRoles, chapterRoles, authorizedRoles, sharedDemoVisit, liveSampleBackend, sampleHat } = useApp();
+  const focused = useIsFocused();
   const switches = useGuideSwitches();
   const userId = mode === 'authenticated' ? session?.user.id ?? null : null;
-  const { marks, loaded, mark } = useFeatureMarks(userId, switches.featureGuides);
+  const { marks, loaded, mark } = useFeatureMarks(userId, switches.featureGuides, sharedDemoVisit);
   const guides = memberFeatureGuides({
     on: switches.featureGuides && loaded,
     memberHat: true,
@@ -155,6 +180,9 @@ export function NativeFeatureGuide({ feature, stewardName = null, onShowing }: {
   const announcement = title ? renderLine({ key: 'guideEngine.fg.announce', params: { feature: title } }) : '';
   useEffect(() => { if (announcement) AccessibilityInfo.announceForAccessibility?.(announcement); }, [announcement]);
   if (!item) return null;
+  const demo = liveSampleBackend && sampleHat === 'member' && sharedDemoVisit !== null;
+  const allowed: GuideCopy | undefined = item.canDo[0];
+  const disallowed: GuideCopy | undefined = item.neverDo[0];
   const doneBefore = item.doneBeforeOpened && showingAs === 'first';
   return (
     <Card>
@@ -166,8 +194,14 @@ export function NativeFeatureGuide({ feature, stewardName = null, onShowing }: {
       <GuideGroup heading={renderLine({ key: 'guideEngine.fg.youCan' })} lines={item.canDo.map(renderLine)} />
       <GuideGroup heading={renderLine({ key: 'guideEngine.fg.never' })} lines={item.neverDo.map(renderLine)} />
       {item.askWho ? <GuideGroup heading={renderLine({ key: 'guideEngine.fg.askHeading' })} lines={[renderLine({ key: 'guideEngine.fg.askLine', params: { who: item.askWho } })]} /> : null}
-      <View style={styles.actions}>
-        {!item.done && item.doneOnPrimary ? <Button fitWords variant="secondary" label={renderLine(item.firstLabel)} onPress={() => { void haptics.select(); mark('acted', item.feature); mark('got', item.feature); }} /> : null}
+      <View style={[styles.actions, wideActions ? styles.actionsWide : null]}>
+        {demo && focused && allowed && disallowed ? <NativeGuidePractice
+          key={JSON.stringify([userId, item.feature])}
+          kind="member"
+          allowed={allowed.key}
+          disallowed={disallowed.key}
+        /> : null}
+        {!demo && !item.done && item.doneOnPrimary ? <Button fitWords variant="secondary" label={renderLine(item.firstLabel)} onPress={() => { void haptics.select(); mark('acted', item.feature); mark('got', item.feature); }} /> : null}
         <Button variant="secondary" label={renderLine({ key: 'guideEngine.fg.gotIt' })} onPress={() => { void haptics.select(); mark('got', item.feature); }} />
       </View>
     </Card>
@@ -357,7 +391,8 @@ export function NativeOrgStartGuide() {
   const writer = useBusinessWriter();
   const theme = useTheme();
   const switches = useGuideSwitches();
-  const { t } = useNativeUi();
+  const { language, t } = useNativeUi();
+  const guideText = guideTextFor(language);
   const { payload, run, notice, busy, refresh, unavailable } = useOrganizationStartGuide(switches.orgStartGuide);
   const [celebrationFailures, setCelebrationFailures] = useBusinessDraftState(0);
   const view = orgStartGuide(payload).view as OrgStartGuideView | OrgStartCelebration | null;
@@ -365,7 +400,7 @@ export function NativeOrgStartGuide() {
     if (!notice && !unavailable) return null;
     return <>
       {notice ? <Body>{t(BUSINESS_SAVED_STALE)}</Body> : null}
-      <Button label={t('Refresh')} disabled={busy} variant="secondary" onPress={() => void refresh()} />
+      <Button label={t('Refresh')} disabled={busy} disabledReason={t('Wait for the current action to finish.')} variant="secondary" onPress={() => void refresh()} />
     </>;
   }
   if (view.kind === 'celebrate') {
@@ -391,6 +426,10 @@ export function NativeOrgStartGuide() {
 function OrgStartCard({ view, run, busy }: { view: OrgStartGuideView; run: (write: () => Promise<unknown>) => Promise<void>; busy: boolean }) {
   const writer = useBusinessWriter();
   const theme = useTheme();
+  const { language, t } = useNativeUi();
+  const guideText = guideTextFor(language);
+  const vocabulary = useMemberNavigationLabels({ chapter: language === 'en' });
+  const structureText = createStructureGuideText(language, vocabulary);
   const [expanded, setExpanded] = useBusinessState(false);
   const [openId, setOpenId] = useBusinessState<string | null>(null);
   const [status, setStatus] = useBusinessDraftState('');
@@ -410,8 +449,8 @@ function OrgStartCard({ view, run, busy }: { view: OrgStartGuideView; run: (writ
         <View style={[styles.fill, { width: `${view.ring.percent}%`, backgroundColor: theme.primary }]} />
       </View>
       <Text style={[styles.strong, { color: theme.foreground }]}>{guideText(view.ring.text)}</Text>
-      {view.next ? <Text style={[styles.strong, { color: theme.foreground }]}>{guideText(view.next.line)}</Text> : null}
-      <Button label={guideText({ key: 'guideEngine.org.continue' })} selected={expanded} onPress={() => {
+      {view.next ? <Text style={[styles.strong, { color: theme.foreground }]}>{(view.next.id === 'structure' ? structureText : guideText)(view.next.line)}</Text> : null}
+      <Button fitWords keepPill label={guideText({ key: 'guideEngine.org.continue' })} selected={expanded} onPress={() => {
         void haptics.select();
         setExpanded((value) => !value);
         if (!expanded && !openId && view.next) setOpenId(view.next.id);
@@ -419,29 +458,30 @@ function OrgStartCard({ view, run, busy }: { view: OrgStartGuideView; run: (writ
       <Body muted>{guideText({ key: 'guideEngine.org.sharedLine' })}</Body>
       {expanded ? milestones.map((milestone) => {
         const open = openId === milestone.id;
+        const copyFor = milestone.id === 'structure' ? structureText : guideText;
         const switchesOpen = milestone.checks.some((check) => check.id === 'switchesReviewed' && !check.done);
         return (
           <View key={milestone.id} style={[styles.milestone, { borderColor: theme.border }]}>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ expanded: open }}
-              accessibilityLabel={`${milestone.number}. ${guideText(milestone.title)}, ${stateLabel(milestone)}, ${guideText(milestone.fact)}`}
+              accessibilityLabel={`${milestone.number}. ${copyFor(milestone.title)}, ${stateLabel(milestone)}, ${copyFor(milestone.fact)}`}
               onPress={() => { void haptics.select(); setOpenId(open ? null : milestone.id); }}
               style={styles.milestoneRow}
             >
-              <Text style={[styles.strong, { color: theme.foreground }]}>{`${milestone.number}. ${guideText(milestone.title)}`}</Text>
+              <Text style={[styles.strong, { color: theme.foreground }]}>{`${milestone.number}. ${copyFor(milestone.title)}`}</Text>
               <Text style={[styles.state, { color: theme.foreground }]}>{stateLabel(milestone)}</Text>
-              <Body muted>{guideText(milestone.fact)}</Body>
+              <Body muted>{copyFor(milestone.fact)}</Body>
             </Pressable>
             {open ? (
               <View style={styles.milestoneBody}>
-                <Body>{`${guideText({ key: 'guideEngine.orgPage.whyTitle' })}: ${guideText(milestone.why)}`}</Body>
+                <Body>{`${copyFor({ key: 'guideEngine.orgPage.whyTitle' })}: ${copyFor(milestone.why)}`}</Body>
                 {milestone.checks.map((check) => (
-                  <Body key={check.id}>{`• ${guideText(check.label)}: ${guideText({ key: check.done ? 'guideEngine.org.done' : 'guideEngine.org.notYet' })}. ${guideText({ key: 'guideEngine.orgPage.whoCanTitle' })}: ${guideText(check.who)}${check.locked ? `. ${guideText({ key: 'guideEngine.orgPage.locked' })}` : ''}`}</Body>
+                  <Body key={check.id}>{`• ${copyFor(check.label)}: ${guideText({ key: check.done ? 'guideEngine.org.done' : 'guideEngine.org.notYet' })}. ${guideText({ key: 'guideEngine.orgPage.whoCanTitle' })}: ${guideText(check.who)}${check.locked ? `. ${guideText({ key: 'guideEngine.orgPage.locked' })}` : ''}`}</Body>
                 ))}
                 {milestone.lock ? <Text style={[styles.strong, { color: theme.foreground }]}>{guideText(milestone.lock)}</Text> : null}
                 {switchesOpen && view.canReviewSwitches ? (
-                  <Button disabled={busy} variant="secondary" label={guideText({ key: 'guideEngine.setup.switchesSave' })} onPress={() => {
+                  <Button disabled={busy} disabledReason={t('Wait for the current action to finish.')} variant="secondary" label={guideText({ key: 'guideEngine.setup.switchesSave' })} onPress={() => {
                     void haptics.select();
                     run(() => reviewOrganizationStartSwitches(writer)).then(() => setStatus(guideText({ key: 'guideEngine.setup.switchesReviewed' }))).catch(() => setStatus(guideText({ key: 'guideEngine.orgPage.contacts.failed' })));
                   }} />
@@ -460,6 +500,8 @@ function OrgStartCard({ view, run, busy }: { view: OrgStartGuideView; run: (writ
 function NativeContacts({ view, run, onStatus, busy }: { busy: boolean; view: OrgStartGuideView; run: (write: () => Promise<unknown>) => Promise<void>; onStatus: (text: string) => void }) {
   const writer = useBusinessWriter();
   const theme = useTheme();
+  const { language, t } = useNativeUi();
+  const guideText = guideTextFor(language);
   const people = view.people;
   const [backup, setBackup] = useBusinessDraftState<string | null>(view.contacts.backupUserId ?? null);
   const [spokes, setSpokes] = useBusinessDraftState<string[]>(view.contacts.spokespersonUserIds ?? []);
@@ -469,18 +511,18 @@ function NativeContacts({ view, run, onStatus, busy }: { busy: boolean; view: Or
       <Text accessibilityRole="header" style={[styles.groupHeading, { color: theme.cardForeground }]}>{guideText({ key: 'guideEngine.orgPage.contacts.backup' })}</Text>
       {view.peoplePartial ? <Text style={{ color: theme.mutedForeground }}>{guideText(view.peoplePartial)}</Text> : null}
       {people.map((person) => (
-        <Pressable disabled={busy} key={`b-${person.userId}`} accessibilityRole="radio" accessibilityState={{ checked: backup === person.userId }} onPress={() => setBackup(backup === person.userId ? null : person.userId)} style={[styles.choice, { borderColor: theme.border, backgroundColor: backup === person.userId ? theme.secondary : 'transparent' }]}>
+        <ReasonedPressable disabled={busy} disabledReason={t('Wait for the current action to finish.')} key={`b-${person.userId}`} accessibilityRole="radio" accessibilityState={{ checked: backup === person.userId }} onPress={() => setBackup(backup === person.userId ? null : person.userId)} style={[styles.choice, { borderColor: theme.border, backgroundColor: backup === person.userId ? theme.secondary : 'transparent' }]}>
           <Text style={{ color: backup === person.userId ? theme.secondaryForeground : theme.foreground }}>{person.name}</Text>
-        </Pressable>
+        </ReasonedPressable>
       ))}
       <Text accessibilityRole="header" style={[styles.groupHeading, { color: theme.cardForeground }]}>{guideText({ key: 'guideEngine.orgPage.contacts.spokespeople' })}</Text>
       {view.membersPartial ? <Text style={{ color: theme.mutedForeground }}>{guideText(view.membersPartial)}</Text> : null}
       {view.members.map((person) => (
-        <Pressable disabled={busy} key={`s-${person.userId}`} accessibilityRole="checkbox" accessibilityState={{ checked: spokes.includes(person.userId) }} onPress={() => toggle(person.userId)} style={[styles.choice, { borderColor: theme.border, backgroundColor: spokes.includes(person.userId) ? theme.secondary : 'transparent' }]}>
+        <ReasonedPressable disabled={busy} disabledReason={t('Wait for the current action to finish.')} key={`s-${person.userId}`} accessibilityRole="checkbox" accessibilityState={{ checked: spokes.includes(person.userId) }} onPress={() => toggle(person.userId)} style={[styles.choice, { borderColor: theme.border, backgroundColor: spokes.includes(person.userId) ? theme.secondary : 'transparent' }]}>
           <Text style={{ color: spokes.includes(person.userId) ? theme.secondaryForeground : theme.foreground }}>{person.name}</Text>
-        </Pressable>
+        </ReasonedPressable>
       ))}
-      <Button disabled={busy} label={guideText({ key: 'guideEngine.setup.save' })} onPress={() => {
+      <Button disabled={busy} disabledReason={t('Wait for the current action to finish.')} label={guideText({ key: 'guideEngine.setup.save' })} onPress={() => {
         void haptics.select();
         run(() => saveOrganizationStartContacts(writer, backup, spokes)).then(() => onStatus(guideText({ key: 'guideEngine.orgPage.contacts.saved' }))).catch(() => onStatus(guideText({ key: 'guideEngine.orgPage.contacts.failed' })));
       }} />
@@ -496,6 +538,7 @@ const styles = StyleSheet.create({
   group: { gap: 2 },
   groupHeading: { fontSize: 16, lineHeight: 22, ...typeface.heading },
   actions: { gap: spacing.sm },
+  actionsWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   coach: { gap: spacing.sm, borderWidth: 1, borderRadius: radii.md, padding: spacing.md },
   coachTitle: { fontSize: 16, lineHeight: 22, ...typeface.heading },
   track: { height: 8, borderRadius: 4, overflow: 'hidden' },

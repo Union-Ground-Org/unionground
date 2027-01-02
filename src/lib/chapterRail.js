@@ -92,7 +92,7 @@ export function normalizeLiveChapters(member) {
 }
 
 // A live choice of another of the member's chapters runs the unsaved-work
-// guard first (a veto changes nothing), then selects the chapter through the
+// guard first (a veto changes nothing; it may answer later, after asking), then selects the chapter through the
 // authorized switch and re-reads the member's data, so that chapter's roles and
 // hats apply at once with no sign-out. A refused switch changes nothing; a
 // refresh that fails after a successful switch is reported as such, because
@@ -102,8 +102,12 @@ export async function selectLiveChapter(chapter, {
 }) {
   const id = clean(chapter?.id);
   if (!id) return false;
-  if (typeof guard === "function" && !guard()) return false;
-  if (id === clean(currentChapterId) || typeof switchChapter !== "function") {
+  const same = id === clean(currentChapterId);
+  if (typeof guard === "function") {
+    const verdict = guard({ same });
+    if (verdict !== true && !(await verdict)) return false;
+  }
+  if (same || typeof switchChapter !== "function") {
     open();
     return true;
   }

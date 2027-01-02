@@ -136,6 +136,8 @@ describe('secure share re-verification route contract', () => {
     const provider = readFileSync(`${mobileRoot}src/state/AppProvider.tsx`, 'utf8');
     expect(provider).toContain('nextError instanceof ShareIntakeError && nextError.reauthRequired');
     expect(provider).toContain('setAssuranceUnavailable(false);');
-    expect(mfaScreen).toContain('{signOutError ? <Body style={{ color: theme.destructive }}>{signOutError}</Body> : null}');
+    expect(mfaScreen).toContain('localizeSignOutMessage(signOutError, catalogLabel)');
+    const challengeForm = mfaScreen.slice(mfaScreen.indexOf('<KeyboardAvoidingView'));
+    expect(challengeForm).toContain('{signOutResult}');
   });
 });

@@ -1,0 +1,9 @@
+{
+  "platforms": ["android", "ios"],
+  "apple": {
+    "modules": ["ReadingRegionsModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.readingregions.ReadingRegionsModule"]
+  }
+}

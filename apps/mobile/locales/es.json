@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Union Ground usa la cámara solo cuando eliges Escanear documento para un adjunto autorizado de un caso o una tarea, o Escanear o Iniciar estación para leer un código de asistencia a un evento, que se lee en el teléfono y no se guarda."
+  }
+}

@@ -7,7 +7,6 @@ import {
   isPastEvent,
   orderEventsForDesk,
   reconcileShortcutKeys,
-  statusLabel,
 } from './deskCopy';
 
 // @types/node stopped declaring TZ on ProcessEnv, so through Expo's
@@ -19,15 +18,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   if (originalTz === undefined) delete env.TZ;
   else env.TZ = originalTz;
-});
-
-describe('statusLabel', () => {
-  it('sentence-cases stored statuses and keeps label-shaped values', () => {
-    expect(statusLabel('requested')).toBe('Requested');
-    expect(statusLabel('on_ballot')).toBe('On ballot');
-    expect(statusLabel('Worker action')).toBe('Worker action');
-    expect(statusLabel('')).toBe('');
-  });
 });
 
 describe('formatEventWhen', () => {
@@ -153,5 +143,15 @@ describe('reconcileShortcutKeys', () => {
   it('keeps an explicitly emptied row empty and never exceeds the limit', () => {
     expect(reconcileShortcutKeys([], catalog, defaults, 4)).toEqual([]);
     expect(reconcileShortcutKeys(['a1', 'a2', 'b1', 'c1', 'a1'], catalog, defaults, 3)).toEqual(['a1', 'a2', 'b1']);
+  });
+});
+
+// Record 15003: the Spanish event line reads day first with "p. m.".
+describe('formatEventWhen in Spanish (record 15003)', () => {
+  it('writes the date day first and the time with p. m. or a. m.', () => {
+    const now = new Date('2026-08-01T12:00:00-04:00');
+    expect(formatEventWhen('2026-08-30T14:00:00-04:00', now, undefined, 'es')).toBe('dom, 30 ago · 2:00 p. m.');
+    expect(formatEventWhen('2025-08-24T09:00:00-04:00', now, undefined, 'es')).toBe('dom, 24 ago 2025 · 9:00 a. m.');
+    expect(formatEventWhen('2026-08-30T14:00:00-04:00', now)).toBe('Sun, Aug 30 · 2:00 PM');
   });
 });

@@ -1,0 +1,277 @@
+.sg-app[data-fern-layout] .fern-search {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  width: min(100%, var(--ug-wrap));
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  color: var(--sg-light-ink);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.fern-search__hero {
+  --fern-search-pad: clamp(18px, 3vw, 30px);
+  display: grid;
+  gap: 18px;
+  padding: var(--fern-search-pad);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+/* The header holds the results tile's height
+   (12px padding twice, the 29px count, a 4px gap and the 14px label line) from
+   the start, so the tile that appears with the first letter no longer pushes
+   the field down under the cursor. */
+.fern-search__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 14px 24px;
+  min-height: 71px;
+}
+.sg-app[data-fern-layout] .fern-search__title {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(28px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.fern-search__hint {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* While a query is typed the hint's slot carries the
+   search's wait line, one line tall even when nothing is waiting. */
+.fern-search__wait { min-height: 1.55em; }
+
+.fern-search__total {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.fern-search__total strong { font-size: 29px; font-variant-numeric: tabular-nums; line-height: 1; }
+.fern-search__total-label { font-size: 12px; font-weight: 700; }
+
+.sg-app[data-fern-layout] .fern-search .fern-search__field {
+  min-height: 54px;
+  margin: 0;
+  padding-inline: 14px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-card);
+  color: var(--sg-light-brand-text);
+  box-shadow: none;
+}
+.fern-search__field .fern-search__glyph { flex: none; }
+.sg-app[data-fern-layout] .fern-search__field .fern-search__input {
+  min-height: 52px;
+  padding: 0;
+  font: inherit;
+  font-size: 16px;
+  color: var(--sg-light-ink);
+}
+.fern-search__input::placeholder { color: var(--sg-light-placeholder); }
+/* Focus also shows on the field itself, a 2px edge
+   in the focus colour, not only as the light ring outside it on the hero. */
+.sg-app[data-fern-layout] .fern-search .fern-search__field:focus-within {
+  border-color: var(--sg-light-focus);
+  box-shadow: inset 0 0 0 1px var(--sg-light-focus);
+  outline: 3px solid var(--sg-light-on-primary);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] .fern-search__field .fern-search__input:focus-visible { outline: none; }
+
+.fern-search__feedback {
+  display: grid;
+  gap: 8px;
+}
+.fern-search__feedback:empty { display: none; }
+.fern-search__feedback > :is(.search-hint, .form-error) {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+}
+.fern-search__feedback .form-error { color: var(--sg-light-danger); }
+.fern-search__feedback .dialog-secondary { min-height: 48px; margin-top: 8px; }
+
+.sg-app[data-fern-layout] .fern-search > .empty-state {
+  margin: 0;
+  padding: 20px;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink-2);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.fern-search__groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* Groups side by side share their row's height. */
+  align-items: stretch;
+  gap: 14px;
+}
+.fern-search__groups:empty { display: none; }
+.sg-app[data-fern-layout] .fern-search .search-group {
+  min-width: 0;
+  margin: 0;
+  padding: clamp(12px, 2vw, 18px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-search__group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 12px;
+}
+.sg-app[data-fern-layout] .fern-search__group-title {
+  margin: 0;
+  color: var(--sg-light-ink);
+  font: 800 17px/1.3 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.02em);
+}
+.fern-search__group-count {
+  min-width: 26px;
+  padding: 3px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.sg-app[data-fern-layout] .fern-search .search-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-canvas);
+  color: var(--sg-light-ink);
+  box-shadow: none;
+}
+.sg-app[data-fern-layout] .fern-search .search-result:hover { background: var(--sg-light-fill); }
+.sg-app[data-fern-layout] .fern-search .search-result:is(:active, [aria-expanded="true"]) {
+  border-color: var(--sg-light-brand);
+  background: var(--sg-light-brand-tint);
+}
+.fern-search__row + .fern-search__row { margin-top: 8px; }
+.fern-search .search-result__meta {
+  max-width: 14ch;
+  padding: 4px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-fill-2);
+  color: var(--sg-light-ink-2);
+  font-size: 12px;
+  line-height: 1.25;
+}
+.fern-search__result-text strong { font-size: 14px; }
+.fern-search__result-text small { color: var(--sg-light-ink-2); font-size: 13px; white-space: normal; }
+.fern-search__result-text mark { background: var(--sg-light-due-soft); color: var(--sg-light-due); }
+.fern-search__direction { grid-column: 3; color: var(--sg-light-brand-text); }
+.fern-search [aria-expanded="true"] .fern-search__direction { transform: rotate(180deg); }
+.fern-search .search-article {
+  margin: 6px 0 0;
+  padding: 14px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-card-2);
+  color: var(--sg-light-ink);
+}
+.fern-search__article-ref {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--sg-light-ink-2);
+  font-size: 12px;
+  font-weight: 750;
+}
+.fern-search .fern-search__article-body { font-size: 14px; }
+
+.sg-app[data-fern-layout] .fern-search .search-ask {
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding-inline: 16px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-light-card);
+  color: var(--sg-light-brand-text);
+  font-size: 14px;
+  text-align: start;
+}
+.sg-app[data-fern-layout] .fern-search .search-ask:hover { background: var(--sg-light-brand-tint); }
+.sg-app[data-fern-layout] .fern-search :is(.search-result, .search-ask, .dialog-secondary):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+@container (min-width: 720px) {
+  .fern-search__groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fern-search__groups > :only-child { grid-column: 1 / -1; }
+}
+@container (max-width: 380px) {
+  .sg-app[data-fern-layout] .fern-search .search-result { grid-template-columns: minmax(0, 1fr) 18px; }
+  .fern-search .search-result__meta { grid-row: 2; justify-self: start; max-width: 100%; }
+  .fern-search__direction { grid-row: 1; grid-column: 2; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fern-search__hero, .fern-search__groups > .search-group { animation: fern-search-rise 220ms ease-out both; }
+  .fern-search__groups > .search-group:nth-child(2) { animation-delay: 30ms; }
+  .fern-search__groups > .search-group:nth-child(3) { animation-delay: 60ms; }
+}
+@keyframes fern-search-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* An empty search's Browse row: one chip per kind
+   the member has, with its count; the pressed chip lists that kind below. */
+.search-browse { display: grid; gap: 12px; }
+.search-browse__kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.search-browse__kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px; /* standards 2.4 */
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.search-browse__kind[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--green-soft);
+  color: var(--primary);
+}
+.search-browse__kind:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.search-browse__count { font-variant-numeric: tabular-nums; }
+.search-browse__more { margin: 8px 4px 0; color: var(--sg-light-ink-2); font-size: 13px; }

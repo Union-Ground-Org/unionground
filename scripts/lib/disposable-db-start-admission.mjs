@@ -20,7 +20,7 @@ export const START_DEADLINE_ENV = "CI_DB_START_DEADLINE_EPOCH_MS";
 // node_modules/.bin/supabase is a Node shim that runs the platform package's
 // bin/supabase through execFileSync without forwarding signals. Up to CLI
 // 2.109.1 that binary was itself a launcher that ran bin/supabase-go for
-// start and stop and ignored SIGTERM (PR #4566 round 3), so these helpers ran
+// start and stop and ignored SIGTERM (PR #4566), so these helpers ran
 // supabase-go. Since 2.121.0 bin/supabase implements init, start, stop,
 // status and migration itself and supabase-go keeps only db and functions
 // (`unknown command "init"`); bin/supabase exits on SIGTERM and takes its

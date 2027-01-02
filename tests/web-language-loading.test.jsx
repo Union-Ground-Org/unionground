@@ -108,6 +108,47 @@ describe("per-language catalogue loading", () => {
   });
 });
 
+// #16146: a signed-out page fetches only the words the public pages show.
+describe("the public pages' part of a language", () => {
+  const part = { "app.loading": "Cargando la página…" };
+
+  it("shows a public page in Spanish while the member app still counts Spanish as not loaded", async () => {
+    const { loadPublicLanguage, loadLanguage, publicLanguageLoaded, languageLoaded, t, spanish } = await freshI18n();
+    expect(publicLanguageLoaded("es")).toBe(false);
+    await expect(loadPublicLanguage("es", { load: async () => part })).resolves.toBe(true);
+    expect(publicLanguageLoaded("es")).toBe(true);
+    expect(languageLoaded("es")).toBe(false);
+    expect(t("es", "app.loading")).toBe(part["app.loading"]);
+    await expect(loadLanguage("es", { load: async () => spanish })).resolves.toBe(true);
+    expect(languageLoaded("es")).toBe(true);
+    expect(publicLanguageLoaded("es")).toBe(true);
+    expect(t("es", "app.loading")).toBe(spanish["app.loading"]);
+  });
+
+  it("never replaces the whole language with the part, whichever lands last", async () => {
+    const { loadPublicLanguage, loadLanguage, languageLoaded, t, spanish } = await freshI18n();
+    const late = deferred();
+    const loading = loadPublicLanguage("es", { load: () => late.promise });
+    await loadLanguage("es", { load: async () => spanish });
+    late.resolve(part);
+    await expect(loading).resolves.toBe(true);
+    expect(languageLoaded("es")).toBe(true);
+    expect(t("es", "app.loading")).toBe(spanish["app.loading"]);
+    const again = vi.fn();
+    await expect(loadPublicLanguage("es", { load: again })).resolves.toBe(true);
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("retries once, then keeps English, and has no part for another language", async () => {
+    const { loadPublicLanguage, publicLanguageLoaded } = await freshI18n();
+    const load = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(loadPublicLanguage("es", { load, retryDelayMs: 0 })).resolves.toBe(false);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(publicLanguageLoaded("es")).toBe(false);
+    await expect(loadPublicLanguage("fr")).resolves.toBe(false);
+  });
+});
+
 describe("loadLanguage deadline", () => {
   it("settles false when the chunk request never settles, so the first paint is not held blank", async () => {
     const { loadLanguage, languageLoaded, spanish } = await freshI18n();
@@ -324,6 +365,17 @@ describe("bilingual defaults built outside the screen language", () => {
     expect(row.label_es).toBe("");
   });
 
+  // Ledger 1555 (#13824): an unknown template gives the filing copy no
+  // name to print, so it reads "Form", never the registry key.
+  it("gives an unknown demo template no name, never its key", async () => {
+    await freshI18n();
+    const { demoFilingTemplate } = await import("../src/App.jsx");
+    const row = await demoFilingTemplate("no_such_template_key", 1);
+    expect(row.label_en).toBe("");
+    expect(row.label_es).toBe("");
+    expect(JSON.stringify(row)).not.toContain("no_such_template_key");
+  });
+
   it("copies editable template values independently while preserving lazy labels", async () => {
     const { cloneDemoFormTemplates } = await import("../src/data/demoData.js");
     let spanish = "";
@@ -332,18 +384,18 @@ describe("bilingual defaults built outside the screen language", () => {
     source[0].field_schema.steps[0].fields[0].required = false;
     expect(copy[0].field_schema.steps[0].fields[0].required).toBe(true);
     expect(copy[0].optional).toBeNull();
-    spanish = "Queja";
-    expect(copy[0].label_es).toBe("Queja");
+    spanish = "Asunto";
+    expect(copy[0].label_es).toBe("Asunto");
   });
 
   it("leaves the default Spanish removal title blank until Spanish is loaded, never English", async () => {
     const { loadLanguage, spanish } = await freshI18n();
     const { defaultRemovalTitles } = await import("../src/features/governance/OfficerRemovalEditor.jsx");
     const target = { name: "Ana Ruiz", role: "steward" };
-    expect(defaultRemovalTitles(target)).toEqual({ titleEn: "Remove Ana Ruiz as committee member?", titleEs: "" });
+    expect(defaultRemovalTitles(target)).toEqual({ titleEn: "Remove Ana Ruiz as Committee member?", titleEs: "" });
     await loadLanguage("es", { load: async () => spanish });
     expect(defaultRemovalTitles(target)).toEqual({
-      titleEn: "Remove Ana Ruiz as committee member?", titleEs: "¿Destituir a Ana Ruiz como miembro del comité?",
+      titleEn: "Remove Ana Ruiz as Committee member?", titleEs: "¿Destituir a Ana Ruiz como Miembro del comité?",
     });
   });
 });
@@ -375,14 +427,14 @@ describe("officer removal editor while Spanish is loading", () => {
     loadLanguage("es", { load: () => chunk.promise });
     const editor = await renderEditor();
     editor.choose("u-1");
-    expect(editor.titleEn()).toHaveValue("Remove Ana Ruiz as committee member?");
+    expect(editor.titleEn()).toHaveValue("Remove Ana Ruiz as Committee member?");
     expect(editor.titleEs()).toHaveValue("");
     await act(async () => { chunk.resolve(spanish); });
-    expect(editor.titleEs()).toHaveValue("¿Destituir a Ana Ruiz como miembro del comité?");
+    expect(editor.titleEs()).toHaveValue("¿Destituir a Ana Ruiz como Miembro del comité?");
     fireEvent.submit(screen.getByTestId("officer-removal-editor"));
     expect(editor.onSave).toHaveBeenCalledTimes(1);
     expect(editor.onSave.mock.calls[0][0]).toMatchObject({
-      targetUserId: "u-1", titleEn: "Remove Ana Ruiz as committee member?", titleEs: "¿Destituir a Ana Ruiz como miembro del comité?",
+      targetUserId: "u-1", titleEn: "Remove Ana Ruiz as Committee member?", titleEs: "¿Destituir a Ana Ruiz como Miembro del comité?",
     });
   });
 
@@ -410,7 +462,7 @@ describe("officer removal editor while Spanish is loading", () => {
       broken.reject(new TypeError("Failed to fetch dynamically imported module"));
       await expect(failed).resolves.toBe(false);
     });
-    expect(editor.titleEn()).toHaveValue("Remove Ana Ruiz as committee member?");
+    expect(editor.titleEn()).toHaveValue("Remove Ana Ruiz as Committee member?");
     expect(editor.titleEs()).toHaveValue("");
     // required, 3 to 160 characters: the browser will not submit it blank and
     // save_officer_removal_ballot_draft refuses a blank title_es.
@@ -422,7 +474,7 @@ describe("officer removal editor while Spanish is loading", () => {
     editor.choose("u-2");
     expect(editor.titleEs()).toHaveValue("");
     await act(async () => { chunk.resolve(spanish); });
-    expect(editor.titleEs()).toHaveValue("¿Destituir a Luis Paz como líder de la campaña?");
+    expect(editor.titleEs()).toHaveValue("¿Destituir a Luis Paz como Presidencia de campaña?");
   });
 });
 

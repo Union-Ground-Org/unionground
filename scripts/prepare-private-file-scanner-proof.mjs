@@ -7,11 +7,16 @@
 // stack that this same job started and will stop.
 import { execFileSync } from "node:child_process";
 import { X509Certificate, createHash, randomBytes, randomInt } from "node:crypto";
-import { Resolver } from "node:dns/promises";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  MAX_SIGNATURE_AGE_MS, SIGNATURE_HARD_CAP_MS, SIGNATURE_FUTURE_SKEW_MS, SIGNATURE_DNS_NAME,
+  observePrivateFilePublisher, signatureFreshness, signatureGapDisabled,
+} from "../api/_lib/privateFileSignaturePolicy.js";
+
+export { MAX_SIGNATURE_AGE_MS, SIGNATURE_DNS_NAME };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
@@ -44,18 +49,12 @@ export const SCANNER_PROOF_ENV_NAMES = [
 // The scanner must never squat a port block a parallel disposable stack needs.
 export const DISPOSABLE_PORT_RANGE = { min: 55000, max: 59999 };
 export const CLAMD_PORT_RANGE = { min: 60000, max: 64999 };
-// The scanner adapter refuses definitions older than 48 hours
-// (api/_lib/privateFileScanner.js MAX_SIGNATURE_AGE_MS). Reserve the proof's
-// own wall-clock budget so a signature set that would expire mid-proof fails
-// here, with a diagnosable message, instead of as an opaque scanner 503.
-export const MAX_SIGNATURE_AGE_MS = 48 * 60 * 60 * 1000;
+// Account for the proof's wall-clock budget before accepting either window.
 export const SIGNATURE_PROOF_BUDGET_MS = 30 * 60 * 1000;
 // Upstream sometimes skips a daily publish, and the set then ages toward the
 // cutoff with nothing wrong on our side. Say so at 36 hours, while a fresh
 // publish can still arrive in time.
 export const SIGNATURE_NOTICE_AGE_MS = 36 * 60 * 60 * 1000;
-export const SIGNATURE_FUTURE_SKEW_MS = 5 * 60 * 1000;
-export const SIGNATURE_DNS_NAME = "current.cvd.clamav.net";
 // Where the pinned clamav image keeps its databases; clamd loads the newest of
 // daily.cld (an updated set) and daily.cvd (the bundled one).
 export const SIGNATURE_DATABASE_DIRECTORY = "/var/lib/clamav";
@@ -103,7 +102,7 @@ export function scannerStatusFromSupabaseStatus(raw, connectionString) {
 
 /** Mirrors api/_lib/privateFileScanner.js signatureIdentity so CI refuses the
  * exact signature sets production would refuse, before the proof starts. */
-export function assessSignatureReply(reply, nowMs, { budgetMs = SIGNATURE_PROOF_BUDGET_MS } = {}) {
+export function assessSignatureReply(reply, nowMs, { budgetMs = SIGNATURE_PROOF_BUDGET_MS, observation } = {}) {
   const match = /^(ClamAV \d+\.\d+\.\d+)\/(\d+)\/((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})$/
     .exec(typeof reply === "string" ? reply : "");
   if (!match) return { fresh: false, reason: "unreadable-version-reply" };
@@ -114,10 +113,26 @@ export function assessSignatureReply(reply, nowMs, { budgetMs = SIGNATURE_PROOF_
   }
   if (signedAt > nowMs + SIGNATURE_FUTURE_SKEW_MS) return { fresh: false, reason: "signatures-dated-in-the-future" };
   const ageMs = nowMs - signedAt;
-  if (ageMs > signatureStaleAfterMs(budgetMs)) {
+  const freshness = signatureFreshness(version, signedAt, nowMs, observation, budgetMs);
+  if (freshness !== "ordinary" && freshness !== "publishing-gap") {
     return { fresh: false, reason: "stale-signatures", engine: match[1], signatureVersion: version, ageMs };
   }
-  return { fresh: true, engine: match[1], signatureVersion: version, ageMs };
+  return { fresh: true, engine: match[1], signatureVersion: version, ageMs,
+    ...(freshness === "publishing-gap" ? { publishingGap: true } : {}) };
+}
+
+export async function verifyProofSignature(reply, { now = Date.now, observe = observePrivateFilePublisher } = {}) {
+  const assessment = assessSignatureReply(reply, now());
+  if (assessment.fresh || assessment.reason !== "stale-signatures") return assessment;
+  if (assessment.ageMs + SIGNATURE_PROOF_BUDGET_MS >= SIGNATURE_HARD_CAP_MS || signatureGapDisabled()) {
+    return { ...assessment, publisherOutcome: signatureGapDisabled() ? "disabled" : "beyond-hard-cap" };
+  }
+  const observation = await observe();
+  return {
+    ...assessSignatureReply(reply, now(), { observation }),
+    publisherVersion: observation?.version ?? null,
+    publisherOutcome: observation?.reason ?? "unavailable",
+  };
 }
 
 /** The age past which CI refuses a signature set: the adapter's 48 hours less
@@ -157,7 +172,7 @@ export function assessSignatureFiles(headers, nowMs, { budgetMs = SIGNATURE_PROO
     builtAtMs: newest.builtAtMs,
     ageMs,
     notice: ageMs >= SIGNATURE_NOTICE_AGE_MS,
-    stale: ageMs > signatureStaleAfterMs(budgetMs),
+    stale: ageMs >= signatureStaleAfterMs(budgetMs),
   };
 }
 
@@ -165,42 +180,8 @@ export function assessSignatureFiles(headers, nowMs, { budgetMs = SIGNATURE_PROO
  * Actions annotation prefix so it shows on the run summary. */
 export function signatureAgeNoticeLine({ signatureVersion, ageMs }, { annotate = false, budgetMs = SIGNATURE_PROOF_BUDGET_MS } = {}) {
   const text = `ClamAV signature ${signatureVersion} is ${formatHours(ageMs)}h old, past the ${formatHours(SIGNATURE_NOTICE_AGE_MS)}h notice line`
-    + `; it is refused at ${formatHours(signatureStaleAfterMs(budgetMs))}h, so a skipped upstream publish now fails the scanner proof.`;
+    + `; from ${formatHours(signatureStaleAfterMs(budgetMs))}h the scanner proof requires independent publisher agreement.`;
   return annotate ? `::notice title=ClamAV signatures are ageing::${text}` : `NOTICE: ${text}`;
-}
-
-/** The daily signature number in a current.cvd.clamav.net TXT value
- * (`<clamav>:<main>:<daily>:<time>:...`), or null. */
-export function dnsDailyVersion(record) {
-  const daily = Number(String(record ?? "").split(":")[2]);
-  return Number.isSafeInteger(daily) && daily > 0 ? daily : null;
-}
-
-/** The stale-signatures failure text: measured age, the cutoff, the loaded
- * signature, and the DNS-advertised version, so an upstream gap reads
- * differently from our own update failing. */
-export function staleSignatureReason({ reply, assessment, dnsRecord }, { budgetMs = SIGNATURE_PROOF_BUDGET_MS } = {}) {
-  const advertised = dnsDailyVersion(dnsRecord);
-  let verdict = "upstream state unknown";
-  if (advertised === assessment.signatureVersion) verdict = "upstream advertises no newer set, so this is an upstream gap, not a failure on our side";
-  else if (advertised > assessment.signatureVersion) verdict = "upstream advertises a newer set than the one loaded, so our update did not fetch it";
-  else if (advertised !== null) verdict = "the DNS record is itself behind the loaded set";
-  const dns = dnsRecord ? `TXT "${dnsRecord}"` : "TXT could not be read";
-  return `stale-signatures: ${assessment.engine} signature ${assessment.signatureVersion} is ${formatHours(assessment.ageMs)}h old, `
-    + `past the ${formatHours(signatureStaleAfterMs(budgetMs))}h cutoff (${formatHours(MAX_SIGNATURE_AGE_MS)}h scanner rule less the ${budgetMs / 60000} minute proof budget); `
-    + `${SIGNATURE_DNS_NAME} ${dns}; ${verdict} (${reply})`;
-}
-
-/** Best effort: the first TXT value of current.cvd.clamav.net, or null. */
-export async function lookupSignatureDnsRecord({ resolver, timeoutMs = 5000 } = {}) {
-  try {
-    const lookup = resolver ?? new Resolver({ timeout: timeoutMs, tries: 2 });
-    const records = await lookup.resolveTxt(SIGNATURE_DNS_NAME);
-    const first = records?.[0];
-    return Array.isArray(first) ? first.join("") : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Reads the daily headers from the scanner container publishing `port`. Returns
@@ -387,44 +368,45 @@ async function awaitScanner() {
 
 async function assertSignatures() {
   const port = requiredClamdPort();
-  let lastStale = null;
-  let outcome;
-  try {
-    outcome = await pollScanner({
-      port,
-      deadlineAt: Date.now() + 300000,
-      probe: async (target) => {
-        const reply = await exchange(target, "zVERSION", 5000);
-        const assessment = assessSignatureReply(reply, Date.now());
-        lastStale = assessment.reason === "stale-signatures" ? { reply, assessment } : null;
-        return assessment.fresh
-          ? { ok: true, assessment }
-          : { ok: false, detail: `${assessment.reason} (${reply ?? "no reply"})` };
-      },
-    });
-  } catch (error) {
-    if (!lastStale) throw error;
-    // One lookup, after polling gave up: the DNS value is only context for the failure.
-    const dnsRecord = await lookupSignatureDnsRecord();
-    throw new Error(`Pinned malware scanner never became usable: ${staleSignatureReason({ ...lastStale, dnsRecord })}`, { cause: error });
+  const { reply } = await pollScanner({
+    port,
+    deadlineAt: Date.now() + 300000,
+    probe: async (target) => {
+      const reply = await exchange(target, "zVERSION", 5000);
+      const checkedAt = Date.now();
+      const assessment = assessSignatureReply(reply, checkedAt);
+      if (assessment.fresh) return { ok: true, reply };
+      if (assessment.reason !== "stale-signatures") return { ok: false, detail: assessment.reason };
+      const files = assessSignatureFiles(readSignatureHeadersFromContainer(port), checkedAt);
+      if (files.readable && files.signatureVersion === assessment.signatureVersion
+        && files.ageMs === assessment.ageMs) return { ok: true, reply };
+      return { ok: false, detail: "Loaded VERSION does not match a readable daily file" };
+    },
+  });
+  const assessment = await verifyProofSignature(reply);
+  if (!assessment.fresh) {
+    throw new Error(`Pinned malware scanner refused: ${assessment.reason}; ${reply}; age ${formatHours(assessment.ageMs)}h; ${SIGNATURE_DNS_NAME} ${assessment.publisherVersion ?? "unknown"} (${assessment.publisherOutcome ?? "unavailable"}); proof window ${formatHours(signatureStaleAfterMs())}h ordinary or ${formatHours(SIGNATURE_HARD_CAP_MS - SIGNATURE_PROOF_BUDGET_MS)}h with publisher agreement`);
   }
   process.stdout.write(
-    `Pinned malware scanner reports ${outcome.assessment.engine} signature ${outcome.assessment.signatureVersion}, ${formatHours(outcome.assessment.ageMs)}h old.\n`,
+    `Pinned malware scanner reports ${assessment.engine} signature ${assessment.signatureVersion}, ${formatHours(assessment.ageMs)}h old.${assessment.publishingGap ? ` Publishing gap verified for ${assessment.publisherVersion}.` : ""}\n`,
   );
   // The notice reads the loaded daily's build time from its file header, not the zVERSION reply.
   const files = assessSignatureFiles(readSignatureHeadersFromContainer(port), Date.now());
   if (files.readable) {
     process.stdout.write(`Signature files: daily ${files.signatureVersion} built ${new Date(files.builtAtMs).toISOString()}, ${formatHours(files.ageMs)}h old.\n`);
   }
-  const aged = files.readable ? files : outcome.assessment;
+  const aged = files.readable ? files : assessment;
   if (aged.ageMs >= SIGNATURE_NOTICE_AGE_MS) {
     process.stdout.write(`${signatureAgeNoticeLine(aged, { annotate: process.env.GITHUB_ACTIONS === "true" })}\n`);
   }
 }
 
-/** --signature-age --directory <database directory>: the monitor for any host
- * that can read the daily files. Prints the age, adds the notice line from 36
- * hours, and fails from the cutoff or when the files cannot be read. */
+export function readProofScannerVersion() {
+  return exchange(requiredClamdPort(), "zVERSION", 5000);
+}
+
+/** Independent of the host updater's logs. Report measured age without
+ * claiming the offline file headers prove publisher agreement. */
 function signatureAgeFromDirectory(argv) {
   if (argv[0] !== "--directory" || !argv[1]) throw new Error("--signature-age requires --directory <signature database directory>");
   const directory = resolve(argv[1]);
@@ -435,7 +417,8 @@ function signatureAgeFromDirectory(argv) {
   if (!files.readable) throw new Error(`Signature age unavailable: ${files.reason} in ${directory}`);
   process.stdout.write(`Signature files: daily ${files.signatureVersion} built ${new Date(files.builtAtMs).toISOString()}, ${formatHours(files.ageMs)}h old.\n`);
   if (files.notice) process.stdout.write(`${signatureAgeNoticeLine(files)}\n`);
-  if (files.stale) throw new Error(`Signatures are past the ${formatHours(signatureStaleAfterMs())}h cutoff`);
+  if (files.ageMs >= SIGNATURE_HARD_CAP_MS) throw new Error("Signatures have reached the 168h hard cap");
+  if (files.ageMs >= MAX_SIGNATURE_AGE_MS) process.stdout.write("The ordinary window ended. Verify publisher agreement externally.\n");
 }
 
 async function prepare() {
@@ -478,9 +461,9 @@ async function prepare() {
 // This is the authoritative canary, and it is authoritative precisely because
 // it runs the SHIPPED adapter — the same three-connection exchange, the same
 // post-handshake SPKI assertion before a byte is written, the same
-// reply-through-EOF parser, the same engine floor and 48-hour freshness rule
-// that api/private-files.js gets in production. A bespoke probe can pass while
-// the real path fails; this one cannot.
+// reply-through-EOF parser, engine floor, and signature windows that
+// api/private-files.js uses. The probe checks publisher evidence directly.
+// The API uses the database-timed lease.
 //
 // It is read-only against the scanner alone: no hosted database, no Storage, no
 // Vercel involvement. Run it at provisioning before the seven values are set,
@@ -501,6 +484,7 @@ export const CANARY_WARN_AGE_MS = 24 * 60 * 60 * 1000;
  * engine still DETECTS rather than merely answers. */
 export function assessCanaryScans({ eicar, clean }, nowMs, { warnAgeMs = CANARY_WARN_AGE_MS } = {}) {
   const failures = [];
+  const warnings = [];
   if (eicar?.verdict !== "blocked") failures.push(`EICAR returned ${eicar?.verdict ?? "no verdict"}, not blocked`);
   if (clean?.verdict !== "clean") failures.push(`the clean fixture returned ${clean?.verdict ?? "no verdict"}, not clean`);
   const identity = ["engine", "signatureVersion", "signatureDate"]
@@ -509,10 +493,11 @@ export function assessCanaryScans({ eicar, clean }, nowMs, { warnAgeMs = CANARY_
   const signedAt = Date.parse(String(clean?.signatureDate ?? ""));
   const ageMs = Number.isFinite(signedAt) && Number.isFinite(nowMs) ? nowMs - signedAt : Number.NaN;
   if (!Number.isFinite(ageMs)) failures.push("the signature date could not be read");
-  else if (ageMs > warnAgeMs) failures.push(`signatures are ${(ageMs / 3600000).toFixed(2)}h old, past the ${(warnAgeMs / 3600000)}h warn threshold`);
+  else if (ageMs > warnAgeMs) warnings.push(`signatures are ${formatHours(ageMs)}h old, past the ${formatHours(warnAgeMs)}h warn threshold`);
   return {
     ok: failures.length === 0,
     failures,
+    warnings,
     engine: clean?.engine,
     signatureVersion: clean?.signatureVersion,
     ageMs: Number.isFinite(ageMs) ? ageMs : null,
@@ -556,8 +541,9 @@ async function runCanary() {
   // their existing, minimal import graph.
   const { scanPrivateFileWithClamd } = await import(pathToFileURL(join(ROOT, "api", "_lib", "privateFileScanner.js")).href);
   const config = canaryConfigurationFromDirectory(resolve(flags.directory), flags);
-  const eicar = await scanPrivateFileWithClamd(CANARY_EICAR, { config, timeoutMs: 20000 });
-  const clean = await scanPrivateFileWithClamd(CANARY_CLEAN, { config, timeoutMs: 20000 });
+  const options = { config, timeoutMs: 20000, getSignatureObservation: () => observePrivateFilePublisher() };
+  const eicar = await scanPrivateFileWithClamd(CANARY_EICAR, options);
+  const clean = await scanPrivateFileWithClamd(CANARY_CLEAN, options);
   const assessment = assessCanaryScans({ eicar, clean }, Date.now());
   // The attestation §6.3 asks to be recorded, minus anything about the fixtures
   // themselves. No digest of member data ever exists here: both inputs are
@@ -568,7 +554,8 @@ async function runCanary() {
     signatureDate: clean.signatureDate, ageHours: assessment.ageMs === null ? null : Number((assessment.ageMs / 3600000).toFixed(2)),
     scannerSpki: assessment.scannerSpki, engineMin: config.engineMin,
     eicarVerdict: eicar.verdict, cleanVerdict: clean.verdict,
-    ok: assessment.ok, failures: assessment.failures,
+    ok: assessment.ok, failures: assessment.failures, warnings: assessment.warnings,
+    publishingGap: assessment.ageMs !== null && assessment.ageMs >= MAX_SIGNATURE_AGE_MS,
     checkedAt: new Date().toISOString(),
   }, null, 2)}\n`);
   if (!assessment.ok) throw new Error(`Scanner canary failed: ${assessment.failures.join("; ")}`);

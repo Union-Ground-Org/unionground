@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 
-// The open Forms editor, kept across a return to the foreground (#8724, gate
-// stage 172 r1s1 and r2s1). Every return re-checks the session: the app goes
+// The open Forms editor, kept across a return to the foreground (#8724).
+// Every return re-checks the session: the app goes
 // to booting and drops the dashboard, so FeatureScreen's gates unmount the
 // Forms screen and a new one mounts once the dashboard is back. The feature
 // route stays mounted through that, so it keeps the editor here and the new
@@ -14,7 +14,7 @@ import { useMemo, useRef } from 'react';
 // mfaRequired), for a different member, and when the settled scope differs.
 //
 // A save, signature or submission that was running when its screen unmounted
-// still finishes there (gate stage 176, r3s1 and r4s1). Its changes to the
+// still finishes there. Its changes to the
 // editor and its notice are relayed to the kept editor, or to the screen
 // mounted now, and until it ends that screen starts no save of its own. A
 // drop starts a new lineage: work from before it reaches nothing, so a save
@@ -62,8 +62,8 @@ export function useKeptFormEditor<T, N>(ownerID: string | null, mode: string, se
   const store = useRef<Store<T, N>>({ kept: null, notice: null, lineage: 0, identity: null, scope: null, holds: new Map(), nextHold: 0, listener: null });
 
   // Retired here, while the route renders and before any Forms screen it
-  // renders mounts, so that screen always takes the new lineage (gate stage
-  // 179, r5s1 and r6s2). It follows the member and the settled scope, never
+  // renders mounts, so that screen always takes the new lineage.
+  // It follows the member and the settled scope, never
   // the kept editor: a screen that clears its editor must not hide a change.
   // The same values leave everything as it is, so a repeated render is safe.
   const state = store.current;

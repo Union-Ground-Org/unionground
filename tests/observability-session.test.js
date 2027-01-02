@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/lib/demoAnalyticsGate.js", () => ({ demoAnalyticsReleased: async () => true }));
 import { PORTAL_HOST, SAMPLE_HOST } from "./helpers/fictional-provider.js";
 
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
@@ -52,7 +54,7 @@ describe("observability session policy", () => {
     vi.stubEnv("VITE_POSTHOG_HOST", "https://e.unionground.test");
     vi.stubEnv("VITE_SENTRY_DSN", "https://public@example.ingest.sentry.io/1");
     observability = await import("../src/lib/observability.js");
-    observability.initObservability({
+    await observability.initObservability({
       hostname: SAMPLE_HOST,
       location: { href: `https://${SAMPLE_HOST}/` },
       history: { state: null, replaceState: vi.fn() },
@@ -69,6 +71,7 @@ describe("observability session policy", () => {
   it("captures anonymous visits and records only masked demo sessions", () => {
     const config = posthog.init.mock.calls[0][1];
     expect(config).toMatchObject({
+      api_host: "https://e.unionground.test",
       autocapture: false,
       person_profiles: "identified_only",
       respect_dnt: true,
@@ -90,10 +93,16 @@ describe("observability session policy", () => {
       analytics_scope: "external_demo",
       deployment_environment: "production",
     }));
+    expect(posthog.capture).not.toHaveBeenCalled();
+    observability.syncObservabilityContext({ demoActive: true, view: "today", authPending: true });
+    expect(posthog.opt_in_capturing).not.toHaveBeenCalled();
+    expect(posthog.capture).not.toHaveBeenCalled();
+    observability.syncObservabilityContext({ view: "privacy" });
     expect(posthog.opt_in_capturing).toHaveBeenCalledWith({ captureEventName: false });
-    expect(posthog.capture).toHaveBeenCalledWith("$pageview", { app_surface: "demo_site" });
+    expect(posthog.capture).toHaveBeenCalledWith("$pageview", { app_surface: "demo_site" }, { send_instantly: true });
 
     observability.syncObservabilityContext({ demoActive: true, view: "today" });
+    expect(posthog.capture).toHaveBeenCalledWith("$pageview", { app_surface: "demo" }, { send_instantly: true });
     expect(posthog.startSessionRecording).toHaveBeenCalledWith({ sampling: true, linked_flag: true });
     expect(posthog.capture).toHaveBeenCalledWith("demo_started", {
       is_demo: true,
@@ -111,7 +120,7 @@ describe("observability session policy", () => {
       view: "cases",
       view_number: 2,
     });
-    expect(observability.captureDemoAction("private member message", "cases")).toBe(false);
+    expect(observability.captureDemoAction("private message to a coworker", "cases")).toBe(false);
     expect(observability.captureDemoAction("demo_mutation", "cases")).toBe(true);
 
     vi.advanceTimersByTime(12_000);
@@ -165,7 +174,7 @@ describe("observability session policy", () => {
     expect(observability.shouldCaptureDemoAnalytics({ hostname: "branch.vercel.app", storage })).toBe(false);
     expect(observability.shouldCaptureDemoAnalytics({ hostname: "localhost", storage })).toBe(false);
     expect(observability.shouldCaptureDemoAnalytics({
-      hostname: SAMPLE_HOST,
+      hostname: "unionground.invalid",
       storage,
       automated: true,
     })).toBe(false);
@@ -181,7 +190,7 @@ describe("observability session policy", () => {
       "",
       "/?source=qa#demo",
     );
-    expect(observability.shouldCaptureDemoAnalytics({ hostname: SAMPLE_HOST, storage })).toBe(false);
+    expect(observability.shouldCaptureDemoAnalytics({ hostname: "unionground.invalid", storage })).toBe(false);
 
     const on = observability.applyDemoAnalyticsPreferenceFromUrl({
       location: { href: `https://${SAMPLE_HOST}/?sg_analytics=on` },
@@ -189,7 +198,7 @@ describe("observability session policy", () => {
       storage,
     });
     expect(on).toBe("on");
-    expect(observability.shouldCaptureDemoAnalytics({ hostname: SAMPLE_HOST, storage })).toBe(true);
+    expect(observability.shouldCaptureDemoAnalytics({ hostname: "unionground.invalid", storage })).toBe(true);
   });
 
   it("treats unreadable storage as analytics off and survives an unusable URL", () => {
@@ -201,11 +210,11 @@ describe("observability session policy", () => {
       removeItem() { throw new Error("storage blocked"); },
     };
     expect(observability.shouldCaptureDemoAnalytics({
-      hostname: SAMPLE_HOST,
+      hostname: "unionground.invalid",
       storage: throwingStorage,
     })).toBe(false);
     expect(observability.shouldCaptureDemoAnalytics({
-      hostname: SAMPLE_HOST,
+      hostname: "unionground.invalid",
       storage: throwingStorage,
       command: "on",
     })).toBe(true);
@@ -331,7 +340,7 @@ describe("observability session policy", () => {
 
     observability.syncObservabilityContext({ view: "today" });
     expect(posthog.reset).toHaveBeenCalledTimes(resetsBefore + 2);
-    expect(posthog.capture).toHaveBeenLastCalledWith("$pageview", { app_surface: "demo_site" });
+    expect(posthog.capture).toHaveBeenLastCalledWith("$pageview", { app_surface: "demo_site" }, { send_instantly: true });
     expect(sentry.setUser).toHaveBeenLastCalledWith(null);
   });
 });

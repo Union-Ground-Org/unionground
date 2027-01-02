@@ -27,7 +27,8 @@ const gaps = contract.knownGaps.surplusClientTableGrants;
 // The columns the ONLY client caller writes. Everything else on this table is
 // triage state that a member must never be able to set at insert time.
 const GRANTED = ["user_id", "lesson_id"];
-const DENIED = ["status", "handled_by", "acknowledged_at", "closed_at"];
+// organization_id (#15944): the union a request is made in comes from the column default, never from the client.
+const DENIED = ["status", "handled_by", "acknowledged_at", "closed_at", "organization_id"];
 
 describe("member_steward_requests INSERT column-scope migration", () => {
   it("is ordered after every migration it depends on", () => {
@@ -126,13 +127,10 @@ describe("member_steward_requests INSERT column-scope migration", () => {
 });
 
 describe("contract coordination (scripts/db-contract.json)", () => {
-  it("shrinks the recorded surplus grant to UPDATE,DELETE", () => {
-    const entry = gaps.entries.find((row) => row.table === "member_steward_requests" && row.role === "authenticated");
-    expect(entry.privileges).toBe("UPDATE,DELETE");
-    expect(entry.note, "a closed gap names the migration that closed it").toContain("20260726030000");
-    // The entry shrinks, it does not leave: UPDATE/DELETE are still surplus.
-    // (20261104075000 closed member_case_updates: 24 -> 23.)
-    expect(gaps.entries).toHaveLength(23);
+  it("keeps INSERT column-only after #16458 closes the remaining UPDATE and DELETE gap", () => {
+    expect(gaps.entries.some(row => row.table === "member_steward_requests")).toBe(false);
+    const pins = contract.tableGrants.filter(row => row.table === "public.member_steward_requests");
+    expect(pins.map(row => `${row.role}:${row.privileges}`).sort()).toEqual(["anon:", "authenticated:"]);
   });
 
   it("pins the INSERT column list and the four denied triage columns", () => {
@@ -142,12 +140,5 @@ describe("contract coordination (scripts/db-contract.json)", () => {
     expect(entry, "verify:db only reads columns it is told to read").toBeTruthy();
     expect(entry.columns.split(",")).toEqual(GRANTED);
     expect(entry.denied.sort()).toEqual([...DENIED].sort());
-  });
-
-  it("never contracts the table as an exact tableGrants row while it is a recorded gap", () => {
-    // The two are mutually exclusive by construction (verify-db-contract.mjs
-    // filters gap rows out of the surplus sweep by tableGrants membership); a
-    // row in both would silently disable one of the two checks.
-    expect(contract.tableGrants.some((row) => row.table === "public.member_steward_requests")).toBe(false);
   });
 });

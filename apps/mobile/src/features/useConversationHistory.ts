@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { freshnessAge, freshnessNow, replaceKeptRange, useFreshnessCut, type FreshnessStamp, type Kept } from '../lib/freshRows';
+import { nativeUiText, type NativeLanguage } from '../lib/nativeUiCopy';
 import { isStaleResponse } from '../lib/requestGeneration';
 import type { MemberMessage, MessageHistoryCursor } from '../models/member';
 
@@ -140,14 +141,21 @@ export function mergeConversationHistory<Row extends HistoryRow>(kept: readonly 
   return [...byID.values()].sort(compareMessages);
 }
 
-export const conversationHistoryCopy = {
-  showEarlier: 'Show earlier messages',
-  loadingEarlier: 'Loading earlier messages',
-  failed: 'Earlier messages did not load. The messages shown stay here. Try again.',
-  tryAgain: 'Try again',
-  start: 'This is the start of the conversation.',
-  loaded: (count: number) => `${count.toLocaleString('en-US')} earlier ${count === 1 ? 'message' : 'messages'} shown above.`,
-};
+export function conversationHistoryCopy(language: NativeLanguage) {
+  const t = nativeUiText(language);
+  const locale = language === 'es' ? 'es-US' : 'en-US';
+  return {
+    showEarlier: t('Show earlier messages'),
+    loadingEarlier: t('Loading earlier messages'),
+    failed: t('Earlier messages did not load. The messages shown stay here. Try again.'),
+    tryAgain: t('Try again'),
+    start: t('This is the start of the conversation.'),
+    channelStart: t('This is the start of this channel.'),
+    loaded: (count: number) => t(count === 1 ? '{count} earlier message shown above.' : '{count} earlier messages shown above.', {
+      count: count.toLocaleString(locale),
+    }),
+  };
+}
 
 export type ConversationHistory<Row extends HistoryRow = MemberMessage> = {
   messages: Row[];

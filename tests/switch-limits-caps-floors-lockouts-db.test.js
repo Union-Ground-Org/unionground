@@ -13,7 +13,7 @@ const keys = [
   ["limits.notifications.member_daily", 50, 1, 200],
   ["limits.notifications.member_weekly_nudges", 5, 1, 50],
   ["limits.notifications.organization_daily", 20000, 100, 100000],
-  ["limits.analytics.anonymity_floor", 25, 25, 200],
+  ["limits.analytics.anonymity_floor", 25, 10, 200],
   ["limits.intelligence.connection_issue_floor", 25, 15, 200],
   ["limits.analytics.chapter_health_cohort_floor", 25, 25, 100],
   ["limits.security.invitation_admin_hourly", 10, 1, 50],
@@ -132,8 +132,8 @@ live("organization switch limits on an owned disposable database", () => {
   it("enforces member-hour and organization-day caps at the enqueue trigger", async () => {
     await db.query("update private.notification_controls set outbound_enabled=true where id");
     await setting(0, "limits.notifications.member_hourly", 1);
-    const enqueue = async () => {
-      const { rows } = await db.query("insert into public.member_notifications(user_id,kind,title,body) values($1,'deadlines','Switch proof','Local only') returning id", [users[0]]);
+    const enqueue = async (kind = "cases") => {
+      const { rows } = await db.query("insert into public.member_notifications(user_id,kind,title,body) values($1,$2,'Switch proof','Local only') returning id", [users[0], kind]);
       const delivery = await db.query("select status,last_error from public.member_notification_deliveries where notification_id=$1 and channel='email'", [rows[0].id]);
       return delivery.rows[0];
     };
@@ -145,6 +145,8 @@ live("organization switch limits on an owned disposable database", () => {
     await db.query(`update private.organization_notification_outbound_counters
       set enqueued=100 where organization_id=$1 and day=(now() at time zone 'America/New_York')::date`, [orgs[0]]);
     expect(await enqueue()).toMatchObject({ status: "skipped", last_error: "rate limited: org day" });
+    // #16132: neither cap stops a deadline alert (tests/deadline-alert-own-limit-db.test.js).
+    expect(await enqueue("deadlines")).toMatchObject({ status: "pending", last_error: null });
   });
 
   it("retains channel-message delivery with tenant caps and recipient preferences", async () => {

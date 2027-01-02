@@ -33,10 +33,41 @@ const HELD_ON_MAIN = [...CALENDAR_KEYS, "features.identity_providers.apple", "fe
   // Held from their creation (REQ-UG-PUBLIC-PAGE-SECTION-SWITCHES-AND-SIGN-IN-DESIGNS-2-TO-4-20261117, #9038).
   "features.public_pages.sign_in_design_2", "features.public_pages.sign_in_design_3",
   "features.public_pages.sign_in_design_4", "features.public_pages.unions_map_3d",
-  // Held with single sign-on (REQ-UG-HOLD-DIRECTORY-SYNC-WITH-SINGLE-SIGN-ON-20261117, #9037).
+  // Held from its creation; the owner releases the public period (REQ-UNIONGROUND-CATALOG-FILLABLE-FORMS-MEMBERS-AND-PROMOTIONAL-PUBLIC-20261223, #15482).
+  "features.public_pages.catalog_fillable_forms_public",
+  // Held with single sign-on (REQ-UNIONGROUND-HOLD-DIRECTORY-SYNC-WITH-SINGLE-SIGN-ON-20261117, #9037).
   "features.integrations.scim",
-  // Held from its creation (REQ-UG-TIME-ZONES-PER-GROUP-20261122, #9446).
-  "features.governance.group_time_zones"].sort();
+  // Held from its creation (REQ-UNIONGROUND-TIME-ZONES-PER-GROUP-20261122, #9446).
+  "features.governance.group_time_zones",
+  // Created held; platform defaults remain in use until release (#8388).
+  "features.engagement_voice.organization_rewards",
+  // Held from their creation (REQ-UNIONGROUND-HOLD-PHONE-WIDGETS-SHORTCUTS-OFFLINE-AND-LOW-DATA-20261207, #12991).
+  "features.public_pages.phone_widgets_and_shortcuts", "features.public_pages.phone_offline_and_low_data",
+  // Held from their creation until the website and both apps ship (REQ-UNIONGROUND-STEWARD-RELEASE-TIME-TRACKER-20261208, #13177).
+  "features.release_time.tracker", "features.release_time.period_report",
+  // Held from its creation until the owner releases the fight-exploitation set (REQ-UNIONGROUND-PAY-PRACTICE-RIGHTS-CARDS-20261214, #14373).
+  "features.rights.pay_practice_cards",
+  // Held from its creation until the owner releases the fight-exploitation set (REQ-UNIONGROUND-WHERE-TO-FILE-REFERRAL-ROUTES-20261214, #14378).
+  "features.rights.where_to_file",
+  // Held from its creation until owner release (REQ-UNIONGROUND-SHUT-OFF-AND-LEGAL-THREAT-RESPONSE-20261214, #14374).
+  "features.cases.shut_off_and_legal_threat",
+  // Held from its creation until the owner releases the pay-and-proof set (REQ-UNIONGROUND-RECORD-IT-NOW-EVIDENCE-LOG-20261214, #14375).
+  "features.rights.pay_and_proof_log",
+  "features.rights.evidence_pack", // #14371: independently held, including SAMPLE.
+  "features.rights.pay_offer_ranges",
+  "features.intelligence.pay_practice_signals",
+  // Held from its creation until the owner releases the fight-exploitation set (REQ-UNIONGROUND-WAGE-CLAIM-DEADLINE-PROTECTION-20261214, #14376).
+  "features.cases.wage_claim_deadlines",
+  // #13855: hold publication notices independently of the administrator's preference.
+  "features.notifications.collective_action_published",
+  // Held from its creation until the January 2027 legal-text hold ends (REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217, #14531).
+  "features.member_invitations.roster_office", "features.notifications.member_account_deleted", "features.admin_desk.two_person_rule",
+  // Held from its creation until the website and both apps ship (REQ-UNIONGROUND-STEWARD-ISSUE-TRACKER-20261218, #14666).
+  "features.steward.workplace_issues",
+  // Held from its creation; released only after the group time zones (REQ-UNIONGROUND-PHONE-PLUS-FAN-CHOOSER-SCREEN-STRIP-20261210, #13762 area 7).
+  "features.analytics.weekly_checkin",
+  // Held from its creation until both stores carry the member's notice (REQ-UNIONGROUND-MEMBER-ADVOCACY-AUDIT-20261211, #14158).
+  "features.casework.steward_lost_case"].sort();
 
 // Functions whose newest definition reads the stored values or the default
 // directly but can never meet a held switch. `pins` must stay in the body, so
@@ -54,6 +85,8 @@ const ALLOWLIST = {
   "private.learning_membership_state": { reason: "journals the stored row as an Undo before-image; no effective read", pins: ["'overridden', v.organization_id is not null"] },
   "private.production_residue_check_references": { reason: "names the table in the residue reference census", pins: ["'public.organization_setting_values'"] },
   "public.production_residue_remove_batch": { reason: "deletes residue rows of a removed organization", pins: ["delete from public.organization_setting_values r"] },
+  // #11327: an organization's currency starts as its country's. A text setting; only a boolean can be held.
+  "private.organization_currency_follows_country": { reason: "writes or clears the text currency row; only a boolean can be held", pins: ["values (new.id, 'limits.money.currency'", "where organization_id = new.id and setting_key = 'limits.money.currency'"] },
 };
 
 // The held-aware readers this migration re-emits.
@@ -88,6 +121,9 @@ function newestDefinitions() {
   return newest;
 }
 
+// A rollback's statements without its own transaction, for a test's open one.
+const loadRollback = (name) => stripComments(readFileSync(`supabase/rollback/${name}`, "utf8")).replace(/^\s*begin;/i, "").replace(/commit;\s*$/i, "");
+
 const readsDirectly = (body) => /organization_setting_values|default_value/i.test(body);
 
 describe("release hold migration (offline)", () => {
@@ -105,7 +141,10 @@ describe("release hold migration (offline)", () => {
     const newest = newestDefinitions();
     for (const name of HELD_AWARE) {
       const definition = newest.get(name);
-      expect(definition?.migration, name).toBe(MIGRATION.split("/").at(-1));
+      // A later migration may restate a held-aware reader for another reason
+      // (#9687 unit 2 changes only the organization resolver of
+      // get_admin_organization_configuration); it must still check the hold.
+      expect(definition?.migration >= MIGRATION.split("/").at(-1), name).toBe(true);
       expect(definition.body, name).toContain("release_at");
     }
   });
@@ -127,7 +166,7 @@ describe("release hold migration (offline)", () => {
 
   it("keeps the allowlist short and current", () => {
     const newest = newestDefinitions();
-    expect(Object.keys(ALLOWLIST).length).toBeLessThanOrEqual(12);
+    expect(Object.keys(ALLOWLIST).length).toBeLessThanOrEqual(13);
     for (const name of Object.keys(ALLOWLIST)) {
       const definition = newest.get(name);
       expect(definition, `${name} no longer exists; drop its allowlist entry`).toBeTruthy();
@@ -285,6 +324,34 @@ live("release hold on a disposable database", () => {
   }
   const allOff = (extra = {}) => ({ effective: false, enabled: false, switchMap: false, memberMap: false, urgent: false, service: false, listed: false, ...extra });
   const allOn = (value, extra = {}) => ({ effective: value, enabled: value, switchMap: value, memberMap: value, urgent: value, service: value, listed: true, ...extra });
+
+  it("keeps a closed case's result from Stewards until the switch is released, and lets no organization open it (#14158)", async () => {
+    const key = "features.casework.steward_lost_case";
+    await c.query("begin");
+    try {
+      const w = await world();
+      const map = async () => (await call("select public.get_member_organization_configuration() c", [], w.adminA)).rows[0].c.switches[key];
+      expect(await map()).toBe(false);
+      await store(w.orgA, key, true);
+      expect(await map()).toBe(false);
+      await q("delete from public.organization_setting_values where organization_id=$1 and setting_key=$2", [w.orgA.id, key]);
+      const write = await call("select public.set_organization_setting($1,$2::jsonb,null)", [key, "true"], w.adminA);
+      expect(write).toMatchObject({ ok: false, code: "22023" });
+      await hold(key, new Date(Date.now() - 60_000));
+      expect(await map()).toBe(true);
+      expect(await call("select public.set_organization_setting($1,$2::jsonb,null)", [key, "false"], w.adminA)).toMatchObject({ ok: false, code: "42501" });
+      expect(await map()).toBe(true);
+      const rollback = loadRollback("20261221067048_hold_steward_lost_case.sql");
+      await c.query("savepoint undo");
+      await expect(c.query(rollback)).rejects.toMatchObject({ code: "55000" });
+      await c.query("rollback to savepoint undo");
+      await hold(key, "infinity");
+      await c.query(rollback);
+      expect(await map()).toBeUndefined();
+    } finally {
+      await c.query("rollback");
+    }
+  });
 
   it("holds exactly the release calendar switches on Main and refuses a release time on anything but a boolean", async () => {
     // The exact list of held keys.

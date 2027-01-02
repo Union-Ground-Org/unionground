@@ -5,7 +5,13 @@ import { QA_MAX_BODY_LENGTH, QA_MIN_BODY_LENGTH } from "./contract.js";
 import { qaLengthHint } from "./lengthRule.js";
 import { LengthHint, blockedButton, lengthProps } from "./MemberQaForum.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import { Pager } from "../../components/Pager.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import { useKeptDraft } from "../../lib/keptDrafts.jsx";
+import { usePagedList } from "../../lib/usePagedQueue.js";
+import { QaRemovalControl } from "./QaRemoval.jsx";
+import { QaPostedAt } from "./QaPostedAt.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // BUG-UG-NO-CHAPTER-PAGES-GO-BLANK-OR-BLAME-PERMISSIONS-20261122
 // (#9594, D1-14): an officer who passes every queue check except being in a
@@ -43,6 +49,52 @@ const buttonStyle = {
   cursor: "pointer",
 };
 
+// One question's official reply. Its words wait for it over a menu press or
+// another page of the queue, and only a sent reply empties it (keptDrafts.jsx).
+function OfficialReply({ lang, question, busyId, setBusyId, busyWriteRef, onReply, replyError }) {
+  const translate = useOrganizationTranslator(lang);
+  const t = (key, vars) => translate(`qa.${key}`, vars);
+  const [draft, setDraft, sent, { save, saving }] = useKeptDraft(`qa:${question.id}:officialReply`, "", {
+    label: () => translate("leave.reply", { text: question.title }), isEmpty: (value) => !value.trim(),
+  });
+  const hint = qaLengthHint(lang, draft, QA_MIN_BODY_LENGTH);
+  const sending = busyId === question.id || saving;
+  return (
+    <form
+      className="cwk-form"
+      onSubmit={(event) => runBusyWrite(busyWriteRef, "reply", async () => {
+        event.preventDefault();
+        if (busyId || hint || saving) return;
+        setBusyId(question.id);
+        try {
+          const result = await save(async () => onReply({ questionId: question.id, body: draft }));
+          if (result !== false) sent(draft);
+        } finally {
+          setBusyId(null);
+        }
+      }, event)}
+    >
+      <label htmlFor={`qa-officer-${question.id}`}>{t("replyOfficial")}</label>
+      <textarea
+        id={`qa-officer-${question.id}`}
+        style={fieldStyle}
+        rows={3}
+        maxLength={QA_MAX_BODY_LENGTH}
+        {...lengthProps(hint, `qa-officer-${question.id}-length`, draft)}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        placeholder={t("replyPlaceholder")}
+      />
+      <LengthHint id={`qa-officer-${question.id}-length`} text={hint} value={draft} lang={lang} />
+      {/* blocked-control: LengthHint above shows how many characters the reply needs. */}
+      <BusyButton type="submit" style={hint ? blockedButton : buttonStyle} pending={sending} aria-describedby={hint ? `qa-officer-${question.id}-length` : undefined} disabled={Boolean(hint)}>
+        {sending ? t("sending") : t("sendReply")}
+      </BusyButton>
+      {replyError?.questionId === question.id && <p role="alert" className="composer-not-sent">{replyError.message}</p>}
+    </form>
+  );
+}
+
 export function OfficerQaQueue({
   lang = "en",
   actor,
@@ -50,24 +102,26 @@ export function OfficerQaQueue({
   questions = [],
   state = "ready",
   error = null,
+  replyError = null,
   notice = null,
   noticeKey = 0,
   onReply,
+  onRemove,
   onOpen,
   onLoadMore,
   onRetry,
 }) {
   const translate = useOrganizationTranslator(lang);
   const t = (key, vars) => translate(`qa.${key}`, vars);
-  const [drafts, setDrafts] = useState({});
   const [busyId, setBusyId] = useState(null);
+  const questionPage = usePagedList(questions, 5);
   // Record 8435: official replies share one synchronous lock, as they share
   // busyId, so a second submit before busyId commits is refused.
   const busyWriteRef = useRef(new Set());
   const heading = useRef(null);
 
   useEffect(() => {
-    if (notice) heading.current?.focus();
+    if (notice && document.activeElement === document.body) heading.current?.focus();
   }, [notice, noticeKey]);
 
   if (!canSeeOfficerQaQueue(actor)) {
@@ -96,16 +150,17 @@ export function OfficerQaQueue({
   return (
     <section className="cwk-card" data-qa-surface="officer-queue">
       <h2 ref={heading} tabIndex="-1" className="cwk-card__title">{t("queueTitle")}</h2>
+      <p className="cwk-card__note">{translate("steward.qaQueueHelp", { questions: t("title"), reply: t("replyOfficial") })}</p>
       <p className="cwk-card__note">{t("queueSub")}</p>
-      {notice && <p key={noticeKey} className="cwk-card__note" role="status">{notice}</p>}
+      <SpokenMessage className={notice ? "cwk-card__note" : "visually-hidden"}>
+        {notice && <span key={noticeKey}>{notice}</span>}
+      </SpokenMessage>
       {error && <p className="cwk-card__note" role="alert">{error}</p>}
       {questions.length === 0 ? (
         <p className="cwk-empty">{t("queueEmpty")}</p>
       ) : (
-        questions.map((question) => {
+        questionPage.rows.map((question) => {
           const canReply = canOfficialReplyOnQa(actor, question);
-          const draft = drafts[question.id] ?? "";
-          const hint = qaLengthHint(lang, draft, QA_MIN_BODY_LENGTH);
           return (
             <article className="cwk-email" key={question.id}>
               <div className="cwk-row__top">
@@ -114,47 +169,30 @@ export function OfficerQaQueue({
               </div>
               <p className="cwk-email__body">{question.body}</p>
               <p className="cwk-email__from">{question.authorDisplayName}</p>
+              <QaPostedAt value={question.createdAt} lang={lang} />
+              {canReply && onRemove && <QaRemovalControl lang={lang} kind="question" pending={Boolean(busyId)}
+                onConfirm={(reason) => runBusyWrite(busyWriteRef, "reply", async () => {
+                  if (busyId) return false;
+                  setBusyId(question.id);
+                  try { return await onRemove({ questionId: question.id, reason }); }
+                  finally { setBusyId(null); }
+                })} />}
+              {/* The button says what it does
+                  instead of repeating the title above as a second bubble. */}
               {onOpen && (
-                <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => onOpen(question.id)}>
-                  {question.title}
+                <button type="button" className="cwk-btn cwk-btn--ghost" aria-label={t("openInQueueFor", { title: question.title })} onClick={() => onOpen(question.id)}>
+                  {t("openInQueue")}
                 </button>
               )}
               {canReply && onReply && (
-                <form
-                  className="cwk-form"
-                  onSubmit={(event) => runBusyWrite(busyWriteRef, "reply", async () => {
-                    event.preventDefault();
-                    if (busyId || hint) return;
-                    setBusyId(question.id);
-                    try {
-                      const result = await onReply({ questionId: question.id, body: draft });
-                      if (result !== false) setDrafts((current) => ({ ...current, [question.id]: "" }));
-                    } finally {
-                      setBusyId(null);
-                    }
-                  }, event)}
-                >
-                  <label htmlFor={`qa-officer-${question.id}`}>{t("replyOfficial")}</label>
-                  <textarea
-                    id={`qa-officer-${question.id}`}
-                    style={fieldStyle}
-                    rows={3}
-                    maxLength={QA_MAX_BODY_LENGTH}
-                    {...lengthProps(hint, `qa-officer-${question.id}-length`, draft)}
-                    value={draft}
-                    onChange={(event) => setDrafts((current) => ({ ...current, [question.id]: event.target.value }))}
-                    placeholder={t("replyPlaceholder")}
-                  />
-                  <LengthHint id={`qa-officer-${question.id}-length`} text={hint} value={draft} lang={lang} />
-                  <BusyButton type="submit" style={hint ? blockedButton : buttonStyle} pending={busyId === question.id} disabled={Boolean(hint)}>
-                    {busyId === question.id ? t("sending") : t("sendReply")}
-                  </BusyButton>
-                </form>
+                <OfficialReply lang={lang} question={question} busyId={busyId} setBusyId={setBusyId} busyWriteRef={busyWriteRef} onReply={onReply} replyError={replyError} />
               )}
             </article>
           );
         })
       )}
+      {questionPage.total > questionPage.pageSize && <Pager total={questionPage.total} page={questionPage.page}
+        pageSize={questionPage.pageSize} onPageChange={questionPage.setPage} labels={{ navigation: t("queueTitle") }} />}
       {onLoadMore && (
         <BusyButton type="button" style={buttonStyle} pending={Boolean(busyId)} onClick={onLoadMore}>
           {t("queueMore")}

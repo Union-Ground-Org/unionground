@@ -6,6 +6,7 @@ import { AnalyticsCoreDesk } from "../src/features/analytics/ui/AnalyticsCoreDes
 import { AnalyticsExplorerPanel, AnalyticsStudioPanel, ChapterChartsPanel } from "../src/features/analytics/ui/AnalyticsParityPanels.jsx";
 import { MemberReportCard } from "../src/features/analytics/ui/MemberReportCard.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { catalogue } from "../src/lib/i18n.js";
 import { USTED_MARKERS } from "./i18nRegisterMarkers.js";
 import {
   createPreviewAnalyticsSnapshot,
@@ -60,6 +61,67 @@ const workspace = {
 };
 
 describe("analytics parity web surfaces", () => {
+  it("uses the chapter vocabulary for the built-in health dataset without rewriting saved names", () => {
+    const id = "organization:chapter-health";
+    const chapter = workspace.chapterHealth[0];
+    const layout = { ...workspace.layouts[0], name: "Chapter watch", spec: { ...workspace.layouts[0].spec, datasetId: id } };
+    const ready = {
+      state: "ready", chapters: [chapter], chapterHealth: [chapter], layouts: [], chapterCharts: [layout],
+      datasets: [
+        { id, label: "Campaign health", rows: [{ label: chapter.chapterName, value: 72 }] },
+        ...workspace.datasets,
+      ],
+    };
+    render(<LanguageProvider lang="en" labelOverrides={{ "term.chapter": "Bargaining unit" }}>
+      <AnalyticsStudioPanel workspace={ready} />
+      <ChapterChartsPanel workspace={ready} />
+    </LanguageProvider>);
+    const studio = within(screen.getByRole("region", { name: "Charts studio" }));
+    const picker = studio.getByRole("combobox", { name: "Dataset" });
+    expect(within(picker).getByRole("option", { name: "Bargaining unit health" })).toHaveValue(id);
+    expect(within(picker).getByRole("option", { name: "North health trend" })).toHaveValue("chapter:north:health-trend");
+    expect(studio.getByRole("heading", { name: "Bargaining unit health" })).toBeVisible();
+    expect(studio.getByRole("img", { name: "Bargaining unit health, bar chart" })).toBeVisible();
+    const charts = within(screen.getByRole("region", { name: "Bargaining unit charts" }));
+    expect(charts.getByRole("heading", { name: "Chapter watch" })).toBeVisible();
+    expect(charts.getByText("North Chapter", { selector: "p" })).toBeVisible();
+    expect(charts.getByRole("img", { name: "Bargaining unit health, bar chart" })).toBeVisible();
+  });
+
+  it("labels built-in datasets in Spanish while keeping their IDs and saved chart names", () => {
+    const chapter = workspace.chapterHealth[0];
+    const ready = {
+      state: "ready",
+      chapters: [chapter],
+      chapterHealth: [chapter],
+      datasets: [
+        { id: "organization:chapter-health", label: "Campaign health", rows: [{ label: chapter.chapterName, value: 72 }] },
+        ...workspace.datasets,
+      ],
+      layouts: [],
+      chapterCharts: workspace.layouts,
+    };
+    render(<>
+      <AnalyticsStudioPanel workspace={ready} lang="es" />
+      <ChapterChartsPanel workspace={ready} lang="es" />
+    </>);
+    const studio = within(screen.getByRole("region", { name: "Estudio de gráficas" }));
+    const picker = studio.getByRole("combobox", { name: "Conjunto de datos" });
+    expect(within(picker).getByRole("option", { name: "Salud de las campañas" })).toHaveValue("organization:chapter-health");
+    expect(studio.getByRole("heading", { name: "Salud de las campañas" })).toBeVisible();
+    expect(studio.getByRole("img", { name: "Salud de las campañas, gráfica de barras" })).toBeVisible();
+
+    const trend = within(picker).getByRole("option", { name: "Tendencia de salud: North Chapter" });
+    expect(trend).toHaveValue("chapter:north:health-trend");
+    fireEvent.change(picker, { target: { value: trend.value } });
+    expect(studio.getByRole("heading", { name: "Tendencia de salud: North Chapter" })).toBeVisible();
+    expect(studio.getByRole("img", { name: "Tendencia de salud: North Chapter, gráfica de barras" })).toBeVisible();
+
+    const saved = within(screen.getByRole("region", { name: "Gráficas de campañas" }));
+    expect(saved.getByRole("heading", { name: "North scorecard" })).toBeVisible();
+    expect(saved.getByRole("img", { name: "Tendencia de salud: North Chapter, gráfica de barras" })).toBeVisible();
+  });
+
   it("drills through health and explorer records and renders a shared chapter scorecard", () => {
     const props = {
       snapshot: createPreviewAnalyticsSnapshot(),
@@ -139,7 +201,7 @@ describe("analytics parity web surfaces", () => {
       idempotencyKey: "11111111-1111-4111-8111-111111111111",
     })));
     expect(await screen.findByText("Layout saved.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(onDeleteLayout).toHaveBeenCalledWith({
       id: "layout-a",
       idempotencyKey: "11111111-1111-4111-8111-111111111111",
@@ -171,6 +233,27 @@ describe("analytics parity web surfaces", () => {
     renderStudio(createPreviewAnalyticsViewer({ selectedHat: "admin", roles: ["admin"] }), "es");
     showAnalyticsView("Estudio de gráficas");
     expect(optionLabels()).toEqual(["Solo yo", "Campaña", "Toda la organización"]);
+  });
+
+  it.each([
+    { lang: "en", studio: "Charts studio", scope: "Sharing scope", term: "Bargaining unit", chart: "Bar" },
+    { lang: "es", studio: "Estudio de gráficas", scope: "Alcance compartido", term: "Campaña", override: "Unidad de negociación", chart: "Barras" },
+  ])("uses the organization's chapter label in $lang chart sharing", ({ lang, studio, scope, term, override = term, chart }) => {
+    render(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": override }}>
+      <AnalyticsCoreDesk
+        snapshot={createPreviewAnalyticsSnapshot()}
+        workspace={workspace}
+        viewer={createPreviewAnalyticsViewer({ selectedHat: "admin", roles: ["admin"] })}
+      />
+    </LanguageProvider>);
+    showAnalyticsView(studio);
+    const scopePicker = screen.getByRole("combobox", { name: scope });
+    expect(within(scopePicker).getByRole("option", { name: term })).toHaveValue("chapter");
+    expect(screen.getByText(`${term} · ${chart}`)).toBeVisible();
+
+    fireEvent.change(scopePicker, { target: { value: "chapter" } });
+    const chapterPicker = screen.getByRole("combobox", { name: term });
+    expect(within(chapterPicker).getByRole("option", { name: "North Chapter" })).toHaveValue("north");
   });
 
   it("reuses one idempotency key for a save intent until the server confirms it", async () => {
@@ -237,12 +320,12 @@ describe("analytics parity web surfaces", () => {
         onDeleteLayout={onDeleteLayout}
       />
     </>);
-    expect(screen.getByText("Tu reporte aparecerá cuando haya señales protegidas de actividad.")).toBeInTheDocument();
+    expect(screen.getByText("Tu reporte aparecerá después de que se registre tu primera actividad, como votar o inscribirte en un evento de la campaña.")).toBeInTheDocument();
     expect(screen.getAllByLabelText("Reporte de participación").at(-1)).toHaveTextContent("Protected activities: 7");
 
     showAnalyticsView("Explorer");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search workers" }), { target: { value: "missing" } });
-    expect(screen.getByText("No authorized records are available yet.")).toBeInTheDocument();
+    expect(screen.getByText("No workers match your search or filters.")).toHaveAttribute("aria-live", "polite");
 
     showAnalyticsView("Charts studio");
     fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "table" } });
@@ -250,9 +333,9 @@ describe("analytics parity web surfaces", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Layout name" }), { target: { value: "Failure path" } });
     fireEvent.click(screen.getByRole("button", { name: "Save layout" }));
     expect(await screen.findByText("The layout could not be saved.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(onDeleteLayout).toHaveBeenCalled());
-    expect(await screen.findByText("The layout could not be removed.")).toBeInTheDocument();
+    expect(await screen.findByText("The layout could not be archived. Try again.")).toBeInTheDocument();
 
     rerender(<AnalyticsCoreDesk
       snapshot={createPreviewAnalyticsSnapshot()}
@@ -299,24 +382,24 @@ describe("analytics parity web surfaces", () => {
       <AnalyticsStudioPanel workspace={readyWorkspace} lang="es" />
     </>);
     const card = screen.getByRole("region", { name: "Reporte de participación" });
-    expect(within(card).getByText("Solo tu propia actividad. La cantidad de casos nunca reduce esta puntuación.")).toBeInTheDocument();
-    expect(within(card).getByText("Tu reporte aparecerá cuando haya señales protegidas de actividad.")).toBeInTheDocument();
+    expect(within(card).getByText("Solo tu propia actividad. Tus registros de carga se cuentan por separado. La cantidad de asuntos nunca reduce esta puntuación.")).toBeInTheDocument();
+    expect(within(card).getByText("Tu reporte aparecerá después de que se registre tu primera actividad, como votar o inscribirte en un evento de la campaña.")).toBeInTheDocument();
     expect(screen.getByText("Busca e inspecciona señales autorizadas sin exportar contenido privado por persona.")).toBeInTheDocument();
     expect(screen.getByText("Crea una vista protegida con conjuntos agregados aprobados y guarda un diseño reutilizable.")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Solo su propia|Su reporte|Busque|inspeccione|\bCree\b|\bguarde\b/);
   });
 
-  it("keeps every es string of the private analytics catalogues out of usted", () => {
+  it("uses shared catalogue keys for chapter charts and the empty report card", () => {
+    for (const key of ["analytics.chapterCharts", "analytics.chapterChartsSub", "analytics.emptyLayouts", "analytics.memberReportEmpty"]) {
+      expect(catalogue.en[key]).toBeTruthy();
+      expect(catalogue.es[key]).toBeTruthy();
+    }
     for (const file of ["src/features/analytics/ui/MemberReportCard.jsx", "src/features/analytics/ui/AnalyticsParityPanels.jsx"]) {
       const source = readFileSync(resolve(process.cwd(), file), "utf8");
-      const start = source.indexOf("\n  es: {");
-      const end = source.indexOf("\n  },\n};", start);
-      expect(start, file).toBeGreaterThan(0);
-      expect(end, file).toBeGreaterThan(start);
-      const spanish = [...source.slice(start, end).matchAll(/"((?:\\.|[^"\\])*)"/g)].map((match) => match[1]);
-      expect(spanish.length, file).toBeGreaterThan(8);
-      expect(spanish.filter((text) => USTED_MARKERS.test(text) || /(?<![\p{L}])(?:cree|guarde|inspeccione)(?![\p{L}])/iu.test(text)), file).toEqual([]);
+      expect(source).not.toContain("chapterChartsSub: ");
+      expect(source).not.toContain("emptyLayouts: ");
     }
+    expect(USTED_MARKERS.test(catalogue.es["analytics.memberReportEmpty"])).toBe(false);
   });
 
   it("localizes support-signal filters and reports unavailable idempotency keys", async () => {
@@ -364,8 +447,8 @@ describe("analytics parity web surfaces", () => {
     expect(await screen.findByText("No se pudo guardar el diseño.")).toBeInTheDocument();
     expect(onSaveLayout).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
-    expect(await screen.findByText("No se pudo eliminar el diseño.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Archivar" }));
+    expect(await screen.findByText("No se pudo archivar el diseño. Inténtalo de nuevo.")).toBeInTheDocument();
     expect(onDeleteLayout).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
@@ -383,7 +466,7 @@ describe("analytics parity web surfaces", () => {
     />);
 
     showAnalyticsView("Charts studio");
-    expect(screen.getByRole("status", { name: "Layout pages" })).toHaveTextContent("Page 1 of 3");
+    expect(screen.getByLabelText("Layout pages", { selector: "p" })).toHaveTextContent("Page 1 of 3");
     expect(screen.getByRole("heading", { name: "Layout 1" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Layout 16" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -391,7 +474,7 @@ describe("analytics parity web surfaces", () => {
     expect(screen.queryByRole("heading", { name: "Layout 1" })).not.toBeInTheDocument();
 
     showAnalyticsView("Campaign charts");
-    expect(screen.getByRole("status", { name: "Layout pages" })).toHaveTextContent("Page 1 of 3");
+    expect(screen.getByLabelText("Layout pages", { selector: "p" })).toHaveTextContent("Page 1 of 3");
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(screen.getByRole("heading", { name: "Layout 16" })).toBeInTheDocument();
   });
@@ -498,7 +581,7 @@ describe("chart layouts while one is saved", () => {
       viewer={createPreviewAnalyticsViewer({ selectedHat: "admin", roles: ["admin"] })} onSaveLayout={onSaveLayout} onDeleteLayout={onDeleteLayout} />);
     showAnalyticsView("Charts studio");
     fireEvent.change(screen.getByRole("textbox", { name: "Layout name" }), { target: { value: "Health briefing" } });
-    return { save: screen.getByRole("button", { name: "Save layout" }), remove: screen.getByRole("button", { name: "Remove" }) };
+    return { save: screen.getByRole("button", { name: "Save layout" }), remove: screen.getByRole("button", { name: "Archive" }) };
   };
 
   it("keeps Save layout focused while the layout is saved, and saves once", async () => {
@@ -509,7 +592,7 @@ describe("chart layouts while one is saved", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("starts one layout write when Save layout and Remove are activated in one tick", async () => {
+  it("starts one layout write when Save layout and Archive are activated in one tick", async () => {
     const onSaveLayout = vi.fn(async () => ({ ok: true }));
     const onDeleteLayout = vi.fn(async () => ({ ok: true }));
     try {

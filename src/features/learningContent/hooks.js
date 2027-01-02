@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useViewerTimeZone } from "../../lib/groupTimeZones.js";
+import { groupTimeZone, nextZoneMidnight, zoneDay } from "../../lib/zoneTime.js";
 import { sessionIDFromAccessToken } from "../../lib/exactSessionStorage.js";
 import { LearningContentError, createLearningContentApi } from "./api.js";
 import { sharedLearningPreviewApi } from "./preview.js";
@@ -7,7 +9,6 @@ import {
   LEARNING_POLICY_POLL_MS,
   isLearningItemEligible,
   isLearningItemLive,
-  learningDayKey,
   learningHomeRequest,
   learningLibraryRequest,
   learningRotationSeed,
@@ -175,19 +176,18 @@ export function useLearningPolicy(api, scope, { poll = true, pollMs = LEARNING_P
 
 // ---------------------------------------------------------------------------
 // Clock: delivery is checked against Date.now() at render. This re-renders
-// exactly when a cached item starts or expires, at local midnight (a new
+// exactly when a cached item starts or expires, at group midnight (a new
 // rotation day) and when the member comes back to the tab.
 // ---------------------------------------------------------------------------
 
-export function useLearningTick(items) {
+export function useLearningTick(items, zone = groupTimeZone()) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const now = Date.now();
     const boundary = nextLearningBoundary(items, now);
-    const midnight = new Date(now);
-    midnight.setHours(24, 0, 0, 0);
-    const target = Math.min(boundary ?? Number.POSITIVE_INFINITY, midnight.getTime());
-    const delay = Math.min(Math.max(target - now + 25, 25), 2147483647);
+    const midnight = nextZoneMidnight(now, zone).getTime();
+    const target = boundary == null ? midnight : Math.min(boundary + 25, midnight);
+    const delay = Math.max(target - now, 1);
     const timer = window.setTimeout(() => setTick((value) => value + 1), delay);
     const wake = () => {
       if (document.visibilityState !== "hidden") setTick((value) => value + 1);
@@ -199,7 +199,7 @@ export function useLearningTick(items) {
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [items, tick]);
+  }, [items, tick, zone]);
   return tick;
 }
 
@@ -272,10 +272,11 @@ export function useLearningHome(api, scope, policyState) {
     const context = deliveryContext(policy, scope.locale);
     return context ? items.filter((item) => isLearningItemEligible(item, context)) : EMPTY;
   }, [items, policy, scope.locale]);
-  useLearningTick(eligible);
+  const zone = useViewerTimeZone(scope.chapterId);
+  useLearningTick(eligible, zone);
 
   const nowMs = Date.now();
-  const day = learningDayKey(new Date(nowMs));
+  const day = zoneDay(nowMs, zone);
   const seed = learningRotationSeed({ day, userId: scope.userId, organizationId: scope.organizationId, chapterId: scope.chapterId, locale: scope.locale });
   const ordered = useMemo(() => orderLearningItems(eligible, seed), [eligible, seed]);
   const storageKey = learningRotationStorageKey(scope);
@@ -287,7 +288,7 @@ export function useLearningHome(api, scope, policyState) {
 
   const next = useCallback(() => {
     const now = Date.now();
-    const today = learningDayKey(new Date(now));
+    const today = zoneDay(now, zone);
     if (today !== day) {
       setRotation({ day: today, index: readRotation(storageKey, today) });
       return;
@@ -295,7 +296,7 @@ export function useLearningHome(api, scope, policyState) {
     const nextIndex = nextLearningIndex(ordered, index, now);
     writeRotation(storageKey, today, nextIndex);
     setRotation({ day: today, index: nextIndex });
-  }, [day, index, ordered, storageKey]);
+  }, [day, index, ordered, storageKey, zone]);
 
   return {
     policy,

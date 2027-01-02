@@ -113,8 +113,7 @@ describe("Who runs this server (/operator)", () => {
 
   it("is linked from every public legal page, with the attribution and the source code link", () => {
     render(<LanguageProvider lang="en"><PublicDocumentShell eyebrow="e" title="t" intro="i" sections={[]} /></LanguageProvider>);
-    const legal = screen.getByRole("navigation", { name: "Legal information" });
-    expect(within(legal).getByRole("link", { name: "Who runs this server" })).toHaveAttribute("href", "/operator");
+    // The footer is the one place these links live since the pages took the site's own frame.
     const footer = screen.getByRole("contentinfo");
     expect(within(footer).getByRole("link", { name: "Who runs this server" })).toHaveAttribute("href", "/operator");
     expect(footer).toHaveTextContent("Based on Union Ground (https://unionground.org)");

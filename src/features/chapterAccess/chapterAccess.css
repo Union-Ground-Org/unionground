@@ -9,6 +9,9 @@ body select.chapter-access-record-scope { min-height: 48px; }
 .chapter-access .institutional-check { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .chapter-access ul { list-style: none; padding: 0; }
 .chapter-access li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; }
+.chapter-access .group-directory-path { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sg-space-s8); list-style: none; padding: 0; }
+.chapter-access .group-directory-path li { flex-wrap: nowrap; gap: var(--sg-space-s8); max-inline-size: 100%; min-inline-size: 0; padding: 0; }
+.chapter-access .group-directory-path button { min-inline-size: 48px; text-align: start; }
 .chapter-access .institutional-record-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* #9555: draft sharing under a form draft, padded like the draft strip (.mforms-draft, 14px 20px). */
 .chapter-access.draft-share { padding: 12px 20px 14px; border-bottom: 1px solid var(--divider); }
@@ -16,9 +19,38 @@ body select.chapter-access-record-scope { min-height: 48px; }
 .draft-share__details > summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
 .draft-share__details > p { margin: 0 0 8px; }
 .draft-share__state { display: block; font-weight: var(--sg-font-weight-regular); color: var(--muted-foreground); }
-.chapter-access.draft-share > p { margin: 0 0 8px; }
+.chapter-access.draft-share > :is(p, div:where([data-spoken])) { margin: 0 0 8px; }
 .chapter-access .draft-share__list { display: grid; gap: 8px; margin: 0; }
 .chapter-access .draft-share__list li { padding: 0; }
 .chapter-access .draft-share__list button { justify-content: flex-start; text-align: start; }
 @media (max-width: 640px) { .chapter-access .draft-share__list button { width: 100%; } }
 .draft-share--unavailable { margin: 0; color: var(--muted-foreground); }
+
+/* Beside a desk, the group directory sits on
+   the desk's column, as the page explainer does, instead of 28px outside it. */
+.app-column:not(.ugalt *) > * > .plane-group-directory { margin: 0 28px 20px; }
+@media (max-width: 720px) { .app-column:not(.ugalt *) > * > .plane-group-directory { margin-inline: 16px; } }
+
+/* The Advisor's Roles in the local, in the look of Invite people: the shared
+   form card, fields and rows on the desk's own inset. */
+.advisor-roles, .advisor-roles-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sg-space-s12); overflow-wrap: anywhere; }
+.advisor-roles-page { margin-block-start: var(--sg-space-s12); }
+.advisor-roles > :is(p, div:where([data-spoken]), ul) { margin: 0; }
+.message-section.advisor-roles > h2 { margin: var(--sg-space-s8) 0 0; font: 800 20px/1.3 var(--display); }
+.advisor-roles > .xus-form, .advisor-roles-chapter { padding: var(--sg-space-s16); }
+.advisor-roles-page :is(.xus-input, .xus-btn) { min-height: 48px; }
+.advisor-roles__rows { list-style: none; padding: 0; overflow: hidden; }
+.advisor-roles__rows > .xus-row:first-child { border-top: 0; }
+.advisor-roles__unit { flex: 1 1 100%; }
+.advisor-roles__pages > .xus-note { flex-basis: 100%; }
+
+/* Where a form waits that no Steward can read, above the roles. */
+:is(.chapter-access, .advisor-roles) .forms-without-steward { display: grid; gap: var(--sg-space-s8); }
+.chapter-access .forms-without-steward { margin: 0 0 var(--sg-space-s14); padding: var(--sg-space-s14); border: 1px solid var(--border); border-radius: var(--sg-radius-md); background: var(--card); }
+:is(.chapter-access, .advisor-roles) .forms-without-steward :is(h2, h4, p, ul) { margin: 0; }
+:is(.chapter-access, .advisor-roles) .forms-without-steward li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sg-space-s12); padding: var(--sg-space-s8) 0; }
+:is(.chapter-access, .advisor-roles) .forms-without-steward li > div { display: grid; flex: 1 1 260px; gap: var(--sg-space-s8); min-width: 0; }
+:is(.chapter-access, .advisor-roles) .forms-without-steward button { justify-self: start; max-width: 100%; white-space: normal; text-align: start; }
+.advisor-roles .forms-without-steward { padding: var(--sg-space-s16); }
+.advisor-roles .forms-without-steward h2 { font: 800 20px/1.3 var(--display); }
+.advisor-roles .forms-without-steward ul { list-style: none; padding: 0; }

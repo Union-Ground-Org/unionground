@@ -4,7 +4,10 @@ import {
   HANDOFF_INITIATOR_HATS,
   MEMBER_SUPPORT_RPCS,
   MEMBER_SUPPORT_STAFF_HATS,
+  asksForOwnHandoffs,
   canInitiateMemberHandoff,
+  canOpenMemberHandoffs,
+  handoffPeopleChanged,
   MEMBER_SUPPORT_TABS,
   createMemberSupportAdapter,
   normalizeMemberSupportWorkspace,
@@ -104,7 +107,23 @@ describe("handoff initiator parity (BUG-UG-ADVISOR-HANDOFF-DEAD-END-20261003)", 
     expect(canInitiateMemberHandoff({ ...steward, selectedHat: "advisor", organizationRoles: ["advisor"] })).toBe(false);
     expect(canInitiateMemberHandoff({ ...steward, selectedHat: "advisor", organizationRoles: ["advisor", "steward"] })).toBe(false);
     expect(canInitiateMemberHandoff({ ...steward, selectedHat: "steward", organizationRoles: [] })).toBe(false);
+    // #15783: a chapter Steward receives handoffs and does not start them.
+    expect(canInitiateMemberHandoff({ ...steward, selectedHat: "steward", organizationRoles: [], chapterRoles: ["steward"] })).toBe(false);
     expect(canInitiateMemberHandoff({ ...steward, mfaSatisfied: false })).toBe(false);
     expect(canInitiateMemberHandoff({ ...steward, selectedHat: "member" })).toBe(false);
+  });
+
+  it("opens Handoffs for organization staff, and for a chapter Steward only once the server has answered (#15783)", () => {
+    const chapterSteward = { staff: true, configurationStaff: false, supportAccess: { mode: "steward" } };
+    expect(asksForOwnHandoffs(chapterSteward)).toBe(true);
+    expect(canOpenMemberHandoffs(chapterSteward)).toBe(false);
+    expect(canOpenMemberHandoffs({ ...chapterSteward, handoffParty: true })).toBe(true);
+    expect(canOpenMemberHandoffs({ staff: true, configurationStaff: true })).toBe(true);
+    for (const model of [null, { staff: false, supportAccess: { mode: "member" } }, { staff: true, configurationStaff: true, supportAccess: { mode: "steward" } }, { staff: true, supportAccess: { mode: "totals" } }]) {
+      expect(asksForOwnHandoffs(model)).toBe(false);
+    }
+    expect(handoffPeopleChanged({ code: "P0002" })).toBe(true);
+    expect(handoffPeopleChanged({ code: "42501" })).toBe(false);
+    expect(handoffPeopleChanged(null)).toBe(false);
   });
 });

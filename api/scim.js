@@ -1,3 +1,4 @@
+import { languageOrDefault } from "./_lib/languageCopy.js";
 import { createHash } from "node:crypto";
 import { accountEmailDomainBlocked } from "./_lib/accountEmailDomains.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
@@ -54,6 +55,21 @@ function rpcFailure(error) {
   if (error?.code === "P0001") return new ScimError(429, "the organization's daily SCIM invitation budget is spent; retry tomorrow", "tooMany");
   if (status === 400 || status === 422) return new ScimError(400, "the request was refused", "invalidValue");
   return new ScimError(503, "SCIM provisioning is temporarily unavailable");
+}
+
+// A deprovision the database kept, by the directory row's reason: the
+// organization's only Admin, or the only live Admin of one of the person's
+// chapters in this organization (#14933). Other reasons keep the plain answer.
+// The database raises for the organization's only Admin today (a 400), so
+// that entry is defensive.
+const DEPROVISION_KEPT = {
+  last_organization_admin: "the organization's only admin cannot be deprovisioned; add another admin first",
+  last_chapter_admin: "the only Admin of one of this person's chapters cannot be deprovisioned; make another member of that chapter an Admin first",
+};
+
+function deprovisionKept(reason) {
+  const detail = Object.hasOwn(DEPROVISION_KEPT, reason) ? DEPROVISION_KEPT[reason] : "User could not be deprovisioned";
+  return new ScimError(409, detail, "mutability");
 }
 
 // Test seam: the same handler with injected RPC, mail and environment.
@@ -142,7 +158,7 @@ async function deliver(context, invitation) {
       resendKey: config.resendKey,
       from: config.from,
       to: invitation.email,
-      locale: invitation.locale === "es" ? "es" : "en",
+      locale: languageOrDefault(invitation.locale),
       link: invitationUrl(config.appOrigin, invitation.secret),
       appOrigin: config.appOrigin,
       invitationId: invitation.invitationId,
@@ -205,8 +221,10 @@ async function upsertUser(context, id, resource, options) {
   if (result?.outcome === "conflict") throw userConflict(result.conflict);
   if (result?.outcome === "not_found") throw new ScimError(404, "User not found");
   if (!result?.user) throw new ScimError(503, "SCIM provisioning is temporarily unavailable");
-  if (result.user.active === false && result.user.state !== "deprovisioned") {
-    throw new ScimError(409, "User could not be deprovisioned", "mutability");
+  // A deprovision the database kept answers 409, whether the directory row
+  // stays inactive or (a chapter's only live Admin, #14933) stays active.
+  if ((user.active === false || result.user.active === false) && result.user.state !== "deprovisioned") {
+    throw deprovisionKept(result.user.stateReason);
   }
   await deliver(context, result.invitation ? { ...result.invitation, secret } : null);
   return result;
@@ -256,11 +274,9 @@ async function users(request, response, route, context) {
   if (request.method === "DELETE") {
     const result = await call("scim_delete_user", { p_organization_id: organizationId, p_user_id: route.id });
     if (result?.deleted === true && !result.reason) return send(response, 204);
-    if (result?.reason && result.reason !== "last_organization_admin") {
-      return fail(response, 409, "User could not be deprovisioned", "mutability");
-    }
-    if (result?.reason === "last_organization_admin") {
-      return fail(response, 409, "the organization's only admin cannot be deprovisioned; add another admin first", "mutability");
+    if (result?.reason) {
+      const kept = deprovisionKept(result.reason);
+      return fail(response, kept.status, kept.message, kept.scimType);
     }
     return fail(response, 404, "User not found");
   }

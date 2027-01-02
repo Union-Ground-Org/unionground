@@ -3,17 +3,19 @@
 // suggests an invitation or asks for a staff role; the deciders approve or
 // decline; nothing is sent until approved.
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AltAccountPage } from "../src/alt/help/AltAccountPage.jsx";
 import { MemberRequestsPanel, memberSendNoticeKey } from "../src/features/requests/MemberRequestsPanel.jsx";
 import { AdminInvitationError } from "../src/lib/adminInvitationApi.js";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones } from "../src/lib/groupTimeZones.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { CHAPTER_SETUP_CHANGED_EVENT } from "../src/lib/onboardingGuide.js";
 import { decideMemberRequest, listMemberRequests, listMyMemberRequests, submitMemberRequest } from "../src/lib/memberApi.js";
 import { notificationDestination } from "../src/lib/notificationDestinations.js";
 import { buildSearchIndex } from "../src/lib/searchIndex.js";
 import { t as translate } from "../src/lib/i18n.js";
+import { SHELL_LOAD_DEADLINE_MS } from "../src/lib/loadDeadline.js";
 import { STAFF_ROLE_NAVIGATION } from "../src/lib/staffNavigation.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
@@ -39,6 +41,30 @@ function renderPanel(props = {}, lang = "en") {
 }
 
 describe("asking", () => {
+  it.each([
+    ["en", "Invite Yuqing Li · Campaign name unavailable", "Campaign name unavailable", "Status unavailable", "Invite Sam Patil to Harbor", "Approved"],
+    ["es", "Invitar a Yuqing Li · Nombre de la campaña no disponible", "Nombre de la campaña no disponible", "Estado no disponible", "Invitar a Sam Patil a Harbor", "Aprobada"],
+  ])("names missing request details without showing internal values (%s)", async (lang, suggestionTitle, chapterUnavailable, statusUnavailable, knownTitle, approved) => {
+    const api = panelApi({ listMine: vi.fn().mockResolvedValue(page([
+      { ...SUGGESTION, chapterId: "internal-chapter-1", chapterName: null, status: "needs_scope_review" },
+      { ...ACCESS, chapterId: "internal-chapter-2", chapterName: "  " },
+      { ...SUGGESTION, id: "r3", inviteeName: "Sam Patil", status: "approved" },
+    ])) });
+    renderPanel({ api }, lang);
+
+    const suggestion = (await screen.findByText(suggestionTitle)).closest("li");
+    expect(within(suggestion).getByText(statusUnavailable)).toBeVisible();
+    expect(screen.getAllByText(chapterUnavailable, { exact: false })).toHaveLength(2);
+    expect(within(screen.getByText(knownTitle).closest("li")).getByText(approved)).toBeVisible();
+    expect(screen.queryByText(/internal-chapter-|needs_scope_review/)).not.toBeInTheDocument();
+  });
+
+  // #15592: a decided suggestion loses the name and address when the person deletes their account, and (#15601) a year after it was declined.
+  it.each([["en", "Invite a person whose name was removed to Harbor"], ["es", "Invitar a una persona cuyo nombre se eliminó a Harbor"]])("reads a suggestion that no longer names the person without a gap (%s)", async (lang, title) => {
+    renderPanel({ api: panelApi({ listMine: vi.fn().mockResolvedValue(page([{ ...SUGGESTION, inviteeName: "", inviteeEmail: "", status: "approved" }])) }) }, lang);
+    expect(await screen.findByText(title)).toBeVisible();
+  });
+
   it("suggests an invitation, says nothing is sent until approved, and shows the requester's own state", async () => {
     const api = panelApi();
     const onNotice = renderPanel({ api });
@@ -48,14 +74,18 @@ describe("asking", () => {
     fireEvent.change(within(form).getByLabelText("Their name"), { target: { value: "Ana Ruiz" } });
     fireEvent.change(within(form).getByLabelText("Their email address"), { target: { value: "ana@example.com" } });
     fireEvent.change(within(form).getByLabelText("Note (optional)"), { target: { value: "Weekend crew" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Send suggestion" }));
+    const send = within(form).getByRole("button", { name: "Send suggestion" });
+    fireEvent.click(send);
     await waitFor(() => expect(api.submit).toHaveBeenCalledWith({ kind: "invitation_suggestion", inviteeName: "Ana Ruiz", inviteeEmail: "ana@example.com", note: "Weekend crew" }));
-    expect(onNotice).toHaveBeenCalledWith("Suggestion sent for approval. Nothing goes to that address until it is approved.");
+    const receipt = await within(form).findByText("Suggestion sent for approval. Nothing goes to that address until it is approved.");
+    expect(receipt).toHaveAttribute("aria-live", "polite");
+    expect(send.nextElementSibling).toBe(receipt);
+    expect(onNotice).not.toHaveBeenCalled();
     expect(api.invite).not.toHaveBeenCalled();
     expect(api.listMine).toHaveBeenCalledTimes(2);
   });
 
-  // REQ-UG-MEMBER-SENT-INVITATIONS-20261111 (#8171), owner option A:
+  // REQ-UG-MEMBER-SENT-INVITATIONS-20261111, #8171:
   // with the organization's switch on, the same place sends the invitation;
   // off, it stays a suggestion (the test above).
   it("sends the worker's own invitation when the organization lets workers invite, in either language", async () => {
@@ -76,7 +106,7 @@ describe("asking", () => {
     }
   });
 
-  // Sol gate round 1, r1s1: with member sending on, a member the server
+  // With member sending on, a member the server
   // refuses (here an account under a week old) still reaches the suggestion
   // an administrator approves, mounted end to end through the panel.
   it("keeps the suggestion an administrator approves reachable when the worker's own send is refused", async () => {
@@ -92,10 +122,11 @@ describe("asking", () => {
     fireEvent.change(within(suggestForm).getByLabelText("Their email address"), { target: { value: "dana@example.com" } });
     fireEvent.click(within(suggestForm).getByRole("button", { name: "Send suggestion" }));
     await waitFor(() => expect(api.submit).toHaveBeenCalledWith({ kind: "invitation_suggestion", inviteeName: "Dana Wu", inviteeEmail: "dana@example.com", note: null }));
-    expect(onNotice).toHaveBeenLastCalledWith("Suggestion sent for approval. Nothing goes to that address until it is approved.");
+    expect(await within(suggestForm).findByText(translate("en", "requests.suggest.sent"))).toBeVisible();
+    expect(onNotice).toHaveBeenCalledTimes(1);
   });
 
-  it("names a worker's limit with its Eastern time, and every other refusal plainly", async () => {
+  it("names the worker's limit on the held starting clock, and every other refusal plainly", async () => {
     const retryAt = "2026-11-12T15:00:00.000Z";
     const api = panelApi({ invite: vi.fn().mockRejectedValue(new AdminInvitationError("rate-limited", 429, { limit: "limits.security.invitation_member_daily", retryAt })) });
     const onNotice = renderPanel({ api, memberSendEnabled: true });
@@ -103,25 +134,105 @@ describe("asking", () => {
     fireEvent.change(within(form).getByLabelText("Their name"), { target: { value: "Dana Wu" } });
     fireEvent.change(within(form).getByLabelText("Their email address"), { target: { value: "dana@example.com" } });
     fireEvent.click(within(form).getByRole("button", { name: "Send invitation" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/^You have sent as many invitations as you can for now\. You can send more after Nov 12, 2026, 10:00\sAM ET\.$/u)));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/^You have sent as many invitations as you can for now\. You can send more after Nov 12, 2026, 10:00\sAM EST\.$/u)));
     expect(memberSendNoticeKey(new AdminInvitationError("not-permitted", 403))).toBe("requests.send.notPermitted");
     expect(memberSendNoticeKey(new AdminInvitationError("email-domain-blocked", 400))).toBe("admin.emailDomainBlocked");
-    expect(memberSendNoticeKey(new TypeError("offline"))).toBe("requests.send.failed");
+    expect(memberSendNoticeKey(new AdminInvitationError("invalid-request", 400))).toBe("requests.send.failed");
+  });
+
+  // #15804: a lost reply or a gateway's page is no refusal, so what was typed
+  // stays and the member is told how to find out.
+  it.each([["en", "Send invitation"], ["es", "Enviar invitación"]])("never says an invitation was not sent when only the reply was lost (%s)", async (lang, send) => {
+    for (const code of ["delivery-status-unavailable", "service-unavailable"]) expect(memberSendNoticeKey(new AdminInvitationError(code, 503))).toBe("requests.send.unconfirmed");
+    const api = panelApi({ invite: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) });
+    const onNotice = vi.fn();
+    render(<LanguageProvider lang={lang}><MemberRequestsPanel api={api} chapterId="harbor" lang={lang} onNotice={onNotice} memberSendEnabled /></LanguageProvider>);
+    const form = screen.getByRole("form", { name: translate(lang, "requests.send.title") });
+    expect(form).toHaveTextContent(lang === "en" ? "The link in the email works once, for 15 minutes." : "El enlace del correo funciona una sola vez, durante 15 minutos.");
+    fireEvent.change(within(form).getByLabelText(translate(lang, "requests.suggest.name")), { target: { value: "Dana Wu" } });
+    fireEvent.change(within(form).getByLabelText(translate(lang, "requests.suggest.email")), { target: { value: "dana@example.com" } });
+    fireEvent.click(within(form).getByRole("button", { name: send }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledExactlyOnceWith(translate(lang, "requests.send.unconfirmed")));
+    expect(translate(lang, "requests.send.unconfirmed")).toContain(lang === "en" ? "could not confirm" : "No pudimos confirmar");
+    expect(within(form).getByLabelText(translate(lang, "requests.suggest.email"))).toHaveValue("dana@example.com");
+  });
+
+  it.each([
+    ["en", { chapterId: "harbor", timeZone: "America/Denver" }, /Nov 11, 2026, 11:30\sPM MST/u],
+    ["es", { chapterId: "other", timeZone: "America/Denver" }, /11 nov 2026, 10:30\s+p\.\s*m\. PST/u],
+  ])("shows the invitation retry in the member's group zone (%s)", async (lang, memberClock, label) => {
+    const zones = normalizeGroupTimeZones({ released: true, organization: { timeZone: "America/New_York" }, memberClock,
+      chapters: [{ chapterId: "harbor", timeZone: "America/Los_Angeles" }, { chapterId: "other", timeZone: "America/Denver" }] });
+    const retryAt = "2026-11-12T06:30:00.000Z";
+    const api = panelApi({ invite: vi.fn().mockRejectedValue(new AdminInvitationError("rate-limited", 429, { retryAt })) });
+    const onNotice = vi.fn();
+    render(<LanguageProvider lang={lang}><GroupTimeZonesProvider value={{ zones }}>
+      <MemberRequestsPanel api={api} chapterId="harbor" lang={lang} onNotice={onNotice} memberSendEnabled />
+    </GroupTimeZonesProvider></LanguageProvider>);
+    const t = (key, variables) => translate(lang, key, variables);
+    const form = screen.getByRole("form", { name: t("requests.send.title") });
+    fireEvent.change(within(form).getByLabelText(t("requests.suggest.name")), { target: { value: "Dana Wu" } });
+    fireEvent.change(within(form).getByLabelText(t("requests.suggest.email")), { target: { value: "dana@example.com" } });
+    fireEvent.click(within(form).getByRole("button", { name: t("requests.send.action") }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(label)));
+    expect(api.invite).toHaveBeenCalledTimes(1);
   });
 
   it("asks for a staff role, and explains a role already held or the request limit", async () => {
     const api = panelApi({ submit: vi.fn().mockResolvedValueOnce({ accepted: true }).mockRejectedValueOnce(new Error("role already held")).mockRejectedValueOnce(new Error("request limit reached")) });
     const onNotice = renderPanel({ api });
     const form = screen.getByRole("form", { name: "Ask for a staff role" });
+    const role = within(form).getByLabelText("Role");
+    const post = within(form).getByRole("button", { name: "Send request" });
     const send = async (expected) => {
-      fireEvent.change(within(form).getByLabelText("Role"), { target: { value: "coordinator" } });
-      fireEvent.click(within(form).getByRole("button", { name: "Send request" }));
-      await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(expected));
+      fireEvent.change(role, { target: { value: "coordinator" } });
+      fireEvent.click(post);
+      const result = await within(form).findByText(expected);
+      expect(post.nextElementSibling).toBe(result);
+      expect(result).toHaveAttribute("aria-live", "polite");
     };
     await send("Request sent for approval.");
     expect(api.submit).toHaveBeenCalledWith({ kind: "access_request", requestedRole: "coordinator", note: null });
     await send("You already have that role in this campaign.");
+    expect(role).toHaveValue("coordinator");
     await send("You have reached the limit of open requests. Try again tomorrow.");
+    expect(role).toHaveValue("coordinator");
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("keeps a Spanish role request receipt at its focused button until that form is edited", async () => {
+    const label = (key) => translate("es", key);
+    const onNotice = renderPanel({}, "es");
+    const form = within(screen.getByRole("form", { name: label("requests.access.title") }));
+    const otherForm = within(screen.getByRole("form", { name: label("requests.suggest.title") }));
+    const role = form.getByLabelText(label("requests.access.role"));
+    fireEvent.change(role, { target: { value: "coordinator" } });
+    const post = form.getByRole("button", { name: label("requests.access.action") });
+    post.focus();
+    fireEvent.click(post);
+    const receipt = await form.findByText(label("requests.access.sent"));
+    expect(post.nextElementSibling).toBe(receipt);
+    expect(post).toHaveFocus();
+    expect(role).toHaveValue("");
+    fireEvent.change(otherForm.getByLabelText(label("requests.suggest.name")), { target: { value: "Alicia" } });
+    expect(receipt).toHaveTextContent(label("requests.access.sent"));
+    fireEvent.change(role, { target: { value: "coordinator" } });
+    expect(receipt).toBeEmptyDOMElement();
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("reports a late result once when the requests page closes before the reply", async () => {
+    const pending = Promise.withResolvers();
+    const api = panelApi({ submit: vi.fn().mockReturnValue(pending.promise) });
+    const onNotice = vi.fn();
+    const view = render(<LanguageProvider lang="en"><MemberRequestsPanel api={api} onNotice={onNotice} /></LanguageProvider>);
+    const form = within(screen.getByRole("form", { name: "Ask for a staff role" }));
+    fireEvent.change(form.getByLabelText("Role"), { target: { value: "coordinator" } });
+    fireEvent.click(form.getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(api.submit).toHaveBeenCalledOnce());
+    view.unmount();
+    await act(async () => pending.resolve({ accepted: true }));
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith("Request sent for approval.");
   });
 
   it("shows no decision list to someone who cannot decide, and never asks for one", async () => {
@@ -134,6 +245,21 @@ describe("asking", () => {
 });
 
 describe("deciding", () => {
+  it.each([
+    ["en", "Suggest an invitation or review pending requests.", "Nothing is sent to this address until the suggestion is approved."],
+    ["es", "Sugiere una invitación o revisa las solicitudes pendientes.", "No se envía nada a esta dirección hasta que se apruebe la sugerencia."],
+  ])("shows review guidance and no staff-role request form to a decider (%s)", async (lang, lead, suggestionHint) => {
+    const t = (key) => translate(lang, key);
+    renderPanel({ canDecide: true }, lang);
+    expect(await screen.findAllByRole("button", { name: t("requests.approve") })).not.toHaveLength(0);
+    expect(screen.getByText(lead)).toBeVisible();
+    expect(screen.queryByText(t("requests.sub"))).not.toBeInTheDocument();
+    const suggestion = screen.getByRole("form", { name: t("requests.suggest.title") });
+    expect(within(suggestion).getByText(suggestionHint)).toBeVisible();
+    expect(within(suggestion).queryByText(t("requests.suggest.sub"))).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: t("requests.access.title") })).not.toBeInTheDocument();
+  });
+
   it.each([
     ["en", "Campaign units could not be loaded.", "Try again", "Approve"],
     ["es", "No se pudieron cargar las unidades de la campaña.", "Reintentar", "Aprobar"],
@@ -162,15 +288,65 @@ describe("deciding", () => {
       listChapterUnits: vi.fn().mockResolvedValue([{ id: "u-ridge", chapterId: "ridge", name: "Ridge crew" }]),
     });
     renderPanel({ api, canDecide: true });
-    const request = (await screen.findByText("This campaign has no units yet. Ask an administrator to add one.")).closest("li");
+    const request = (await screen.findByText("This campaign has no units yet. Ask an Admin to add one.")).closest("li");
     expect(within(request).getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(within(request).getByRole("button", { name: "Decline" })).toBeEnabled();
     expect(within(request).queryByRole("option", { name: "Ridge crew" })).not.toBeInTheDocument();
   });
 
+  it("approves a Steward request only into the unit the decider chooses (#7663)", async () => {
+    const steward = { ...ACCESS, id: "r3", requestedRole: "steward" };
+    const api = panelApi({
+      listToDecide: vi.fn().mockResolvedValue(page([steward])),
+      listChapterUnits: vi.fn().mockResolvedValue([
+        { id: "u-nights", chapterId: "harbor", name: "Night crew" },
+        { id: "u-other", chapterId: "ridge", name: "Ridge crew" },
+      ]),
+    });
+    renderPanel({ api, canDecide: true });
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    expect(approve).toBeDisabled();
+    expect(screen.getByText("A committee member needs a unit: choose one before approving.")).toBeInTheDocument();
+    const unit = await screen.findByLabelText("Unit for the new committee member");
+    await waitFor(() => expect(within(unit).getAllByRole("option").map((option) => option.textContent)).toEqual(["Choose a role", "Night crew"]));
+    fireEvent.change(unit, { target: { value: "u-nights" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(api.decide).toHaveBeenCalledWith("r3", "approved", "u-nights"));
+  });
 
-  // REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109 (#7674, final review
-  // r4s1): an approved steward request places a steward in a unit, so the
+  // REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109 (#7674):
+  // an approved steward request places a steward in a unit, so the
+  // staff guide's units step reads its facts again; a refused one does not.
+  it("announces a chapter setup change after a steward request is approved, and not after a refusal", async () => {
+    const heard = vi.fn();
+    window.addEventListener(CHAPTER_SETUP_CHANGED_EVENT, heard);
+    try {
+      const steward = { ...ACCESS, id: "r3", requestedRole: "steward" };
+      const units = vi.fn().mockResolvedValue([{ id: "u-nights", chapterId: "harbor", name: "Night crew" }]);
+      const refused = panelApi({ listToDecide: vi.fn().mockResolvedValue(page([steward])), listChapterUnits: units,
+        decide: vi.fn().mockRejectedValue(Object.assign(new Error("campaign leadership required"), { code: "42501" })) });
+      renderPanel({ api: refused, canDecide: true });
+      fireEvent.change(await screen.findByLabelText("Unit for the new committee member"), { target: { value: "u-nights" } });
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      await waitFor(() => expect(refused.decide).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(refused.listToDecide).toHaveBeenCalledTimes(2));
+      expect(heard).not.toHaveBeenCalled();
+      cleanup();
+
+      const api = panelApi({ listToDecide: vi.fn().mockResolvedValue(page([steward])), listChapterUnits: units });
+      renderPanel({ api, canDecide: true });
+      fireEvent.change(await screen.findByLabelText("Unit for the new committee member"), { target: { value: "u-nights" } });
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      await waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+      expect(api.decide).toHaveBeenCalledWith("r3", "approved", "u-nights");
+    } finally {
+      window.removeEventListener(CHAPTER_SETUP_CHANGED_EVENT, heard);
+    }
+  });
+
+
+  // REQ-UG-MULTI-UNIT-SETUP-GUIDE-20261109 (#7674):
+  // an approved steward request places a steward in a unit, so the
   // staff guide's units step reads its facts again; a refused one does not.
 
   it("approves a suggestion through the invitation route, which records the approval with the invitation", async () => {
@@ -228,14 +404,51 @@ describe("deciding", () => {
     }
   });
 
-  it("explains a decline refused because an invitation to that address is already out", async () => {
+  it.each([
+    ["en", "An invitation to this address is already out. Approve the suggestion, or revoke that invitation first."],
+    ["es", "Ya hay una invitación enviada a esta dirección. Aprueba la sugerencia o revoca esa invitación primero."],
+  ])("explains a refused decline beside the affected request in %s", async (lang, notice) => {
     const api = panelApi({ decide: vi.fn().mockRejectedValue(new Error("invitation already sent")) });
-    const onNotice = renderPanel({ api, canDecide: true });
-    const row = (await screen.findAllByText("Invite Yuqing Li to Harbor")).map((node) => node.closest("li")).find((li) => within(li).queryByRole("button", { name: "Decline" }));
-    fireEvent.click(within(row).getByRole("button", { name: "Decline" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("An invitation to this address is already out. Approve the suggestion, or revoke that invitation first."));
+    const onNotice = renderPanel({ api, canDecide: true }, lang);
+    const decline = translate(lang, "requests.decline");
+    const [button] = await screen.findAllByRole("button", { name: decline });
+    const row = button.closest("li");
+    fireEvent.click(button);
+    expect(await within(row).findByRole("alert")).toHaveTextContent(notice);
     expect(api.decide).toHaveBeenCalledWith("r1", "declined");
     expect(api.invite).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["en", "That request is no longer available to decide. Check the refreshed list."],
+    ["es", "Ya no puedes decidir sobre esa solicitud. Revisa la lista actualizada."],
+  ])("shows why a removed staff request cannot be declined in %s", async (lang, notice) => {
+    const api = panelApi({
+      listToDecide: vi.fn().mockResolvedValueOnce(page([ACCESS])).mockResolvedValue(page([])),
+      decide: vi.fn().mockRejectedValue(Object.assign(new Error("Decide request: request not found"), { code: "P0002" })),
+    });
+    const onNotice = renderPanel({ api, canDecide: true }, lang);
+    const decline = translate(lang, "requests.decline");
+    fireEvent.click(await screen.findByRole("button", { name: decline }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: decline })).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(notice);
+    expect(api.decide).toHaveBeenCalledExactlyOnceWith("r2", "declined");
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("uses the page notice if the request panel is hidden before the refusal arrives", async () => {
+    let rejectDecision;
+    const api = panelApi({ decide: vi.fn(() => new Promise((_, reject) => { rejectDecision = reject; })) });
+    const onNotice = vi.fn();
+    const view = (hidden) => <LanguageProvider lang="en"><div hidden={hidden}>
+      <MemberRequestsPanel api={api} canDecide onNotice={onNotice} />
+    </div></LanguageProvider>;
+    const { rerender } = render(view(false));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Decline" }))[0]);
+    rerender(view(true));
+    await act(async () => rejectDecision(new Error("invitation already sent")));
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(translate("en", "requests.decide.alreadyInvited"));
   });
 
   it("reloads both lists when a request notification opens the page it is already on", async () => {
@@ -270,6 +483,47 @@ describe("deciding", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
     expect(await screen.findByText("Campaign lead role in Harbor")).toBeVisible();
     expect(api.listToDecide).toHaveBeenLastCalledWith("pending", { createdAt: SUGGESTION.createdAt, id: "r1" });
+  });
+
+  it.each(["en", "es"])("retries only the failed personal list and leaves the draft intact (%s)", async (lang) => {
+    const api = panelApi({ listMine: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(page([ACCESS])) });
+    renderPanel({ api, canDecide: true }, lang);
+    const mine = () => within(screen.getByRole("region", { name: translate(lang, "requests.mine") }));
+    const draft = within(screen.getByRole("form", { name: translate(lang, "requests.suggest.title") }))
+      .getByLabelText(translate(lang, "requests.note"));
+    fireEvent.change(draft, { target: { value: "Keep this draft" } });
+    expect(await screen.findByText(translate(lang, "requests.unavailable"))).toBeVisible();
+    const retry = mine().getByRole("button", { name: translate(lang, "app.tryAgain") });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await mine().findByText(translate(lang, "requests.summary.access", {
+      role: translate(lang, "demo.hatCoordinator"), chapter: "Harbor",
+    }))).toBeVisible();
+    expect(screen.getByRole("region", { name: translate(lang, "requests.mine") })).toHaveFocus();
+    expect(draft).toHaveValue("Keep this draft");
+    expect(api.listMine.mock.calls).toEqual([[null], [null]]);
+    expect(api.listToDecide).toHaveBeenCalledOnce();
+    expect(api.submit).not.toHaveBeenCalled();
+    expect(api.decide).not.toHaveBeenCalled();
+  });
+
+  it("ends a stuck decision-list read and ignores the superseded reply", async () => {
+    vi.useFakeTimers();
+    try {
+      let finishOldRead;
+      const api = panelApi({ listToDecide: vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { finishOldRead = resolve; }))
+        .mockResolvedValueOnce(page([])) });
+      renderPanel({ api, canDecide: true });
+      await act(() => vi.advanceTimersByTimeAsync(SHELL_LOAD_DEADLINE_MS));
+      expect(screen.getByText("Requests could not be loaded.")).toBeVisible();
+      const queue = within(screen.getByRole("region", { name: "Requests to decide" }));
+      await act(async () => fireEvent.click(queue.getByRole("button", { name: "Try again" })));
+      expect(queue.getByText("There are no requests waiting for you.")).toBeVisible();
+      await act(async () => finishOldRead(page([ACCESS])));
+      expect(queue.queryByText("Campaign lead role in Harbor")).not.toBeInTheDocument();
+      expect(api.listMine).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   // #9463 (W4-19): a failed Show more said nothing.
@@ -335,9 +589,10 @@ describe("the request reads and links", () => {
 
   it("offers the panel to every signed-in account, SAMPLE included, and hides it only in the fixture demo", () => {
     // On the SAMPLE origin demo is true for real accounts; fixtureDemo is the
-    // test-only fixture mode with no server (Codex P1 on #6638).
+    // test-only fixture mode with no server (#6638).
     const app = readFileSync("src/App.jsx", "utf8");
-    expect(app).toContain("const requestsPanel = fixtureDemo || !session?.user?.id ? null : <MemberRequestsPanel");
+    // #13140: the panel is a signed-in shell part, mounted under Suspense.
+    expect(app).toContain("const requestsPanel = fixtureDemo || !session?.user?.id ? null : <Suspense fallback={null}><MemberRequestsPanel");
     expect(app).not.toMatch(/const requestsPanel = demo\b/u);
   });
 
@@ -350,10 +605,11 @@ describe("the request reads and links", () => {
   it("finds the requests page for a signed-in worker under invite and role", () => {
     const t = (key, vars) => translate("en", key, vars);
     // Not offered where the page is not drawn (fixture demo, SAMPLE, a restricted session).
-    expect(buildSearchIndex({ member: { id: "m1" }, roles: [] }, t).some((item) => item.id === "tool:member-requests")).toBe(false);
+    expect(buildSearchIndex({ member: { id: "m1" }, roles: [] }, t).some((item) => item.id === "page:member-requests")).toBe(false);
     const entries = buildSearchIndex({ member: { id: "m1" }, roles: [] }, t, { memberRequests: true });
-    const entry = entries.find((item) => item.id === "tool:member-requests");
-    expect(entry).toMatchObject({ title: "Requests", focus: { view: "settings", path: "/m/settings/requests" } });
+    const entry = entries.find((item) => item.id === "page:member-requests");
+    // A member's own page, listed under Pages, never Admin tools.
+    expect(entry).toMatchObject({ type: "page", title: "Requests", focus: { view: "settings", path: "/m/settings/requests" } });
     expect(entry.haystack).toContain("invite");
     expect(entry.haystack).toContain("role");
   });
@@ -372,6 +628,15 @@ describe("where deciders find requests, and what approving does", () => {
     }
     // Stewards, coordinators and advisors cannot decide requests, so they get no entry.
     for (const hat of ["steward", "coordinator", "advisor"]) expect(STAFF_ROLE_NAVIGATION[hat].some((item) => item.key === "requests"), hat).toBe(false);
+  });
+
+  it("says before approval that a suggestion becomes a Member invitation to its chapter and grants no staff role", async () => {
+    renderPanel({ api: panelApi(), canDecide: true });
+    const row = (await screen.findAllByText("Invite Yuqing Li to Harbor")).map((node) => node.closest("li")).find((li) => within(li).queryByRole("button", { name: "Approve" }));
+    expect(within(row).getByText(/Approving sends a Worker invitation to Harbor\. It gives no staff role/)).toBeInTheDocument();
+    // A role request's approval is the role itself, so it carries no invitation notice.
+    const access = (await screen.findAllByText(/role in Harbor/)).map((node) => node.closest("li")).find((li) => within(li).queryByRole("button", { name: "Approve" }));
+    expect(within(access).queryByText(/Worker invitation/)).toBeNull();
   });
 
 

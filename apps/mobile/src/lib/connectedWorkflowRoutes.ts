@@ -64,9 +64,10 @@ export function nativeWorkflowRoute(href: unknown): string | null {
     return task ? `/task-conversation/${task}` : null;
   }
 
+  // A task opens on its own screen (#13580).
   if (query.has('task')) {
     const task = segment(query.get('task'));
-    return task ? `/feature/tasks?source=${task}` : null;
+    return task ? `/task/${task}` : null;
   }
 
   if (query.has('conversation') || query.has('thread')) {
@@ -77,10 +78,10 @@ export function nativeWorkflowRoute(href: unknown): string | null {
   return null;
 }
 
-/** The canonical focused-task route for a task the facade already linked. */
+/** The task's own screen (#13580), for a task the facade already linked. */
 export function nativeTaskRoute(taskId: string): string | null {
   const task = segment(taskId);
-  return task ? `/feature/tasks?source=${task}` : null;
+  return task ? `/task/${task}` : null;
 }
 
 /** The canonical task-conversation route, keeping an exact message id. */

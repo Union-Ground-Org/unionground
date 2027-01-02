@@ -1,0 +1,14 @@
+.reply-threads { color: var(--ink); min-width: 0; }
+.reply-threads__head, .reply-threads__actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.reply-threads__rows { padding: 0; margin: 16px 0; list-style: none; background: var(--card); border-radius: 16px; }
+.reply-threads__rows > li { padding: 16px; border-bottom: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere; }
+.reply-threads__rows > li:last-child { border-bottom: 0; }
+.reply-threads :is(p, div:where([data-spoken])) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply-threads button { min-height: 48px; min-width: 48px; white-space: normal; }
+.reply-threads__head > button, .reply-threads__actions > button { width: auto; flex: 0 1 auto; }
+.reply-threads__open { padding: 0; background: none; border: 0; color: var(--green); text-align: start; text-decoration: underline; font: inherit; font-weight: 700; cursor: pointer; }
+.reply-threads__composer { display: grid; gap: 12px; margin-top: 16px; }
+.reply-threads__composer label { display: grid; gap: 8px; }
+.reply-threads__composer textarea { min-height: 96px; width: 100%; max-width: 100%; box-sizing: border-box; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.reply-threads-page { min-width: 0; }
+.reply-threads-page .inbox-filters { flex-wrap: wrap; }

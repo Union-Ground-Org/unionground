@@ -5,11 +5,16 @@ import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { RetentionEnginePanel } from "../src/features/retention/RetentionEnginePanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { catalogue, dateTimeFormat } from "../src/lib/i18n.js";
+import { MemberApiError } from "../src/lib/memberApiError.js";
+import { catalogue } from "../src/lib/i18n.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { latestFnBody } from "./helpers/migration.js";
 import { PLATFORM_ENFORCED_RETENTION_CLASSES } from "../src/features/retention/platformPurges.js";
+import { formatCount } from "../src/lib/formatCount.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const policy = {
   dataClass: "organization_page_views",
@@ -89,6 +94,126 @@ function policySection(name) {
 }
 
 describe("CR-104 retention engine Admin surface", () => {
+  it.each([
+    ["en", "Integration job history", "Records of finished jobs for connected services. Jobs that are running or waiting stay in place.", "Direct message bodies", "Older message text is permanently removed. A record that the message existed stays. Conversations under a preservation order are never included."],
+    ["es", "Historial de trabajos de integración", "Registros de trabajos terminados para servicios conectados. Los trabajos en ejecución o en espera se conservan.", "Contenido de mensajes directos", "El texto de los mensajes antiguos se elimina de forma permanente. Queda constancia de que el mensaje existió. Nunca se incluyen conversaciones bajo una orden de preservación."],
+  ])("explains what the retention policies keep and remove (%s)", (lang, jobs, jobCopy, messages, messageCopy) => {
+    renderPanel({ lang, value: engine({ policies: [{ ...policy, dataClass: "integration_job_history" }, messageBodiesPolicy] }) });
+    expect(within(policySection(jobs)).getByText(jobCopy)).toBeVisible();
+    expect(within(policySection(messages)).getByText(messageCopy)).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Organization page views", "Deleted campaign tasks", "Type ENABLE organization_page_views to enable deletion jobs"],
+    ["es", "Vistas de páginas de la organización", "Tareas de campaña eliminadas", "Escribe ENABLE organization_page_views para habilitar trabajos de eliminación"],
+  ])("shows readable policy names and reveals the exact confirmation only when needed in %s", (lang, editableName, fixedName, confirmation) => {
+    const fixedPolicy = fallbackData.adminDesk.retentionEngine.policies.find((entry) => entry.dataClass === "deleted_chapter_tasks");
+    const { api } = renderPanel({ lang, value: engine({ policies: [policy, fixedPolicy] }) });
+    const editable = within(policySection(editableName));
+    const fixed = within(policySection(fixedName));
+
+    expect(editable.queryByText("organization_page_views")).not.toBeInTheDocument();
+    expect(fixed.queryByText("deleted_chapter_tasks")).not.toBeInTheDocument();
+    expect(editable.queryByRole("textbox", { name: confirmation })).not.toBeInTheDocument();
+
+    fireEvent.click(editable.getByRole("checkbox"));
+    expect(editable.getByRole("textbox", { name: confirmation })).toBeVisible();
+    expect(api.saveRetentionPolicy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["en", "Run history", "Unavailable", "Shows when each preview or deletion happened, its result, and the record counts. It does not show the contents of deleted records."],
+    ["es", "Historial de ejecuciones", "No disponible", "Aquí puedes ver cuándo se hizo cada vista previa o eliminación, su resultado y cuántos registros hubo. El historial no muestra el contenido de los registros eliminados."],
+  ])("explains run history and hides unfamiliar labels in %s", (lang, title, unavailable, explanation) => {
+    const run = { id: "run-future", dataClass: "future_type", mode: "future_mode", status: "future_status", retentionDays: 180 };
+    renderPanel({ lang, value: engine({ runs: [run] }) });
+    const history = screen.getByRole("region", { name: title });
+    expect(within(history).getAllByText(unavailable)).toHaveLength(2);
+    expect(within(history).getByText(new RegExp(`^${unavailable} · 180`))).toBeVisible();
+    expect(history).not.toHaveTextContent(/future_|admin\.retention/);
+    expect(within(history).getByText(explanation)).toBeVisible();
+  });
+
+  describe.each([
+    {
+      lang: "en",
+      windowRefused: "Those retention days weren't accepted. Reload the rule and choose a value within the current limits.",
+      executeUnconfirmed: "The deletion run could not be confirmed. Reload the page and check the run history before trying again.",
+    },
+    {
+      lang: "es",
+      windowRefused: "No se aceptó ese número de días de retención. Vuelve a cargar la regla y elige un valor dentro de los límites actuales.",
+      executeUnconfirmed: "No se pudo confirmar la ejecución de la eliminación. Vuelve a cargar la página y revisa el historial antes de intentarlo de nuevo.",
+    },
+  ])("thrown retention outcomes in $lang", ({ lang, windowRefused, executeUnconfirmed }) => {
+    const copy = catalogue[lang];
+
+    // Record 12880 (U01-79, U01-86): the field's name is the short label; the
+    // range is a note under the field the input points to, in the viewer's numbers.
+    it("names the days field with a short label and describes its range beneath", () => {
+      renderPanel({ api: makeApi(), lang });
+      const section = within(policySection(copy["admin.retention.class.organization_page_views"]));
+      const days = section.getByRole("spinbutton", { name: copy["admin.retention.daysLabel"] });
+      const range = lang === "es" ? `Entre 30 y ${formatCount(3650, "es")} días` : "Between 30 and 3,650 days";
+      expect(days).toHaveAccessibleDescription(range);
+    });
+
+    it("names a confirmed rule refusal beside Save and preserves the days", async () => {
+      const failure = new MemberApiError("Save retention policy", { code: "22023", message: "retention window outside supported range" });
+      const api = makeApi({ saveRetentionPolicy: vi.fn().mockRejectedValueOnce(failure) });
+      const { reload, onNotice } = renderPanel({ api, lang });
+      const section = within(policySection(copy["admin.retention.class.organization_page_views"]));
+      const days = section.getByRole("spinbutton");
+      fireEvent.change(days, { target: { value: "181" } });
+      fireEvent.click(section.getByRole("button", { name: copy["admin.retention.save"] }));
+
+      expect(await section.findByRole("alert")).toHaveTextContent(windowRefused);
+      expect(days).toHaveValue(181);
+      expect(reload).not.toHaveBeenCalled();
+      expect(onNotice).not.toHaveBeenCalled();
+    });
+
+    it("sends the reader to history when an execution reply is lost", async () => {
+      const api = makeApi({ executeRetentionRun: vi.fn().mockRejectedValueOnce(new TypeError("Connection interrupted")) });
+      const { onNotice } = renderPanel({ api, lang });
+      fireEvent.click(screen.getByRole("button", { name: copy["admin.retention.preview"] }));
+      const preview = within((await screen.findByRole("heading", { name: copy["admin.retention.previewTitle"] })).closest("section"));
+      fireEvent.change(preview.getByRole("textbox"), { target: { value: "AUTHORIZE organization_page_views" } });
+      fireEvent.click(preview.getByRole("button", { name: copy["admin.retention.authorize"] }));
+      fireEvent.click(await preview.findByRole("button", { name: copy["admin.retention.execute"] }));
+
+      expect(await preview.findByRole("alert")).toHaveTextContent(executeUnconfirmed);
+      expect(api.executeRetentionRun).toHaveBeenCalledExactlyOnceWith("run-1");
+      expect(onNotice).not.toHaveBeenCalledWith(copy["admin.retention.executed"]);
+    });
+  });
+
+  it("reports an unconfirmed rule save for an unmatched SQLSTATE and message", async () => {
+    const failure = new MemberApiError("Save retention policy", { code: "42501", message: "retention window outside supported range" });
+    const api = makeApi({ saveRetentionPolicy: vi.fn().mockRejectedValueOnce(failure) });
+    renderPanel({ api });
+    const rule = within(policySection(catalogue.en["admin.retention.class.organization_page_views"]));
+    fireEvent.change(rule.getByRole("spinbutton"), { target: { value: "181" } });
+    fireEvent.click(rule.getByRole("button", { name: "Save rule" }));
+    expect(await rule.findByRole("alert")).toHaveTextContent("The rule save could not be confirmed.");
+    expect(rule.getByRole("spinbutton")).toHaveValue(181);
+  });
+
+  it("marks a thrown stale-preview refusal beside Authorize and keeps the phrase", async () => {
+    const failure = new MemberApiError("Authorize retention run", { code: "22023", message: "retention preview is unavailable" });
+    const api = makeApi({ authorizeRetentionRun: vi.fn().mockRejectedValueOnce(failure) });
+    renderPanel({ api });
+    fireEvent.click(screen.getByRole("button", { name: "Preview eligible records" }));
+    const preview = within((await screen.findByRole("heading", { name: "Deletion preview" })).closest("section"));
+    const phrase = preview.getByRole("textbox");
+    fireEvent.change(phrase, { target: { value: "AUTHORIZE organization_page_views" } });
+    fireEvent.click(preview.getByRole("button", { name: "Authorize deletion job" }));
+
+    expect(await preview.findByRole("alert")).toHaveTextContent("This preview is no longer available. Create a new preview before authorizing a run.");
+    expect(phrase).toHaveValue("AUTHORIZE organization_page_views");
+    expect(api.executeRetentionRun).not.toHaveBeenCalled();
+  });
+
   it("renders every live class in the fallback engine and preserves platform-enforced controls", () => {
     const liveClasses = [...latestFnBody("private.retention_data_class_config")
       .matchAll(/when '([a-z_]+)' then/g)].map(([, dataClass]) => dataClass);
@@ -124,8 +249,8 @@ describe("CR-104 retention engine Admin surface", () => {
   // right — but the notice now names the cause, so an admin knows whether to
   // wait for a database change, retry, or report a version gap.
   it.each([
-    ["missingConfiguration", /no retention engine yet/i],
-    ["notPermitted", /two-step policy/i],
+    ["missingConfiguration", /data retention is not set up on this site yet/i],
+    ["notPermitted", /two-step verification rule/i],
     ["readFailed", /could not be read just now/i],
     ["unrecognizedPayload", /does not recognize/i],
   ])("names %s instead of calling the engine state unknown", (reason, copy) => {
@@ -159,25 +284,25 @@ describe("CR-104 retention engine Admin surface", () => {
 
   it("names a missing configuration in Spanish too", () => {
     renderPanel({ value: null, unavailableReason: "missingConfiguration", lang: "es" });
-    expect(screen.getByText(/todavía no tiene motor de retención/i)).toBeInTheDocument();
+    expect(screen.getByText(/la retención de datos todavía no está configurada/i)).toBeInTheDocument();
   });
 
   it("requires a valid window and the exact phrase before enabling deletion jobs", async () => {
     const { api, reload, onNotice } = renderPanel();
     const section = screen.getByRole("heading", { name: "Organization page views" }).closest("section");
     const save = within(section).getByRole("button", { name: "Save rule" });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     const confirmation = within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
     });
     fireEvent.change(confirmation, { target: { value: "enable organization_page_views" } });
-    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(confirmation, { target: { value: "ENABLE organization_page_views" } });
-    expect(save).toBeEnabled();
+    expect(save).not.toHaveAttribute("aria-disabled");
     fireEvent.click(save);
 
     await waitFor(() => expect(api.saveRetentionPolicy).toHaveBeenCalledWith({
@@ -224,8 +349,8 @@ describe("CR-104 retention engine Admin surface", () => {
   it("keeps preview non-destructive and requires exact authorization before execution", async () => {
     const { api, reload, onNotice } = renderPanel();
     fireEvent.click(screen.getByRole("button", { name: "Preview eligible records" }));
-    expect(await screen.findByRole("heading", { name: "Current dry run" })).toBeInTheDocument();
-    expect(screen.getByText("Eligible 12 · deleted 0 · remaining 0")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Deletion preview" })).toBeInTheDocument();
+    expect(screen.getByText("Can be deleted: 12 · Deleted: 0 · Remaining: 0")).toBeInTheDocument();
     expect(api.authorizeRetentionRun).not.toHaveBeenCalled();
     expect(api.executeRetentionRun).not.toHaveBeenCalled();
 
@@ -233,7 +358,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const confirmation = screen.getByRole("textbox", {
       name: /Type AUTHORIZE organization_page_views/i,
     });
-    expect(authorize).toBeDisabled();
+    expect(authorize).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(confirmation, { target: { value: "AUTHORIZE organization_page_views" } });
     fireEvent.click(authorize);
     await waitFor(() => expect(api.authorizeRetentionRun).toHaveBeenCalledWith(
@@ -241,14 +366,14 @@ describe("CR-104 retention engine Admin surface", () => {
     ));
     expect(onNotice).toHaveBeenCalledWith("Retention job authorized for 15 minutes.");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Execute authorized job" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run the authorized deletion job" }));
     await waitFor(() => expect(api.executeRetentionRun).toHaveBeenCalledWith("run-1"));
     expect(onNotice).toHaveBeenCalledWith("Retention job finished. Review the recorded counts below.");
     expect(reload).toHaveBeenCalledOnce();
   });
 
   it.each([
-    ["en", "Preview eligible records", "Current dry run"],
+    ["en", "Preview eligible records", "Deletion preview"],
     ["es", "Previsualizar registros elegibles", catalogue.es["admin.retention.previewTitle"]],
   ])("explains an empty preview instead of offering authorization (%s)", async (lang, previewName, title) => {
     const api = makeApi({
@@ -276,7 +401,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const section = policySection("Organization page views");
     fireEvent.change(within(section).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -286,7 +411,7 @@ describe("CR-104 retention engine Admin surface", () => {
 
     expect(within(section).getByRole("spinbutton")).toHaveValue(90);
     expect(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).toBeChecked();
     expect(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -300,7 +425,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const classA = policySection("Organization page views");
     fireEvent.change(within(classA).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(classA).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(classA).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -326,14 +451,14 @@ describe("CR-104 retention engine Admin surface", () => {
 
     expect(within(classA).getByRole("spinbutton")).toHaveValue(90);
     expect(within(classA).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).toBeChecked();
     expect(within(classA).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
     })).toHaveValue("ENABLE organization_page_views");
     expect(within(classB).getByRole("spinbutton")).toHaveValue(730);
     expect(within(classB).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).not.toBeChecked();
     expect(within(classB).queryByRole("textbox", { name: /Type ENABLE/i })).not.toBeInTheDocument();
   });
@@ -343,7 +468,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const section = policySection("Organization page views");
     fireEvent.change(within(section).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -356,7 +481,7 @@ describe("CR-104 retention engine Admin surface", () => {
 
     expect(within(section).getByRole("spinbutton")).toHaveValue(180);
     expect(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).not.toBeChecked();
     expect(within(section).queryByRole("textbox", { name: /Type ENABLE/i })).not.toBeInTheDocument();
   });
@@ -381,7 +506,7 @@ describe("CR-104 retention engine Admin surface", () => {
       .getByRole("heading", { name: "Organization page views" }).closest("section");
     fireEvent.change(within(section).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -400,8 +525,8 @@ describe("CR-104 retention engine Admin surface", () => {
       // tenant-agnostic ENABLE phrase are on screen while `api` already talks to
       // tenant two. No action may be reachable.
       expect(within(section).getByRole("spinbutton")).toHaveValue(90);
-      expect(within(section).getByRole("button", { name: "Save rule" })).toBeDisabled();
-      expect(within(section).getByRole("button", { name: "Preview eligible records" })).toBeDisabled();
+      expect(within(section).getByRole("button", { name: "Save rule" })).toHaveAttribute("aria-disabled", "true");
+      expect(within(section).getByRole("button", { name: "Preview eligible records" })).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(within(section).getByRole("button", { name: "Save rule" }));
     });
 
@@ -418,7 +543,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const section = policySection("Organization page views");
     fireEvent.change(within(section).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -438,12 +563,12 @@ describe("CR-104 retention engine Admin surface", () => {
     const restored = policySection("Organization page views");
     expect(within(restored).getByRole("spinbutton")).toHaveValue(90);
     expect(within(restored).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).toBeChecked();
     expect(within(restored).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
     })).toHaveValue("ENABLE organization_page_views");
-    expect(screen.getByRole("heading", { name: "Current dry run" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Deletion preview" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", {
       name: /Type AUTHORIZE organization_page_views/i,
     })).toHaveValue("AUTHORIZE organization_page_views");
@@ -454,7 +579,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const section = policySection("Organization page views");
     fireEvent.change(within(section).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -474,10 +599,10 @@ describe("CR-104 retention engine Admin surface", () => {
     const restored = policySection("Organization page views");
     expect(within(restored).getByRole("spinbutton")).toHaveValue(180);
     expect(within(restored).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).not.toBeChecked();
     expect(within(restored).queryByRole("textbox", { name: /Type ENABLE/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Current dry run" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Deletion preview" })).not.toBeInTheDocument();
   });
 
   it("seeds drafts when the first successful engine arrives after an unavailable read", () => {
@@ -487,7 +612,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const section = policySection("Organization page views");
     expect(within(section).getByRole("spinbutton")).toHaveValue(180);
     expect(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).not.toBeChecked();
   });
 
@@ -502,7 +627,7 @@ describe("CR-104 retention engine Admin surface", () => {
 
     expect(within(section).getByRole("spinbutton")).toHaveValue(90);
     expect(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).toBeChecked();
     expect(within(section).queryByRole("textbox", { name: /Type ENABLE/i })).not.toBeInTheDocument();
   });
@@ -511,7 +636,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const { rerender } = renderPanel();
     const section = policySection("Organization page views");
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -523,7 +648,7 @@ describe("CR-104 retention engine Admin surface", () => {
 
     expect(within(section).getByRole("spinbutton")).toHaveValue(90);
     expect(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).toBeChecked();
     expect(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -536,7 +661,7 @@ describe("CR-104 retention engine Admin surface", () => {
     const section = policySection("Organization page views");
     fireEvent.change(within(section).getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     }));
     fireEvent.change(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -550,7 +675,7 @@ describe("CR-104 retention engine Admin surface", () => {
 
     expect(within(section).getByRole("spinbutton")).toHaveValue(90);
     expect(within(section).getByRole("checkbox", {
-      name: "Allow authorized manual and scheduled deletion jobs",
+      name: "Allow authorized deletion jobs, started by hand or on the daily schedule",
     })).toBeChecked();
     expect(within(section).getByRole("textbox", {
       name: /Type ENABLE organization_page_views/i,
@@ -574,9 +699,9 @@ describe("CR-104 retention engine Admin surface", () => {
         }],
       }),
     });
-    expect(screen.getByRole("heading", { name: "Retención operativa de datos" })).toBeInTheDocument();
-    expect(screen.getByText("Elegibles 9 · eliminados 9 · restantes 0")).toBeInTheDocument();
-    expect(screen.getByText(/Trabajo programado · 180 días/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Retención de datos" })).toBeInTheDocument();
+    expect(screen.getByText("Se pueden eliminar: 9 · Eliminados: 9 · Restantes: 0")).toBeInTheDocument();
+    expect(screen.getByText(/Eliminación automática · 180 días/)).toBeInTheDocument();
   });
 });
 
@@ -604,9 +729,9 @@ describe("BUG-UG-RETENTION-PANEL-CONFIRMS-RUNS-THE-SERVER-REFUSED-20260920", () 
   const SUCCESS_AUTHORIZED = "Retention job authorized for 15 minutes.";
   const SUCCESS_EXECUTED = "Retention job finished. Review the recorded counts below.";
   const REFUSED_EXPIRED = /preview window expired/i;
-  const REFUSED_DISABLED = /deletion execution is disabled/i;
-  const REFUSED_POLICY = /policy changed after authorization/i;
-  const REFUSED_FAILED = /failed during execution/i;
+  const REFUSED_DISABLED = /deletion is turned off for this kind of data/i;
+  const REFUSED_POLICY = /retention rule changed after authorization/i;
+  const REFUSED_FAILED = /failed partway and was stopped safely/i;
   const REFUSED_UNKNOWN = /did not finish as authorized/i;
 
   async function authorizeFirstPreview(api) {
@@ -621,8 +746,8 @@ describe("BUG-UG-RETENTION-PANEL-CONFIRMS-RUNS-THE-SERVER-REFUSED-20260920", () 
 
   async function authorizeThenExecute(api) {
     await authorizeFirstPreview(api);
-    await screen.findByRole("button", { name: "Execute authorized job" });
-    fireEvent.click(screen.getByRole("button", { name: "Execute authorized job" }));
+    await screen.findByRole("button", { name: "Run the authorized deletion job" });
+    fireEvent.click(screen.getByRole("button", { name: "Run the authorized deletion job" }));
     await waitFor(() => expect(api.executeRetentionRun).toHaveBeenCalled());
   }
 
@@ -645,7 +770,7 @@ describe("BUG-UG-RETENTION-PANEL-CONFIRMS-RUNS-THE-SERVER-REFUSED-20260920", () 
     await authorizeThenExecute(api);
     expect(onNotice).toHaveBeenCalledWith(SUCCESS_AUTHORIZED);
     expect(onNotice).not.toHaveBeenCalledWith(SUCCESS_EXECUTED);
-    expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/authorization window expired before execution/i));
+    expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/authorization window expired before the run started/i));
     expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/no records were deleted/i));
     expect(onNotice).not.toHaveBeenCalledWith(expect.stringMatching(/preview window expired before authorization/i));
     expect(reload).toHaveBeenCalled();
@@ -709,10 +834,10 @@ describe("BUG-UG-RETENTION-PANEL-CONFIRMS-RUNS-THE-SERVER-REFUSED-20260920", () 
     fireEvent.change(confirmation, { target: { value: "AUTHORIZE organization_page_views" } });
     fireEvent.click(screen.getByRole("button", { name: "Autorizar trabajo de eliminación" }));
     await waitFor(() => expect(api.authorizeRetentionRun).toHaveBeenCalled());
-    fireEvent.click(await screen.findByRole("button", { name: "Ejecutar trabajo autorizado" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ejecutar el trabajo de eliminación autorizado" }));
     await waitFor(() => expect(api.executeRetentionRun).toHaveBeenCalled());
     expect(onNotice).not.toHaveBeenCalledWith("Terminó el trabajo de retención. Revisa los conteos registrados abajo.");
-    expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/eliminación está deshabilitada/i));
+    expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/eliminación está desactivada/i));
     expect(onNotice).toHaveBeenCalledWith(expect.stringMatching(/no se eliminó ningún registro/i));
   });
 
@@ -781,15 +906,15 @@ describe("A11Y-UG-RETENTION-HISTORY-ROWS-ARE-EACH-A-LIVE-REGION-20260920", () =>
       "Direct message bodies",
       "Public meeting RSVPs",
     ]);
-    expect(rows[0].textContent).toContain("Scheduled job · 180 days");
+    expect(rows[0].textContent).toContain("Automatic deletion · 180 days");
     expect(rows[0].textContent).toContain("Completed");
-    expect(rows[0].textContent).toContain("Eligible 9 · deleted 9 · remaining 0");
-    expect(rows[1].textContent).toContain("Manual job · 1095 days");
+    expect(rows[0].textContent).toContain("Can be deleted: 9 · Deleted: 9 · Remaining: 0");
+    expect(rows[1].textContent).toContain("Manual deletion · 1095 days");
     expect(rows[1].textContent).toContain("Failed safely");
-    expect(rows[1].textContent).toContain("Eligible 4 · deleted 0 · remaining 4");
-    expect(rows[2].textContent).toContain("Dry run · 365 days");
+    expect(rows[1].textContent).toContain("Can be deleted: 4 · Deleted: 0 · Remaining: 4");
+    expect(rows[2].textContent).toContain("Preview · 365 days");
     expect(rows[2].textContent).toContain("Expired");
-    expect(rows[2].textContent).toContain("Eligible 1 · deleted 0 · remaining 1");
+    expect(rows[2].textContent).toContain("Can be deleted: 1 · Deleted: 0 · Remaining: 1");
     for (const row of rows) {
       expect(row.querySelector("[role='status']")).toBeNull();
       expect(row.querySelector("[aria-live]")).toBeNull();
@@ -799,17 +924,17 @@ describe("A11Y-UG-RETENTION-HISTORY-ROWS-ARE-EACH-A-LIVE-REGION-20260920", () =>
   it("keeps settled history rows static and announces only the current dry run", async () => {
     renderPanel({ value: engine({ runs: historyRuns }) });
     expectStaticHistory();
-    expect(screen.queryAllByRole("status")).toEqual([]);
-    expect(screen.queryByRole("heading", { name: "Current dry run" })).not.toBeInTheDocument();
+    expect(document.querySelectorAll('[aria-live="polite"][aria-atomic="true"]')).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Deletion preview" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Preview eligible records" }));
-    const preview = (await screen.findByRole("heading", { name: "Current dry run" })).closest("section");
-    const live = within(preview).getAllByRole("status");
+    const preview = (await screen.findByRole("heading", { name: "Deletion preview" })).closest("section");
+    const live = within(preview).getAllByText(SPOKEN);
     expect(live).toHaveLength(1);
     expect(live[0]).toHaveAttribute("aria-live", "polite");
     expect(live[0].textContent).toContain("Preview ready");
-    expect(live[0].textContent).toContain("Eligible 12 · deleted 0 · remaining 0");
-    expect(screen.getAllByRole("status")).toEqual(live);
+    expect(live[0].textContent).toContain("Can be deleted: 12 · Deleted: 0 · Remaining: 0");
+    expect([...document.querySelectorAll('[aria-live="polite"][aria-atomic="true"]')]).toEqual(live);
     expectStaticHistory();
   });
 });
@@ -836,7 +961,7 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
     fireEvent.change(confirmation, { target: { value: "AUTHORIZE organization_page_views" } });
     fireEvent.click(screen.getByRole("button", { name: "Authorize deletion job" }));
     await waitFor(() => expect(api.authorizeRetentionRun).toHaveBeenCalled());
-    return screen.findByRole("button", { name: "Execute authorized job" });
+    return screen.findByRole("button", { name: "Run the authorized deletion job" });
   }
 
   function historyRow(engineValue, lang = "en") {
@@ -859,17 +984,24 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
     };
   }
 
-  it("names the deadline an authorized job must be executed by", async () => {
-    const expiresAt = new Date(Date.now() + 15 * 60_000);
-    const api = authorizedApi(expiresAt.toISOString());
-    renderPanel({ api });
-    const execute = await authorize(api);
-    expect(execute).toBeEnabled();
-    const deadline = screen.getByText(/Executable until/i);
-    expect(deadline).toBeInTheDocument();
-    expect(deadline.textContent).toContain(dateTimeFormat("en", {
-      dateStyle: "medium", timeStyle: "short",
-    }).format(expiresAt));
+  it("names the deadline an authorized job must be executed by in the group zone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T23:15:00Z") });
+    try {
+      const api = authorizedApi("2026-12-31T23:30:00Z");
+      renderPanel({ api });
+      expect(await authorize(api)).toBeEnabled();
+      expect(screen.getByText(/Executable until/i)).toHaveTextContent("Dec 31, 2026, 6:30 PM EST");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["en", "Dec 31, 2026, 6:30 PM EST"],
+    ["es", "31 dic 2026, 6:30 p. m. EST"],
+  ])("shows the recorded run time in the group zone in %s", (lang, stamp) => {
+    const row = historyRow(engine({ runs: [run({ completedAt: "2026-12-31T23:30:45Z" })] }), lang);
+    expect(within(row).getByText(stamp)).toBeVisible();
   });
 
   it("closes the window in place when the authorization deadline passes", async () => {
@@ -878,7 +1010,7 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
       const api = authorizedApi(new Date(Date.now() + 60_000).toISOString());
       renderPanel({ api });
       const execute = await authorize(api);
-      expect(execute).toBeEnabled();
+      expect(execute).not.toHaveAttribute("aria-disabled");
       expect(screen.queryByText(/authorization window closed/i)).not.toBeInTheDocument();
 
       await act(async () => {
@@ -886,8 +1018,8 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
       });
 
       expect(screen.getByText(/authorization window closed at/i)).toBeInTheDocument();
-      expect(screen.getByText(/Preview this class again/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Execute authorized job" })).toBeDisabled();
+      expect(screen.getByText(/Preview this kind of data again/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run the authorized deletion job" })).toHaveAttribute("aria-disabled", "true");
       expect(api.executeRetentionRun).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -898,7 +1030,7 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
     const api = authorizedApi(new Date(Date.now() - 1_000).toISOString());
     renderPanel({ api });
     const execute = await authorize(api);
-    expect(execute).toBeDisabled();
+    expect(execute).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(execute);
     expect(api.executeRetentionRun).not.toHaveBeenCalled();
     expect(screen.getByText(/authorization window closed at/i)).toBeInTheDocument();
@@ -906,9 +1038,9 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
 
   it("names the recorded cause of each refused run in its history row", () => {
     const cases = [
-      ["failed", "execution_disabled", /deletion execution was disabled/i],
-      ["failed", "policy_changed", /retention policy changed after authorization/i],
-      ["failed", "execution_failed", /stopped safely during execution/i],
+      ["failed", "execution_disabled", /deletion was turned off for this kind of data/i],
+      ["failed", "policy_changed", /retention rule changed after authorization/i],
+      ["failed", "execution_failed", /failed partway and stopped safely/i],
       ["expired", "authorization_expired", /authorization window closed before the job ran/i],
     ];
     for (const [status, failureCode, pattern] of cases) {
@@ -922,12 +1054,12 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
   it("names the window for an expired run the server reported without a failure code", () => {
     const row = historyRow(engine({ runs: [run({ status: "expired", failureCode: null })] }));
     expect(within(row).getByText(/authorization window closed before the job ran/i)).toBeInTheDocument();
-    expect(within(row).queryByText(/did not report a recognized reason/i)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/no recognized reason was reported/i)).not.toBeInTheDocument();
   });
 
   it("falls back to an unrecognized cause for a failed run with an unknown code", () => {
     const row = historyRow(engine({ runs: [run({ status: "failed", failureCode: "something_new" })] }));
-    expect(within(row).getByText(/did not report a recognized reason/i)).toBeInTheDocument();
+    expect(within(row).getByText(/no recognized reason was reported/i)).toBeInTheDocument();
   });
 
   it("adds no cause or deadline line to a completed run", () => {
@@ -939,7 +1071,7 @@ describe("UX-UG-RETENTION-STATUS-OMITS-DEADLINES-AND-FAILURE-CAUSES-20260920", (
 
   it("resolves the cause lines in Spanish too", () => {
     const changed = historyRow(engine({ runs: [run({ status: "failed", failureCode: "policy_changed" })] }), "es");
-    expect(within(changed).getByText(/política de retención cambió después de la autorización/i)).toBeInTheDocument();
+    expect(within(changed).getByText(/regla de retención cambió después de la autorización/i)).toBeInTheDocument();
     expect(within(changed).getByText(/no se eliminó ningún registro/i)).toBeInTheDocument();
     cleanup();
     const expired = historyRow(engine({ runs: [run({ status: "expired", failureCode: "authorization_expired" })] }), "es");

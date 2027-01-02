@@ -8,14 +8,22 @@
 
 export type MfaRecoveryOutcome = 'recovered' | 'rejected' | 'unavailable' | 'cleanup-required';
 
-// Matches the web challenge's field and the server's 18-32 character bound.
-// The codes are whatever public.generate_mfa_recovery_codes() issues — today
-// a fixed prefix and four groups of four hex digits, PSG-XXXX-XXXX-XXXX-XXXX
-// (supabase/migrations/20261014013000_unionground_organizing_seed_copy.sql).
-// The prefix is the database's to choose; nothing here depends on it. The
-// claim RPC uppercases and drops the separators itself, so a worker may type
-// them either way.
-export const MFA_RECOVERY_CODE_PATTERN = /^[A-Za-z0-9-]{18,32}$/;
+// Matches the web challenge's field and the server's 18-32 character bound
+// (src/lib/authenticatorCode.js RECOVERY_CODE_MIN and RECOVERY_CODE_MAX). The
+// codes read UG-XXXX-XXXX-XXXX-XXXX; the claim RPC uppercases and drops the
+// separators itself, so a member may type them either way.
+export const MFA_RECOVERY_CODE_MIN = 18;
+export const MFA_RECOVERY_CODE_MAX = 32;
+export const MFA_RECOVERY_CODE_PATTERN = new RegExp(`^[A-Za-z0-9-]{${MFA_RECOVERY_CODE_MIN},${MFA_RECOVERY_CODE_MAX}}$`);
+
+// #9458: what the box takes, and why Recover account is unavailable, close to
+// the web reset page's words. The field omits whitespace and other unsupported
+// characters before validation. The numbers fill {min} and {max}.
+export const MFA_RECOVERY_CODE_HINT = 'Type it as you saved it: {min} to {max} letters, numbers and dashes. Spaces do not count, and other characters are left out.';
+export const MFA_RECOVERY_CODE_BLOCKED = 'Enter your whole recovery code ({min} to {max} characters) to continue.';
+export function withRecoveryCodeBounds(text: string): string {
+  return text.replace('{min}', String(MFA_RECOVERY_CODE_MIN)).replace('{max}', String(MFA_RECOVERY_CODE_MAX));
+}
 
 export function normalizeMfaRecoveryCode(raw: string): string {
   return raw.replace(/\s+/g, '');
@@ -35,7 +43,7 @@ export function mfaRecoveryMessage(outcome: MfaRecoveryOutcome): string {
   if (outcome === 'rejected') {
     return 'That recovery code was not accepted. Check the code you saved, or try another one.';
   }
-  return 'Recovery could not be completed. Try again, or ask your campaign administrator to reset your two-step sign-in.';
+  return 'Recovery could not be completed. Try again, or ask your campaign Admin to reset your two-step sign-in.';
 }
 
 // Narrower than `fetch` on purpose: the one call this module makes, in the one

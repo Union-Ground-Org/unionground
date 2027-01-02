@@ -68,6 +68,12 @@ export const EXCEPTIONS = Object.freeze([
     reason: "Build-time command-line tool that uploads debug symbols and source maps; it is not linked into "
       + "or shipped with the app.",
   },
+  {
+    name: "sentry",
+    license: "FSL-1.1-Apache-2.0",
+    reason: "Command-line tool that the crash reporter's build script calls to upload source maps; no app code "
+      + "imports it and it is in neither the website nor the phone app.",
+  },
 ]);
 
 // Older SPDX spellings npm packages still use.

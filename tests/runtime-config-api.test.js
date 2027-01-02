@@ -83,7 +83,7 @@ describe("host-scoped runtime configuration", () => {
   it("fails closed for unknown hosts and mismatched project refs", () => {
     expect(runtimeConfigForRequest({ headers: { host: "unknown.example" } }, env))
       .toEqual({ schema: 1, surface: null, configured: false });
-    expect(runtimeConfigForRequest({ headers: { host: SAMPLE_HOST } }, {
+    expect(runtimeConfigForRequest({ headers: { host: "unionground.invalid" } }, {
       ...env,
       VITE_SAMPLE_SUPABASE_URL: env.VITE_SUPABASE_URL,
     })).toEqual({ schema: 1, surface: "demo", configured: false });
@@ -95,10 +95,10 @@ describe("host-scoped runtime configuration", () => {
 
   it("does not let a forwarding header override the actual host", () => {
     expect(runtimeConfigForRequest({
-      headers: { host: PORTAL_HOST, "x-forwarded-host": SAMPLE_HOST },
+      headers: { host: PORTAL_HOST, "x-forwarded-host": "unionground.invalid" },
     }, env).surface).toBe("saas");
     expect(runtimeConfigForRequest({
-      headers: { host: SAMPLE_HOST, "x-forwarded-host": PORTAL_HOST },
+      headers: { host: "unionground.invalid", "x-forwarded-host": PORTAL_HOST },
     }, env).surface).toBe("demo");
   });
 

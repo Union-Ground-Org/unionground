@@ -8,8 +8,8 @@ import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
 keepKeyboardShortcutsOn();
 
-// BUG-UG-PASSWORD-REISSUE-HAT-AND-DISCOVERY-20261003 (Codex P2 on
-// #3935): opening the search result from the Worker hat must wear Admin AND
+// BUG-UG-PASSWORD-REISSUE-HAT-AND-DISCOVERY-20261003 (#3935):
+// opening the search result from the Worker hat must wear Admin AND
 // land on sign-in help, not stop at the Admin desk's root.
 
 beforeEach(() => {

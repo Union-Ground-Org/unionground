@@ -3,7 +3,8 @@ import { RESIDENCE_REGIONS, ageRuleFor } from "../src/lib/residenceRegions.js";
 import { t } from "../src/lib/i18n/allLanguages.js";
 import { json, methodGuard } from "./_lib/http.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { verifiedLegalDeployment } from "./_lib/legalReleaseGate.js";
+import { decideLegalPath } from "../src/lib/legalReleaseGate.js";
+import { legalReleaseIO, loadLegalReleaseContext, verifiedLegalDeployment } from "./_lib/legalReleaseGate.js";
 
 // Public documents only: no invitation, account lookup or credential is needed.
 // Read text and versions from the same deployment, rather than combining a new
@@ -42,7 +43,19 @@ export default function handler(request, response) {
   if (methodGuard(request, ["GET"], () => json(response, 405, { error: "method-not-allowed" }))) return;
   if (request.query?.publication === "1") {
     const backend = resolveSupabaseBackend(request);
-    return verifiedLegalDeployment({ supabaseUrl: backend.url, serviceKey: backend.serviceRoleKey }).then((proof) =>
+    const config = { supabaseUrl: backend.url, serviceKey: backend.serviceRoleKey };
+    if (request.query.path === "demo-analytics-relay") {
+      const path = request.query.path;
+      const context = loadLegalReleaseContext(legalReleaseIO.root());
+      const gate = context.gatedPaths.find((entry) => entry.id === path && entry.kind === "collection");
+      const closed = () => json(response, 403, { error: "legal-release-unavailable" });
+      // The ordinary publication proof alone also covers older releases.
+      if (!gate || decideLegalPath(path, context).reason !== "release-not-live") return closed();
+      return verifiedLegalDeployment(config).then((deployment) =>
+        decideLegalPath(path, { ...context, deployment }).enabled
+          ? json(response, 200, { path, releaseId: gate.releaseId }) : closed());
+    }
+    return verifiedLegalDeployment(config).then((proof) =>
       json(response, proof ? 200 : 503, proof || { error: "legal-release-unavailable" }));
   }
   const language = request.query?.lang === "es" ? "es" : "en";

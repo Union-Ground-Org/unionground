@@ -6,6 +6,7 @@ import type { MobileSessionWriter } from './supabase';
 // bookAppointment). Role, chapter, MFA and slot rules stay in those RPCs.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppointmentDuration, AppointmentSlot, AppointmentType, AppointmentWindow } from '../lib/appointmentBooking';
+import { announceWorkChanged } from '../lib/workChanged';
 import { getSupabaseClient } from './supabase';
 
 function requireClient(): SupabaseClient {
@@ -84,6 +85,69 @@ export async function bookMobileAppointment(writer: MobileSessionWriter, input: 
     p_reason: 'general',
   });
   if (error) throw error;
+  announceWorkChanged();
+}
+
+// Record 14771: the person cancels their own appointment through the same
+// RPC the website calls (src/lib/memberApi.js cancelAppointment). The server
+// keeps every rule: only a confirmed appointment of the caller (or of their
+// steward) that has not ended, and it records who cancelled it.
+export async function cancelMobileAppointment(writer: MobileSessionWriter, appointmentId: string): Promise<void> {
+  const { error } = await (await writer.client()).rpc('cancel_appointment', { p_id: appointmentId });
+  if (error) throw error;
+  announceWorkChanged();
+}
+
+/**
+ * The ids of the person's own appointments that can still be cancelled
+ * (confirmed, not yet started), so the phone offers Cancel only on those; the
+ * list read also returns appointments the person attends as the steward.
+ */
+export async function loadMobileOwnAppointmentIDs(userId: string | null, now = Date.now()): Promise<Set<string>> {
+  if (!userId) return new Set();
+  const { data, error } = await requireClient().from('member_appointments')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('status', 'confirmed')
+    .gt('starts_at', new Date(now).toISOString())
+    .limit(100);
+  if (error) throw error;
+  return new Set((Array.isArray(data) ? data as Record<string, unknown>[] : [])
+    .map((row) => row.id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0));
+}
+
+/** The person's own booking, as the phone names it after an answer was lost. */
+export type OwnBooking = { stewardId: string; type: string; startsAt: string; endsAt: string };
+
+/**
+ * Record 16114: after a booking's answer was lost, whether it was made. Nobody
+ * holds two confirmed appointments at one time (member_appointments_member_no_overlap),
+ * and only a time the person was free is offered, so their own appointment at
+ * the time they chose is the one they just booked. Null: there is none.
+ */
+export async function findMobileOwnBooking(userId: string | null, startsAt: string): Promise<OwnBooking | null> {
+  if (!userId) throw new Error('No signed-in person to read one-on-ones for.');
+  const { data, error } = await requireClient().from('member_appointments')
+    .select('steward_id,appointment_type,starts_at,ends_at')
+    .eq('user_id', userId)
+    .eq('status', 'confirmed')
+    .eq('starts_at', new Date(startsAt).toISOString())
+    .limit(1);
+  if (error) throw error;
+  if (!Array.isArray(data)) throw new Error('The one-on-ones could not be read.');
+  const row = data[0] as Record<string, unknown> | undefined;
+  return row ? { stewardId: String(row.steward_id ?? ''), type: String(row.appointment_type ?? ''), startsAt: String(row.starts_at), endsAt: String(row.ends_at) } : null;
+}
+
+export type AppointmentCancelRefusal = 'signin' | 'ended' | 'unavailable' | 'unconfirmed';
+
+/** A definite server refusal changed nothing; any other failure may have landed without a reply. */
+export function appointmentCancelRefusal(error: unknown): AppointmentCancelRefusal {
+  const reply = error as RpcFailure;
+  if (reply?.code === '42501') return 'signin';
+  if (reply?.code === '22023') return /already ended/i.test(reply.message ?? '') ? 'ended' : 'unavailable';
+  return 'unconfirmed';
 }
 
 /** 42501 is the RPCs' "not allowed for this account" refusal. */

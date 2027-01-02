@@ -1,15 +1,16 @@
+import { languageOrDefault } from "./_lib/languageCopy.js";
 import { randomUUID } from "node:crypto";
 import { recordAccountMailFailure } from "./_lib/accountMailAlerts.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { serverBrandName } from "./_lib/brand.js";
-import { authenticate, bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { authenticateCaller, bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import { authAdminHeaders, PASSWORD_ISSUED_KEY } from "./_lib/memberInvitations.js";
 import { authUserIsBanned, logoutAuthUser } from "./_lib/memberSigninRecovery.js";
 import { requestNetworkBucket } from "./_lib/networkAddress.js";
 import {
   normalizeResetEmail, openResetState, openResetTicket, RECOVERY_TOKEN, RESET_PASSWORD_MAX, RESET_PASSWORD_MIN,
   RESET_EMAIL_TIMEOUT_MS, resetAccountTag, resetLink, resetStateKey, resetTicketKey, sealResetState, sealResetTicket,
-  sendPasswordResetEmail, UUID,
+  sendPasswordResetEmail, usableResetOrigin, UUID,
 } from "./_lib/passwordReset.js";
 
 // Self-service password reset (REQ-UG-SELF-SERVICE-PASSWORD-RESET-20261006).
@@ -141,10 +142,12 @@ async function mintAndSend(config, email, locale, signal) {
   let sent = false;
   let cutShort = false;
   for (let attempt = 0; attempt < 2 && !sent && !signal.aborted; attempt += 1) {
-    sent = await sendPasswordResetEmail(message);
-    // The deadline aborts a send in flight, and the provider may still have
+    const outcome = await sendPasswordResetEmail(message);
+    sent = outcome === true;
+    // The deadline aborts a send in flight, and the helper's own time limit
+    // can cut it short before that; the provider may still have
     // taken it, so that outcome is unknown rather than failed.
-    cutShort = !sent && signal.aborted;
+    if (outcome === null || (!sent && signal.aborted)) cutShort = true;
   }
   if (sent) return;
   // Never log the address, token, link or provider response: the private
@@ -171,7 +174,7 @@ async function mintAndSendBy(config, email, locale, deadlineAt) {
 async function requestReset(config, request, body, deadlineAt) {
   const email = normalizeResetEmail(body.email);
   if (!email) return [200, { accepted: true }];
-  if (!config.resendKey || !config.from || !config.appOrigin) return [503, { error: "reset-unavailable" }];
+  if (!config.resendKey || !config.from || !usableResetOrigin(config.appOrigin)) return [503, { error: "reset-unavailable" }];
   try {
     // The network bucket first: a network already over its budget does not
     // also spend the address's budget.
@@ -180,7 +183,7 @@ async function requestReset(config, request, body, deadlineAt) {
   } catch {
     return [503, { error: "reset-unavailable" }];
   }
-  await mintAndSendBy(config, email, body.locale === "es" ? "es" : "en", deadlineAt);
+  await mintAndSendBy(config, email, languageOrDefault(body.locale), deadlineAt);
   return [200, { accepted: true }];
 }
 
@@ -710,11 +713,9 @@ export default async function handler(request, response) {
   }
   if (body.action === "account") {
     const token = bearerToken(request);
-    let user = null;
-    if (token) {
-      try { user = await authenticate(config.url, config.publishableKey, token); } catch { return secureJson(response, 503, { error: "reset-unavailable" }); }
-    }
-    const account = resetAccountTag(config.serviceKey, user?.id);
+    const caller = token ? await authenticateCaller(config.url, config.publishableKey, token) : null;
+    if (caller?.outcome === "unavailable") return secureJson(response, 503, { error: "reset-unavailable" });
+    const account = resetAccountTag(config.serviceKey, caller?.user?.id);
     return account ? secureJson(response, 200, { account }) : secureJson(response, 401, { error: "not-signed-in" });
   }
   return secureJson(response, 400, { error: "invalid-request" });

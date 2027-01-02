@@ -219,6 +219,103 @@ live("organization workload configuration on an owned disposable database", () =
     }
     return ids;
   }
+  // Pin only the clock and the release predicate inside this rolled-back fixture.
+  // Both public readers, placement, roles, chapter inheritance and RLS are real.
+  async function calendarFixture(zone) {
+    const source = (await c.query("select pg_get_functiondef('private.workload_calendar(text,text,integer)'::regprocedure) body")).rows[0].body;
+    await c.query(source.replace("pg_catalog.clock_timestamp()", "current_setting('proof.moment')::timestamptz"));
+    await c.query(`set local time zone 'UTC'; set local proof.released = 'off';
+      create or replace function private.group_time_zones_released(p_organization_id uuid)
+      returns boolean language sql stable security definer set search_path='' as $$
+        select p_organization_id = '${world.a.id}'::uuid and current_setting('proof.released')::boolean
+      $$`);
+    await c.query("update public.chapters set time_zone = null where id = $1", [world.a.chapter]);
+    await c.query("update public.organizations set time_zone = $1 where id = $2", [zone, world.a.id]);
+    await read(world.a.admin);
+    return cohortUsers();
+  }
+  async function observations(ids, at, value) {
+    await c.query(`insert into public.member_workload_logs(user_id,receipt_code,priority,created_at)
+      select id, left(md5(gen_random_uuid()::text),8), $2, $3 from unnest($1::uuid[]) id`, [ids, value, at]);
+  }
+  async function atMoment(at, weekly = false) {
+    await c.query("select set_config('proof.moment', $1, true)", [at]);
+    const result = await call(weekly ? "select public.get_steward_workload_intelligence(12) result"
+      : "select public.get_workload_stats() result", [], weekly ? world.a.steward : world.a.admin);
+    expect(result).toMatchObject({ ok: true });
+    return result.rows[0].result;
+  }
+  it("freezes a verified Eastern quarter, dates Berlin's adjustment and resumes after its DST boundary", async () => {
+    const ids = await calendarFixture("Europe/Berlin");
+    await observations(ids.slice(1), "2026-12-20T12:00Z", 7);
+    await observations([ids[0]], "2027-01-01T03:00Z", 7);
+    const old = await atMoment("2027-01-02T12:00Z");
+    expect(old).toMatchObject({ enoughData: true, period: "2026-Q4", submittersBand: "25-49" });
+    expect(old.categories[0].avg).toBe(7);
+    await observations(ids, "2027-01-01T04:59Z", 100);
+    await c.query("set local proof.released = 'on'");
+    expect((await atMoment("2027-01-03T12:00Z")).categories).toEqual(old.categories);
+    await observations(ids, "2027-01-01T05:00Z", 12);
+    await observations(ids, "2027-03-31T22:00Z", 3);
+    const adjusted = await atMoment("2027-03-31T22:00Z");
+    expect(adjusted).toMatchObject({ enoughData: false, comparable: false, adjusted: {
+      startsAt: old.endsAt, endsAt: "2027-03-31T22:00:00+00:00", timeZone: "Europe/Berlin", submittersBand: "25-49" } });
+    expect(adjusted.categories).toBeUndefined();
+    const next = await atMoment("2027-06-30T22:00Z");
+    expect(next).toMatchObject({ period: "2027-Q2", comparable: true, startsAt: adjusted.adjusted.endsAt });
+    expect(next.categories[0].avg).toBe(3);
+    await c.query("insert into public.organization_setting_values(organization_id,setting_key,value) values ($1,'limits.analytics.anonymity_floor','40'::jsonb)", [world.a.id]);
+    expect(await atMoment("2027-07-01T12:00Z")).toMatchObject({ enoughData: false, reason: "anonymity_floor", minSubmitters: 40 });
+    await c.query("set local proof.released = 'off'");
+    expect((await atMoment("2027-07-02T12:00Z")).reason).toBe("history_unavailable");
+  });
+  it("never reopens a withheld bridge, even with a late 25th person, and honors reader boundaries", async () => {
+    const ids = await calendarFixture("Europe/Berlin");
+    await c.query("set local proof.released = 'on'");
+    const weekly = "select public.get_steward_workload_intelligence(12)";
+    expect(await call(weekly, [], world.a.member)).toMatchObject({ ok: false, code: "42501" });
+    expect(await call("select public.get_workload_stats()")).toMatchObject({ ok: false, code: "42501" });
+    expect(await call("select * from private.workload_report_periods", [], world.a.admin)).toMatchObject({ ok: false, code: "42501" });
+    expect((await atMoment("2027-01-02T12:00Z")).reason).toBe("history_unavailable");
+    await observations(ids.slice(1), "2027-01-05T12:00Z", 6);
+    await observations(ids.slice(1), "2027-02-05T12:00Z", 8);
+    expect(await atMoment("2027-04-02T00:00Z")).toMatchObject({ reason: "anonymity_floor", adjusted: null });
+    await observations(ids, "2027-02-06T12:00Z", 8);
+    expect(await atMoment("2027-04-05T00:00Z")).toMatchObject({ reason: "anonymity_floor", adjusted: null });
+  });
+  it("fences uncertain open weeks; restarts on inherited and explicit changes without mixing any adjustments", async () => {
+    const ids = await calendarFixture("Europe/London");
+    await c.query("set local proof.released = 'on'");
+    await observations(ids, "2027-01-03T12:00Z", 90);
+    await observations(ids, "2027-01-04T12:00Z", 100);
+    expect(await atMoment("2027-01-05T00:00Z", true)).toMatchObject({ reason: "history_unavailable", eligibleWeeks: 0 });
+    const week = (at) => atMoment(at, true);
+    await observations(ids, "2027-01-18T00:00Z", 5);
+    await observations(ids, "2027-01-25T00:00Z", 15);
+    expect(await week("2027-01-31T12:00Z")).toMatchObject({ available: false, eligibleWeeks: 1 });
+    const initial = await week("2027-02-01T00:00Z");
+    expect(initial.categories[0]).toMatchObject({ points: 2, latest: 15, forecast4Weeks: 55 });
+    await observations(ids, "2027-01-31T12:00Z", 105);
+    await c.query("set local time zone 'Pacific/Chatham'");
+    expect((await week("2027-02-01T01:00Z")).categories).toEqual(initial.categories);
+    await c.query("update public.organizations set time_zone='America/Los_Angeles' where id=$1", [world.a.id]);
+    await observations(ids, "2027-02-01T00:00Z", 145);
+    expect(await week("2027-02-01T08:00Z")).toMatchObject({ available: false, eligibleWeeks: 0 });
+    const bridge = await week("2027-02-08T08:00Z");
+    expect(bridge).toMatchObject({ available: false, eligibleWeeks: 0, adjusted: { comparable: false, submittersBand: "25-49" } });
+    expect(Date.parse(bridge.adjusted.startsAt)).toBe(Date.parse("2027-02-01T00:00Z"));
+    expect(Date.parse(bridge.adjusted.endsAt)).toBe(Date.parse("2027-02-08T08:00Z"));
+    await observations(ids, "2027-02-08T08:00Z", 10);
+    await observations(ids, "2027-02-15T08:00Z", 11);
+    expect(await week("2027-02-22T07:59Z")).toMatchObject({ available: false, eligibleWeeks: 1 });
+    const full = await week("2027-02-22T08:00Z");
+    expect(full.categories[0]).toMatchObject({ points: 2, latest: 11, forecast4Weeks: 15 });
+    await c.query("update public.chapters set time_zone='Europe/London' where id=$1", [world.a.chapter]);
+    expect(await week("2027-03-01T00:00Z")).toMatchObject({ available: false, eligibleWeeks: 0, adjusted: null });
+    const overlaps = await c.query(`select 1 from (select starts_at, lag(ends_at) over (order by end_on) prior
+      from private.workload_report_periods where chapter_id=$1 and cadence='week') r where starts_at <> prior`, [world.a.chapter]);
+    expect(overlaps.rows).toEqual([]);
+  });
   const measuredCounts = count => Object.fromEntries(defaultWorkloadDefinition().fields.filter(f => f.kind === 'category').map(f => [f.key, count]));
   function hiddenDefinition(keys, retired = false) {
     const d = defaultWorkloadDefinition();

@@ -2,7 +2,7 @@
 //
 // BUG-UG-CHAPTER-PRESIDENT-CANNOT-INVITE-20261003
 //
-// Owner decision, October 4, 2026: a chapter President may invite people into
+// A chapter President may invite people into
 // their own chapter only, as plain members. 20261004040000 admits the
 // chapter-scoped vp role at the invitation desk; an admin keeps every existing
 // right. Two fictional tenants (Harbor Workers Local 7, Ridge Transit Local 9);
@@ -55,7 +55,11 @@ describe("President own-chapter invitations (static)", () => {
     expect(gate).toMatchObject({ secdef: true, exec: "" });
     // Unit-required creation lives in the seven-argument core.
     const create = contract.functions.find((row) => row.sig.startsWith("public.create_member_invitation(") && row.sig.includes("p_unit_id uuid"));
-    expect(create.bodyContains).toContain("private.require_member_invitation_inviter_chapter()");
+    // #14661 (20261218279000): create goes through the manager gate, which
+    // calls this gate unchanged for an Admin or President.
+    expect(create.bodyContains).toContain("private.require_member_invitation_manager_chapter()");
+    const manager = contract.functions.find((row) => row.sig === "private.require_member_invitation_manager_chapter()");
+    expect(manager.bodyContains).toContain("return private.require_member_invitation_inviter_chapter();");
   });
 });
 
@@ -168,7 +172,8 @@ live("President own-chapter invitations on a disposable database", () => {
       expect(created.ok, created.message).toBe(true);
       expect(await row(created.value.invitationId)).toMatchObject({ chapter_id: t.hhs, initial_role: null });
       expect(listed.ok, listed.message).toBe(true);
-      expect(listed.value.chapters).toEqual([{ id: t.hhs, name: "HHS Chapter", grantsAccess: false }]);
+      // #15250 (20261220216000): the read says the President presides here.
+      expect(listed.value.chapters).toEqual([{ id: t.hhs, name: "HHS Chapter", grantsAccess: false, grantableRoles: [], presides: true }]);
       expect(listed.value.items.map((item) => item.id)).toEqual([created.value.invitationId]);
       expect(recorded.value).toEqual({ recorded: true });
       expect(resent.value).toMatchObject({ accepted: true, send: true, deliveryVersion: 2 });
@@ -177,6 +182,25 @@ live("President own-chapter invitations on a disposable database", () => {
     } finally {
       await client.query("rollback");
     }
+  });
+
+  it("returns the earlier invitation link with both permitted history rows", async () => {
+    await client.query("begin");
+    try {
+      const t = await tenants();
+      const president = await holder(t, "vp", t.hhs);
+      const earlier = randomUUID(); const latest = randomUUID();
+      await client.query(`insert into public.member_invitations(id,chapter_id,normalized_email,full_name,first_name,initials,kind,status,invited_by,created_at,expires_at,replaces_id,accepted_at)
+        values($1,$3,'earlier@example.invalid','History Person','History','HP','provision','expired',$4,now()-interval '2 days',now()-interval '1 day',null,null),
+              ($2,$3,'new-address@example.invalid','History Person','History','HP','provision','accepted',$4,now(),now()+interval '15 minutes',$1,now())`,
+      [earlier, latest, t.hhs, president]);
+      await actAs(president);
+      const listed = await list();
+      expect(listed.ok, listed.message).toBe(true);
+      expect(listed.value.items.map((item) => [item.id, item.replacesId, item.status])).toEqual([
+        [latest, earlier, "accepted"], [earlier, null, "expired"],
+      ]);
+    } finally { await client.query("rollback"); }
   });
 
   it("refuses a President any starting access, another chapter, another organization and the former-member path", async () => {
@@ -276,8 +300,9 @@ live("President own-chapter invitations on a disposable database", () => {
 
       expect(staff.ok, staff.message).toBe(true);
       expect(listed.value.chapters).toEqual([
-        { id: t.local, name: "Harbor Local", grantsAccess: true },
-        { id: t.hhs, name: "HHS Chapter", grantsAccess: true },
+        // #15250 (20261220216000): an Admin alone presides over neither.
+        { id: t.local, name: "Harbor Local", grantsAccess: true, grantableRoles: null, presides: false },
+        { id: t.hhs, name: "HHS Chapter", grantsAccess: true, grantableRoles: null, presides: false },
       ]);
     } finally {
       await client.query("rollback");

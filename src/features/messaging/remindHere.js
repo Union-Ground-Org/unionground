@@ -20,7 +20,7 @@ export async function createChannelHereReminder(client, { spaceId, remindAt, not
     p_note: note,
   });
   if (error) throw error;
-  if (!data || typeof data.id !== "string") throw new Error("Reminder was not confirmed.");
+  if (typeof data?.id !== "string" || !data.id.trim()) throw new Error("Reminder was not confirmed.");
   return { id: data.id, remindAt: String(data.remindAt ?? remindAt), coalesced: data.coalesced === true };
 }
 

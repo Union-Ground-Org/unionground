@@ -8,21 +8,22 @@ import { BRAND, OFFICIAL_MARK } from "../lib/brand.js";
 export const NEUTRAL_MARK_FILL = "#3f4a46";
 export const NEUTRAL_MARK_INK = "#ffffff";
 
-export function NeutralMark({ size = 34, initial = BRAND.initial }) {
+export function NeutralMark({ size = 34, initial = BRAND.initial, className = "" }) {
   return (
-    <svg className="brand-mark brand-mark--neutral" width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
+    <svg className={`brand-mark brand-mark--neutral ${className}`.trim()} width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
       <rect width="64" height="64" rx="15" fill={NEUTRAL_MARK_FILL} />
       <text x="32" y="43" textAnchor="middle" fontFamily="system-ui, -apple-system, 'Segoe UI', sans-serif" fontSize="30" fontWeight="700" fill={NEUTRAL_MARK_INK}>{initial}</text>
     </svg>
   );
 }
 
-export function BrandMark({ size = 34, variant = "tile" }) {
+// A caller that names a class decides in the stylesheet whether the mark shows.
+export function BrandMark({ size = 34, variant = "tile", className = "" }) {
   if (OFFICIAL_MARK) {
     const src = variant === "plain" ? OFFICIAL_MARK.plain : OFFICIAL_MARK.tile;
-    return <img className="brand-mark brand-mark--official" src={src} width={size} height={size} alt="" aria-hidden="true" style={{ display: "block" }} />;
+    return <img className={`brand-mark brand-mark--official ${className}`.trim()} src={src} width={size} height={size} alt="" aria-hidden="true" style={className ? undefined : { display: "block" }} />;
   }
-  return <NeutralMark size={size} />;
+  return <NeutralMark size={size} className={className} />;
 }
 
 // The wordmark: the official build keeps its accented first word; any other

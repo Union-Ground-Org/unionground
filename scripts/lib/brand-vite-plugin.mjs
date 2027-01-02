@@ -10,7 +10,7 @@
 //   official build only, the official mark as data URLs), and in an
 //   unbranded build rewrites "Union Ground" in the app's own modules,
 //   index.html, the public route documents, manifest.webmanifest, offline.html,
-//   404.html, robots.txt, sitemap.xml and sw.js to the build's name. "Based on Union
+//   robots.txt, sitemap.xml and sw.js to the build's name. "Based on Union
 //   Ground" (the NOTICE attribution) and "Union Ground LLC" stay as written.
 //   A production build then checks the output and fails if the name is left
 //   anywhere else.
@@ -50,7 +50,7 @@ export const OFFICIAL_REQUIRED_FILES = Object.freeze([
   ...new Set([...Object.values(OFFICIAL_MARK_FILES), ...Object.values(OFFICIAL_ICON_REPLACEMENTS)]),
 ]);
 // Public files that carry the product name as text.
-export const BRANDED_PUBLIC_TEXT_FILES = Object.freeze(["manifest.webmanifest", "offline.html", "404.html", "robots.txt", "sitemap.xml", "sw.js"]);
+export const BRANDED_PUBLIC_TEXT_FILES = Object.freeze(["manifest.webmanifest", "offline.html", "robots.txt", "sitemap.xml", "sw.js"]);
 
 const MODULE_PATTERN = /\.(?:[cm]?[jt]sx?|json)$/;
 const OUTPUT_TEXT_PATTERN = /\.(?:html|webmanifest|txt|js|mjs|css|json|xml|svg)$/;

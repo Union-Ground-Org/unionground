@@ -2,11 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from "react-dom";
 import { Search } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { OPEN_COMMAND_PALETTE_EVENT, commandMatches } from "../lib/commandPalette.js";
+import { OPEN_COMMAND_PALETTE_EVENT, attachCommandPalette, isCommandPaletteShortcut, matchingCommands } from "../lib/commandPalette.js";
+import { searchWordRank } from "../lib/featureSearchWords.js";
 import { keyboardShortcutsEnabled } from "../lib/keyboardShortcuts.js";
 import { registerEscapeLayer } from "../lib/escapeLayers.js";
 import { useModalIsolation } from "../lib/useModalIsolation.js";
 import { RailIcon } from "./RailIcons.jsx";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 const EMPTY_RESULTS = Object.freeze([]);
 // One keystroke must not be one round trip; the local commands and the
@@ -17,11 +20,9 @@ export const REMOTE_DEBOUNCE_MS = 200;
 // motion it closes at once.
 export const PALETTE_CLOSE_FADE_MS = 200;
 
-function reducedMotion() {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+const reducedMotion = () => prefersReducedMotion();
 
-export function CommandPalette({ sessionOperation = null, commands = [], searchResults = [], resolveSearchResults = null, resolveRemoteResults = null, onOpen = null }) {
+export function CommandPalette({ sessionOperation = null, commands = [], searchResults = [], resolveSearchResults = null, resolveWordPages = null, resolveRemoteResults = null, onOpen = null }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -48,6 +49,15 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
   const [leaving, setLeaving] = useState(null);
   const leaveTimerRef = useRef(0);
   useEffect(() => () => clearTimeout(leaveTimerRef.current), []);
+  // A shortcut or open request made while this code was still arriving.
+  useEffect(() => {
+    const { pending, detach } = attachCommandPalette();
+    if (pending) {
+      priorFocus.current = document.activeElement;
+      setOpen(true);
+    }
+    return detach;
+  }, []);
 
   const restoreFocus = useCallback(() => {
     setTimeout(() => {
@@ -62,8 +72,15 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
   }, [sessionOperation]);
 
   const resolvedSearchResults = useMemo(
-    () => resolveSearchResults?.(query) ?? searchResults,
-    [query, resolveSearchResults, searchResults],
+    () => {
+      const results = resolveSearchResults?.(query) ?? searchResults;
+      const wordPages = resolveWordPages?.(query, searchWordRank) ?? EMPTY_RESULTS;
+      if (!wordPages.length) return results;
+      // Pages stand together: found by name, then by a plain word.
+      const isPage = (item) => item.id.startsWith("result:page:");
+      return [...results.filter(isPage), ...wordPages, ...results.filter((item) => !isPage(item))];
+    },
+    [query, resolveSearchResults, resolveWordPages, searchResults],
   );
   // Server results are only the ones for the query on screen right now: a
   // slower earlier request must never paint over a faster later one.
@@ -73,12 +90,16 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
   const visible = useMemo(() => {
     const server = remoteResults;
     const serverIds = new Set(server.map((item) => item.id));
+    const matching = matchingCommands(commands, query, searchWordRank);
+    const listed = new Set(matching.map((command) => command.label));
     return [
-      ...commands.filter((command) => commandMatches(command, query)),
+      ...matching,
       // The server ranked these; its copy of a row the local index also found
       // wins, and both keep one entry.
       ...server,
-      ...resolvedSearchResults.filter((item) => !serverIds.has(item.id)),
+      // A page already listed as a command is not listed a second time.
+      ...resolvedSearchResults.filter((item) => !serverIds.has(item.id)
+        && !(item.id.startsWith("result:page:") && listed.has(item.label))),
     ];
   }, [commands, query, remoteResults, resolvedSearchResults]);
   // A projection or server reply can insert rows above the current command.
@@ -161,7 +182,7 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
 
   useEffect(() => {
     function onGlobalKey(event) {
-      if (event.key.toLocaleLowerCase() !== "k" || !(event.metaKey || event.ctrlKey)) return;
+      if (!isCommandPaletteShortcut(event)) return;
       // Off until the member turns Keyboard shortcuts on in Settings.
       if (!keyboardShortcutsEnabled()) return;
       event.preventDefault();
@@ -228,9 +249,10 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
         },
         // A failed server search is not a failed palette: the local commands
         // and the offline index are still exactly right.
-        // A refusal (a SQLSTATE code) keeps "No results."; a dropped search says so.
+        // The case RPC uses 42501 for an access refusal. Other database errors
+        // can mean the search failed and need the same retry as a dropped request.
         (error) => {
-          const refused = /^(22|23|42|P0)[0-9A-Z]{3}$/.test(String(error?.code ?? ""));
+          const refused = error?.code === "42501";
           if (stillCurrent()) setRemote({ query: trimmed, phase: refused ? "loaded" : "failed", results: EMPTY_RESULTS });
         },
       );
@@ -392,7 +414,7 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
           />
           <kbd>Esc</kbd>
         </label>
-        <p className="command-palette__empty" role="status" aria-live="polite">{statusText}</p>
+        <SpokenMessage className="command-palette__empty">{statusText}</SpokenMessage>
         {hydration === "error" && <div className="command-palette__empty" role="alert">
           <p>{t("command.loadFailed")}</p>
           <button className="dialog-primary" type="button" onClick={() => {
@@ -401,7 +423,7 @@ export function CommandPalette({ sessionOperation = null, commands = [], searchR
             inputRef.current?.focus();
           }}>{t("app.tryAgain")}</button>
         </div>}
-        {hydration !== "error" && remoteFailed && !visible.length && <div className="command-palette__empty" role="alert">
+        {hydration !== "error" && remoteFailed && <div className="command-palette__empty" role="alert">
           <p>{t("command.caseSearchFailed")}</p>
           <button className="dialog-primary" type="button" onClick={() => {
             setRemoteAttempt(value => value + 1);

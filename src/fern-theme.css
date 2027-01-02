@@ -1,0 +1,309 @@
+/* The workspace layout: shell gaps, rounded panels, the top bar and the phone
+   tabs of the signed-in app. Layout only: it sets no palette and no typeface,
+   which stay in sg-tokens.css and styles.css. */
+.fern-topbar {
+  border-radius: var(--fern-panel-corner);
+  background: var(--canvas);
+}
+
+/* this theme takes the top bar and phone tabs; card corner is the theme's radius.card.
+   the workspace layout's layouts fill with --fern-primary; in this theme that is the flat brand green. */
+.sg-app[data-workspace-theme="union-ground"] {
+  --fern-shell-gap: 14px;
+  --fern-panel-corner: var(--sg-radius-card);
+  --fern-primary: var(--sg-light-brand);
+  --fern-primary-hover: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-workspace-theme="union-ground"]:not(.ugalt) .fern-topbar {
+  margin: var(--fern-shell-gap) 28px var(--fern-shell-gap);
+}
+
+.fern-topbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--fern-shell-gap);
+  padding: 10px 14px;
+}
+
+.fern-topbar button {
+  position: relative;
+  display: inline-flex;
+  min-height: 48px;
+  min-width: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 0;
+  border-radius: var(--sg-radius-pill);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.fern-topbar button:hover {
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+}
+
+.fern-topbar .fern-topbar__search {
+  width: min(100%, 380px);
+  min-width: 0;
+  justify-content: flex-start;
+  margin-inline-end: auto;
+  padding-inline: 16px;
+  color: var(--muted-foreground);
+}
+
+.fern-topbar svg {
+  flex: none;
+}
+
+.fern-topbar kbd {
+  margin-inline-start: auto;
+  font-size: 11px;
+}
+
+.fern-topbar__dot {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 11px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--destructive);
+}
+
+.fern-topbar .fern-topbar__profile {
+  min-width: 0;
+  padding: 4px 12px 4px 4px;
+}
+
+.fern-topbar__initials {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.fern-topbar__name {
+  overflow-wrap: break-word;
+  text-align: start;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* The alternate shell's side-panel rows are 48px and wrap long
+   labels in both looks. */
+.sg-app.ugalt[data-fern-layout] .ug-side-link {
+  min-height: 48px;
+}
+
+.sg-app.ugalt[data-fern-layout] .ug-side-link .ug-t {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 1081px) {
+
+  .sg-app.ugalt[data-fern-layout] .ug-hdr {
+    display: block;
+    position: relative;
+    padding: 0;
+    pointer-events: auto;
+  }
+
+  /* this theme's alternate shell keeps its own frame and side
+     panel; its top bar sits level with the panel's 14px top edge. */
+  .sg-app.ugalt[data-workspace-theme="union-ground"] .fern-topbar {
+    margin: 14px 14px var(--fern-shell-gap) 0;
+  }
+}
+
+@media (max-width: 767px) {
+
+  .sg-app[data-fern-layout]:not(.ugalt) .sg-shell-body:has(> main.app-column:not(.app-column--plane, .app-column--coordination)) > .fern-phone-tabs {
+    inset-inline: 8px max(8px, calc(100% - 472px));
+  }
+}
+
+/* Keep both shells' tab lists in their original frame and scroll context.
+   The alternate shell's floating tab bar is part of
+   the workspace layout's layout, so this theme has it too, as the classic shell's has since area 1. */
+.fern-phone-tabs,
+.sg-app.ugalt.ug-has-tabbar[data-fern-layout] .ug-tabbar {
+  position: fixed;
+  z-index: 40;
+  inset-inline: max(8px, calc((100% - 464px) / 2));
+  bottom: calc(8px + env(safe-area-inset-bottom));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 4px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--card);
+  box-shadow: var(--sg-shadow-pop);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.fern-phone-tabs {
+  display: grid;
+}
+
+.fern-phone-tabs > :is(a, button),
+.sg-app.ugalt[data-fern-layout] .ug-tab-item {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 48px;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--sg-radius-pill);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font: 650 11px/1.2 var(--sg-font-family-body);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.fern-phone-tabs > :is(a, button):hover,
+.sg-app.ugalt[data-fern-layout] .ug-tab-item:hover {
+  background: var(--muted);
+}
+
+.fern-phone-tabs > :is(a, button)[aria-current="page"],
+.sg-app.ugalt[data-fern-layout] .ug-tab-item:is([aria-current="page"], [aria-expanded="true"]) {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+
+.fern-phone-tabs sup {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: calc(50% + 7px);
+  min-width: 17px;
+  padding: 2px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 11px;
+}
+
+.sg-app[data-fern-phone-tabs] :is(.card-nav__skip--menu, .card-nav .home-orb) {
+  bottom: calc(72px + env(safe-area-inset-bottom));
+}
+
+html:has(.sg-app[data-fern-phone-tabs], .sg-app.ugalt.ug-has-tabbar[data-fern-layout]) {
+  --fern-phone-tab-clearance: calc(76px + env(safe-area-inset-bottom));
+}
+
+/* Page padding clears the last row; scroll padding also clears controls
+   brought to the bottom of the viewport while a form field has focus. */
+html:has(.sg-app[data-fern-phone-tabs] .fern-phone-tabs) {
+  scroll-padding-block-end: var(--fern-phone-tab-clearance, calc(76px + env(safe-area-inset-bottom)));
+}
+
+.sg-app[data-fern-phone-tabs] .app-column {
+  padding-bottom: var(--fern-phone-tab-clearance, calc(76px + env(safe-area-inset-bottom)));
+}
+
+@media (max-width: 760px) {
+  html:has(.sg-app.ugalt.ug-has-tabbar[data-fern-layout] .ug-tabbar) {
+    scroll-padding-block-end: var(--fern-phone-tab-clearance, calc(76px + env(safe-area-inset-bottom)));
+  }
+
+  .sg-app.ugalt.ug-has-tabbar[data-fern-layout] {
+    padding-bottom: var(--fern-phone-tab-clearance, calc(76px + env(safe-area-inset-bottom)));
+  }
+}
+
+/* The account hero's text column is layout, shared since
+   area 7 gave this theme the workspace layout's account hero; its heading size stays the workspace layout's type. */
+.sg-app.ugalt[data-fern-layout] .ug-alt-help-me .ug-alt-help-grow {
+  flex: 1 1 160px;
+}
+
+.sg-app[data-fern-layout] :is(.fern-topbar, .fern-phone-tabs) :focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: -3px;
+}
+
+.sg-app[data-fern-layout] .fern-phone-tabs [aria-current="page"]:focus-visible {
+  outline-color: var(--primary-foreground);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fern-heading-text {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    animation: fern-heading-rise var(--sg-motion-duration-moderate) var(--sg-motion-ease-emphasized);
+  }
+}
+
+/* A short fade and rise that never clips a word. */
+@keyframes fern-heading-rise {
+  from { opacity: 0; transform: translateY(0.3em); }
+}
+
+/* In this theme cards and
+   tiles take the package's light card line; each control re-points --border to
+   line-strong on itself, so every control edge drawn with var(--border) keeps 3:1.
+   Controls that are links or labels (section tabs, Member Support link buttons,
+   learning-period length options, xus and state-block link buttons, labels that
+   draw a checkbox, radio or file control's only edge) are named here by class,
+   and custom controls by their radio, checkbox or switch role.
+   Here, not in styles.css: only the signed-in app (lazy) needs it. */
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] { --border: var(--sg-light-line); }
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] input,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] select,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] textarea,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] button,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [role="button"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [role="combobox"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [role="textbox"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [contenteditable="true"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] canvas,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .sg-button,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .workspace-routed-tab,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .member-support-button,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .lp-length__option,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .xus-btn,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .state-block__action,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [role="radio"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [role="checkbox"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] [role="switch"],
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .xus-checkline,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .xus-ai-check,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .ohf-file,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .choice-form label,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .eng-options > label,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .eng-choice-row label,
+.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"] .inbox-composer-tools label { --border: var(--sg-light-line-strong); }
+
+/* A short
+   side column beside a long list stays in view while the list scrolls, and a
+   side column taller than the window moves above the list at full width.
+   src/lib/stickySideLayout.js measures and writes data-side-fit, and sets the
+   stacked state inline. */
+/* The side is as tall as its content in every state, so it is measured as
+   that and a stretched row never reads as a tall column. */
+.sg-app [data-sticky-side-layout] > .sticky-side-column { align-self: start; }
+.sg-app [data-sticky-side-layout][data-side-fit="stick"] > .sticky-side-column {
+  position: sticky;
+  top: var(--sg-space-s16);
+}

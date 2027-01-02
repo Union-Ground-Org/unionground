@@ -6,6 +6,7 @@ import type { MobileSessionWriter } from './supabase';
 // module only reads and saves the two switches.
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { attachBusinessRpcProvenance } from './businessWriters';
 import { getSupabaseClient } from './supabase';
 
 export type ChapterCaseRowTopic = { enabled: boolean; canChange: boolean };
@@ -40,8 +41,10 @@ export async function loadChapterCaseRowTopic(chapterID: string): Promise<Chapte
 }
 
 export async function saveChapterCaseRowTopic(writer: MobileSessionWriter, chapterID: string, enabled: boolean): Promise<void> {
-  const { error } = await (await writer.client()).rpc('set_chapter_case_row_topic', { p_chapter: chapterID, p_enabled: enabled });
-  if (error) throw error;
+  const { error, status }: { error: unknown; status: number } = await (await writer.client()).rpc(
+    'set_chapter_case_row_topic', { p_chapter: chapterID, p_enabled: enabled },
+  );
+  if (error) throw attachBusinessRpcProvenance(error, status);
 }
 
 export async function loadCaseRowTopic(caseID: string): Promise<CaseRowTopic> {
@@ -51,6 +54,8 @@ export async function loadCaseRowTopic(caseID: string): Promise<CaseRowTopic> {
 }
 
 export async function saveCaseRowTopic(writer: MobileSessionWriter, caseID: string, shown: boolean): Promise<void> {
-  const { error } = await (await writer.client()).rpc('set_case_row_topic', { p_case: caseID, p_shown: shown });
-  if (error) throw error;
+  const { error, status }: { error: unknown; status: number } = await (await writer.client()).rpc(
+    'set_case_row_topic', { p_case: caseID, p_shown: shown },
+  );
+  if (error) throw attachBusinessRpcProvenance(error, status);
 }

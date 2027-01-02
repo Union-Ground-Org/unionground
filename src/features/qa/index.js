@@ -67,4 +67,11 @@ export {
 
 export { createInMemoryQaStore, projectQaListItem } from "./store.js";
 export { createQaRpcAdapter, createQaStoreAdapter, isMissingQaRpcError } from "./adapter.js";
-export { qaFailureText, qaStatusLabel, qaText } from "./copy.js";
+export { qaFailureText, qaQuestionStatusLabel, qaStatusLabel, qaText } from "./copy.js";
+
+export {
+  QA_RETALIATION_GUIDE_ID,
+  QA_RETALIATION_GUIDE_NATIVE_ROUTE,
+  qaRetaliationGuide,
+  qaRetaliationGuideOpener,
+} from "./retaliationGuide.js";

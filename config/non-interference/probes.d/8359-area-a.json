@@ -1,0 +1,647 @@
+{
+  "note": "#8359 area A (organization, chapters, members and access). Each probe gives the arguments a permitted persona needs to get past the function's checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "add_chapter_health_coaching(p_chapter_id text, p_summary text, p_next_action text, p_attention_level text)": {
+      "reason": "A chapter leader records coaching on the caller's own chapter with a summary and an allowed attention level.",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_summary": "Fictional coaching summary",
+        "p_next_action": "Fictional next step",
+        "p_attention_level": "watch"
+      }
+    },
+    "authorize_organization_retention_run(p_run_id uuid, p_confirmation text)": {
+      "reason": "An organization admin authorizes the organization's previewed retention run with its exact confirmation (area A fixture).",
+      "arguments": {
+        "p_run_id": "@b8359a__previewRun",
+        "p_confirmation": "AUTHORIZE integration_job_history"
+      }
+    },
+    "begin_member_password_reissue(p_target_user uuid)": {
+      "reason": "An organization admin starts a password reissue for an active chapter member with no recovery in progress, distinct from the batch 26 sign-in retry target.",
+      "arguments": {
+        "p_target_user": "@b8359a__reissueTarget"
+      }
+    },
+    "begin_member_signin_recovery(p_target_user uuid, p_new_email_hash text, p_reason text)": {
+      "reason": "The administrator who started the batch 26 sign-in recovery of a member of the caller's chapter retries it with the same new address hash and reason.",
+      "arguments": {
+        "p_target_user": "@member_signin_recoveries__target",
+        "p_new_email_hash": "@member_signin_recoveries__hash",
+        "p_reason": "lost_inbox"
+      }
+    },
+    "commit_member_operations_import(p_batch_id uuid, p_idempotency_key uuid)": {
+      "reason": "An organization admin commits the organization's validated import batch (area A fixture).",
+      "arguments": {
+        "p_batch_id": "@b8359a__validatedBatch",
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a103"
+      }
+    },
+    "create_admin_chapter(p_id text, p_name text, p_region text, p_order_index integer)": {
+      "reason": "An organization admin creates a new chapter with a fresh id.",
+      "arguments": {
+        "p_id": "ni-8359-new-chapter",
+        "p_name": "Fictional New Chapter",
+        "p_region": null,
+        "p_order_index": null
+      }
+    },
+    "create_contract_clause(p_expected_organization_id uuid, p_article text, p_section text, p_category text, p_title text, p_summary text, p_full_text text, p_keywords text[], p_sort_order integer)": {
+      "reason": "Staff add a clause to the caller organization contract quick reference.",
+      "arguments": {
+        "p_expected_organization_id": "$organizationId",
+        "p_article": "Article 99",
+        "p_section": "99.1",
+        "p_category": "wages",
+        "p_title": "Fictional clause",
+        "p_summary": "Fictional clause summary",
+        "p_full_text": "Fictional clause text.",
+        "p_keywords": [
+          "fictional"
+        ],
+        "p_sort_order": 1
+      }
+    },
+    "create_member_contact_note(p_conversation_id uuid, p_note text, p_source_message_id uuid)": {
+      "reason": "A steward notes a contact on a member conversation the steward may message.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_note": "Fictional contact note",
+        "p_source_message_id": null
+      }
+    },
+    "delete_organization_analytics_layout(p_layout_id uuid, p_idempotency_key uuid)": {
+      "reason": "An organization admin deletes the organization layout they own (area A fixture) with a fresh idempotency key.",
+      "arguments": {
+        "p_layout_id": "@b8359a__layout",
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a101"
+      }
+    },
+    "execute_organization_merge_plan(p_plan_id uuid, p_expected_source_organization_id uuid, p_expected_target_organization_id uuid, p_idempotency_key uuid)": {
+      "reason": "An organization admin of the receiving organization executes an active merger plan from the batch 30 peer that has an approved match (area A fixture).",
+      "arguments": {
+        "p_plan_id": "@b8359a__mergePlan",
+        "p_expected_source_organization_id": "@b30__peer",
+        "p_expected_target_organization_id": "$organizationId",
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a104"
+      }
+    },
+    "execute_organization_retention_run(p_run_id uuid)": {
+      "reason": "An organization admin executes the organization's authorized retention run (area A fixture).",
+      "arguments": {
+        "p_run_id": "@b8359a__authorizedRun"
+      }
+    },
+    "fail_member_password_reissue(p_operation_id uuid, p_failure_code text)": {
+      "reason": "The administrator who started a password reissue in the caller's chapter records its delivery failure (area A fixture).",
+      "arguments": {
+        "p_operation_id": "@b8359a__reissue",
+        "p_failure_code": "provider_unavailable"
+      }
+    },
+    "finalize_member_password_reissue(p_operation_id uuid)": {
+      "reason": "The administrator who started a password reissue in the caller's chapter finalizes it once the target's provisioning names the operation (area A fixture).",
+      "arguments": {
+        "p_operation_id": "@b8359a__reissue"
+      }
+    },
+    "import_member_economics_items(p_bundle jsonb, p_expected_organization_id uuid, p_currency text)": {
+      "reason": "An organization admin imports a one-item member economics bundle with complete provenance into the caller's organization.",
+      "arguments": {
+        "p_bundle": "{\"format\":\"union-ground.member-economics/1\",\"items\":[{\"kind\":\"pay_by_title\",\"item_key\":\"ni-8359-import\",\"audience\":\"member\",\"as_of\":\"2026-11-01\",\"chapter_code\":\"\",\"payload\":{\"titles\":[]},\"source_records\":[],\"provenance\":{\"provenance_id\":\"prov-8359b00000000000000000000000000000000000000000000000000000000000\",\"source\":{\"url\":\"https://example.invalid/pay-by-title\",\"publisher\":\"Fictional Publisher\"},\"retrieved_at\":\"2026-11-01T00:00:00Z\",\"content_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"capture\":{\"method\":\"manual\"},\"as_of\":\"2026-11-01\",\"review\":{\"status\":\"reviewed\"},\"derived_from\":[]}}]}",
+        "p_expected_organization_id": "$organizationId",
+        "p_currency": "USD"
+      }
+    },
+    "issue_dues_assessment_batch(p_title text, p_description text, p_scope_kind text, p_chapter_id text, p_amount_cents integer, p_due_on date, p_preview_fingerprint text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "reason": "The all-hats administrator issues the organization assessment it just previewed, with the preview's fingerprint (area A fixture).",
+      "arguments": {
+        "p_title": "Fictional area A assessment",
+        "p_description": null,
+        "p_scope_kind": "organization",
+        "p_chapter_id": null,
+        "p_amount_cents": 1500,
+        "p_due_on": "2035-03-01",
+        "p_preview_fingerprint": "@b8359a__duesFingerprint",
+        "p_idempotency_key": "ni-8359-area-a-assessment",
+        "p_selected_hat": "admin",
+        "p_currency": "USD"
+      }
+    },
+    "notify_member_mfa_reset_incomplete(p_user_id uuid)": {
+      "reason": "An organization admin tells a member of the caller's chapter, whose two-step sign-in the caller just reset, that the reset did not finish (area A fixture).",
+      "arguments": {
+        "p_user_id": "@b8359a__resetTarget"
+      }
+    },
+    "preview_organization_retention_run(p_data_class text)": {
+      "reason": "An organization admin previews the retention run of a class the organization has a policy for (area A fixture).",
+      "arguments": {
+        "p_data_class": "integration_job_history"
+      }
+    },
+    "request_chapter_connection_handshake(p_selected_hat text, p_chapter_id text, p_target_chapter_id text, p_title text, p_purpose text, p_data_scope text, p_idempotency_key uuid)": {
+      "reason": "An organization admin, wearing the admin hat in the caller's own chapter, asks the organization's empty published third chapter for a handshake (area A fixture).",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_chapter_id": "$chapterId",
+        "p_target_chapter_id": "ni-8359-target",
+        "p_title": "Fictional training exchange",
+        "p_purpose": "Fictional public resources only",
+        "p_data_scope": "docs_only",
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a105"
+      }
+    },
+    "request_chapter_connection_setup(p_capability text, p_provider_label text)": {
+      "reason": "A chapter admin asks for an allowed connection on the caller's own chapter.",
+      "arguments": {
+        "p_capability": "sms",
+        "p_provider_label": "Fictional provider"
+      }
+    },
+    "request_chapter_union_org_binding(p_union_org_id text)": {
+      "reason": "A chapter admin asks to bind the chapter to the fixed public catalog office every world holds.",
+      "arguments": {
+        "p_union_org_id": "ni-batch26-office"
+      }
+    },
+    "request_filtered_organization_export(p_domains text[], p_format text, p_from timestamp with time zone, p_to timestamp with time zone, p_idempotency_key uuid)": {
+      "reason": "An organization admin asks for an allowed domain in an allowed format.",
+      "arguments": {
+        "p_domains": [
+          "tasks"
+        ],
+        "p_format": "csv",
+        "p_from": null,
+        "p_to": null,
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a003"
+      }
+    },
+    "request_organization_analytics_export(p_format text, p_snapshot_id uuid)": {
+      "reason": "An organization admin exports the analytics snapshot they read within the last day (area A fixture).",
+      "arguments": {
+        "p_format": "csv",
+        "p_snapshot_id": "@b8359a__snapshot"
+      }
+    },
+    "request_organization_job_retry(p_job_name text, p_run_id text)": {
+      "reason": "An organization admin asks to retry the failed product job run the harness seeds for batch 41.",
+      "arguments": {
+        "p_job_name": "task-maintenance-daily",
+        "p_run_id": "@b41__run"
+      }
+    },
+    "resend_member_invitation(p_invitation_id uuid, p_token_hash text)": {
+      "reason": "An organization admin resends the caller chapter's pending invitation with a new token hash.",
+      "arguments": {
+        "p_invitation_id": "@member_invitations",
+        "p_token_hash": "8359d00000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "review_organization_merge_match(p_plan_id uuid, p_source_user_id uuid, p_target_user_id uuid, p_decision text)": {
+      "reason": "An organization admin of the receiving organization approves the match of a member active in the source organization to the caller (area A fixture).",
+      "arguments": {
+        "p_plan_id": "@b8359a__mergePlan",
+        "p_source_user_id": "@b8359a__mergeSource",
+        "p_target_user_id": "$callerId",
+        "p_decision": "approved"
+      }
+    },
+    "revoke_member_chapter_membership(p_user_id uuid, p_chapter_id text)": {
+      "reason": "An organization admin removes an ordinary member from the caller's own chapter.",
+      "arguments": {
+        "p_user_id": "@b37__member",
+        "p_chapter_id": "$chapterId"
+      }
+    },
+    "save_chapter_budget(p_expected_org uuid, p_expected_chapter text, p_id uuid, p_revision integer, p_title text, p_period_start date, p_period_end date, p_notes text, p_items jsonb, p_currency text)": {
+      "reason": "An organization admin creates a one-line budget for the caller's own organization and chapter in its currency.",
+      "arguments": {
+        "p_expected_org": "$organizationId",
+        "p_expected_chapter": "$chapterId",
+        "p_id": null,
+        "p_revision": 0,
+        "p_title": "Fictional chapter budget",
+        "p_period_start": "2026-11-01",
+        "p_period_end": "2027-10-31",
+        "p_notes": "Fictional notes",
+        "p_items": "[{\"name\":\"Fictional supplies\",\"planned\":100,\"actual\":40}]",
+        "p_currency": "USD"
+      }
+    },
+    "save_member_emergency_checklist(p_scenario text, p_completed_steps integer[], p_notes text, p_idempotency_key uuid)": {
+      "reason": "A member saves their own checklist for an allowed scenario.",
+      "arguments": {
+        "p_scenario": "unsafe_work",
+        "p_completed_steps": [
+          0,
+          1
+        ],
+        "p_notes": "Fictional checklist notes",
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a001"
+      }
+    },
+    "save_organization_chart_node(p_selected_hat text, p_id uuid, p_chart_kind text, p_node_kind text, p_parent_id uuid, p_chapter_id text, p_label text, p_subtitle text, p_position_x integer, p_position_y integer, p_sort_order integer)": {
+      "reason": "An organization admin adds a root team node to the union chart.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_id": null,
+        "p_chart_kind": "union",
+        "p_node_kind": "team",
+        "p_parent_id": null,
+        "p_chapter_id": null,
+        "p_label": "Fictional team",
+        "p_subtitle": null,
+        "p_position_x": 0,
+        "p_position_y": 0,
+        "p_sort_order": 0
+      }
+    },
+    "save_organization_relationship(p_selected_hat text, p_id uuid, p_source_user_id uuid, p_target_user_id uuid, p_relationship_kind text, p_strength integer)": {
+      "reason": "An organization admin records a new working relationship between another active member and the caller.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_id": null,
+        "p_source_user_id": "@b37__member",
+        "p_target_user_id": "$callerId",
+        "p_relationship_kind": "works_with",
+        "p_strength": 3
+      }
+    },
+    "send_member_resource(p_conversation_id uuid, p_document_id uuid, p_body text)": {
+      "reason": "A member shares a published chapter document they can read in their own conversation.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_document_id": "@b30__document",
+        "p_body": "Fictional resource note"
+      }
+    },
+    "set_group_time_zone(p_chapter_id text, p_unit_id uuid, p_time_zone text)": {
+      "reason": "With group time zones released, an organization admin sets the chapter's zone.",
+      "release": "features.governance.group_time_zones",
+      "arguments": {
+        "p_chapter_id": "$chapterId",
+        "p_unit_id": null,
+        "p_time_zone": "America/Chicago"
+      }
+    },
+    "set_member_economics_item_status(p_item_id uuid, p_status text, p_expected_organization_id uuid)": {
+      "reason": "An organization admin publishes the organization's draft member economics item (area A fixture).",
+      "arguments": {
+        "p_item_id": "@b8359a__econItem",
+        "p_status": "published",
+        "p_expected_organization_id": "$organizationId"
+      }
+    },
+    "set_organization_network_permission(p_network_record_id uuid, p_grantee_organization_id uuid, p_capability text, p_enabled boolean)": {
+      "reason": "An organization admin grants messaging to the partner on the organization's active network link, where both are active participants (area A fixture).",
+      "arguments": {
+        "p_network_record_id": "@b30__network",
+        "p_grantee_organization_id": "@b30__peer",
+        "p_capability": "message",
+        "p_enabled": true
+      }
+    },
+    "set_organization_setting(p_key text, p_value jsonb, p_expected_updated_at timestamp with time zone)": {
+      "reason": "An organization admin sets an allowed feature setting, as the reviewed update_organization_setting probe does.",
+      "arguments": {
+        "p_key": "features.ai_assistant.contextual_nudges",
+        "p_value": "false",
+        "p_expected_updated_at": null
+      }
+    },
+    "stage_member_operations_import(p_kind text, p_filename text, p_mapping jsonb, p_rows jsonb, p_idempotency_key uuid)": {
+      "reason": "An organization admin stages a one-row member import whose mapping and row use only allowed fields.",
+      "arguments": {
+        "p_kind": "member",
+        "p_filename": "fictional-members.csv",
+        "p_mapping": "{\"Email\":\"email\",\"Job title\":\"job_title\"}",
+        "p_rows": "[{\"email\":\"member@non-interference.invalid\",\"job_title\":\"Fictional steward\"}]",
+        "p_idempotency_key": "83590000-0000-4000-8000-00000000a102"
+      }
+    },
+    "submit_chapter_financial_request(p_org uuid, p_chapter text, p_subject uuid, p_kind text, p_title text, p_description text, p_amount numeric, p_currency text)": {
+      "reason": "An active chapter member files an expense for themself in their own organization and chapter, in the organization's currency.",
+      "arguments": {
+        "p_org": "$organizationId",
+        "p_chapter": "$chapterId",
+        "p_subject": "$callerId",
+        "p_kind": "expense",
+        "p_title": "Fictional meeting supplies",
+        "p_description": "Fictional receipts for meeting supplies",
+        "p_amount": 12.5,
+        "p_currency": "USD"
+      }
+    },
+    "submit_member_request(p_kind text, p_invitee_name text, p_invitee_email text, p_requested_role text, p_note text)": {
+      "reason": "An active member suggests an invitation with a valid name, email and role.",
+      "arguments": {
+        "p_kind": "invitation_suggestion",
+        "p_invitee_name": "Fictional Invitee",
+        "p_invitee_email": "invitee@non-interference.invalid",
+        "p_requested_role": "steward",
+        "p_note": null
+      }
+    },
+    "update_organization_label(p_key text, p_value text)": {
+      "reason": "An organization admin renames an allowed navigation label.",
+      "arguments": {
+        "p_key": "nav.home",
+        "p_value": "Home base"
+      }
+    },
+    "upsert_organization_integration(p_provider text, p_status text, p_account_owner text, p_allow_chapter_overrides boolean, p_allow_chapter_owned_accounts boolean, p_allowed_chapter_override_keys text[], p_default_settings jsonb, p_credential_ref text)": {
+      "reason": "An organization admin saves an allowed, disabled integration owned by the organization.",
+      "arguments": {
+        "p_provider": "google_drive",
+        "p_status": "disabled",
+        "p_account_owner": "organization",
+        "p_allow_chapter_overrides": false,
+        "p_allow_chapter_owned_accounts": false,
+        "p_allowed_chapter_override_keys": [],
+        "p_default_settings": "{}",
+        "p_credential_ref": null
+      }
+    },
+    "upsert_organization_retention_policy(p_data_class text, p_retention_days integer, p_execution_enabled boolean, p_confirmation text)": {
+      "reason": "An organization admin sets an in-range window for a supported data class without enabling execution.",
+      "arguments": {
+        "p_data_class": "organization_page_views",
+        "p_retention_days": 180,
+        "p_execution_enabled": false,
+        "p_confirmation": null
+      }
+    }
+  },
+  "stateControls": {
+    "add_chapter_health_coaching(p_chapter_id text, p_summary text, p_next_action text, p_attention_level text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "add_chapter_health_coaching needs a chapter leadership or organization admin role; the unit pair's one persona, the unit steward, holds neither (the chapter pair's stale president answers through its vice-president grant)"
+      }
+    },
+    "authorize_organization_retention_run(p_run_id uuid, p_confirmation text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call authorize_organization_retention_run; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call authorize_organization_retention_run; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "begin_member_password_reissue(p_target_user uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call begin_member_password_reissue; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call begin_member_password_reissue; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "begin_member_signin_recovery(p_target_user uuid, p_new_email_hash text, p_reason text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call begin_member_signin_recovery; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call begin_member_signin_recovery; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "commit_member_operations_import(p_batch_id uuid, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call commit_member_operations_import; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call commit_member_operations_import; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "create_admin_chapter(p_id text, p_name text, p_region text, p_order_index integer)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call create_admin_chapter; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call create_admin_chapter; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "create_contract_clause(p_expected_organization_id uuid, p_article text, p_section text, p_category text, p_title text, p_summary text, p_full_text text, p_keywords text[], p_sort_order integer)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call create_contract_clause; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call create_contract_clause; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "create_member_contact_note(p_conversation_id uuid, p_note text, p_source_message_id uuid)": {
+      "effect": "writes"
+    },
+    "delete_organization_analytics_layout(p_layout_id uuid, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call delete_organization_analytics_layout; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call delete_organization_analytics_layout; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "execute_organization_merge_plan(p_plan_id uuid, p_expected_source_organization_id uuid, p_expected_target_organization_id uuid, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call execute_organization_merge_plan; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call execute_organization_merge_plan; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "execute_organization_retention_run(p_run_id uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call execute_organization_retention_run; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call execute_organization_retention_run; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "fail_member_password_reissue(p_operation_id uuid, p_failure_code text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call fail_member_password_reissue; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call fail_member_password_reissue; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "finalize_member_password_reissue(p_operation_id uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call finalize_member_password_reissue; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call finalize_member_password_reissue; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "import_member_economics_items(p_bundle jsonb, p_expected_organization_id uuid, p_currency text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call import_member_economics_items; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call import_member_economics_items; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "issue_dues_assessment_batch(p_title text, p_description text, p_scope_kind text, p_chapter_id text, p_amount_cents integer, p_due_on date, p_preview_fingerprint text, p_idempotency_key text, p_selected_hat text, p_currency text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call issue_dues_assessment_batch; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call issue_dues_assessment_batch; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "notify_member_mfa_reset_incomplete(p_user_id uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call notify_member_mfa_reset_incomplete; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call notify_member_mfa_reset_incomplete; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "preview_organization_retention_run(p_data_class text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call preview_organization_retention_run; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call preview_organization_retention_run; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "request_chapter_connection_handshake(p_selected_hat text, p_chapter_id text, p_target_chapter_id text, p_title text, p_purpose text, p_data_scope text, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call request_chapter_connection_handshake; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call request_chapter_connection_handshake; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "request_chapter_connection_setup(p_capability text, p_provider_label text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call request_chapter_connection_setup; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call request_chapter_connection_setup; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "request_chapter_union_org_binding(p_union_org_id text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call request_chapter_union_org_binding; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call request_chapter_union_org_binding; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "request_filtered_organization_export(p_domains text[], p_format text, p_from timestamp with time zone, p_to timestamp with time zone, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call request_filtered_organization_export; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call request_filtered_organization_export; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "request_organization_analytics_export(p_format text, p_snapshot_id uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call request_organization_analytics_export; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call request_organization_analytics_export; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "request_organization_job_retry(p_job_name text, p_run_id text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call request_organization_job_retry; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call request_organization_job_retry; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "resend_member_invitation(p_invitation_id uuid, p_token_hash text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "resend_member_invitation needs a chapter leadership or organization admin role; the unit pair's one persona, the unit steward, holds neither (the chapter pair's stale president answers through its vice-president grant)"
+      }
+    },
+    "review_organization_merge_match(p_plan_id uuid, p_source_user_id uuid, p_target_user_id uuid, p_decision text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call review_organization_merge_match; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call review_organization_merge_match; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "revoke_member_chapter_membership(p_user_id uuid, p_chapter_id text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call revoke_member_chapter_membership; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call revoke_member_chapter_membership; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "save_chapter_budget(p_expected_org uuid, p_expected_chapter text, p_id uuid, p_revision integer, p_title text, p_period_start date, p_period_end date, p_notes text, p_items jsonb, p_currency text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "save_chapter_budget needs Admin or a Treasurer with the finance duty (#14851); the chapter pair's member, steward and coordinator hold neither, and its stale president only reads budgets",
+        "unit": "save_chapter_budget needs Admin or a Treasurer with the finance duty (#14851); the unit pair's one persona, the unit steward, holds neither"
+      }
+    },
+    "save_member_emergency_checklist(p_scenario text, p_completed_steps integer[], p_notes text, p_idempotency_key uuid)": {
+      "effect": "writes"
+    },
+    "save_organization_chart_node(p_selected_hat text, p_id uuid, p_chart_kind text, p_node_kind text, p_parent_id uuid, p_chapter_id text, p_label text, p_subtitle text, p_position_x integer, p_position_y integer, p_sort_order integer)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call save_organization_chart_node; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call save_organization_chart_node; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "save_organization_relationship(p_selected_hat text, p_id uuid, p_source_user_id uuid, p_target_user_id uuid, p_relationship_kind text, p_strength integer)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call save_organization_relationship; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call save_organization_relationship; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "send_member_resource(p_conversation_id uuid, p_document_id uuid, p_body text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "unit": "only the member who owns the conversation sends a resource into it; the unit pair's one persona, the unit steward, owns no conversation the probe names"
+      }
+    },
+    "set_group_time_zone(p_chapter_id text, p_unit_id uuid, p_time_zone text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call set_group_time_zone; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call set_group_time_zone; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "set_member_economics_item_status(p_item_id uuid, p_status text, p_expected_organization_id uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call set_member_economics_item_status; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call set_member_economics_item_status; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "set_organization_network_permission(p_network_record_id uuid, p_grantee_organization_id uuid, p_capability text, p_enabled boolean)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call set_organization_network_permission; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call set_organization_network_permission; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "set_organization_setting(p_key text, p_value jsonb, p_expected_updated_at timestamp with time zone)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call set_organization_setting; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call set_organization_setting; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "stage_member_operations_import(p_kind text, p_filename text, p_mapping jsonb, p_rows jsonb, p_idempotency_key uuid)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call stage_member_operations_import; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call stage_member_operations_import; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "submit_chapter_financial_request(p_org uuid, p_chapter text, p_subject uuid, p_kind text, p_title text, p_description text, p_amount numeric, p_currency text)": {
+      "effect": "writes"
+    },
+    "submit_member_request(p_kind text, p_invitee_name text, p_invitee_email text, p_requested_role text, p_note text)": {
+      "effect": "writes"
+    },
+    "update_organization_label(p_key text, p_value text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call update_organization_label; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call update_organization_label; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "upsert_organization_integration(p_provider text, p_status text, p_account_owner text, p_allow_chapter_overrides boolean, p_allow_chapter_owned_accounts boolean, p_allowed_chapter_override_keys text[], p_default_settings jsonb, p_credential_ref text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call upsert_organization_integration; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call upsert_organization_integration; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    },
+    "upsert_organization_retention_policy(p_data_class text, p_retention_days integer, p_execution_enabled boolean, p_confirmation text)": {
+      "effect": "writes",
+      "refusedPairs": {
+        "chapter": "only an organization administrator may call upsert_organization_retention_policy; the chapter pair's member, steward, coordinator and stale president hold no organization admin role",
+        "unit": "only an organization administrator may call upsert_organization_retention_policy; the unit pair's one persona, the unit steward, holds no organization admin role"
+      }
+    }
+  }
+}

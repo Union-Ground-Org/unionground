@@ -317,15 +317,49 @@ export function signOutFailureMessage(
   const thisDevice = options.scope === 'global'
     ? ' To sign out of this device alone, use Sign out near the top of Account, then Confirm sign out.'
     : '';
+  // #16275: the page comes back from under the cover, so the person reads
+  // first that this phone is still signed in. Not after a failure of the phone
+  // itself: the session may be over then.
+  const stays = options.scope === 'global' ? '' : 'You are still signed in on this phone. ';
   if (kind === 'service') {
-    return `${opening} because the service refused the request, not because of your connection. ${notifications}; try again shortly, and tell your campaign administrator if it keeps happening.${thisDevice}`;
+    return `${stays}${opening} because the service refused the request, not because of your connection. ${notifications}; try again shortly, and tell your campaign Admin if it keeps happening.${thisDevice}`;
   }
   if (kind === 'local') {
     // A device-side step failed. Reconnecting will not help, and it is not the
     // service's fault, so this copy blames neither — it asks for a retry.
     return `${opening} because this device could not finish clearing your session, not because of the service or your connection. ${notifications}; try again shortly.${thisDevice}`;
   }
-  return `${opening}. ${notifications}; reconnect and finish signing out.${thisDevice}`;
+  return `${stays}${opening}. ${notifications}; reconnect and finish signing out.${thisDevice}`;
+}
+
+/**
+ * #16924: the phone's own files keep it signed in; the server was not asked yet.
+ * A file that is only being opened never does: sign-out stops it. What is left is
+ * a file the person chose and has not sent, which only they may give up, a copy
+ * that would not go, and the check of files shared from other apps. Each says
+ * what helps. "Keep the app open" does not.
+ */
+export const SIGN_OUT_UNSENT_FILE_MESSAGE = 'You are still signed in, because a file you chose is not sent yet. Send it or discard it where you added it, then sign out. If it is stuck, close the app completely, open it again and sign out. The file is not kept then.';
+// A picker, a conversion or a CSV read has no Send and no Discard yet (#16989).
+export const SIGN_OUT_FILE_BUSY_MESSAGE = 'You are still signed in, because a file or photo window is still open, or this phone is still preparing what you chose there. Close that window or wait until it is done, then sign out. If it is stuck, close the app completely, open it again and sign out. The file is not kept then.';
+export const SIGN_OUT_FILE_CHECK_MESSAGE = 'You are still signed in, because the check for temporary files on this phone did not finish. Sign out again. If it happens again, close the app completely, open it again and sign out.';
+export const SIGN_OUT_FILE_COPY_MESSAGE = 'You are still signed in, because a temporary copy of a file could not be deleted from this phone. Close the app completely, open it again and sign out.';
+export const SIGN_OUT_SHARED_FILES_MESSAGE = 'You are still signed in, because the check for files you shared to Union Ground from other apps did not finish. Check your connection and sign out again. If it happens again, close the app completely, open it again and sign out.';
+// The same when the phone itself is what failed: a better connection would not help (#16797).
+export const SIGN_OUT_SHARED_FILES_ON_PHONE_MESSAGE = 'You are still signed in because the check for files you shared to Union Ground from other apps did not finish. Sign out again. If it happens again, close the app completely, open it again and sign out.';
+// A sign-out deadline is tagged transport even if it expires during local work.
+export type RecoveryRequestPhase = 'local' | 'waiting' | 'no-answer';
+export type RecoveryRequestObserver = (phase: RecoveryRequestPhase) => void;
+export function signOutFilesMessage(
+  step: 'purge-attachment-cache' | 'pending-share-upload' | 'pending-share-staging', error: unknown, phase: RecoveryRequestPhase = 'local',
+): string {
+  if (step !== 'purge-attachment-cache') {
+    const noAnswer = phase === 'no-answer' || (phase === 'waiting' && readField(error, PROVENANCE_TAG) === 'transport');
+    return noAnswer ? SIGN_OUT_SHARED_FILES_MESSAGE : SIGN_OUT_SHARED_FILES_ON_PHONE_MESSAGE;
+  }
+  if (readField(error, 'unsentFile') === true) return SIGN_OUT_UNSENT_FILE_MESSAGE;
+  if (readField(error, 'fileBusy') === true) return SIGN_OUT_FILE_BUSY_MESSAGE;
+  return readField(error, 'deletionFailed') === true ? SIGN_OUT_FILE_COPY_MESSAGE : SIGN_OUT_FILE_CHECK_MESSAGE;
 }
 
 /**
@@ -355,7 +389,7 @@ export const GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE = 'Sign out everywhere is incomp
  * instead of silence
  * (SEC-UG-FAILED-SIGN-OUT-EVERYWHERE-END-SIGN-SCREEN-WARNING-20261013).
  */
-const GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP = 'Sign out everywhere did not finish and your other devices may still be signed in. Sign back in and use Sign out everywhere in Account > Sessions to finish signing out of them.';
+export const GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP = 'Sign out everywhere did not finish and your other devices may still be signed in. Sign back in and use Sign out everywhere in Account > Sessions to finish signing out of them.';
 export const GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE = `This device is signed out, but ${GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP}`;
 
 /**
@@ -366,8 +400,29 @@ export const GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE = `This device is sig
  * provider holds separately and this function appends to whatever cleanup
  * notice is current. Nothing a cleanup retry writes or clears can drop it.
  */
-export function globalSignOutIncompleteSignedOutMessage(cleanupNotice: string | null): string {
+export function globalSignOutIncompleteSignedOutMessage(
+  cleanupNotice: string | null,
+  translate?: (text: string) => string,
+): string {
+  const tr = translate ?? ((text: string) => text);
   return cleanupNotice
-    ? `${cleanupNotice} ${GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP}`
-    : GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE;
+    ? `${tr(cleanupNotice)} ${tr(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP)}`
+    : tr(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE);
+}
+
+/**
+ * Translate a sign-out error or composed cleanup + global-incomplete warning
+ * sentence by sentence so dynamic compositions never miss the catalogue.
+ */
+export function localizeSignOutMessage(
+  message: string,
+  translate: (text: string) => string,
+): string {
+  if (message === GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_MESSAGE) return translate(message);
+  const suffix = ` ${GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP}`;
+  if (message.endsWith(suffix)) {
+    const prefix = message.slice(0, -suffix.length);
+    if (prefix) return `${translate(prefix)} ${translate(GLOBAL_SIGN_OUT_INCOMPLETE_SIGNED_OUT_FOLLOW_UP)}`;
+  }
+  return translate(message);
 }

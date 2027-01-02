@@ -36,7 +36,7 @@ const { addIosShortcutRegistration, addIosShortcutResources, writeAndroidShortcu
     project: unknown,
     options: { projectName: string; supportingDirectory: string },
   ) => unknown;
-  writeAndroidShortcutResources: (resourceRoot: string, applicationId: string) => void;
+  writeAndroidShortcutResources: (resourceRoot: string, applicationId: string, scheme: string) => void;
 };
 const xcode = require('xcode') as {
   project: (path: string) => {
@@ -262,7 +262,7 @@ describe('native OS quick actions', () => {
   it('generates identical generic destinations for Android and iOS', () => {
     for (const identifier of NATIVE_QUICK_ACTION_IDS) {
       expect(pluginSource).toContain(`android:shortcutId="open_${identifier}"`);
-      expect(pluginSource).toContain(`android:data="unionground://os-quick-action/${identifier}"`);
+      expect(pluginSource).toContain(`android:data="\${scheme}://os-quick-action/${identifier}"`);
       expect(intentSource).toContain(`quickActionIdentifier = "${identifier}"`);
     }
     expect(pluginSource.match(/<shortcut android:shortcutId=/g)).toHaveLength(4);
@@ -272,7 +272,7 @@ describe('native OS quick actions', () => {
   it('generates localized English-default and Spanish Android shortcut labels', () => {
     const temporaryRoot = mkdtempSync(join(tmpdir(), 'union-ground-android-shortcuts-'));
     try {
-      writeAndroidShortcutResources(temporaryRoot, 'org.example.unionground');
+      writeAndroidShortcutResources(temporaryRoot, 'org.example.unionground', 'harborworkspace');
       const base = readFileSync(join(temporaryRoot, 'values/native_quick_action_strings.xml'), 'utf8');
       const spanish = readFileSync(join(temporaryRoot, 'values-es/native_quick_action_strings.xml'), 'utf8');
 
@@ -281,12 +281,14 @@ describe('native OS quick actions', () => {
       expect(spanish).toContain('<string name="quick_action_home_short">Inicio</string>');
       expect(spanish).toContain('<string name="quick_action_compass_long">Abrir la Guía</string>');
       expect(spanish).toContain('<string name="quick_action_messages_short">Mensajes</string>');
-      expect(spanish).toContain('<string name="quick_action_work_long">Abrir Trabajo</string>');
+      expect(spanish).toContain('<string name="quick_action_work_long">Abrir Mi trabajo</string>');
       const shortcuts = readFileSync(join(temporaryRoot, 'xml/shortcuts.xml'), 'utf8');
       expect(shortcuts).toContain('@string/quick_action_messages_short');
       expect(shortcuts.match(/android:targetClass="org\.example\.unionground\.MainActivity"/g)).toHaveLength(4);
-      expect(pluginSource).toContain('writeAndroidShortcutResources(resourceRoot, modConfig.android?.package);');
-      expect(() => writeAndroidShortcutResources(temporaryRoot, '')).toThrow(/application id/);
+      expect(shortcuts.match(/android:data="harborworkspace:\/\/os-quick-action\//g)).toHaveLength(4);
+      expect(pluginSource).toContain('writeAndroidShortcutResources(resourceRoot, modConfig.android?.package, [modConfig.scheme].flat()[0]);');
+      expect(() => writeAndroidShortcutResources(temporaryRoot, '', 'harborworkspace')).toThrow(/application id/);
+      expect(() => writeAndroidShortcutResources(temporaryRoot, 'org.example.unionground', '')).toThrow(/link scheme/);
     } finally {
       rmSync(temporaryRoot, { recursive: true, force: true });
     }
@@ -326,7 +328,7 @@ describe('native OS quick actions', () => {
       ['Home', 'home', 'Home'],
       ['Compass', 'compass', 'Guide'],
       ['Messages', 'messages', 'Messages'],
-      ['Work', 'work', 'Work'],
+      ['Work', 'work', 'My work'],
     ] as const) {
       const enumBody = intentSource.match(
         new RegExp(`enum UnionGround${name}Target: String, AppEnum \\{([\\s\\S]*?)\\n\\}`),
@@ -375,8 +377,8 @@ describe('native OS quick actions', () => {
       'Go to Guide in ${applicationName}',
       'Open Messages in ${applicationName}',
       'Go to Messages in ${applicationName}',
-      'Open ${applicationName} Work',
-      'Go to Work in ${applicationName}',
+      'Open ${applicationName} My work',
+      'Go to My work in ${applicationName}',
     ];
     const derivedSourcePhrases = extractSwiftShortcutPhrases(intentSource);
     expect(derivedSourcePhrases).toEqual(new Set(sourcePhrases));
@@ -403,20 +405,20 @@ describe('native OS quick actions', () => {
       'Union Ground Home destination',
       'Union Ground Guide destination',
       'Union Ground Messages destination',
-      'Union Ground Work destination',
+      'Union Ground My work destination',
       'Destination',
       'Home',
       'Guide',
       'Messages',
-      'Work',
+      'My work',
       'Open Home',
       'Open Guide',
       'Open Messages',
-      'Open Work',
+      'Open My work',
       'Open the Union Ground Home workspace.',
       'Open the Union Ground Guide workspace.',
       'Open the Union Ground Messages workspace.',
-      'Open the Union Ground Work workspace.',
+      'Open the Union Ground My work workspace.',
     ];
     const derivedIntentKeys = extractSwiftLocalizedIntentKeys(intentSource);
     expect(derivedIntentKeys).toEqual(new Set(localizedIntentKeys));

@@ -4,7 +4,7 @@
 // ended with an explicit sign-out now reopens on the sign-in card; a fresh
 // visit to / still gets the public landing page. Same App harness as
 // sign-out-lands-home.test.jsx.
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // This edition's public front door is LearnView at "/" (src/views/LearnView.jsx);
@@ -162,14 +162,32 @@ describe("sign-out lands on sign-in (#6578 finding 93)", () => {
     expect(screen.queryByText("Your requested page is waiting. Sign in and you’ll return there automatically.")).toBeNull();
   });
 
-  // This edition's member shell has no landing page of its own: the router
-  // (src/AppRouter.jsx) serves the Learn front door at "/" before the shell.
-  it("still opens a fresh visit to / on the public front door", async () => {
+  // #15724: a screen holding unsaved work may ask first; staying signs nobody out.
+  it("stays signed in when unsaved work turns the Sign out down, and signs out once it agrees", async () => {
+    window.history.replaceState({}, "", "/m/settings");
+    render(<App />);
+    const signOut = await screen.findByRole("button", { name: "Sign out" });
+    const stay = vi.fn((event) => event.preventDefault());
+    window.addEventListener("sg:before-sign-out", stay);
+    try {
+      await act(async () => { fireEvent.click(signOut); });
+      await settle();
+      expect(stay).toHaveBeenCalledTimes(1);
+      expect(window.location.pathname).toBe("/m/settings");
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    } finally {
+      window.removeEventListener("sg:before-sign-out", stay);
+    }
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });
+    await settle();
+    expect(screen.getByRole("heading", { name: "Sign in to Union Ground" })).toBeInTheDocument();
+  });
+
+  it("still opens a fresh visit to / on the public landing page", async () => {
     supabase.auth.getSession.mockResolvedValueOnce({ data: { session: null }, error: null });
     window.history.replaceState({}, "", "/");
     render(<RoutedApp />);
-    await settle();
-    expect(document.querySelector(LANDING)).not.toBeNull();
+    await waitFor(() => expect(document.querySelector(LANDING)).not.toBeNull());
     expect(screen.queryByRole("heading", { name: "Sign in to Union Ground" })).toBeNull();
   });
 });

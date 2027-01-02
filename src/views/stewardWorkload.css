@@ -1,0 +1,16 @@
+/* The steward workload panel.
+   A trend's two numbers stay on one line with even-width figures, and its
+   timing is the caption under them. "Assignment review" is titled at the
+   body size, above the 12.5px metric labels, not as a 13px footnote.
+   Loaded only with the steward desk. */
+.cwk-workload__trend .cwk-workload__value {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cwk-workload__rebalance .cwk-workload__section-title {
+  margin: 0 0 12px;
+  font-size: var(--sg-type-size-body);
+  font-weight: 800;
+  letter-spacing: var(--ug-fern-tight-tracking, -0.01em);
+  line-height: 1.3;
+}

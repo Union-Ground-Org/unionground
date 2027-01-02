@@ -463,7 +463,7 @@ function conversation(
   return { id, counterpartRole, stewardUserId, title, initials, createdAt: updatedAt, updatedAt, unreadCount, latestMessage };
 }
 
-// An authored multi-turn thread (owner feedback 2026-08-25: "messages should
+// An authored multi-turn thread ("messages should
 // be much more involved"). The script is [senderKind, senderName, body,
 // createdAt][]; the conversation summary derives from the last line so the
 // inbox preview and the thread can never disagree.
@@ -491,7 +491,7 @@ function storylineThread(
 }
 
 // Campaign activity: four years of dated campaign history for the Home feed
-// (owner feedback 2026-08-25: at least two pages of seeded content). Fully
+// (at least two pages of seeded content). Fully
 // deterministic — a fixed-seed PRNG over fixed month tables, nothing reads
 // the wall clock.
 export type PreviewActivityItem = {
@@ -1336,10 +1336,16 @@ const bundles: Record<PreviewHatKey, PreviewBundle> = {
 };
 
 const HISTORY_YEARS = [2025, 2024, 2023] as const;
+// #13254: a demo person is the grievant on at
+// most six grievances, every status counted. The member hat's cases are the
+// member's own, so its rolling history stops at six; staff hats' lists are the
+// cases they work, not their own grievances.
+const MEMBER_GRIEVANCE_CAP = 6;
 
 function withRollingHistory(bundle: PreviewBundle, key: PreviewHatKey): PreviewBundle {
   const role = hat(key).label;
-  const historyCases = HISTORY_YEARS.map((year, index) => caseItem(
+  const historyRoom = key === 'member' ? Math.max(0, MEMBER_GRIEVANCE_CAP - bundle.dashboard.cases.length) : HISTORY_YEARS.length;
+  const historyCases = HISTORY_YEARS.slice(0, historyRoom).map((year, index) => caseItem(
     `history-${key}-case-${year}`,
     `HCU-${String(year).slice(-2)}${index + 1}`,
     `${role} follow-up resolved`,
@@ -1356,7 +1362,8 @@ function withRollingHistory(bundle: PreviewBundle, key: PreviewHatKey): PreviewB
     'chapter',
     `${year}-08-18T16:00:00.000Z`,
     `${year}-08-18T16:00:00.000Z`,
-    `/issue/${historyCases[index]!.id}`,
+    // A year whose history case is past the member's cap opens the newest kept case instead.
+    `/issue/${(historyCases[index] ?? historyCases.at(-1) ?? bundle.dashboard.cases.at(-1)!).id}`,
   ));
   const historyConversations = HISTORY_YEARS.map((year) => conversation(
     `history-${key}-conversation-${year}`,

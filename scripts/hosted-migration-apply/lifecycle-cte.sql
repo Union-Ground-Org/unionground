@@ -22,20 +22,51 @@ with recursive roots as (
     from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ('public','private','auth') and p.prokind='f'
       and not exists (select 1 from pg_catalog.pg_depend d where d.classid='pg_proc'::regclass and d.objid=p.oid and d.deptype='e')
+  ), names as materialized (
+    select f.oid, f.object_name, f.object_name ~ '^[[:alnum:]_]+$' word_name from app_functions f
+  ), odd_names as materialized (
+    select oid, object_name from names where not word_name
+  ), rule_roots as materialized (
+    select definition from roots where kind='rule'
+  ), mentions as materialized (
+    -- One row per identifier: the functions whose text holds it and the
+    -- functions that bear it. Grouped, never joined function by function, so
+    -- no table statistics can bring that comparison back (#15779).
+    select array_agg(m.parent_oid) filter (where m.parent_oid is not null) parents,
+      array_agg(m.child_oid) filter (where m.child_oid is not null) children
+    from (
+      select ident.token collate "C" token, f.oid parent_oid, null::oid child_oid
+      from app_functions f cross join lateral pg_catalog.unnest(f.referenced_identifiers) ident(token)
+      union all
+      select n.object_name collate "C", null::oid, n.oid from names n where n.word_name
+    ) m
+    group by m.token
+    having pg_catalog.bool_or(m.parent_oid is not null) and pg_catalog.bool_or(m.child_oid is not null)
+  ), calls as materialized (
+    -- One row per calling function with everything its text names. The few
+    -- names that are not one word keep the original regular expression.
+    select e.parent_oid, array_agg(e.child_oid) children
+    from (
+      select parent.oid parent_oid, child.oid child_oid
+      from mentions m cross join lateral pg_catalog.unnest(m.parents) parent(oid)
+        cross join lateral pg_catalog.unnest(m.children) child(oid)
+      union all
+      select f.oid, o.oid from app_functions f join odd_names o on f.prosrc ~ ('\m' || o.object_name || '\M')
+    ) e
+    group by e.parent_oid
   ), reachable(oid) as (
-    select f.oid from app_functions f where exists (
-      select 1 from roots r where r.function_oid=f.oid
-        or (r.kind='rule' and r.definition ~ ('\m' || f.object_name || '\M'))
-    )
+    select n.oid from names n
+    where n.oid = any (array(select r.function_oid from roots r))
+      or exists (select 1 from rule_roots r where r.definition ~ ('\m' || n.object_name || '\M'))
     union
     select child.oid from reachable parent
-    join app_functions f on f.oid=parent.oid
-    join app_functions child on case when child.object_name ~ '^[[:alnum:]_]+$' then child.object_name = any(f.referenced_identifiers) else f.prosrc ~ ('\m' || child.object_name || '\M') end
+    join calls c on c.parent_oid=parent.oid
+    cross join lateral pg_catalog.unnest(c.children) child(oid)
   )
   select kind, schema_name, table_name, object_name, pg_catalog.md5(definition) from roots
   union all
   select 'function', f.schema_name, '', f.object_name || '(' || f.arguments || ')', pg_catalog.md5(f.definition)
-  from reachable join app_functions f on f.oid=reachable.oid
+  from app_functions f where f.oid = any (array(select reachable.oid from reachable))
 ),
 inlined_issues(schema_name,table_name,trigger_name,inventory_issue) as materialized (
 select coalesce(c.schema_name,r.schema_name), coalesce(c.table_name,r.table_name),

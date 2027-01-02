@@ -73,6 +73,12 @@ describe("vp overview tenant-scope migration", () => {
 // President desk showed "37930 of 12000 needed for quorum". The chapter-only
 // rule above still admitted every tenant's organization-wide ballots,
 // including quarantined ownerless ones. 20261005090000 adds the owner bound.
+// #12439: the last vote carries the ballot's Spanish title beside the stored one.
+it("adds only the ballot's Spanish title to the VP turnout", () => {
+  const latest = latestFnBody("public.get_vp_overview");
+  expect(latest).toMatch(/'title', b\.title,\s+'titleEs', b\.title_es,\s+'totalVotes', v\.n,\s+'quorumTarget', b\.quorum_target\)/);
+});
+
 describe("vp overview ballot organization scope migration", () => {
   const name = findMigrationName("vp_overview_ballot_organization_scope");
   const repair = stripComments(loadMigrationSql("vp_overview_ballot_organization_scope"));
@@ -116,9 +122,18 @@ describe("vp overview ballot organization scope migration", () => {
     // counts it on each case's own zone.  (20261124123000) counts members
     // and the trend over the Admin page's population and keeps upcoming events
     // to the caller's chapter.
-    // Gate round 1 of: join years before the first year shown count in it.
-    expect(entry).toMatchObject({ bodyMd5: "48e2b01322a1332aa2e0e9fb68f894af", sourceMd5: "0036c48f5809a7ca6db656e32a766f35" });
-    //  (20261108201000) replaces the per-case leadership wrapper with one caller gate.
+    // #9788: join years before the first year shown count in it.
+    // #9504 keeps the same scope and counts one marker per secret ballot.
+    // #12439 (20261205134343) adds the ballot's Spanish title to turnout as titleEs.
+    // #14656 (20261218192000) sends each overdue row as its reference, step and
+    // deadline only, with attentionTotal beside the list.
+    // #15823 (20261221067079) adds attentionQueue, all of those rows with the
+    // reviewed ones last, and counts a case overdue by its earliest open step too.
+    // #16232 (20261221067203) moves the rule for "reviewed" into one helper.
+    // #16420 (20261221067266) picks the latest vote by when it really ended, and
+    // #15869 (20261221067271) names the step of an overdue case.
+    expect(entry).toMatchObject({ bodyMd5: "def03f96fb7b06d161305ab1a4579f5b", sourceMd5: "c7ffa4244f7214c4dc20298b79334fc3" });
+    // #7577 (20261108201000) replaces the per-case leadership wrapper with one caller gate.
     expect(squash(latestFnBody("public.get_vp_overview"))).toContain("private.member_event_scope_allows");
     expect(squash(latestFnBody("public.get_vp_overview"))).not.toContain("private.chapter_case_leadership_readable");
     expect(entry.bodyContains).toEqual(expect.arrayContaining(["and b.organization_id = caller_org", "and organization_id = caller_org"]));
@@ -272,9 +287,9 @@ live("get_vp_overview never crosses the caller's tenant", () => {
     `, [wide.quarantinedSurvey, wide.foreignSurvey, base, id.orgB]);
     await client.query("set local session_replication_role = origin");
     await client.query(`
-      insert into public.member_ballots(id,title,closes_at,active,order_index,chapter_id,campaign_state,quorum_target)
-      values ($1,'Own ballot VPScope',now() - interval '2 minutes',false,$3,$4,'closed',10),
-             ($2,'Foreign ballot VPScope',now() - interval '1 minute',false,$3 - 1,$5,'closed',10)
+      insert into public.member_ballots(id,title,title_es,closes_at,active,order_index,chapter_id,campaign_state,quorum_target)
+      values ($1,'Own ballot VPScope','Votación propia VPScope',now() - interval '2 minutes',false,$3,$4,'closed',10),
+             ($2,'Foreign ballot VPScope','Votación ajena VPScope',now() - interval '1 minute',false,$3 - 1,$5,'closed',10)
     `, [ballot.a, ballot.b, base, chapterA, chapterB]);
     await client.query(`
       insert into public.member_surveys(id,title,closes_at,active,order_index,chapter_id,campaign_state)
@@ -289,6 +304,56 @@ live("get_vp_overview never crosses the caller's tenant", () => {
     await client.end();
   });
 
+  it("pages only the selected chapter's published history and leadership terms (#14680)", async () => {
+    // Seed several chapters before assuming a caller. The normal chapter
+    // stamp would otherwise replace the fixture keys with its own selection.
+    await client.query("reset role");
+    await client.query("set local session_replication_role = replica");
+    await client.query(`insert into public.chapter_records
+      (chapter_id, record_type, title, body, occurred_at, created_by, published_at, visibility, case_id)
+      values ($1,'decision','Ratified','Result',now(),$2,now(),'chapter',null),
+             ($1,'decision','Internal','Staff only',now(),$2,now(),'staff',null),
+             ($1,'decision','Case','Restricted',now(),$2,now(),'chapter',$5),
+             ($1,'member_contact','Private','Contact',now(),$2,now(),'staff',null),
+             ($3,'decision','Sibling','Other',now(),$2,now(),'chapter',null),
+             ($4,'decision','Foreign','Other',now(),$6,now(),'chapter',null)`,
+    [chapterA, id.vp, chapterA2, chapterB, id.caseA, id.ownerB]);
+    await client.query(`insert into public.chapter_records
+      (chapter_id, record_type, title, body, occurred_at, created_by, published_at)
+      select $1, 'milestone', 'Date ' || n, 'Charter', now(), $2, now() from generate_series(1,8) n`, [chapterA, id.vp]);
+    await client.query(`insert into public.chapter_documents
+      (chapter_id, document_type, title, status, created_by, published_at)
+      values ($1,'contract','Agreement','published',$2,now()), ($1,'contract','Draft','draft',$2,null),
+             ($1,'policy','Rules','published',$2,now()), ($3,'contract','Other','published',$2,now())`, [chapterA, id.vp, chapterA2]);
+    await client.query(`insert into public.organization_timeline_events
+      (organization_id, chapter_id, event_kind, title, effective_on, ended_on, created_by, updated_by,
+       amount_cents, amount_basis, source_label, source_as_of)
+      values ($1,$2,'leadership_term','First term','2020-01-01','2022-12-31',$3,$3,null,null,'Minutes',null),
+             ($1,$2,'payroll_snapshot','Pay','2021-01-01',null,$3,$3,100,'hourly','Pay',current_date),
+             ($1,$4,'leadership_term','Other','2021-01-01',null,$3,$3,null,null,null,null),
+             ($1,null,'leadership_term','Organization','2021-01-01',null,$3,$3,null,null,null,null)`,
+    [id.orgA, chapterA, id.vp, chapterA2]);
+    await client.query("set local session_replication_role = origin");
+    const read = (kind, offset = 0, chapter = chapterA, org = id.orgA) =>
+      attempt("select * from public.list_vp_chapter_history($1,$2,$3,$4)", [org, chapter, kind, offset]);
+    await act(id.vp, id.vpSession);
+    expect(await read("decision")).toMatchObject({ rows: [{ title: "Ratified", detail: "Result" }] });
+    expect(await read("contract")).toMatchObject({ rows: [{ title: "Agreement" }] });
+    expect(await read("leadership_term")).toMatchObject({ rows: [{ title: "First term", source_label: "Minutes", ended_on: "2022-12-31" }] });
+    const first = await read("milestone");
+    expect(first.rows).toHaveLength(7);
+    const second = await read("milestone", 6);
+    expect(second.rows).toHaveLength(2);
+    expect(second.rows[0]).toEqual(first.rows[6]);
+    expect(new Set([...first.rows, ...second.rows].map((row) => row.id)).size).toBe(8);
+    expect(await read("member_contact")).toMatchObject({ code: "22023" });
+    expect(await read("decision", -1)).toMatchObject({ code: "22023" });
+    expect(await read("decision", 0, chapterA2)).toMatchObject({ code: "42501" });
+    expect(await read("decision", 0, chapterA, id.orgB)).toMatchObject({ code: "42501" });
+    await act(id.ownerA, id.ownerASession);
+    expect(await read("milestone")).toMatchObject({ code: "42501" });
+  });
+
   it("shows an organization-granted VP none of another organization's rows", async () => {
     await act(id.vp, id.vpSession);
     const result = await overview();
@@ -296,10 +361,15 @@ live("get_vp_overview never crosses the caller's tenant", () => {
     for (const needle of B_TEXT) expect(text, `leaked ${needle}`).not.toContain(needle);
 
     expect(result.upcomingEvents.map((row) => row.id)).toEqual([ev.a]);
-    expect(result.turnout).toMatchObject({ title: "Own ballot VPScope" });
+    // #12439: the Spanish title of the caller's own ballot, never another chapter's.
+    expect(result.turnout).toMatchObject({ title: "Own ballot VPScope", titleEs: "Votación propia VPScope" });
+    expect(text).not.toContain("Votación ajena VPScope");
     expect(result.priorities.map((row) => row.id)).toContain(survey.a);
     expect(result.attention.map((row) => row.id)).toEqual([id.caseA]);
-    expect(result.attention[0].memberName).toBe("Own Owner VPScope");
+    // #14656: the overdue row names no member and no title. #15869: the step comes with its name.
+    expect(Object.keys(result.attention[0]).sort()).toEqual(["deadline", "id", "reference", "step", "stepName"]);
+    expect(result.attentionTotal).toBe(1);
+    expect(text).not.toContain("Own Owner VPScope");
     expect(result.activeGrievances).toBe(1);
   });
 
@@ -311,6 +381,32 @@ live("get_vp_overview never crosses the caller's tenant", () => {
     expect(text).not.toContain("12000");
     expect(result.turnout).toMatchObject({ title: "Own ballot VPScope", quorumTarget: 10 });
     expect(result.priorities.map((row) => row.id)).toEqual([survey.a]);
+  });
+
+  // #16420: the order the Advisor's overview uses (#16328).
+  it.each([
+    // Closed yesterday, planned for next week: it stood in front of the vote that ended two minutes ago.
+    ["a vote closed early does not stand in front of a newer one", [["Closed early yesterday", "1 day", "-7 days"]], "Own ballot VPScope"],
+    // Closed a moment ago, planned for tomorrow, beside one closed yesterday and planned for next week.
+    ["a vote closed early does not hide behind an older one", [["Closed early yesterday", "1 day", "-7 days"], ["Closed early just now", "10 seconds", "-1 day"]], "Closed early just now"],
+    // Taken down with no end so far: behind every vote that ended.
+    ["a vote without an end so far comes last", [["No end so far", null, "-7 days"]], "Own ballot VPScope"],
+  ])("picks the latest vote by when it really ended: %s", async (_what, votes, title) => {
+    await client.query("reset role");
+    await client.query("savepoint latest_vote");
+    try {
+      await client.query("set local session_replication_role = replica");
+      for (const [index, [name, closed, planned]] of votes.entries()) {
+        await client.query(`insert into public.member_ballots(id,title,closed_at,closes_at,active,order_index,chapter_id,campaign_state,quorum_target,organization_id)
+          values ($1,$2,now() - $3::interval,now() - $4::interval,false,-990000 - $5::int,$6,'closed',10,$7)`,
+        [`vpscope-bal-end-${index}-${tag}`, name, closed, planned, index, chapterA, id.orgA]);
+      }
+      await client.query("set local session_replication_role = origin");
+      await act(id.vp, id.vpSession);
+      expect((await overview()).turnout).toMatchObject({ title });
+    } finally {
+      await client.query("rollback to savepoint latest_vote");
+    }
   });
 
   it("never paints the caller's own cancelled event as upcoming", async () => {
@@ -358,7 +454,33 @@ live("get_vp_overview never crosses the caller's tenant", () => {
     expect(adminCount).toBe(4);
   });
 
-  // Gate round 1 of  (r1g1, r2g1): a join year before the first year
+  // #16168 (standard 2.11): the desk's two member figures are exact in a
+  // chapter of any size only because the same President reads every one of
+  // those people by name, with their join year, in the Member directory. If
+  // the two reads ever part, these figures need the small-group rule.
+  it("counts exactly the people and join years the same President reads in the Member directory", async () => {
+    await act(id.vp, id.vpSession);
+    const people = [];
+    let cursor = { name: null, id: null };
+    for (let pages = 0; cursor && pages < 10; pages += 1) {
+      const page = (await client.query(
+        "select public.get_admin_member_directory('', $1, $2::uuid, 2) as value", [cursor.name, cursor.id],
+      )).rows[0].value;
+      people.push(...page.items);
+      cursor = page.nextCursor;
+    }
+    expect(cursor).toBeNull();
+    const result = await overview();
+    const year = new Date().getUTCFullYear();
+    expect(result.memberCount).toBeLessThan(25);
+    expect(people.map((person) => [person.fullName, person.memberSince]).sort()).toEqual([
+      ["Admin VPScope", year - 1], ["No Year VPScope", null], ["Own Owner VPScope", year], ["VP VPScope", year - 3],
+    ]);
+    expect(new Set(people.map((person) => person.userId)).size).toBe(result.memberCount);
+    expect(people.filter((person) => person.memberSince === year)).toHaveLength(result.newThisYear);
+  });
+
+  // #9788: a join year before the first year
   // shown was dropped by the window, so a chapter whose members all joined
   // earlier had an empty trend beside a full member count.
   const withJoinYears = async (years, check) => {

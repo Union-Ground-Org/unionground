@@ -134,7 +134,7 @@ describe("Dues Stripe disconnect tenant audit migration", () => {
     );
   });
 
-  it("records the bounded failure class on the attention event", () => {
+  it("records the bounded failure class on the attention meeting", () => {
     const attention = complete.body.slice(complete.body.indexOf("audit_event := 'dues_stripe_disconnect_attention'"));
     expect(attention).toContain("'failureClass', nullif(pg_catalog.left(p_failure_class, 80), '')");
   });

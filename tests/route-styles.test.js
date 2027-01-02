@@ -90,24 +90,29 @@ const SINGLE_VIEW_SPLITS = {
     ".gapp-qr",
   ]],
   orgstructure: ["OrgStructureView", [
-    ".orgstructure-marker",
+    ".orgstructure .orgstructure-tree__row .orgstructure-tree__toggle",
+    ".orgstructure[data-mi1-surface] .orgstructure__search > :is(input, select)",
     ".orgstructure-markers",
     ".orgstructure-tree",
+    ".orgstructure-tree .orgstructure-tree .orgstructure-tree .orgstructure-tree .orgstructure-tree",
     ".orgstructure-tree__node",
     ".orgstructure-tree__node, .orgstructure-marker, .orgstructure-tree .orgstructure-tree",
+    '.orgstructure-tree__node[aria-pressed="true"]',
     ".orgstructure-tree__row",
     ".orgstructure-tree__row .orgstructure-tree__node",
     ".orgstructure-tree__spacer",
     ".orgstructure-tree__toggle",
     ".orgstructure__actions",
     ".orgstructure__controls",
+    ".orgstructure__controls",
     ".orgstructure__count",
-    ".orgstructure__detail-close",
     ".orgstructure__head",
     ".orgstructure__icon",
+    ".orgstructure__kinds",
     ".orgstructure__legend",
     ".orgstructure__note, .orgstructure__source",
     ".orgstructure__panel",
+    ".orgstructure__retry",
     ".orgstructure__search",
     ".orgstructure__status, .orgstructure__empty",
   ]],
@@ -117,6 +122,7 @@ const SINGLE_VIEW_SPLITS = {
     ".mforms-btn--primary",
     ".mforms-chip",
     ".mforms-draft",
+    ".mforms-draft--returned",
     ".mforms-grid",
     ".mforms-grid",
     ".mforms-svc",
@@ -128,7 +134,7 @@ const SINGLE_VIEW_SPLITS = {
 // Every source module naming each added shared namespace, including comments
 // and DOM queries: these all receive the sheet and must stay outside first paint.
 const SHARED_SPLIT_RENDERERS = {
-  mcases: ["src/views/CasesView.jsx"],
+  mcases: ["src/features/caseIntake/FiledAwayCases.jsx", "src/views/CasesView.jsx"],
   company: ["src/views/AboutView.jsx", "src/views/OperatorView.jsx"],
   "cdash": [
     "src/components/CaseDashboards.jsx",
@@ -140,6 +146,8 @@ const SHARED_SPLIT_RENDERERS = {
   ],
   "ach": [
     "src/components/StaffRoster.jsx",
+    "src/features/advisorLocal/AdvisorChapterCards.jsx",
+    "src/features/advisorLocal/AdvisorChapterPage.jsx",
     "src/features/analytics/ui/AnalyticsCoreDesk.jsx",
     "src/features/analytics/ui/AnalyticsParityPanels.jsx",
     "src/features/analytics/ui/MemberReportCard.jsx",
@@ -152,6 +160,7 @@ const SHARED_SPLIT_RENDERERS = {
     "src/views/StewardView.jsx"
   ],
   "cam": [
+    "src/features/elections/ArchivedCampaignDrafts.jsx",
     "src/features/elections/NominationsManager.jsx",
     "src/features/governance/OfficerRemovalEditor.jsx",
     "src/views/CampaignsView.jsx"
@@ -192,21 +201,14 @@ const SHARED_SPLIT_RENDERERS = {
   "cwk-contact": [
     "src/views/StewardView.jsx"
   ],
-  "screen-header": [
-    "src/components/Primitives.jsx"
-  ],
   "pkpi": [
-    "src/components/PlaneHeader.jsx",
-    "src/views/AdminView.jsx",
-    "src/views/CoordinatorView.jsx",
-    "src/views/StewardView.jsx",
-    "src/views/VpView.jsx"
+    "src/components/PlaneHeader.jsx"
   ],
   "chapter-appts": [
     "src/components/ChapterAppointmentsPanel.jsx"
   ],
   "form-filing": [
-    "src/components/FormFilingControls.jsx",
+    "src/components/FormFilingFields.jsx",
     "src/components/SignatureChoice.jsx",
     "src/components/SignatureKindNote.jsx",
     "src/components/SignaturePad.jsx",
@@ -334,6 +336,20 @@ function sourceFiles(directory) {
   });
 }
 
+// Ledger 1234: a plugin builds its route sheets by splitting src/styles.css,
+// about 2.5 s per new plugin on a loaded workstation, which pushed these cases
+// past their timeout when related runs share the machine. The cases that only
+// transform modules and load sheets share one configured plugin; the build
+// plugin's dev-server and bundle cases still make their own.
+let routePlugin = null;
+function sharedRoutePlugin() {
+  if (!routePlugin) {
+    routePlugin = routeStylesPlugin();
+    routePlugin.configResolved({ root: process.cwd() });
+  }
+  return routePlugin;
+}
+
 describe("the critical and route sheets", () => {
   it("keep every declaration of src/styles.css exactly once, with its selector, priority and at-rule wrappers", () => {
     const source = readFileSync("src/styles.css", "utf8");
@@ -344,7 +360,10 @@ describe("the critical and route sheets", () => {
   it("take each route's own rules out of the critical sheet", () => {
     for (const prefix of ROUTE_STYLE_PREFIXES) {
       const routeRules = rules(sheets[prefix]);
-      expect(routeRules.length, prefix).toBeGreaterThan(SINGLE_VIEW_SPLITS[prefix] || SHARED_SPLIT_RENDERERS[prefix] ? 0 : 5);
+      // #13177: the new form sheet keeps two workload rules critical to
+      // preserve the cascade. Five independent rules still split safely.
+      const minimum = prefix === "mwl" ? 4 : SINGLE_VIEW_SPLITS[prefix] || SHARED_SPLIT_RENDERERS[prefix] ? 0 : 5;
+      expect(routeRules.length, prefix).toBeGreaterThan(minimum);
       for (const rule of routeRules) expect(JSON.parse(rule)[1], prefix).toMatch(new RegExp(`\\.${prefix}(?:-|__)`));
       expect(new Set(rules(sheets.critical)).isDisjointFrom(new Set(routeRules))).toBe(true);
     }
@@ -365,8 +384,7 @@ describe("the critical and route sheets", () => {
   });
 
   it("delivers the Kanban family to the board, calendar, modal and shared task rows", () => {
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     for (const view of ["TasksView", "KanbanBoard", "KanbanCalendar", "TaskModal", "../components/TrackerRow"]) {
       const path = resolve("src/views", `${view}.jsx`);
       expect(plugin.transform(readFileSync(path, "utf8"), path).code).toContain('import "virtual:route-styles/kan.css";');
@@ -382,8 +400,7 @@ describe("the critical and route sheets", () => {
   });
 
   it("does not load the Kanban sheet for shell handlers that only query an already-rendered task view", () => {
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     for (const path of ["src/App.jsx", "src/components/DesktopRail.jsx", "src/components/ChapterRail.jsx"]) {
       const code = readFileSync(path, "utf8");
       expect(routeSheetsFor(code)).toContain("kan");
@@ -402,8 +419,7 @@ describe("the critical and route sheets", () => {
 
   it("loads form-template styles with their renderers, outside the cold member shell", () => {
     const cold = staticModules("src/App.jsx");
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     for (const name of ["AdminFormTemplateEditor", "AdminOrganizationHtmlForms", "OrganizationHtmlForms", "OrganizationFormViewer", "FormAutofillOffer"]) {
       const path = resolve("src/components", `${name}.jsx`);
       expect(cold.has(path), name).toBe(false);
@@ -419,26 +435,26 @@ describe("the critical and route sheets", () => {
   it("loads coordinator styles with its queue renderer, outside the cold member shell", () => {
     const path = resolve("src/views/CoordinatorView.jsx");
     expect(staticModules("src/App.jsx").has(path)).toBe(false);
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     expect(plugin.transform(readFileSync(path, "utf8"), path).code).toContain('import "virtual:route-styles/gq.css";');
     const css = plugin.load(plugin.resolveId("virtual:route-styles/gq.css"));
-    expect(css).toContain(".gq-c-meta { display: flex;");
-    expect(css).toContain("@media (max-width: 900px)");
-    expect(sheets.critical).toContain("width: calc(100% - 49px)");
+    expect(css).toContain(".gq-write__confirm { color: var(--ink) !important; }");
+    expect(sheets.critical).toContain(".gq-row__btn { flex-wrap: wrap; padding: 12px 14px; }");
     expect(css).toContain("--gq-scroll-depth: 0");
   });
 
   it.each(Object.entries(SINGLE_VIEW_SPLITS))("loads %s only with its owning lazy view and preserves the exact selector inventory", (prefix, [view, selectors]) => {
     const path = resolve("src/views", `${view}.jsx`);
     const usesPrefix = new RegExp(`(?:^|[^a-zA-Z0-9_-])${prefix}(?:-|__)`);
-    // A new shared renderer needs another ownership decision before this
-    // family can remain lazy. Scan all source modules, including export views.
-    expect(sourceFiles("src").filter((file) => usesPrefix.test(readFileSync(file, "utf8")))).toEqual([`src/views/${view}.jsx`]);
+    // Rewards owns one private child renderer, imported only by its lazy
+    // view. Pin both so this family cannot spread into the cold shell.
+    const ownedSources = [`src/views/${view}.jsx`, ...(prefix === "rewards" ? ["src/components/TierRewardPrices.jsx"] : [])];
+    const renderers = sourceFiles("src").filter((file) => usesPrefix.test(readFileSync(file, "utf8")));
+    expect(renderers.sort()).toEqual([...ownedSources].sort());
+    for (const owner of ownedSources) expect(staticModules("src/App.jsx").has(resolve(owner))).toBe(false);
     expect(staticModules().has(path)).toBe(false);
     expect(staticModules("src/App.jsx").has(path)).toBe(false);
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     expect(plugin.transform(readFileSync(path, "utf8"), path).code).toContain(`import "virtual:route-styles/${prefix}.css";`);
     const css = plugin.load(plugin.resolveId(`virtual:route-styles/${prefix}.css`));
     expect(rules(css).map((rule) => JSON.parse(rule)[1]).sort()).toEqual([...selectors].sort());
@@ -449,8 +465,7 @@ describe("the critical and route sheets", () => {
     expect(sourceFiles("src").filter((file) => usesPrefix.test(readFileSync(file, "utf8"))).sort())
       .toEqual([...renderers, ...(prefix === "mcases" ? ["src/components/FloatingControls.jsx"] : [])].sort());
     const cold = new Set(["src/main.jsx", "src/App.jsx", "src/components/FloatingControls.jsx", "src/features/compass/CompassSourceList.jsx"].flatMap((entry) => [...staticModules(entry)]));
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     for (const renderer of renderers) {
       const path = resolve(renderer);
       expect(cold.has(path), renderer).toBe(false);
@@ -470,16 +485,17 @@ describe("the critical and route sheets", () => {
     else expect(deferred.length).toBeGreaterThan(0);
   });
 
-  it("defers exactly 23 knowledge workspace rule parts with all three lazy renderers", () => {
+  it("defers exactly 23 knowledge workspace rule parts with all five lazy renderers", () => {
     const prefix = "knowledge-workspace";
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     const css = plugin.load(plugin.resolveId(`virtual:route-styles/${prefix}.css`));
     expect(ruleSelectors(css)).toEqual(KNOWLEDGE_WORKSPACE_DEFERRED_RULES);
     const renderers = [
+      "src/features/knowledge/KnowledgeCollectionArchive.jsx",
       "src/features/knowledge/KnowledgeConversionReviewCard.jsx",
       "src/features/knowledge/KnowledgeWorkspacePanel.jsx",
       "src/features/knowledge/knowledgeWorkspacePrimitives.jsx",
+      "src/features/knowledge/StewardSharedFiles.jsx",
     ];
     const usesPrefix = /(?:^|[^a-zA-Z0-9_-])knowledge-workspace(?:-|__)/;
     expect(sourceFiles("src").filter((file) => usesPrefix.test(readFileSync(file, "utf8"))).sort())
@@ -510,8 +526,7 @@ describe("the critical and route sheets", () => {
     const remaining = targets.reduceRight((text, target) => text.slice(0, target.start) + " ".repeat(target.end - target.start) + text.slice(target.end), code);
     expect(routeSheetsFor(code)).toContain("mcases");
     expect(routeSheetsFor(remaining)).not.toContain("mcases");
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     expect(plugin.transform(code, resolve(path))?.code ?? "").not.toContain("virtual:route-styles/mcases.css");
     // A later real renderer, including an open template, must request the
     // stylesheet and therefore fail the cold-closure proof; it cannot inherit
@@ -528,8 +543,7 @@ describe("the critical and route sheets", () => {
   it("loads the founder panel's sheet through the lazy People waiting graph", () => {
     const panel = resolve("src/features/intakeQueue/FounderInvitationPanel.jsx");
     expect(staticModules("src/features/intakeQueue/PeopleWaitingPage.jsx").has(panel)).toBe(true);
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     expect(plugin.transform(readFileSync(panel, "utf8"), panel).code).toContain('import "virtual:route-styles/xus-intake.css";');
     const sheet = plugin.load(plugin.resolveId("virtual:route-styles/xus-intake.css"));
     // The cascade guard may retain a panel rule in the critical sheet.
@@ -541,16 +555,14 @@ describe("the critical and route sheets", () => {
 
   it("does not fetch coordinator CSS for the shared plane header's explanatory comment (ledger 554)", () => {
     const path = resolve("src/components/PlaneHeader.jsx");
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     expect(plugin.transform(readFileSync(path, "utf8"), path)?.code ?? "").not.toContain('import "virtual:route-styles/gq.css";');
   });
 
   it("does not attach coordinator styles to the shared case-note composer", () => {
     const path = resolve("src/components/CaseMentions.jsx");
     const code = readFileSync(path, "utf8");
-    const plugin = routeStylesPlugin();
-    plugin.configResolved({ root: process.cwd() });
+    const plugin = sharedRoutePlugin();
     // A class mentioned only in a comment used to import the queue sheet into
     // AltWorkBody through this shared composer, without a queue renderer.
     expect(routeSheetsFor(code)).toEqual([]);

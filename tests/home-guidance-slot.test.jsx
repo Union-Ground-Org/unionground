@@ -70,7 +70,7 @@ describe.each([
     expect(screen.queryByRole("heading", { name: PASSWORD })).toBeNull();
   });
 
-  it("hands the slot from the finished guide card to the ordinary nudge when the member puts it away", async () => {
+  it("hands the slot from the finished guide card to the ordinary nudge when the worker puts it away", async () => {
     render(tree(completeGuide, null));
     expect(screen.getByRole("heading", { name: COMPLETE })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: NUDGE })).toBeNull();

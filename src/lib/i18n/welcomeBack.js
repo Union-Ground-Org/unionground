@@ -1,8 +1,8 @@
 import { welcomeBackCatalogueSpanish } from "./locales/es/namespaces/welcomeBack.js";
-// Member Home welcome-back screen (REQ-UG-REACTIVATION-WELCOME-BACK-20261001),
+// Member Home welcome-back screen,
 // split out of the src/lib/i18n.js barrel like getApp.js. This file is the ONLY
 // declaration of every `welcomeBack.` key and of this record's `settings.def.`
-// keys; the barrel spreads it back into `catalogue`, so `t()` is unchanged.
+// keys; the barrel spreads it back into `catalogue`, so `t` is unchanged.
 export const welcomeBackCatalogue = {
   en: {
     "welcomeBack.eyebrow": "Your campaign",
@@ -12,7 +12,7 @@ export const welcomeBackCatalogue = {
     "welcomeBack.factUpdates": "{count} unread updates",
     "welcomeBack.factUpdatesOne": "1 unread update",
     "welcomeBack.factUpdatesNewest": "Newest: “{title}”",
-    "welcomeBack.factUpdatesBody": "Announcements, reminders and campaign updates wait in your inbox.",
+    "welcomeBack.factUpdatesBody": "Check your notifications for announcements, reminders and campaign updates.",
     "welcomeBack.factActiveTitle": "Your campaign stayed active",
     "welcomeBack.factActiveEvent": "{title} is coming up on {date}.",
     "welcomeBack.factActivePoll": "A campaign vote is still open: {title}",
@@ -23,7 +23,7 @@ export const welcomeBackCatalogue = {
     "welcomeBack.stepTitle": "We picked the next step for you.",
     "welcomeBack.ctaUpdates": "Catch up on {count} updates",
     "welcomeBack.ctaUpdatesOne": "Catch up on 1 update",
-    "welcomeBack.detailUpdates": "Your inbox is the fastest way to see announcements, reminders and messages meant for you.",
+    "welcomeBack.detailUpdates": "Open your notifications to see what’s new.",
     "welcomeBack.detailUpdatesTitle": "Start with “{title}”.",
     "welcomeBack.ctaPoll": "Vote in the open poll",
     "welcomeBack.ctaEvent": "See what is happening",

@@ -10,7 +10,7 @@ it("backfills atomically, resumes with a cursor and rewraps without plaintext wr
   const row = { id: randomUUID(), organization_id: randomUUID(), description: "Synthetic sensitive detail", staff_note: "", encrypted_content: {} };
   let staged;
   const client = { query: vi.fn(async (sql, values = []) => {
-    if (sql.startsWith("select *")) return { rows: sql.includes("member_accommodation") && values[0] < row.id ? [structuredClone(row)] : [] };
+    if (sql.startsWith("select *")) return { rows: sql.includes("member_accommodation") && `${values[0]}/${values[1]}` < `${row.organization_id}/${row.id}` ? [structuredClone(row)] : [] };
     if (sql.includes("app.sensitive_envelopes")) staged = JSON.parse(values[0]);
     if (sql.startsWith("update")) { row.encrypted_content = staged; row.description = values[0]; }
     return { rows: [] };
@@ -87,17 +87,55 @@ function rotationRings() {
     SENSITIVE_DATA_KEYS: JSON.stringify({ [active]: randomBytes(32).toString("base64") }), SENSITIVE_DATA_ACTIVE_KEY: active,
   }));
 }
+it("rotates and verifies both organizations sharing one accommodation id across resumed pages", async () => {
+  const [oldRing, ring] = rotationRings();
+  const id = randomUUID();
+  const rows = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"].map(organization_id => ({
+    id, organization_id, description: "[encrypted]", staff_note: "",
+    encrypted_content: { description: encryptSensitive(Buffer.from(organization_id), { organization: organization_id, record: id, field: "description", purpose: "member_accommodation_requests" }, oldRing) },
+  }));
+  let staged;
+  const visited = [];
+  const client = { query: vi.fn(async (sql, values = []) => {
+    if (sql.startsWith("select *")) {
+      if (!sql.includes("member_accommodation_requests")) return { rows: [] };
+      const tuple = sql.includes("(organization_id, id) >");
+      const row = rows.find(r => tuple ? `${r.organization_id}/${r.id}` > `${values[0]}/${values[1]}` : r.id > values[0]);
+      if (row) visited.push(row.organization_id);
+      return { rows: row ? [structuredClone(row)] : [] };
+    }
+    if (sql.includes("app.sensitive_envelopes")) staged = JSON.parse(values[0]);
+    if (sql.startsWith("update")) {
+      const selected = rows.filter(row => row.id === values.at(-1) && (!sql.includes("organization_id =") || row.organization_id === values.at(-2)));
+      // Model the real organization-bound envelope guard, using authenticated decryption.
+      for (const row of selected) revealRow("member_accommodation_requests", { ...row, encrypted_content: staged }, ring);
+      for (const row of selected) row.encrypted_content = structuredClone(staged);
+    }
+    return { rows: [] };
+  }) };
+  let result = await maintainSensitiveFields(client, { ring, oldRing, mode: "rewrap", limit: 1 });
+  expect(result.processed).toBe(1);
+  result = await maintainSensitiveFields(client, { ring, oldRing, mode: "rewrap", limit: 1, cursors: result.cursors });
+  expect(result.processed).toBe(1);
+  expect(rows.map(row => revealRow("member_accommodation_requests", row, ring).description)).toEqual(rows.map(row => row.organization_id));
+  visited.length = 0;
+  result = await maintainSensitiveFields(client, { ring, mode: "verify", limit: 1 });
+  result = await maintainSensitiveFields(client, { ring, mode: "verify", limit: 1, cursors: result.cursors });
+  expect(result.processed).toBe(1);
+  expect(visited).toEqual(rows.map(row => row.organization_id));
+});
 it("resumes a partially committed field rotation and authenticates but skips completed rows", async () => {
   const [oldRing,ring] = rotationRings();
+  const organization = randomUUID();
   const rows = [1,2].map(n => {
-    const row = { id: `00000000-0000-4000-8000-${String(n).padStart(12,"0")}`, organization_id: randomUUID(), description:"[encrypted]", staff_note:"" };
+    const row = { id: `00000000-0000-4000-8000-${String(n).padStart(12,"0")}`, organization_id: organization, description:"[encrypted]", staff_note:"" };
     row.encrypted_content = { description: encryptSensitive(Buffer.from("Synthetic field"), { organization:row.organization_id,record:row.id,field:"description",purpose:"member_accommodation_requests" },oldRing) };
     return row;
   });
   let interrupted = true, staged;
   const client = { query:vi.fn(async (sql,args=[]) => {
     if (sql.startsWith("select *")) {
-      const row = sql.includes("member_accommodation") && rows.find(row => row.id > args[0]);
+      const row = sql.includes("member_accommodation") && rows.find(row => `${row.organization_id}/${row.id}` > `${args[0]}/${args[1]}`);
       if (row === rows[1] && interrupted) throw new Error("synthetic interruption");
       return { rows:row ? [structuredClone(row)] : [] };
     }

@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { CAMPAIGN_PUBLISH_CLOCK_ALLOWANCE_MS, campaignCloseDatePassed, campaignPublishWithdrawn, isCampaignCloseDateRefusal } from "../src/lib/campaignPublish.js";
+import { MULTI_PICK_BALLOT_AUTHORING_OPEN } from "../src/lib/campaignOptions.js";
 import {
   CAMPAIGN_PAGE_SIZE,
   closeCampaign,
   loadCampaigns,
   publishCampaign,
+  publishCampaignPulseResults,
+  campaignOptionsPayload,
   saveCampaignDraft,
 } from "../src/lib/campaignApi.js";
 
@@ -136,8 +139,67 @@ describe("campaign API", () => {
       p_title_en: "Contract vote", p_title_es: "Votación del contrato",
       p_closes_at: "2026-09-01T16:00:00.000Z", p_quorum_target: 125,
       p_body_en: "Details", p_body_es: "Detalles",
-      p_options: [{ labelEn: "Yes", labelEs: "Sí" }, { labelEn: "No", labelEs: "No" }],
+      p_options: { maxSelections: 1, options: [{ labelEn: "Yes", labelEs: "Sí" }, { labelEn: "No", labelEs: "No" }] },
     }]]);
+  });
+
+  // #9504: a ballot carries how many options each voter may choose.
+  it("saves a vote-for-up-to-N ballot with its limit, never above its options, and the bare list when authoring is held", async () => {
+    const client = clientReturning();
+    const fields = {
+      id: "", kind: "ballot", scope: "chapter", titleEn: "Trustees", titleEs: "", bodyEn: "", bodyEs: "",
+      closesAt: "2026-09-01T16:00:00.000Z", quorumTarget: 10, maxSelections: "3",
+      options: ["A", "B", "C", "D"].map((label) => ({ labelEn: label, labelEs: "" })),
+    };
+    await saveCampaignDraft(client, fields);
+    await saveCampaignDraft(client, { ...fields, maxSelections: 9 });
+    // #11547: open now that submit_ballot_vote refuses a multi-pick ballot.
+    expect(MULTI_PICK_BALLOT_AUTHORING_OPEN).toBe(true);
+    expect(client.calls.map(([, args]) => args.p_options.maxSelections)).toEqual([3, 4]);
+    expect(client.calls[0][1].p_options.options).toHaveLength(4);
+    expect(campaignOptionsPayload({ ...fields, maxSelections: 0 })).toMatchObject({ maxSelections: 1 });
+    expect(campaignOptionsPayload(fields, false)).toHaveLength(4);
+  });
+
+  // #9520, #14673: the database keeps a missing Spanish title or option label
+  // blank (20261216120100, applied on SAMPLE and Production Dec 18, 2026), so a
+  // draft with blank Spanish saves in one call and its Spanish stays blank.
+  describe("blank Spanish in a campaign draft", () => {
+    const pulse = {
+      id: "", kind: "pulse", scope: "chapter", titleEn: " Worker pulse ", titleEs: "", bodyEn: "", bodyEs: "",
+      closesAt: "2026-12-30T16:00:00.000Z",
+      options: [{ labelEn: " Yes ", labelEs: "" }, { labelEn: "No", labelEs: " No " }],
+    };
+    const ballot = {
+      id: "", kind: "ballot", scope: "union", titleEn: "Trustees", titleEs: " ", bodyEn: "", bodyEs: "",
+      closesAt: "2026-12-30T16:00:00.000Z", quorumTarget: 5, maxSelections: 2,
+      options: [{ labelEn: "Ana", labelEs: "" }, { labelEn: "Luis", labelEs: "" }, { labelEn: "Mei", labelEs: "" }],
+    };
+    function clientAnswering(...answers) {
+      const calls = [];
+      return { calls, rpc: async (name, args) => { calls.push([name, args]); return answers[calls.length - 1]; } };
+    }
+
+    it.each([
+      ["a pulse title and one label", pulse, ["", "No"]],
+      ["a ballot title and every label", ballot, ["", "", ""]],
+    ])("saves in one call and keeps the Spanish blank (%s)", async (_case, fields, labelsEs) => {
+      const client = clientAnswering({ data: { id: "draft-1" }, error: null });
+      await expect(saveCampaignDraft(client, fields)).resolves.toEqual({ id: "draft-1" });
+      expect(client.calls).toHaveLength(1);
+      const [[name, args]] = client.calls;
+      expect(name).toBe("save_vote_campaign_draft");
+      expect(args.p_title_es).toBe("");
+      const options = Array.isArray(args.p_options) ? args.p_options : args.p_options.options;
+      expect(options.map((option) => option.labelEs)).toEqual(labelsEs);
+      if (fields === ballot) expect(args.p_options.maxSelections).toBe(2);
+    });
+
+    it("reports a refused save after its one call", async () => {
+      const client = clientAnswering({ data: null, error: { code: "22023", message: "both campaign titles are required", details: null, hint: null } });
+      await expect(saveCampaignDraft(client, pulse)).rejects.toThrow();
+      expect(client.calls).toHaveLength(1);
+    });
   });
 
   it("publishes and closes through explicit transition RPCs", async () => {
@@ -150,6 +212,15 @@ describe("campaign API", () => {
     ]);
   });
 
+  // A poll's results count as published only when the server says so.
+  it("publishes a poll's results and refuses an unconfirmed publication", async () => {
+    const published = clientReturning({ resultsPublished: true });
+    await expect(publishCampaignPulseResults(published, "pulse-1")).resolves.toBeUndefined();
+    expect(published.calls).toEqual([["publish_campaign_pulse_results", { p_survey_id: "pulse-1" }]]);
+    await expect(publishCampaignPulseResults(clientReturning({ resultsPublished: false }), "pulse-1"))
+      .rejects.toThrow("Poll publication could not be confirmed");
+  });
+
   // BUG-UG-CAMPAIGN-COMMAND-TESTS-ACCEPT-REFUSALS-20261020: a successful
   // registry read does not prove a refused command rejects. The view relies on
   // rejection to keep a refused change out of its saved/published/closed path.
@@ -157,13 +228,13 @@ describe("campaign API", () => {
     {
       operation: "save", label: "Save campaign draft", rpc: "save_vote_campaign_draft",
       invoke: (client) => saveCampaignDraft(client, {
-        id: "pulse-1", kind: "pulse", scope: "chapter", titleEn: "Member pulse", titleEs: "Pulso",
+        id: "pulse-1", kind: "pulse", scope: "chapter", titleEn: "Worker pulse", titleEs: "Pulso",
         bodyEn: "Choose one", bodyEs: "Elige una", closesAt: "2026-10-25T16:00:00.000Z",
         options: [{ labelEn: "Yes", labelEs: "Sí" }, { labelEn: "No", labelEs: "No" }],
       }),
       args: {
         p_kind: "pulse", p_campaign_id: "pulse-1", p_scope: "chapter",
-        p_title_en: "Member pulse", p_title_es: "Pulso", p_body_en: "Choose one", p_body_es: "Elige una",
+        p_title_en: "Worker pulse", p_title_es: "Pulso", p_body_en: "Choose one", p_body_es: "Elige una",
         p_closes_at: "2026-10-25T16:00:00.000Z", p_quorum_target: null,
         p_options: [{ labelEn: "Yes", labelEs: "Sí" }, { labelEn: "No", labelEs: "No" }],
       },

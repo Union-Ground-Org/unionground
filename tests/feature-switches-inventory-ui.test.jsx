@@ -40,7 +40,7 @@ describe("platform-only settings on the Feature switches & limits page", () => {
 describe("a setting listed with a switch on the Feature switches & limits page", () => {
   const row = (key, label, value = true) => ({ key, kind: "boolean", category: "security", label, description: label, value, defaultValue: value,
     minimum: null, maximum: null, organizationEditable: true, overridden: false, updatedAt: null, lastChange: null });
-  const pinSignIn = row("features.security.member_pin_signin", "Member PIN sign-in", false);
+  const pinSignIn = row("features.security.member_pin_signin", "Worker PIN sign-in", false);
   const restricted = row("features.security.member_pin_restricted_sessions", "Restricted PIN sessions");
   const passkeys = row("features.passkey_enrollment", "Passkey enrollment");
 
@@ -141,7 +141,7 @@ describe("inventory A2: survey owner, due dates and privacy floor", () => {
 
   // REQ-UG-STALE-OR-CONTRADICTORY-STATE-AFTER-SAVE-20261030: "saved"
   // was followed by "No owner" on the card.
-  it("keeps showing the saved owner after the save and reload, even when the member list does not carry them", async () => {
+  it("keeps showing the saved owner after the save and reload, even when the worker list does not carry them", async () => {
     const owned = { ...survey, ownerUserId: "member-1" };
     engagementApi.loadStaff.mockResolvedValueOnce({ surveys: [survey], livePolls: [], channels: [], pulsePrompts: [], members: [{ id: "member-1", name: "Morgan Member" }] })
       .mockResolvedValueOnce({ surveys: [owned], livePolls: [], channels: [], pulsePrompts: [], members: [{ id: "member-1", name: "Morgan Member" }] })
@@ -181,7 +181,11 @@ describe("inventory A4: HR directory visibility and onboarding steps", () => {
       { id: "step-3", title: "Archived", description: "Old", position: 3, active: false },
     ],
   };
-  const clientFor = () => ({ rpc: vi.fn(async (name) => (name === "get_member_support_workspace" ? { data: model, error: null } : { data: { saved: true }, error: null })) });
+  const stored = {
+    organization_hr_directory: { eq: () => ({ maybeSingle: async () => ({ data: model.hrDirectory, error: null }) }) },
+    organization_onboarding_steps: { eq: async () => ({ data: model.onboardingProgram, error: null }) },
+  };
+  const clientFor = () => ({ from: (table) => ({ select: () => stored[table] }), rpc: vi.fn(async (name) => (name === "get_member_support_workspace" ? { data: model, error: null } : { data: { saved: true }, error: null })) });
 
   it("hides the HR directory from members when the box is unchecked", async () => {
     const client = clientFor();
@@ -199,7 +203,7 @@ describe("inventory A4: HR directory visibility and onboarding steps", () => {
     render(<LanguageProvider lang="en"><MemberSupportView actor={actor} client={client} /></LanguageProvider>);
     await screen.findByRole("heading", { name: "Emergency rights checklist" });
     fireEvent.click(screen.getByRole("button", { name: "Onboarding" }));
-    fireEvent.click(screen.getByText("Manage program and oversight"));
+    fireEvent.click(screen.getByText("Manage onboarding"));
     fireEvent.click(screen.getByRole("button", { name: "Turn off step Welcome" }));
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("save_organization_onboarding_step", expect.objectContaining({ p_step_id: "step-1", p_active: false })));
     fireEvent.click(screen.getByRole("button", { name: "Turn on step Archived" }));
@@ -220,7 +224,7 @@ describe("inventory A1: provider status in the local integration store", () => {
 });
 
 describe("inventory B13: organization default matching weights", () => {
-  it("reads the six weights from the member switches map and keeps the preset when none are set", () => {
+  it("reads the six weights from the worker switches map and keeps the preset when none are set", () => {
     expect(organizationConnectionWeights(null)).toBeNull();
     expect(organizationConnectionWeights({ switches: {} })).toBeNull();
     expect(organizationConnectionWeights({ switches: { "limits.intelligence.connection_weight_location": 60, "limits.intelligence.connection_weight_union": 101 } }))

@@ -119,7 +119,7 @@ describe("account-deletion reconciliation cron", () => {
       throw new Error("unexpected RPC");
     }));
 
-    const out = await run(request({ host: "sample.example.org" }));
+    const out = await run(request({ host: "demo.example.com" }));
     expect(out).toEqual({
       status: 200,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },

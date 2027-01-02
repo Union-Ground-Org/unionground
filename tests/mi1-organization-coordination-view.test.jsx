@@ -11,6 +11,7 @@ vi.mock("../src/features/coordination/ui/OrganizationCoordinationDesk.jsx", () =
     return <div>
       <span data-testid="desk-status">{props.status}</span>
       <span data-testid="desk-notice">{props.notice}</span>
+      {props.recordFailure && <p role="alert" data-record={props.recordFailure.recordId}>{props.recordFailure.message}</p>}
       <span data-testid="desk-extensions">{props.extensions?.state}</span>
       {props.extensions?.stale ? <p role="status">Directory may be out of date; reload to refresh.</p> : null}
       <button onClick={props.onShowDirectoryExtensions}>show directory</button>
@@ -41,7 +42,7 @@ vi.mock("../src/features/coordination/ui/OrganizationCoordinationDesk.jsx", () =
       <button onClick={() => props.onVoteCoalitionDecision({ decisionId: "decision-1" })}>vote</button>
       <button onClick={() => props.onReviewMergeMatch({ planId: "plan-1" })}>review merge</button>
       <button onClick={() => props.onExecuteMerge({ planId: "plan-1" })}>execute merge</button>
-      <button onClick={() => props.onSaveChapterProfile({ chapterCode: "wor", titleEn: "Worcester" })}>save chapter profile</button>
+      <button onClick={() => props.onSaveChapterProfile({ chapterCode: "wor", titleEn: "Harborview" })}>save chapter profile</button>
       <button onClick={() => props.onSaveMicrositeSection({ slug: "help" })}>save section</button>
       <button onClick={() => props.onSaveMicrositePage({ slug: "hours" })}>save page</button>
       <button onClick={() => props.onAttachPublicPageDocument({ pageSlug: "hours" })}>attach public</button>
@@ -58,6 +59,7 @@ import {
 import { OrganizationCoordinationView } from "../src/views/OrganizationCoordinationView.jsx";
 import { EMPTY_COORDINATION_EXTENSIONS } from "../src/features/coordination/contract.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { ApprovalProvider } from "../src/features/adminApprovals/ApprovalProvider.jsx";
 
 const actor = {
   userId: "user-1",
@@ -146,6 +148,92 @@ describe("organization coordination route controller", () => {
     const calls = adapter.load.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "retry" }));
     expect(adapter.load.mock.calls.length).toBe(calls + 1);
+  });
+
+  it.each([
+    ["en", "Your role does not allow this change, so nothing was changed.", "Somebody changed this first. Reload the list and try again."],
+    ["es", "Tu rol no permite este cambio, así que no se cambió nada.", "Alguien lo cambió antes. Vuelve a cargar la lista e inténtalo de nuevo."],
+  ])("routes denied and stale coordination joins to their record (%s)", async (lang, permission, conflict) => {
+    const adapter = api({ join: vi.fn()
+      .mockRejectedValueOnce({ code: "42501", message: "internal policy denial" })
+      .mockRejectedValueOnce({ code: "PT409", message: "internal conflict" }) });
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={actor} client={client} api={adapter} /></LanguageProvider>);
+    await waitForFinalScopedLoad(adapter);
+    await waitFor(() => expect(deskState.props.busy).toBe(false));
+    const join = screen.getByRole("button", { name: "join member" });
+    fireEvent.click(join);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(permission));
+    expect(screen.getByRole("alert")).toHaveAttribute("data-record", "mission-1");
+    expect(screen.getByTestId("desk-notice")).toBeEmptyDOMElement();
+    fireEvent.click(join);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(conflict));
+    expect(adapter.join).toHaveBeenCalledTimes(2);
+  });
+
+  describe.each([
+    ["en", "Your role does not allow this change, so nothing was changed."],
+    ["es", "Tu rol no permite este cambio, así que no se cambió nada."],
+  ])("coordination record feedback after navigation (%s)", (lang, refusal) => {
+    const denial = { code: "42501", message: "internal policy denial" };
+    const previousPage = { updatedAt: "2026-08-01T00:00:00Z", id: "record-1" };
+    const alternateHat = { ...actor, selectedHat: "member" };
+
+    function desk(adapter, activeActor = actor) {
+      return <LanguageProvider lang={lang}><OrganizationCoordinationView actor={activeActor} client={client} api={adapter} /></LanguageProvider>;
+    }
+
+    async function showRefusal(adapter) {
+      await waitForFinalScopedLoad(adapter);
+      fireEvent.click(screen.getByRole("button", { name: "join member" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    }
+
+    it.each(["retry", "more"])("clears the card alert when reading records with %s", async (control) => {
+      const adapter = api({
+        join: vi.fn().mockRejectedValue(denial),
+        load: vi.fn(async () => readyModel({ nextRecordsCursor: previousPage })),
+      });
+      render(desk(adapter));
+      await showRefusal(adapter);
+
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: control })));
+
+      if (control === "more") expect(adapter.loadMore).toHaveBeenCalledWith(expect.any(Object), previousPage);
+      else expect(adapter.load.mock.calls.length).toBeGreaterThan(2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("does not bring back a card alert when returning to its hat", async () => {
+      const adapter = api({ join: vi.fn().mockRejectedValue(denial) });
+      const { rerender } = render(desk(adapter));
+      await showRefusal(adapter);
+
+      await act(async () => rerender(desk(adapter, alternateHat)));
+      expect(deskState.props.actor.selectedHat).toBe("member");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await act(async () => rerender(desk(adapter)));
+      expect(deskState.props.actor.selectedHat).toBe("coordinator");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("discards a late card refusal from before a hat switch", async () => {
+      let rejectJoin;
+      const adapter = api({
+        join: vi.fn(() => new Promise((_, reject) => { rejectJoin = reject; })),
+      });
+      const { rerender } = render(desk(adapter));
+      await waitForFinalScopedLoad(adapter);
+      fireEvent.click(screen.getByRole("button", { name: "join member" }));
+
+      await act(async () => rerender(desk(adapter, alternateHat)));
+      expect(deskState.props.actor.selectedHat).toBe("member");
+      await act(async () => rerender(desk(adapter)));
+      expect(deskState.props.actor.selectedHat).toBe("coordinator");
+      await act(async () => rejectJoin(denial));
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByTestId("desk-notice")).toBeEmptyDOMElement();
+    });
   });
 
   it("runs every desk intent through the adapter and refreshes the projection", async () => {
@@ -250,14 +338,14 @@ describe("organization coordination route controller", () => {
     expect(screen.getByTestId("desk-notice")).not.toHaveTextContent("two-step");
   });
 
-  it("keeps the generic save-failure notice for a 42501 authorization refusal", async () => {
+  it("explains a 42501 authorization refusal in the desk notice", async () => {
     const adapter = api({
       create: vi.fn().mockRejectedValue(Object.assign(new Error("coordination staff role required"), { code: "42501" })),
     });
     render(<OrganizationCoordinationView actor={actor} client={client} api={adapter} />);
     await waitFor(() => expect(screen.getByTestId("desk-status")).toHaveTextContent("ready"));
     fireEvent.click(screen.getByRole("button", { name: "create" }));
-    await waitFor(() => expect(screen.getByTestId("desk-notice")).toHaveTextContent("That coordination change could not be saved."));
+    await waitFor(() => expect(screen.getByTestId("desk-notice")).toHaveTextContent("Your role does not allow this change, so nothing was changed."));
     expect(screen.getByTestId("desk-notice")).not.toHaveTextContent("two-step");
   });
 
@@ -529,6 +617,41 @@ describe("organization coordination route controller", () => {
     await waitFor(() => expect(adapter.loadDirectoryExtensions).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(deskState.props.extensions.mobilizationProgress[0].reached).toBe(9));
     expect(screen.getByTestId("desk-extensions")).toHaveTextContent("ready");
+  });
+
+  it.each(["admin", "vp", "coordinator"])("limits requests for a directory schedule to the eligible organization hat (%s)", async selectedHat => {
+    const organizationRoles = ["admin", "vp", "coordinator"];
+    const scoped = { ...actor, selectedHat, organizationRoles };
+    const schedule = { id: "schedule-1", kind: "network_export_schedule", title: "Weekly directory" };
+    const adapter = api({
+      load: vi.fn(async () => readyModel({ records: [schedule] })),
+      runExport: vi.fn().mockRejectedValue({ code: "42501", hint: "admin-approval-required" }),
+    });
+    const rpc = vi.fn(async name => {
+      if (name === "get_my_chapter_memberships") return { data: [{ selected: true, organizationId: "org-1", chapterId: "wor", organizationRoles }] };
+      if (name === "request_admin_approval") return { error: { hint: "no-approver" } };
+      return { data: {} };
+    });
+    const data = { member: { id: actor.userId, organizationRoles }, organizationConfiguration: { switches: { "features.admin_desk.two_person_rule": true } } };
+    render(<LanguageProvider lang="en"><ApprovalProvider data={data} client={{ rpc }}>
+      <OrganizationCoordinationView actor={scoped} client={{ rpc }} api={adapter} />
+    </ApprovalProvider></LanguageProvider>);
+    await waitForFinalScopedLoad(adapter);
+    fireEvent.click(screen.getByRole("button", { name: "export" }));
+    if (selectedHat === "coordinator") {
+      expect(await screen.findByRole("alert")).toHaveTextContent("Ask an organization Admin");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(rpc).not.toHaveBeenCalledWith("request_admin_approval", expect.anything());
+      return;
+    }
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Weekly directory");
+    expect(dialog).not.toHaveTextContent(schedule.id);
+    fireEvent.click(screen.getByRole("button", { name: "Ask another Admin to approve" }));
+    expect(rpc).toHaveBeenCalledWith("request_admin_approval", expect.objectContaining({
+      p_kind: "full_export", p_details: { exportKind: "coordination_schedule", scheduleId: schedule.id },
+    }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No other Admin");
   });
 
   it("sends the schedule's stored export format instead of the csv default", async () => {

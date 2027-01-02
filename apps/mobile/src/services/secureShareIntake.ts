@@ -14,6 +14,8 @@ import {
   type AttachmentTarget,
   type AuthorizedAttachment,
 } from './attachments';
+import { authRequestFailureKind, duringSessionRead } from './authFetch';
+import type { RecoveryRequestObserver, RecoveryRequestPhase } from './signOutFailure';
 import { type MobileSessionWriter, getSupabaseClient, verifyCapturedMobileSession } from './supabase';
 import { nativeTaskReference } from '../lib/taskDiscussions';
 import { installShareRecoveryTestHook, waitForShareRecoveryTestRecovery, withShareRecoveryTestHold } from './shareRecoveryTestHook';
@@ -34,11 +36,28 @@ export type PendingSharedAttachment = {
   candidate: AttachmentCandidate;
 };
 
+// A destination's status as a native catalogue key (#9529): the picker shows
+// it in the reader's language and never prints a stored status.
+export type ShareTargetStatus = 'Active' | 'Resolved' | 'backlog' | 'to do' | 'in progress' | 'needs review' | 'done' | 'Status unavailable';
 export type AuthorizedShareTarget = AttachmentTarget & {
   label: string;
   title: string;
-  meta: string;
+  meta: ShareTargetStatus;
+  // #9496: a member's own case read sends no title, so the row carries its
+  // type key and step for the screen to name the organization's way.
+  neutralTitle?: boolean;
+  caseType?: string;
+  step?: string;
 };
+
+const SHARE_CASE_STATUS: Readonly<Record<string, ShareTargetStatus>> = { active: 'Active', resolved: 'Resolved' };
+const SHARE_TASK_STATUS: Readonly<Record<string, ShareTargetStatus>> = {
+  backlog: 'backlog', to_do: 'to do', in_progress: 'in progress', needs_review: 'needs review', done: 'done',
+};
+
+function shareTargetStatus(labels: Readonly<Record<string, ShareTargetStatus>>, status: string): ShareTargetStatus {
+  return Object.hasOwn(labels, status) ? labels[status] ?? 'Status unavailable' : 'Status unavailable';
+}
 
 export type PendingSharedAttachmentUploadSettlement =
   | { status: 'uploaded'; attachmentID: string; attachment: AuthorizedAttachment }
@@ -99,15 +118,19 @@ export class ShareIntakeError extends Error {
   // for). The share screen offers re-authentication instead of a retry that
   // would fail identically every time.
   readonly reauthRequired: boolean;
+  readonly registrationFailure?: string;
+  readonly markerCleanupPending: boolean;
 
   constructor(
     readonly code: 'expired' | 'invalid' | 'authorization' | 'load' | 'upload' | 'cleanup' | 'remote-cleanup',
     message: string,
-    details: { reauthRequired?: boolean } = {},
+    details: { reauthRequired?: boolean; registrationFailure?: string; markerCleanupPending?: boolean } = {},
   ) {
     super(message);
     this.name = 'ShareIntakeError';
     this.reauthRequired = details.reauthRequired === true;
+    this.registrationFailure = details.registrationFailure;
+    this.markerCleanupPending = details.markerCleanupPending === true;
   }
 }
 
@@ -125,9 +148,12 @@ type SecureShareStagingCleanupListener = (required: boolean) => void;
 let secureShareStagingCleanupRequired = false;
 const pendingSecureShareCleanupTokens = new Set<string>();
 let pendingSharedAttachmentUpload: PendingSharedAttachmentUploadOperation | null = null;
+// What the one running upload waits for. A sign-out that waits for the upload hears it (#16989).
+let pendingSharedAttachmentUploadRequest = sharedRequestPhase();
 let pendingSharedAttachmentUploadRecoveryAttempt: {
   identity: string;
   promise: Promise<PendingSharedAttachmentUploadRecoveryResult>;
+  subscribe: (observer: RecoveryRequestObserver) => void;
 } | null = null;
 let pendingSharedAttachmentSessionLossAttempt: {
   userID: string;
@@ -253,9 +279,32 @@ export function validateNativePendingShare(
   }
 }
 
-async function waitForPendingSharedAttachmentUpload(): Promise<void> {
+/** One request phase for everybody who waits for the same work; who joins late hears where it is. */
+function sharedRequestPhase() {
+  let phase: RecoveryRequestPhase = 'local';
+  const observers = new Set<RecoveryRequestObserver>();
+  return {
+    report(next: RecoveryRequestPhase) {
+      phase = next;
+      for (const observer of observers) observer(next);
+    },
+    subscribe(observer: RecoveryRequestObserver) {
+      observers.add(observer);
+      observer(phase);
+      return () => { observers.delete(observer); };
+    },
+    clear() { observers.clear(); },
+  };
+}
+
+async function waitForPendingSharedAttachmentUpload(onRequest?: RecoveryRequestObserver): Promise<void> {
   const operation = pendingSharedAttachmentUpload;
-  if (operation) await operation.settlement;
+  if (!operation) return;
+  const leave = onRequest && pendingSharedAttachmentUploadRequest.subscribe(onRequest);
+  await operation.settlement;
+  // The upload has ended, either way: what follows is the phone's own work again.
+  leave?.();
+  onRequest?.('local');
 }
 
 async function readPendingSharedAttachmentNow(): Promise<PendingSharedAttachment | null> {
@@ -387,10 +436,14 @@ function requireClient(): SupabaseClient {
   return client;
 }
 
-async function currentUser(client: SupabaseClient, writer?: MobileSessionWriter): Promise<{ id: string }> {
-  const session = writer ? await writer.session() : (await client.auth.getSession()).data.session;
+async function currentUser(client: SupabaseClient, writer?: MobileSessionWriter, onRequest?: RecoveryRequestObserver): Promise<{ id: string }> {
+  const session = await duringSessionRead(onRequest, async () => (
+    writer ? writer.session() : (await client.auth.getSession()).data.session
+  ));
   if (!session) throw new ShareIntakeError('authorization', 'Sign in again before saving this attachment.');
+  onRequest?.('waiting');
   const { data, error } = await verifyCapturedMobileSession(session);
+  onRequest?.(authRequestFailureKind(error) === 'no-answer' ? 'no-answer' : 'local');
   if (error || !data.user || (writer && data.user.id !== writer.userId)) {
     throw new ShareIntakeError('authorization', 'Your authorization changed. Sign in again before saving this attachment.');
   }
@@ -550,8 +603,9 @@ async function readQuarantinedPendingSharedAttachmentUploadRecoveries(
 async function requireRecoveryBoundary(
   recovery: PendingSharedAttachmentUploadRecovery,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<void> {
-  const user = await currentUser(requireClient(), writer);
+  const user = await currentUser(requireClient(), writer, onRequest);
   if (recovery.backend !== backendBoundary() || recovery.userID !== user.id.toLowerCase()) {
     throw new ShareIntakeError(
       'authorization',
@@ -783,13 +837,14 @@ async function reservePendingSharedAttachmentUploadRecovery(
   expectedToken: string,
   attachmentID: string,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<{
   current: PendingSharedAttachment;
   recovery: PendingSharedAttachmentUploadRecovery;
 }> {
   const sessionBoundary = pendingSharedAttachmentSessionBoundary;
   if (!writer) throw new ShareIntakeError('authorization', 'The upload account is unavailable.');
-  const user = await currentUser(requireClient(), writer);
+  const user = await currentUser(requireClient(), writer, onRequest);
   return withPendingSharedAttachmentRecoveryStateLock(async () => {
     if (pendingSharedAttachmentSessionBoundary !== sessionBoundary) {
       throw new ShareIntakeError(
@@ -824,8 +879,9 @@ async function replaceExactPendingSharedAttachmentUploadRecovery(
   expected: PendingSharedAttachmentUploadRecovery,
   replacement: PendingSharedAttachmentUploadRecovery,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<void> {
-  await requireRecoveryBoundary(expected, writer);
+  await requireRecoveryBoundary(expected, writer, onRequest);
   await withPendingSharedAttachmentRecoveryStateLock(async () => {
     const current = await readStoredPendingSharedAttachmentUploadRecovery();
     if (!current || !sameRecovery(current, expected)) {
@@ -841,6 +897,7 @@ async function replaceExactPendingSharedAttachmentUploadRecovery(
 async function clearPendingSharedAttachmentUploadRecovery(
   attachmentID: string,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<void> {
   const recovery = await withPendingSharedAttachmentRecoveryStateLock(
     () => readStoredPendingSharedAttachmentUploadRecovery(),
@@ -852,7 +909,7 @@ async function clearPendingSharedAttachmentUploadRecovery(
       'A different interrupted attachment upload is still awaiting recovery.',
     );
   }
-  await requireRecoveryBoundary(recovery, writer);
+  await requireRecoveryBoundary(recovery, writer, onRequest);
   await withPendingSharedAttachmentRecoveryStateLock(async () => {
     await deleteExactPendingSharedAttachmentUploadRecoveryUnlocked(recovery);
   });
@@ -860,9 +917,10 @@ async function clearPendingSharedAttachmentUploadRecovery(
 
 export async function readPendingSharedAttachmentUploadRecovery(
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<PendingSharedAttachmentUploadRecovery | null> {
   const sessionBoundary = pendingSharedAttachmentSessionBoundary;
-  const user = await currentUser(requireClient(), writer);
+  const user = await currentUser(requireClient(), writer, onRequest);
   return withPendingSharedAttachmentRecoveryStateLock(async () => {
     if (pendingSharedAttachmentSessionBoundary !== sessionBoundary) {
       throw new ShareIntakeError(
@@ -880,6 +938,7 @@ export async function readPendingSharedAttachmentUploadRecovery(
 async function reconcilePendingSharedAttachmentUploadRecoveryNow(
   recovery: PendingSharedAttachmentUploadRecovery,
   writer: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<PendingSharedAttachmentUploadRecoveryResult> {
   // `uploaded` is written only after an exact confirm response and a repeated
   // authenticated user/backend check. It remains authoritative if target
@@ -892,7 +951,7 @@ async function reconcilePendingSharedAttachmentUploadRecoveryNow(
   const reconciled = await reconcileAuthorizedAttachmentUpload(
     recovery.target,
     recovery.attachmentID,
-    { writer },
+    { writer, onRequest },
   );
   if (reconciled.status === 'uncertain') {
     return { status: 'uncertain', attachmentID: recovery.attachmentID };
@@ -903,18 +962,18 @@ async function reconcilePendingSharedAttachmentUploadRecoveryNow(
     return { status: 'reauth-required', attachmentID: recovery.attachmentID };
   }
   if (reconciled.status === 'aborted') {
-    await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer);
+    await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer, onRequest);
     return { status: 'absent', attachmentID: recovery.attachmentID };
   }
   if (reconciled.status === 'cleanup-queued') {
-    await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer);
+    await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer, onRequest);
     return { status: 'cleanup-queued', attachmentID: recovery.attachmentID };
   }
   if (reconciled.status === 'rejected') {
     // reconcileAuthorizedAttachmentUpload only reports 'rejected' after an
     // exact abort receipt, so the row and its bytes are already gone. The
     // marker is cleared on the same durable path an abort takes.
-    await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer);
+    await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer, onRequest);
     return { status: 'rejected', attachmentID: recovery.attachmentID };
   }
   if (reconciled.attachment.id !== recovery.attachmentID) {
@@ -924,6 +983,7 @@ async function reconcilePendingSharedAttachmentUploadRecoveryNow(
     recovery,
     { ...recovery, status: 'uploaded' },
     writer,
+    onRequest,
   );
   await discardPendingSharedAttachmentNow(recovery.token);
   return {
@@ -935,24 +995,33 @@ async function reconcilePendingSharedAttachmentUploadRecoveryNow(
 
 export async function reconcilePendingSharedAttachmentUploadRecovery(
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<PendingSharedAttachmentUploadRecoveryResult> {
   if (!writer) throw new ShareIntakeError('authorization', 'The recovery account is unavailable.');
-  await writer.session();
-  const recovery = await readPendingSharedAttachmentUploadRecovery(writer);
+  await duringSessionRead(onRequest, () => writer.session());
+  const recovery = await readPendingSharedAttachmentUploadRecovery(writer, onRequest);
   if (!recovery) {
     throw new ShareIntakeError('invalid', 'No interrupted attachment upload is available to recover.');
   }
   const identity = recoveryIdentity(recovery);
   const existing = pendingSharedAttachmentUploadRecoveryAttempt;
   if (existing) {
-    if (existing.identity === identity) return existing.promise;
+    if (existing.identity === identity) {
+      if (onRequest) existing.subscribe(onRequest);
+      return existing.promise;
+    }
     await existing.promise.catch(() => undefined);
-    return reconcilePendingSharedAttachmentUploadRecovery(writer);
+    return reconcilePendingSharedAttachmentUploadRecovery(writer, onRequest);
   }
-  const promise = reconcilePendingSharedAttachmentUploadRecoveryNow(recovery, writer);
-  const attempt = { identity, promise };
+  // A sign-out retry can join a confirmation still running after the first
+  // deadline. Replay only this exact upload's phase, then share its transitions.
+  const request = sharedRequestPhase();
+  if (onRequest) request.subscribe(onRequest);
+  const promise = reconcilePendingSharedAttachmentUploadRecoveryNow(recovery, writer, request.report);
+  const attempt = { identity, promise, subscribe: request.subscribe };
   pendingSharedAttachmentUploadRecoveryAttempt = attempt;
   const clear = () => {
+    request.clear();
     if (pendingSharedAttachmentUploadRecoveryAttempt === attempt) {
       pendingSharedAttachmentUploadRecoveryAttempt = null;
     }
@@ -1117,6 +1186,7 @@ export async function preparePendingSharedAttachmentUploadForSignOut(
   expectedUserID: string,
   isCurrent: () => boolean = () => true,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<void> {
   const expectedUser = expectedUserBoundary(expectedUserID);
   const cleanupBoundary = captureSecureShareCleanupBoundary();
@@ -1136,7 +1206,7 @@ export async function preparePendingSharedAttachmentUploadForSignOut(
       pendingSharedAttachmentSessionLossAttempt = null;
     }
   }
-  await waitForPendingSharedAttachmentUpload();
+  await waitForPendingSharedAttachmentUpload(onRequest);
   requireStagingCleanupCurrent(isCurrent);
   requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
   // Recovery-free staging is local cleanup by tokens captured before this
@@ -1163,7 +1233,7 @@ export async function preparePendingSharedAttachmentUploadForSignOut(
   });
   if (await clearRecoveryFreeStaging()) return;
   // Remote upload recovery keeps its authoritative account check.
-  const user = await currentUser(requireClient(), writer);
+  const user = await currentUser(requireClient(), writer, onRequest);
   requireStagingCleanupCurrent(isCurrent);
   requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
   if (user.id.toLowerCase() !== expectedUser) {
@@ -1177,10 +1247,10 @@ export async function preparePendingSharedAttachmentUploadForSignOut(
   requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
   if (recovery) {
     requireExpectedRecoveryBoundary(recovery, expectedUser);
-    await requireRecoveryBoundary(recovery, writer);
+    await requireRecoveryBoundary(recovery, writer, onRequest);
     requireStagingCleanupCurrent(isCurrent);
     requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
-    const result = await reconcilePendingSharedAttachmentUploadRecovery(writer);
+    const result = await reconcilePendingSharedAttachmentUploadRecovery(writer, onRequest);
     requireStagingCleanupCurrent(isCurrent);
     requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
     if (result.attachmentID !== recovery.attachmentID) {
@@ -1204,7 +1274,7 @@ export async function preparePendingSharedAttachmentUploadForSignOut(
     requireStagingCleanupCurrent(isCurrent);
     requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
     if (result.status === 'uploaded') {
-      await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer);
+      await clearPendingSharedAttachmentUploadRecovery(recovery.attachmentID, writer, onRequest);
       requireStagingCleanupCurrent(isCurrent);
       requirePendingSharedAttachmentSessionBoundary(sessionBoundary);
     }
@@ -1279,14 +1349,16 @@ export async function loadAuthorizedShareTargets(options: {
     const reference = requiredString(row.reference);
     // list_share_case_destinations sends the neutral line as title; the
     // member's own case read selects type and step instead of the topic (#7015).
-    const title = requiredString(row.title) || caseRowLine(row.case_type, row.step);
+    const serverTitle = requiredString(row.title);
+    const title = serverTitle || caseRowLine(row.case_type, row.step);
     if (!UUID_PATTERN.test(id) || !reference || !title) return [];
     return [{
       kind: 'case' as const,
       id,
       label: reference,
       title,
-      meta: requiredString(row.status) || 'Issue',
+      meta: shareTargetStatus(SHARE_CASE_STATUS, requiredString(row.status)),
+      ...(serverTitle ? {} : { neutralTitle: true, caseType: requiredString(row.case_type), step: requiredString(row.step) }),
     }];
   });
   const tasks = (taskResult.data ?? []).flatMap((value: unknown) => {
@@ -1299,7 +1371,7 @@ export async function loadAuthorizedShareTargets(options: {
       id,
       label: nativeTaskReference(row.chapter_id, row.task_number),
       title,
-      meta: requiredString(row.status).replaceAll('_', ' ') || 'Task',
+      meta: shareTargetStatus(SHARE_TASK_STATUS, requiredString(row.status)),
     }];
   });
   return [...cases, ...tasks];
@@ -1310,17 +1382,19 @@ async function uploadPendingSharedAttachmentNow(
   expectedToken: string,
   attachmentID: string,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<AuthorizedAttachment> {
   const { current, recovery } = await reservePendingSharedAttachmentUploadRecovery(
     target,
     expectedToken,
     attachmentID,
     writer,
+    onRequest,
   );
   let attachment: AuthorizedAttachment;
   try {
     attachment = await withShareRecoveryTestHold(recovery.userID, () => (
-      uploadAuthorizedAttachment(target, current.candidate, { fileID: attachmentID, writer })
+      uploadAuthorizedAttachment(target, current.candidate, { newFileID: attachmentID, writer, onRequest })
     ));
   } catch (error) {
     let mapped: ShareIntakeError;
@@ -1332,7 +1406,7 @@ async function uploadPendingSharedAttachmentNow(
             ? 'remote-cleanup'
             : 'upload',
         error.message,
-        { reauthRequired: error.reauthRequired },
+        { reauthRequired: error.reauthRequired, registrationFailure: error.registrationFailure },
       );
     } else {
       mapped = new ShareIntakeError(
@@ -1342,17 +1416,18 @@ async function uploadPendingSharedAttachmentNow(
     }
     if (shareUploadAllowsReshare(mapped)) {
       try {
-        await clearPendingSharedAttachmentUploadRecovery(attachmentID, writer);
+        await clearPendingSharedAttachmentUploadRecovery(attachmentID, writer, onRequest);
       } catch {
         throw new ShareIntakeError(
           'remote-cleanup',
           'The upload was rolled back, but its protected recovery marker could not be cleared. Keep it blocked and try recovery again.',
+          { registrationFailure: mapped.registrationFailure, markerCleanupPending: true },
         );
       }
     }
     throw mapped;
   }
-  if ((await currentUser(requireClient(), writer)).id.toLowerCase() !== recovery.userID
+  if ((await currentUser(requireClient(), writer, onRequest)).id.toLowerCase() !== recovery.userID
     || backendBoundary() !== recovery.backend) {
     throw new ShareIntakeError(
       'remote-cleanup',
@@ -1363,6 +1438,7 @@ async function uploadPendingSharedAttachmentNow(
     recovery,
     { ...recovery, status: 'uploaded' },
     writer,
+    onRequest,
   );
   try {
     await discardPendingSharedAttachmentNow(current.token);
@@ -1412,8 +1488,9 @@ export function beginPendingSharedAttachmentUpload(
   if (!UUID_PATTERN.test(attachmentID)) {
     throw new ShareIntakeError('upload', 'The attachment upload could not be initialized securely. Try again.');
   }
+  const request = sharedRequestPhase();
   const settlement: Promise<PendingSharedAttachmentUploadSettlement> = Promise.resolve()
-    .then(() => uploadPendingSharedAttachmentNow(target, token, attachmentID, writer))
+    .then(() => uploadPendingSharedAttachmentNow(target, token, attachmentID, writer, request.report))
     .then((attachment): PendingSharedAttachmentUploadSettlement => ({
       status: 'uploaded',
       attachmentID,
@@ -1427,6 +1504,7 @@ export function beginPendingSharedAttachmentUpload(
       return { status: 'failed', attachmentID, error: failClosedUploadError(error) };
     });
   pendingSharedAttachmentUpload = { userID: writer.userId, attachmentID, token, target: { ...target }, settlement };
+  pendingSharedAttachmentUploadRequest = request;
   return pendingSharedAttachmentUpload;
 }
 

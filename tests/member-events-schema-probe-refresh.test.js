@@ -2,8 +2,7 @@ import { expect, it } from "vitest";
 import { createMemberSessionLoader } from "../src/lib/memberSessionLoader.js";
 import { LEGACY_EVENT_COLUMNS } from "../src/lib/eventSchemaCompatibility.js";
 
-// Visual assurance run 37900350268 (October 9, 2026, 3:49 AM ET) audited
-// the sibling product while the deployed code already selected the event-model columns
+// A visual audit read the live demo while the deployed code already selected the event-model columns
 // and SAMPLE had not yet applied 20261009002000_event_model.sql. Every
 // member_events read answered HTTP 400 (42703), the compatibility helper
 // retried with the legacy columns and the rows rendered, but the failed probe

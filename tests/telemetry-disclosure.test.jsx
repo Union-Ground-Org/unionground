@@ -1,4 +1,3 @@
-import React from "react";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -27,10 +26,11 @@ describe("telemetry and AI disclosure", () => {
     const html = renderToStaticMarkup(<LanguageProvider lang={lang}><TelemetryDisclosureView /></LanguageProvider>);
     for (const vendor of telemetry.vendors) expect(html).toContain(vendor);
     for (const row of telemetry.storage) {
-      for (const key of row.keys) expect(html).toContain(key);
+      // #12814: a key carries <wbr> break points; its text is still the whole key.
+      for (const key of row.keys) expect(html.replaceAll("<wbr/>", "")).toContain(key);
       expect(html).toContain(row.purpose[lang]);
     }
-    for (const row of telemetry.cookies) expect(html).toContain(row.key);
+    for (const row of telemetry.cookies) expect(html.replaceAll("<wbr/>", "")).toContain(row.key);
     // Decode through the DOM because React escapes apostrophes and ampersands.
     const document = new DOMParser().parseFromString(html, "text/html");
     for (const key of ["sent", "controls", "connector"]) {
@@ -40,6 +40,63 @@ describe("telemetry and AI disclosure", () => {
     expect(document.body.textContent).toContain(telemetry.copy[lang].diagnostics);
     expect(html).toContain('href="/subprocessors"');
     expect(telemetry.copy[lang].attribution).not.toMatch(/never retained|never trained|nunca se conservan|nunca se entrenan/i);
+  });
+  it.each([
+    ["en", "Site language", "Sign-in session"],
+    ["es", "Idioma del sitio", "Sesión de inicio de sesión"],
+  ])("heads each storage entry with its purpose in %s", (lang, languageTitle, authTitle) => {
+    const html = renderToStaticMarkup(<LanguageProvider lang={lang}><TelemetryDisclosureView /></LanguageProvider>);
+    const document = new DOMParser().parseFromString(html, "text/html");
+    // #12789: each entry is a row of the inventory table, headed by its title.
+    const entries = Array.from(document.querySelectorAll("#inventory table.legal-table tbody tr"));
+    expect(entries).toHaveLength(telemetry.storage.length);
+    const headings = entries.map((entry, index) => {
+      const row = telemetry.storage[index];
+      expect(entry.querySelectorAll("th, td")).toHaveLength(3);
+      const heading = entry.querySelector(".legal-table__name");
+      expect(heading.textContent).not.toBe(row.storage);
+      expect(heading.textContent).not.toMatch(/^telemetry\./);
+      expect(Array.from(entry.querySelectorAll("code"), (key) => key.textContent)).toEqual(row.keys);
+      expect(entry.textContent).toContain(row.storage);
+      expect(entry.textContent).toContain(row.purpose[lang]);
+      return heading.textContent;
+    });
+    expect(headings).toContain(languageTitle);
+    expect(headings).toContain(authTitle);
+    expect(new Set(headings).size).toBe(entries.length);
+  });
+  // #12789 (g2-057, g4-043): cookies use the storage table's format, and the
+  // shared default purpose is said once, in one row holding all its keys.
+  it.each(["en", "es"])("sets the cookies in the storage table's format with the shared purpose once in %s", (lang) => {
+    const html = renderToStaticMarkup(<LanguageProvider lang={lang}><TelemetryDisclosureView /></LanguageProvider>);
+    const document = new DOMParser().parseFromString(html, "text/html");
+    const rows = Array.from(document.querySelectorAll("#cookies table.legal-table tbody tr"));
+    const inherited = telemetry.cookies.filter((row) => !row.purpose);
+    expect(rows).toHaveLength(telemetry.cookies.length - inherited.length + 1);
+    for (const row of rows) expect(row.querySelectorAll("th, td")).toHaveLength(3);
+    const keys = rows.flatMap((row) => Array.from(row.querySelectorAll("code"), (key) => key.textContent));
+    expect([...keys].sort()).toEqual(telemetry.cookies.map((row) => row.key).sort());
+    const shared = rows.filter((row) => row.textContent.includes(telemetry.copy[lang].cookiePurpose));
+    expect(shared).toHaveLength(1);
+    expect(Array.from(shared[0].querySelectorAll("code"), (key) => key.textContent)).toEqual(inherited.map((row) => row.key));
+  });
+  // A legal release may word the attribution in several paragraphs, and the page
+  // never shows an empty date.
+  it("sets an attribution of several paragraphs as paragraphs, and shows a review date it cannot format as written", () => {
+    const { reviewed } = telemetry;
+    const attribution = catalogue.en["telemetry.attribution"];
+    try {
+      telemetry.reviewed = "December 2026";
+      catalogue.en["telemetry.attribution"] = "First paragraph.\n\nSecond paragraph.";
+      const html = renderToStaticMarkup(<LanguageProvider lang="en"><TelemetryDisclosureView /></LanguageProvider>);
+      const document = new DOMParser().parseFromString(html, "text/html");
+      const paragraphs = Array.from(document.querySelectorAll("#ai p"), (node) => node.textContent.trim());
+      expect(paragraphs.slice(0, 2)).toEqual(["First paragraph.", "Second paragraph."]);
+      expect(document.querySelector("time").textContent).toBe("December 2026");
+    } finally {
+      telemetry.reviewed = reviewed;
+      catalogue.en["telemetry.attribution"] = attribution;
+    }
   });
   it("pins the complete storage-writer set, key constructors, SDKs and enabled vendor configuration", () => {
     const retained = readTelemetrySources();

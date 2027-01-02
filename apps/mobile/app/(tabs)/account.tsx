@@ -1,21 +1,26 @@
+import { button } from '../../src/theme/buttonSystem';
 import { useNativeUi } from "../../src/lib/useNativeUi";
-import { BUSINESS_SAVED_STALE } from '../../src/lib/businessWriteContinuation';
+import { useSpokenResult, type PlainSentence } from '../../src/lib/spokenResult';
+import { BUSINESS_SAVED_STALE, checkBusinessContinuation } from '../../src/lib/businessWriteContinuation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PinnedHeaderScreen } from '../../src/components/PinnedHeader';
 import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useBusinessOperation } from '../../src/lib/useBusinessWriter';
-import { Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../../src/components/Text';
 
-import { Body, Button, Card, Heading, Notice, Screen } from '../../src/components/ui';
+import { Body, Card, Heading, Notice, Screen } from '../../src/components/ui';
+import { HomeAccountButton as Button } from '../../src/features/HomeAccountButton';
+import { PairedCards } from '../../src/components/PairedCards';
 import { AccountUnavailable } from '../../src/components/AccountUnavailable';
+import { SwitchControl } from '../../src/components/SwitchControl';
 import { LanguageSettingsCard } from '../../src/components/LanguageSettingsCard';
+import { ThemeSection } from '../../src/components/ThemeSection';
 import { CustomNavLinksCard } from '../../src/components/CustomNavLinksCard';
 import { DisabledStateBoundary } from '../../src/components/DisabledStateBoundary';
-import { MessageWorkflowPicker } from '../../src/components/MessageWorkflowPicker';
 import { SupportLink } from '../../src/components/SupportLink';
 import { NativePlatformAnnouncements } from '../../src/features/NativePlatformAnnouncements';
 import { NativeLearningPeriodCard } from '../../src/features/NativeLearningPeriod';
@@ -34,8 +39,11 @@ import { HapticPreferencesCard } from '../../src/features/HapticPreferencesCard'
 import { HomeWidgetSharingCard } from '../../src/features/HomeWidgetSharingCard';
 import { PulseScorePrivacyCard } from '../../src/features/PulseScorePrivacyCard';
 import { requestHatSwitcher } from '../../src/lib/hatSwitcher';
-import { messageWorkflowCopy, messageWorkflowDefault, type MessageWorkflow } from '../../src/lib/messageWorkflow';
-import { notificationCopyFor } from '../../src/lib/notificationCopy';
+import { RefreshButtonPreferenceContext } from '../../src/lib/refreshButtonPreference';
+import {
+  notificationCopyFor, smsConsentCopyFor, smsConsentFailureKind, smsStatusFailureKind, smsStatusFailureText,
+  type SmsConsentFeedback, type SmsStatusFailure,
+} from '../../src/lib/notificationCopy';
 import { ServiceIdentityCard } from '../../src/components/ServiceIdentityCard';
 import { useNativeTabContentInset } from '../../src/lib/chrome';
 import {
@@ -54,46 +62,93 @@ import {
   type NativePushState,
 } from '../../src/services/notifications';
 import { captureSessionWriter, loadMobileSmsPreference, normalizeMobileSmsPhone, setMobileSmsConsent, type MobileSmsPreference } from '../../src/services/supabase';
-import { readMessageWorkflowPreference, saveMessageWorkflowPreference } from '../../src/services/messageWorkflowPreference';
 import { setProductAnalyticsEnabled, useProductAnalyticsEnabled } from '../../src/services/analyticsPreference';
 import { supportAccountBody } from '../../src/lib/supportContact';
+import { ReportProblem } from '../../src/components/ReportProblem';
+import { leaveReportProblem } from '../../src/lib/reportProblemDraft';
+import { sessionIDFromAccessToken } from '../../src/lib/sessionLineage';
+import { useSupportScreenId } from '../../src/lib/screenIds';
 import { haptics } from '../../src/services/haptics';
 import { NavUsageResetCard } from '../../src/features/home/NavUsage';
 import { useApp } from '../../src/state/AppProvider';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { PulseOpeningPreferenceCard } from '../../src/features/PulseOpeningPreference';
 import { HomeGuidePreference } from '../../src/features/HomeGuidePreference';
-import { defaultThemeKey, minimumTouchTarget, radii, resolveTheme, spacing, themeOptions } from '../../src/theme/tokens';
+import { defaultThemeKey, minimumTouchTarget, radii, spacing } from '../../src/theme/tokens';
 import { NativeFeatureGuide } from '../../src/features/guideLayers/GuideLayers';
+import { ProfilePhoto } from '../../src/features/ProfilePhoto';
+import { ProfilePhotoEditor } from '../../src/features/ProfilePhotoEditor';
 
 import { typeface } from '../../src/theme/typeface';
-// Account is a dock root, so it offers no Back control.
+import { useConfirmedNoChapter, useFirstChapterSetup } from '../../src/features/NoChapterYet';
+import { noChapterYetLine } from '../../src/lib/noChapterYetCopy';
+import { LIVE_STAFF_ROLE_LABELS, staffDeskHomeRole } from '../../src/lib/hatFunctions';
 export default function AccountScreen() {
   const { session } = useApp();
-  const { t } = useNativeUi();
-  return <PinnedHeaderScreen screenName={t("Account")} onBack={null}><AccountScreenContent key={session?.user.id ?? 'signed-out'} /></PinnedHeaderScreen>;
+  const { t, language } = useNativeUi();
+  useEffect(() => leaveReportProblem, []);
+  return <PinnedHeaderScreen screenName={t("Account")} language={language} onBack={null}><AccountScreenContent key={session?.user.id ?? 'signed-out'} /></PinnedHeaderScreen>;
 }
 
 function AccountScreenContent() {
   const { t, language, catalogLabel } = useNativeUi();
   const theme = useTheme();
   const router = useRouter();
-  const { dashboard, memberLanguage, mode, session, previewHat, sampleHat, biometricAvailable, refreshBiometricAvailability, biometricLockEnabled, setBiometricLock, saveProfile, captureAccountSessionGuard, refresh, refreshing, storeDemo, exitStoreDemo, storeDemoExitBusy } = useApp();
+  const { dashboard, memberLanguage, mode, session, organizationID, conversationPollConnected, signOutBusy, previewHat, sampleHat, authorizedRoles, chosenStaffRole, biometricAvailable, refreshBiometricAvailability, biometricLockEnabled, setBiometricLock, saveProfile, captureAccountSessionGuard, sessionRestricted, refresh, refreshing, storeDemo, exitStoreDemo, storeDemoExitBusy } = useApp();
+  // #12885: each platform names its own biometrics; Android has no Face ID or
+  // Touch ID.
+  const biometricUnavailableBody = Platform.OS === 'android'
+    ? t("Unavailable: this phone has no fingerprint or face unlock set up.")
+    : t("Unavailable: this phone has no Face ID, Touch ID or fingerprint set up.");
+  // #14413: a lock that is on stays operable even when biometrics read
+  // unavailable (an iPhone whose Face ID permission was refused, or a phone
+  // whose enrollment was removed), so it can be turned off with the device
+  // passcode. Turning it on still needs enrolled biometrics.
+  const biometricRowOperable = biometricAvailable || biometricLockEnabled;
+  const biometricFallback = biometricLockEnabled && !biometricAvailable
+    ? Platform.OS === 'android'
+      ? t("Fingerprint and face unlock are unavailable. Use your screen lock.")
+      : t("Face ID and Touch ID are unavailable. Use your device passcode.")
+    : undefined;
+  const biometricUnavailableLabel = Platform.OS === 'android'
+    ? t("Biometric re-lock, Unavailable: this phone has no fingerprint or face unlock set up.")
+    : t("Biometric re-lock, Unavailable: this phone has no Face ID, Touch ID or fingerprint set up.");
   // The floating pill is the quick path; this row is the stable one, so the
   // demo hat is always reachable from a settings list. It mirrors the pill's own
   // gate: a live account has no preview or sample hat and gets no row.
   const demoHat = mode === 'preview' ? previewHat : sampleHat;
+  // #12824 (ios-steward-004, android-admin-098): the profile card names the
+  // union role being worn, not only the job title.
+  const staffRole = staffDeskHomeRole({ mode, sessionRestricted, chosenStaffRole, authorizedRoles });
+  const smsLive = mode === 'authenticated' && !demoHat;
+  // #11708: the server's SMS fallback speaks of "this chapter"; a person in
+  // no chapter is told why instead.
+  const smsNoChapter = useConfirmedNoChapter() && smsLive;
+  const smsFirstChapter = useFirstChapterSetup(smsNoChapter);
+  const practiceNotice = notificationCopyFor(language).practiceOnly;
+  const supportScreenId = useSupportScreenId();
   const bottomInset = useNativeTabContentInset();
-  const [nativePush, setNativePush] = useState<NativePushState>({ enabled: false, registered: false, provider: null });
-  const [busy, setBusy] = useState(false);
+  const [nativePush, setNativePush] = useState<NativePushState | null>(null);
+  const [pushReadFailed, setPushReadFailed] = useState(false);
+  const [pushRetrying, setPushRetrying] = useState(false);
+  const [pushReadAttempt, setPushReadAttempt] = useState(0);
+  const [pushOperation, setPushOperation] = useState<'change' | 'test' | null>(null);
+  const changingPush = pushOperation === 'change';
+  const testingPush = pushOperation === 'test';
   // In-app status text instead of Alert.alert: OS alert chrome ignores the
   // forced-light theme and renders dark on OS-dark devices.
   const [settingsNotice, setSettingsNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const productAnalytics = useProductAnalyticsEnabled();
+  const refreshButton = useContext(RefreshButtonPreferenceContext);
+  const refreshButtonDisabled = refreshButton?.status !== 'ready' && refreshButton?.status !== 'save-error';
+  const refreshButtonLabel = t('Show a Refresh button');
+  const refreshButtonDescription = t('Add a button to screens you can pull down to refresh.');
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const [languageBusy, setLanguageBusy] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const profileOutcome: PlainSentence | null = !profileError ? null : profileError === BUSINESS_SAVED_STALE ? BUSINESS_SAVED_STALE
+    : 'Your profile changes were not confirmed. Check the names and try again.';
   const [firstName, setFirstName] = useState('');
   const [fullName, setFullName] = useState('');
   const [smsPreference, setSmsPreference] = useState<MobileSmsPreference | null>(null);
@@ -101,13 +156,20 @@ function AccountScreenContent() {
   const normalizedSmsPhone = normalizeMobileSmsPhone(smsPhone);
   const [smsOperation, setSmsOperation] = useState<string | null>(null);
   const smsBusy = smsOperation !== null;
+  const smsWait = smsOperation === 'refresh' ? t('Refreshing SMS settings…') : undefined;
   const [runOperation] = useBusinessOperation<string | null>(setSmsOperation, null);
   const [smsNeedsRefresh, setSmsNeedsRefresh] = useState(true);
   const [smsRefreshRequested, setSmsRefreshRequested] = useState(true);
   const smsReadGeneration = useRef(0);
   const smsMounted = useRef(true);
-  const [smsError, setSmsError] = useState<string | null>(null);
-  const [messageWorkflow, setMessageWorkflow] = useState<MessageWorkflow>(messageWorkflowDefault);
+  const [smsError, setSmsError] = useState<
+    | { action: 'read'; failure: SmsStatusFailure; attempt: number }
+    | { action: 'consent'; failure: SmsConsentFeedback }
+    | null
+  >(null);
+  const smsReadError = smsError?.action === 'read' ? smsError : null;
+  const smsErrorText = smsReadError ? smsStatusFailureText(language, smsReadError.failure)
+    : smsError?.action === 'consent' ? smsConsentCopyFor(language)[smsError.failure] : null;
   const [privacyLinkBusy, setPrivacyLinkBusy] = useState(false);
   const [privacyLinkError, setPrivacyLinkError] = useState<string | null>(null);
   // REQ-UG-QUOTES-MINI-LESSONS-20260928: one policy-only read decides
@@ -115,23 +177,31 @@ function AccountScreenContent() {
   const learningAdministration = useLearningAdministration();
   const learningCopy = useLearningCopy();
   const [managingLearning, setManagingLearning] = useState(false);
+  const pressProfile = useSpokenResult(editingProfile && !!dashboard && !demoHat && !managingLearning && mode === 'authenticated' && !sessionRestricted
+    ? profileOutcome : null);
   const notificationLanguage = dashboard?.member.language ?? memberLanguage;
-  const notificationCopy = notificationLanguage ? notificationCopyFor(notificationLanguage) : null;
-  const workflowLanguage = notificationLanguage ?? 'en';
-  const workflowCopy = messageWorkflowCopy[workflowLanguage];
+  const notificationCopy = !storeDemo && notificationLanguage ? notificationCopyFor(notificationLanguage) : null;
   const notificationAction = !notificationCopy
     ? ''
-    : busy
+    : changingPush
     ? notificationCopy.working
     : mode === 'preview'
-      ? (nativePush.enabled ? notificationCopy.disable : notificationCopy.enable)
-      : nativePush.registered
+      ? (nativePush?.enabled ? notificationCopy.disable : notificationCopy.enable)
+      : nativePush?.registered
         ? notificationCopy.disable
-        : nativePush.enabled
+        : nativePush?.enabled
           ? notificationCopy.reconnect
           : notificationCopy.enable;
-  const notificationDisabled = busy;
-  const notificationsOn = mode === 'preview' ? nativePush.enabled : nativePush.registered;
+  const notificationDisabled = pushOperation !== null;
+  const switchReason = testingPush ? t('Wait for the test notification to finish.') : undefined;
+  const notificationsOn = mode === 'preview' ? nativePush?.enabled === true : nativePush?.registered === true;
+  const testNotificationDisabled = notificationDisabled || mode !== 'authenticated' || !nativePush?.enabled;
+  const testReason = testingPush || !testNotificationDisabled ? undefined
+    : changingPush ? t('Wait for notification settings to update.')
+    : mode !== 'authenticated' ? t('Sign in to send a test notification.')
+    : pushReadFailed ? t('Reload notification status to send a test.')
+    : !nativePush ? notificationCopyFor(language).checkingStatus
+    : t('Turn on notifications to send a test.');
 
   // The biometric row tracks the device, not the restored session: re-read
   // enrollment every time Account mounts
@@ -141,17 +211,10 @@ function AccountScreenContent() {
   }, [refreshBiometricAvailability]);
 
   useEffect(() => {
-    let active = true;
-    setMessageWorkflow(messageWorkflowDefault);
-    void readMessageWorkflowPreference(session?.user.id)
-      .then((value) => { if (active) setMessageWorkflow(value); })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [session?.user.id]);
-
-  useEffect(() => {
-    if (mode !== 'authenticated' && mode !== 'preview') {
-      setNativePush({ enabled: false, registered: false, provider: null });
+    if (storeDemo || demoHat || mode !== 'authenticated' && mode !== 'preview') {
+      setNativePush(null);
+      setPushReadFailed(false);
+      setPushRetrying(false);
       return;
     }
     let active = true;
@@ -159,40 +222,68 @@ function AccountScreenContent() {
     // the local preference so the flow is still fully testable on device.
     const load = mode === 'preview' ? readLocalNotificationState() : readNativePushState();
     void load
-      .then((state) => { if (active) setNativePush(state); })
-      .catch(() => { if (active) setNativePush({ enabled: false, registered: false, provider: null }); });
+      .then((state) => {
+        if (active) {
+          setNativePush(state);
+          setPushReadFailed(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setNativePush(null);
+          setPushReadFailed(true);
+        }
+      })
+      .finally(() => { if (active) setPushRetrying(false); });
     return () => { active = false; };
-  }, [mode]);
+  }, [demoHat, mode, pushReadAttempt, session?.user.id, storeDemo]);
 
   const loadSmsStatus = useCallback(async (writer: ReturnType<typeof captureSessionWriter>) => {
     const generation = ++smsReadGeneration.current;
     const current = () => smsMounted.current && generation === smsReadGeneration.current;
+    const showFailure = (failure: SmsStatusFailure) => {
+      if (!current()) return;
+      setSmsNeedsRefresh(true);
+      setSmsError({ action: 'read', failure, attempt: generation });
+    };
+    const signInConfirmed = async () => {
+      const proof = await checkBusinessContinuation(writer, current);
+      if (proof === 'current') return true;
+      showFailure(proof === 'unavailable' ? 'proofUnavailable' : 'signIn');
+      return false;
+    };
     setSmsError(null);
     try {
-      if (await writer.check() !== 'current') throw new Error('unavailable');
-      if (!current()) return;
+      if (!(await signInConfirmed()) || !current()) return;
       const next = await loadMobileSmsPreference();
-      const proof = await writer.check();
-      if (!current()) return;
-      if (proof !== 'current') throw new Error('unavailable');
+      if (!(await signInConfirmed()) || !current()) return;
       setSmsPreference(next);
       setSmsNeedsRefresh(false);
-    } catch {
-      if (current()) { setSmsNeedsRefresh(true); setSmsError(t('SMS status could not be refreshed.')); }
+    } catch (error) {
+      showFailure(smsStatusFailureKind(error));
     }
-  }, [t]);
+  }, []);
   async function refreshSms() {
+    if (!smsLive) return;
     await runOperation('refresh', async () => loadSmsStatus(captureSessionWriter(session)));
   }
   useEffect(() => {
-    if (mode === 'authenticated') setSmsRefreshRequested(true);
-    else setSmsPreference(null);
-  }, [mode, session?.access_token]);
+    setSmsRefreshRequested(smsLive);
+    if (!smsLive) {
+      smsReadGeneration.current += 1;
+      setSmsPreference(null);
+      setSmsNeedsRefresh(true);
+      // Foreground revalidation briefly boots with the same account key.
+      // A sign-in refusal or shared practice visit clears the draft.
+      if (mode !== 'booting' || demoHat) setSmsPhone('');
+      setSmsError(null);
+    }
+  }, [demoHat, mode, smsLive, session?.access_token]);
   useEffect(() => {
-    if (mode !== 'authenticated' || !smsRefreshRequested || smsBusy) return;
+    if (!smsLive || !smsRefreshRequested || smsBusy) return;
     setSmsRefreshRequested(false);
     void refreshSms();
-  }, [mode, smsBusy, smsRefreshRequested]);
+  }, [smsLive, smsBusy, smsRefreshRequested]);
   useEffect(() => { smsMounted.current = true; return () => { smsMounted.current = false; smsReadGeneration.current += 1; }; }, []);
 
   // A lost or changed authorization closes the manager rather than keeping it
@@ -216,7 +307,7 @@ function AccountScreenContent() {
 
   async function toggleBiometrics(enabled: boolean) {
     setSettingsNotice(null);
-    const updated = await setBiometricLock(enabled);
+    const updated = await setBiometricLock(enabled, language);
     if (updated) return;
     void haptics.warning();
     // SEC-UG-MOBILE-BIOMETRIC-LOCK-DISABLE-REAUTH-20260920: a refused
@@ -224,13 +315,17 @@ function AccountScreenContent() {
     // snap back with no reason. Turning the lock off now needs the same
     // confirmation as turning it on, and says so when it is not given.
     setSettingsNotice(enabled
-      ? { tone: 'error', text: t('Biometrics unavailable, or the confirmation was cancelled. Set up Face ID, Touch ID, or device biometrics in system settings first.') }
-      : { tone: 'error', text: t('Biometric re-lock is still on. Confirm with Face ID, Touch ID, or your device passcode to turn it off.') });
+      ? { tone: 'error', text: Platform.OS === 'android'
+        ? t('Biometrics unavailable, or the confirmation was cancelled. Set up fingerprint or face unlock in system settings first.')
+        : t('Biometrics unavailable, or the confirmation was cancelled. Set up Face ID, Touch ID, or device biometrics in system settings first.') }
+      : { tone: 'error', text: Platform.OS === 'android'
+        ? t('Biometric re-lock is still on. Confirm with your fingerprint, face unlock or screen lock to turn it off.')
+        : t('Biometric re-lock is still on. Confirm with Face ID, Touch ID, or your device passcode to turn it off.') });
   }
 
   async function enableNotifications() {
     if (!notificationCopy) return;
-    setBusy(true);
+    setPushOperation('change');
     setSettingsNotice(null);
     try {
       const state = mode === 'preview' ? await setLocalNotificationsEnabled(true) : await enableNativePushNotifications();
@@ -239,13 +334,13 @@ function AccountScreenContent() {
     } catch {
       setSettingsNotice({ tone: 'error', text: `${notificationCopy.unavailableTitle}. ${notificationCopy.unavailableBody}` });
     } finally {
-      setBusy(false);
+      setPushOperation(null);
     }
   }
 
   async function disableNotifications() {
     if (!notificationCopy) return;
-    setBusy(true);
+    setPushOperation('change');
     setSettingsNotice(null);
     try {
       setNativePush(mode === 'preview' ? await setLocalNotificationsEnabled(false) : await disableNativePushNotifications());
@@ -253,22 +348,25 @@ function AccountScreenContent() {
     } catch {
       setSettingsNotice({ tone: 'error', text: `${notificationCopy.disableFailedTitle}. ${notificationCopy.disableFailedBody}` });
     } finally {
-      setBusy(false);
+      setPushOperation(null);
     }
   }
 
   async function testNotification() {
-    setBusy(true);
+    setPushOperation('test');
     setSettingsNotice(null);
     try {
-      const sent = await sendTestNotification();
+      const sent = await sendTestNotification({
+        title: t('Union Ground test'),
+        body: t('Notifications are working. Protected worker details never appear in previews.'),
+      });
       setSettingsNotice(sent
         ? { tone: 'info', text: t('Test notification scheduled. It arrives in about two seconds — background the app to see the banner on the lock screen.') }
         : { tone: 'error', text: t('Notification permission was not granted. Enable notifications for Union Ground in system settings first.') });
     } catch {
       setSettingsNotice({ tone: 'error', text: t('The test notification could not be scheduled on this device.') });
     } finally {
-      setBusy(false);
+      setPushOperation(null);
     }
   }
 
@@ -290,6 +388,11 @@ function AccountScreenContent() {
 
   async function submitProfile() {
     if (profileBusy || languageBusy) return;
+    const answer = pressProfile();
+    // Drawn either way; not said for a save whose form was closed meanwhile.
+    const show = (outcome: PlainSentence, text: string) => {
+      if (!answer(outcome, () => { setProfileError(text); })) setProfileError(text);
+    };
     setProfileBusy(true);
     setProfileError(null);
     const current = captureAccountSessionGuard(session?.user.id ?? null);
@@ -299,54 +402,46 @@ function AccountScreenContent() {
       // name save sends the accepted language (as useNativeUi shows it).
       const proof = await saveProfile({ firstName, fullName, language: memberLanguage ?? dashboard?.member.language ?? 'en' });
       if (!current()) return;
-      if (proof !== 'current') { setProfileError(BUSINESS_SAVED_STALE); return; }
+      if (proof !== 'current') { show(BUSINESS_SAVED_STALE, BUSINESS_SAVED_STALE); return; }
       setEditingProfile(false);
     } catch {
-      if (current()) setProfileError(t("Your profile changes were not confirmed. Check the names and try again."));
+      const refused = 'Your profile changes were not confirmed. Check the names and try again.';
+      if (current()) show(refused, t(refused));
     } finally {
       setProfileBusy(false);
     }
   }
 
   async function updateSmsConsent(consented: boolean) {
+    if (!smsLive) return;
     const writer = captureSessionWriter(session);
     await runOperation('save', async () => {
-    setSmsError(null);
-    setSettingsNotice(null);
-    try {
-      const phone = consented ? normalizedSmsPhone : null;
-      const saved = await setMobileSmsConsent(phone, consented, writer);
-      setSmsPhone('');
-      setSmsNeedsRefresh(true);
-      const proof = await writer.check();
-      if (proof === 'changed') return;
-      if (proof === 'unavailable') {
-        setSettingsNotice({ tone: 'info', text: `${t('SMS consent was changed.')} ${t('Refresh your account when your connection returns.')}` });
-        return;
+      setSmsError(null);
+      setSettingsNotice(null);
+      try {
+        const phone = consented ? normalizedSmsPhone : null;
+        const saved = await setMobileSmsConsent(phone, consented, writer);
+        setSmsPhone('');
+        setSmsNeedsRefresh(true);
+        const proof = await writer.check();
+        if (proof === 'changed') return;
+        if (proof === 'unavailable') {
+          setSettingsNotice({ tone: 'info', text: `${t('SMS consent was changed.')} ${t('Refresh your account when your connection returns.')}` });
+          return;
+        }
+        setSmsPreference(saved);
+        setSmsNeedsRefresh(false);
+      } catch (error) {
+        const proof = await writer.check();
+        if (proof === 'changed') return;
+        const failure = smsConsentFailureKind(error);
+        if (failure === 'unconfirmed') setSmsNeedsRefresh(true);
+        setSmsError({ action: 'consent', failure: failure === 'notSent' && proof === 'unavailable' ? 'proofUnavailable' : failure });
       }
-      setSmsPreference(saved);
-      setSmsNeedsRefresh(false);
-    } catch {
-      if (await writer.check() === 'changed') return;
-      // The writer's message is English-only; the person
-      // sees the translated line in their own language.
-      setSmsError(t("SMS consent was not changed."));
-    }
     });
   }
 
-  async function chooseMessageWorkflow(value: MessageWorkflow) {
-    setMessageWorkflow(value);
-    setSettingsNotice(null);
-    try {
-      await saveMessageWorkflowPreference(value, session?.user.id);
-      setSettingsNotice({ tone: 'info', text: workflowCopy.saved });
-    } catch {
-      setSettingsNotice({ tone: 'error', text: workflowLanguage === 'es' ? 'No se pudo guardar el flujo de mensajes en este dispositivo.' : 'The messaging workflow could not be saved on this device.' });
-    }
-  }
-
-  // Organizing rights is a worker route, so the editorial entrance for
+  // Know your rights is a member route, so the editorial entrance for
   // authorized staff, administrators and platform owners also lives here. The
   // manager opens as an Account level under the same hat and identity; the
   // server still decides every scope and write.
@@ -360,62 +455,100 @@ function AccountScreenContent() {
       <Heading>{t("Account")}</Heading>
       {dashboard ? (
         <Card style={styles.identity}>
-          <View style={[styles.avatar, { backgroundColor: theme.primary }]}><Text style={[styles.initials, { color: theme.primaryForeground }]}>{dashboard.member.initials}</Text></View>
-          <View style={styles.flex}><Heading level={3}>{dashboard.member.fullName}</Heading><Body muted>{dashboard.member.roleLine}</Body>{dashboard.member.memberSince ? <Body muted>{t('Worker since {year}', { year: dashboard.member.memberSince })}</Body> : null}</View>
-          <Pressable
+            <ProfilePhoto size={58} name={dashboard.member.fullName}>
+              <View style={[styles.avatar, { backgroundColor: theme.primary }]}><Text maxFontSizeMultiplier={1.4} style={[styles.initials, { color: theme.primaryForeground }]}>{dashboard.member.initials}</Text></View>
+            </ProfilePhoto>
+          <View style={styles.flex}>
+            <Heading level={3}>{dashboard.member.fullName}</Heading>
+            <Body muted>{dashboard.member.roleLine}</Body>
+            {staffRole ? <Body muted>{t('Working as {role}', { role: catalogLabel(LIVE_STAFF_ROLE_LABELS[staffRole]) })}</Body> : null}
+            {dashboard.member.memberSince ? <Body muted>{t('Worker since {year}', { year: dashboard.member.memberSince })}</Body> : null}
+            {demoHat ? <Body muted>{practiceNotice}</Body> : null}
+          </View>
+          {!demoHat && <Pressable
             accessibilityRole="button"
             accessibilityLabel={editingProfile ? t("Cancel profile editing") : t("Edit profile")}
-            onPress={() => { setProfileError(null); setEditingProfile((value) => !value); }}
-            style={({ pressed }) => [styles.iconButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+            onPress={() => { pressProfile(); setProfileError(null); setEditingProfile((value) => !value); }}
+            style={({ pressed }) => [styles.iconButton, { backgroundColor: pressed ? button.secondary.fillPressed : button.secondary.fill }]}
           >
-            <Ionicons name={editingProfile ? 'close' : 'create-outline'} size={21} color={theme.secondaryForeground} />
-          </Pressable>
+            <Ionicons name={editingProfile ? 'close' : 'create-outline'} size={21} color={button.secondary.label} />
+          </Pressable>}
         </Card>
       ) : (
         <AccountUnavailable refreshing={refreshing} onRetry={() => { void refresh('user-refresh'); }} />
       )}
+      <ProfilePhotoEditor />
       <LanguageSettingsCard key={`language:${session?.user.id ?? mode}`} disabled={profileBusy} onBusyChange={setLanguageBusy} />
-      {/*: the member's own phone number and who sees it, saved to the profile row the website edits. */}
+      {/* #9084: the member's own phone number and who sees it, saved to the profile row the website edits. */}
       <ProfilePhoneCard key={`phone:${session?.user.id ?? mode}`} />
-      <NativeSignOut key={`sign-out:${session?.user.id ?? mode}`} />
       <ThemeSection />
       <DataSettingsCard />
-      <NativeLearningPeriodCard />
+      {/* Independent cards two to a row where both fit. */}
+      <PairedCards>
+        <NativeLearningPeriodCard />
+      </PairedCards>
       <NativePlatformAnnouncements settings />
-      <HapticPreferencesCard />
-      <HomeWidgetSharingCard />
-      <PulseScorePrivacyCard />
+      <PairedCards>
+        <HapticPreferencesCard />
+        {refreshButton ? (
+          // Record 12862 (android-advisor-170, android-steward-224): the row sits in a
+          // card like its neighbours, so its icon starts at their content edge.
+          <Card>
+            <SettingRow icon="refresh-outline" title={refreshButtonLabel} body={refreshButtonDescription} divider={false}>
+              <DisabledStateBoundary disabled={refreshButtonDisabled} accessibilityRole="switch" accessibilityLabel={refreshButtonLabel} checked={refreshButton.showButton}>
+                <SwitchControl
+                  accessibilityLabel={refreshButtonLabel}
+                  accessibilityHint={refreshButtonDescription}
+                  disabled={refreshButtonDisabled}
+                  value={refreshButton.showButton}
+                  onValueChange={(value) => { void refreshButton.setShowButton(value); }}
+                />
+              </DisabledStateBoundary>
+            </SettingRow>
+            {refreshButton.status === 'load-error' ? (
+              <>
+                <Notice>{t('Your saved refresh setting could not be read.')}</Notice>
+                <Button label={t('Retry loading the Refresh setting')} variant="secondary" onPress={() => { void refreshButton.retryLoad(); }} />
+              </>
+            ) : null}
+            {refreshButton.status === 'save-error' ? <Notice>{t('Your refresh setting could not be saved. Try again.')}</Notice> : null}
+          </Card>
+        ) : null}
+        <HomeWidgetSharingCard />
+        <PulseScorePrivacyCard />
+      </PairedCards>
       {learningAdministration.allowed ? (
         <>
           <Heading level={2}>{learningCopy.accountHeading}</Heading>
-          <SettingRow icon="library-outline" title={learningCopy.accountEntryTitle} body={learningCopy.accountEntryBody}>
+          {/* #12870 (ios-admin-075): the Administration row sits in a card like its neighbours. */}
+          <Card>
+          <SettingRow icon="library-outline" title={learningCopy.accountEntryTitle} body={learningCopy.accountEntryBody} divider={false}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={learningCopy.accountEntryLabel}
               onPress={() => setManagingLearning(true)}
-              style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+              style={secondaryActionStyle}
             >
-              <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{learningCopy.accountEntryAction}</Text>
+              <Text style={styles.smallButtonText}>{learningCopy.accountEntryAction}</Text>
             </Pressable>
           </SettingRow>
+          </Card>
         </>
       ) : null}
-      {editingProfile && dashboard ? (
+      {!demoHat && editingProfile && dashboard ? (
         <Card>
           <Heading level={2}>{t("Profile")}</Heading>
           <Body muted>{t('These names are saved to your worker profile. Your role, campaign and campaign membership history can’t be changed here.')}</Body>
-          <Field label={t("Preferred first name")} value={firstName} onChangeText={setFirstName} maxLength={80} />
-          <Field label={t("Full name")} value={fullName} onChangeText={setFullName} maxLength={160} />
-          <Button label={profileBusy ? t("Saving…") : t("Save profile")} disabled={profileBusy || languageBusy} onPress={() => { void submitProfile(); }} />
-          {profileError ? <View accessibilityLiveRegion="polite"><Body style={profileError === BUSINESS_SAVED_STALE ? undefined : { color: theme.destructive }}>{profileError === BUSINESS_SAVED_STALE ? t(profileError) : profileError}</Body></View> : null}
+          <Field label={t("Preferred first name")} value={firstName} onChangeText={setFirstName} maxLength={80} editable={!profileBusy} />
+          <Field label={t("Full name")} value={fullName} onChangeText={setFullName} maxLength={160} editable={!profileBusy} />
+          <Button label={profileBusy ? t("Saving…") : t("Save profile")} busy={profileBusy}
+            disabled={languageBusy} disabledReason={t('Saving your language choice…')} onPress={() => { void submitProfile(); }} />
+          {profileError ? <Body style={profileError === BUSINESS_SAVED_STALE ? undefined : { color: theme.destructive }}>{profileError === BUSINESS_SAVED_STALE ? t(profileError) : profileError}</Body> : null}
         </Card>
       ) : null}
-      <Heading level={2}>{workflowCopy.settingsTitle}</Heading>
-      <Card>
-        <Body muted>{workflowCopy.settingsBody}</Body>
-        <MessageWorkflowPicker language={workflowLanguage} value={messageWorkflow} onChange={(value) => { void chooseMessageWorkflow(value); }} compact />
-      </Card>
-      {/* REQ-UG-USAGE-BASED-NAVIGATION-20261001: worker-level reset. */}
+      {/* #13571: the Messages layout is chosen on Messages itself; the
+          Account setting for the three retired workflows is gone. */}
+      {/* REQ-UG-USAGE-BASED-NAVIGATION-20261001: member-level reset. */}
       <NavUsageResetCard />
       <Heading level={2}>{t("Privacy and security")}</Heading>
       {/* BUG-UG-AUTHENTICATED-NATIVE-RESET-RESUME-20261021 */}
@@ -427,44 +560,44 @@ function AccountScreenContent() {
       {/* Keep the state owner mounted through USER_UPDATED's temporary booting
           mode. The card gates its visible controls; a different account resets it. */}
       <PasswordChangeCard key={session?.user.id ?? 'signed-out'} />
-      <SettingRow icon="finger-print-outline" title={t("Biometric re-lock")} body={biometricAvailable ? t("Lock after the app has been backgrounded.") : t("Unavailable: this phone has no Face ID, Touch ID or fingerprint set up.")}>
+      {/* #12870 (ios-steward-002): the device lock and analytics switches sit in
+          one card like every other setting, not bare on the canvas. */}
+      <Card>
+      <SettingRow icon="finger-print-outline" title={t("Biometric re-lock")} body={biometricFallback ?? (biometricAvailable ? t("Lock after the app has been backgrounded.") : biometricUnavailableBody)} divider={mode === 'authenticated'}>
         {/* BUG-UG-MOBILE-IOS-SWITCH-DISABLED-STATE-NOT-EXPOSED-20260918: a
             disabled RN Switch reports enabled=true on the UISwitch VoiceOver
-            focuses. While biometrics are unavailable the boundary owns the
+            focuses. While the switch is disabled the boundary owns the
             switch role, the on/off state and the disabled state, and hides
-            the native Switch from the tree; with biometrics enrolled the
+            the native Switch from the tree; while the lock is on the
             Switch renders bare and stays an operable switch. */}
         <DisabledStateBoundary
-          disabled={!biometricAvailable}
+          disabled={!biometricRowOperable}
           accessibilityRole="switch"
-          accessibilityLabel={t("Biometric re-lock, Unavailable: this phone has no Face ID, Touch ID or fingerprint set up.")}
+          accessibilityLabel={biometricUnavailableLabel}
           checked={biometricLockEnabled}
         >
-          <Switch
-            accessibilityLabel={biometricAvailable ? t("Biometric re-lock") : t("Biometric re-lock, Unavailable: this phone has no Face ID, Touch ID or fingerprint set up.")}
-            style={{ minWidth: minimumTouchTarget, minHeight: minimumTouchTarget }}
-            accessibilityState={{ disabled: !biometricAvailable }}
-            disabled={!biometricAvailable}
+          <SwitchControl
+            accessibilityLabel={biometricRowOperable ? t("Biometric re-lock") : biometricUnavailableLabel}
+            accessibilityHint={biometricFallback}
+            disabled={!biometricRowOperable}
             value={biometricLockEnabled}
             onValueChange={(value) => { void toggleBiometrics(value); }}
-            trackColor={{ false: theme.muted, true: theme.primary }}
-            thumbColor={biometricLockEnabled ? theme.primaryForeground : theme.mutedForeground}
           />
         </DisabledStateBoundary>
       </SettingRow>
       {mode === 'authenticated' ? (
-        <SettingRow icon="stats-chart-outline" title={t("Product analytics")} body={t("Counts the feature screens you open toward your organization's usage figures. Turning it off stops that on this phone at once, and the choice stays saved here.")}>
-          <Switch
+        <SettingRow icon="stats-chart-outline" title={t("Product analytics")} body={t("Counts the feature screens you open toward your organization's usage figures. Turning it off stops that on this phone at once, and the choice stays saved here.")} divider={false}>
+          <SwitchControl
             accessibilityLabel={t("Product analytics")}
-            style={{ minWidth: minimumTouchTarget, minHeight: minimumTouchTarget }}
             value={productAnalytics === true}
             onValueChange={(value) => { void toggleProductAnalytics(value); }}
-            trackColor={{ false: theme.muted, true: theme.primary }}
-            thumbColor={productAnalytics ? theme.primaryForeground : theme.mutedForeground}
           />
         </SettingRow>
       ) : null}
-      {notificationCopy ? (
+      </Card>
+      {notificationCopy && demoHat ? (
+        <SettingRow icon="notifications-outline" title={notificationCopy.title} body={notificationCopy.practiceOnly}>{null}</SettingRow>
+      ) : notificationCopy && nativePush && mode === 'authenticated' ? (
         <SettingRow
           icon="notifications-outline"
           title={notificationCopy.title}
@@ -477,54 +610,84 @@ function AccountScreenContent() {
           <Pressable
             accessibilityRole="switch"
             accessibilityLabel={notificationCopy.title}
-            accessibilityState={{ checked: notificationsOn, busy, disabled: notificationDisabled }}
+            accessibilityHint={switchReason}
+            accessibilityState={{ checked: notificationsOn, busy: changingPush, disabled: notificationDisabled }}
             disabled={notificationDisabled}
             onPress={() => { void (nativePush.registered ? disableNotifications() : enableNotifications()); }}
-            style={({ pressed }) => [styles.smallButton, {
+            style={({ pressed }) => [styles.notificationSwitch, {
               backgroundColor: notificationDisabled ? theme.muted : theme.secondary,
               opacity: pressed ? 0.82 : 1,
             }]}
           >
-            <Text style={[styles.smallButtonText, {
+            <Text style={[styles.notificationSwitchText, {
               color: notificationDisabled ? theme.mutedForeground : theme.secondaryForeground,
             }]}>
               {notificationAction}
             </Text>
           </Pressable>
         </SettingRow>
+      ) : notificationCopy && mode === 'authenticated' ? (
+        pushReadFailed ? (
+          <View style={styles.field}>
+            <Heading level={3}>{notificationCopy.title}</Heading>
+            <Notice>{notificationCopy.statusLoadFailed}</Notice>
+            <Button
+              label={t('Try again')}
+              variant="secondary"
+              busy={pushRetrying}
+              onPress={() => {
+                setPushRetrying(true);
+                setPushReadAttempt((attempt) => attempt + 1);
+              }}
+            />
+          </View>
+        ) : <SettingRow icon="notifications-outline" title={notificationCopy.title} body={notificationCopy.checkingStatus}>{null}</SettingRow>
       ) : null}
+      {switchReason && notificationCopy && nativePush && !demoHat && mode === 'authenticated'
+        ? <Text style={styles.reason}>{switchReason}</Text> : null}
       <NotificationPreferencesCard />
-      {mode === 'authenticated' ? (
+      {demoHat ? (
+        <SettingRow icon="chatbubble-ellipses-outline" title={t("SMS updates")} body={practiceNotice}>{null}</SettingRow>
+      ) : smsLive ? (
         <SettingRow
           icon="chatbubble-ellipses-outline"
           title={t("SMS updates")}
-          body={smsNeedsRefresh ? t('SMS status could not be refreshed.') : smsPreference?.activationStatus === 'active'
+          body={smsNeedsRefresh ? smsConsentCopyFor(language).statusUnknown : smsPreference?.activationStatus === 'active'
             ? smsPreference.consented
-              ? `Consented number ending ${smsPreference.phoneLast4 ?? '••••'}. Reply STOP to opt out or HELP for support.`
+              ? t('Consented number ending {last4}. Reply STOP to opt out or HELP for support.', { last4: smsPreference.phoneLast4 ?? '••••' })
               : t("Optional and off. Add a mobile number only if you want campaign SMS updates.")
+            : smsNoChapter ? noChapterYetLine(language, 'sms', smsFirstChapter)
             : smsPreference?.publicMessage || t("Text message updates are not set up for this campaign.")}
         >
           {!smsNeedsRefresh && smsPreference?.activationStatus === 'active' && smsPreference.consented ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("Turn off SMS consent")}
+              accessibilityHint={smsWait}
+              accessibilityState={{ busy: smsOperation === 'save', disabled: smsBusy }}
               disabled={smsBusy}
               onPress={() => { void updateSmsConsent(false); }}
-              style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
-            ><Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{smsOperation === 'save' ? t("Saving…") : t("Turn off")}</Text></Pressable>
+              style={(state) => [secondaryActionStyle(state), smsWait && {
+                backgroundColor: button.disabled.fill, borderStyle: button.disabled.edgeStyle, borderColor: button.disabled.edge,
+              }]}
+            ><Text style={[styles.smallButtonText, smsWait && { color: button.disabled.label }]}>{smsOperation === 'save' ? t("Saving…") : t("Turn off")}</Text></Pressable>
           ) : null}
         </SettingRow>
       ) : null}
-      {mode === 'authenticated' && !smsNeedsRefresh && smsPreference?.activationStatus === 'active' && !smsPreference.consented ? (
+      {smsWait && smsLive && !smsNeedsRefresh && smsPreference?.activationStatus === 'active' && smsPreference.consented
+        ? <Text style={styles.reason}>{smsWait}</Text> : null}
+      {smsLive && !smsNeedsRefresh && smsPreference?.activationStatus === 'active' && !smsPreference.consented ? (
         <Card>
           <Heading level={3}>{t("Consent to SMS")}</Heading>
           <Body muted>{t("Enter your mobile number with its country code, for example +1 508 555 0123. This phone shows only the last four digits. Message and data rates may apply.")}</Body>
-          <Field label={t("Mobile number")} value={smsPhone} onChangeText={setSmsPhone} maxLength={64} />
-          <Button label={smsOperation === 'save' ? t("Saving…") : t("Turn on SMS")} disabled={smsBusy || normalizedSmsPhone === null} onPress={() => { void updateSmsConsent(true); }} />
+          <Field label={t("Mobile number")} value={smsPhone} onChangeText={setSmsPhone} maxLength={64} editable={!smsBusy} />
+          <Button label={smsOperation === 'save' ? t("Saving…") : t("Turn on SMS")} busy={smsOperation === 'save'}
+            disabled={smsBusy || normalizedSmsPhone === null} disabledReason={smsWait ?? t('Enter a valid mobile number with its country code.')} onPress={() => { void updateSmsConsent(true); }} />
         </Card>
       ) : null}
-      {smsError ? <Notice>{smsError}</Notice> : null}
-      {mode === 'authenticated' ? <Button label={smsOperation === 'refresh' ? t('Refreshing account…') : t('Refresh SMS settings')} variant="secondary" disabled={smsBusy} onPress={() => { void refreshSms(); }} /> : null}
+      {smsLive && smsErrorText ? <Notice key={smsReadError?.attempt}>{smsErrorText}</Notice> : null}
+      {smsLive ? <Button label={smsOperation === 'refresh' ? t('Refreshing account…') : t('Refresh SMS settings')} variant="secondary"
+        busy={smsOperation === 'refresh'} disabled={smsBusy} disabledReason={t('Saving your SMS settings…')} onPress={() => { void refreshSms(); }} /> : null}
       {demoHat ? (
         <SettingRow icon="swap-horizontal-outline" title={mode === 'preview' ? t("Preview role") : t("Demo role")} body={t("Choose which demo role this device is looking through. Demo roles share one fictional campaign.")}>
           <Pressable
@@ -532,9 +695,9 @@ function AccountScreenContent() {
             accessibilityLabel={t("Switch demo role")}
             accessibilityHint={t("Opens the demo role menu")}
             onPress={requestHatSwitcher}
-            style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+            style={secondaryActionStyle}
           >
-            <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Switch")}</Text>
+            <Text style={styles.smallButtonText}>{t("Switch")}</Text>
           </Pressable>
         </SettingRow>
       ) : null}
@@ -549,27 +712,32 @@ function AccountScreenContent() {
             accessibilityState={{ disabled: storeDemoExitBusy, busy: storeDemoExitBusy }}
             disabled={storeDemoExitBusy}
             onPress={() => { void exitStoreDemo().catch(() => undefined); }}
-            style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+            style={secondaryActionStyle}
           >
-            <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t(storeDemoExitBusy ? "Closing the demo…" : "Exit demo")}</Text>
+            <Text style={styles.smallButtonText}>{t(storeDemoExitBusy ? "Closing the demo…" : "Exit demo")}</Text>
           </Pressable>
         </SettingRow>
       ) : null}
-      <SettingRow icon="paper-plane-outline" title={t("Test notification")} body={t("Send a test notification to this phone to check that alerts arrive. It includes no worker details.")}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("Send test notification")}
-          accessibilityState={{ busy, disabled: busy || !nativePush.enabled }}
-          disabled={busy || !nativePush.enabled}
-          onPress={() => { void testNotification(); }}
-          style={({ pressed }) => [styles.smallButton, {
-            backgroundColor: busy || !nativePush.enabled ? theme.muted : theme.secondary,
-            opacity: pressed ? 0.82 : 1,
-          }]}
-        >
-          <Text style={[styles.smallButtonText, { color: busy || !nativePush.enabled ? theme.mutedForeground : theme.secondaryForeground }]}>{t("Send")}</Text>
-        </Pressable>
-      </SettingRow>
+      {!storeDemo && !demoHat ? (
+        <SettingRow icon="paper-plane-outline" title={t("Test notification")} body={t("Send a test notification to this phone to check that alerts arrive. It includes no worker details.")}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("Send test notification")}
+            accessibilityHint={testReason}
+            accessibilityState={{ busy: testingPush, disabled: testNotificationDisabled }}
+            disabled={testNotificationDisabled}
+            onPress={() => { void testNotification(); }}
+            style={({ pressed }) => [styles.smallButton, {
+              backgroundColor: pressed ? button.secondary.fillPressed : button.secondary.fill,
+              borderStyle: testReason ? button.disabled.edgeStyle : 'solid',
+              borderColor: testReason ? button.disabled.edge : button.secondary.edge,
+            }]}
+          >
+            <Text style={[styles.smallButtonText, { color: testReason ? button.disabled.label : button.secondary.label }]}>{testingPush ? t('Sending…') : t("Send")}</Text>
+          </Pressable>
+        </SettingRow>
+      ) : null}
+      {testReason && !storeDemo && !demoHat ? <Text style={styles.reason}>{testReason}</Text> : null}
       {settingsNotice ? (
         settingsNotice.tone === 'error'
           ? <Notice>{settingsNotice.text}</Notice>
@@ -586,6 +754,11 @@ function AccountScreenContent() {
         <Ionicons name="help-circle-outline" size={24} color={theme.primary} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         <View style={styles.flex}>
           <SupportLink language={language} description={catalogLabel(supportAccountBody)} />
+          {supportScreenId ? <Body muted>{t('Screen id for support: {id}', { id: supportScreenId })}</Body> : null}
+          {mode === 'authenticated' && !demoHat && !storeDemo && !sessionRestricted && !signOutBusy && session && supportScreenId ? (
+            <ReportProblem key={JSON.stringify([sessionIDFromAccessToken(session.access_token ?? ''), organizationID, dashboard?.member.chapterID])}
+              session={session} organization={organizationID} connected={conversationPollConnected !== false} screenId={supportScreenId} />
+          ) : null}
         </View>
       </View>
       {/* Q19 defect 11: this
@@ -602,22 +775,22 @@ function AccountScreenContent() {
             <>
               <Pressable
                 accessibilityRole="link"
-                accessibilityLabel={privacyPolicyLinkLabel}
-                accessibilityHint={privacyPolicyLinkHint}
+                accessibilityLabel={t(privacyPolicyLinkLabel)}
+                accessibilityHint={catalogLabel(privacyPolicyLinkHint)}
                 accessibilityState={{ busy: privacyLinkBusy, disabled: privacyLinkBusy }}
                 disabled={privacyLinkBusy}
                 onPress={() => { void openApprovedPrivacyPolicy(); }}
                 style={({ pressed }) => [styles.settingLink, { opacity: pressed ? 0.82 : 1 }]}
               >
                 <Text style={[styles.settingTitle, styles.settingLinkText, { color: privacyLinkBusy ? theme.mutedForeground : theme.primary }]}>
-                  {privacyPolicyLinkLabel}
+                  {t(privacyPolicyLinkLabel)}
                 </Text>
                 <Ionicons name="open-outline" size={18} color={privacyLinkBusy ? theme.mutedForeground : theme.primary} />
               </Pressable>
               <Body muted>
                 {privacyLinkBusy
-                  ? `Opening ${privacyPolicyUrl}…`
-                  : `Opens the approved policy at ${privacyPolicyUrl} in your browser. Read keeps the same text in the app.`}
+                  ? t('Opening {url}…', { url: privacyPolicyUrl })
+                  : t('Opens the approved policy at {url} in your browser. Read keeps the same text in the app.', { url: privacyPolicyUrl })}
               </Body>
             </>
           ) : (
@@ -631,12 +804,12 @@ function AccountScreenContent() {
           accessibilityRole="button"
           accessibilityLabel={t("Read the privacy policy inside the app")}
           onPress={() => router.push('/legal/privacy' as never)}
-          style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={secondaryActionStyle}
         >
-          <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Read")}</Text>
+          <Text style={styles.smallButtonText}>{t("Read")}</Text>
         </Pressable>
       </View>
-      {privacyLinkError ? <Notice>{privacyLinkError}</Notice> : null}
+      {privacyLinkError ? <Notice>{catalogLabel(privacyLinkError)}</Notice> : null}
       <NativeAccountDeletion />
       <CustomNavLinksCard />
       <ServiceIdentityCard />
@@ -645,9 +818,9 @@ function AccountScreenContent() {
           accessibilityRole="button"
           accessibilityLabel={t("Read terms of use")}
           onPress={() => router.push('/legal/terms' as never)}
-          style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={secondaryActionStyle}
         >
-          <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Read")}</Text>
+          <Text style={styles.smallButtonText}>{t("Read")}</Text>
         </Pressable>
       </SettingRow>
       <SettingRow icon="accessibility-outline" title={t("Accessibility")} body={t("How to report a barrier without leaving the app.")}>
@@ -655,9 +828,9 @@ function AccountScreenContent() {
           accessibilityRole="button"
           accessibilityLabel={t("Read accessibility")}
           onPress={() => router.push('/legal/accessibility' as never)}
-          style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={secondaryActionStyle}
         >
-          <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Read")}</Text>
+          <Text style={styles.smallButtonText}>{t("Read")}</Text>
         </Pressable>
       </SettingRow>
       <SettingRow icon="sparkles-outline" title={t("Guide AI disclosure")} body={t("What the Guide sends, what it keeps, and how a campaign turns it off.")}>
@@ -665,9 +838,9 @@ function AccountScreenContent() {
           accessibilityRole="button"
           accessibilityLabel={t("Read Guide AI disclosure")}
           onPress={() => router.push('/legal/ai-disclosure' as never)}
-          style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={secondaryActionStyle}
         >
-          <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Read")}</Text>
+          <Text style={styles.smallButtonText}>{t("Read")}</Text>
         </Pressable>
       </SettingRow>
       <SettingRow icon="time-outline" title={t("Data retention")} body={t("What is removed when an account is deleted.")}>
@@ -675,9 +848,9 @@ function AccountScreenContent() {
           accessibilityRole="button"
           accessibilityLabel={t("Read data retention")}
           onPress={() => router.push('/legal/retention' as never)}
-          style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={secondaryActionStyle}
         >
-          <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Read")}</Text>
+          <Text style={styles.smallButtonText}>{t("Read")}</Text>
         </Pressable>
       </SettingRow>
       <SettingRow icon="notifications-outline" title={t("In-app updates")} body={t("Open the notification center. Push previews never include worker details.")}>
@@ -685,24 +858,27 @@ function AccountScreenContent() {
           accessibilityRole="button"
           accessibilityLabel={t("Open updates")}
           onPress={() => router.push('/notifications' as never)}
-          style={({ pressed }) => [styles.smallButton, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={secondaryActionStyle}
         >
-          <Text style={[styles.smallButtonText, { color: theme.secondaryForeground }]}>{t("Open")}</Text>
+          <Text style={styles.smallButtonText}>{t("Open")}</Text>
         </Pressable>
       </SettingRow>
       <NativeShortcutsGuideCard />
+      {/* #12821: Sign out ends Account, a plain action after every setting. */}
+      <NativeSignOut key={`sign-out:${session?.user.id ?? mode}`} />
       <Body muted>{t("Your phone stores sign-in details securely. Private records refresh only while the app is open and after your access is checked again.")}</Body>
     </Screen>
   );
 }
 
-function Field({ label, value, onChangeText, maxLength }: { label: string; value: string; onChangeText: (value: string) => void; maxLength: number }) {
+function Field({ label, value, onChangeText, maxLength, editable }: { label: string; value: string; onChangeText: (value: string) => void; maxLength: number; editable: boolean }) {
   const theme = useTheme();
   return (
     <View style={styles.field}>
       <Text style={[styles.fieldLabel, { color: theme.foreground }]}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
+        editable={editable}
         autoCapitalize="words"
         autoCorrect={false}
         maxLength={maxLength}
@@ -716,68 +892,53 @@ function Field({ label, value, onChangeText, maxLength }: { label: string; value
   );
 }
 
-// Union Ground is the only theme (owner ruling, Nov 3, 2026,
-// REQ-UG-THEMES-UNION-GREEN-ONLY-MOBILE-20261103): there is nothing
-// to pick, so the section states the theme. The app is light only
-// (REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105), so it shows one swatch.
-function ThemeSection() {
-  const { t, catalogLabel } = useNativeUi();
-  const theme = useTheme();
-  const option = themeOptions[0]!;
-  const light = resolveTheme(option.key);
-  return (
-    <Card>
-      <Heading level={2}>{t("App theme")}</Heading>
-      <View
-        accessible
-        accessibilityRole="text"
-        accessibilityLabel={`${catalogLabel(option.label)}. ${catalogLabel(option.description)}`}
-        style={[styles.themeOption, { backgroundColor: theme.card, borderColor: theme.primary }]}
-      >
-        {[light].map((swatch) => (
-          <View key={swatch.appearance} style={[styles.themeSwatch, { backgroundColor: swatch.background, borderColor: swatch.border }]}>
-            <View style={[styles.themeSwatchPrimary, { backgroundColor: swatch.primary }]} />
-            <View style={[styles.themeSwatchAccent, { backgroundColor: swatch.accent }]} />
-          </View>
-        ))}
-        <View style={styles.flex}>
-          <Text style={[styles.themeTitle, { color: theme.foreground }]}>{catalogLabel(option.label)}</Text>
-          <Body muted>{t('Union Ground is the theme on every desk you can open on this phone.')} {catalogLabel(option.description)}</Body>
-        </View>
-      </View>
-    </Card>
-  );
+function secondaryActionStyle({ pressed }: { pressed: boolean }): [typeof styles.smallButton, { backgroundColor: string; borderStyle: 'solid' }] {
+  // Android keeps a view's previous borderStyle when a later render omits it,
+  // so Turn off keeps its dashed edge after a refresh finishes (ledger 1839).
+  return [styles.smallButton, {
+    backgroundColor: pressed ? button.secondary.fillPressed : button.secondary.fill,
+    borderStyle: 'solid',
+  }];
 }
 
-function SettingRow({ icon, title, body, children }: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string; children: ReactNode }) {
+function SettingRow({ icon, title, body, children, divider = true }: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string; children: ReactNode; divider?: boolean }) {
   const theme = useTheme();
   return (
-    <View style={[styles.setting, { borderColor: theme.border }]}>
+    <View style={[styles.setting, { borderColor: theme.border }, divider ? null : styles.settingAlone]}>
       <Ionicons name={icon} size={24} color={theme.primary} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-      <View style={styles.flex}><Text style={[styles.settingTitle, { color: theme.foreground }]}>{title}</Text><Body muted>{body}</Body></View>
-      {children}
+      {/* The words take the width left beside the control and wrap there. The
+          control sits in a slot as wide as the iOS switch from the first
+          layout, so a switch that renders late (the Refresh row's leaves its
+          loading boundary) never narrows the words after their line breaks
+          were set (record 12780, finding ios-member-036). */}
+      <View style={styles.settingCopy}><Text style={[styles.settingTitle, { color: theme.foreground }]}>{title}</Text><Body muted>{body}</Body></View>
+      {children ? <View style={styles.settingControl}>{children}</View> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  identity: { flexDirection: 'row', alignItems: 'center' },
+  // Record 12862 (android-admin-177, android-coordinator-139, android-member-317):
+  // the avatar sits beside the name, not midway down a five-line block.
+  identity: { flexDirection: 'row', alignItems: 'flex-start' },
   avatar: { width: 58, height: 58, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center' },
   initials: { fontSize: 18, ...typeface.controlStrong },
-  iconButton: { width: minimumTouchTarget, height: minimumTouchTarget, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: minimumTouchTarget, height: minimumTouchTarget, borderRadius: button.radius, borderWidth: button.edgeWidth, borderColor: button.secondary.edge, alignItems: 'center', justifyContent: 'center' },
   field: { gap: spacing.sm },
   fieldLabel: { fontSize: 15, lineHeight: 20, ...typeface.controlStrong },
   textInput: { minHeight: minimumTouchTarget, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.md, fontSize: 16, lineHeight: 22 },
-  themeOption: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderWidth: 1, borderRadius: radii.md, padding: spacing.md },
-  themeSwatch: { width: minimumTouchTarget, height: minimumTouchTarget, borderWidth: 1, borderRadius: radii.sm, overflow: 'hidden', padding: 5, justifyContent: 'flex-end', gap: 3 },
-  themeSwatchPrimary: { height: 13, borderRadius: 4 },
-  themeSwatchAccent: { width: 16, height: 5, borderRadius: radii.pill, alignSelf: 'flex-end' },
-  themeTitle: { fontSize: 16, lineHeight: 22, ...typeface.heading },
   setting: { minHeight: 86, flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.md },
   settingLink: { minHeight: minimumTouchTarget, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   settingLinkText: { textDecorationLine: 'underline' },
   settingTitle: { fontSize: 16, lineHeight: 22, ...typeface.controlStrong },
-  smallButton: { minHeight: minimumTouchTarget, minWidth: 78, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
-  smallButtonText: { fontSize: 14, ...typeface.controlStrong },
+  // A row alone in its card draws no divider under itself.
+  settingAlone: { borderBottomWidth: 0 },
+  settingCopy: { flex: 1, flexShrink: 1, minWidth: 0 },
+  settingControl: { flexShrink: 0, minWidth: 64, alignItems: 'flex-end' },
+  reason: { fontSize: 14, color: button.reasonColor, textAlign: 'right' },
+  notificationSwitch: { minHeight: minimumTouchTarget, minWidth: 78, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
+  notificationSwitchText: { fontSize: 14, ...typeface.controlStrong },
+  smallButton: { minHeight: button.minHeight, minWidth: 78, borderRadius: button.radius, borderWidth: button.edgeWidth, borderColor: button.secondary.edge, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
+  smallButtonText: { color: button.secondary.label, fontSize: 16, textAlign: 'center', ...typeface.control },
 });

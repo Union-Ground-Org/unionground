@@ -63,6 +63,8 @@ afterEach(() => legalProofSpy?.mockRestore());
 
 const ORIGIN = PORTAL_ORIGIN;
 const BACKEND = "https://project.supabase.co";
+// The version in force, so a legal release needs no edit here.
+const TERMS_LINE = `Terms of use, version ${currentLegalVersions()["terms-of-use"]}.`;
 const TOKEN = "A".repeat(43);
 const INVITATION_ID = "10000000-0000-4000-8000-000000000001";
 const migration = readFileSync(
@@ -139,7 +141,7 @@ describe("D-08 clickwrap at invitation acceptance", () => {
     chooseState("");
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     expect(ageBox()).toBeDisabled();
-    expect(screen.getByText(/Terms of use, version 1\.1\.1\./)).toBeInTheDocument();
+    expect(screen.getByText((words) => words.includes(TERMS_LINE))).toBeInTheDocument();
     // Acceptance line 3: the clickwrap itself says the instrument is not
     // operative yet, in the same words the legal routes publish.
     // No instrument is operative in this edition, so the page says so.
@@ -195,7 +197,7 @@ describe("D-08 clickwrap at invitation acceptance", () => {
       ageAttested: true,
     });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/invitation accepted/i));
-    expect(screen.getByRole("status")).toHaveTextContent(/version 1\.1\.1 was recorded/i);
+    expect(screen.getByRole("status")).toHaveTextContent(`version ${currentLegalVersions()["terms-of-use"]} was recorded`);
   });
 
   it("records nothing and says so when the published versions moved while the page was open", async () => {
@@ -345,7 +347,7 @@ describe("D-08 re-acceptance at the next sign-in", () => {
   it("spends a read only once a material change is published, on either platform", () => {
     // Terms of use 0.2.0 (adults-only, October 12, 2026) was the first material
     // change and 0.3.0 (app-store states, October 16) the second; the first
-    // operative text, 1.0.0 (owner direction of October 16), is material for
+    // operative text, 1.0.0, is material for
     // every instrument, so the apps ask at sign-in.
     expect(legalAcceptanceReadNeeded()).toBe(true);
     expect(LEGAL_INSTRUMENTS.every((entry) => legalAcceptanceReadNeeded([entry]))).toBe(true);
@@ -442,6 +444,31 @@ describe("D-08 re-acceptance at the next sign-in", () => {
     expect(agreeButton()).toBeEnabled();
   });
 
+  it.each([
+    ["en", "Your account needs access to an organization to record these terms. Ask your organization Admin to check your access. If you are the only Admin, contact Union Ground support."],
+    ["es", "Tu cuenta necesita acceso a una organización para registrar tu aceptación. Pide ayuda a cualquier Administrador/a de tu organización para revisar tu acceso. Si eres la única persona que administra tu organización, contacta al equipo de asistencia de Union Ground."],
+  ])("explains a refused organization scope and keeps the person's choices (%s)", async (lang, message) => {
+    const rpc = vi.fn(async () => ({ data: null, error: { code: "22023", message: "organization required" } }));
+    const onAccepted = vi.fn();
+    const onUnavailable = vi.fn();
+    render(
+      <LanguageProvider lang={lang}>
+        <LegalAcceptancePrompt instruments={["terms-of-use"]} client={{ rpc }} onAccepted={onAccepted} onUnavailable={onUnavailable} />
+      </LanguageProvider>,
+    );
+    fireEvent.click(consentBox());
+    chooseState("TX");
+    fireEvent.click(ageBox());
+    fireEvent.click(agreeButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("combobox")).toHaveValue("TX");
+    expect(consentBox()).toBeChecked();
+    expect(ageBox()).toBeChecked();
+    expect(agreeButton()).toBeEnabled();
+    expect(onAccepted).not.toHaveBeenCalled();
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("uses unavailable recovery when publication proof fails (callback=%s)", async (withCallback) => {
     const proof = vi.spyOn(legalReleaseBundle, "loadPublishedWebVersions").mockRejectedValue(new Error("legal release is not published"));
     const rpc = vi.fn();
@@ -502,7 +529,10 @@ describe("D-08 re-acceptance at the next sign-in", () => {
 
   // BUG-UG-LEGAL-ACCEPTANCE-ACTION-HIERARCHY-20261020: the standalone
   // card uses the dialog button family, primary accept and secondary profile.
-  it.each(["en", "es"])("styles accept as the primary action and profile as the secondary one (%s)", (lang) => {
+  it.each([
+    ["en", "Open profile to sign out"],
+    ["es", "Abrir el perfil para cerrar sesión"],
+  ])("labels the secondary action as the path to sign out (%s)", (lang, signOutPath) => {
     const onProfile = vi.fn();
     render(
       <LanguageProvider lang={lang}>
@@ -510,7 +540,7 @@ describe("D-08 re-acceptance at the next sign-in", () => {
       </LanguageProvider>,
     );
     const accept = screen.getByRole("button", { name: catalogue[lang]["legalAcceptance.action"] });
-    const profile = screen.getByRole("button", { name: catalogue[lang]["topbar.profile"] });
+    const profile = screen.getByRole("button", { name: signOutPath });
     expect(accept).toHaveClass("dialog-primary");
     expect(accept).not.toHaveClass("dialog-secondary");
     expect(profile).toHaveClass("dialog-secondary");
@@ -525,6 +555,7 @@ describe("D-08 re-acceptance at the next sign-in", () => {
         <LegalAcceptancePrompt instruments={["terms-of-use"]} />
       </LanguageProvider>,
     );
+    expect(screen.queryByText(TERMS_LINE)).not.toBeInTheDocument();
     for (const entry of LEGAL_INSTRUMENTS) {
       const link = screen.getByRole("link", { name: `${catalogue[lang][entry.summaryTitleKey]} — ${entry.version}` });
       expect(link).toHaveAttribute("href", entry.path);
@@ -556,15 +587,18 @@ describe("D-08 acceptance sends once", () => {
   });
 
   // The lock ends with the saving state, so an acceptance whose publication
-  // read throws at once leaves a ready button whose next press tries again.
-  it("tries again from an immediate press after a publication read that throws at once", () => {
+  // read throws leaves a ready button whose next press tries again. The read
+  // begins by loading the legal release bundle (#14628), so it settles a tick
+  // after the press rather than inside it.
+  it("tries again from the next press after a publication read that throws", async () => {
     showFilled();
     legalProofSpy.mockImplementation(() => { throw new Error("not published"); });
     const agree = agreeButton();
     fireEvent.click(agree);
-    expect(agree).not.toHaveAttribute("aria-disabled");
+    await waitFor(() => expect(legalProofSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(agree).not.toHaveAttribute("aria-disabled"));
     fireEvent.click(agree);
-    expect(legalProofSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(legalProofSpy).toHaveBeenCalledTimes(2));
   });
 
   it("keeps Agree focused while the acceptance is recorded", async () => {
@@ -605,7 +639,7 @@ describe("D-08 on native", () => {
       fixtureInstruments(),
     )).toEqual({ reacceptanceRequired: true, instruments: ["terms-of-use"] });
     expect(legalAcceptanceBody(["terms-of-use"])).toContain("Terms of use");
-    expect(legalAcceptanceVersionLine()).toBe("Terms of use, version 1.1.1.");
+    expect(legalAcceptanceVersionLine()).toBe(TERMS_LINE);
   });
 
   // The native state question and both

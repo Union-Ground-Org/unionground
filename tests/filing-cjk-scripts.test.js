@@ -169,9 +169,9 @@ describe("Chinese, Japanese and Korean on the official filing copy", () => {
     expect(fresh.layout("李①", { size: 10, width: 500 })).toMatchObject({ uncovered: false });
   });
 
-  // The review of #8761, P1: characters CJK writers type that are not in a
+  // #8761: characters CJK writers type that are not in a
   // CJK script (the long-vowel mark ー is Script=Common) are drawn from the
-  // CJK font by block. Its P3: CJK-only symbols (㎡, ㈱) draw after a Latin
+  // CJK font by block. CJK-only symbols (㎡, ㈱) draw after a Latin
   // word in a CJK line too. Both on a cold and on a warm instance.
   it("draws the long-vowel mark in katakana words and names, and CJK-only symbols after a Latin word", async () => {
     for (const each of [await loadFilingShaper({ cjkFont: FIXTURE }), shaper]) {
@@ -196,7 +196,7 @@ describe("Chinese, Japanese and Korean on the official filing copy", () => {
   it("draws a symbol anywhere in a text that holds a CJK character, the same cold and warm", async () => {
     const answer = copy();
     answer.form.answers.description = "① 山田 ★ OK → ○";
-    answer.filer.name = "Member";
+    answer.filer.name = "Worker";
     answer.filerSignature = { signedAt: "2026-11-14T15:00:00Z", signatureDigest: "sig", strokes: typed("① 山田") };
     answer.cosigners = [];
     const cold = await loadFilingShaper({ cjkFont: FIXTURE });
@@ -220,8 +220,8 @@ describe("Chinese, Japanese and Korean on the official filing copy", () => {
     const western = (text) => {
       const each = copy();
       each.form.answers.description = text;
-      each.filer.name = "Member";
-      each.filerSignature = { signedAt: "2026-11-14T15:00:00Z", signatureDigest: "sig", strokes: typed("Member") };
+      each.filer.name = "Worker";
+      each.filerSignature = { signedAt: "2026-11-14T15:00:00Z", signatureDigest: "sig", strokes: typed("Worker") };
       each.cosigners = [];
       return each;
     };
@@ -243,10 +243,10 @@ describe("Chinese, Japanese and Korean on the official filing copy", () => {
   // longer shapes it alone. Typed names, and an answer's leading U+3000 (inside
   // the line, after its label), are drawn exactly as before.
   it("leaves an answer whose only CJK character is a trailing ideographic space unshaped, and keeps typed names and a leading one as they were", () => {
-    const western = (answer, name = "Member") => {
+    const western = (answer, name = "Worker") => {
       const each = copy();
       each.form.answers.description = answer;
-      each.filer.name = "Member";
+      each.filer.name = "Worker";
       each.filerSignature = { signedAt: "2026-11-14T15:00:00Z", signatureDigest: "sig", strokes: typed(name) };
       each.cosigners = [];
       return each;

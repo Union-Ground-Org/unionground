@@ -8,7 +8,10 @@ import {
   CHAPTER_NOTICE_GLOWS, chapterNoticeGlow, createNoticeGlowApi, forgetNoticeChapters, loadNoticeChapters, noticeChaptersFor, noticeTileGlow,
 } from "../src/features/chapterNotices/noticeGlow.js";
 
-// REQ-UG-CHAPTER-NOTICE-GLOW-COLOURS-20261113 (#8627): a chapter's
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
+// REQ-UNIONGROUND-CHAPTER-NOTICE-GLOW-COLOURS-20261113 (#8627): a chapter's
 // notices glow in the colour the chapter picks (green, blue, gold or violet);
 // amber and red follow the notice, and the chapter's name is in the words.
 
@@ -38,16 +41,16 @@ describe("notice glow choices", () => {
   });
 
   it("lets urgency decide before the chapter, with the word that says it", () => {
-    const chapter = { name: "Cedar chapter", glow: "gold" };
+    const chapter = { name: "Cedar campaign", glow: "gold" };
     expect(noticeTileGlow({}, chapter)).toEqual({ glow: "gold", breathe: false, wordKey: null });
     expect(noticeTileGlow({ urgent: true }, chapter)).toEqual({ glow: "red", breathe: true, wordKey: "noticeGlow.urgent" });
     expect(noticeTileGlow({ dueToday: true }, chapter)).toEqual({ glow: "amber", breathe: false, wordKey: "noticeGlow.dueToday" });
     expect(noticeTileGlow({}, null)).toBeNull();
-    expect(noticeTileGlow({}, { name: "Cedar chapter", glow: "red" }).glow).toBe("green");
+    expect(noticeTileGlow({}, { name: "Cedar campaign", glow: "red" }).glow).toBe("green");
   });
 });
 
-describe("loading each notice's chapter", () => {
+describe("loading each notice's campaign", () => {
   it("names the chapter and colour of chapter notices only, from the same bounded broadcast read", async () => {
     const client = fakeClient({
       broadcasts: [
@@ -56,11 +59,11 @@ describe("loading each notice's chapter", () => {
         { id: "b-3", chapter_id: "gone", audience_scope: "chapter" },
         { id: "b-4", chapter_id: "birch", audience_scope: null },
       ],
-      chapters: [{ id: "cedar", name: "Cedar chapter", notice_glow: "violet" }, { id: "birch", name: "Birch chapter", notice_glow: null }],
+      chapters: [{ id: "cedar", name: "Cedar campaign", notice_glow: "violet" }, { id: "birch", name: "Birch campaign", notice_glow: null }],
     });
     expect(await loadNoticeChapters(client)).toEqual({
-      "b-1": { name: "Cedar chapter", glow: "violet" },
-      "b-4": { name: "Birch chapter", glow: "green" },
+      "b-1": { name: "Cedar campaign", glow: "violet" },
+      "b-4": { name: "Birch campaign", glow: "green" },
     });
     expect(client.from.mock.calls.map(([name]) => name)).toEqual(["member_broadcasts", "chapters"]);
   });
@@ -71,8 +74,8 @@ describe("loading each notice's chapter", () => {
   });
 
   it("reads once per session, again for an announcement it did not cover, and after a colour change", async () => {
-    const client = fakeClient({ broadcasts: [{ id: "b-1", chapter_id: "cedar", audience_scope: "chapter" }], chapters: [{ id: "cedar", name: "Cedar chapter", notice_glow: "blue" }] });
-    expect(await noticeChaptersFor(client, ["b-1"], "member-a")).toEqual({ "b-1": { name: "Cedar chapter", glow: "blue" } });
+    const client = fakeClient({ broadcasts: [{ id: "b-1", chapter_id: "cedar", audience_scope: "chapter" }], chapters: [{ id: "cedar", name: "Cedar campaign", notice_glow: "blue" }] });
+    expect(await noticeChaptersFor(client, ["b-1"], "member-a")).toEqual({ "b-1": { name: "Cedar campaign", glow: "blue" } });
     await noticeChaptersFor(client, ["b-1"], "member-a");
     expect(client.from).toHaveBeenCalledTimes(2);
     await noticeChaptersFor(client, ["b-1", "b-2"], "member-a");
@@ -84,12 +87,12 @@ describe("loading each notice's chapter", () => {
 
   // The cache belongs to the member it was read for.
   it("never serves one member's read to another on the same client, and caches nothing without a member", async () => {
-    let answer = { broadcasts: [{ id: "b-a", chapter_id: "cedar", audience_scope: "chapter" }], chapters: [{ id: "cedar", name: "Cedar chapter", notice_glow: "blue" }] };
+    let answer = { broadcasts: [{ id: "b-a", chapter_id: "cedar", audience_scope: "chapter" }], chapters: [{ id: "cedar", name: "Cedar campaign", notice_glow: "blue" }] };
     const client = { from: vi.fn((name) => table(name === "member_broadcasts" ? { data: answer.broadcasts, error: null } : { data: answer.chapters, error: null })) };
-    expect(await noticeChaptersFor(client, ["b-a"], "member-a")).toEqual({ "b-a": { name: "Cedar chapter", glow: "blue" } });
+    expect(await noticeChaptersFor(client, ["b-a"], "member-a")).toEqual({ "b-a": { name: "Cedar campaign", glow: "blue" } });
     // Another member signs in on the same client: their own read, never member A's.
-    answer = { broadcasts: [{ id: "b-b", chapter_id: "birch", audience_scope: "chapter" }], chapters: [{ id: "birch", name: "Birch chapter", notice_glow: "gold" }] };
-    expect(await noticeChaptersFor(client, ["b-a"], "member-b")).toEqual({ "b-b": { name: "Birch chapter", glow: "gold" } });
+    answer = { broadcasts: [{ id: "b-b", chapter_id: "birch", audience_scope: "chapter" }], chapters: [{ id: "birch", name: "Birch campaign", notice_glow: "gold" }] };
+    expect(await noticeChaptersFor(client, ["b-a"], "member-b")).toEqual({ "b-b": { name: "Birch campaign", glow: "gold" } });
     expect(client.from).toHaveBeenCalledTimes(4);
     // Without a member nothing is kept: each call reads.
     forgetNoticeChapters();
@@ -104,7 +107,7 @@ describe("loading each notice's chapter", () => {
     const calls = [];
     const client = { from: vi.fn((name) => table(name === "member_broadcasts"
       ? { data: [{ id: "b-1", chapter_id: "cedar", audience_scope: "chapter" }, { id: "b-2", chapter_id: "cedar", audience_scope: "chapter" }, { id: "b-3", chapter_id: "birch", audience_scope: "organization" }], error: null }
-      : { data: [{ id: "cedar", name: "Cedar chapter", notice_glow: "blue" }], error: null }, calls)) };
+      : { data: [{ id: "cedar", name: "Cedar campaign", notice_glow: "blue" }], error: null }, calls)) };
     await loadNoticeChapters(client);
     expect(calls).toEqual([["in", ["id", ["cedar"]]]]);
     const none = { from: vi.fn((name) => table(name === "member_broadcasts" ? { data: [{ id: "b-3", chapter_id: "birch", audience_scope: "organization" }], error: null } : { data: [], error: null })) };
@@ -160,7 +163,7 @@ describe("the chapter's notice colour setting", () => {
     expect(radios[0]).toBeChecked();
     expect(group.textContent).not.toMatch(/\b(Red|Amber)\b/u);
     fireEvent.click(screen.getByRole("radio", { name: "Violet" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Notice colour saved.");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Notice colour saved.");
     expect(screen.getByRole("radio", { name: "Violet" })).toBeChecked();
     expect(client.rpc).toHaveBeenCalledWith("set_chapter_notice_glow", { p_chapter_id: "cedar", p_colour: "violet" });
   });
@@ -173,6 +176,16 @@ describe("the chapter's notice colour setting", () => {
     expect(screen.getByRole("radio", { name: "Blue" })).toBeChecked();
   });
 
+  it.each([["en", "Gold", "Blue", "Practice only. The demo did not keep this."], ["es", "Dorado", "Azul", "Solo para practicar. La demostración no guardó esto."]])("says practice only (%s) when the database refuses a shared demo person (#16055)", async (lang, gold, blue, words) => {
+    const client = settingClient({ glow: "blue", canChange: true });
+    const read = client.rpc.getMockImplementation();
+    client.rpc.mockImplementation(async (name, args) => (name === "set_chapter_notice_glow" ? { data: null, error: { code: "42501", hint: "shared-demo-practice-only" } } : read(name, args)));
+    show(client, lang);
+    fireEvent.click(await screen.findByRole("radio", { name: gold }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(screen.getByRole("radio", { name: blue })).toBeChecked();
+  });
+
   it("speaks Spanish", async () => {
     show(settingClient({ glow: "gold", canChange: true }), "es");
     expect(await screen.findByRole("group", { name: "Color de los avisos" })).toBeInTheDocument();
@@ -181,7 +194,7 @@ describe("the chapter's notice colour setting", () => {
   });
 });
 
-describe("a chapter notice in Messages", () => {
+describe("a campaign notice in Messages", () => {
   const broadcast = { id: "b-1", title: "July chapter meeting", sender: "Chapter steward", body: "Thursday 6pm at the hall.", unread: false, publishedAt: "2026-07-10T18:00:00.000Z" };
   beforeEach(() => {
     window.localStorage.clear();
@@ -205,10 +218,10 @@ describe("a chapter notice in Messages", () => {
   it("glows in the chapter's colour and names the chapter in text", async () => {
     const client = fakeClient({
       broadcasts: [{ id: "b-1", chapter_id: "cedar", audience_scope: "chapter" }],
-      chapters: [{ id: "cedar", name: "Cedar chapter", notice_glow: "gold" }],
+      chapters: [{ id: "cedar", name: "Cedar campaign", notice_glow: "gold" }],
     });
     show({ client });
-    const from = await screen.findByText("From Cedar chapter");
+    const from = await screen.findByText("From Cedar campaign");
     const tile = from.closest("article");
     expect(tile).toHaveClass("notice-glow");
     expect(tile).toHaveAttribute("data-glow", "gold");
@@ -219,7 +232,7 @@ describe("a chapter notice in Messages", () => {
   // The view keeps its loaded colours with the member
   // they were read for, so a member change on the same view never shows them.
   it("never shows one member's loaded colours to the next member on the same view", async () => {
-    const first = fakeClient({ broadcasts: [{ id: "b-1", chapter_id: "cedar", audience_scope: "chapter" }], chapters: [{ id: "cedar", name: "Cedar chapter", notice_glow: "gold" }] });
+    const first = fakeClient({ broadcasts: [{ id: "b-1", chapter_id: "cedar", audience_scope: "chapter" }], chapters: [{ id: "cedar", name: "Cedar campaign", notice_glow: "gold" }] });
     const pendingRead = { from: vi.fn(() => ({ select: () => pendingRead.chain, then: () => {} })), chain: null };
     pendingRead.chain = { is: () => pendingRead.chain, order: () => pendingRead.chain, limit: () => pendingRead.chain, in: () => pendingRead.chain, then: () => {} };
     const page = (member, client) => (
@@ -229,29 +242,29 @@ describe("a chapter notice in Messages", () => {
       </LanguageProvider>
     );
     const view = render(page("member-a", first));
-    expect(await screen.findByText("From Cedar chapter")).toBeInTheDocument();
+    expect(await screen.findByText("From Cedar campaign")).toBeInTheDocument();
     // The next member's read has not answered yet.
     view.rerender(page("member-b", pendingRead));
-    await waitFor(() => expect(screen.queryByText("From Cedar chapter")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("From Cedar campaign")).toBeNull());
     expect(document.querySelector("article[data-glow]")).toBeNull();
   });
 
   it("names the chapter in Spanish", async () => {
-    show({ noticeChapters: { "b-1": { name: "Cedar chapter", glow: "violet" } }, lang: "es" });
-    const from = await screen.findByText("De Cedar chapter");
+    show({ noticeChapters: { "b-1": { name: "Cedar campaign", glow: "violet" } }, lang: "es" });
+    const from = await screen.findByText("De Cedar campaign");
     expect(from.closest("article")).toHaveAttribute("data-glow", "violet");
   });
 
   it("glows in the phone's announcement dialog too", async () => {
-    show({ noticeChapters: { "b-1": { name: "Cedar chapter", glow: "blue" } }, desktop: false });
-    const from = await screen.findByText("From Cedar chapter");
+    show({ noticeChapters: { "b-1": { name: "Cedar campaign", glow: "blue" } }, desktop: false });
+    const from = await screen.findByText("From Cedar campaign");
     expect(from.closest(".app-dialog__body article")).toHaveAttribute("data-glow", "blue");
   });
 
   it("keeps an organization-wide notice, or one whose chapter cannot be read, without a glow", async () => {
     const client = fakeClient({
       broadcasts: [{ id: "b-1", chapter_id: "cedar", audience_scope: "organization" }],
-      chapters: [{ id: "cedar", name: "Cedar chapter", notice_glow: "gold" }],
+      chapters: [{ id: "cedar", name: "Cedar campaign", notice_glow: "gold" }],
     });
     show({ client });
     // No notice names a chapter, so no chapter lookup is read.

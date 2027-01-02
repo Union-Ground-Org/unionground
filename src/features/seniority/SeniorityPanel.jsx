@@ -4,13 +4,22 @@
 // a member picker, an import preview that writes nothing, bid windows with
 // each bid beside the bidder's seniority, and members' questions.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useKeptAgain, useKeptDraft, useKeptForm } from "../../lib/keptDrafts.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { useEvidenceUploadPractice } from "../../lib/evidenceUploadPractice.js";
+import { uploadPracticeErrorKey, UPLOAD_PRACTICE_NOTICE_KEY } from "../../lib/attachmentPracticeHint.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
-import { runBusyWrite } from "../../lib/busyWrite.js";
-import { formatCalendarDay, formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
-import { localDateTimeInputToIso } from "../../lib/localDateTime.js";
-import { BIDS_CHANGED_EVENT, SENIORITY_IMPORT_MAX_ROWS, bidWindowAcceptsBids, notifyBidsChanged, parseSeniorityFile, upcomingBidDeadlines } from "./api.js";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog.jsx";
+import { runBusyWrite, useBusyScope } from "../../lib/busyWrite.js";
+import { formatCalendarDay, formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { formatReaderMoment, readOnBothClocks } from "../../lib/i18n/readerMoment.js";
+import { useGroupEntryZone, useGroupTimeZone, useViewerTimeZone } from "../../lib/groupTimeZones.js";
+import { GroupClockNote, GroupInstantInput } from "../../components/GroupTimeInput.jsx";
+import { regionalDatePattern } from "../../lib/regionalFormats.js";
+import { BIDS_CHANGED_EVENT, SENIORITY_IMPORT_MAX_ROWS, awardNeedsReason, bidWindowAcceptsBids, notifyBidsChanged, parseSeniorityFile, passedOverBidders, refusalDetail, upcomingBidDeadlines } from "./api.js";
 import "../../lib/i18n/features/seniorityStrings.js";
+import "./seniority.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const plural = (t, key, count) => t(`${key}.${count === 1 ? "one" : "other"}`, { count });
 // A seniority date is a calendar day: "Jan 15, 2008" / "15 ene 2008", as the
@@ -19,18 +28,19 @@ const seniorityDay = (value, lang) => formatCalendarDay(value, lang) || value;
 
 // Only the latest read may settle a list: a response that lands after a newer
 // read started (a refresh, or a page of an older list) is dropped.
-function useSeniorityList(api, chapterId) {
+function useSeniorityList(api, chapterId, source = "list", refreshKey = 0) {
   const [state, setState] = useState({ phase: "loading", items: [], nextCursor: null, openQuestions: 0 });
   const generation = useRef(0);
   const load = useCallback(async (cursor = null) => {
     const mine = ++generation.current;
     try {
-      const page = await api.list(chapterId, cursor);
+      const page = await (source === "listArchived" ? api.listArchived(chapterId, cursor) : api.list(chapterId, cursor));
       if (mine !== generation.current) return;
       setState((current) => ({
         phase: "ready",
         items: cursor ? [...current.items, ...(page?.items ?? [])] : (page?.items ?? []),
         nextCursor: page?.nextCursor ?? null,
+        unitScoped: page?.unitScoped === true,
         openQuestions: Number.isInteger(page?.openQuestions) ? page.openQuestions : 0,
       }));
     } catch {
@@ -38,10 +48,13 @@ function useSeniorityList(api, chapterId) {
       // #9463: a failed refresh keeps the rows on screen (and any form in
       // them) and says so above them; only a first read with nothing shown
       // becomes the error state.
-      setState((current) => (cursor ? current : current.items.length ? { ...current, stale: true } : { phase: "error", items: [], nextCursor: null, openQuestions: 0 }));
+      setState((current) => {
+        if (cursor) return { ...current, moreFailed: true };
+        return current.items.length ? { ...current, stale: true, moreFailed: false } : { phase: "error", items: [], nextCursor: null, openQuestions: 0 };
+      });
     }
-  }, [api, chapterId]);
-  useEffect(() => { load(); }, [load]);
+  }, [api, chapterId, source]);
+  useEffect(() => { load(); }, [load, refreshKey]);
   return [state, load];
 }
 
@@ -68,7 +81,8 @@ function useWriteFeedback() {
   const run = useCallback(async (group, slot, write, refusedKey, refresh) => {
     const mine = show(group, slot, null);
     let outcome = { ok: true };
-    try { outcome.value = await write(); } catch (error) { outcome = { ok: false, key: seniorityWriteFailureKey(error, refusedKey) }; }
+    // refusedKey may read the refusal (an award that needs a reason).
+    try { outcome.value = await write(); } catch (error) { outcome = { ok: false, error, key: seniorityWriteFailureKey(error, typeof refusedKey === "function" ? refusedKey(error) : refusedKey) }; }
     if (latest.current[group] !== mine) return { ok: false, superseded: true };
     setLines((current) => ({ ...current, [slot]: outcome.ok ? null : outcome.key }));
     if (outcome.ok || outcome.key === UNCONFIRMED) refresh?.();
@@ -80,37 +94,94 @@ function useWriteFeedback() {
 function AnswerForm({ entry, api, onDone }) {
   const { t } = useLang();
   const id = useId();
-  const [answer, setAnswer] = useState("");
+  // A menu press keeps what is typed in this file's forms (keptDrafts.jsx).
+  const [answer, setAnswer, answerSaved, { save, saving }] = useKeptDraft(`seniority:${entry.id}:answer`, "", {
+    label: () => t("leave.seniorityAnswer"), isEmpty: (value) => !value.trim(),
+  });
   // A failed answer says so beside the button and keeps the text.
-  const [sending, setSending] = useState(false);
+  const [running, setSending] = useState(false);
+  const sending = running || saving;
   // #8435: the save keeps keyboard focus while its write runs (a pending
   // control, not a disabled one), and a synchronous lock refuses a second
   // submit before React commits sending.
   const busyWriteRef = useRef(new Set());
   const { lines, run } = useWriteFeedback();
-  return <form onSubmit={(event) => {
+  return <form className="seniority-inline-form" onSubmit={(event) => {
     event.preventDefault();
-    if (!answer.trim()) return;
+    if (!answer.trim() || saving) return;
     void runBusyWrite(busyWriteRef, "answer", async () => {
       setSending(true);
       try {
-        const outcome = await run("answer", "answer", () => api.answer(entry.id, answer.trim()), "seniority.answerError", onDone);
-        if (outcome.ok) setAnswer("");
+        const outcome = await run("answer", "answer", () => save(() => api.answer(entry.id, answer.trim())), "seniority.answerError", onDone);
+        if (outcome.ok) answerSaved(answer);
       } finally {
         setSending(false);
       }
     }, event);
   }}>
-    <label htmlFor={id}>{t("seniority.answerLabel", { name: entry.name })}</label>
-    <input id={id} value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} />
-    <BusyButton type="submit" className="dialog-secondary" pending={sending}>{t("seniority.answerSave")}</BusyButton>
+    <div className="seniority-field">
+      <label htmlFor={id}>{t("seniority.answerLabel", { name: entry.name })}</label>
+      <input id={id} value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} />
+    </div>
+    <BusyButton type="submit" className="cwk-btn cwk-btn--ghost" pending={sending}>{t("seniority.answerSave")}</BusyButton>
     {lines.answer && <p role="alert">{t(lines.answer)}</p>}
   </form>;
 }
 
+function SeniorityArchiveButton({ entry, api, onChanged, restore = false }) {
+  const { t } = useLang();
+  const id = useId();
+  const busyWriteRef = useRef(new Set());
+  const [pending, setPending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const { lines, run } = useWriteFeedback();
+  const action = restore ? "restore" : "archive";
+  const labelKey = `seniority.${action}`;
+  const failure = lines[action] === UNCONFIRMED ? `${labelKey}Unconfirmed` : lines[action];
+
+  function change() {
+    return runBusyWrite(busyWriteRef, action, async () => {
+      setPending(true);
+      try {
+        await run(action, action, () => (restore ? api.restore(entry.id) : api.archive(entry.id)), `${labelKey}Error`, onChanged);
+      } finally {
+        setPending(false);
+        setConfirming(false);
+      }
+    });
+  }
+
+  return <>
+    <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={pending} aria-label={t(`${labelKey}Named`, { name: entry.name })} aria-describedby={failure ? id : undefined} onClick={restore ? change : () => setConfirming(true)}>{t(labelKey)}</BusyButton>
+    {failure && <p id={id} role="alert">{t(failure)}</p>}
+    {confirming && <ConfirmActionDialog title={t("seniority.archiveConfirm", { name: entry.name })}
+      effects={[t("seniority.archiveEffect")]} undo={t("seniority.archiveUndo")}
+      confirmLabel={t("seniority.archive")} busy={pending} onConfirm={change} onClose={() => { if (!pending) setConfirming(false); }} />}
+  </>;
+}
+
+function ArchivedSeniority({ api, chapterId, refreshKey, onRestored }) {
+  const { t, lang } = useLang();
+  const [list, load] = useSeniorityList(api, chapterId, "listArchived", refreshKey);
+  return <>
+    {list.phase === "loading" && <p role="status">{t("seniority.archivedLoading")}</p>}
+    {(list.phase === "error" || list.stale) && <p role="alert">{t("seniority.archivedLoadError")} <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => load()}>{t("seniority.retry")}</button></p>}
+    {list.phase === "ready" && list.unitScoped && <p>{t("seniority.archivedUnitScope")}</p>}
+    {list.phase === "ready" && list.items.length === 0 && <p>{t(list.unitScoped ? "seniority.archivedEmptyUnits" : "seniority.archivedEmpty")}</p>}
+    {list.items.length > 0 && <ul className="seniority-rows">
+      {list.items.map((entry) => <li key={entry.id}>
+        <strong>{entry.name}</strong> · {seniorityDay(entry.seniorityDate, lang)}{entry.classification ? ` · ${entry.classification}` : ""}{" "}
+        <SeniorityArchiveButton entry={entry} api={api} restore onChanged={onRestored} />
+      </li>)}
+    </ul>}
+    {list.nextCursor && <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => load(list.nextCursor)}>{t("seniority.showMore")}</button>}
+    {list.moreFailed && <p role="alert">{t("seniority.entriesMoreError")}</p>}
+  </>;
+}
+
 // A search over the chapter's active members (search_chapter_seniority_members)
 // and a choice among the matches, for an entry or a bid.
-function MemberPicker({ api, chapterId, value, onChange, idPrefix }) {
+function MemberPicker({ api, chapterId, value, name, onChange, idPrefix }) {
   const { t } = useLang();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState({ phase: "loading", members: [], api, chapterId });
@@ -136,121 +207,325 @@ function MemberPicker({ api, chapterId, value, onChange, idPrefix }) {
     : phase === "loading" ? t("seniority.memberSearchLoading")
       : query.trim() && members.length === 0 ? t("seniority.memberSearchEmpty") : "";
   return <>
-    <label htmlFor={`${idPrefix}-find`}>{t("seniority.findMember")}</label>
-    <input ref={input} id={`${idPrefix}-find`} type="search" value={query} maxLength={80} aria-describedby={status ? statusId : undefined} onChange={(event) => setQuery(event.target.value)} />
-    <label htmlFor={`${idPrefix}-member`}>{t("seniority.member")}</label>
-    <select id={`${idPrefix}-member`} required value={value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{t("seniority.chooseMember")}</option>
-      {members.map((member) => <option key={member.userId} value={member.userId}>{member.name}{member.listed ? ` ${t("seniority.listed")}` : ""}</option>)}
-    </select>
-    <span id={statusId} role="status" aria-atomic="true">{status}</span>
-    {phase === "error" && <button type="button" className="dialog-secondary" onClick={() => {
+    <div className="seniority-field">
+      <label htmlFor={`${idPrefix}-find`}>{t("seniority.findMember")}</label>
+      <input ref={input} id={`${idPrefix}-find`} type="search" value={query} maxLength={80} aria-describedby={status ? statusId : undefined} onChange={(event) => setQuery(event.target.value)} />
+    </div>
+    <div className="seniority-field">
+      <label htmlFor={`${idPrefix}-member`}>{t("seniority.member")}</label>
+      <select id={`${idPrefix}-member`} required value={value} onChange={(event) => onChange(event.target.value, members.find((member) => member.userId === event.target.value)?.name ?? "")}>
+        <option value="">{t("seniority.chooseMember")}</option>
+        {/* Chosen before, and not among the people found now. */}
+        {value && name && !members.some((member) => member.userId === value) && <option value={value}>{name}</option>}
+        {members.map((member) => <option key={member.userId} value={member.userId}>{member.name}{member.listed ? ` ${t("seniority.listed")}` : ""}</option>)}
+      </select>
+    </div>
+    <SpokenMessage as="span" id={statusId} className="seniority-form__note">{status}</SpokenMessage>
+    {phase === "error" && <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => {
       input.current?.focus();
       setAttempt((current) => current + 1);
     }}>{t("seniority.retry")}</button>}
   </>;
 }
 
+const NEW_ENTRY = Object.freeze({ userId: "", memberName: "", seniorityDate: "", classification: "", tieBreakNote: "" });
+
 function EntryForm({ api, chapterId, onSaved }) {
   const { t } = useLang();
   const id = useId();
-  const [form, setForm] = useState({ userId: "", seniorityDate: "", classification: "", tieBreakNote: "" });
+  const [form, setForm, formSaved, { save, saving }] = useKeptDraft(`seniority.entry:${chapterId}`, NEW_ENTRY, { label: () => t("leave.seniorityEntry") });
   const [notice, setNotice] = useState(null);
+  const [running, setRunning] = useState(false);
+  const busyWriteRef = useRef(new Set());
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
-  return <form className="seniority-form" onSubmit={async (event) => {
+  return <form className="seniority-form seniority-section" onSubmit={(event) => {
     event.preventDefault();
-    setNotice(null);
-    try {
-      await api.save(chapterId, form);
-      setForm({ userId: "", seniorityDate: "", classification: "", tieBreakNote: "" });
-      setNotice({ role: "status", text: t("seniority.saved") });
-      onSaved();
-    } catch {
-      setNotice({ role: "alert", text: t("seniority.saveError") });
-    }
+    if (saving) return;
+    void runBusyWrite(busyWriteRef, "entry", async () => {
+      setNotice(null);
+      setRunning(true);
+      try {
+        const { memberName: _shown, ...entry } = form;
+        await save(() => api.save(chapterId, entry));
+        formSaved(form);
+        setNotice({ role: "status", text: t("seniority.saved") });
+        onSaved();
+      } catch (error) {
+        setNotice({ role: "alert", text: t(refusalDetail(error) === "seniority_entry_archived" ? "seniority.saveArchived" : "seniority.saveError") });
+      } finally {
+        setRunning(false);
+      }
+    }, event);
   }}>
     <h3>{t("seniority.addTitle")}</h3>
-    <MemberPicker api={api} chapterId={chapterId} value={form.userId} onChange={(userId) => setForm((current) => ({ ...current, userId }))} idPrefix={id} />
-    <label htmlFor={`${id}-date`}>{t("seniority.date")}</label>
-    <input id={`${id}-date`} type="date" required value={form.seniorityDate} onChange={set("seniorityDate")} />
-    <label htmlFor={`${id}-class`}>{t("seniority.classification")}</label>
-    <input id={`${id}-class`} maxLength={120} value={form.classification} onChange={set("classification")} />
-    <label htmlFor={`${id}-tie`}>{t("seniority.tieBreak")}</label>
-    <input id={`${id}-tie`} maxLength={300} value={form.tieBreakNote} onChange={set("tieBreakNote")} />
-    <button type="submit" className="dialog-primary">{t("seniority.save")}</button>
+    <MemberPicker api={api} chapterId={chapterId} value={form.userId} name={form.memberName} onChange={(userId, memberName) => setForm((current) => ({ ...current, userId, memberName }))} idPrefix={id} />
+    <div className="seniority-field">
+      <label htmlFor={`${id}-date`}>{t("seniority.date")}</label>
+      <input id={`${id}-date`} type="date" required value={form.seniorityDate} onChange={set("seniorityDate")} />
+    </div>
+    <div className="seniority-field">
+      <label htmlFor={`${id}-class`}>{t("seniority.classification")}</label>
+      <input id={`${id}-class`} maxLength={120} value={form.classification} onChange={set("classification")} />
+    </div>
+    <div className="seniority-field">
+      <label htmlFor={`${id}-tie`}>{t("seniority.tieBreak")}</label>
+      <input id={`${id}-tie`} maxLength={300} value={form.tieBreakNote} onChange={set("tieBreakNote")} />
+    </div>
+    <div className="seniority-form__actions"><BusyButton type="submit" className="cwk-btn cwk-btn--green" pending={running || saving}>{t("seniority.save")}</BusyButton></div>
     {notice && <p role={notice.role}>{notice.text}</p>}
   </form>;
 }
 
 function ImportForm({ api, chapterId, onSaved }) {
-  const { t } = useLang();
+  const { t, regionalFormats } = useLang();
+  const practice = useEvidenceUploadPractice();
   const id = useId();
   const [rows, setRows] = useState([]);
-  // The preview and the exact rows it was made from: saving sends those rows,
-  // never a file chosen after the preview (or while it was loading).
   const [preview, setPreview] = useState(null);
+  const [resume, setResume] = useState(null);
+  const [pending, setPending] = useState(null);
   const [notice, setNotice] = useState(null);
+  const filePicker = useRef(null);
   const generation = useRef(0);
-  const run = async (apply) => {
-    setNotice(null);
-    const sent = apply ? preview?.sourceRows ?? [] : rows;
-    if (!sent.length) { setNotice({ role: "alert", text: t("seniority.importEmpty") }); return; }
-    if (sent.length > SENIORITY_IMPORT_MAX_ROWS) { setNotice({ role: "alert", text: t("seniority.importTooMany", { count: sent.length, max: SENIORITY_IMPORT_MAX_ROWS }) }); return; }
+  const busyWriteRef = useRef(new Set());
+  useLayoutEffect(() => () => { generation.current += 1; }, []);
+
+  async function chooseFile(event) {
+    if (busyWriteRef.current.has("import")) return;
+    const file = event.target.files?.[0];
     const mine = ++generation.current;
+    setPreview(null);
+    setResume(null);
+    setPending(null);
+    setNotice(null);
+    setRows(null);
     try {
-      const result = await api.importRows(chapterId, sent, apply);
-      if (mine !== generation.current) return;
-      setPreview({ ...result, sourceRows: sent });
-      if (apply) {
-        setNotice({ role: "status", text: plural(t, "seniority.importApplied", result?.saved ?? 0) });
-        onSaved();
-      }
+      const parsed = file ? parseSeniorityFile(await file.text()) : [];
+      if (mine === generation.current) setRows(parsed);
     } catch {
-      if (mine === generation.current) setNotice({ role: "alert", text: t("seniority.importError") });
+      if (mine !== generation.current) return;
+      setRows([]);
+      setNotice({ role: "alert", text: t("seniority.importError") });
     }
-  };
-  const ready = (preview?.rows ?? []).filter((row) => row.outcome === "ready").length;
-  return <section className="seniority-import" aria-labelledby={`${id}-title`}>
+  }
+
+  async function previewFile() {
+    setNotice(null);
+    if (!rows.length) {
+      setNotice({ role: "alert", text: t("seniority.importEmpty") });
+      return;
+    }
+    const mine = ++generation.current;
+    setPreview(null);
+    setPending({ apply: false, done: 0, total: rows.length });
+    const checked = [];
+    const batches = [];
+    const earlierEmails = new Set();
+    try {
+      for (let offset = 0; offset < rows.length; offset += SENIORITY_IMPORT_MAX_ROWS) {
+        const chunk = rows.slice(offset, offset + SENIORITY_IMPORT_MAX_ROWS);
+        const result = await api.importRows(chapterId, chunk, false);
+        if (mine !== generation.current) return;
+        const ready = [];
+        for (const row of result.rows) {
+          const index = row.row - 1;
+          const email = chunk[index].email.toLowerCase();
+          // The RPC checks duplicates within its batch. Preserve the first
+          // occurrence across the whole file, including an invalid first row.
+          const outcome = row.outcome === "ready" && earlierEmails.has(email) ? "duplicate" : row.outcome;
+          if (outcome === "ready") ready.push({ ...chunk[index], seniorityDate: row.seniorityDate });
+          checked.push({ ...row, row: offset + row.row, outcome });
+        }
+        for (const row of chunk) earlierEmails.add(row.email.toLowerCase());
+        batches.push({ start: offset + 1, end: offset + chunk.length, readyRows: ready });
+        setPending({ apply: false, done: offset + chunk.length, total: rows.length });
+      }
+      setPreview({ rows: checked, batches });
+    } catch (error) {
+      if (mine !== generation.current) return;
+      const practiceKey = uploadPracticeErrorKey(error);
+      setNotice(practiceKey ? { role: "status", text: t(practiceKey) } : { role: "alert", text: t("seniority.importError") });
+    } finally {
+      if (mine === generation.current) setPending(null);
+    }
+  }
+
+  function applyFile(event) {
+    const trigger = event.currentTarget;
+    return runBusyWrite(busyWriteRef, "import", async () => {
+      setNotice(null);
+      if (practice) {
+        const picker = filePicker.current;
+        if (picker) {
+          picker.value = "";
+          if (picker.ownerDocument.activeElement === trigger) picker.focus();
+        }
+        setRows([]);
+        setResume(null);
+        setPreview(null);
+        setNotice({ role: "status", text: t(UPLOAD_PRACTICE_NOTICE_KEY) });
+        return;
+      }
+      const mine = ++generation.current;
+      const total = rows.length;
+      let batch = resume?.batch ?? 0;
+      let saved = resume?.saved ?? 0;
+      const updateProgress = (done) => setPending({ apply: true, done, total });
+      updateProgress(preview.batches[batch].start - 1);
+      try {
+        for (; batch < preview.batches.length; batch += 1) {
+          const { end, readyRows } = preview.batches[batch];
+          if (readyRows.length) {
+            const result = await api.importRows(chapterId, readyRows, true);
+            if (mine !== generation.current) return;
+            if (!result?.applied || !Number.isInteger(result.saved) || result.saved < 0) {
+              throw new Error("Invalid seniority import response");
+            }
+            saved += result.saved;
+          }
+          updateProgress(end);
+        }
+        setResume(null);
+        setPreview(null);
+        const summary = plural(t, "seniority.importApplied", saved);
+        const readyCount = preview.batches.reduce((count, { readyRows }) => count + readyRows.length, 0);
+        setNotice({ role: "status", text: saved < readyCount ? t("seniority.importSkipped", { summary }) : summary });
+      } catch {
+        if (mine !== generation.current) return;
+        setResume({ batch, saved });
+        const summary = plural(t, "seniority.importApplied", saved);
+        setNotice({ role: "alert", text: t("seniority.importInterrupted", { summary, start: preview.batches[batch].start, end: total }) });
+      } finally {
+        if (mine === generation.current) {
+          setPending(null);
+          onSaved();
+        }
+      }
+    });
+  }
+
+  const hasReady = preview?.batches.some(({ readyRows }) => readyRows.length > 0);
+  return <section className="seniority-import seniority-section" aria-labelledby={`${id}-title`}>
     <h3 id={`${id}-title`}>{t("seniority.importTitle")}</h3>
-    <p>{t("seniority.importHelp")}</p>
-    <label htmlFor={`${id}-file`}>{t("seniority.importFile")}</label>
-    <input id={`${id}-file`} type="file" accept=".csv,text/csv" onChange={async (event) => {
-      const file = event.target.files?.[0];
-      generation.current += 1;
-      setPreview(null);
-      setRows(file ? parseSeniorityFile(await file.text()) : []);
-    }} />
-    <button type="button" className="dialog-secondary" onClick={() => run(false)}>{t("seniority.importPreview")}</button>
-    {preview && !preview.applied && <>
-      <table>
-        <thead><tr><th>{t("seniority.importRow")}</th><th>{t("seniority.colName")}</th><th>{t("seniority.colDate")}</th><th>{t("seniority.importOutcome")}</th></tr></thead>
-        <tbody>{preview.rows.map((row) => <tr key={row.row} data-outcome={row.outcome}>
-          <td>{row.row}</td><td>{row.name ?? ""}</td><td>{row.seniorityDate ?? ""}</td><td>{t(`seniority.outcome.${row.outcome}`)}</td>
-        </tr>)}</tbody>
-      </table>
-      {ready > 0 && <button type="button" className="dialog-primary" onClick={() => run(true)}>{t("seniority.importApply")}</button>}
-    </>}
+    <p>{t("seniority.importHelp", { pattern: regionalDatePattern(regionalFormats?.dateOrder) })}</p>
+    <div className="seniority-field">
+      <label htmlFor={`${id}-file`}>{t("seniority.importFile")}</label>
+      <input ref={filePicker} id={`${id}-file`} type="file" accept=".csv,text/csv" disabled={pending?.apply} onChange={chooseFile} />
+    </div>
+    <div className="seniority-form__actions"><BusyButton type="button" className="cwk-btn cwk-btn--ghost" disabled={rows === null || Boolean(resume)} disabledReason={resume ? t("seniority.importResumeReason") : rows === null ? t("seniority.importChooseFileReason") : null} pending={Boolean(pending)} onClick={previewFile}>{t("seniority.importPreview")}</BusyButton>
+    {hasReady && <BusyButton type="button" className="cwk-btn cwk-btn--green" pending={pending?.apply} onClick={applyFile}>{t(resume ? "seniority.importRetry" : "seniority.importApply")}</BusyButton>}</div>
+    {pending && <p role="status" aria-atomic="true">{t(pending.apply ? "seniority.importApplyProgress" : "seniority.importPreviewProgress", { done: pending.done, total: pending.total })}</p>}
     {notice && <p role={notice.role}>{notice.text}</p>}
+    {preview && <div className="seniority-scroll" role="region" tabIndex={0} aria-label={t("seniority.tableRegion", { title: t("seniority.importTitle") })}><table className="seniority-table">
+      <thead><tr><th scope="col">{t("seniority.importRow")}</th><th scope="col">{t("seniority.colName")}</th><th scope="col">{t("seniority.colDate")}</th><th scope="col">{t("seniority.importOutcome")}</th></tr></thead>
+      <tbody>{preview.rows.map((row) => <tr key={row.row} data-outcome={row.outcome}>
+        <td>{row.row}</td><td>{row.name ?? ""}</td><td>{row.seniorityDate ?? ""}</td><td>{t(`seniority.outcome.${row.outcome}`)}</td>
+      </tr>)}</tbody>
+    </table></div>}
   </section>;
 }
 
+const NEW_BID = Object.freeze({ userId: "", memberName: "", choice: "" });
+// `requestKey` belongs to exactly these words. Every change of a field
+// takes a new one; a lost answer or a menu press keeps it.
+const NEW_WINDOW = Object.freeze({ subject: "", opensAt: "", closesAt: "", requestKey: "" });
+
 function BidWindow({ window, api, chapterId, onChanged, now }) {
   const { t, lang } = useLang();
+  // A round is its chapter's, so it reads on the chapter's clock.
+  const zone = useGroupTimeZone({ chapterId });
+  const viewerZone = useViewerTimeZone();
   const id = useId();
-  const [bid, setBid] = useState({ userId: "", choice: "" });
+  const [bid, setBid, bidSaved, bidWrite] = useKeptDraft(`bid:${window.id}:record`, NEW_BID, { label: () => t("leave.bid", { text: window.subject }) });
   const [awards, setAwards] = useState({});
   // Bids past the first page this window arrived with, loaded on request
   // (BUG-UG-BID-RECORDS-STALE-AWARD-AND-500-CAP-20261102), and what
   // the last bid write needs the steward to know.
   const [more, setMore] = useState({ bids: [], failed: false });
+  // The bid count speaks after "more bids", not beside a saved bid or award,
+  // where Orca may say only one of the two lines.
+  const [moreAsked, setMoreAsked] = useState(false);
   const [reading, setReading] = useState(false);
   const [notice, setNotice] = useState("");
+  const [savedAwards, setSavedAwards] = useState({});
+  const [pendingWrites, setPendingWrites] = useState({});
+  const busyWriteRef = useRef(new Set());
   // #9463: a failed award (per row), bid or window change, beside its control.
   const feedback = useWriteFeedback();
   const line = (slot) => (feedback.lines[slot] ? <p role="alert">{t(feedback.lines[slot])}</p> : null);
-  const changeWindow = (status) => feedback.run("window", `window:${status}`, () => api.saveWindow(null, { ...window, status }), "seniority.bidWindowError", onChanged);
+  const write = (group, action, event) => runBusyWrite(busyWriteRef, group, async () => {
+    setMoreAsked(false);
+    setPendingWrites((current) => ({ ...current, [group]: true }));
+    try {
+      await action();
+    } finally {
+      setPendingWrites((current) => ({ ...current, [group]: false }));
+    }
+  }, event);
+  // Posting refuses a round with an award that passes
+  // over a more senior bidder and has no reason; say so instead of a generic failure.
+  const windowRefusal = (error) => (refusalDetail(error) === "bid_window_unexplained_pass_over" ? "seniority.bidPostUnexplained" : "seniority.bidWindowError");
+  const changeWindow = (status) => write("window", () => feedback.run("window", `window:${status}`, () => api.saveWindow(null, { ...window, status }), windowRefusal, onChanged));
+  // An award that passes over a more senior bidder, and any change to
+  // a posted round, carries a reason members see. The form asks before the
+  // server does; a refusal that asks for one opens the field too. A posted
+  // round's correction starts with an empty reason: the earlier reason is for
+  // the award as posted, not for the change.
+  const [reasons, setReasons] = useState({});
+  const [askReason, setAskReason] = useState({});
+  const posted = window.status === "awarded";
+  // Awards and reasons typed and not saved, by bid.
+  const unsavedAwards = () => Object.fromEntries([...new Set([...Object.keys(awards), ...Object.keys(reasons)])].flatMap((key) => {
+    const stored = [...window.bids, ...more.bids].find((entry) => entry.id === key);
+    const award = awards[key] !== undefined && awards[key] !== (stored?.award ?? "") ? awards[key] : undefined;
+    return award !== undefined || reasons[key]?.trim() ? [[key, { award, reason: reasons[key] }]] : [];
+  }));
+  const awardMap = (kept, field) => Object.fromEntries(Object.entries(kept).flatMap(([key, value]) => (value[field] === undefined ? [] : [[key, value[field]]])));
+  const { forget: forgetAwards, save: saveAwardText, saving: awardSaving } = useKeptForm(`bid:${window.id}:awards`, {
+    read: () => { const kept = unsavedAwards(); return Object.keys(kept).length ? kept : null; },
+    restore: (kept) => {
+      setAwards(awardMap(kept, "award"));
+      setReasons(awardMap(kept, "reason"));
+      setAskReason(Object.fromEntries(Object.keys(awardMap(kept, "reason")).map((key) => [key, true])));
+    },
+    label: () => t("leave.bidAward", { text: window.subject }),
+    reset: () => { setAwards({}); setReasons({}); setAskReason({}); },
+  });
+  const saveAward = (entry, event) => {
+    event.preventDefault();
+    if (awardSaving) return undefined;
+    const slot = `award:${entry.id}`;
+    return write(slot, async () => {
+      setSavedAwards((current) => ({ ...current, [entry.id]: false }));
+      const reason = reasons[entry.id] ?? (posted ? "" : entry.awardReason ?? "");
+      const refusal = (error) => (refusalDetail(error) === "bid_award_creates_unexplained_pass_over" ? "seniority.awardCreatesUnexplained"
+        : !awardNeedsReason(error) ? "seniority.awardError"
+          : refusalDetail(error) === "bid_award_correction_reason_required" ? "seniority.awardCorrectionReasonNeeded" : "seniority.awardReasonNeeded");
+      const outcome = await feedback.run(slot, slot, () => saveAwardText(() => api.award(entry.id, awards[entry.id] ?? entry.award ?? "", reason)), refusal, onChanged);
+      if (outcome.ok) {
+        forgetAwards((kept) => Object.keys(kept).every((key) => key === entry.id));
+        setSavedAwards((current) => ({ ...current, [entry.id]: true }));
+        setReasons((current) => { const next = { ...current }; delete next[entry.id]; return next; });
+      } else if (awardNeedsReason(outcome.error)) setAskReason((current) => ({ ...current, [entry.id]: true }));
+    }, event);
+  };
+  const recordBid = (event) => {
+    event.preventDefault();
+    if (bidWrite.saving) return undefined;
+    return write("bid", async () => {
+      setNotice("");
+      if (!bid.userId || !bid.choice.trim()) {
+        feedback.show("bid", "bid", "seniority.bidIncomplete");
+        return;
+      }
+      const outcome = await feedback.run("bid", "bid", () => bidWrite.save(() => api.recordBid(window.id, bid.userId, bid.choice.trim())), "seniority.bidRecordError", onChanged);
+      if (!outcome.ok) return;
+      setNotice(outcome.value?.awardCleared === true ? "seniority.bidAwardCleared" : "seniority.bidRecorded");
+      bidSaved(bid);
+    }, event);
+  };
   // One generation per first page: a read started under an earlier first
-  // page never publishes into a later one (gate r2s1, r2s2).
+  // page never publishes into a later one.
   const generation = useRef(0);
   const firstPage = window.bids.length;
   const shownBids = [...window.bids, ...more.bids.filter((entry) => !window.bids.some((first) => first.id === entry.id))];
@@ -284,7 +559,7 @@ function BidWindow({ window, api, chapterId, onChanged, now }) {
   // Every refresh of the first page (an award, a bid, a seniority change that
   // reorders the list) starts a new generation and re-reads the later pages
   // already shown from the new first page's end, so no bid is skipped or
-  // shown twice (gate r1s1, r1s2). Show more waits until that read settles.
+  // shown twice. Show more waits until that read settles.
   const loadedExtra = useRef(0);
   loadedExtra.current = more.bids.length;
   // The first run has nothing to re-read and starts no generation: a Show
@@ -309,53 +584,85 @@ function BidWindow({ window, api, chapterId, onChanged, now }) {
     readRange(window.bids.length, count)
       .then((bids) => { if (current === generation.current) setMore({ bids, failed: false }); })
       // A failed re-read drops the earlier generation's rows: Show more then
-      // starts again at the refreshed first page's end (gate r3s1).
+      // starts again at the refreshed first page's end.
       .catch(() => { if (current === generation.current) setMore({ bids: [], failed: true }); })
       .finally(() => { if (current === generation.current) setReading(false); });
   }, [window.bids, readRange]);
-  return <article className="seniority-bid" data-status={window.status}>
-    <h4>{window.subject} <small>{t(`seniority.bidStatus.${window.status}`)}</small></h4>
-    <p>{t("seniority.bidWindow", { opens: formatDateTimeWithZone(window.opensAt, lang), closes: formatDateTimeWithZone(window.closesAt, lang) })}</p>
-    {hasMore && <p role="status">{t("seniority.bidsShown", { shown: firstPage + more.bids.length, count: window.bidCount })}</p>}
-    {shownBids.length === 0 ? <p>{t("seniority.bidNone")}</p> : <ol>
-      {shownBids.map((entry) => <li key={entry.id}>
-        <strong>{entry.name}</strong> · {entry.choice} · {entry.seniorityDate ? t("seniority.bidOnList", { date: seniorityDay(entry.seniorityDate, lang) }) : t("seniority.bidNotOnList")}
-        {entry.award ? <span> · {t("seniority.awarded", { award: entry.award })}</span> : null}
-        {window.status !== "cancelled" && <form onSubmit={async (event) => {
-          event.preventDefault();
-          await feedback.run(`award:${entry.id}`, `award:${entry.id}`, () => api.award(entry.id, awards[entry.id] ?? entry.award ?? ""), "seniority.awardError", onChanged);
-        }}>
-          <label htmlFor={`${id}-award-${entry.id}`}>{t("seniority.awardLabel", { name: entry.name })}</label>
-          <input id={`${id}-award-${entry.id}`} maxLength={200} value={awards[entry.id] ?? entry.award ?? ""} onChange={(event) => setAwards((current) => ({ ...current, [entry.id]: event.target.value }))} />
-          <button type="submit" className="dialog-secondary">{t("seniority.awardSave")}</button>
+  // A round's bids are ruled rows, each with its award beside it. An
+  // awarded or cancelled round folds them behind one summary, so past rounds
+  // no longer stretch the desk by thousands of pixels; an open round shows them.
+  const roster = <>
+    {hasMore && <p aria-live={moreAsked ? "polite" : undefined} aria-atomic={moreAsked ? "true" : undefined}>{t("seniority.bidsShown", { shown: firstPage + more.bids.length, count: window.bidCount })}</p>}
+    {shownBids.length === 0 ? <p>{t("seniority.bidNone")}</p> : <ol className="seniority-rows">
+      {shownBids.map((entry) => {
+        const typed = awards[entry.id] ?? entry.award ?? "";
+        const passed = passedOverBidders(shownBids, entry, typed);
+        const reasonShown = posted || passed.length > 0 || askReason[entry.id] || Boolean(entry.awardReason);
+        const reasonId = `${id}-reason-${entry.id}`;
+        return <li key={entry.id}>
+        <p className="seniority-bid__who"><strong>{entry.name}</strong> · {entry.choice} · {entry.seniorityDate ? t("seniority.bidOnList", { date: seniorityDay(entry.seniorityDate, lang) }) : t("seniority.bidNotOnList")}
+          {entry.award ? <span> · {t("seniority.awarded", { award: entry.award })}</span> : null}</p>
+        {entry.awardReason ? <p>{t("seniority.awardReasonShown", { reason: entry.awardReason })}</p> : null}
+        {entry.correctedAt ? <p>{t(entry.postedAward ? "seniority.awardCorrected" : "seniority.awardCorrectedFromNone", { when: formatReaderMoment(entry.correctedAt, lang, viewerZone, zone), posted: entry.postedAward ?? "" })}</p> : null}
+        {entry.passedOver > 0 && !entry.awardReason ? <p>{plural(t, "seniority.awardPassedOverNoReason", entry.passedOver)}</p> : null}
+        {window.status !== "cancelled" && <form className="seniority-inline-form" onSubmit={(event) => void saveAward(entry, event)}>
+          <div className="seniority-field">
+            <label htmlFor={`${id}-award-${entry.id}`}>{t("seniority.awardLabel", { name: entry.name })}</label>
+            <input id={`${id}-award-${entry.id}`} maxLength={200} value={typed} readOnly={pendingWrites[`award:${entry.id}`]} onChange={(event) => {
+              setSavedAwards((current) => ({ ...current, [entry.id]: false }));
+              setAwards((current) => ({ ...current, [entry.id]: event.target.value }));
+            }} />
+          </div>
+          {passed.length > 0 && (typed !== (entry.award ?? "") || !entry.awardReason) && <p>{t("seniority.awardPassesOver", { names: passed.map((other) => other.name).join(", ") })}</p>}
+          {reasonShown && <div className="seniority-field seniority-field--wide">
+            <label htmlFor={reasonId}>{t(posted ? "seniority.awardCorrectionReasonLabel" : "seniority.awardReasonLabel")}</label>
+            <textarea id={reasonId} rows={2} maxLength={1000} value={reasons[entry.id] ?? (posted ? "" : entry.awardReason ?? "")} readOnly={pendingWrites[`award:${entry.id}`]} onChange={(event) => {
+              setSavedAwards((current) => ({ ...current, [entry.id]: false }));
+              setReasons((current) => ({ ...current, [entry.id]: event.target.value }));
+            }} />
+          </div>}
+          <BusyButton type="submit" className="cwk-btn cwk-btn--ghost" pending={pendingWrites[`award:${entry.id}`] || awardSaving}>{t("seniority.awardSave")}</BusyButton>
           {line(`award:${entry.id}`)}
+          <SpokenMessage as="div">{savedAwards[entry.id] && <p>{t("seniority.awardSaved")}</p>}</SpokenMessage>
         </form>}
-      </li>)}
+      </li>;
+      })}
     </ol>}
-    {hasMore && <BusyButton type="button" className="dialog-secondary" pending={reading} onClick={() => void loadMore()}>{t("seniority.bidsMore")}</BusyButton>}
+    {hasMore && <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={reading} onClick={() => { setMoreAsked(true); void loadMore(); }}>{t("seniority.bidsMore")}</BusyButton>}
     {more.failed && <p role="alert">{t("seniority.bidsMoreError")}</p>}
-    {notice && <p role="status">{t(notice)}</p>}
+  </>;
+  const bidTotal = Number.isInteger(window.bidCount) ? window.bidCount : shownBids.length;
+  return <article className="seniority-bid" data-status={window.status}>
+    <div className="seniority-bid__head">
+      <h4>{window.subject}</h4>
+      <span className={`cwk-chip ${window.status === "open" ? "cwk-chip--live" : "cwk-chip--rest"}`}>{t(`seniority.bidStatus.${window.status}`)}</span>
+    </div>
+    <p>{readOnBothClocks((clock) => t("seniority.bidWindow", { opens: formatGroupMoment(window.opensAt, lang, clock), closes: formatGroupMoment(window.closesAt, lang, clock) }), viewerZone, zone)}</p>
+    {posted && <p>{window.postedAt ? t("seniority.bidPostedAt", { when: formatReaderMoment(window.postedAt, lang, viewerZone, zone) }) : t("seniority.bidPosted")} {t("seniority.bidPostedRule")}</p>}
+    {window.status === "open" ? roster : <details className="seniority-bid__fold">
+      <summary>{plural(t, "seniority.bidRoundBids", bidTotal)}</summary>
+      {roster}
+    </details>}
     {window.status === "open" && !bidWindowAcceptsBids(window, now) && <p>{t(Date.parse(window.opensAt) > now ? "seniority.bidNotOpenYet" : "seniority.bidClosedTime")}</p>}
     {window.status === "open" && <>
-      {bidWindowAcceptsBids(window, now) && <form onSubmit={async (event) => {
-        event.preventDefault();
-        if (!bid.userId || !bid.choice.trim()) { feedback.show("bid", "bid", "seniority.bidIncomplete"); return; }
-        const outcome = await feedback.run("bid", "bid", () => api.recordBid(window.id, bid.userId, bid.choice.trim()), "seniority.bidRecordError", onChanged);
-        if (!outcome.ok) return;
-        setNotice(outcome.value?.awardCleared === true ? "seniority.bidAwardCleared" : "");
-        setBid({ userId: "", choice: "" });
-      }}>
+      {bidWindowAcceptsBids(window, now) && <form className="seniority-form" noValidate onSubmit={(event) => void recordBid(event)}>
         <h5>{t("seniority.bidRecordTitle")}</h5>
-        <MemberPicker api={api} chapterId={chapterId} value={bid.userId} onChange={(userId) => setBid((current) => ({ ...current, userId }))} idPrefix={`${id}-who`} />
-        <label htmlFor={`${id}-choice`}>{t("seniority.bidChoice")}</label>
-        <input id={`${id}-choice`} maxLength={200} value={bid.choice} onChange={(event) => setBid((current) => ({ ...current, choice: event.target.value }))} />
-        <button type="submit" className="dialog-secondary">{t("seniority.bidRecord")}</button>
+        <MemberPicker api={api} chapterId={chapterId} value={bid.userId} name={bid.memberName} onChange={(userId, memberName) => setBid((current) => ({ ...current, userId, memberName }))} idPrefix={`${id}-who`} />
+        <div className="seniority-field">
+          <label htmlFor={`${id}-choice`}>{t("seniority.bidChoice")}</label>
+          <input id={`${id}-choice`} maxLength={200} value={bid.choice} onChange={(event) => setBid((current) => ({ ...current, choice: event.target.value }))} />
+        </div>
+        <div className="seniority-form__actions"><BusyButton type="submit" className="cwk-btn cwk-btn--soft" pending={pendingWrites.bid || bidWrite.saving}>{t("seniority.bidRecord")}</BusyButton></div>
         {line("bid")}
+        <SpokenMessage as="div">{notice && <p>{t(notice)}</p>}</SpokenMessage>
       </form>}
-      <button type="button" className="dialog-secondary" onClick={() => void changeWindow("awarded")}>{t("seniority.bidMarkAwarded")}</button>
-      {line("window:awarded")}
-      <button type="button" className="dialog-secondary" onClick={() => void changeWindow("cancelled")}>{t("seniority.bidCancel")}</button>
-      {line("window:cancelled")}
+      {/* Each window button keeps its own failure line beside it. */}
+      <div className="seniority-form__actions">
+        <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={pendingWrites.window} onClick={() => void changeWindow("awarded")}>{t("seniority.bidMarkAwarded")}</BusyButton>
+        {line("window:awarded")}
+        <BusyButton type="button" className="cwk-btn cwk-btn--ghost cwk-btn--destructive" pending={pendingWrites.window} onClick={() => void changeWindow("cancelled")}>{t("seniority.bidCancel")}</BusyButton>
+        {line("window:cancelled")}
+      </div>
     </>}
   </article>;
 }
@@ -378,7 +685,10 @@ export function useBidWindows(api, chapterId) {
       }));
     } catch {
       if (mine !== generation.current) return;
-      setState((current) => (offset ? current : current.windows.length ? { ...current, stale: true } : { phase: "error", windows: [], nextOffset: null }));
+      setState((current) => {
+        if (offset) return { ...current, moreFailed: true };
+        return current.windows.length ? { ...current, stale: true, moreFailed: false } : { phase: "error", windows: [], nextOffset: null };
+      });
     }
   }, [api, chapterId]);
   useEffect(() => {
@@ -392,40 +702,64 @@ export function useBidWindows(api, chapterId) {
 
 function BidsSection({ api, chapterId, now }) {
   const { t } = useLang();
+  const zone = useGroupEntryZone({ chapterId });
   const id = useId();
   const [bids, reloadBids] = useBidWindows(api, chapterId);
   // A change reloads every view of this chapter's bids, this one included.
   const loadBids = (offset) => (offset ? reloadBids(offset) : notifyBidsChanged(chapterId));
-  const [form, setForm] = useState({ subject: "", opensAt: "", closesAt: "" });
+  const [form, setForm, formSaved, { save, saving }] = useKeptDraft(`seniority.bidWindow:${chapterId}`, NEW_WINDOW, {
+    label: ({ subject }) => (subject.trim() ? t("leave.quoted", { text: subject.trim() }) : t("leave.bidWindow")),
+    isEmpty: ({ subject, opensAt, closesAt }) => !subject && !opensAt && !closesAt,
+  });
+  const change = (field) => (event) => { const { value } = event.target; setForm((current) => ({ ...current, [field]: value, requestKey: crypto.randomUUID() })); };
   const [notice, setNotice] = useState(null);
+  const [running, setRunning] = useState(false);
+  const busyWriteRef = useRef(new Set());
   // One wrapper per api and chapter: a new object on every render restarted
-  // each window's later-page reads on unrelated form edits (gate r4s1).
+  // each window's later-page reads on unrelated form edits.
   const withChapter = useMemo(() => ({ ...api, saveWindow: (_chapter, window) => api.saveWindow(chapterId, window) }), [api, chapterId]);
-  return <section className="seniority-bids" aria-labelledby={`${id}-title`}>
+  return <section className="seniority-bids seniority-section" aria-labelledby={`${id}-title`}>
     <h3 id={`${id}-title`}>{t("seniority.bidsTitle")}</h3>
     {(bids.phase === "error" || bids.stale) && <p role="alert">{t("seniority.error")}</p>}
     {bids.phase === "ready" && bids.windows.length === 0 && <p>{t("seniority.bidsEmpty")}</p>}
     {bids.windows.map((window) => <BidWindow key={window.id} window={window} api={withChapter} chapterId={chapterId} onChanged={() => loadBids()} now={now} />)}
-    {bids.nextOffset !== null && <button type="button" className="dialog-secondary" onClick={() => loadBids(bids.nextOffset)}>{t("seniority.showMore")}</button>}
-    <form className="seniority-form" onSubmit={async (event) => {
+    {bids.nextOffset !== null && <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => loadBids(bids.nextOffset)}>{t("seniority.showMore")}</button>}
+    {bids.moreFailed && <p role="alert">{t("seniority.bidWindowsMoreError")}</p>}
+    <form className="seniority-form seniority-section" onSubmit={(event) => {
       event.preventDefault();
-      setNotice(null);
-      try {
-        await api.saveWindow(chapterId, { subject: form.subject.trim(), opensAt: localDateTimeInputToIso(form.opensAt), closesAt: localDateTimeInputToIso(form.closesAt), status: "open" });
-        setForm({ subject: "", opensAt: "", closesAt: "" });
-        loadBids();
-      } catch {
-        setNotice(t("seniority.bidSaveError"));
-      }
+      if (saving || !zone || !event.currentTarget.reportValidity()) return;
+      void runBusyWrite(busyWriteRef, "window", async () => {
+        setNotice(null);
+        setRunning(true);
+        try {
+          await save(() => api.saveWindow(chapterId, { subject: form.subject.trim(), opensAt: form.opensAt, closesAt: form.closesAt, status: "open", requestKey: form.requestKey }));
+          formSaved(form);
+          loadBids();
+        } catch (error) {
+          // A refusal stored nothing. Otherwise it may be stored: read the list again.
+          const key = seniorityWriteFailureKey(error, "seniority.bidSaveError");
+          setNotice(t(key === UNCONFIRMED && !error?.withoutKey ? "seniority.bidMaybeSaved" : key));
+          if (key === UNCONFIRMED) loadBids();
+        } finally {
+          setRunning(false);
+        }
+      }, event);
     }}>
       <h4>{t("seniority.bidCreate")}</h4>
-      <label htmlFor={`${id}-subject`}>{t("seniority.bidSubject")}</label>
-      <input id={`${id}-subject`} required minLength={3} maxLength={200} value={form.subject} onChange={(event) => setForm((current) => ({ ...current, subject: event.target.value }))} />
-      <label htmlFor={`${id}-opens`}>{t("seniority.bidOpens")}</label>
-      <input id={`${id}-opens`} type="datetime-local" required value={form.opensAt} onChange={(event) => setForm((current) => ({ ...current, opensAt: event.target.value }))} />
-      <label htmlFor={`${id}-closes`}>{t("seniority.bidCloses")}</label>
-      <input id={`${id}-closes`} type="datetime-local" required value={form.closesAt} onChange={(event) => setForm((current) => ({ ...current, closesAt: event.target.value }))} />
-      <button type="submit" className="dialog-primary">{t("seniority.bidCreate")}</button>
+      <div className="seniority-field">
+        <label htmlFor={`${id}-subject`}>{t("seniority.bidSubject")}</label>
+        <input id={`${id}-subject`} required minLength={3} maxLength={200} value={form.subject} onChange={change("subject")} />
+      </div>
+      <div className="seniority-field">
+        <label htmlFor={`${id}-opens`}>{t("seniority.bidOpens")}</label>
+        <GroupInstantInput id={`${id}-opens`} required value={form.opensAt} onChange={(opensAt) => setForm((current) => ({ ...current, requestKey: crypto.randomUUID(), opensAt }))} zone={zone} noteId={`${id}-clock`} />
+      </div>
+      <div className="seniority-field">
+        <label htmlFor={`${id}-closes`}>{t("seniority.bidCloses")}</label>
+        <GroupInstantInput id={`${id}-closes`} required value={form.closesAt} onChange={(closesAt) => setForm((current) => ({ ...current, requestKey: crypto.randomUUID(), closesAt }))} zone={zone} noteId={`${id}-clock`} />
+      </div>
+      <GroupClockNote id={`${id}-clock`} zone={zone} />
+      <div className="seniority-form__actions"><BusyButton type="submit" className="cwk-btn cwk-btn--green" pending={running || saving}>{t("seniority.bidCreate")}</BusyButton></div>
       {notice && <p role="alert">{notice}</p>}
     </form>
   </section>;
@@ -463,8 +797,8 @@ export function SeniorityChapterScope({ api, defaultChapterId = null, organizati
     ? chapters.items
     : [{ id: defaultChapterId, name: defaultChapterId }, ...chapters.items];
   return <>
-    {choosing && (options.length > 1 || (!defaultChapterId && options.length > 0)) ? <p className="seniority-scope">
-      <label htmlFor={`${id}-chapter`}>{t("seniority.chapterLabel")}</label>{" "}
+    {choosing && (options.length > 1 || (!defaultChapterId && options.length > 0)) ? <p className="seniority-scope seniority-field">
+      <label htmlFor={`${id}-chapter`}>{t("seniority.chapterLabel")}</label>
       <select id={`${id}-chapter`} value={chosen} onChange={(event) => setChosen(event.target.value)}>
         {!chosen && <option value="">{t("seniority.chooseChapter")}</option>}
         {options.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.name || chapter.id}</option>)}
@@ -479,36 +813,58 @@ export function SeniorityPanel({ api, chapterId, now = Date.now() }) {
   const { t, lang } = useLang();
   const id = useId();
   const [list, load] = useSeniorityList(api, chapterId);
+  const { generation, guard } = useBusyScope(useMemo(() => ({ api, chapterId }), [api, chapterId]));
+  const [archiveScope, setArchiveScope] = useState(null);
+  const [archiveRefresh, setArchiveRefresh] = useState(0);
+  const archiveOpen = archiveScope === generation;
   // A seniority change also re-reads the bids, whose order and dates follow it.
   const reload = () => { load(); notifyBidsChanged(chapterId); };
+  const reloadForScope = guard(reload);
+  // Entries, answers and bids whose page was left while they were saved.
+  useKeptAgain("seniority", reload);
+  useKeptAgain("bid:", reload);
+  const reloadAfterArchive = guard(() => { reload(); setArchiveRefresh((previous) => previous + 1); });
+  // A column every shown row leaves empty is not drawn.
+  const showTieBreak = list.items.some((entry) => entry.tieBreakNote);
+  const showQuestion = list.items.some((entry) => entry.question?.status === "open" || entry.question?.status === "answered");
   return <section className="cwk-panel seniority-panel" aria-labelledby={`${id}-title`}>
-    <h2 id={`${id}-title`}>{t("seniority.title")}</h2>
-    <p>{t("seniority.rule")}</p>
+    <div className="cwk-panel__head">
+      <h2 className="cwk-panel__title" id={`${id}-title`}>{t("seniority.title")}</h2>
+      <p className="cwk-panel__note">{t("seniority.rule")}</p>
+    </div>
+    <div className="seniority-panel__body">
     {list.phase === "loading" && <p role="status">{t("seniority.loading")}</p>}
-    {(list.phase === "error" || list.stale) && <p role="alert">{t("seniority.error")} <button type="button" className="dialog-secondary" onClick={reload}>{t("seniority.retry")}</button></p>}
-    {list.phase === "ready" && list.openQuestions > 0 && <p role="status">{plural(t, "seniority.openQuestions", list.openQuestions)}</p>}
+    {(list.phase === "error" || list.stale) && <p role="alert">{t("seniority.error")} <button type="button" className="cwk-btn cwk-btn--ghost" onClick={reload}>{t("seniority.retry")}</button></p>}
+    {list.phase === "ready" && list.openQuestions > 0 && <SpokenMessage>{plural(t, "seniority.openQuestions", list.openQuestions)}</SpokenMessage>}
     {list.phase === "ready" && list.items.length === 0 && <p>{t("seniority.empty")}</p>}
-    {list.items.length > 0 && <table className="seniority-table">
+    {list.items.length > 0 && <div className="seniority-scroll" role="region" tabIndex={0} aria-label={t("seniority.tableRegion", { title: t("seniority.title") })}><table className="seniority-table">
       <thead><tr>
         <th scope="col">{t("seniority.colPosition")}</th><th scope="col">{t("seniority.colName")}</th><th scope="col">{t("seniority.colDate")}</th>
-        <th scope="col">{t("seniority.colClassification")}</th><th scope="col">{t("seniority.colTieBreak")}</th><th scope="col">{t("seniority.colQuestion")}</th><th scope="col"><span className="sr-only">{t("seniority.remove")}</span></th>
+        <th scope="col">{t("seniority.colClassification")}</th>{showTieBreak && <th scope="col">{t("seniority.colTieBreak")}</th>}{showQuestion && <th scope="col">{t("seniority.colQuestion")}</th>}<th scope="col"><span className="sr-only">{t("seniority.archive")}</span></th>
       </tr></thead>
       <tbody>{list.items.map((entry) => <tr key={entry.id}>
-        <td>{entry.position}</td><td>{entry.name}</td><td>{seniorityDay(entry.seniorityDate, lang)}</td><td>{entry.classification ?? ""}</td><td>{entry.tieBreakNote ?? ""}</td>
-        <td>
+        <td>{entry.position}</td><td>{entry.name}</td><td>{seniorityDay(entry.seniorityDate, lang)}</td><td>{entry.classification ?? ""}</td>{showTieBreak && <td>{entry.tieBreakNote ?? ""}</td>}
+        {showQuestion && <td>
           {entry.question?.status === "open" && <>
             <p>{t("seniority.questionOpen", { note: entry.question.note })}</p>
             <AnswerForm entry={entry} api={api} onDone={reload} />
           </>}
           {entry.question?.status === "answered" && <p>{t("seniority.questionAnswered", { answer: entry.question.answer })}</p>}
-        </td>
-        <td><button type="button" className="dialog-secondary" aria-label={t("seniority.removeNamed", { name: entry.name })} onClick={async () => { await api.remove(entry.id); reload(); }}>{t("seniority.remove")}</button></td>
+        </td>}
+        <td className="seniority-table__action"><SeniorityArchiveButton key={generation} entry={entry} api={api} onChanged={reloadAfterArchive} /></td>
       </tr>)}</tbody>
-    </table>}
-    {list.nextCursor && <button type="button" className="dialog-secondary" onClick={() => load(list.nextCursor)}>{t("seniority.showMore")}</button>}
+    </table></div>}
+    {list.nextCursor && <button type="button" className="cwk-btn cwk-btn--ghost seniority-more" onClick={() => load(list.nextCursor)}>{t("seniority.showMore")}</button>}
+    {list.moreFailed && <p role="alert">{t("seniority.entriesMoreError")}</p>}
+    <button type="button" className="cwk-btn cwk-btn--ghost seniority-more" aria-expanded={archiveOpen} aria-controls={`${id}-archived`}
+      onClick={() => setArchiveScope(archiveOpen ? null : generation)}>{t("seniority.archivedTitle")}</button>
+    <div id={`${id}-archived`} className="seniority-archived" hidden={!archiveOpen}>
+      {archiveOpen && <ArchivedSeniority key={generation} api={api} chapterId={chapterId} refreshKey={archiveRefresh} onRestored={reloadAfterArchive} />}
+    </div>
     <EntryForm api={api} chapterId={chapterId} onSaved={reload} />
-    <ImportForm api={api} chapterId={chapterId} onSaved={reload} />
+    <ImportForm key={generation} api={api} chapterId={chapterId} onSaved={reloadForScope} />
     <BidsSection api={api} chapterId={chapterId} now={now} />
+    </div>
   </section>;
 }
 
@@ -522,6 +878,8 @@ const NO_DEADLINES = Object.freeze({ windows: [], failed: false, retried: false 
 
 export function BidDeadlines({ api, chapterId, now = Date.now() }) {
   const { t, lang } = useLang();
+  const zone = useGroupTimeZone({ chapterId });
+  const viewerZone = useViewerTimeZone();
   const [state, setState] = useState(NO_DEADLINES);
   const [retrying, setRetrying] = useState(false);
   const generation = useRef(0);
@@ -579,16 +937,20 @@ export function BidDeadlines({ api, chapterId, now = Date.now() }) {
   // Rows the server returned that this clock filters out make no claim.
   const serverEmpty = state.windows.length === 0;
   if (!due.length && !state.failed && !(state.retried && serverEmpty)) return null;
-  return <section className="seniority-deadlines" aria-label={t("seniority.deadlinesTitle")}>
-    <h3 ref={headingRef} tabIndex={-1}>{t("seniority.deadlinesTitle")}</h3>
-    {due.length > 0 && <ul>{due.map((window) => <li key={window.id}>{t("seniority.deadlineLine", { subject: window.subject, when: formatDateTimeWithZone(window.closesAt, lang) })}</li>)}</ul>}
+  return <section className="cwk-panel seniority-deadlines" aria-label={t("seniority.deadlinesTitle")}>
+    <div className="cwk-panel__head">
+      <h3 className="cwk-panel__title" ref={headingRef} tabIndex={-1}>{t("seniority.deadlinesTitle")}</h3>
+    </div>
+    <div className="seniority-panel__body">
+    {due.length > 0 && <ul className="seniority-rows">{due.map((window) => <li key={window.id}>{t("seniority.deadlineLine", { subject: window.subject, when: formatReaderMoment(window.closesAt, lang, viewerZone, zone) })}</li>)}</ul>}
     {state.failed && <>
-      {/* #9968 Sol r1: the alert leaves while a retry runs, so a second failure inserts it again and is announced. */}
+      {/* #9968: the alert leaves while a retry runs, so a second failure inserts it again and is announced. */}
       {retrying
         ? <p key="loading" role="status">{t("seniority.deadlinesLoading")}</p>
         : <p key="failed" role="alert">{t(due.length ? "seniority.deadlinesStale" : "seniority.deadlinesError")}</p>}
-      <BusyButton ref={retryRef} type="button" pending={retrying} onClick={() => void retry()}>{t("seniority.retry")}</BusyButton>
+      <BusyButton ref={retryRef} type="button" className="cwk-btn cwk-btn--ghost" pending={retrying} onClick={() => void retry()}>{t("seniority.retry")}</BusyButton>
     </>}
-    {!state.failed && !due.length && <p role="status">{t("seniority.deadlinesNone")}</p>}
+    {!state.failed && !due.length && <SpokenMessage>{t("seniority.deadlinesNone")}</SpokenMessage>}
+    </div>
   </section>;
 }

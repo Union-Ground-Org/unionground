@@ -6,7 +6,10 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import type { Session } from '@supabase/supabase-js';
+import { createClient, type Session } from '@supabase/supabase-js';
+import { createSessionBoundWriter } from '../../../../src/lib/sessionBoundWriter.js';
+import { createFailClosedAuthFetch } from './authFetch';
+import type { MobileSessionWriter } from './supabase';
 import { createSessionSignOutAttemptCoordinator, exactSessionIdentity, exactSessionIdentityMatches } from './sessionResume';
 import { createNativeAuthGate } from '../lib/nativeAuthGate';
 import { accessTokensShareSessionLineage } from '../lib/sessionLineage';
@@ -91,7 +94,10 @@ import {
   validateNativePendingShare,
   withDistinctGuidance,
 } from './secureShareIntake';
-import { AttachmentError } from './attachments';
+import { AttachmentError, type AttachmentTarget } from './attachments';
+import { startSignOutLimit } from './signOutLimit';
+import { signOutFilesMessage, type RecoveryRequestPhase } from './signOutFailure';
+import { nativeCatalogLabel } from '../lib/nativeUiCopy';
 const { beginPendingSharedAttachmentUpload, uploadPendingSharedAttachment, reconcilePendingSharedAttachmentUploadRecovery, preparePendingSharedAttachmentUploadForSessionEstablishment, preparePendingSharedAttachmentUploadForSignOut, getPendingSharedAttachmentUpload } = boundShareRecoveryTestApi(rawShare, () => mocks.client, () => userID);
 
 const token = '11111111-1111-4111-8111-111111111111';
@@ -427,7 +433,7 @@ describe('privacy-safe native share intake', () => {
     expect(mocks.upload).toHaveBeenCalledWith(
       { kind: 'case', id: caseID },
       expect.objectContaining({ uri: 'file:///private/staging/payload' }),
-      { fileID: uploadID, writer: expect.objectContaining({ userId: userID }) },
+      { newFileID: uploadID, writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) },
     );
     expect(mocks.native.discardAsync).toHaveBeenCalledWith(token);
   });
@@ -510,7 +516,7 @@ describe('privacy-safe native share intake', () => {
     expect(mocks.upload).toHaveBeenCalledWith(
       { kind: 'case', id: caseID },
       expect.objectContaining({ uri: 'file:///private/staging/payload' }),
-      { fileID: uploadID, writer: expect.objectContaining({ userId: userID }) },
+      { newFileID: uploadID, writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) },
     );
     expect(mocks.native.discardAsync.mock.calls).toEqual([[token], [token]]);
     expect(mocks.native.discardAllAsync).not.toHaveBeenCalled();
@@ -641,7 +647,7 @@ describe('privacy-safe native share intake', () => {
       attachmentID: uploadID,
       attachment: { id: uploadID },
     });
-    expect(mocks.reconcile).toHaveBeenCalledWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }) });
+    expect(mocks.reconcile).toHaveBeenCalledWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) });
     expect(mocks.native.discardAsync).toHaveBeenCalledWith(token);
     expect(JSON.parse(mocks.secureValue ?? '{}')).toMatchObject({ status: 'uploaded' });
     await expect(acknowledge(uploadID)).resolves.toBe(true);
@@ -791,7 +797,7 @@ describe('privacy-safe native share intake', () => {
     expect(screen).toContain("pathname: '/mfa-challenge'");
     expect(screen).toContain("forceReverify: '1'");
     expect(screen).toContain("resume: 'share-intake'");
-    expect(screen).toContain('<StateMessage\n              title="Verify it is you"');
+    expect(screen).toContain("<StateMessage\n              title={t('Verify it is you')}");
     // The re-auth state must win over the generic interrupted-upload copy.
     expect(screen.indexOf(') : reauthRequired ? (')).toBeLessThan(
       screen.indexOf('remoteCleanupUnconfirmed && recoveredUpload.current && !pending ? ('),
@@ -826,6 +832,37 @@ describe('privacy-safe native share intake', () => {
     mocks.native.getPendingAsync.mockResolvedValueOnce(pending());
     mocks.upload.mockResolvedValueOnce(uploadedAttachment());
     await expect(uploadPendingSharedAttachment({ kind: 'case', id: caseID }, token)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { code: 'upload', shareCode: 'upload', permitsReshare: true, reason: 'Verify your sign-in before uploading this attachment.' },
+    { code: 'cleanup', shareCode: 'remote-cleanup', permitsReshare: false, reason: 'The connection was lost before the attachment could upload. Try again.' },
+  ] satisfies { code: 'upload' | 'cleanup'; shareCode: string; permitsReshare: boolean; reason: string }[])('retains the registration reason on a reserved share for $shareCode', async ({ code, shareCode, permitsReshare, reason }) => {
+    const target: AttachmentTarget = { kind: 'case', id: caseID };
+    mocks.native.getPendingAsync.mockResolvedValueOnce(pending());
+    mocks.upload.mockImplementationOnce(async () => {
+      expect(JSON.parse(mocks.secureValue ?? '{}')).toMatchObject({ attachmentID: uploadID, target, status: 'uploading' });
+      throw new AttachmentError(code, permitsReshare ? reason : 'Upload recovery is unconfirmed.', { registrationFailure: reason });
+    });
+    const result = uploadPendingSharedAttachment(target, token);
+    await expect(result).rejects.toMatchObject({ code: shareCode, registrationFailure: reason });
+    expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(target, expect.any(Object), expect.objectContaining({ newFileID: uploadID }));
+    if (permitsReshare) expect(mocks.secureValue).toBeNull();
+    else expect(JSON.parse(mocks.secureValue ?? '{}')).toMatchObject({ attachmentID: uploadID, target, status: 'uploading' });
+  });
+
+  it('retains the refusal while a share recovery marker still needs cleanup', async () => {
+    const target: AttachmentTarget = { kind: 'case', id: caseID };
+    const reason = 'Verify your sign-in before uploading this attachment.';
+    mocks.native.getPendingAsync.mockResolvedValueOnce(pending());
+    mocks.upload.mockRejectedValueOnce(new AttachmentError('upload', reason, { registrationFailure: reason }));
+    mocks.secureStore.deleteItemAsync.mockRejectedValueOnce(new Error('Protected storage unavailable'));
+
+    await expect(uploadPendingSharedAttachment(target, token)).rejects.toMatchObject({
+      code: 'remote-cleanup', registrationFailure: reason, markerCleanupPending: true,
+    });
+    expect(JSON.parse(mocks.secureValue ?? '{}')).toMatchObject({ attachmentID: uploadID, target, status: 'uploading' });
+    expect(mocks.native.discardAsync).not.toHaveBeenCalled();
   });
 
   it('treats a cold uploaded checkpoint as terminal after its account boundary even if target access was revoked', async () => {
@@ -938,6 +975,203 @@ describe('privacy-safe native share intake', () => {
     expect(mocks.reconcile).not.toHaveBeenCalled();
   });
 
+  // #16797: the message named the connection whatever had failed. The person is sent to
+  // look at it only when this step waited for the server and heard nothing.
+  describe.each<'en' | 'es'>(['en', 'es'])('what a sign-out that these files stop says (%s)', (language) => {
+    const uploading = () => JSON.stringify({
+      version: 1, backend: 'https://sample-boundary.supabase.co', userID,
+      attachmentID: uploadID, token, target: { kind: 'case', id: caseID }, status: 'uploading',
+    });
+    const noAnswer = () => Object.assign(new Error('Auth transport returned no response.'), { name: 'AuthRetryableFetchError', status: 0 });
+    const refused = () => Object.assign(new Error('invalid JWT'), { name: 'AuthApiError', status: 403 });
+    const auth = (error: unknown) => { mocks.client = { auth: { getUser: vi.fn(async () => ({ data: { user: null }, error })) } }; };
+    const connection = language === 'es' ? /conexión/u : /connection/u;
+    const helps = language === 'es' ? /cierra la aplicación por completo, ábrela de nuevo y cierra sesión/u : /close the app completely, open it again and sign out/u;
+    async function says() {
+      let phase: RecoveryRequestPhase = 'local';
+      const failure = await preparePendingSharedAttachmentUploadForSignOut(userID, undefined, undefined, (next) => { phase = next; })
+        .then(() => { throw new Error('It went through.'); }, (error: unknown) => error);
+      const message = signOutFilesMessage('pending-share-upload', failure, phase);
+      return nativeCatalogLabel(language, message);
+    }
+    it.each<[string, () => void]>([
+      ['the phone cannot delete the shared copy', () => { mocks.native.captureCleanupTokensAsync.mockResolvedValueOnce([token]); mocks.native.discardAsync.mockResolvedValueOnce(false); }],
+      ['the phone cannot list its shared copies', () => { mocks.native.captureCleanupTokensAsync.mockRejectedValueOnce(new Error('E_FILE')); }],
+      ['the phone cannot read its protected note of an upload', () => { mocks.secureStore.getItemAsync.mockRejectedValueOnce(new Error('E_SECURESTORE')); }],
+      ['the server refuses the sign-in', () => { mocks.secureValue = uploading(); auth(refused()); }],
+      ['the server answers, but the upload stays open', () => { mocks.secureValue = uploading(); mocks.reconcile.mockResolvedValueOnce({ status: 'uncertain' }); }],
+    ])('does not send the person to the connection when %s', async (_what, fail) => {
+      fail();
+      const words = await says();
+      expect(words).not.toMatch(connection);
+      expect(words).toMatch(helps);
+    });
+    it.each(['confirmation', 'native deletion'])('reports the shared %s when sign-out retries before it settles', async step => {
+      const remote = step === 'confirmation';
+      mocks.secureValue = remote ? uploading() : uploading().replace('uploading', 'uploaded');
+      let release = () => undefined as void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      if (remote) {
+        mocks.reconcile.mockImplementationOnce(async (_target: unknown, _id: string, { onRequest }: { onRequest: (phase: RecoveryRequestPhase) => void }) => {
+          onRequest('waiting');
+          await held;
+          onRequest('no-answer');
+          return { status: 'uncertain' };
+        });
+      } else {
+        mocks.native.discardAsync.mockImplementationOnce(async () => { await held; return false; });
+      }
+      const retryPhases: RecoveryRequestPhase[] = [];
+      vi.useFakeTimers({ now });
+      try {
+        const first = startSignOutLimit(500).wait(() => preparePendingSharedAttachmentUploadForSignOut(userID, undefined, undefined, () => undefined))
+          .catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(501);
+        expect(await first).toMatchObject({ message: 'Union Ground did not answer in time.' });
+        const retry = preparePendingSharedAttachmentUploadForSignOut(userID, undefined, undefined, next => retryPhases.push(next))
+          .catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(1);
+        const joined = retryPhases.at(-1);
+        release();
+        const error = await retry;
+        expect(mocks.reconcile).toHaveBeenCalledTimes(remote ? 1 : 0);
+        expect(mocks.native.discardAsync).toHaveBeenCalledTimes(remote ? 0 : 1);
+        expect(error).toMatchObject({ code: remote ? 'remote-cleanup' : 'cleanup' });
+        const words = nativeCatalogLabel(language, signOutFilesMessage('pending-share-upload', error, retryPhases.at(-1)));
+        expect(connection.test(words)).toBe(remote);
+        expect(joined).toBe(remote ? 'waiting' : 'local');
+        expect(retryPhases.at(-1)).toBe(remote ? 'no-answer' : 'local');
+      } finally {
+        release();
+        vi.useRealTimers();
+      }
+    });
+    it('does not blame the connection for a failed native deletion after the upload was confirmed', async () => {
+      mocks.secureValue = uploading().replace('uploading', 'uploaded');
+      mocks.native.discardAsync.mockResolvedValueOnce(false);
+      expect(await says()).not.toMatch(connection);
+      expect(mocks.native.discardAsync).toHaveBeenCalledWith(token);
+    });
+    it('stops waiting for the server before a confirmed upload stalls deleting its native copy', async () => {
+      mocks.secureValue = uploading().replace('uploading', 'uploaded');
+      let finish = () => undefined as void;
+      mocks.native.discardAsync.mockReturnValueOnce(new Promise<boolean>(resolve => { finish = () => resolve(false); }));
+      let phase: RecoveryRequestPhase = 'local';
+      const requests: RecoveryRequestPhase[] = [];
+      const result = preparePendingSharedAttachmentUploadForSignOut(userID, undefined, undefined, next => { requests.push(next); phase = next; }).catch(() => undefined);
+      await vi.waitFor(() => expect(mocks.native.discardAsync).toHaveBeenCalled());
+      const atDeletion = phase;
+      finish();
+      await result;
+      expect(requests).toContain('waiting');
+      expect(atDeletion).toBe('local');
+    });
+    // #16989 (1): the upload itself is what sign-out waits for, and it says which of the two it is doing.
+    it.each([true, false])('follows a shared upload that is still running (waiting for the server: %s)', async (remote) => {
+      vi.useFakeTimers({ now });
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      try {
+        mocks.native.getPendingAsync.mockResolvedValue(pending());
+        mocks.upload.mockImplementationOnce(async (_target: unknown, _candidate: unknown, { onRequest }: { onRequest?: (phase: RecoveryRequestPhase) => void }) => {
+          onRequest?.('waiting');
+          if (!remote) onRequest?.('local');
+          await held;
+          onRequest?.('local');
+          return uploadedAttachment();
+        });
+        const upload = beginPendingSharedAttachmentUpload({ kind: 'case', id: caseID }, token);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mocks.upload).toHaveBeenCalledOnce();
+        let phase: RecoveryRequestPhase = 'local';
+        const leaving = startSignOutLimit(500).wait(() => preparePendingSharedAttachmentUploadForSignOut(userID, undefined, undefined, (next) => { phase = next; }))
+          .catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(501);
+        const words = nativeCatalogLabel(language, signOutFilesMessage('pending-share-upload', await leaving, phase));
+        expect(connection.test(words)).toBe(remote);
+        expect(words).toMatch(helps);
+        release();
+        await vi.advanceTimersByTimeAsync(1);
+        expect((await upload.settlement).status).toBe('uploaded');
+      } finally { release(); vi.useRealTimers(); }
+    });
+    it('does not blame the connection for the phone’s own work after the upload has ended', async () => {
+      mocks.native.getPendingAsync.mockResolvedValue(pending());
+      mocks.upload.mockImplementationOnce(async (_target: unknown, _candidate: unknown, { onRequest }: { onRequest?: (phase: RecoveryRequestPhase) => void }) => {
+        onRequest?.('no-answer');
+        throw new AttachmentError('upload', 'The attachment was not uploaded. Nothing was saved; try again.');
+      });
+      const upload = beginPendingSharedAttachmentUpload({ kind: 'case', id: caseID }, token);
+      expect((await upload.settlement).status).toBe('failed');
+      mocks.native.captureCleanupTokensAsync.mockRejectedValueOnce(new Error('E_FILE'));
+      expect(await says()).not.toMatch(connection);
+    });
+    // #16989 (2): the real sign-in library renews an expired sign-in inside getSession().
+    it.each<[string, boolean]>([
+      ['the phone is offline', true],
+      ['the renewal gets no answer', true],
+      ['the server refuses the renewal', false],
+      ['the server is down but answers', false],
+      ['the phone cannot read its sign-in', false],
+    ])('tells an expired sign-in apart: %s', async (what, named) => {
+      vi.useFakeTimers({ now });
+      const origin = 'https://sample-boundary.supabase.co';
+      const session = {
+        access_token: `e30.${Buffer.from(JSON.stringify({ sub: userID, exp: now / 1000 - 60 })).toString('base64url')}.c2ln`,
+        refresh_token: 'refresh', token_type: 'bearer', expires_in: 3600, expires_at: now / 1000 - 60, user: { id: userID },
+      } as Session;
+      const transport = vi.fn(async () => {
+        if (what === 'the phone is offline') throw new TypeError('Network request failed');
+        if (what === 'the renewal gets no answer') return new Promise<Response>(() => undefined);
+        if (what === 'the server refuses the renewal') return Response.json({ code: 'refresh_token_not_found', message: 'Invalid Refresh Token' }, { status: 400 });
+        return Response.json({ message: 'down' }, { status: 503 });
+      });
+      const stored = JSON.stringify(session);
+      const client = createClient(origin, 'key', {
+        global: { fetch: createFailClosedAuthFetch(origin, transport) },
+        auth: {
+          autoRefreshToken: false, detectSessionInUrl: false, storageKey: `renewal-${language}-${what}`,
+          storage: {
+            getItem: (key) => what === 'the phone cannot read its sign-in' ? new Promise<string | null>(() => undefined) : key.endsWith(what) ? stored : null,
+            setItem: () => undefined, removeItem: () => undefined,
+          },
+        },
+      });
+      const writer = createSessionBoundWriter({ session, sharedClient: client, createSessionClient: () => client }) as MobileSessionWriter;
+      mocks.secureValue = uploading();
+      try {
+        let phase: RecoveryRequestPhase = 'local';
+        const leaving = startSignOutLimit(5_000).wait(() => preparePendingSharedAttachmentUploadForSignOut(userID, undefined, writer, (next) => { phase = next; }))
+          .then(() => { throw new Error('It went through.'); }, (error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(5_001);
+        const words = nativeCatalogLabel(language, signOutFilesMessage('pending-share-upload', await leaving, phase));
+        expect(connection.test(words)).toBe(named);
+        expect(words).toMatch(helps);
+        expect(transport.mock.calls.length > 0).toBe(what !== 'the phone cannot read its sign-in');
+        expect(mocks.secureValue).toBe(uploading());
+      } finally {
+        // The library gives up by itself; nothing of it reaches the next case.
+        await vi.advanceTimersByTimeAsync(60_000);
+        vi.useRealTimers();
+      }
+    });
+    it.each<[string, () => void]>([
+      ['no answer comes to the check of the sign-in', () => { mocks.secureValue = uploading(); auth(noAnswer()); }],
+      ['no answer comes to the inspection', () => {
+        mocks.secureValue = uploading();
+        mocks.reconcile.mockImplementationOnce(async (_target: unknown, _id: string, { onRequest }: { onRequest: (phase: RecoveryRequestPhase) => void }) => {
+          onRequest('no-answer');
+          return { status: 'uncertain' };
+        });
+      }],
+    ])('names the connection when %s', async (_what, fail) => {
+      fail();
+      const words = await says();
+      expect(words).toMatch(connection);
+      expect(words).toMatch(helps);
+    });
+  });
+
   it('lets B sign out with A quarantined and later recovers A without another upload', async () => {
     const otherUserID = '66666666-6666-4666-8666-666666666666';
     const otherUploadID = '77777777-7777-4777-8777-777777777777';
@@ -978,7 +1212,7 @@ describe('privacy-safe native share intake', () => {
     mocks.reconcile.mockResolvedValueOnce({ status: 'uploaded', attachment: uploadedAttachment() });
     await expect(preparePendingSharedAttachmentUploadForSessionEstablishment(userID))
       .resolves.toBeUndefined();
-    expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }) });
+    expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) });
     expect(mocks.upload).toHaveBeenCalledOnce();
     expect(mocks.secureValue).toBeNull();
     expect(mocks.quarantineValue).toBeNull();
@@ -1017,7 +1251,7 @@ describe('privacy-safe native share intake', () => {
 
     await expect(preparePendingSharedAttachmentUploadForSignOut(userID))
       .rejects.toMatchObject({ code: 'remote-cleanup' });
-    expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }) });
+    expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) });
     expect(JSON.parse(mocks.secureValue ?? '{}')).toEqual(recovery);
     expect(mocks.native.discardAsync).not.toHaveBeenCalled();
     expect(mocks.native.discardAllAsync).not.toHaveBeenCalled();
@@ -1320,7 +1554,7 @@ describe('privacy-safe native share intake', () => {
     expect(mocks.upload).toHaveBeenCalledWith(
       { kind: 'task', id: taskID },
       expect.objectContaining({ uri: 'file:///private/staging/payload' }),
-      { fileID: otherUploadID, writer: expect.objectContaining({ userId: otherUserID }) },
+      { newFileID: otherUploadID, writer: expect.objectContaining({ userId: otherUserID }), onRequest: expect.any(Function) },
     );
     expect(mocks.secureValue).toBeNull();
     expect(mocks.quarantineValue).not.toBeNull();
@@ -1330,7 +1564,7 @@ describe('privacy-safe native share intake', () => {
     };
     mocks.reconcile.mockResolvedValueOnce({ status: 'uploaded', attachment: uploadedAttachment() });
     await expect(prepareSession(userID)).resolves.toBeUndefined();
-    expect(mocks.reconcile).toHaveBeenCalledWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }) });
+    expect(mocks.reconcile).toHaveBeenCalledWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) });
     expect(mocks.secureValue).toBeNull();
     expect(mocks.quarantineValue).toBeNull();
   });
@@ -1369,7 +1603,7 @@ describe('privacy-safe native share intake', () => {
     expect(mocks.upload).toHaveBeenLastCalledWith(
       { kind: 'task', id: taskID },
       expect.objectContaining({ uri: 'file:///private/staging/payload' }),
-      { fileID: otherUploadID, writer: expect.objectContaining({ userId: otherUserID }) },
+      { newFileID: otherUploadID, writer: expect.objectContaining({ userId: otherUserID }), onRequest: expect.any(Function) },
     );
 
     mocks.client = {
@@ -1377,7 +1611,7 @@ describe('privacy-safe native share intake', () => {
     };
     mocks.reconcile.mockResolvedValueOnce({ status: 'confirmed', attachment: uploadedAttachment() });
     await expect(prepareSession(userID)).resolves.toBeUndefined();
-    expect(mocks.reconcile).toHaveBeenCalledWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }) });
+    expect(mocks.reconcile).toHaveBeenCalledWith({ kind: 'case', id: caseID }, uploadID, { writer: expect.objectContaining({ userId: userID }), onRequest: expect.any(Function) });
     expect(mocks.secureValue).toBeNull();
     expect(mocks.quarantineValue).toBeNull();
   });
@@ -1735,6 +1969,37 @@ describe('privacy-safe native share intake', () => {
     ]);
   });
 
+  it('does not forward a missing reply to a different upload waiting its turn', async () => {
+    const otherID = '77777777-7777-4777-8777-777777777777';
+    const marker = (attachmentID: string) => JSON.stringify({
+      version: 1, backend: 'https://sample-boundary.supabase.co', userID,
+      attachmentID, token, target: { kind: 'case', id: caseID }, status: 'uploading',
+    });
+    let release = () => undefined as void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    mocks.reconcile.mockImplementationOnce(async (_target: unknown, _id: string, { onRequest }: { onRequest: (phase: RecoveryRequestPhase) => void }) => {
+      onRequest('waiting');
+      await held;
+      onRequest('no-answer');
+      return { status: 'uncertain' };
+    });
+    const phases: RecoveryRequestPhase[] = [];
+    const writer = stubAttachmentWriter(() => mocks.client, userID);
+    mocks.secureValue = marker(uploadID);
+    const first = rawShare.reconcilePendingSharedAttachmentUploadRecovery(writer);
+    await vi.waitFor(() => expect(mocks.reconcile).toHaveBeenCalledOnce());
+    mocks.secureValue = marker(otherID);
+    const second = rawShare.reconcilePendingSharedAttachmentUploadRecovery(writer, next => phases.push(next));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const waitingForOther = phases.at(-1);
+    release();
+    expect(await first).toMatchObject({ attachmentID: uploadID });
+    expect(await second).toMatchObject({ attachmentID: otherID });
+    expect(waitingForOther).toBe('local');
+    expect(phases).not.toContain('no-answer');
+    expect(mocks.reconcile).toHaveBeenCalledTimes(2);
+  });
+
   it('retains a confirmed cold marker until exact native staging cleanup can be retried', async () => {
     const reconcileRecovery = reconcilePendingSharedAttachmentUploadRecovery;
     mocks.secureValue = JSON.stringify({
@@ -1797,11 +2062,21 @@ describe('privacy-safe native share intake', () => {
     const getUser = vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null });
     mocks.client = { auth: { getUser }, from };
     await expect(loadAuthorizedShareTargets({ coordinatorAccess: false, staffTaskAccess: false })).resolves.toEqual([
-      { kind: 'case', id: caseID, label: 'CASE-1', title: 'Current issue', meta: 'active' },
+      { kind: 'case', id: caseID, label: 'CASE-1', title: 'Current issue', meta: 'Active' },
     ]);
     expect(getUser).toHaveBeenCalledOnce();
     expect(from).toHaveBeenCalledTimes(1);
     expect(caseQuery.eq).toHaveBeenCalledWith('user_id', 'user');
+  });
+
+  // #9496: the member's own case read selects type and step, not a title, so
+  // the row keeps them for the share screen to name the organization's way.
+  it('keeps the type key and step of an untitled own issue for the screen', async () => {
+    const caseQuery = query({ data: [{ id: caseID, user_id: 'user', reference: 'CASE-2', case_type: 'Evaluation', step: 'Intake', status: 'active' }], error: null });
+    mocks.client = { auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) }, from: vi.fn(() => caseQuery) };
+    await expect(loadAuthorizedShareTargets({ coordinatorAccess: false, staffTaskAccess: false })).resolves.toEqual([
+      { kind: 'case', id: caseID, label: 'CASE-2', title: 'Evaluation · Intake', meta: 'Active', neutralTitle: true, caseType: 'Evaluation', step: 'Intake' },
+    ]);
   });
 
   it('uses bounded issue RPC plus exact staff task destinations, ignoring malformed rows', async () => {
@@ -1819,7 +2094,7 @@ describe('privacy-safe native share intake', () => {
       from, rpc,
     };
     await expect(loadAuthorizedShareTargets({ coordinatorAccess: true, staffTaskAccess: true })).resolves.toEqual([
-      { kind: 'case', id: caseID, label: 'CASE-1', title: 'Resolved issue', meta: 'resolved' },
+      { kind: 'case', id: caseID, label: 'CASE-1', title: 'Resolved issue', meta: 'Resolved' },
       { kind: 'task', id: taskID, label: 'HARROW-BAY-42', title: 'Review packet', meta: 'in progress' },
     ]);
     expect(rpc).toHaveBeenCalledWith('list_share_case_destinations', { p_limit: 100 });
@@ -1828,6 +2103,24 @@ describe('privacy-safe native share intake', () => {
     expect(taskQuery.is).toHaveBeenCalledWith('deleted_at', null);
     expect(isStaffTaskAttachmentRole(['steward'])).toBe(true);
     expect(isStaffTaskAttachmentRole(['member'])).toBe(false);
+  });
+
+  // #9529: an unfamiliar or missing stored status is never printed as saved.
+  it('labels an unfamiliar issue or task status as unavailable', async () => {
+    const rpc = vi.fn().mockReturnValue(query({ data: [
+      { id: caseID, reference: 'CASE-1', title: 'Held issue', status: 'on_hold_pending' },
+    ], error: null }));
+    const taskQuery = query({ data: [
+      { id: taskID, chapter_id: 'harrow-bay', task_number: 42, title: 'Review packet', status: 'escalated_to_hq' },
+      { id: '22222222-2222-4222-8222-222222222222', chapter_id: 'harrow-bay', task_number: 43, title: 'Prototype status', status: 'constructor' },
+      { id: '33333333-3333-4333-8333-333333333333', chapter_id: 'harrow-bay', task_number: 44, title: 'No status' },
+    ], error: null });
+    mocks.client = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user' } }, error: null }) },
+      from: vi.fn().mockReturnValue(taskQuery), rpc,
+    };
+    const targets = await loadAuthorizedShareTargets({ coordinatorAccess: true, staffTaskAccess: true });
+    expect(targets.map((target) => target.meta)).toEqual(['Status unavailable', 'Status unavailable', 'Status unavailable', 'Status unavailable']);
   });
 
   it('refuses failed campaign lead RPC without a broad table fallback', async () => {
@@ -1997,7 +2290,7 @@ describe('privacy-safe native share intake', () => {
     expect(deletionCleanup).toContain('discardAllPendingSharedAttachments(stillDeleted)');
     expect(appProvider).toContain('void retryPendingSharedAttachmentCleanup(');
     expect(appProvider).toContain('preparePendingSharedAttachmentUploadForSignOut');
-    expect(appProvider).toContain('await preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession));');
+    expect(appProvider).toContain('await server.wait(() => preparePendingSharedAttachmentUploadForSignOut(expectedUserID, signOutStillCurrent, captureSessionWriter(capturedSession), (phase) => { requestPhase = phase; }));');
     expect(appProvider).toContain('await preparePendingSharedAttachmentStagingForPreviewExit(signOutStillCurrent);');
     expect(appProvider).toContain('preparePendingSharedAttachmentUploadForSessionLoss');
     expect(appProvider).toContain('preparePendingSharedAttachmentUploadForSessionEstablishment');
@@ -2052,7 +2345,7 @@ describe('privacy-safe native share intake', () => {
     expect(screen).toContain('if (returningToForeground) {');
     expect(screen).toContain('discardPendingSharedAttachmentCreatedAtOrBefore(cleanupBoundary)');
     expect(screen).toContain('shareUploadAllowsReshare(error)');
-    expect(screen).toContain('disabled={busy || !selected || remoteCleanupUnconfirmed}');
+    expect(screen).toMatch(/\{!remoteCleanupUnconfirmed \? \(\s*<Button label=\{uploadLabel\} disabled=\{busy \|\| !selected\}/u);
     expect(screen).toContain('interrupted.current = false;');
     expect(screen).toContain('setForegroundEpoch((current) => current + 1);');
     expect(screen).toContain('const leavingForeground = observedActive.current;');
@@ -2267,7 +2560,7 @@ describe('privacy-safe native share intake', () => {
     expect(screen).toContain('recoveredUpload.current = operation;');
     expect(screen).toContain('activeUpload && recoveredUpload.current?.attachmentID !== activeUpload.attachmentID');
     expect(screen).toContain('await acknowledgePendingSharedAttachmentUpload(recovery.attachmentID);');
-    expect(screen).toContain("label={busy ? t('Checking…') : 'Check exact upload again'} disabled={busy}");
+    expect(screen).toContain('label={recoveryButtonLabel} disabled={busy}');
     expect(screen).toContain('beginPendingSharedAttachmentUpload(');
     expect(screen).toContain('uploadPresentationGate.waitForSettlement(operation.settlement)');
     expect(screen).toContain('acknowledgePendingSharedAttachmentUpload(operation.attachmentID)');

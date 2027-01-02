@@ -1,0 +1,16 @@
+/* Each
+   chart card's "Show the data table" button is the card's footer, pinned to
+   its bottom, so the buttons of one row share a line. Kept in the
+   dashboards' own stylesheet: the full sheet stays as it is. */
+.cdash-chart > .cdash-chart__toggle { margin-top: auto; }
+
+/* The days of the deadline chart keep their names whole, also on the
+   coordinator's desk, where words may break anywhere. On a small phone they
+   stand closer; below 320px, a phone at 200% zoom, they take more rows. */
+.cdash-columns .cdash-columns__label { overflow-wrap: normal; }
+@media (max-width: 359px) {
+  .cdash-columns-wrap > .cdash-columns { gap: 4px; padding-inline: 0; }
+}
+@media (max-width: 319px) {
+  .cdash-columns-wrap > .cdash-columns { grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); grid-auto-rows: 104px; row-gap: 10px; height: auto; }
+}

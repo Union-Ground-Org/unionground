@@ -1,0 +1,208 @@
+.sg-app[data-fern-layout] [data-fern-vp-tool] {
+  --fern-vp-gutter: clamp(12px, 2.5vw, 28px);
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] > .phead {
+  position: relative;
+  inset-block-start: auto;
+  align-items: center;
+  margin: var(--fern-vp-gutter) var(--fern-vp-gutter) 0;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .phead__title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.phead__eyebrow, .phead__sub) {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .phead__btn {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .phead__btn:focus-visible {
+  outline: 3px solid var(--sg-light-brand-tint-2);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] > .vp-body {
+  min-width: 0;
+  padding-inline: var(--fern-vp-gutter);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.plane-card, .state-block) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .section-title {
+  padding-inline: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-trend-card {
+  padding: clamp(14px, 2.8vw, 28px);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-trend-chart {
+  gap: clamp(3px, 1.6vw, 18px);
+  min-height: 190px;
+  padding: 10px clamp(4px, 1.8vw, 18px) 0;
+  border: 0;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-trend-chart__column {
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-trend-chart__column > strong {
+  color: var(--sg-light-brand-deep);
+  font-size: clamp(11px, 1.8vw, 16px);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-trend-chart__column > span {
+  width: min(48px, 75%);
+  min-height: 0;
+  background: var(--sg-light-brand);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-trend-chart__column > .is-current {
+  background: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.vp-attention-row, .vp-priority-row, .ach-roster__row, .xus-row, .xus-arow) {
+  min-width: 0;
+  margin-block: 6px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-priority-row {
+  margin: 0;
+  padding: 12px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-agenda-card {
+  border-inline-start: 4px solid var(--sg-light-brand);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .vp-body .ach-roster__grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  padding: 12px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .ach-roster__row {
+  margin: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .ach-roster__avatar {
+  width: 42px;
+  height: 42px;
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  font-size: 13px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .reward-chip--tier {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.reward-chip, .xus-field, .xus-cardttl) {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.xus-row, .xus-arow) {
+  margin-inline: clamp(8px, 1.5vw, 16px);
+  padding: 12px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.xus-cardhead, .xus-formgrid) {
+  gap: 12px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .xus-field {
+  min-width: 0;
+  color: var(--sg-light-ink-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .xus-field > .xus-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .xus-cardttl {
+  color: var(--sg-light-ink);
+  font-size: clamp(16px, 2vw, 22px);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.xus-input, .xus-btn, .outline-pill) {
+  min-height: 48px;
+  max-width: 100%;
+  border-color: var(--sg-light-line-strong);
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.xus-btn, .outline-pill) {
+  border-radius: var(--sg-corner-control);
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] :is(.xus-input, .xus-btn, .outline-pill, .workspace-list-pager button, .ach-setup-links a):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] [data-fern-vp-tool] .ach-setup-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-vp-tool] :is(.plane-card, .state-block) {
+    animation: fern-vp-rise 240ms ease-out backwards;
+  }
+}
+
+@keyframes fern-vp-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Each value sits on its own bar; bars are chart series
+   1 with the current year in the darker brand green in both looks; the plot
+   is the card itself on a baseline, not a second tinted panel. */
+.message-section .vp-trend-card .vp-trend-chart { border: 0; border-bottom: 1px solid var(--sg-light-line-strong); border-radius: 0; background: none; }
+.message-section .vp-trend-card .vp-trend-chart .vp-trend-chart__column { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.message-section .vp-trend-card .vp-trend-chart .vp-trend-chart__column > span { background: var(--sg-light-chart-1); }
+.message-section .vp-trend-card .vp-trend-chart .vp-trend-chart__column > span.is-current { background: var(--sg-light-brand); }
+.message-section .vp-trend-card .vp-trend-chart .vp-trend-chart__column > small { min-height: 28px; display: grid; place-items: center; }
+.vp-trend-card .vp-trend-takeaway { margin: 12px 0 0; color: var(--sec); font-size: 13px; }

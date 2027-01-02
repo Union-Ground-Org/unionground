@@ -34,43 +34,46 @@ describe('native message actions survive a dashboard refresh', () => {
   });
 
   it('does not restart the conversation load when the dashboard refresh identity changes', () => {
-    expect(conversation).toContain('}, [attempt, id, message, mode, previewThread, userID, staffThreadRead, actorScope, retireAuthoring]);');
+    // reconcileHeldAfterRead (#14468) joined the list; like retireAuthoring it
+    // is a callback with no dependencies, so its identity never changes.
+    expect(conversation).toContain('}, [attempt, id, message, mode, previewThread, userID, staffThreadRead, actorScope, retireAuthoring, reconcileHeldAfterRead]);');
     expect(conversation).toMatch(/const retireAuthoring = useCallback\(\(\) => \{[\s\S]*?\}, \[\]\);/);
+    expect(conversation.match(/const reconcileHeldAfterRead = useCallback\(\([\s\S]*?\n {2}\}, \[([^\]]*)\]\);/)?.[1]).toBe('');
     expect(conversation).not.toContain('refresh, userID]');
   });
 
   it('keeps the reconcile branch that clears a vanished thread (conversationUnread contract)', () => {
-    expect(conversation).toContain("if (reconcileThreadResult(next) === 'clear' || !next) { retireAuthoring(); setThread(null); return; }");
+    expect(conversation).toContain("if (reconcileThreadResult(next) === 'clear' || !next) { keepDraft(); retireAuthoring(); setThread(null); return; }");
   });
 
   it('keys every action row by user and message so a refetch reuses the mounted row', () => {
     expect(conversation).toContain('<WorkflowMessageActions key={`${userID ?? mode}:${message.id}`} sourceKind="private" messageID={message.id}');
     expect(channel).toContain('<WorkflowMessageActions key={`${session?.user.id ?? mode}:${message.id}`} sourceKind="channel" messageID={message.id}');
-    // The row invalidates its generation only on its own identity or enablement.
-    expect(actions).toContain('}, [messageID, sourceKind, enabled, session?.user.id]);');
+    // Identity, enablement, workspace and the chapter/organization/role scope
+    // invalidate actions; an ordinary dashboard refresh keeps the same scope.
+    expect(actions).toContain('}, [messageID, sourceKind, enabled, session?.user.id, notificationHistoryScope, chosenStaffRole, sampleHat, storeDemo, membershipActive, taskScope]);');
   });
 });
 
 const readSource = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 // App Store capture, Nov 7, 2026: a plain "Actions" line under every message
-// read like a stray label, and a long channel name ran past the screen edge.
+// read like a stray label. Record #13584 removes the
+// word: press and hold lifts the message into one menu on both phones.
 describe('channel message chrome', () => {
-  it('shows message actions as a quiet "⋯ Actions" control that keeps its name and target', () => {
+  it('has no "Actions" control under the message; press and hold opens the one hold menu', () => {
     const actions = readSource('./NativeMessageActions.tsx');
-    expect(actions).toContain("accessibilityLabel={t('Open message actions')}");
-    expect(actions).toContain('<Ionicons name="ellipsis-horizontal" size={16} color={theme.mutedForeground} />');
-    expect(actions).toContain("{busy ? ` ${t('Updating…')}` : ` ${t('Actions')}`}");
-    expect(actions).toContain("{state?.saved ? <Text style={{ color: theme.foreground }}>{` · ${t('Saved')}`}</Text> : null}");
-    expect(actions).toContain("actionsLabel: { flexShrink: 1, fontSize: 14, lineHeight: 19, ...typeface.control },");
+    expect(actions).not.toContain("t('Actions')");
+    expect(actions).not.toContain("t('Open message actions')");
+    expect(actions).not.toMatch(/ActionSheetIOS|Alert\.alert/);
+    // The message's body, through the two-person conversation's render-prop (#13576).
+    expect(actions).toContain('<MessageHoldMenu anchor={holdAnchor} message={shown}');
+    expect(actions).toContain("onLongPress={() => { lastTap.current = 0; void menu(); }} delayLongPress={500}");
     expect(actions).toContain("target: { minHeight: minimumTouchTarget, justifyContent: 'center', paddingVertical: spacing.xs },");
-    // The control's own target keeps the full minimum height while it hugs its words.
-    expect(actions).toContain("actionsTarget: { minHeight: minimumTouchTarget, justifyContent: 'flex-start', paddingTop: spacing.xs, alignSelf: 'flex-start' },");
-    expect(actions).toContain('const actionsTarget = footer ? styles.actionsTargetInRow : styles.actionsTarget;');
-    expect(actions).toContain('style={({ pressed }) => (pressed ? [actionsTarget, styles.actionsPressed, { backgroundColor: theme.muted }] : actionsTarget)}>');
-    expect(actions).toContain("actionsTargetInRow: { minHeight: minimumTouchTarget, maxWidth: '100%', flexShrink: 1, justifyContent: 'center', paddingHorizontal: spacing.xs, marginLeft: -spacing.xs },");
-    // A channel message's reactions and "⋯ Actions" share one footer row.
-    expect(actions).toContain('{footer ? <View style={[styles.footerRow, aboveFooter ? styles.footerAfterAbove : null]}>{footer}{actionsControl}</View> : actionsControl}');
+    // A saved message or a set reminder still says so, in plain words.
+    expect(actions).toContain("const statusWords = [state?.saved ? t('Saved') : null, state?.reminders.length ? t('Reminder set') : null].filter(Boolean).join(' · ');");
+    // A channel message's reactions keep their own footer row.
+    expect(actions).toContain('{footer ? <View style={[styles.footerRow, aboveFooter ? styles.footerAfterAbove : null]}>{footer}</View> : null}');
     expect(readSource('../../app/channel/[id].tsx')).toContain('footer={footerInActions ? reactionRow : undefined}');
     // A poll message gets the same one row, with its card between the text and the row.
     expect(readSource('../../app/channel/[id].tsx')).toContain('aboveFooter={footerInActions ? pollBlock : undefined}');

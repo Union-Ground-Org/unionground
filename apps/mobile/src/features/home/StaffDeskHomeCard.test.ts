@@ -18,6 +18,7 @@ const runtime = vi.hoisted(() => ({
     organizationRoles: [] as string[],
   },
   dark: false,
+  fontScale: 1,
   push: vi.fn(),
 }));
 vi.mock('../../state/AppProvider', () => ({ useApp: () => runtime.app }));
@@ -26,13 +27,15 @@ vi.mock('../../services/haptics', () => ({ haptics: { select: async () => {} } }
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: runtime.push }) }));
 vi.mock('react-native', async () => {
-  const { createElement: h } = await import('react');
+  const h = (await import('react')).createElement;
   const text = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return {
     View: text, Text: text,
     Pressable: ({ children, onPress, accessibilityLabel }: { children?: ReactNode; onPress?: () => void; accessibilityLabel?: string }) => h('button', { onClick: onPress, 'aria-label': accessibilityLabel }, children),
     StyleSheet: { create: <T,>(value: T) => value, hairlineWidth: 1 },
     Platform: { OS: 'android', select: <T,>(value: { android?: T; default?: T }) => value.android ?? value.default },
+    // The card's whole-word fit reads the system text size (#14829).
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: runtime.fontScale }),
   };
 });
 import { StaffDeskHomeCard } from './StaffDeskHomeCard';
@@ -46,7 +49,7 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   runtime.app = { mode: 'authenticated', sessionRestricted: false, chosenStaffRole: null, authorizedRoles: [], chapterRoles: [], organizationRoles: [] };
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks(); runtime.fontScale = 1; });
 
 describe.each([false, true])('Batch C role desk card (dark %s)', (dark) => {
   beforeEach(() => { runtime.dark = dark; });
@@ -55,7 +58,7 @@ describe.each([false, true])('Batch C role desk card (dark %s)', (dark) => {
     runtime.app.authorizedRoles = ['steward'];
     runtime.app.chapterRoles = ['steward'];
     await render();
-    expect(host.textContent).toContain('COMMITTEE DESK');
+    expect(host.textContent).toContain('Committee desk');
     expect(host.textContent).toContain('Committee desk');
     expect(host.textContent).toContain('Your caseload, worker requests, one-on-ones and forms to review.');
     act(() => { host.querySelector('button')!.click(); });
@@ -72,7 +75,28 @@ describe.each([false, true])('Batch C role desk card (dark %s)', (dark) => {
       .toBe('CAMPAIGN LEAD DESK. Issue queue. The campaign issue load and its deadlines.');
   });
 
-  // Gate round 1 on #6997 (r1s1): the Steward desk needs chapter scope, so an
+  // #15032: a kicker that would repeat the title is left
+  // off, at the default and the largest text size.
+  it.each([1, 3.1])('names the Advisor desk once at font scale %s', async (scale) => {
+    runtime.fontScale = scale;
+    runtime.app.authorizedRoles = ['advisor'];
+    runtime.app.organizationRoles = ['advisor'];
+    await render();
+    expect(host.textContent!.toLowerCase().split('advisor desk')).toHaveLength(2);
+    // Here the card's title is Campaign health, so the desk is named by the line above it.
+    expect(host.querySelector('button')!.getAttribute('aria-label')!.startsWith('ADVISOR DESK. ')).toBe(true);
+  });
+
+  it.each([1, 3.1])('keeps the committee card\'s kicker, which differs from its title, at font scale %s', async (scale) => {
+    runtime.fontScale = scale;
+    runtime.app.authorizedRoles = ['steward'];
+    runtime.app.chapterRoles = ['steward'];
+    await render();
+    expect(host.textContent).toContain('Committee desk');
+    expect(host.textContent).toContain('Committee desk');
+  });
+
+  // #6997: the Steward desk needs chapter scope, so an
   // organization-only grant gets no card whose destination would refuse it.
   it('renders nothing for an organization-only committee member grant', async () => {
     runtime.app.authorizedRoles = ['steward'];

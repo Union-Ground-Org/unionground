@@ -23,7 +23,7 @@ function tokenWithEmail(email) {
 }
 
 const session = (email, claim = email) => ({ user: { id: "u", email }, access_token: claim === null ? "not-a-token" : tokenWithEmail(claim) });
-const DEMO = SAMPLE_HOST;
+const DEMO = "unionground.invalid";
 
 describe("isSampleAccountEmail", () => {
   it("accepts exactly the configured fictional SAMPLE account domain", () => {
@@ -77,6 +77,11 @@ describe("retiredHostRefusesSession", () => {
     expect(retiredHostRefusesSession(session("someone@example.com"), PORTAL_HOST)).toBe(false);
     expect(retiredHostRefusesSession(null, DEMO)).toBe(false);
     expect(retiredHostRefusesSession({ access_token: "x" }, DEMO)).toBe(false);
+  });
+
+  it("accepts the bare pinned SAMPLE project reference", () => {
+    expect(isForbiddenSampleBackend(SAMPLE_BACKEND.sampleSupabaseRef)).toBe(false);
+    expect(isForbiddenSampleBackend("https://someotherproject.supabase.co")).toBe(true);
   });
 });
 

@@ -1,0 +1,15 @@
+/* Ballots and Past votes swapped the whole list in one frame. The list column
+   (desktop) and the stack (phone) now fade in on each switch, while the header,
+   the tab strip and the side rail stay put; VotingView flips data-tab-swap
+   between a and b, which restarts the fade. Union green only: the the workspace layout look's
+   tab switch is the shared motion set's. Still under Reduce Motion.
+   Loads with VotingView's chunk, so the full stylesheet is unchanged. */
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app:not([data-fern-layout]) :is(.voting-main, .voting-stack)[data-tab-swap] > :not(.voting-phone-info) {
+    animation: var(--sg-motion-duration-base) var(--sg-motion-ease-standard) both;
+  }
+  .sg-app:not([data-fern-layout]) :is(.voting-main, .voting-stack)[data-tab-swap="a"] > :not(.voting-phone-info) { animation-name: voting-tab-swap-a; }
+  .sg-app:not([data-fern-layout]) :is(.voting-main, .voting-stack)[data-tab-swap="b"] > :not(.voting-phone-info) { animation-name: voting-tab-swap-b; }
+}
+@keyframes voting-tab-swap-a { from { opacity: 0; } }
+@keyframes voting-tab-swap-b { from { opacity: 0; } }

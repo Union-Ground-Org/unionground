@@ -114,8 +114,7 @@ describe('ShineBorder component contract', () => {
 
   it('extends the same travelling gradient to the fill, and eases the drift', () => {
     // The hat pill's slow sheen rides the ring's own mechanism rather than
-    // adding a second one
-    // (REQ-UG-MOBILE-TOP-CHROME-PROGRESSIVE-BLUR-FLOATING-PILL-20261010).
+    // adding a second one.
     expect(shine).toContain('fillOpacity = 0,');
     expect(shine).toContain('drift = false,');
     expect(shine).toContain('{fillOpacity > 0 ? (');
@@ -221,15 +220,20 @@ describe('hat switcher dropdown contract', () => {
     expect(hats).not.toContain('SafeAreaView');
     expect(hats).not.toContain('translateY: slide');
     expect(hats).toContain('const menuTop = hatMenuTop(pillTop, PILL_HEIGHT);');
-    expect(hats).toContain('const menuMaxHeight = hatMenuMaxHeight(windowHeight, menuTop, hatMenuBottomInset(insets.bottom, platform, nativeTabPath(pathname)), spacing.xl);');
-    expect(hats).toContain('style={[styles.menuHost, compact ? styles.menuHostTrailing : null, { top: menuTop }]}');
+    expect(hats).toContain('const menuMaxHeight = hatMenuMaxHeight(windowHeight, menuTop, hatMenuBottomInset(insets.bottom, platform, nativeTabPath(pathname) && !sideTabs), spacing.xl);');
+    expect(hats).toContain('style={[styles.menuHost, sideEdges, compact ? styles.menuHostTrailing : null, { top: menuTop }]}');
     expect(hats).toContain('minHeight: HAT_MENU_ROW_HEIGHT');
   });
 
   it('never hides the switcher on a route, only moves it clear of the pinned title', () => {
     expect(hats).toContain('const placement = hatPillPlacementForPath(pathname);');
-    expect(hats).toContain("const compact = placement === 'pinned-trailing';");
-    // The historical fix hid the pill on pushed routes; the contract now requires
+    // Messages, Pulse and Work condense the labelled pill to the compact one
+    // while scrolled (#12784 option A); Home's pill travels with its feed.
+    expect(hats).toContain("const tabScrolled = useTabRootPillCondensed(placement === 'floating' && !scrollsWithHome ? pathname : null);");
+    expect(hats).toContain("const compact = placement === 'pinned-trailing' || tabScrolled;");
+    // It publishes the tab in front so each tab root learns its own tab.
+    expect(hats).toContain('setFocusedTabPath(pathname);');
+    // The historical fix hid the pill on pushed routes; AGENTS.md now requires
     // an explicit switcher on every SAMPLE/PREVIEW screen.
     expect(hats).not.toContain('pillVisible');
     expect(hats).not.toContain('hatPillVisibleOnPath');
@@ -246,11 +250,11 @@ describe('hat switcher dropdown contract', () => {
     // Compact and floating share one trigger; choices and Close are buttons
     // too, and so is the store demo's Exit demo row.
     expect(hats.match(/accessibilityRole="button"/g)?.length).toBe(4);
-    expect(hats).toContain('accessibilityLabel={mode === \'preview\' ? `PREVIEW demo, switch role, ${current.label}` : `Demo, switch role, ${current.label}`}');
+    expect(hats).toContain("t('Demo, switch role, {role}', { role: catalogLabel(current.label) })}");
     expect(hats).toContain('accessibilityState={{ expanded: open }}');
     // Visitors meet the web demo's word, not the build's internal SAMPLE name.
     expect(hats).toContain("const modeLabel = mode === 'preview' ? 'PREVIEW' : 'DEMO';");
-    expect(hats).toContain("{mode === 'preview' ? <>PREVIEW · {current.label}</> : <>DEMO · {current.label}</>}");
+    expect(hats).toContain('{modeLabel} · {catalogLabel(current.label)}');
     expect(hats).not.toContain('SAMPLE · ');
     expect(hats).toContain('onPress={open ? closeMenu : openMenu}');
     // One line on a pushed screen, never the two-line stack the October 9
@@ -265,7 +269,8 @@ describe('hat switcher dropdown contract', () => {
     expect(hats).toContain('if (!activeHat || hats.length === 0) return null;');
     expect(hats).toContain('const seenRequests = useRef(requests);');
     expect(hats).toContain('if (requests === seenRequests.current) return;');
-    expect(hats).toContain('const drawerOpen = useDockSuppressed();');
+    expect(hats).toContain('const homeDrawerOpen = useDockSuppressed();');
+    expect(hats).toContain('const drawerOpen = scrollsWithHome && homeDrawerOpen;');
     expect(hats).toContain("pointerEvents={drawerOpen || pillOffScreen ? 'none' : 'box-none'}");
     expect(hats).toContain('accessibilityElementsHidden={drawerOpen || open}');
     expect(hats).toContain('const homeTravel = Animated.multiply(homeScrollOffset, -1);');
@@ -279,14 +284,18 @@ describe('hat switcher dropdown contract', () => {
     expect(hats).toContain('return () => { subscription.remove(); };');
     expect(hats).toContain('onAccessibilityEscape={closeMenu}');
     expect(hats).toContain('accessibilityViewIsModal');
-    expect(layout).toContain("importantForAccessibility={hatMenuOpen ? 'no-hide-descendants' : 'auto'}");
-    // BUG-UG-ANDROID-HAT-SWITCH-CRASHES-FABRIC-ADDVIEWAT-20261011:
+    expect(layout).toContain('const hideApp = hatMenuOpen || behindRoleSwitch;');
+    expect(layout).toContain("importantForAccessibility={hideApp || cover.shown ? 'no-hide-descendants' : 'auto'}");
+    // BUG-UNIONGROUND-ANDROID-HAT-SWITCH-CRASHES-FABRIC-ADDVIEWAT-20261011:
     // the View the menu hides must never be flattened, or each open and close
     // moves the navigation Stack and re-attaches Android's native tab host.
-    expect(layout).toMatch(/<View collapsable=\{false\} style=\{\{ flex: 1 \}\} accessibilityElementsHidden=\{hatMenuOpen\}/);
+    expect(layout).toMatch(/<View collapsable=\{false\} style=\{\{ flex: 1 \}\} accessibilityElementsHidden=\{hideApp \|\| cover\.shown\}/);
+    // Record 13510 (c): the floating controls' layer, hidden while a role
+    // switch cover shows, is never flattened either.
+    expect(layout).toMatch(/<View collapsable=\{false\} pointerEvents="box-none" style=\{styles\.floatingControls\} accessibilityElementsHidden=\{behindRoleSwitch\} importantForAccessibility=\{behindRoleSwitch \? 'no-hide-descendants' : 'auto'\}>\n\s+\{pathname !== '\/offline' && !locked && !privacyCovered && !signingOut \? <HatSwitcher/);
     expect(hats).toContain('onMenuVisibilityChange?.(open && Boolean(activeHat));');
     expect(hats).toContain('if (lastPathname.current === pathname) return;');
-    expect(hats).toContain('accessibilityLabel="Close role menu"');
+    expect(hats).toContain("accessibilityLabel={t('Close role menu')}");
     // The scrim is not a second, unlabeled control for screen readers.
     expect(hats).toMatch(/<Pressable\s+accessible=\{false\}\s+importantForAccessibility="no"/);
   });
@@ -309,6 +318,17 @@ describe('hat switcher dropdown contract', () => {
     // Semantic ink only: no colour literals in the switcher.
     expect(hats).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(hats).not.toMatch(/rgba?\(/);
+  });
+
+  it('fades only the words on press, never the ring or the keyline', () => {
+    expect(hats).toContain('const [pressed, setPressed] = useState(false);');
+    expect(hats).toContain('onPressIn={() => setPressed(true)}');
+    expect(hats).toContain('onPressOut={() => setPressed(false)}');
+    expect(hats).toContain('{ opacity: pressed ? PILL_PRESSED_LABEL_OPACITY : 1 }');
+    // The Pressable (which holds the capsule, ring and keyline) takes no opacity.
+    const target = hats.slice(hats.indexOf('onPressOut={() => setPressed(false)}'), hats.indexOf('<FrostedCapsule'));
+    expect(target.length).toBeGreaterThan(0);
+    expect(target).not.toMatch(/opacity/);
   });
 
   it('holds the ring still whenever the pill is not the thing on screen', () => {
@@ -341,7 +361,10 @@ describe('hat menu at the accessibility text sizes', () => {
     const hats = read('./HatSwitcher.tsx');
     expect(hats).toContain('const largeMenuText = fontScale > 1.2;');
     expect(hats).toContain("menuLargeText: { width: '92%', maxWidth: 520 },");
-    expect(hats).toContain('numberOfLines={fontScale > 1 ? undefined : 2}');
+    // #14689 area 2: descriptions wrap whole at every size; the two-line cap
+    // at the default size cut the Spanish Member description.
+    expect(hats).toContain("<Text maxFontSizeMultiplier={HAT_MENU_TEXT_CAP} style={[styles.rowBody, { color: theme.mutedForeground }]}>{description}</Text>");
+    expect(hats).not.toContain('numberOfLines={fontScale > 1 ? undefined : 2}');
     // Six menu lines and the store demo's Exit demo label.
     expect(hats.match(/maxFontSizeMultiplier=\{HAT_MENU_TEXT_CAP\}/g)).toHaveLength(7);
     expect(hats).toContain('const HAT_MENU_TEXT_CAP = 2;');
@@ -360,16 +383,17 @@ describe('hat menu at the accessibility text sizes', () => {
     // beside it and a hairline under it say so. The bottom hint lies over the
     // list's edge on the menu's fill, so the list height never changes and no
     // band is left at the end.
-    expect(hats).toMatch(/\{hiddenRoles\.above \? \([\s\S]{0,260}>More above<\/Text>/);
+    expect(hats).toMatch(/\{hiddenRoles\.above \? \([\s\S]{0,260}>\{t\('More above'\)\}<\/Text>/);
     expect(hats).toContain("borderBottomColor: hiddenRoles.above ? theme.border : 'transparent'");
-    expect(hats).toContain('{hiddenRoles.below ? <FoldHint scale={menuTextScale} color={theme.mutedForeground} background={theme.popover} border={theme.border} /> : null}');
+    expect(hats).toContain("{hiddenRoles.below ? <FoldHint label={t('Scroll for more roles')} scale={menuTextScale} color={theme.mutedForeground} background={theme.popover} border={theme.border} /> : null}");
     // The hint takes its own touches, so it never selects the role beneath.
     expect(hats).toContain('<View onStartShouldSetResponder={() => true} accessibilityElementsHidden');
     expect(hats).toContain("foldHint: { position: 'absolute', left: 0, right: 0, bottom: 0,");
     expect(hats).toContain('const offset = Math.min(selected.y, boundary);');
     expect(hats).toContain('viewport.content >= content + padding - 1');
     expect(hats).toContain('setHiddenRoles((current) => (current.above === above && current.below === below ? current : { above, below }));');
-    expect(hats).toContain('>Scroll for more roles</Text>');
-    expect(hats).toMatch(/accessibilityRole="header">\s*Switch role\s*<\/Text>/);
+    expect(hats).toContain('>{label}</Text>');
+    // Record 12805: during a switch the caption line says "Switching…" in its place.
+    expect(hats).toMatch(/accessibilityRole="header" accessibilityLiveRegion="polite">\s*\{switching \? t\('Switching…'\) : t\('Switch role'\)\}\s*<\/Text>/);
   });
 });

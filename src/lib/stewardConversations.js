@@ -18,6 +18,8 @@
 //     start_member_conversation refusal counts only unbound threads), so the
 //     general action must never open a selected steward's thread in its place.
 
+import { inOpenUnion } from "./memberUnions.js";
+
 function stewardIdOf(conversation) {
   return conversation?.stewardUserId ?? null;
 }
@@ -26,12 +28,15 @@ function isStewardThread(conversation) {
   return conversation?.counterpartRole === "steward";
 }
 
-export function selectStewardConversation(conversations, stewardUserId = null) {
-  const rows = Array.isArray(conversations) ? conversations.filter(Boolean) : [];
-  if (stewardUserId) {
-    return rows.find((row) => isStewardThread(row) && stewardIdOf(row) === stewardUserId) ?? null;
-  }
-  return rows.find((row) => isStewardThread(row) && stewardIdOf(row) === null) ?? null;
+// Both answers stay inside the union the member has open, because only
+// that union's Stewards read the conversation. `openUnionId` is that union and
+// `unions` the member's own memberships (memberUnions.js); without them the
+// first conversation is the answer, as for every member of one union.
+export function selectStewardConversation(conversations, stewardUserId = null, { openUnionId = null, unions = null } = {}) {
+  const rows = (Array.isArray(conversations) ? conversations : [])
+    .filter((row) => row && isStewardThread(row) && stewardIdOf(row) === (stewardUserId || null));
+  return rows.find((row) => openUnionId && row.organizationId === openUnionId)
+    ?? rows.find((row) => inOpenUnion(row, unions, openUnionId)) ?? null;
 }
 
 // The contact channels a steward card may offer. `conversation` is the floor —
@@ -65,25 +70,41 @@ export function stewardsForViewer(stewards, viewerId = null, messageAvailable = 
   return { others, self, unavailable: false };
 }
 
+// The roster is a soft read, so a failed or timed-out call arrives as
+// an empty list. A member with a chapter whose read failed (the read's own
+// error, chapterStewardsFailed in memberApi.js) is told the list could not be
+// loaded, never that no steward exists. A read that was skipped or not
+// planned (chapterStewardsLoaded false with no error) keeps the usual line,
+// and a chapterless member's read fails by design and keeps the no-chapter
+// line.
 export function homeEmptyStewardKey(data, memberEmptyKey) {
   const canNameSteward = data.roles?.includes("admin") && data.staffMfa?.blocked !== true;
+  if (data.member?.chapterId && data.chapterStewardsFailed === true) return "today.findStewardLoadFailed";
   if (data.member?.chapterId) return canNameSteward ? "today.findStewardAdminEmpty" : memberEmptyKey;
   return canNameSteward ? "today.findStewardAdminNoChapter" : "today.findStewardNoChapter";
 }
 
-// #9595: the one answer member pages read to whether a steward is named for
+// The one answer member pages read to whether a steward is named for
 // this reader, so they cannot disagree.
 // - "named": someone other than the reader is on the chapter's roster.
 // - "paused": stewards are on the roster but the server says none can receive
-//   a steward message (#6876). They exist and can still read a request, so a
-//   page says what it said before; paused is not none.
-// - "onlySelf": the reader is the chapter's only steward, so there is no
-//   other steward to contact.
-// - "none": nobody is on the roster.
+// a steward message: none has the two-step sign-in staff need, or
+// none covers the reader's unit. A Rights request is read under the same
+// rule, so Know your rights promises no reader; pages that only
+// list stewards still say they exist.
+// - "onlySelf": the reader is the chapter's only steward, and the server says
+// nobody else can read their steward messages.
+// - "none": nobody is on the roster, and the server says nobody can read the
+// reader's steward messages.
+// Ledger 1706 (as the phones): with no other steward on
+// the roster, a positive or missing answer is "unknown", not "none" or
+// "onlySelf". A positive answer may come from a steward of another chapter
+// or an organization-grant steward off the roster, so only a negative answer
+// proves there is nobody.
 // - "noChapter": the reader has no chapter, so a page must not say "your
-//   chapter" either.
+// chapter" either.
 // - "unknown": the roster read failed or was not made (a route-first load),
-//   so a page keeps what it said before rather than claiming either.
+// so a page keeps what it said before rather than claiming either.
 export const STEWARD_PRESENCE = Object.freeze({
   named: "named", paused: "paused", onlySelf: "only-self", none: "none", noChapter: "no-chapter", unknown: "unknown",
 });
@@ -109,6 +130,7 @@ export function stewardPresence({ stewards, viewerId = null, messageAvailable = 
   const { others, self, unavailable } = stewardsForViewer(stewards, viewerId, messageAvailable);
   if (unavailable) return STEWARD_PRESENCE.paused;
   if (others.length > 0) return STEWARD_PRESENCE.named;
+  if (messageAvailable !== false) return STEWARD_PRESENCE.unknown;
   return self ? STEWARD_PRESENCE.onlySelf : STEWARD_PRESENCE.none;
 }
 

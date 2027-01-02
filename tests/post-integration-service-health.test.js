@@ -57,9 +57,39 @@ describe("post-integration service health reconciliation", () => {
     // and the chapter seniority staff gate (REQ-UG-STEWARD-SENIORITY-LIST-AND-BID-TRACKER-20261030) the 29th;
     // the chapter-finance context (REQ-UG-TREASURER-ROLE-SCOPED-TO-FINANCIAL-DUTIES-20261031) is the 30th;
     // the release-calendar caller check (REQ-UG-RELEASE-DATE-CONTROL-WITHOUT-MIGRATION-20261112) is the 31st;
-    // the reward-economy reader gate (SEC-UG-REWARD-ECONOMY-EDITABLE-ACROSS-ORGANIZATIONS-20261111, #8307),
-    // split from the now platform-operator-only write gate, is the 32nd.
-    expect(Object.keys(contract.mfaCoverage.guardedDelegates)).toHaveLength(32);
+    // the reward-economy reader gate (#8307),
+    // split from the now platform-operator-only write gate, is the 32nd;
+    // the retention view's read-admission caller check (
+    // #12895 area 4, #13081) is the 33rd; the cosmetics context, which the Glow frame's reader opens with
+    // (#13167, 20261211054500), is the 34th; the Coordinator People
+    // admission check (REQ-UG-ORGANIZER-PEOPLE-CARDS-20261208, #13238) is the 35th.
+    // #13905: the sender's full-session and MFA check is the 36th.
+    // #13644: the scoped reward writer enforces the adapter's MFA check.
+    // #14666: the workplace issue tracker's gate is the 38th.
+    // #13905 area 5: the demo visitor's full-session and MFA check is the 39th.
+    // #15394: the four shared private bodies behind the legacy and chapter-scoped
+    // case writers (assignment, upload reservation and confirmation, report
+    // conversion) check MFA themselves and are the 40th to 43rd.
+    // #15805: the role test behind the message briefing gate is the 44th.
+    expect(Object.keys(contract.mfaCoverage.guardedDelegates)).toHaveLength(44);
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(["private.message_briefing_staff(p_organization_id uuid)"]);
+    for (const delegate of [
+      "private.assign_member_case_implementation(p_case_id uuid, p_steward uuid, p_coordinator uuid, p_expected_steward_id uuid, p_scoped boolean)",
+      "private.begin_member_case_file_upload_implementation(p_file_id uuid, p_case_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint, p_expected_chapter_id text, p_scoped boolean)",
+      "private.confirm_member_case_file_upload_implementation(p_file_id uuid, p_expected_chapter_id text, p_scoped boolean)",
+      "private.convert_member_intake_report_implementation(p_report_id uuid, p_target text, p_space_id uuid, p_expected_chapter_id text, p_scoped boolean)",
+    ]) expect(contract.mfaCoverage.guardedDelegates).toHaveProperty([delegate]);
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(["private.app_feedback_demo_visitor()"]);
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(["private.workplace_issue_gate(p_org uuid, p_chapter text)"]);
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(["private.app_feedback_sender_caller()"]);
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(
+      ["private.claim_reward_for_organization_locked(p_expected_organization_id uuid, p_item_key text, p_expected_price integer, p_shipping_address text, p_note text)"],
+    );
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(["private.free_cosmetic_context()"]);
+    expect(contract.mfaCoverage.guardedDelegates).toHaveProperty(
+      ["private.assert_retention_admin_read(p_organization_id uuid)"],
+      "#12895 area 4: the retention view's caller check, private.assert_retention_admin() without the message-lifecycle gate; it requires private.mfa_satisfied() and an organization admin grant, and no API role can execute it.",
+    );
     expect(contract.mfaCoverage.guardedDelegates).toHaveProperty("private.platform_setting_release_caller(p_actor text)");
     expect(contract.mfaCoverage.guardedDelegates).toHaveProperty("private.assert_reward_economy_reader()");
     expect(contract.mfaCoverage.guardedDelegates).toHaveProperty("private.chapter_finance_context(p_org uuid, p_chapter text)");

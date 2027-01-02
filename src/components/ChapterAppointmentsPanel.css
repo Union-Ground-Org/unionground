@@ -1,0 +1,23 @@
+/* The
+   report's time zone is a small chip with a globe icon at the head's end, so
+   it reads as the zone the times are shown in, not stray grey text. Kept in
+   the panel's own stylesheet: the full sheet stays as it is. */
+.chapter-appts > .chapter-appts__head > .chapter-appts__timezone { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--sg-radius-pill); background: var(--muted); color: var(--muted-foreground); font-size: var(--sg-type-size-meta); font-weight: 600; }
+/* member, type, time and status
+   sat inline, each starting where the last ended, so they zig-zagged down the
+   list. They are fixed columns now, one per line on a narrow screen, with a
+   heading where upcoming and past appointments start. */
+.chapter-appts .chapter-appts__summary { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 0.8fr); }
+/* The actions keep one width (Reassign and Details), so a past row's columns
+   line up with an upcoming row's. */
+.chapter-appts .chapter-appts__row-actions { min-width: 12.25rem; justify-content: flex-end; }
+@media (max-width: 40rem) { .chapter-appts .chapter-appts__summary { grid-template-columns: minmax(0, 1fr); } .chapter-appts .chapter-appts__row-actions { min-width: 0; } }
+.chapter-appts .chapter-appts__group h3 { margin: 12px 20px 0; color: var(--muted-foreground); font-size: var(--sg-type-size-meta); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+
+/* An appointment's details no longer appear in one
+   frame: they fade and settle in a tinted sub-row. Still under Reduce Motion. */
+.chapter-appts__meta:not([hidden]) { padding: 8px 12px; border-radius: 10px; background: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .chapter-appts__meta:not([hidden]) { animation: chapter-appts-details-in var(--sg-motion-duration-base) var(--sg-motion-ease-standard); }
+}
+@keyframes chapter-appts-details-in { from { opacity: 0; transform: translateY(-4px); } }

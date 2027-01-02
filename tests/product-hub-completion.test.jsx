@@ -3,12 +3,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import { catalogue, t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 import { ProductHubView } from "../src/views/ProductHubView.jsx";
 import { LegalView } from "../src/views/LegalView.jsx";
 import * as deviceParity from "../src/lib/deviceParity.js";
 import { applyDeviceParityState, applyDeviceParitySnapshot, deviceParitySnapshot, subscribeDeviceParityChanges } from "../src/lib/deviceParity.js";
 import { chooseReminder } from "./helpers/reminderPicker.js";
+import { WriterSessionChanged } from "../src/lib/sessionBoundWriter.js";
 
 const thread = {
   id: "thread-1",
@@ -29,7 +31,7 @@ const product = {
 };
 
 const data = {
-  member: { id: "user-1", initials: "MV", fullName: "Member Voice" },
+  member: { id: "user-1", initials: "MV", fullName: "Worker Voice" },
   roles: ["steward"],
   conversations: [],
   broadcasts: [],
@@ -38,12 +40,518 @@ const data = {
 
 const wrap = (node, lang = "en") => render(<LanguageProvider lang={lang}>{node}</LanguageProvider>);
 
+it.each([
+  ["en", "The Guide answers questions from this library using only sources that staff have checked for your campaign.",
+    "Staff can ask another campaign to work with yours. The request doesn’t share worker data."],
+  ["es", "Para responder preguntas con esta biblioteca, la Guía solo usa fuentes que el personal ha verificado para tu campaña.",
+    "El personal puede pedirle a otra campaña que colabore con la tuya. La solicitud no comparte datos de trabajadores."],
+])("explains Compass sources and what a partnership request shares to a member (%s)", (lang, library, partners) => {
+  wrap(<ProductHubView data={{ ...data, roles: [] }} />, lang);
+  fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.tab.library") }));
+  expect(screen.getByText(library)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.tab.partners") }));
+  expect(screen.getByText(partners)).toBeVisible();
+});
+
+it.each([
+  ["en", "New space", "A campaign is needed before you can create a space.", "Add a campaign in Organization & campaigns"],
+  ["es", "Nuevo espacio", "Necesitas una campaña para crear un espacio.", "Añadir una campaña en Organización y campañas"],
+])("guides an organization administrator to chapter setup before creating a space (%s)", (lang, newSpace, body, link) => {
+  const founder = {
+    ...data,
+    member: { id: "founder", organizationId: "org-1", organizationRoles: ["admin"], chapterId: "" },
+    roles: ["admin"],
+    product: { ...product, spaces: [] },
+  };
+  wrap(<ProductHubView data={founder} staffAccess connectionActor={{ selectedHat: "admin" }} />, lang);
+  expect(screen.getByText(body)).toBeVisible();
+  expect(screen.getByRole("link", { name: link })).toHaveAttribute("href", "/m/admin/organization");
+  expect(screen.queryByRole("button", { name: newSpace })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["en", "Select a campaign or ask an organization Admin to help you join one."],
+  ["es", "Selecciona una campaña o pide a cualquier Administrador/a de la organización que te ayude a unirte a una."],
+])("tells another staff hat who can help without linking to Admin (%s)", (lang, help) => {
+  const staff = { ...data, member: { ...data.member, chapterId: null }, product: { ...product, spaces: [] } };
+  wrap(<ProductHubView data={staff} staffAccess connectionActor={{ selectedHat: "steward" }} />, lang);
+  expect(screen.getByText(help)).toBeVisible();
+  expect(screen.queryByRole("link", { name: t(lang, "admin.noChapterYet.link") })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["en", "This list shows up to 200 of the most recently updated documents you can see."],
+  ["es", "Esta lista muestra hasta 200 de los documentos que puedes ver, seleccionados por su actualización más reciente."],
+])("names the limit for Chapter Library documents above the groups (%s)", (lang, copy) => {
+  const documents = [{ id: "doc-1", title: "Safety handbook", document_type: "policy", status: "published", version: 1 }];
+  wrap(<ProductHubView data={{ ...data, product: { ...product, documents, chapterDocumentLimit: 200 } }} />, lang);
+  fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.tab.library") }));
+  const note = screen.getByText(copy);
+  expect(note).toHaveAttribute("role", "status");
+  expect(note.compareDocumentPosition(screen.getByRole("button", { name: /Safety handbook/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(note.compareDocumentPosition(screen.getByRole("heading", { name: t(lang, "hub.knowledge.title") })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// #12775 (U09-46, U09-52): the library was a full card per document type,
+// most holding one document with no sign it opens. It is now one list of
+// files, each naming its type, with a type filter when there is more than one.
+it.each(["en", "es"])("lists chapter documents as files with their type, filtered by type (%s)", (lang) => {
+  const documents = [
+    { id: "doc-1", title: "Heat protocol summary", document_type: "policy", status: "published", version: 1 },
+    { id: "doc-2", title: "Organizing rights: meetings", document_type: "training", status: "published", version: 1 },
+    { id: "doc-3", title: "Overtime holdover log", document_type: "template", status: "published", version: 1 },
+  ];
+  wrap(<ProductHubView data={{ ...data, product: { ...product, documents } }} />, lang);
+  fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.tab.library") }));
+  const list = screen.getByRole("article", { name: t(lang, "hub.library.listLabel") });
+  const rows = within(list).getAllByRole("button");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent(`${t(lang, "hub.documentType.policy")} · v1`);
+  expect(rows[0].querySelector(".hub2-docrow__icon svg")).not.toBeNull();
+  expect(rows[0].querySelector(".hub2-docrow__open")).not.toBeNull();
+  // No card head per type any more.
+  expect(screen.queryByText(t(lang, "hub.documentType.training"), { selector: ".hub2-card__headtitle" })).toBeNull();
+  const filter = screen.getByRole("group", { name: t(lang, "hub.library.filterLabel") });
+  expect(within(filter).getByRole("button", { name: t(lang, "hub.library.filterAll") })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(within(filter).getByRole("button", { name: t(lang, "hub.documentType.training") }));
+  expect(within(filter).getByRole("button", { name: t(lang, "hub.documentType.training") })).toHaveAttribute("aria-pressed", "true");
+  expect(within(list).getAllByRole("button").map((row) => row.querySelector(".hub2-rowbtn__title").textContent)).toEqual(["Organizing rights: meetings"]);
+  fireEvent.click(within(filter).getByRole("button", { name: t(lang, "hub.library.filterAll") }));
+  expect(within(list).getAllByRole("button")).toHaveLength(3);
+});
+
+it("shows no type filter when every chapter document has the same type", () => {
+  const documents = [
+    { id: "doc-1", title: "Safety handbook", document_type: "policy", status: "published", version: 1 },
+    { id: "doc-2", title: "Overtime policy", document_type: "policy", status: "published", version: 2 },
+  ];
+  wrap(<ProductHubView data={{ ...data, product: { ...product, documents } }} />);
+  fireEvent.click(screen.getByRole("button", { name: t("en", "hub.tab.library") }));
+  expect(screen.getByRole("button", { name: /Safety handbook/ })).toBeVisible();
+  expect(screen.queryByRole("group", { name: t("en", "hub.library.filterLabel") })).toBeNull();
+});
+
+it("keeps the Chapter Library limit note out of an empty list", () => {
+  wrap(<ProductHubView data={{ ...data, product: { ...product, chapterDocumentLimit: 200 } }} />);
+  fireEvent.click(screen.getByRole("button", { name: t("en", "hub.tab.library") }));
+  expect(screen.getByText(t("en", "hub.emptyLibrary"))).toBeVisible();
+  expect(screen.queryByText(/This list shows up to/)).not.toBeInTheDocument();
+});
+
+function chapterDocument(id, title) {
+  return {
+    id, title, document_type: "policy", status: "published", version: 1,
+    updated_at: "2026-11-25T16:00:00.123456Z", body: "The full chapter document.",
+  };
+}
+
+function chapterHistoryFixture() {
+  const boundary = chapterDocument("doc-30", "Boundary policy");
+  const documents = [chapterDocument("doc-31", "Current policy"), boundary];
+  return {
+    ...data, roles: [],
+    member: { ...data.member, chapterId: "chapter-a", organizationId: "org-a" },
+    product: { ...product, documents, chapterDocumentLimit: documents.length },
+  };
+}
+
+function chapterHistoryClient(...pages) {
+  const query = {
+    select: vi.fn(() => query), eq: vi.fn(() => query), or: vi.fn(() => query),
+    order: vi.fn(() => query), limit: vi.fn(() => query), abortSignal: vi.fn(() => pages.shift()),
+  };
+  const empty = {
+    select: () => empty, eq: () => empty, order: () => empty, limit: () => empty,
+    then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
+  };
+  return { query, client: {
+    from: vi.fn((table) => table === "chapter_documents" ? query : empty),
+    rpc: vi.fn(async () => ({ data: [], error: null })),
+  } };
+}
+
+it("opens older published chapter documents across equal update timestamps", async () => {
+  const older = Array.from({ length: 26 }, (_, i) => chapterDocument(`doc-${29 - i}`, `Older policy ${i + 1}`));
+  const { client, query } = chapterHistoryClient({ data: older }, { data: [older.at(-1)] });
+  wrap(<ProductHubView data={chapterHistoryFixture()} knowledgeClient={client} />);
+  fireEvent.click(screen.getByRole("button", { name: "Library" }));
+  expect(client.from).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Browse older campaign documents" }));
+  expect((await screen.findByText("Older policy 1")).closest("button")).toBeVisible();
+  expect(screen.queryByText("Older policy 26")).not.toBeInTheDocument();
+  expect(query.eq.mock.calls).toEqual([["chapter_id", "chapter-a"], ["status", "published"], ["visibility", "chapter"]]);
+  expect(query.order.mock.calls).toEqual([["updated_at", { ascending: false }], ["id", { ascending: false }]]);
+  expect(query.limit).toHaveBeenCalledExactlyOnceWith(26);
+  expect(query.or).toHaveBeenNthCalledWith(1, 'updated_at.lt."2026-11-25T16:00:00.123456Z",and(updated_at.eq."2026-11-25T16:00:00.123456Z",id.lt."doc-30")');
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click((await screen.findByText("Older policy 26")).closest("button"));
+  expect(screen.getByRole("dialog")).toHaveTextContent("The full chapter document.");
+  expect(query.or.mock.calls[1][0]).toContain('id.lt."doc-5"');
+  expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
+});
+
+it("leaves staff document visibility to the existing row rules and reports an empty older page", async () => {
+  const { client, query } = chapterHistoryClient({ data: [] });
+  wrap(<ProductHubView data={chapterHistoryFixture()} staffAccess knowledgeClient={client} />);
+  fireEvent.click(screen.getByRole("button", { name: "Library" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse older campaign documents" }));
+  expect(await screen.findByText("There are no older published documents on this page.")).toBeVisible();
+  expect(query.eq.mock.calls).toEqual([["chapter_id", "chapter-a"], ["status", "published"]]);
+  expect(screen.getByText("Current policy")).toBeVisible();
+});
+
+it("keeps focus on the older-documents toggle when the keyboard hides the list", async () => {
+  const { client } = chapterHistoryClient({ data: [chapterDocument("doc-29", "Older chapter policy")] });
+  wrap(<ProductHubView data={chapterHistoryFixture()} knowledgeClient={client} />);
+  fireEvent.click(screen.getByRole("button", { name: "Library" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse older campaign documents" }));
+  expect(await screen.findByText("Older chapter policy")).toBeVisible();
+
+  const toggle = screen.getByRole("button", { name: "Hide older campaign documents" });
+  toggle.focus();
+  fireEvent.click(toggle, { detail: 0 });
+
+  expect(screen.getByRole("button", { name: "Browse older campaign documents" })).toBe(toggle);
+  expect(toggle).toHaveFocus();
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Older chapter policy")).not.toBeInTheDocument();
+});
+
+it("keeps a Spanish retry after a refused read and drops it on a chapter switch", async () => {
+  let complete;
+  const pending = new Promise((resolve) => { complete = resolve; });
+  const { client, query } = chapterHistoryClient({ error: { code: "42501", message: "refused" } }, pending);
+  const member = chapterHistoryFixture();
+  const tree = (chapterId) => <LanguageProvider lang="es"><ProductHubView data={{ ...member, member: { ...member.member, chapterId } }} knowledgeClient={client} /></LanguageProvider>;
+  const { rerender } = render(tree("chapter-a"));
+  fireEvent.click(screen.getByRole("button", { name: t("es", "hub.tab.library") }));
+  fireEvent.click(screen.getByRole("button", { name: "Ver documentos anteriores de la campaña" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("No tienes acceso");
+  fireEvent.click(screen.getByRole("button", { name: "Volver a intentar" }));
+  await waitFor(() => expect(query.abortSignal).toHaveBeenCalledTimes(2));
+  rerender(tree("chapter-b"));
+  await act(async () => complete({ data: [chapterDocument("late", "From the previous campaign")] }));
+  expect(query.abortSignal.mock.calls[1][0].aborted).toBe(true);
+  expect(screen.queryByText("From the previous campaign")).not.toBeInTheDocument();
+});
+
+it("shows neither a document nor a cap when a library link has no product snapshot", () => {
+  const { href } = window.location;
+  const { state } = window.history;
+  window.history.replaceState(null, "", "/?document=missing-guide");
+  try {
+    wrap(<ProductHubView data={{ ...data, product: undefined }} />);
+    fireEvent.click(screen.getByRole("button", { name: t("en", "hub.tab.library") }));
+    expect(screen.getByText(t("en", "hub.emptyLibrary"))).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(/This list shows up to/)).not.toBeInTheDocument();
+  } finally {
+    window.history.replaceState(state, "", href);
+  }
+});
+
 // Create task from thread opens a prefilled draft; the task exists only after
 // the draft's own Create task button is pressed.
 function createTaskFromThread() {
   fireEvent.click(screen.getByRole("button", { name: "Create task from thread" }));
   fireEvent.click(screen.getByRole("button", { name: "Create task" }));
 }
+
+// #11178: Organize, Spaces stops at the newest 200 threads while the phone
+// reads every thread of every open space. "Show older threads" walks the rest
+// by creation time, 25 at a time, and an older thread opens with its posts.
+function chapterThread(id, title, created_at, space_id = "space-1", updated_at = created_at) {
+  return { id, title, kind: "issue", status: "open", space_id, created_at, updated_at, posts: [] };
+}
+
+const day = (n) => new Date(Date.UTC(2026, 5, 1) - n * 86_400_000).toISOString();
+
+// The newest 200 by update time, created over the last 200 days; every older
+// thread was created before them.
+function threadHistoryFixture({ more = true } = {}) {
+  const shown = Array.from({ length: 200 }, (_, i) => chapterThread(`thread-${i + 1}`, `Recent topic ${i + 1}`, day(i), i % 2 ? "space-2" : "space-1"));
+  const spaces = [
+    { id: "space-1", name: "Workplace issues", visibility: "chapter", threads: shown.filter((row) => row.space_id === "space-1") },
+    { id: "space-2", name: "Safety", visibility: "chapter", threads: shown.filter((row) => row.space_id === "space-2") },
+  ];
+  return {
+    shown,
+    data: {
+      ...data, roles: [],
+      member: { ...data.member, chapterId: "chapter-a", organizationId: "org-a" },
+      product: { ...product, spaces, chapterThreadLimit: 200,
+        chapterThreadWindow: more ? shown.map(({ id, created_at }) => ({ id, created_at })) : null },
+    },
+  };
+}
+
+const olderThreads = (count, from = 0) => Array.from({ length: count }, (_, i) =>
+  chapterThread(`older-${String(from + i + 1).padStart(3, "0")}`, `Older topic ${from + i + 1}`, day(300 + from + i), (from + i) % 2 ? "space-2" : "space-1"));
+
+// A chapter_threads table that applies the read's own filters, order and
+// limit, so a reply between pages is the server's, not the fixture's.
+function threadTable(rows, { hold = false } = {}) {
+  const calls = [];
+  const pending = [];
+  const read = () => {
+    const call = { or: null, order: [], limit: null };
+    calls.push(call);
+    const query = {
+      select: () => query,
+      or: (filter) => { call.or = filter; return query; },
+      order: (column, options) => { call.order.push([column, options]); return query; },
+      limit: (n) => { call.limit = n; return query; },
+      abortSignal: () => {
+        let result = [...rows];
+        const match = call.or && /^created_at\.lt\."([^"]+)",and\(created_at\.eq\."([^"]+)",id\.lt\."([^"]+)"\)$/.exec(call.or);
+        if (match) result = result.filter((row) => row.created_at < match[1] || (row.created_at === match[2] && row.id < match[3]));
+        result.sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? 1 : -1) : a.created_at < b.created_at ? 1 : -1));
+        const answer = { data: result.slice(0, call.limit), error: null };
+        if (!hold) return Promise.resolve(answer);
+        return new Promise((resolve) => pending.push(() => resolve(answer)));
+      },
+    };
+    return query;
+  };
+  const empty = {
+    select: () => empty, eq: () => empty, is: () => empty, in: () => empty, order: () => empty, limit: () => empty,
+    maybeSingle: async () => ({ data: null, error: null }),
+    then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
+  };
+  return { calls, pending, client: {
+    from: vi.fn((table) => table === "chapter_threads" ? read() : empty),
+    rpc: vi.fn(async () => ({ data: [], error: null })),
+  } };
+}
+
+function failingThreadClient(...answers) {
+  const query = { select: () => query, or: () => query, order: () => query, limit: () => query, abortSignal: vi.fn(() => answers.shift()) };
+  return { from: vi.fn(() => query), rpc: vi.fn(async () => ({ data: [], error: null })) };
+}
+
+const hubFor = (fixture, client, props = {}, lang = "en") => <LanguageProvider lang={lang}>
+  <ProductHubView data={fixture.data} channelControlsClient={client} messagingApi={{ loadChannelLanding: vi.fn() }} scope="user-1:org-a:chapter-a" {...props} />
+</LanguageProvider>;
+
+const olderRegion = (toggle) => within(document.getElementById(toggle.getAttribute("aria-controls")));
+
+describe("older chapter threads", () => {
+  it.each([
+    ["en", "Show older threads", "Hide older threads", "Page 1", "Next", "Older threads are listed by the date they were started, newest first. A reply does not move a thread on these pages."],
+    ["es", "Ver hilos anteriores", "Ocultar hilos anteriores", "Página 1", "Siguiente", "Los hilos anteriores aparecen por la fecha en que se iniciaron, del más reciente al más antiguo. Una respuesta no cambia el lugar de un hilo en estas páginas."],
+  ])("walks every thread past the window by creation time, leaving out the window, and says so (%s)", async (lang, show, hide, pageOne, next, order) => {
+    const fixture = threadHistoryFixture();
+    const { client, calls } = threadTable([...fixture.shown, ...olderThreads(30)]);
+    render(hubFor(fixture, client, {}, lang));
+    expect(client.from).not.toHaveBeenCalledWith("chapter_threads");
+    const toggle = screen.getByRole("button", { name: show });
+    toggle.focus();
+    fireEvent.click(toggle, { detail: 0 });
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const region = olderRegion(toggle);
+    expect(await region.findByRole("button", { name: /Older topic 1(?!\d)/ })).toBeVisible();
+    expect(region.getByText(pageOne)).toBeVisible();
+    // #12335: the window ranks by last update; the older pages say their order.
+    expect(region.getByText(order)).toBeVisible();
+    expect(screen.getByRole("button", { name: hide })).toBe(toggle);
+    expect(region.getAllByRole("button", { name: /Older topic/ })).toHaveLength(25);
+    expect(region.queryByRole("button", { name: /Recent topic/ })).not.toBeInTheDocument();
+    // Page one asks for the page, a look-ahead row and every window thread.
+    expect(calls[0]).toEqual({ or: null, order: [["created_at", { ascending: false }], ["id", { ascending: false }]], limit: 226 });
+    fireEvent.click(region.getByRole("button", { name: next }));
+    expect(await region.findByRole("button", { name: /Older topic 30(?!\d)/ })).toBeVisible();
+    expect(calls[1].or).toBe(`created_at.lt."${day(324)}",and(created_at.eq."${day(324)}",id.lt."older-025")`);
+    // No window thread can come after that cursor any more.
+    expect(calls[1].limit).toBe(26);
+    expect(region.getAllByRole("button", { name: /Older topic/ })).toHaveLength(5);
+    expect(region.queryByRole("button", { name: next })).not.toBeInTheDocument();
+    toggle.focus();
+    fireEvent.click(toggle, { detail: 0 });
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Older topic 30(?!\d)/ })).not.toBeInTheDocument();
+  });
+
+  it("still reaches a thread that gets a reply between two older pages", async () => {
+    const fixture = threadHistoryFixture();
+    const rows = [...fixture.shown, ...olderThreads(30)];
+    const { client } = threadTable(rows);
+    render(hubFor(fixture, client));
+    const toggle = screen.getByRole("button", { name: "Show older threads" });
+    fireEvent.click(toggle);
+    const region = olderRegion(toggle);
+    expect(await region.findByRole("button", { name: /Older topic 1(?!\d)/ })).toBeVisible();
+    expect(region.queryByRole("button", { name: /Older topic 28(?!\d)/ })).not.toBeInTheDocument();
+    // A reply makes thread 28 the most recently updated thread of all.
+    rows.find((row) => row.id === "older-028").updated_at = new Date(Date.UTC(2026, 11, 4)).toISOString();
+    fireEvent.click(region.getByRole("button", { name: "Next" }));
+    expect(await region.findByRole("button", { name: /Older topic 28(?!\d)/ })).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Opening the thread…"],
+    ["es", "Abriendo el hilo…"],
+  ])("opens an older thread with its posts (%s)", async (lang, opening) => {
+    const fixture = threadHistoryFixture();
+    const { client } = threadTable([...fixture.shown, ...olderThreads(1)]);
+    let answer;
+    const loadChannelLanding = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    render(hubFor(fixture, client, { messagingApi: { loadChannelLanding } }, lang));
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.organize.threadHistoryOpen") }));
+    fireEvent.click(await screen.findByRole("button", { name: /Older topic 1(?!\d)/ }));
+    expect(loadChannelLanding).toHaveBeenCalledExactlyOnceWith({ threadId: "older-001", postId: null });
+    expect(screen.getByText(opening)).toBeVisible();
+    await act(async () => answer({ thread: { ...olderThreads(1)[0],
+      posts: [{ id: "older-post", body: "What the older thread said", created_at: day(300) }] } }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("What the older thread said");
+    expect(screen.queryByText(opening)).not.toBeInTheDocument();
+  });
+
+  it("offers no older threads when the window holds every thread, even at exactly 200", () => {
+    const fixture = threadHistoryFixture({ more: false });
+    const { client } = threadTable(fixture.shown);
+    render(hubFor(fixture, client));
+    expect(screen.queryByRole("button", { name: "Show older threads" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Across all spaces, these lists include up to 200/)).toBeVisible();
+  });
+
+  it("drops an older page that answers after an unresolved chapter switch, and starts fresh in the new chapter", async () => {
+    const fixture = threadHistoryFixture();
+    const { client, pending } = threadTable([...fixture.shown, ...olderThreads(3)], { hold: true });
+    const view = render(hubFor(fixture, client));
+    fireEvent.click(screen.getByRole("button", { name: "Show older threads" }));
+    expect(screen.getByText("Loading older threads…")).toBeVisible();
+    // The switch's reply was lost: the server may have moved the chapter.
+    view.rerender(hubFor(fixture, client, { chapterTransition: "error" }));
+    expect(screen.queryByRole("button", { name: /older threads/ })).not.toBeInTheDocument();
+    await act(async () => pending.shift()());
+    expect(screen.queryByRole("button", { name: /Older topic/ })).not.toBeInTheDocument();
+    view.rerender(hubFor(fixture, client, { scope: "user-1:org-a:chapter-b" }));
+    const toggle = screen.getByRole("button", { name: "Show older threads" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Older topic/ })).not.toBeInTheDocument();
+  });
+
+  it("voids an older thread still opening when the chapter switches", async () => {
+    const fixture = threadHistoryFixture();
+    const { client } = threadTable([...fixture.shown, ...olderThreads(1)]);
+    let answer;
+    const loadChannelLanding = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    const view = render(hubFor(fixture, client, { messagingApi: { loadChannelLanding } }));
+    fireEvent.click(screen.getByRole("button", { name: "Show older threads" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Older topic 1(?!\d)/ }));
+    expect(screen.getByText("Opening the thread…")).toBeVisible();
+    view.rerender(hubFor(fixture, client, { messagingApi: { loadChannelLanding }, chapterTransition: "loading" }));
+    expect(screen.queryByText("Opening the thread…")).not.toBeInTheDocument();
+    await act(async () => answer({ thread: { ...olderThreads(1)[0], posts: [{ id: "p", body: "Previous chapter post", created_at: day(300) }] } }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Previous chapter post")).not.toBeInTheDocument();
+  });
+
+  it("starts the older list over when a refreshed window changes its middle but keeps its first and last threads", async () => {
+    const fixture = threadHistoryFixture();
+    const older = olderThreads(3);
+    const { client } = threadTable([...fixture.shown, ...older]);
+    const view = render(hubFor(fixture, client));
+    const toggle = screen.getByRole("button", { name: "Show older threads" });
+    fireEvent.click(toggle);
+    expect(await olderRegion(toggle).findByRole("button", { name: /Older topic 1(?!\d)/ })).toBeVisible();
+    // A reply promotes older thread 1 into the window while thread 100 is deleted.
+    const shown = fixture.shown.map((row) => row.id === "thread-100" ? { ...older[0], updated_at: day(-1) } : row);
+    const refreshed = { ...fixture, shown, data: { ...fixture.data, product: { ...fixture.data.product,
+      spaces: fixture.data.product.spaces.map((space) => ({ ...space, threads: shown.filter((row) => row.space_id === space.id) })),
+      chapterThreadWindow: shown.map(({ id, created_at }) => ({ id, created_at })) } } };
+    expect(refreshed.data.product.chapterThreadWindow[0].id).toBe("thread-1");
+    expect(refreshed.data.product.chapterThreadWindow.at(-1).id).toBe("thread-200");
+    view.rerender(hubFor(refreshed, client));
+    const again = screen.getByRole("button", { name: "Show older threads" });
+    expect(again).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Older topic 1(?!\d)/ })).not.toBeInTheDocument();
+    fireEvent.click(again);
+    const region = olderRegion(again);
+    expect(await region.findByRole("button", { name: /Older topic 2(?!\d)/ })).toBeVisible();
+    expect(region.queryByRole("button", { name: /Older topic 1(?!\d)/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the older page open when a reply only reorders threads inside the window", async () => {
+    const fixture = threadHistoryFixture();
+    const { client, calls } = threadTable([...fixture.shown, ...olderThreads(30)]);
+    const view = render(hubFor(fixture, client));
+    const toggle = screen.getByRole("button", { name: "Show older threads" });
+    fireEvent.click(toggle);
+    const region = olderRegion(toggle);
+    fireEvent.click(await region.findByRole("button", { name: "Next" }));
+    expect(await region.findByRole("button", { name: /Older topic 30(?!\d)/ })).toBeVisible();
+    // A reply swaps two middle threads: every window thread is still there.
+    const shown = [...fixture.shown];
+    [shown[50], shown[51]] = [shown[51], shown[50]];
+    const reordered = { ...fixture, shown, data: { ...fixture.data, product: { ...fixture.data.product,
+      chapterThreadWindow: shown.map(({ id, created_at }) => ({ id, created_at })) } } };
+    view.rerender(hubFor(reordered, client));
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(olderRegion(toggle).getByText("Page 2")).toBeVisible();
+    expect(olderRegion(toggle).getByRole("button", { name: /Older topic 30(?!\d)/ })).toBeVisible();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("never opens or marks read an older thread whose answer lands in the same commit as a chapter switch", async () => {
+    const fixture = threadHistoryFixture();
+    const { client } = threadTable([...fixture.shown, ...olderThreads(1)]);
+    let answer;
+    const loadChannelLanding = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    const onReadSpace = vi.fn(async () => {});
+    const props = { messagingApi: { loadChannelLanding }, onReadSpace };
+    const view = render(hubFor(fixture, client, props));
+    fireEvent.click(screen.getByRole("button", { name: "Show older threads" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Older topic 1(?!\d)/ }));
+    await act(async () => {
+      answer({ thread: { ...olderThreads(1)[0], posts: [{ id: "p", body: "Previous chapter post", created_at: day(300) }] } });
+      view.rerender(hubFor(fixture, client, { ...props, chapterTransition: "loading" }));
+    });
+    expect(onReadSpace).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Previous chapter post")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a permission refusal", () => ({ data: null, error: { code: "42501", message: "permission denied" } }), "You don’t have access to these threads."],
+    ["a sign-in refusal", () => ({ data: null, error: { code: "SESSION_CHANGED", message: "session changed" } }), "Sign in again to load older threads."],
+    ["the bound client's changed account", () => Promise.reject(new WriterSessionChanged()), "Sign in again to load older threads."],
+    ["a lost connection", () => ({ data: null, error: { message: "Failed to fetch" } }), "You’re offline. Reconnect and try again to load older threads."],
+  ])("says why an older-thread read failed: %s", async (_name, answer, copy) => {
+    const fixture = threadHistoryFixture();
+    render(hubFor(fixture, failingThreadClient(answer())));
+    fireEvent.click(screen.getByRole("button", { name: "Show older threads" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(copy);
+  });
+
+  it("names a failed older-thread read and retries it", async () => {
+    const fixture = threadHistoryFixture();
+    const client = failingThreadClient({ data: null, error: { code: "57014", message: "timeout" } }, { data: olderThreads(1), error: null });
+    render(hubFor(fixture, client));
+    fireEvent.click(screen.getByRole("button", { name: "Show older threads" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load older threads. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /Older topic 1(?!\d)/ })).toBeVisible();
+  });
+
+  it("goes back to the previous older page and says when a page has nothing new", async () => {
+    const fixture = threadHistoryFixture();
+    const first = olderThreads(26);
+    const client = failingThreadClient({ data: first, error: null }, { data: [fixture.shown[3]], error: null }, { data: first, error: null });
+    render(hubFor(fixture, client));
+    const toggle = screen.getByRole("button", { name: "Show older threads" });
+    fireEvent.click(toggle);
+    const region = olderRegion(toggle);
+    fireEvent.click(await region.findByRole("button", { name: "Next" }));
+    expect(await region.findByText("There are no older threads in your spaces on this page.")).toBeVisible();
+    expect(region.getByText("Page 2")).toBeVisible();
+    fireEvent.click(region.getByRole("button", { name: "Previous" }));
+    expect(await region.findByRole("button", { name: /Older topic 1(?!\d)/ })).toBeVisible();
+    expect(region.getByText("Page 1")).toBeVisible();
+  });
+});
 
 describe("messages topics", () => {
   it("lists nested space threads and reports the real topic count", () => {
@@ -76,7 +584,7 @@ describe("messages topics", () => {
       onOpenTopics={onOpenTopics}
     />);
     expect(screen.getByRole("button", { name: "Channels" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getAllByRole("button", { name: /^# / })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^(Overtime scheduling|Break room safety)/ })).toHaveLength(2);
     expect(screen.getAllByText("Channels")).toHaveLength(3);
     expect(screen.getByText("Initial report")).toBeInTheDocument();
     expect(screen.getByText("Second")).toBeInTheDocument();
@@ -85,7 +593,105 @@ describe("messages topics", () => {
   });
 });
 
+it.each(["en", "es"])("tells a member who publishes to empty Topics and Library (%s)", async (lang) => {
+  wrap(<ProductHubView data={{ ...data, roles: [], product: { ...product, spaces: [] } }} />, lang);
+  for (const [tab, empty, item, staffOnlyBody] of [
+    ["organize", "emptySpaces", "spaces", "emptySpacesBody"],
+    ["library", "emptyLibrary", "library", "emptyLibraryBody"],
+  ]) {
+    fireEvent.click(screen.getByRole("button", { name: t(lang, `hub.tab.${tab}`) }));
+    expect(await screen.findByText(t(lang, `hub.${empty}`))).toBeVisible();
+    expect(screen.getByText(t(lang, "staffAuthoring.whoAdds", { item: t(lang, `staffAuthoring.item.${item}`) }))).toBeVisible();
+    expect(screen.queryByText(t(lang, `hub.${staffOnlyBody}`))).not.toBeInTheDocument();
+  }
+});
+
+it.each(["en", "es"])("points staff to the visible authoring controls on empty Topics and Library (%s)", async (lang) => {
+  wrap(<ProductHubView data={{ ...data, product: { ...product, spaces: [] } }} />, lang);
+  for (const [tab, action, body] of [
+    ["organize", "newSpace", "emptySpacesBody"],
+    ["library", "newDocument", "emptyLibraryBody"],
+  ]) {
+    fireEvent.click(screen.getByRole("button", { name: t(lang, `hub.tab.${tab}`) }));
+    expect(await screen.findByText(t(lang, `hub.${body}`))).toBeVisible();
+    expect(screen.getByRole("button", { name: t(lang, `hub.${action}`) })).toBeVisible();
+  }
+});
+
+it("uses only the current Topics snapshot for the Spanish Fern figures", () => {
+  const view = (fixture, theme) => <LanguageProvider lang="es">
+    <WorkspaceThemeContext.Provider value={theme}><ProductHubView data={fixture} /></WorkspaceThemeContext.Provider>
+  </LanguageProvider>;
+  const { rerender } = render(view(data, "union-ground"));
+  const figures = screen.getByLabelText(t("es", "hub.fern.figures"));
+  expect(within(figures).getByText(t("es", "hub.fern.spaces")).nextElementSibling).toHaveTextContent("1");
+  expect(within(figures).getByText(t("es", "hub.fern.threads")).nextElementSibling).toHaveTextContent("1");
+  rerender(view({ ...data, product: { ...product, spaces: [] } }, "union-ground"));
+  expect(screen.queryByLabelText(t("es", "hub.fern.figures"))).not.toBeInTheDocument();
+  // Proxy takes Fern's figures too (record 12758 area 12); only the plain
+  // surface, with no workspace theme, leaves them out.
+  rerender(view(data, null));
+  expect(screen.queryByLabelText(t("es", "hub.fern.figures"))).not.toBeInTheDocument();
+});
+
 describe("product thread workflow", () => {
+  it.each([
+    ["en", "Across all spaces, these lists include up to 200 of the most recently updated threads you can see."],
+    ["es", "Entre todos los espacios, estas listas incluyen hasta 200 de los hilos que puedes ver con las actualizaciones más recientes."],
+  ])("explains the shared thread window above the space lists (%s)", (lang, copy) => {
+    const spaces = [...product.spaces, {
+      id: "space-2", name: "Safety", visibility: "chapter", threads: [{ ...thread, id: "thread-2", title: "Safety walk" }],
+    }];
+    wrap(<ProductHubView data={{ ...data, roles: [], product: { ...product, spaces, chapterThreadLimit: 200 } }} />, lang);
+    const note = screen.getByText(copy);
+    expect(note).toBeVisible();
+    expect(note).toHaveAttribute("role", "status");
+    expect(note.compareDocumentPosition(screen.getByRole("button", { name: /Overtime scheduling/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note.compareDocumentPosition(screen.getByRole("button", { name: /Safety walk/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.tab.library") }));
+    expect(note).not.toBeInTheDocument();
+  });
+
+  it("omits the thread window note when there are no spaces", () => {
+    wrap(<ProductHubView data={{ ...data, product: { ...product, spaces: [], chapterThreadLimit: 200 } }} />);
+    expect(screen.getByText(t("en", "hub.emptySpaces"))).toBeVisible();
+    expect(screen.queryByText(/Across all spaces/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Ongoing conversations", "Next", "Previous"],
+    ["es", "Conversaciones en curso", "Siguiente", "Anterior"],
+  ])("pages spaces and their topics independently (%s)", async (lang, spacesLabel, next, previous) => {
+    const topics = Array.from({ length: 7 }, (_, index) => ({
+      ...thread, id: `topic-${index + 1}`, title: `Topic ${index + 1}`,
+    }));
+    const spaces = Array.from({ length: 5 }, (_, index) => ({
+      id: `space-${index + 1}`,
+      name: `Space ${index + 1}`,
+      visibility: "chapter",
+      threads: index === 0 ? topics : [{ ...thread, id: `tail-${index}`, title: `Other topic ${index + 1}` }],
+    }));
+    wrap(<ProductHubView data={{ ...data, roles: [], product: { ...product, spaces } }} />, lang);
+    expect(screen.queryByText("Space 5")).not.toBeInTheDocument();
+    const firstSpace = within(screen.getByText("Space 1").closest("article"));
+    expect(firstSpace.getAllByRole("button", { name: /^Topic / })).toHaveLength(6);
+    expect(firstSpace.queryByRole("button", { name: /^Topic 7/ })).not.toBeInTheDocument();
+
+    const topicsPager = within(firstSpace.getByRole("navigation", { name: "Space 1" }));
+    fireEvent.click(topicsPager.getByRole("button", { name: next }));
+    fireEvent.click(firstSpace.getByRole("button", { name: /^Topic 7/ }));
+    expect(screen.getByRole("dialog", { name: /Topic 7/ })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    const spacesPager = within(await screen.findByRole("navigation", { name: spacesLabel }));
+    fireEvent.click(spacesPager.getByRole("button", { name: next }));
+    expect(screen.getByText("Space 5")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Other topic 5/ })).toBeInTheDocument();
+    expect(screen.queryByText("Space 1")).not.toBeInTheDocument();
+    fireEvent.click(spacesPager.getByRole("button", { name: previous }));
+    expect(screen.getByText("Space 1")).toBeInTheDocument();
+  });
+
   it("preserves an organization-wide preview space when staff edit it", async () => {
     const onUpdateSpace = vi.fn().mockResolvedValue({});
     const organizationSpace = {
@@ -476,6 +1082,27 @@ describe("intake onward path", () => {
     await waitFor(() => expect(onTriageIntake).toHaveBeenCalledWith("intake-1", { status: "triaged", assignedTo: "staff-2" }));
   });
 
+  it("shows a current owner outside a unit steward's units as kept, and Unassigned clears it (#12339)", async () => {
+    const onTriageIntake = vi.fn().mockResolvedValue({ ...intake, status: "triaged", assigned_to: null });
+    wrap(<ProductHubView
+      data={{ ...data, product: { ...product, intake: [{ ...intake, assigned_to: "other-unit-steward" }] }, intakeOwners: [{ id: "staff-2", fullName: "Second Steward", initials: "SS" }] }}
+      onCreateIntake={vi.fn()}
+      onTriageIntake={onTriageIntake}
+      onConvertIntake={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "Be heard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Triage report" }));
+    const owner = screen.getByLabelText("Owner");
+    expect(owner).toHaveValue("other-unit-steward");
+    expect(within(owner).getByRole("option", { selected: true })).toHaveTextContent("Current owner (outside your units)");
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "triaged" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save triage" }));
+    await waitFor(() => expect(onTriageIntake).toHaveBeenCalledWith("intake-1", { status: "triaged", assignedTo: "other-unit-steward" }));
+    fireEvent.change(owner, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save triage" }));
+    await waitFor(() => expect(onTriageIntake).toHaveBeenLastCalledWith("intake-1", { status: "triaged", assignedTo: null }));
+  });
+
   it("converts to a privacy-quiet task without asking for report text", async () => {
     const onConvertIntake = vi.fn().mockResolvedValue({ target: "task", targetId: "task-1" });
     wrap(<ProductHubView
@@ -561,6 +1188,28 @@ describe("chapter Compass knowledge", () => {
     verifiedAt: "2026-08-12T12:00:00Z",
   };
 
+  it.each([
+    ["en", "Library", ["Published", "Draft", "Retired", "legacy"]],
+    ["es", "Biblioteca", ["Publicada", "Borrador", "Retirada", "legacy"]],
+  ])("labels Compass source statuses in the %s Library", (lang, library, labels) => {
+    const articles = ["published", "draft", "retired", "legacy"].map((status, index) => ({
+      ...verifiedArticle, id: `source-${index}`, title: `Source fixture ${index}`, status,
+    }));
+    wrap(<ProductHubView data={{ ...data, product: { ...product, compassKnowledge: articles } }} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: library }));
+    for (const [index, label] of labels.entries()) {
+      const row = screen.getByRole("button", { name: new RegExp(articles[index].title) });
+      // Archived sources sit in their own collapsed group, out of the live list.
+      if (articles[index].status === "retired") {
+        expect(row.closest("details")).not.toBeNull();
+        expect(within(row).getByText(label)).toBeInTheDocument();
+      } else {
+        expect(row.closest("details")).toBeNull();
+        expect(within(row).getByText(label)).toBeVisible();
+      }
+    }
+  });
+
   it.each(["steward", "coordinator", "advisor", "admin", "vp"])(
     "offers the chapter knowledge editor to the %s hat",
     (role) => {
@@ -602,9 +1251,13 @@ describe("chapter Compass knowledge", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "published" } });
 
     const save = screen.getByRole("button", { name: "Publish verified source" });
-    expect(save).toBeDisabled();
+    // Blocked with a stated reason (visible-control honesty rule (a)).
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveAccessibleDescription("Confirm that you verified this source before publishing it.");
+    fireEvent.click(save);
+    expect(onSaveKnowledge).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox", { name: /I verified this source/ }));
-    expect(save).toBeEnabled();
+    expect(save).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(save);
 
     await waitFor(() => expect(onSaveKnowledge).toHaveBeenCalledWith({
@@ -632,14 +1285,119 @@ describe("chapter Compass knowledge", () => {
     fireEvent.click(screen.getByRole("button", { name: /Verified overtime source/ }));
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Verified overtime source");
     expect(screen.getByRole("textbox", { name: "Keywords" })).toHaveValue("overtime, schedule");
-    fireEvent.click(screen.getByRole("button", { name: "Retire source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive source" }));
     await waitFor(() => expect(onRetireKnowledge).toHaveBeenCalledWith("kb-1", "chapter-1"));
-    expect(confirm).toHaveBeenCalledWith("Retire this source? Workers will no longer receive it in Guide answers.");
+    expect(confirm).toHaveBeenCalledWith("Archive this source? It will stop appearing in Guide answers. Restore it as a draft from Archived sources in the campaign library.");
     confirm.mockRestore();
+  });
+
+  // #11120 (#12222): a chapter-only steward can archive a
+  // source without the organization-wide Knowledge workspace, so the Library
+  // itself keeps the way back, and it restores only as a draft.
+  it.each([
+    ["en", "Library", "Archived sources (1)", "Restore as draft"],
+    ["es", "Biblioteca", "Fuentes archivadas (1)", "Restaurar como borrador"],
+  ])("lets a chapter-only steward restore an archived source as a draft in %s", async (lang, library, archivedLabel, restoreLabel) => {
+    const onSaveKnowledge = vi.fn().mockResolvedValue({});
+    const archived = { ...verifiedArticle, id: "kb-9", title: "Archived overtime source", status: "retired", version: 3, verifiedBy: null, verifiedAt: null };
+    wrap(<ProductHubView
+      data={{ ...data, product: { ...product, compassKnowledge: [verifiedArticle, archived] } }}
+      knowledgeStaffAccess={false}
+      onSaveKnowledge={onSaveKnowledge}
+      onRetireKnowledge={vi.fn()}
+    />, lang);
+    fireEvent.click(screen.getByRole("button", { name: library }));
+    const group = screen.getByText(archivedLabel).closest("details");
+    expect(group).not.toBeNull();
+    expect(within(group).queryByRole("button", { name: /Verified overtime source/ })).not.toBeInTheDocument();
+    fireEvent.click(within(group).getByRole("button", { name: /Archived overtime source/ }));
+    expect(screen.queryByRole("combobox", { name: /Status|Estado/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Archive source|Archivar fuente/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: restoreLabel }));
+    await waitFor(() => expect(onSaveKnowledge).toHaveBeenCalledWith(expect.objectContaining({
+      articleId: "kb-9", chapterId: "chapter-1", status: "draft", confirmVerified: false,
+    })));
+  });
+
+  // Fault 6 of the member grade of December 24, 2026: a member saw 24 guides
+  // and could open none of them, while Search opened every one.
+  it.each([["en", "Library"], ["es", "Biblioteca"]])("lets a member read a published guide, and only read it (%s)", async (lang, library) => {
+    const draft = { ...verifiedArticle, id: "kb-2", title: "Unfinished source", body: "Not checked yet.", status: "draft" };
+    wrap(<ProductHubView data={{ ...data, roles: [], product: { ...product, compassKnowledge: [verifiedArticle, draft] } }} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: library }));
+    expect(screen.queryByText(verifiedArticle.body)).toBeNull();
+    const row = screen.getByRole("button", { name: /Verified overtime source/ });
+    row.focus();
+    fireEvent.click(row);
+    const reader = screen.getByRole("dialog", { name: "Verified overtime source" });
+    expect(within(reader).getByText(verifiedArticle.body)).toBeVisible();
+    expect(within(reader).queryByRole("textbox")).toBeNull();
+    expect(within(reader).queryByRole("combobox")).toBeNull();
+    expect(within(reader).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(reader).getByRole("button"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(row).toHaveFocus();
+    // Text that is not published stays closed, whoever put it in the list.
+    expect(screen.queryByRole("button", { name: /Unfinished source/ })).toBeNull();
+  });
+
+  it("keeps archived sources out of a member's Library", () => {
+    const archived = { ...verifiedArticle, id: "kb-9", title: "Archived overtime source", status: "retired" };
+    wrap(<ProductHubView data={{ ...data, roles: [], product: { ...product, compassKnowledge: [verifiedArticle, archived] } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    expect(screen.queryByText(/Archived sources/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Archived overtime source")).not.toBeInTheDocument();
   });
 });
 
 describe("member data lifecycle", () => {
+  it.each([
+    ["en", "Data rights", "Get a copy of your data", "Download a private copy of your account and worker activity. The file leaves out your sign-in credentials and other workers’ addresses."],
+    ["es", "Derechos sobre los datos", "Obtén una copia de tus datos", "Descarga una copia privada de tu cuenta y tu actividad como trabajador. El archivo no incluye tus credenciales de inicio de sesión ni las direcciones de otros trabajadores."],
+  ])("describes what the account download contains in %s", (lang, tab, heading, description) => {
+    wrap(<ProductHubView data={{ ...data, roles: [] }} onGenerateDataExport={vi.fn()} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    const card = screen.getByRole("heading", { name: heading }).closest("article");
+    expect(within(card).getByText(description)).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Data rights", "Download demo data", "Try a download with information from the demo profile. It doesn’t use data from a real account."],
+    ["es", "Derechos sobre los datos", "Descargar datos de demostración", "Prueba una descarga con datos del perfil de demostración. No usa datos de una cuenta real."],
+  ])("explains that the download uses only demo data in %s", async (lang, tab, button, description) => {
+    const onGenerateDataExport = vi.fn().mockResolvedValue({ downloaded: true, samplePreview: true });
+    wrap(<ProductHubView preview data={{ ...data, roles: [] }} onGenerateDataExport={onGenerateDataExport} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    const download = screen.getByRole("button", { name: button });
+    expect(within(download.closest("article")).getByText(description)).toBeVisible();
+    fireEvent.click(download);
+    await waitFor(() => expect(onGenerateDataExport).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ["en", "Data rights", "Download my data", "We couldn’t prepare your download. Try again and complete two-step verification if asked."],
+    ["es", "Derechos sobre los datos", "Descargar mis datos", "No pudimos preparar tu descarga. Inténtalo de nuevo y completa la verificación en dos pasos si se solicita."],
+  ])("gives a clear next step when the download fails in %s", async (lang, tab, button, message) => {
+    const onGenerateDataExport = vi.fn().mockRejectedValue(new Error("network down"));
+    wrap(<ProductHubView data={{ ...data, roles: [] }} onGenerateDataExport={onGenerateDataExport} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
+  it.each([
+    ["en", "Data rights", "Download demo data", "We couldn’t download the demo data. Try again."],
+    ["es", "Derechos sobre los datos", "Descargar datos de demostración", "No pudimos descargar los datos de demostración. Inténtalo de nuevo."],
+  ])("offers a retry without two-step verification when the demo download fails in %s", async (lang, tab, button, message) => {
+    const onGenerateDataExport = vi.fn().mockRejectedValue(new Error("local download failed"));
+    wrap(<ProductHubView preview data={{ ...data, roles: [] }} onGenerateDataExport={onGenerateDataExport} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+    const download = screen.getByRole("button", { name: button });
+    fireEvent.click(download);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(download).toBeEnabled();
+  });
+
   // Record 8435, slice 8: Download my data keeps focus while it exports, and
   // two presses in one tick export once.
   function showLifecycle() {
@@ -706,7 +1464,9 @@ describe("member data lifecycle", () => {
     />);
     fireEvent.click(screen.getByRole("button", { name: "Data rights" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
-    expect(screen.getByText(/Campaign-authored records remain with the campaign/)).toBeInTheDocument();
+    // #15744: said before the confirm step.
+    expect(screen.getByText("We may tell your committee members and your campaign's leaders, such as its campaign chair, campaign lead and Admin, by name, that you deleted your account. Your name leaves that notice after 30 days.")).toBeVisible();
+    expect(screen.getByText(/Your name is removed from your posts in campaign threads\. It stays on issues you handled for other workers/)).toBeInTheDocument();
     const submit = screen.getByRole("button", { name: "Permanently delete my account" });
     expect(submit).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(screen.getByRole("textbox", { name: /Type DELETE MY ACCOUNT/ }), { target: { value: "DELETE MY ACCOUNT" } });
@@ -771,6 +1531,7 @@ describe("member data lifecycle", () => {
     const dialog = screen.getByRole("dialog", { name: "Permanently delete your account" });
     const layer = dialog.closest(".sg-detail-layer");
     await waitFor(() => expect(layer).toHaveAttribute("data-state", "open"));
+    expect(within(dialog).getByText("If a preservation order covers a conversation, it stays without your name.")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
     await act(async () => { await Promise.resolve(); });
     expect(layer).toHaveAttribute("data-state", "open");
@@ -831,7 +1592,7 @@ describe("member data lifecycle", () => {
     },
     {
       lang: "es",
-      tab: "Derechos de datos",
+      tab: "Derechos sobre los datos",
       open: "Eliminar mi cuenta",
       confirmation: /Escribe DELETE MY ACCOUNT/,
       submit: "Eliminar mi cuenta permanentemente",
@@ -877,7 +1638,7 @@ describe("member data lifecycle", () => {
       onGenerateDataExport={vi.fn()}
       onDeleteAccount={vi.fn()}
     />, "es");
-    fireEvent.click(screen.getByRole("button", { name: "Derechos de datos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Derechos sobre los datos" }));
     expect(screen.getByRole("button", { name: "Descargar mis datos" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Eliminar mi cuenta" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Calendario de retención" })).toHaveAttribute("href", "/retention");
@@ -1355,14 +2116,37 @@ describe("pending deletion replacement protection", () => {
 });
 
 describe("hub dialog enum options and list rows follow the catalogue", () => {
+  it.each([
+    ["es", ["Creó el espacio", "Moderación", "Trabajador"]],
+    ["en", ["Creator", "Moderator", "Worker"]],
+  ])("shows private-space member roles in %s", async (lang, labels) => {
+    const privateSpace = { ...product.spaces[0], visibility: "private", name: "Bargaining team" };
+    const onListSpaceMembers = vi.fn().mockResolvedValue([
+      { userId: "user-1", fullName: "Carmen Díaz", role: "creator" },
+      { userId: "user-2", fullName: "Ellis Morgan", role: "moderator" },
+      { userId: "user-3", fullName: "Rosa León", role: "member" },
+    ]);
+    wrap(<ProductHubView
+      data={{ ...data, product: { ...product, spaces: [privateSpace] } }}
+      onListSpaceMembers={onListSpaceMembers}
+    />, lang);
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "hub.manageMembers") }));
+    const dialog = within(screen.getByRole("dialog", { name: "Bargaining team" }));
+    expect(await dialog.findByText(`Carmen Díaz · ${labels[0]}`)).toBeVisible();
+    expect(dialog.getByText(`Ellis Morgan · ${labels[1]}`)).toBeVisible();
+    expect(dialog.getByText(`Rosa León · ${labels[2]}`)).toBeVisible();
+    expect(dialog.getAllByRole("button", { name: t(lang, "hub.removeMember") })).toHaveLength(2);
+  });
+
   // UX-UG-WEB-HUB-DIALOG-OPTIONS-AND-LIST-ENUMS-ENGLISH-ONLY-20260920:
   // the six create/edit dialogs used to ship literal English <option> text
   // while list rows echoed raw enum values. Same maps drive both surfaces.
-  function renderStaffHub(productOverrides = {}, lang = "es") {
+  function renderStaffHub(productOverrides = {}, lang = "es", roles = data.roles) {
     return wrap(
       <ProductHubView
         data={{
           ...data,
+          roles,
           product: {
             ...product,
             partnerOrgs: [{ id: "org-1", name: "Local 100", city: "Boston", state: "MA" }],
@@ -1460,8 +2244,14 @@ describe("hub dialog enum options and list rows follow the catalogue", () => {
     ]);
   });
 
+  it("offers Start handshake to the chapter Admin only (#14816)", () => {
+    renderStaffHub({}, "es", ["steward", "vp"]);
+    fireEvent.click(screen.getByRole("button", { name: catalogue.es["hub.tab.partners"] }));
+    expect(screen.queryByRole("button", { name: catalogue.es["hub.newHandshake"] })).toBeNull();
+  });
+
   it("HandshakeDialog placeholder and data-scope options are Spanish with unchanged values", () => {
-    renderStaffHub();
+    renderStaffHub({}, "es", ["admin"]);
     fireEvent.click(screen.getByRole("button", { name: catalogue.es["hub.tab.partners"] }));
     fireEvent.click(screen.getByRole("button", { name: catalogue.es["hub.newHandshake"] }));
     const partner = optionSnapshot(catalogue.es["hub.partner"]);
@@ -1511,13 +2301,13 @@ describe("hub dialog enum options and list rows follow the catalogue", () => {
     });
 
     expect(screen.getByText(catalogue.es["hub.visibility.chapter"])).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`${catalogue.es["hub.kind.issue"]} ·`))).toBeInTheDocument();
+    expect(screen.getAllByText(new RegExp(`^${catalogue.es["hub.kind.issue"]}`), { selector: ".hub2-rowbtn__meta" }).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: catalogue.es["hub.tab.voice"] }));
     expect(screen.getByText(new RegExp(`${catalogue.es["hub.category.workplace_issue"]} ·`))).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: catalogue.es["hub.tab.library"] }));
-    expect(screen.getByText(catalogue.es["hub.documentType.contract"])).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^${catalogue.es["hub.documentType.contract"]} ·`))).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: catalogue.es["hub.tab.record"] }));
     expect(screen.getByText(catalogue.es["records.type.minutes"])).toBeInTheDocument();
@@ -1552,7 +2342,7 @@ describe("hub dialog enum options and list rows follow the catalogue", () => {
     });
 
     expect(screen.getByText("mystery_scope")).toBeInTheDocument();
-    expect(screen.getByText(/not_a_kind ·/)).toBeInTheDocument();
+    expect(screen.getAllByText(/^not_a_kind/, { selector: ".hub2-rowbtn__meta" }).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/\bhub\./);
     expect(document.body.textContent).not.toMatch(/\brecords\./);
 
@@ -1568,7 +2358,10 @@ describe("public legal pages", () => {
     wrap(<LegalView page="privacy" />, "es");
     expect(screen.getByRole("heading", { name: "Privacidad" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Qué guarda esta vista previa" })).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Información legal" })).toBeInTheDocument();
+    // The footer's link navigation, in Spanish; the page's own row of the same
+    // links above the footer is gone (#9539 C-15).
+    expect(screen.getByRole("navigation", { name: "Enlaces del sitio" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Información legal" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "En esta página" }).querySelector('a[href="#legal-contact"]')).toHaveTextContent("Contacta a Union Ground");
     expect(screen.getAllByText(/Todavía no se publica ninguna dirección\./).length).toBeGreaterThan(0);
     expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
@@ -1583,14 +2376,13 @@ describe("public legal pages", () => {
   it("publishes the account retention schedule bilingually", () => {
     const { unmount } = wrap(<LegalView page="retention" />);
     expect(screen.getByRole("heading", { name: "Data retention schedule" })).toBeInTheDocument();
-    // The page's own legal navigation, in main; the site's shared header and
-    // footer link About too.
-    expect(within(screen.getByRole("main")).getByRole("link", { name: "About" })).toHaveAttribute("href", "/about");
+    // The site's shared header and footer link About (#9539 C-15).
+    expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "About" })).toHaveAttribute("href", "/about");
     expect(screen.getByText(/No campaign records are stored on a server in this preview\./i)).toBeInTheDocument();
     expect(screen.getByText(/Preferences and tour state stay in this browser's storage/i)).toBeInTheDocument();
     unmount();
     wrap(<LegalView page="retention" />, "es");
-    expect(within(screen.getByRole("main")).getByRole("link", { name: "Quiénes somos" })).toHaveAttribute("href", "/about");
+    expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "Quiénes somos" })).toHaveAttribute("href", "/about");
     expect(screen.getByRole("heading", { name: "Calendario de retención de datos" })).toBeInTheDocument();
     expect(screen.getByText(/En esta vista previa no se guardan registros de campaña en ningún servidor\./i)).toBeInTheDocument();
   });
@@ -1710,6 +2502,20 @@ describe("chapter handshake turn", () => {
     ...data,
     member: { ...data.member, chapterId },
     product: { ...product, handshakes: [requested] },
+  });
+  // UX-UG-PRESIDENT-VOTES-PARTNERS-AND-FOCUS-20261224.
+  it("names the chapter that asked to the one that received, and who shared a document", () => {
+    const row = { ...requested, union_orgs: { name: "Local 200" }, requesting_chapter: { name: "Local 100" } };
+    const own = { id: "doc-own", chapter_id: "chapter-2", title: "Our contract", document_type: "contract", version: 1, status: "published" };
+    const documents = [own, { ...own, id: "doc-theirs", chapter_id: "chapter-1", title: "Their guide", chapters: { name: "Local 100" } }, { ...own, id: "doc-unknown", chapter_id: "chapter-9", title: "Unnamed guide" }];
+    wrap(<ProductHubView data={{ ...asChapter("chapter-2"), product: { ...product, documents, handshakes: [row] } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Partners" }));
+    expect(screen.getByText(/^Local 100 · /)).toBeInTheDocument();
+    expect(screen.queryByText(/^Local 200 · /)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    expect(screen.getByRole("button", { name: /Their guide/ })).toHaveTextContent("Shared by Local 100");
+    expect(screen.getByRole("button", { name: /Unnamed guide/ })).toHaveTextContent("Shared by another campaign");
+    expect(screen.getByRole("button", { name: /Our contract/ })).not.toHaveTextContent("Shared by");
   });
   // Record 8435, slice 9: one status write runs at a time, so every status
   // button reads pending while one runs, and the lock ends where busy does.

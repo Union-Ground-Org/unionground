@@ -9,7 +9,7 @@ function view(overrides={},lang="en"){const props={data:{member:{id:"u1",initial
 function openDocumentEditor(title){fireEvent.click(screen.getByRole("button",{name:"Library"}));fireEvent.click(screen.getByRole("button",{name:title}));fireEvent.click(screen.getByRole("button",{name:"Edit"}));}
 describe("published content lifecycle UI",()=>{
   it("edits and archives a space for a publishing hat",async()=>{const p=view();fireEvent.click(screen.getByRole("button",{name:"Edit"}));fireEvent.change(screen.getByRole("textbox",{name:"Name"}),{target:{value:"Member organizing"}});fireEvent.click(screen.getByRole("button",{name:"Save"}));await waitFor(()=>expect(p.onUpdateSpace).toHaveBeenCalledWith("s1",expect.objectContaining({name:"Member organizing"}),false));});
-  it("re-publishes a document as an explicit new version action",async()=>{const p=view();fireEvent.click(screen.getByRole("button",{name:"Library"}));fireEvent.click(screen.getByRole("button",{name:/Policy/}));fireEvent.click(screen.getByRole("button",{name:"Edit"}));fireEvent.click(screen.getByRole("button",{name:"Publish new version"}));await waitFor(()=>expect(p.onUpdateDocument).toHaveBeenCalledWith("d1",expect.objectContaining({title:"Policy"}),"republish"));});
+  it("re-publishes a document as an explicit new version action",async()=>{const p=view();fireEvent.click(screen.getByRole("button",{name:"Library"}));fireEvent.click(screen.getByRole("button",{name:/^Policy./}));fireEvent.click(screen.getByRole("button",{name:"Edit"}));fireEvent.click(screen.getByRole("button",{name:"Publish new version"}));await waitFor(()=>expect(p.onUpdateDocument).toHaveBeenCalledWith("d1",expect.objectContaining({title:"Policy"}),"republish"));});
   it("archives a record only after explicit confirmation",async()=>{const p=view();fireEvent.click(screen.getByRole("button",{name:"The record"}));fireEvent.click(screen.getByRole("button",{name:"Edit"}));fireEvent.click(screen.getByRole("button",{name:"Archive"}));expect(p.onUpdateRecord).not.toHaveBeenCalled();fireEvent.click(screen.getByRole("button",{name:"Confirm archive"}));await waitFor(()=>expect(p.onUpdateRecord).toHaveBeenCalledWith("r1",expect.objectContaining({title:"Decision"}),true));});
   it("does not expose lifecycle controls to a member",()=>{view({data:{member:{id:"u1",initials:"U"},roles:[],product}});expect(screen.queryByRole("button",{name:"Edit"})).not.toBeInTheDocument();});
 });
@@ -22,7 +22,7 @@ describe("published content lifecycle UI",()=>{
 describe("published document editing is never silent",()=>{
   it("offers a published document only the versioned exits, with no plain save",()=>{
     view();
-    openDocumentEditor(/Policy/);
+    openDocumentEditor(/^Policy./);
     expect(screen.queryByRole("button",{name:"Save"})).not.toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Publish new version"})).toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Archive"})).toBeInTheDocument();
@@ -33,7 +33,7 @@ describe("published document editing is never silent",()=>{
     // Removing the button is not enough on its own: a form still submits
     // implicitly, so the handler has to refuse as well.
     const p=view();
-    openDocumentEditor(/Policy/);
+    openDocumentEditor(/^Policy./);
     fireEvent.submit(document.querySelector("form.stack-form"));
     await Promise.resolve();
     expect(p.onUpdateDocument).not.toHaveBeenCalled();
@@ -73,16 +73,30 @@ describe("published document editing is never silent",()=>{
   });
 
   it("still surfaces an unrelated save failure unchanged",async()=>{
-    // Only 55000 is remapped to the published-lock sentence. Any other code
-    // must not inherit that explanation, and the dialog must not paint the
-    // driver's English either — catalogue copy is the remaining fallback.
-    const p=view({onUpdateDocument:vi.fn().mockRejectedValue(Object.assign(new Error("Update document: chapter required"),{code:"42501"}))});
+    // Only 55000 is remapped to the published-lock sentence (and 22023/42501
+    // close the stale/unauthorized editor). Any ordinary failure code must not
+    // inherit those explanations, and the dialog must stay open without painting
+    // the driver's English — catalogue copy is the remaining fallback.
+    const p=view({onUpdateDocument:vi.fn().mockRejectedValue(Object.assign(new Error("Update document: chapter required"),{code:"P0001"}))});
     openDocumentEditor(/Steward guide/);
     fireEvent.click(screen.getByRole("button",{name:"Save"}));
     const alert=await screen.findByRole("alert");
     expect(alert).toHaveTextContent(t("en","hub.saveFailed"));
     expect(alert).not.toHaveTextContent(t("en","hub.publishedSaveBlocked"));
     expect(alert).not.toHaveTextContent("chapter required");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(p.onUpdateDocument).toHaveBeenCalled();
+  });
+
+  it("closes the editor and announces permission copy on a 42501 refusal",async()=>{
+    const p=view({onUpdateDocument:vi.fn().mockRejectedValue(Object.assign(new Error("Update document: permission denied"),{code:"42501"}))});
+    openDocumentEditor(/Steward guide/);
+    fireEvent.click(screen.getByRole("button",{name:"Save"}));
+    await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const alert=await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(t("en","hub.documentClosedPermission"));
+    expect(alert).not.toHaveTextContent(t("en","hub.publishedSaveBlocked"));
+    expect(alert).not.toHaveTextContent("permission denied");
     expect(p.onUpdateDocument).toHaveBeenCalled();
   });
 
@@ -104,7 +118,7 @@ describe("published document editing is never silent",()=>{
   it("shows catalogue copy when republish is refused under es",async()=>{
     const p=view({onUpdateDocument:vi.fn().mockRejectedValue(new Error('new row violates row-level security policy for table "chapter_spaces"'))},"es");
     fireEvent.click(screen.getByRole("button",{name:t("es","hub.tab.library")}));
-    fireEvent.click(screen.getByRole("button",{name:/Policy/}));
+    fireEvent.click(screen.getByRole("button",{name:/^Policy./}));
     fireEvent.click(screen.getByRole("button",{name:t("es","hub.edit")}));
     fireEvent.click(screen.getByRole("button",{name:t("es","hub.republish")}));
     const alert=await screen.findByRole("alert");
@@ -116,7 +130,7 @@ describe("published document editing is never silent",()=>{
   it("explains the published lock in Spanish too",()=>{
     view({},"es");
     fireEvent.click(screen.getByRole("button",{name:"Biblioteca"}));
-    fireEvent.click(screen.getByRole("button",{name:/Policy/}));
+    fireEvent.click(screen.getByRole("button",{name:/^Policy./}));
     fireEvent.click(screen.getByRole("button",{name:"Editar"}));
     expect(screen.queryByRole("button",{name:"Guardar"})).not.toBeInTheDocument();
     expect(screen.getByText(/no se puede editar en silencio/)).toBeInTheDocument();

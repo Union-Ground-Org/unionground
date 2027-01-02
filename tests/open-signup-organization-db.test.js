@@ -63,9 +63,10 @@ live('1. a confirmed no-factor aal1 account creates exactly the seven shell rows
     expect((await c.query('select chapter_id from public.member_profiles where id=$1', [who.user])).rows[0].chapter_id).toBe(created.chapterId);
     expect((await c.query('select count(*)::int as n from public.dues_member_subjects where organization_id=$1 and user_id=$2', [created.organizationId, who.user])).rows[0].n).toBe(1);
     const ledger = (await c.query('select domain, action, actor_user_id, entity_type, entity_id, idempotency_key, metadata from public.organization_audit_ledger where organization_id=$1', [created.organizationId])).rows;
+    const storedKey = (await c.query("select storage_key as key from private.scoped_operation_keys where namespace='organization-self-create' and scope_key=$1::text and request_key=$2::uuid", [who.user, key])).rows[0].key;
     expect(ledger).toEqual([{
       domain: 'administration', action: 'create', actor_user_id: who.user, entity_type: 'organization',
-      entity_id: created.organizationId, idempotency_key: key,
+      entity_id: created.organizationId, idempotency_key: storedKey,
       metadata: { organizationId: created.organizationId, chapterId: created.chapterId, userId: who.user, status: 'unverified' },
     }]);
     expect(JSON.stringify(ledger)).not.toContain(name);
@@ -91,25 +92,32 @@ live('2. the same key replayed by the same account returns the same ids and writ
 });
 
 
-live('3. the same key from another account is refused as reused', async () => {
+live('3. another account may use the same key while an own key spent on another operation is refused', async () => {
   await withClient(async (c) => {
     const first = await account(c);
     await as(c, first);
     const key = randomUUID();
-    expect((await createOrg(c, `Example Workers Local 1 ${tag()}`, key)).status).toBe('created');
+    const firstCreated = await createOrg(c, `Example Workers Local 1 ${tag()}`, key);
+    expect(firstCreated.status).toBe('created');
+    const before = (await c.query('select * from public.organization_audit_ledger where organization_id=$1', [firstCreated.organizationId])).rows;
     const second = await account(c);
     await as(c, second);
-    await expectRefusal(createOrg(c, `Example Workers Local 1 ${tag()}`, key), '22023', 'idempotency key reused');
-    // A key already spent on another ledger event is not a replay either.
+    const secondCreated = await createOrg(c, `Example Workers Local 1 ${tag()}`, key);
+    expect(secondCreated.status).toBe('created');
+    expect(secondCreated.organizationId).not.toBe(firstCreated.organizationId);
+    expect((await c.query('select * from public.organization_audit_ledger where organization_id=$1', [firstCreated.organizationId])).rows).toEqual(before);
+    // A key the caller spent on another ledger event is not a replay either.
     const other = await verifiedOrg(c);
+    const third = await account(c);
+    await as(c, third);
     const foreignKey = randomUUID();
     await c.query(
       `insert into public.organization_audit_ledger(organization_id,domain,event_type,action,actor_user_id,entity_type,entity_id,idempotency_key)
        values ($1,'administration','organization_catalog_placement_changed','update',$2,'organization',$3,$4)`,
-      [other.org, second.user, other.org, foreignKey],
+      [other.org, third.user, other.org, foreignKey],
     );
     await expectRefusal(createOrg(c, `Example Workers Local 1 ${tag()}`, foreignKey), '22023', 'idempotency key reused');
-    expect((await c.query('select count(*)::int as n from public.organizations where created_by=$1', [second.user])).rows[0].n).toBe(0);
+    expect((await c.query('select count(*)::int as n from public.organizations where created_by=$1', [third.user])).rows[0].n).toBe(0);
   });
 });
 
@@ -386,8 +394,8 @@ live('17. G3: partnered coordination records need both organizations verified', 
     const shell = await unverifiedOrg(c);
     const verified = await verifiedOrg(c);
     const second = await verifiedOrg(c);
-    // A partner must be one the caller can already see (#8365,
-    // an owner decision): the second organization is listed in the
+    // A partner must be one the caller can already see (#8365):
+    // the second organization is listed in the
     // network directory.
     await c.query("insert into public.organization_network_directory_profiles(organization_id,display_name,visibility,contact_mode) values ($1,$2,'directory','disabled')", [second.org, second.name]);
     await as(c, shell.admin);
@@ -492,14 +500,18 @@ live('22. G8: an unverified organization cannot start a Stripe connection', asyn
   await withClient(async (c) => {
     const shell = await unverifiedOrg(c);
     const verified = await verifiedOrg(c);
-    const save = (org, requester) => rpc(c, 'public.save_dues_stripe_oauth_state($1,$2,$3,$4,$5,$6,$7)', [
+    const save = (org, requester, redirect = 'https://unionground.org/api/dues-stripe-connect') => rpc(c, 'public.save_dues_stripe_oauth_state($1,$2,$3,$4,$5,$6,$7)', [
       sha256(`state-${randomUUID()}`), org, requester, 'admin', sha256(`browser-${randomUUID()}`),
-      'https://demo.example.com/api/dues-stripe-connect', new Date(Date.now() + 5 * 60 * 1000),
+      redirect, new Date(Date.now() + 5 * 60 * 1000),
     ], 'service_role');
     await asServiceRole(c);
     await expectRefusal(save(shell.org, shell.admin.user), '42501', VERIFICATION);
     await save(verified.org, verified.admin.user);
     expect((await c.query('select count(*)::int as n from private.dues_stripe_oauth_states where organization_id = $1', [verified.org])).rows[0].n).toBe(1);
+    // The demo's callback in this edition is demo.example.com; any other address is refused.
+    await save(verified.org, verified.admin.user, 'https://demo.example.com/api/dues-stripe-connect');
+    await expectRefusal(save(verified.org, verified.admin.user, 'https://another.example.com/api/dues-stripe-connect'), '22023', 'invalid dues Stripe state');
+    expect((await c.query('select count(*)::int as n from private.dues_stripe_oauth_states where organization_id = $1', [verified.org])).rows[0].n).toBe(2);
     await c.query("select set_config('request.jwt.claims','',true)");
     await expectRefusal(owner(c, "insert into public.dues_provider_connections(organization_id,provider,state) values ($1,'stripe_dues','pending')", [shell.org]), '42501', VERIFICATION);
     expect((await owner(c, "insert into public.dues_provider_connections(organization_id,provider,state) values ($1,'stripe_dues','pending')", [verified.org])).rowCount).toBe(1);

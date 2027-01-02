@@ -1,0 +1,25 @@
+/* Removing and reporting a channel post. One column that wraps at
+   320 px and at the largest text; every control is at least 44 px tall. */
+.channel-moderation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--card-2); color: var(--ink); }
+.channel-moderation :is(h3, h4).channel-moderation__title { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.channel-moderation h3.channel-moderation__title { font-size: 17px; }
+.channel-moderation__help { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.channel-moderation__label { font-weight: 700; font-size: 13px; }
+.channel-moderation__text { width: 100%; min-height: 72px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--input); color: var(--ink); font: inherit; }
+.channel-moderation__choices { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.channel-moderation__legend { padding: 0; font-weight: 700; font-size: 13px; }
+.channel-moderation__choice { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.channel-moderation__choice--row { flex-basis: 100%; }
+.channel-moderation__buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.channel-moderation__buttons > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.channel-moderation__buttons > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; }
+.channel-moderation__buttons .sg-button { padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
+.channel-moderation__failure { margin: 0; color: var(--destructive); overflow-wrap: anywhere; }
+.channel-moderation__removed { color: var(--muted-foreground); }
+.channel-moderation__removed time.channel-moderation__when { display: inline; color: inherit; font-size: inherit; opacity: 1; }
+.channel-moderation--list { margin: 0 0 16px; }
+.channel-moderation__reported, .channel-moderation__reports { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.channel-moderation__reports { gap: 4px; font-size: 13px; line-height: 1.5; }
+.channel-moderation__report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.channel-moderation__quote { margin: 0; padding: 8px 12px; border-inline-start: 3px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.channel-moderation__line { margin: 0; overflow-wrap: anywhere; }

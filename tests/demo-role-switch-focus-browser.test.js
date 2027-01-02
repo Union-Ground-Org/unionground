@@ -2,8 +2,9 @@
 // #9515: after a keyboard role switch on the demo host, focus lands on the new
 // desk's main region, named for the role. #7397's test only read App.jsx as
 // text; this runs the real App in Chromium (SAMPLE client and member load are
-// stand-ins). The interim /m page takes focus during the load, as any control
-// on it can; the desk must still get focus after.
+// stand-ins). Where the loading route paints an interim control, it takes
+// focus as a user can; the desk must still get focus after. A direct switch
+// with no interim content must also land on the named workspace.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
@@ -57,7 +58,7 @@ afterAll(async () => {
 
 const words = {
   en: { trigger: /^Switch role, current/, current: "Switch role, current: ", main: "Primary workspace: ", group: "Switch role", roles: { steward: "Committee", coordinator: "Campaign lead", admin: "Admin" } },
-  es: { trigger: /^Cambiar de rol, actual/, current: "Cambiar de rol, actual: ", main: "Espacio de trabajo principal: ", group: "Cambiar de rol", roles: { steward: "Comité", coordinator: "Liderazgo de campaña" } },
+  es: { trigger: /^Cambiar de rol, actual/, current: "Cambiar de rol, actual: ", main: "Espacio de trabajo principal: ", group: "Cambiar de rol", roles: { steward: "Comité", coordinator: "Líder de campaña" } },
 };
 
 it.each([
@@ -128,15 +129,21 @@ it.each([
     if (fails) await page.getByText("Could not switch roles. Try again.").waitFor();
     else await page.waitForURL(new RegExp(`/m/${to}`));
     const landed = fails ? from : to;
-    await page.locator("#main-content h1").waitFor();
-    await page.waitForTimeout(1500);
-    const focused = await page.evaluate(() => {
+    await page.locator("#main-content h1:visible").waitFor();
+    // Persona switches may keep their destination throughout the loading
+    // gate. The keyboard outcome is the committed desk taking focus, whether
+    // or not the observer above found an interim control to focus first.
+    await expect.poll(() => page.evaluate(() => {
       const node = document.activeElement;
+      window.__landedFocus = node;
       const box = node.getBoundingClientRect();
-      return { id: node.id, name: node.getAttribute("aria-label"), visible: box.height > 0 && box.top < innerHeight, scrollY, interim: window.__interimFocused };
-    });
-    expect({ ...focused, interim: fails || focused.interim }).toEqual({ id: "main-content", name: copy.main + copy.roles[landed], visible: true, scrollY: 0, interim: true });
+      return { id: node.id, name: node.getAttribute("aria-label"), visible: box.height > 0 && box.top < innerHeight, scrollY };
+    }), { timeout }).toEqual({ id: "main-content", name: copy.main + copy.roles[landed], visible: true, scrollY: 0 });
     if (width >= 1024) expect(await page.getByRole("button", { name: copy.current + copy.roles[landed] }).isVisible()).toBe(true);
+    // The poll passes the first time focus is right, so read it
+    // once more after the role-control check: focus that landed and was then
+    // taken away fails here.
+    expect(await page.evaluate(() => document.activeElement === window.__landedFocus && document.activeElement.id)).toBe("main-content");
   } finally {
     await context.close();
   }

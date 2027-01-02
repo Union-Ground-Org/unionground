@@ -1,18 +1,19 @@
 // BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110
 // (#7979): one case, one date, one label. A case due Nov 27 with a missed
 // procedure step deadline on Nov 8 shows "Step 1 deadline passed 1 day ago
-// (Nov 8)" in staff What to do next, on the member's My cases card and on
+// (Nov 8, 2026)" in staff What to do next, on the member's My cases card and on
 // member Home; a case without an earlier step deadline keeps today's output.
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextActionsPanel, nextActionTitle } from "../src/features/caseSignals/CaseSignals.jsx";
 import { WhatMattersNowCard } from "../src/features/memberHome/WhatMattersNowCard.jsx";
 import { calendarDaysUntil, rankWhatMattersNow } from "../src/features/memberHome/whatMattersNow.js";
-import { caseDeadlinePhrase, caseNextDeadline, deadlineDayText, sentenceStart, withNextDeadlines } from "../src/lib/caseNextDeadline.js";
+import { caseDeadlinePhrase, caseNextDeadline, currentNextDeadline, deadlineDayText, sentenceStart, withNextDeadlines } from "../src/lib/caseNextDeadline.js";
 import { caseSignalsT } from "../src/lib/i18n/caseSignals.js";
-import { catalogue } from "../src/lib/i18n.js";
+import { catalogue, t as translate } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { CasesView } from "../src/views/CasesView.jsx";
+import { normalizeNextActions } from "../src/features/caseSignals/model.js";
 
 // Nov 9, 2026, noon Eastern.
 const NOW = new Date("2026-11-09T17:00:00Z");
@@ -21,8 +22,8 @@ const REFERENCE = "GR-2026-14296";
 const MISSED_STEP = { case_id: "case-1", id: "d-1", label: "Step 1", due_at: "2026-11-09T04:59:59+00:00", status: "missed" };
 const LATER_STEP = { case_id: "case-1", id: "d-2", label: "Step 2", due_at: "2026-11-20T04:59:59+00:00", status: "active" };
 const SETTLED_STEP = { case_id: "case-1", id: "d-0", label: "Step 0", due_at: "2026-11-02T04:59:59+00:00", status: "met" };
-const PHRASE_EN = "Step 1 deadline passed 1 day ago (Nov 8)";
-const PHRASE_ES = "el plazo de Step 1 venció hace 1 día (8 nov)";
+const PHRASE_EN = "Step 1 deadline passed 1 day ago (Nov 8, 2026)";
+const PHRASE_ES = "el plazo de Paso 1 venció hace 1 día (8 nov 2026)";
 
 // The staff projection for this case (get_case_queue_next_actions, #7979).
 const STAFF_ITEM = {
@@ -51,7 +52,7 @@ const homeData = (cases) => ({
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });
 
-describe("the deadline a issue runs to first", () => {
+describe("the deadline an issue runs to first", () => {
   it("is the earliest open step deadline before the issue's own deadline, missed ones included", () => {
     expect(caseNextDeadline("2026-11-27", [LATER_STEP, MISSED_STEP, SETTLED_STEP])).toEqual({ kind: "step", label: "Step 1", dueOn: "2026-11-08", missed: true, timeZone: "America/New_York" });
   });
@@ -63,6 +64,30 @@ describe("the deadline a issue runs to first", () => {
     expect(caseNextDeadline("2026-11-08", [MISSED_STEP])).toMatchObject({ kind: "case", dueOn: "2026-11-08" });
     expect(caseNextDeadline(null, [MISSED_STEP])).toMatchObject({ kind: "step", dueOn: "2026-11-08" });
     expect(caseNextDeadline(null, [])).toBeNull();
+  });
+});
+
+// #9446: the zone contract shows a zone this engine does not know in UTC, never on
+// another region's clock. 9 PM on December 6 in New York is December 7 in UTC.
+describe("a stored zone this engine does not know", () => {
+  const LATE = new Date("2026-12-07T02:00:00Z");
+  const unknown = { caseTimeZone: "America/Not_A_Place", now: LATE };
+  const step = (id, label, time_zone) => ({ id, label, due_at: "2026-12-06T12:00:00Z", status: "active", time_zone });
+
+  it("counts the case's own deadline in UTC, and one without a zone on the held clock", () => {
+    const own = caseNextDeadline("2026-12-06", [], unknown);
+    expect(own).toEqual({ kind: "case", label: null, dueOn: "2026-12-06", missed: false, timeZone: "UTC" });
+    expect(calendarDaysUntil(own.dueOn, LATE, own.timeZone)).toBe(-1);
+    for (const caseTimeZone of [null, undefined, ""]) {
+      expect(caseNextDeadline("2026-12-06", [], { caseTimeZone, now: LATE })).toMatchObject({ timeZone: "America/New_York" });
+    }
+  });
+
+  it("keeps a winning step on its own clock, and an unknown step in UTC", () => {
+    expect(caseNextDeadline("2026-12-20", [step("a", "Step 1", "America/New_York")], unknown)).toMatchObject({ kind: "step", dueOn: "2026-12-06", timeZone: "America/New_York" });
+    // Past in UTC, so it comes before a step that is due today in New York.
+    expect(caseNextDeadline("2026-12-20", [step("a", "Known", "America/New_York"), step("b", "Unknown", "America/Not_A_Place")], { now: LATE }))
+      .toMatchObject({ label: "Unknown", timeZone: "UTC" });
   });
 });
 
@@ -110,6 +135,12 @@ describe("the shared rule and wording at their edges", () => {
     expect(caseDeadlinePhrase(en, { kind: "case", label: null, days: 2, dueOn: "2026-11-12" })).toBe("issue deadline in 2 days (Nov 12)");
     expect(deadlineDayText("Nov 12")).toBe("");
     expect(deadlineDayText("2026-11-12", "es")).toBe("12 nov");
+    // #9530: the website asks for its calendar-day style with the year; the
+    // phone keeps the default above and adds a year only outside this year.
+    expect(deadlineDayText("2026-11-12", "en", { year: true })).toBe("Nov 12, 2026");
+    expect(deadlineDayText("2027-01-01", "es", { year: true })).toBe("1 ene 2027");
+    expect(caseDeadlinePhrase(en, { kind: "step", label: "Step 1", days: -3, dueOn: "2026-11-12" }, "en", { year: true }))
+      .toBe("Step 1 deadline passed 3 days ago (Nov 12, 2026)");
     expect(sentenceStart("el plazo")).toBe("El plazo");
     expect(sentenceStart("")).toBe("");
     expect(sentenceStart(null)).toBeNull();
@@ -119,11 +150,11 @@ describe("the shared rule and wording at their edges", () => {
 describe("staff What to do next names the deadline", () => {
 
   it("names the issue deadline too, and a plain deadline when the server does not say", () => {
-    const en = (key, vars) => caseSignalsT("en", key, vars);
+    const en = (key, vars) => translate("en", key, vars);
     const caseItem = { ...STAFF_ITEM, dueKind: "case", dueLabel: null, dueDate: "2026-11-12", days: 3 };
-    expect(nextActionTitle(en, caseItem)).toBe(`Issue ${REFERENCE}: issue deadline in 3 days (Nov 12)`);
-    expect(nextActionTitle(en, { ...caseItem, kind: "missing_evidence" })).toBe(`Issue ${REFERENCE} has no evidence: issue deadline in 3 days (Nov 12)`);
-    expect(nextActionTitle(en, { ...caseItem, dueKind: null })).toBe(`Issue ${REFERENCE}: deadline in 3 days (Nov 12)`);
+    expect(nextActionTitle(en, caseItem)).toBe(`Issue ${REFERENCE}: issue deadline in 3 days (Nov 12, 2026)`);
+    expect(nextActionTitle(en, { ...caseItem, kind: "missing_evidence" })).toBe(`Issue ${REFERENCE} has no evidence: issue deadline in 3 days (Nov 12, 2026)`);
+    expect(nextActionTitle(en, { ...caseItem, dueKind: null })).toBe(`Issue ${REFERENCE}: deadline in 3 days (Nov 12, 2026)`);
   });
 });
 
@@ -134,7 +165,7 @@ describe("the worker reads the same date with the same label", () => {
     expect(screen.queryByText(/Nov 27/)).not.toBeInTheDocument();
     unmount();
     render(<LanguageProvider lang="es"><CasesView data={{ cases: [memberCase([MISSED_STEP])] }} {...caseProps} /></LanguageProvider>);
-    expect(screen.getByText("El plazo de Step 1 venció hace 1 día (8 nov)")).toBeInTheDocument();
+    expect(screen.getByText("El plazo de Step 1 venció hace 1 día (8 nov 2026)")).toBeInTheDocument();
   });
 
   it("ranks the step on Home's filing-deadline rule, not the later issue date", () => {
@@ -143,17 +174,17 @@ describe("the worker reads the same date with the same label", () => {
     });
   });
 
-  it("keeps today's output for a issue with no step deadline", () => {
+  it("keeps today's output for an issue with no step deadline", () => {
     const plain = memberCase([]);
     expect(rankWhatMattersNow({ cases: [plain], now: NOW })).toEqual({
       kind: "case_in_progress", urgency: "info", case: { id: "case-1", reference: REFERENCE, title: "Schedule change grievance" },
       deadline: "2026-11-27", action: { kind: "open_case", caseId: "case-1" },
     });
     const { unmount } = render(<CasesView data={{ cases: [plain] }} {...caseProps} />);
-    expect(screen.getByText("Due Nov 27")).toBeInTheDocument();
+    expect(screen.getByText("Due Nov 27, 2026")).toBeInTheDocument();
     unmount();
     render(<LanguageProvider lang="en"><WhatMattersNowCard data={homeData([plain])} /></LanguageProvider>);
-    expect(screen.getByText(`${REFERENCE} is in progress and nothing is due in the next three days.`)).toBeInTheDocument();
+    expect(screen.getByText(`${REFERENCE} is in progress. No issue deadline in the next three days.`)).toBeInTheDocument();
   });
 
   it("carries every new label in both catalogues", () => {
@@ -189,13 +220,26 @@ describe("each deadline on the zone it was set in", () => {
     expect(shown.nextDeadline).toMatchObject({ kind: "step", timeZone: east });
   });
 
+  it("keeps the mixed-zone overdue step on the worker card when an earlier instant is due today", () => {
+    const now = new Date("2026-11-27T19:00:00Z");
+    vi.setSystemTime(now);
+    const steps = [
+      { ...MISSED_STEP, id: "today", label: "Step 1", due_at: "2026-11-27T06:00:00Z", time_zone: "America/New_York" },
+      { ...MISSED_STEP, id: "late", label: "Step 2", due_at: "2026-11-27T08:00:00Z", time_zone: "Pacific/Honolulu" },
+    ];
+    const item = memberCase(steps);
+    expect(item.nextDeadline).toMatchObject({ dueOn: "2026-11-26", label: "Step 2", timeZone: "Pacific/Honolulu" });
+    render(<CasesView data={{ cases: [item] }} {...caseProps} />);
+    expect(screen.getByText("Step 2 deadline passed 1 day ago (Nov 26, 2026)")).toBeInTheDocument();
+  });
+
   it("says the same on the My issues card (final, stage 568B)", () => {
     vi.setSystemTime(at);
     const step = { id: "s", case_id: "case-1", label: "Step 1", due_at: "2026-12-02T09:00:00Z", status: "active", time_zone: east };
     const [item] = withNextDeadlines([{ ...memberCase([]), deadline: null, deadlineValue: null, time_zone: west }], [step], undefined, undefined, at);
     render(<CasesView data={{ cases: [item] }} {...caseProps} />);
     // Due today in Kiritimati, where it was set, while New York is still on December 1.
-    expect(screen.getByText("Step 1 deadline today (Dec 2)")).toBeInTheDocument();
+    expect(screen.getByText("Step 1 deadline today (Dec 2, 2026)")).toBeInTheDocument();
   });
 
   it("counts the worker's Home deadline days on that zone", () => {

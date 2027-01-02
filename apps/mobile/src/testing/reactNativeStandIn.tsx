@@ -8,7 +8,7 @@
 //      its children are hidden from assistive technology.
 //   2. A press reaches the handler of the element pressed, and only that one.
 //   3. The platform (iOS or Android) can be switched per test (setPlatform).
-import { act, createElement as h, Fragment, useEffect, type ReactNode } from 'react';
+import { act, createElement as h, Fragment, useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 type Children = ReactNode | ((state: { pressed: boolean }) => ReactNode);
@@ -18,12 +18,16 @@ type A11yProps = {
   accessibilityLabel?: string;
   accessibilityRole?: string;
   accessibilityHint?: string;
+  accessibilityValue?: { text?: string | undefined } | undefined;
   accessibilityState?: { disabled?: boolean; selected?: boolean; checked?: boolean | 'mixed'; expanded?: boolean; busy?: boolean };
   accessibilityElementsHidden?: boolean;
   importantForAccessibility?: 'auto' | 'yes' | 'no' | 'no-hide-descendants';
   accessibilityViewIsModal?: boolean;
+  accessibilityActions?: readonly { name: string; label?: string }[];
   onAccessibilityEscape?: () => void;
   testID?: string;
+  // Text a person can select and copy (#15043).
+  selectable?: boolean;
 };
 
 // Rule 3: the platform the screen reads, switchable per test.
@@ -60,9 +64,12 @@ function hostProps(props: A11yProps, role?: string) {
     'aria-checked': props.accessibilityState?.checked,
     'aria-expanded': props.accessibilityState?.expanded,
     'aria-busy': props.accessibilityState?.busy,
+    'aria-valuetext': props.accessibilityValue?.text,
     'aria-hidden': hidden ? 'true' : undefined,
     'aria-modal': props.accessibilityViewIsModal ? 'true' : undefined,
+    'data-accessibility-actions': props.accessibilityActions ? JSON.stringify(props.accessibilityActions) : undefined,
     'data-testid': props.testID,
+    'data-selectable': props.selectable ? 'true' : undefined,
   };
 }
 
@@ -81,9 +88,24 @@ function Escape({ handler }: { handler?: () => void }) {
   return null;
 }
 
-export function View(props: A11yProps & { onLayout?: unknown; style?: unknown }) {
+// Native View and Pressable refs expose window coordinates for drag targets.
+function useViewRef(ref?: Ref<unknown>) {
+  const element = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => {
+    const node = element.current!;
+    return Object.assign(node, {
+      measureInWindow(callback: (x: number, y: number, width: number, height: number) => void) {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        callback(x, y, width, height);
+      },
+    });
+  }, []);
+  return element;
+}
+
+export function View(props: A11yProps & { ref?: Ref<unknown>; onLayout?: unknown; style?: unknown }) {
   const role = props.accessible ? props.accessibilityRole ?? 'group' : props.accessibilityRole;
-  return h('div', hostProps(props, role), h(Escape, { handler: props.onAccessibilityEscape }), grouped(props, props.children));
+  return h('div', { ...hostProps(props, role), ref: useViewRef(props.ref) }, h(Escape, { handler: props.onAccessibilityEscape }), grouped(props, props.children));
 }
 
 export function Text(props: A11yProps & { onPress?: () => void; numberOfLines?: number; style?: unknown }) {
@@ -92,7 +114,7 @@ export function Text(props: A11yProps & { onPress?: () => void; numberOfLines?: 
   return h('span', hostProps(props, role), content(props.children));
 }
 
-type PressProps = A11yProps & { onPress?: (event: { nativeEvent: object }) => void; onLongPress?: () => void; disabled?: boolean; style?: unknown };
+type PressProps = A11yProps & { ref?: Ref<unknown>; onPress?: (event: { nativeEvent: object }) => void; onLongPress?: () => void; disabled?: boolean; style?: unknown };
 
 // Rule 1 and rule 2: a pressable is accessible by default (its children are
 // one element with it), and a press stops at the pressed element.
@@ -101,6 +123,7 @@ export function Pressable(props: PressProps) {
   // A div with a role, so a pressable inside a pressable stays valid DOM.
   return h('div', {
     ...hostProps(props, props.accessibilityRole ?? 'button'),
+    ref: useViewRef(props.ref),
     'aria-disabled': disabled || undefined,
     onClick: (event: { stopPropagation: () => void }) => {
       event.stopPropagation();
@@ -115,10 +138,14 @@ export const TouchableWithoutFeedback = Pressable;
 export function TextInput(props: A11yProps & {
   value?: string; defaultValue?: string; placeholder?: string; multiline?: boolean; editable?: boolean;
   secureTextEntry?: boolean; maxLength?: number; onChangeText?: (value: string) => void; onSubmitEditing?: () => void;
-  onFocus?: () => void; onBlur?: () => void;
+  onFocus?: () => void; onBlur?: () => void; autoFocus?: boolean;
+  // The host field itself, for a test of where the screen moves focus.
+  fieldRef?: Ref<HTMLElement>;
 }) {
   return h(props.multiline ? 'textarea' : 'input', {
+    ref: props.fieldRef,
     ...hostProps(props, props.accessibilityRole),
+    autoFocus: props.autoFocus || undefined,
     value: props.value ?? props.defaultValue ?? '',
     placeholder: props.placeholder,
     maxLength: props.maxLength,
@@ -138,7 +165,18 @@ export function Switch(props: A11yProps & { value?: boolean; disabled?: boolean;
   });
 }
 
-export function Modal(props: { visible?: boolean; children?: ReactNode; onRequestClose?: () => void }) {
+// As React Native reports them: onShow once a window is up, and on an iPhone
+// only, onDismiss once one that was hidden (not removed) has gone.
+export function Modal(props: { visible?: boolean; children?: ReactNode; onRequestClose?: () => void; onShow?: () => void; onDismiss?: () => void }) {
+  const shown = props.visible !== false;
+  const was = useRef(false);
+  const report = useRef(props);
+  report.current = props;
+  useEffect(() => {
+    if (shown) report.current.onShow?.();
+    else if (was.current && Platform.OS === 'ios') report.current.onDismiss?.();
+    was.current = shown;
+  }, [shown]);
   return props.visible === false ? null : h('div', { role: 'dialog' }, props.children);
 }
 
@@ -197,9 +235,18 @@ class AnimatedValue {
   removeAllListeners() {}
   stopAnimation(callback?: (value: number) => void) { callback?.(this.value); }
 }
+// #13660: My work's board moves a lifted card on a pair of values.
+class AnimatedValueXY {
+  x: AnimatedValue;
+  y: AnimatedValue;
+  constructor(value: { x: number; y: number } = { x: 0, y: 0 }) { this.x = new AnimatedValue(value.x); this.y = new AnimatedValue(value.y); }
+  setValue(value: { x: number; y: number }) { this.x.setValue(value.x); this.y.setValue(value.y); }
+  getTranslateTransform() { return [{ translateX: this.x }, { translateY: this.y }]; }
+}
 const animation = { start: (callback?: (result: { finished: boolean }) => void) => callback?.({ finished: true }), stop: () => {}, reset: () => {} };
 export const Animated = {
   Value: AnimatedValue,
+  ValueXY: AnimatedValueXY,
   View, Text, ScrollView, Image, FlatList,
   createAnimatedComponent: <T,>(component: T) => component,
   timing: () => animation, spring: () => animation, decay: () => animation,
@@ -211,10 +258,13 @@ export const Animated = {
 const subscription = { remove: () => {} };
 export const Alert = { alert: () => {} };
 export const Linking = { openURL: async () => true, canOpenURL: async () => true, getInitialURL: async () => null, addEventListener: () => subscription };
-export const Keyboard = { dismiss: () => {}, addListener: () => subscription };
+export const Keyboard = { dismiss: () => {}, isVisible: () => false, addListener: () => subscription };
 export const AccessibilityInfo = {
   announceForAccessibility: () => {}, announceForAccessibilityWithOptions: () => {}, setAccessibilityFocus: () => {},
-  isScreenReaderEnabled: async () => false, isReduceMotionEnabled: async () => false, addEventListener: () => subscription,
+  // View and Pressable refs are real nodes here, so screens that send a
+  // 'focus' event to a ref now reach this call; like the others, a no-op.
+  sendAccessibilityEvent: () => {},
+  isScreenReaderEnabled: async () => false, isReduceMotionEnabled: async () => false, isReduceTransparencyEnabled: async () => false, addEventListener: () => subscription,
 };
 export const BackHandler = { addEventListener: () => subscription, exitApp: () => {} };
 export const AppState = { currentState: 'active', addEventListener: () => subscription };

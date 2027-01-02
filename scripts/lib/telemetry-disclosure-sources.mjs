@@ -131,7 +131,7 @@ export function telemetrySourcePin(calls) {
 // inventory list: a storage row in storage, a cookie row in cookies.
 export function stagedWriterGroup(writer) {
   if (writer?.kind === undefined || writer.kind === "storage") return "browserWrites";
-  if (writer.kind === "cookie") return "cookieWrites";
+  if (writer.kind === "cookie" || writer.kind === "cookie-expiry") return "cookieWrites";
   throw new Error("invalid staged telemetry writer kind");
 }
 
@@ -160,12 +160,12 @@ export function stagedTelemetryConfigPins(writer) {
 // bump, a configuration-only edit). The next legal release promotes it the way
 // it promotes a writer's configuration pins.
 const STAGED_SDK = /^sdk\/(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
-// The shipped service worker is the one tracked file outside src/ and api/
-// whose edits may be staged (record #9535); its Cache Storage row is unchanged.
-const STAGED_CONFIG = /^config\/(?:(?:src|api)\/[A-Za-z0-9._/-]+\.(?:js|jsx)|public\/sw\.js)$/;
+// Staging outside src/ and api/ is limited to named, tracked sources.
+const STAGED_CONFIG = /^config\/(?:(?:src|api)\/[A-Za-z0-9._/-]+\.(?:js|jsx)|public\/sw\.js|workers\/posthog-proxy\/worker\.js|wrangler\.posthog\.jsonc|apps\/mobile\/src\/(?:services\/observability(?:Init)?|lib\/savedPulseCharts)\.ts)$/;
 // A tracked third-party library file (sdkSources) may be staged too, but only
 // by a declaration that states storage and collection are unchanged or
 // narrower; a bump that widens them goes with a legal release.
+const OBSERVABILITY_KEYS = "keySources/src/lib/observability.js";
 const STAGED_LIBRARY = /^sdkSources\/node_modules\/(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9._/-]+\.(?:js|mjs|cjs)$/;
 export const LIBRARY_PIN_STATEMENT = "unchanged-or-narrower";
 // A staged SDK pin may also replace a tracked SDK under another package name
@@ -198,8 +198,19 @@ export function stagedTelemetryPins(file) {
   for (const [key, value] of entries) {
     const valid = typeof value === "string" && !key.split("/").includes("..") && (STAGED_SDK.test(key)
       ? /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value)
-      : (STAGED_CONFIG.test(key) || STAGED_LIBRARY.test(key)) && /^sha256:[a-f0-9]{64}$/.test(value));
+      : (STAGED_CONFIG.test(key) || STAGED_LIBRARY.test(key) || key === OBSERVABILITY_KEYS) && /^sha256:[a-f0-9]{64}$/.test(value));
     if (!valid) throw new Error(`invalid staged telemetry pin ${key}`);
+  }
+  // Removing the old session-wide sweep changes the key-source fingerprint
+  // without introducing a storage writer. Bind it to the entire module.
+  if (Object.hasOwn(file.telemetryPins, OBSERVABILITY_KEYS) && !Object.hasOwn(file.telemetryPins, "config/src/lib/observability.js")) {
+    throw new Error("stage observability keys with their configuration");
+  }
+  const relay = ["config/workers/posthog-proxy/worker.js", "config/wrangler.posthog.jsonc"];
+  if (relay.some((key) => Object.hasOwn(file.telemetryPins, key))
+    && (!relay.every((key) => Object.hasOwn(file.telemetryPins, key))
+      || !file.paths?.some((path) => path.id === "demo-analytics-relay" && path.kind === "collection" && path.release === "next"))) {
+    throw new Error("stage both analytics relay pins with the demo collection gate");
   }
   if (entries.some(([key]) => key.startsWith("sdkSources/")) && file.collectionChange !== LIBRARY_PIN_STATEMENT) {
     throw new Error(`invalid staged telemetry pins: a library file hash needs collectionChange "${LIBRARY_PIN_STATEMENT}"`);
@@ -267,7 +278,7 @@ export function publishedTelemetrySources(collected, staged, retained = { browse
     const slash = key.indexOf("/");
     const group = key.slice(0, slash);
     const source = key.slice(slash + 1);
-    const target = { sdk, config, sdkSources }[group];
+    const target = key === OBSERVABILITY_KEYS ? keySources : { sdk, config, sdkSources }[group];
     if (retires) {
       // A replacement stands in for the retired pin while the new package is
       // collected at the staged version and the retired one is gone.

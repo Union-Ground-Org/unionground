@@ -1,26 +1,38 @@
 import { WorkspaceSection, useWorkspace, WorkspaceCardTitle } from "../components/WorkspacePages.jsx";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Settings2, ShieldAlert, Tags } from "lucide-react";
 import { TERM_LABEL_KEYS, useLang } from "../lib/LanguageContext.jsx";
 import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useGroupTimeZone } from "../lib/groupTimeZones.js";
 import { PLANE_CARD_CLASS } from "../lib/staffPlaneStyles.js";
 import { CHAPTER_ONLY_ADMIN_ACCESS } from "../lib/organizationWorkspaceAccess.js";
 import { OrganizationRoleRefusal } from "./OrganizationRoleRefusal.jsx";
+import { caseTypeAuditAction, caseTypeAuditSentence } from "../lib/caseTypeAudit.js";
+import { AdminCaseTypesCard } from "./AdminCaseTypesCard.jsx";
 import { WorkloadCategoriesCard } from "./AdminWorkloadCategories.jsx";
 import { WorkloadConfigurationCard } from "./AdminWorkloadConfiguration.jsx";
 import { confirmSettingChange } from "../lib/settingChangeConfirmation.js";
 import { isPlatformWideSetting } from "../lib/platformWideSettings.js";
 import {
-  SETTING_CATEGORIES, boundsText, categoryLabel, draftFromValue, enumOptionLabel, formatSettingValue, groupSettings,
-  isChoiceList, isEnum, isLeftOutSetting, listedSettings, parseTextList, sameValue, settingCategory, settingDescription, settingLabel, validValue, valueFromDraft,
+  SETTING_CATEGORIES, boundsText, categoryLabel, defaultFactText, defaultListCounted, draftFromValue, enumOptionLabel, formatSettingValue, groupSettings,
+  isChoiceList, isEnum, isLeftOutSetting, listedSettings, parseTextList, sameValue, settingCategory, settingDescription, settingLabel, settingListLabels, validValue, valueFromDraft,
 } from "../lib/organizationSettingsAdmin.js";
+import { CUSTOM_NAV_LINK_LABEL_KEYS, CUSTOM_NAV_LINK_URL_KEYS } from "../lib/customNavLinks.js";
 import { isConflictRefusalCode } from "../lib/memberApiError.js";
+import { rpcRefusalKey } from "../lib/rpcErrorText.js";
 import { configurationListedWhile } from "../lib/heldSettingCompanions.js";
 import { prepareBusyWrite, runBusyWrite } from "../lib/busyWrite.js";
 import { BusyButton, BusySelect } from "./BusyControls.jsx";
+import "./field.css";
+import "./AdminSecurityConfiguration.css";
+import { userAgentLabel } from "../lib/userAgentLabel.js";
+import { countKey } from "../lib/i18n.js";
+import { flushSync } from "react-dom";
 import { Pager } from "./Pager.jsx";
 import { usePagedList } from "../lib/usePagedQueue.js";
 import "./settingChoices.css";
+import { failedSaveKey, saveMayHaveLanded } from "../lib/lostReply.js";
+import { useLeaveGuard } from "./useLeaveGuard.jsx";
 
 // Failed sign-in rows carry the tokens auth_configuration_operations checks;
 // they display through the catalogue, and a token this release does not know
@@ -30,9 +42,14 @@ const SIGN_IN_SOURCE_LABELS = {
 };
 // Union Ground signs in with a password only; any other method stays its token.
 const SIGN_IN_METHOD_LABELS = { password: "password" };
+const SIGN_IN_STATUS_LABELS = { open: "open", reviewed: "reviewed", dismissed: "dismissed" };
 const ONBOARDING_CHECKLIST_PATH = "/m/support/onboarding";
 
-// REQ-UG-NAVIGATION-HELP-AND-SETUP-COPY-20261030 (finding 111): a
+function settingFailureKey(error) {
+  return failedSaveKey(error, rpcRefusalKey(error, "admin.config.failed"));
+}
+
+// A
 // short, static guide to the switches a small local can safely turn off, read
 // from what each switch does. Names come from the switch catalogue, so a
 // renamed switch is renamed here too. It names only switches in the admin list,
@@ -70,7 +87,7 @@ function SmallLocalGuide({ settings, current, open, onToggle }) {
 }
 
 function tokenLabel(t, prefix, labels, token) {
-  return Object.hasOwn(labels, token) ? t(`${prefix}.${labels[token]}`) : token;
+  return Object.hasOwn(labels, token) ? t(`${prefix}.${labels[token]}`) : t("admin.loginInbox.detailUnavailable");
 }
 
 // REQ-UG-FEATURE-SWITCHES-AND-LIMITS-PAGE-20261001: the grouped "Feature
@@ -83,7 +100,7 @@ function SettingControl({ item, draft, invalid, label, describedBy, onChange }) 
   const { t } = useLang();
   const common = { "aria-describedby": describedBy, "aria-invalid": invalid || undefined };
   if (item.kind === "boolean") {
-    return <label className="xus-field xus-field--check"><input type="checkbox" aria-label={t("admin.config.toggleName", { label })} aria-describedby={describedBy} checked={draft === true} onChange={(event) => onChange(event.target.checked)} /><span aria-hidden="true">{draft === true ? t("admin.config.on") : t("admin.config.off")}</span></label>;
+    return <label className="xus-field xus-field--check"><input type="checkbox" role="switch" className="sg-switch" aria-label={t("admin.config.toggleName", { label })} aria-describedby={describedBy} checked={draft === true} onChange={(event) => onChange(event.target.checked)} /><span aria-hidden="true">{draft === true ? t("admin.config.on") : t("admin.config.off")}</span></label>;
   }
   if (isEnum(item)) {
     return <label className="xus-field"><span className="sr-only">{label}</span><select className="xus-input" {...common} value={draft ?? ""} onChange={(event) => onChange(event.target.value)}>
@@ -100,7 +117,7 @@ function SettingControl({ item, draft, invalid, label, describedBy, onChange }) 
     </fieldset>;
   }
   if (item.kind === "text_list") {
-    return <label className="xus-field xus-field--wide"><span className="sr-only">{label}</span><textarea className="xus-input" rows={Math.min(8, Math.max(3, String(draft ?? "").split("\n").length))} {...common} value={draft ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
+    return <label className="xus-field xus-field--wide"><span className="sr-only">{label}</span><textarea className="xus-input" rows={Math.min(16, Math.max(3, String(draft ?? "").split("\n").length + 1))} {...common} value={draft ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
   }
   const integer = item.kind === "integer";
   return <label className="xus-field"><span className="sr-only">{label}</span><input className="xus-input" type={integer ? "number" : "text"} inputMode={integer ? "numeric" : undefined} step={integer ? 1 : undefined} min={item.minimum ?? undefined} max={item.maximum ?? undefined} maxLength={integer ? undefined : 240} {...common} value={draft ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
@@ -114,12 +131,14 @@ const LABEL_HISTORY_ACTIONS = new Set(["label_updated", "label_removed"]);
 
 function ConfigurationHistory({ api, settings, settingsCurrent }) {
   const { t, lang } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState({ loading: false, failed: false, items: [] });
   if (typeof api?.loadConfigurationAudit !== "function") return null;
   const byKey = new Map((settingsCurrent ? settings ?? [] : []).map((item) => [item.key, item]));
   const loading = state.loading || !settingsCurrent;
-  const items = state.items.filter((entry) => LABEL_HISTORY_ACTIONS.has(entry.action) || byKey.has(entry.key));
+  // A case type change is named from its own values, never by its raw case_types.* key.
+  const items = state.items.filter((entry) => caseTypeAuditAction(entry.key) || LABEL_HISTORY_ACTIONS.has(entry.action) || byKey.has(entry.key));
   async function load() {
     setState((current) => ({ ...current, loading: true, failed: false }));
     try {
@@ -133,24 +152,58 @@ function ConfigurationHistory({ api, settings, settingsCurrent }) {
       {state.failed && <p className="xus-note xus-note--error" role="alert">{t("admin.config.historyFailed")}</p>}
       {!loading && !state.failed && items.length === 0 && <p className="xus-note">{t("admin.config.historyEmpty")}</p>}
       {items.length > 0 && <ul className="xus-config-history__list">{items.map((entry) => {
+        const by = <small className="xus-meta">{t("admin.config.changedBy", { name: entry.actorName || t("admin.config.unknownActor"), when: formatGroupMoment(entry.createdAt, lang, organizationTimeZone) })}</small>;
+        if (caseTypeAuditAction(entry.key)) {
+          return <li key={entry.id}><strong className="xus-name">{t("admin.caseTypes.title")}</strong><small className="xus-meta">{caseTypeAuditSentence(entry, t, lang)}</small>{by}</li>;
+        }
         const item = byKey.get(entry.key);
         const name = item ? settingLabel(t, item) : t(entry.key);
         const values = entry.action === "setting_updated" || entry.action === "setting_reset"
-          ? t("admin.config.historyValues", { from: formatSettingValue(t, item, entry.previousValue), to: formatSettingValue(t, item, entry.newValue) })
+          ? t("admin.config.historyValues", { from: formatSettingValue(t, item, entry.previousValue, lang), to: formatSettingValue(t, item, entry.newValue, lang) })
           : "";
-        return <li key={entry.id}><strong className="xus-name">{name}</strong><small className="xus-meta">{t(`admin.config.historyAction.${entry.action}`)}{values ? ` · ${values}` : ""}</small><small className="xus-meta">{t("admin.config.changedBy", { name: entry.actorName || t("admin.config.unknownActor"), when: formatGroupMoment(entry.createdAt, lang) })}</small></li>;
+        return <li key={entry.id}><strong className="xus-name">{name}</strong><small className="xus-meta">{t(`admin.config.historyAction.${entry.action}`)}{values ? ` · ${values}` : ""}</small>{by}</li>;
       })}</ul>}
     </div>}
   </div>;
 }
 
+// The intelligence group listed the six chapter
+// matching weights row by row between the issue-signal switches. Its rows
+// now sit in three runs, each under its own heading, in this order; every
+// other group keeps its order and has no sub-headings.
+const INTELLIGENCE_SUBGROUPS = [
+  ["matching", (key) => key.startsWith("limits.intelligence.connection_")],
+  ["signals", (key) => key.startsWith("features.intelligence.issue_signals") || key === "limits.intelligence.issue_signal_min_segment"],
+  ["other", () => true],
+];
+
+// A settings list longer than this folds its sections (see folding).
+const CONFIG_FOLD_FROM = 30;
+
+function groupRows(group) {
+  if (group.category !== "intelligence") return group.items.map((item) => ({ item, subgroup: null }));
+  const rows = [];
+  const taken = new Set();
+  for (const [name, matches] of INTELLIGENCE_SUBGROUPS) {
+    const items = group.items.filter((item) => !taken.has(item.key) && matches(item.key));
+    items.forEach((item, index) => { taken.add(item.key); rows.push({ item, subgroup: index === 0 ? name : null }); });
+  }
+  return rows;
+}
+
 function ConfigurationCard({ configuration, configurationCurrent = true, chapterScoped = false, api, reload, onNotice }) {
   const { t, lang } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
   const workspace = useWorkspace();
   const [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
-  const [query, setQuery] = useState("");
+  // A link from elsewhere carries the key of the setting it is about; the
+  // search field shows its name in the reader's language.
+  const [query, setQuery] = useState(() => {
+    const key = new URLSearchParams(window.location.search).get("setting");
+    return key ? settingLabel(t, { key }) : "";
+  });
   const [category, setCategory] = useState("");
   const [changedOnly, setChangedOnly] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -158,6 +211,23 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
   // shell toast fades, so the row just saved (or reset) keeps a visible line
   // saying so until it is edited again or another row is written.
   const [confirmed, setConfirmed] = useState(null);
+  // A row's Save shows only while that row has a change, so
+  // a saved row's Save goes once its new value is read back. A keyboard user
+  // whose focus was on it lands on the row's "Saved" line, not the page top.
+  // The hand-off is armed by that save and spent once: after it, or once
+  // focus is anywhere but that row's Save, a later reload never pulls focus
+  // to the Saved line.
+  const savedFocusHandOff = useRef(false);
+  useEffect(() => {
+    if (!confirmed || !savedFocusHandOff.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) {
+      if (active.dataset?.settingSave !== confirmed.key) savedFocusHandOff.current = false;
+      return;
+    }
+    savedFocusHandOff.current = false;
+    [...document.querySelectorAll('[data-testid="admin-setting-confirmed"]')].find((node) => node.dataset.settingKey === confirmed.key)?.focus();
+  }, [confirmed, configuration]);
   const previousServerValues = useRef({});
   // Two administrators editing one setting. Each
   // unsaved draft remembers the version (updatedAt) of the read it was typed
@@ -172,7 +242,10 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
   const draftVersions = useRef({});
   const refusedDrafts = useRef(new Set());
   const ownVersions = useRef({});
-  // The version of each row the administrator has seen:
+  // The value of a save that could not be confirmed: when a later read shows
+  // it, it is this administrator's own and is not named as another's.
+  const lostValues = useRef({});
+  // Tooling ledger 249: the version of each row the administrator has seen:
   // the one on screen when the row was first shown on this page, then the one
   // on screen at their last Save or Use default on it (or their own write). A
   // Save that goes out against the version on screen (after a refusal) and
@@ -226,11 +299,47 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
     if (configurationCurrent) ownVersions.current = {};
   }, [configuration, configurationCurrent, waitingKeys]);
 
+  // A later read that shows the value of an unconfirmed save settles it. A
+  // lost Use default has no value of its own to compare, so it stays open.
+  useEffect(() => {
+    const lost = failed?.action === "save" && failed.messageKey === "offline.unconfirmed" ? lostValues.current[failed.key] : null;
+    const row = lost && configuration?.settings?.find((item) => item.key === failed.key);
+    if (!row || !sameValue(row.value, lost.value)) return;
+    setFailed("");
+    if (sameValue(valueFromDraft(row, latestDrafts.current[row.key]), row.value)) setConfirmed({ key: row.key, action: "save" });
+  }, [configuration, failed]);
+
   const settings = listedSettings(configuration && configuration.settings);
+  // A value just saved, or typed back to the saved one, is not unsaved work.
+  const leaveGuard = useLeaveGuard({ name: t("admin.config.title"), onNotice, atRisk: settings.some((item) => Object.hasOwn(drafts, item.key) && drafts[item.key] !== previousServerValues.current[item.key]
+    && !sameValue(valueFromDraft(item, drafts[item.key]), item.value)) });
   const groups = groupSettings(settings, { t, query, category, changedOnly });
-  const presentCategories = SETTING_CATEGORIES.filter((name) => settings.some((item) => !isLeftOutSetting(item) && settingCategory(item) === name));
   const shown = groups.reduce((sum, group) => sum + group.items.length, 0);
-  //  review P1-1, a review note (3): the version a row shows when it
+  const indexRef = useRef(null);
+  // With every section shown and no
+  // search or filter, about 188 settings still made one 22,000 px page. Past
+  // CONFIG_FOLD_FROM settings in that view the sections fold: the first is
+  // open, each heading opens its own, and the index opens the one it jumps
+  // to. A shorter list, a search, a category or "changed only" shows every
+  // match unfolded, as before. null is "the first section only".
+  const [openGroups, setOpenGroups] = useState(null);
+  const folding = groups.length > 1 && shown > CONFIG_FOLD_FROM && !query.trim() && !category && !changedOnly;
+  const firstGroup = groups[0]?.category;
+  const groupOpen = (group) => !folding || (openGroups ?? new Set([firstGroup])).has(group.category)
+    || Boolean(failed && group.items.some((item) => item.key === failed.key));
+  const setGroupOpen = (name, open) => setOpenGroups((current) => {
+    const next = new Set(current ?? [firstGroup]);
+    if (open) next.add(name); else next.delete(name);
+    return next;
+  });
+  const jumpToGroup = (name) => {
+    if (folding) flushSync(() => setGroupOpen(name, true));
+    const heading = document.getElementById(`admin-config-group-${name}`);
+    heading?.scrollIntoView?.({ block: "start" });
+    heading?.focus({ preventScroll: true });
+  };
+  const presentCategories = SETTING_CATEGORIES.filter((name) => settings.some((item) => settingCategory(item) === name));
+  // Ledger 293: the version a row shows when it
   // is first rendered on this page (including after a remount, or when a
   // filter first lets it through) is the one the administrator has seen until
   // they click it. A row hidden by a filter is not seeded from a read nobody
@@ -254,7 +363,7 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
   function prepareWrite(item, action) {
     const value = action === "reset" ? null : valueFromDraft(item, drafts[item.key]);
     const shownVersion = item.updatedAt ?? null;
-    //  review P3-2: the screen still shows the read from before this
+    // The screen still shows the read from before this
     // administrator's own save or reset; that is not a change by anyone else,
     // so the click is not held and goes out against their own write.
     const ownPending = Object.hasOwn(ownVersions.current, item.key) && seenVersions.current[item.key] === ownVersions.current[item.key]
@@ -269,7 +378,7 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
     // D5-3: turning a security boundary off (restricted PIN sessions) asks first.
     if (action !== "reset" && !confirmSettingChange(t, item, value)) return undefined;
     seenVersions.current[item.key] = currentVersion;
-    return (unlock) => writeNow(item, action, value, currentVersion, unlock);
+    return (unlock) => leaveGuard.during(() => writeNow(item, action, value, currentVersion, unlock));
   }
 
   async function writeNow(item, action, value, currentVersion, unlock) {
@@ -299,21 +408,31 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
         // Their own save is a version they know.
         if (ownVersion !== undefined) seenVersions.current[item.key] = ownVersion;
         refusedDrafts.current.delete(item.key);
-        // The field was changed while the save ran (P1 of the  review): that
+        // The field was changed while the save ran: that
         // draft is based on this save, or on the version it was sent against
         // when the save gives none back, never on nothing.
         if (latestDrafts.current[item.key] !== sent) draftVersions.current[item.key] = ownVersion !== undefined ? ownVersion : expected;
         else delete draftVersions.current[item.key];
         onNotice(t("admin.config.saved"));
       }
+      savedFocusHandOff.current = action !== "reset";
       setConfirmed({ key: item.key, action });
       reload();
     } catch (error) {
       if (isConflictRefusalCode(error?.code)) {
         // The administrator has now been told; Save again replaces the version on screen.
         if (action !== "reset") refusedDrafts.current.add(item.key);
-        setFailed({ key: item.key, kind: "conflict" }); reload();
-      } else setFailed({ key: item.key, kind: "failed" });
+        setFailed({ key: item.key, messageKey: "admin.config.conflict" }); reload();
+      } else {
+        setFailed({ key: item.key, action, messageKey: settingFailureKey(error) });
+        if (saveMayHaveLanded(error)) {
+          if (action !== "reset") lostValues.current[item.key] = { value };
+          // The person is sent to look, so the row must show what is saved. The
+          // whole desk is read again only once a small read answers: a desk
+          // that fails to load would take every typed value with it.
+          Promise.resolve(api.readOrganizationSettings?.()).then((now) => { if (now) reload(); }, () => {}); // swallow-ok: the row already says to check
+        }
+      }
     } finally { unlock(); setBusy(""); }
   }
 
@@ -332,17 +451,29 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
         <label className="xus-field xus-field--check"><input type="checkbox" aria-label={t("admin.config.changedOnly")} checked={changedOnly} onChange={(event) => setChangedOnly(event.target.checked)} /><span aria-hidden="true">{t("admin.config.changedOnly")}</span></label>
         <p className="xus-note" role="status" aria-live="polite">{t("admin.config.shown", { count: shown, total: settings.length })}</p>
       </div>
-      {/*  W3a-11: a failure shows in its row; here only if filters hide the row. */}
-      {failed && !groups.some((group) => group.items.some((item) => item.key === failed.key)) && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t(failed.kind === "conflict" ? "admin.config.conflict" : "admin.config.failed")}</p></div>}
+      {/* W3a-11: a failure shows in its row; here only if filters hide the row. */}
+      {failed && !groups.some((group) => group.items.some((item) => item.key === failed.key)) && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t(failed.messageKey)}</p></div>}
       {groups.length === 0 && <div className="xus-cardbody"><p className="xus-note">{t("admin.config.empty")}</p></div>}
+      {/* 188 settings ran 22,000 px with no way to jump to a
+          section. An index of the shown sections, with counts, heads the list;
+          each section's heading stays in view while it scrolls and ends with
+          a way back to the index. */}
+      {groups.length > 1 && <nav ref={indexRef} className="xus-cardbody xus-config-index" aria-label={t("admin.config.indexLabel")} tabIndex={-1}>
+        <ul>{groups.map((group) => <li key={group.category}><button type="button" className="xus-config-index__link" aria-label={t(countKey("admin.config.indexLink", group.items.length), { section: categoryLabel(t, group.category), count: group.items.length })} onClick={() => jumpToGroup(group.category)}>{categoryLabel(t, group.category)} <span className="xus-config-index__count">{group.items.length}</span></button></li>)}</ul>
+      </nav>}
       {groups.map((group) => <section key={group.category} className="xus-config-group" aria-labelledby={`admin-config-group-${group.category}`}>
-        <h3 className="xus-config-group__title" id={`admin-config-group-${group.category}`}>{categoryLabel(t, group.category)}</h3>
+        <h3 className="xus-config-group__title" id={`admin-config-group-${group.category}`} tabIndex={-1}>{folding
+          ? <button type="button" className="xus-config-group__toggle" aria-expanded={groupOpen(group)} aria-controls={`admin-config-rows-${group.category}`}
+            aria-label={t(countKey("admin.config.indexLink", group.items.length), { section: categoryLabel(t, group.category), count: group.items.length })}
+            onClick={() => setGroupOpen(group.category, !groupOpen(group))}>{categoryLabel(t, group.category)} <span className="xus-config-index__count">{group.items.length}</span></button>
+          : categoryLabel(t, group.category)}</h3>
+        <div id={`admin-config-rows-${group.category}`} hidden={!groupOpen(group)}>{groupOpen(group) && <>
         {/* UX-UG-ADMIN-NOT-TOLD-ONBOARDING-NEEDS-CHECKLIST-20261018:
             the guide switches read as on, but they run only from the
             organization's own checklist; say so where they are switched. */}
         {group.category === "guidance_onboarding" && <p className="xus-note xus-config-group__note">{t("admin.config.onboardingChecklistNote")}{" "}
           <a href={ONBOARDING_CHECKLIST_PATH} onClick={(event) => { if (workspace) { event.preventDefault(); workspace.open(ONBOARDING_CHECKLIST_PATH, "memberSupport"); } }}>{t("admin.config.onboardingChecklistLink")}</a></p>}
-        {group.items.map((item) => {
+        {groupRows(group).map(({ item, subgroup }) => {
           const label = settingLabel(t, item);
           const draft = drafts[item.key];
           const draftValue = valueFromDraft(item, draft);
@@ -352,28 +483,36 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
           // Not when that version is the administrator's own write,
           // which the screen shows only once the refresh lands.
           const stale = changed && Object.hasOwn(draftVersions.current, item.key) && draftVersions.current[item.key] !== (item.updatedAt ?? null)
-            && !(Object.hasOwn(ownVersions.current, item.key) && draftVersions.current[item.key] === ownVersions.current[item.key]);
+            && !(Object.hasOwn(ownVersions.current, item.key) && draftVersions.current[item.key] === ownVersions.current[item.key])
+            && !(Object.hasOwn(lostValues.current, item.key) && sameValue(lostValues.current[item.key].value, item.value));
           const domId = `admin-setting-${item.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
           const movedHere = Object.hasOwn(moved, item.key);
-          const last = item.lastChange?.at ? t("admin.config.changedBy", { name: item.lastChange.actorName || t("admin.config.unknownActor"), when: formatGroupMoment(item.lastChange.at, lang) }) : "";
+          const last = item.lastChange?.at ? t("admin.config.changedBy", { name: item.lastChange.actorName || t("admin.config.unknownActor"), when: formatGroupMoment(item.lastChange.at, lang, organizationTimeZone) }) : "";
           const facts = [
-            t("admin.config.default", { value: formatSettingValue(t, item, item.defaultValue) }),
-            boundsText(t, item), item.kind === "text_list" && !isChoiceList(item) ? t("admin.config.listHelp") : "", last,
+            defaultFactText(t, item, lang),
+            boundsText(t, item, lang), item.kind === "text_list" && !isChoiceList(item) ? t("admin.config.listHelp") : "", last,
           ].filter(Boolean).join(" · ");
-          return <div className="xus-cardbody xus-config-row" key={item.key} data-setting-key={item.key}>
+          return <Fragment key={item.key}>{subgroup && <h4 className="xus-config-subgroup" id={`admin-config-subgroup-${subgroup}`}>{t(`admin.config.subgroup.${subgroup}`)}</h4>}<div className="xus-cardbody xus-config-row" data-setting-key={item.key}>
             <div className="xus-rowmain">
               <strong className="xus-name">{label}{item.overridden && <> <span className="xus-chip xus-chip--note">{t("admin.config.changed")}</span></>}</strong>
               <small className="xus-meta" id={`${domId}-description`}>{settingDescription(t, item)}</small>
               <small className="xus-meta" id={`${domId}-facts`}>{facts}</small>
-              {invalid && <small className="xus-meta xus-note--error" id={`${domId}-invalid`}>{t("admin.config.invalidValue")}</small>}
-              {stale && <small className="xus-meta xus-note--error" id={`${domId}-stale`} data-testid="admin-setting-stale">{t("admin.config.staleDraft", { value: formatSettingValue(t, item, item.value) })}</small>}
-              {movedHere && <small className="xus-meta xus-note--error" id={`${domId}-moved`} role="alert" data-testid="admin-setting-moved">{t(moved[item.key] === "reset" ? "admin.config.movedBeforeReset" : "admin.config.movedBeforeSave", { value: formatSettingValue(t, item, item.value) })}</small>}
-              {failed?.key === item.key && <small className="xus-meta xus-note--error" role="alert" data-testid="admin-setting-failed">{t(failed.kind === "conflict" ? "admin.config.conflict" : "admin.config.failed")}</small>}
-              {confirmed?.key === item.key && <small className="xus-meta xus-note--success" data-testid="admin-setting-confirmed">{confirmed.action === "reset" ? t("admin.config.resetDone", { label }) : t("admin.config.saved")}</small>}
+              {/* A long default list is counted on the
+                  facts line; once the setting is changed, its entries are one
+                  click away instead of a paragraph beside the field. */}
+              {defaultListCounted(item) && item.overridden && <details className="xus-config-default">
+                <summary>{t("admin.config.defaultListShow")}</summary>
+                <ul>{settingListLabels(t, item, item.defaultValue).map((entry, index) => <li key={`${index}-${entry}`}>{entry}</li>)}</ul>
+              </details>}
+              {invalid && <small className="xus-meta xus-note--error" id={`${domId}-invalid`}>{t(CUSTOM_NAV_LINK_URL_KEYS.includes(item.key) ? "admin.config.invalidLink" : CUSTOM_NAV_LINK_LABEL_KEYS.includes(item.key) ? "admin.config.invalidLinkLabel" : "admin.config.invalidValue")}</small>}
+              {stale && <small className="xus-meta xus-note--error" id={`${domId}-stale`} data-testid="admin-setting-stale">{t("admin.config.staleDraft", { value: formatSettingValue(t, item, item.value, lang) })}</small>}
+              {movedHere && <small className="xus-meta xus-note--error" id={`${domId}-moved`} role="alert" data-testid="admin-setting-moved">{t(moved[item.key] === "reset" ? "admin.config.movedBeforeReset" : "admin.config.movedBeforeSave", { value: formatSettingValue(t, item, item.value, lang) })}</small>}
+              {failed?.key === item.key && <small className="xus-meta xus-note--error" role="alert" data-testid="admin-setting-failed">{t(failed.messageKey)}</small>}
+              {confirmed?.key === item.key && <small className="xus-meta xus-note--success" data-testid="admin-setting-confirmed" data-setting-key={item.key} tabIndex={-1}>{confirmed.action === "reset" ? t("admin.config.resetDone", { label }) : t("admin.config.saved")}</small>}
             </div>
             {item.organizationEditable === false || isPlatformWideSetting(item.key) ? <div className="xus-config-control">
               {/* Platform-wide value: shown as a fact, never as a control that would fail on save. */}
-              <strong className="xus-name" aria-describedby={`${domId}-description`}>{formatSettingValue(t, item, item.value ?? item.defaultValue)}</strong>
+              <strong className="xus-name" aria-describedby={`${domId}-description`}>{formatSettingValue(t, item, item.value ?? item.defaultValue, lang)}</strong>
               <span className="xus-chip xus-chip--note">{t("admin.config.platformOnly")}</span>
               {isPlatformWideSetting(item.key) && <p className="xus-note">{t("admin.config.platformWide")}</p>}
             </div> : <div className="xus-config-control">
@@ -387,14 +526,19 @@ function ConfigurationCard({ configuration, configurationCurrent = true, chapter
                 }
                 setDrafts((current) => ({ ...current, [item.key]: next }));
               }} />
-              <BusyButton className="xus-btn xus-btn--go" type="button" pending={Boolean(busy)} disabled={!changed || invalid} aria-label={busy === `save:${item.key}` ? t("admin.config.savingName", { label }) : t("admin.config.saveName", { label })} onClick={() => write(item, "save")}>{busy === `save:${item.key}` ? t("auth.working") : t("admin.config.save")}</BusyButton>
+              {changed && (
+                // blocked-control: the row's "Enter a value inside the allowed range." note under its field
+                <BusyButton className="xus-btn xus-btn--go" type="button" data-setting-save={item.key} pending={Boolean(busy)} disabled={invalid} aria-label={busy === `save:${item.key}` ? t("admin.config.savingName", { label }) : t("admin.config.saveName", { label })} onClick={() => write(item, "save")}>{busy === `save:${item.key}` ? t("auth.working") : t("admin.config.save")}</BusyButton>)}
               {item.overridden && typeof api.resetOrganizationSetting === "function" && <BusyButton className="xus-btn" type="button" pending={Boolean(busy)} aria-label={t("admin.config.resetName", { label })} onClick={() => write(item, "reset")}>{busy === `reset:${item.key}` ? t("auth.working") : t("admin.config.reset")}</BusyButton>}
             </div>}
-          </div>;
+          </div></Fragment>;
         })}
+        </>}</div>
+        {groups.length > 1 && <div className="xus-cardbody xus-config-group__back"><button type="button" className="xus-btn" aria-label={t("admin.config.backToIndexFrom", { section: categoryLabel(t, group.category) })} onClick={() => { indexRef.current?.scrollIntoView?.({ block: "start" }); indexRef.current?.focus({ preventScroll: true }); }}>{t("admin.config.backToIndex")}</button></div>}
       </section>)}
       <ConfigurationHistory api={api} settings={settings} settingsCurrent={configurationCurrent} />
     </>}
+    {leaveGuard.question}
   </article></WorkspaceSection>;
 }
 
@@ -408,7 +552,7 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
   const labelsId = useId();
   const [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState("");
   const previousServerValues = useRef({});
   const menuKeys = useMemo(() => (configuration ? configuration.labelKeys ?? [] : []).filter((key) => !TERM_LABEL_KEYS.includes(key)), [configuration]);
   const allKeys = useMemo(() => [...TERM_LABEL_KEYS, ...menuKeys], [menuKeys]);
@@ -425,6 +569,7 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
   }, [configuration, allKeys]);
 
   const changed = allKeys.filter((key) => (drafts[key] ?? "").trim() !== (previousServerValues.current[key] ?? "").trim());
+  const leaveGuard = useLeaveGuard({ name: t("admin.labels.title"), onNotice, atRisk: changed.length > 0 });
   const invalidTerm = (key) => TERM_LABEL_KEYS.includes(key) && Boolean((drafts[key] ?? "").trim()) && !TERM_VALUE.test((drafts[key] ?? "").trim());
   const anyInvalid = allKeys.some(invalidTerm);
 
@@ -437,11 +582,11 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
   // Synchronous write lock, released where busy clears.
   const busyWriteRef = useRef(new Set());
   function saveAll() {
-    return runBusyWrite(busyWriteRef, "labels", (unlock) => saveAllNow(unlock));
+    return runBusyWrite(busyWriteRef, "labels", (unlock) => leaveGuard.during(() => saveAllNow(unlock)));
   }
   async function saveAllNow(unlock) {
     if (busy || changed.length === 0 || anyInvalid) return;
-    setBusy(true); setFailed(false);
+    setBusy(true); setFailed("");
     try {
       for (const key of changed) {
         const result = await api.updateOrganizationLabel(key, drafts[key] || "");
@@ -450,9 +595,12 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
       }
       onNotice(t("admin.labels.savedAll"));
       reload();
-    } catch { if (mounted.current) setFailed(true); } finally { unlock(); if (mounted.current) setBusy(false); }
+    } catch (error) { if (mounted.current) setFailed(failedSaveKey(error, "admin.labels.failed")); } finally { unlock(); if (mounted.current) setBusy(false); }
   }
 
+  // Workers and staff roles each have their own Messages entry in the menu;
+  // the second row says whose it renames.
+  const rowName = (key) => t(key === "nav.inbox" ? "admin.labels.staffMessages" : key);
   // data-label-key: a stable hook for scripts; the key itself is never shown.
   const row = (key) => {
     const term = TERM_LABEL_KEYS.includes(key);
@@ -460,7 +608,7 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
     const ruleId = `${labelsId}-${key}-rule`;
     return <div className="xus-label-row" key={key} data-label-key={key}>
       <div>
-        <label className="xus-field"><span>{t(key)}</span><input className="xus-input" maxLength={term ? 30 : 40} value={drafts[key] || ""}
+        <label className="xus-field"><span>{rowName(key)}</span><input className="xus-input" maxLength={term ? 30 : 40} value={drafts[key] || ""}
           aria-invalid={invalid || undefined} aria-describedby={invalid ? ruleId : term ? `${labelsId}-term-rule` : undefined}
           placeholder={t("admin.labels.default", { label: t(key) })} onChange={(event) => setDrafts((current) => ({ ...current, [key]: event.target.value }))} /></label>
         {invalid && <small className="xus-note xus-note--error" id={ruleId}>{t("admin.labels.termRule")}</small>}
@@ -475,7 +623,7 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
     </header>
     {chapterScoped ? <div className="xus-cardbody"><OrganizationRoleRefusal pageKey="admin.labels.title" access={CHAPTER_ONLY_ADMIN_ACCESS} compact /></div>
       : configuration === null ? <div className="xus-cardbody"><p className="xus-note">{t("admin.config.unavailable")}</p></div> : <div className="xus-cardbody xus-form">
-      {failed && <p className="xus-note xus-note--error" role="alert">{t("admin.labels.failed")}</p>}
+      {failed && <p className="xus-note xus-note--error" role="alert">{t(failed)}</p>}
       <h3 className="xus-etitle">{t("admin.labels.termsTitle")}</h3>
       <p className="xus-note">{t("admin.labels.termsSub")}</p>
       {TERM_LABEL_KEYS.map(row)}
@@ -486,7 +634,11 @@ function LabelsCard({ configuration, chapterScoped = false, api, reload, onNotic
       <BusyButton className="xus-btn xus-btn--go" type="button" pending={busy} disabled={changed.length === 0 || anyInvalid}
         disabledReason={anyInvalid ? t("admin.labels.fixTerms") : null} aria-label={busy ? t("admin.labels.savingAll") : t("admin.labels.saveAll")} onClick={saveAll}>{busy ? t("auth.working") : t("admin.labels.saveAll")}</BusyButton>
     </div>}
-  </article></WorkspaceSection>;
+  </article>
+  {leaveGuard.question}
+  {/* The organization's case types sit with its other names. */}
+  {api?.saveOrganizationCaseType ? <AdminCaseTypesCard chapterScoped={chapterScoped} api={api} onNotice={onNotice} /> : null}
+  </WorkspaceSection>;
 }
 
 // Both disposition actions stay disabled until a preset reason is chosen or
@@ -525,7 +677,8 @@ function noteIsTruncated(t, reason, text) {
 const LOGIN_INBOX_PAGE_SIZE = 10;
 
 function FailedLoginInbox({ initial, api, onNotice }) {
-  const { t, lang } = useLang();
+  const { t, lang, regionalFormats } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
   const [inbox, setInbox] = useState(initial);
   const [filter, setFilter] = useState("");
   const [notes, setNotes] = useState({});
@@ -537,20 +690,20 @@ function FailedLoginInbox({ initial, api, onNotice }) {
   // set and cleared with its lock .
   const [disposing, setDisposing] = useState(false);
   const busyWriteRef = useRef(new Set());
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState("");
   const requestToken = useRef(0);
   const filterRef = useRef("");
   const loadFilterRef = useRef(null);
 
   const loadFilter = useCallback(async (next) => {
     const token = ++requestToken.current;
-    setBusy("filter"); setFailed(false);
+    setBusy("filter"); setFailed("");
     try {
       const nextInbox = await api.loadFailedLoginInbox(next || null);
       if (token !== requestToken.current) return;
       setInbox(nextInbox);
     } catch {
-      if (token === requestToken.current) setFailed(true);
+      if (token === requestToken.current) setFailed("admin.loginInbox.failed");
     } finally {
       if (token === requestToken.current) setBusy("");
     }
@@ -589,12 +742,12 @@ function FailedLoginInbox({ initial, api, onNotice }) {
   // pending while any read or disposition runs.
   async function dispositionNow(item, status, unlock) {
     const note = dispositionNote(t, reasons[item.id], notes[item.id]);
-    setBusy(item.id); setDisposing(true); setFailed(false);
+    setBusy(item.id); setDisposing(true); setFailed("");
     try {
       await api.dispositionFailedLoginAttempt(item.id, status, note);
       onNotice(t("admin.loginInbox.saved"));
       await loadFilter(filterRef.current);
-    } catch { setFailed(true); setBusy(""); }
+    } catch (error) { setFailed(failedSaveKey(error, "admin.loginInbox.failed")); setBusy(""); }
     finally { unlock(); setDisposing(false); }
   }
 
@@ -609,10 +762,11 @@ function FailedLoginInbox({ initial, api, onNotice }) {
       <div className="xus-cardbody xus-inline">
         <label className="xus-field">{t("admin.loginInbox.filter")}<BusySelect className="xus-input" value={filter} pending={busy === "filter"} onChange={(event) => applyFilter(event.target.value)}><option value="">{t("admin.loginInbox.all")}</option><option value="open">{t("admin.loginInbox.open")}</option><option value="reviewed">{t("admin.loginInbox.reviewed")}</option><option value="dismissed">{t("admin.loginInbox.dismissed")}</option></BusySelect></label>
       </div>
-      {failed && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t("admin.loginInbox.failed")}</p></div>}
+      {failed && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t(failed)}</p></div>}
+      {items.length > 0 && <div className="xus-cardbody"><p className="xus-note">{t("admin.loginInbox.listCount", { count: items.length })}</p></div>}
       {items.length === 0 && <div className="xus-cardbody"><p className="xus-note">{t("admin.loginInbox.empty")}</p></div>}
       {paged.rows.map((item) => <div className="xus-cardbody xus-login-attempt" key={item.id}>
-        <div className="xus-rowmain"><strong className="xus-name">{item.memberName}</strong><small className="xus-meta">{formatGroupMoment(item.occurredAt, lang)} · {tokenLabel(t, "admin.loginInbox.source", SIGN_IN_SOURCE_LABELS, item.source)} · {tokenLabel(t, "admin.loginInbox.method", SIGN_IN_METHOD_LABELS, item.method)}</small><small className="xus-meta">{item.userAgent} · {t("admin.loginInbox.reference", { reference: item.memberReference })}</small>{item.dispositionNote && <p className="xus-note">{item.dispositionNote}</p>}</div>
+        <div className="xus-rowmain"><strong className="xus-name">{item.memberName}</strong><small className="xus-meta">{formatGroupMoment(item.occurredAt, lang, organizationTimeZone, regionalFormats) || t("operations.audit.timeUnavailable")} · {tokenLabel(t, "admin.loginInbox.source", SIGN_IN_SOURCE_LABELS, item.source)} · {tokenLabel(t, "admin.loginInbox.method", SIGN_IN_METHOD_LABELS, item.method)}</small><small className="xus-meta">{userAgentLabel(item.userAgent, t) || item.userAgent} · {t("admin.loginInbox.reference", { reference: item.memberReference })}</small>{userAgentLabel(item.userAgent, t) && <details className="xus-login-agent"><summary>{t("admin.loginInbox.agentDetails")}</summary><code>{item.userAgent}</code></details>}{item.dispositionNote && <p className="xus-note">{item.dispositionNote}</p>}</div>
         {item.status === "open" ? <div className="xus-form">
           <div className="xus-field">
             <label htmlFor={reasonFieldId(item.id)}>{t("admin.loginInbox.reason")}</label>
@@ -630,8 +784,13 @@ function FailedLoginInbox({ initial, api, onNotice }) {
             <small className="xus-note" id={noteHelpId(item.id)}>{t("admin.loginInbox.noteHelp")}</small>
             {noteIsTruncated(t, reasons[item.id], notes[item.id]) && <small className="xus-note" id={`${noteHelpId(item.id)}-trimmed`} role="status">{t("admin.loginInbox.noteTrimmed", { count: freeTextLimit(t, reasons[item.id]) })}</small>}
           </div>
-          <div className="xus-btnrow"><BusyButton className="xus-btn xus-btn--go" type="button" pending={Boolean(busy) || disposing} disabled={dispositionNote(t, reasons[item.id], notes[item.id]).length < 2} onClick={() => disposition(item, "reviewed")}>{t("admin.loginInbox.markReviewed")}</BusyButton><BusyButton className="xus-btn" type="button" pending={Boolean(busy) || disposing} disabled={dispositionNote(t, reasons[item.id], notes[item.id]).length < 2} onClick={() => disposition(item, "dismissed")}>{t("admin.loginInbox.dismiss")}</BusyButton></div>
-        </div> : <span className="xus-chip">{t(`admin.loginInbox.${item.status}`)}</span>}
+          <div className="xus-btnrow">
+            {/* blocked-control: noteHelp above says to choose a reason or enter at least two characters */}
+            <BusyButton className="xus-btn xus-btn--go" type="button" pending={Boolean(busy) || disposing} aria-describedby={noteHelpId(item.id)} disabled={dispositionNote(t, reasons[item.id], notes[item.id]).length < 2} onClick={() => disposition(item, "reviewed")}>{t("admin.loginInbox.markReviewed")}</BusyButton>
+            {/* blocked-control: noteHelp above says to choose a reason or enter at least two characters */}
+            <BusyButton className="xus-btn" type="button" pending={Boolean(busy) || disposing} aria-describedby={noteHelpId(item.id)} disabled={dispositionNote(t, reasons[item.id], notes[item.id]).length < 2} onClick={() => disposition(item, "dismissed")}>{t("admin.loginInbox.dismiss")}</BusyButton>
+          </div>
+        </div> : <span className="xus-chip">{tokenLabel(t, "admin.loginInbox", SIGN_IN_STATUS_LABELS, item.status)}</span>}
       </div>)}
       {items.length > LOGIN_INBOX_PAGE_SIZE && <Pager total={items.length} page={paged.page} pageSize={LOGIN_INBOX_PAGE_SIZE} onPageChange={paged.setPage} labels={{ navigation: t("admin.loginInbox.title") }} />}
     </>}

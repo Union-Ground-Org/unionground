@@ -6,6 +6,8 @@ import { LanguageProvider, useLang } from "../lib/LanguageContext.jsx";
 import { formatDateTimeWithZone } from "../lib/i18n.js";
 import { preferredLanguage } from "../lib/preferredLanguage.js";
 import { captureSanitizedDiagnostic } from "../lib/deferredObservability.js";
+import { siteHomeHref } from "../lib/siteHomeHref.js";
+import { useSiteLanguageSwitch } from "../lib/siteLanguageSwitch.js";
 import { BrandMark } from "../components/BrandMark.jsx";
 import { BusyButton } from "../components/BusyControls.jsx";
 
@@ -42,6 +44,8 @@ function VerifyReceiptScreen() {
   // what was verified rather than whatever the field happens to hold now.
   const [checkedCode, setCheckedCode] = useState("");
   const [result, setResult] = useState(null);
+  // The catalogue key of the failure, translated at render, so the header's
+  // language toggle changes a message already on screen.
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [refocus, setRefocus] = useState(false);
@@ -71,7 +75,7 @@ function VerifyReceiptScreen() {
     setError("");
     setResult(null);
     if (!hasAppBackend) {
-      setError(t("verify.notConnected"));
+      setError("verify.notConnected");
       return;
     }
     const submitted = code.trim();
@@ -86,7 +90,7 @@ function VerifyReceiptScreen() {
         code: verifyError?.code ?? null,
         name: verifyError?.name ?? null,
       });
-      setError(t("verify.lookupFailed"));
+      setError("verify.lookupFailed");
     } finally {
       lookupRef.current = false;
       setChecking(false);
@@ -174,11 +178,11 @@ function VerifyReceiptScreen() {
                 value={code}
                 onChange={(event) => setCode(event.target.value.toUpperCase())}
               />
-              <BusyButton className="vrx-submit" type="submit" pending={checking} disabled={!code.trim()}>
+              <BusyButton className="vrx-submit" type="submit" pending={checking} disabled={!code.trim()} disabledReason={t("verify.codeNeeded")}>
                 {checking ? t("verify.checking") : t("verify.submit")}
               </BusyButton>
             </form>
-            {error && <p className="vrx-error" role="alert">{error}</p>}
+            {error && <p className="vrx-error" role="alert">{t(error)}</p>}
             {/* The prototype has no not-found card: it only draws the two
                 happy states. A public lookup whose commonest outcome is a
                 typo needs the third one, so ours stays — as a vrx- variant
@@ -195,16 +199,19 @@ function VerifyReceiptScreen() {
 
         <div className="vrx-foot">
           <p className="vrx-note">{t("vrx.publicNote")}</p>
-          <a className="vrx-back" href="/">{t("verify.back")}</a>
+          <a className="vrx-back" href={siteHomeHref(lang)}>{t("verify.back")}</a>
         </div>
       </section>
     </main>
   );
 }
 
+// Under the signed-out page shell the page follows the language its site header
+// switches; rendered alone it keeps the remembered choice.
 export function VerifyReceiptView() {
+  const siteSwitch = useSiteLanguageSwitch();
   return (
-    <LanguageProvider lang={preferredLanguage()}>
+    <LanguageProvider lang={siteSwitch?.lang ?? preferredLanguage()}>
       <VerifyReceiptScreen />
     </LanguageProvider>
   );

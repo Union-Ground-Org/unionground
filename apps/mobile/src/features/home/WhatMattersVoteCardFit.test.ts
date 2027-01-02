@@ -39,6 +39,7 @@ vi.mock('react-native-screens/experimental', () => ({}));
 vi.mock('../../services/haptics', () => ({ haptics: { select: async () => {} } }));
 vi.mock('../../services/memberHomeAttention', () => ({}));
 vi.mock('../../state/AppProvider', () => ({ useApp: () => ({ memberLanguage: 'en' }) }));
+vi.mock('../../lib/useNativeGroupClock', () => ({ useNativeGroupClock: () => ({ viewerZone: 'America/New_York' }) }));
 vi.mock('../../theme/ThemeProvider', () => ({ useTheme: () => resolveTheme('union-ground') }));
 // The shared Button's disabled reason (#9458) takes the per-owner announcement queue.
 vi.mock('../../lib/announce', () => ({ useAccessibilityAnnouncementQueue: () => () => () => {} }));

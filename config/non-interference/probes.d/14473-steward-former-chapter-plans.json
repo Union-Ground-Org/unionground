@@ -1,0 +1,12 @@
+{
+  "note": "#14473: the author's own plans the planner can no longer reach. The disposable proof covers authorship, the reachable-plan refusal and deletion.",
+  "functions": {
+    "steward_former_chapter_plans(p_action text, p_plan_id uuid)": {
+      "reason": "Only the caller's own unreachable plans are listed; another organization's or author's plans must never change this result.",
+      "arguments": {
+        "p_action": "list",
+        "p_plan_id": null
+      }
+    }
+  }
+}

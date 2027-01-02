@@ -82,12 +82,19 @@ describe("calendar OAuth handler failure boundaries", () => {
     expect(JSON.parse(response.body)).toEqual({ ok: false, error: "unauthorized" });
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it.each(["rejected", "network", "missing-id"])("does not create state after %s authentication", async (failure) => {
-    if (failure === "network") fetcher.mockRejectedValueOnce(new Error("offline"));
-    else fetcher.mockResolvedValueOnce(reply(failure === "missing-id" ? {} : { error: "invalid" }, failure === "rejected" ? 401 : 200));
+  it.each(["rejected", "missing-id"])("does not create state after %s authentication", async (failure) => {
+    fetcher.mockResolvedValueOnce(reply(failure === "missing-id" ? {} : { error: "invalid" }, failure === "rejected" ? 401 : 200));
     const response = await invoke();
     expect(response.statusCode).toBe(401);
     expect(JSON.parse(response.body).error).toBe("unauthorized");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(String(fetcher.mock.calls[0][0])).toContain("/auth/v1/user");
+  });
+  it("does not create state when the sign-in service cannot be reached", async () => {
+    fetcher.mockRejectedValueOnce(new Error("offline"));
+    const response = await invoke();
+    expect(response.statusCode).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({ ok: false, error: "calendar_unavailable" });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(String(fetcher.mock.calls[0][0])).toContain("/auth/v1/user");
   });
@@ -98,15 +105,22 @@ describe("calendar OAuth handler failure boundaries", () => {
     expect(JSON.parse(response.body)).toEqual({ ok: false, error: "invalid_input" });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it.each([401, 500])("maps state persistence status %s without issuing a browser cookie", async (status) => {
+  it.each([[401, 403, "unauthorized"], [400, 503, "unauthorized"], [500, 503, "calendar_unavailable"]])("maps state persistence status %s without issuing a browser cookie", async (status, expected, error) => {
     fetcher.mockResolvedValueOnce(reply({ id: "fixture-steward" }))
       .mockResolvedValueOnce(reply({ ok: true }))
       .mockResolvedValueOnce(reply({ error: "fixture-failure" }, status));
     const response = await invoke({ body: JSON.stringify({ provider: "google" }) });
-    expect(response.statusCode).toBe(status === 401 ? 403 : 503);
-    expect(JSON.parse(response.body)).toEqual({ ok: false, error: "unauthorized" });
+    expect(response.statusCode).toBe(expected);
+    expect(JSON.parse(response.body)).toEqual({ ok: false, error });
     expect(response.headers["Set-Cookie"]).toBeUndefined();
     expect(String(fetcher.mock.calls[2][0])).toContain("save_calendar_oauth_state");
+  });
+  it("answers a start permission check that never answered as an outage and saves no state", async () => {
+    fetcher.mockResolvedValueOnce(reply({ id: "fixture-steward" })).mockRejectedValueOnce(new Error("offline"));
+    const response = await invoke({ body: JSON.stringify({ provider: "google" }) });
+    expect(response.statusCode).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({ ok: false, error: "calendar_unavailable" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it.each([{ error: "access_denied" }, { code: "code" }, { state: "state" }])("redirects incomplete or denied callbacks without consuming state: %j", async (query) => {
     expectRedirect(await callback(query));

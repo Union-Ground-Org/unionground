@@ -11,13 +11,13 @@ import { FormsView } from "../src/views/FormsView.jsx";
 // the label of the next row's button, and every button was named just Share.
 // Fictional Tamarack stewards only.
 
-const stewards = [{ id: "s-1", name: "Dylan Kowalski", shared: false }, { id: "s-2", name: "Megan Santiago", shared: true }];
+const stewards = [{ id: "s-1", name: "Elena Cruz", shared: false }, { id: "s-2", name: "Megan Santiago", shared: true }];
 const show = (lang, view) => render(<LanguageProvider lang={lang}>{view}</LanguageProvider>);
 
 describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
   it("names the steward inside each control, one row per steward", async () => {
     const { container } = show(lang, <DraftSharingPanel api={{ sharing: vi.fn().mockResolvedValue(stewards), share: vi.fn() }} formId="f" />);
-    const share = await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) });
+    const share = await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) });
     const stop = screen.getByRole("button", { name: t(lang, "access.unshareWith", { name: "Megan Santiago" }) });
     const rows = [...container.querySelectorAll(".draft-share__list > li")];
     expect(rows.map((row) => row.textContent)).toEqual([share.textContent, stop.textContent]);
@@ -27,7 +27,7 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
 
   it("folds the list under one control per draft, inside a padded block", async () => {
     const { container } = show(lang, <DraftSharingPanel api={{ sharing: vi.fn().mockResolvedValue(stewards), share: vi.fn() }} formId="f" />);
-    await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) });
+    await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) });
     const details = container.querySelector("section.draft-share > details");
     expect(details).not.toBeNull();
     expect(details.open).toBe(false);
@@ -37,7 +37,7 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
   it("says who a shared draft is shared with on the closed control, without a click", async () => {
     const many = [...stewards, { id: "s-3", name: "Ana Ruiz", shared: true }];
     const { container } = show(lang, <DraftSharingPanel api={{ sharing: vi.fn().mockResolvedValue(many), share: vi.fn() }} formId="f" />);
-    await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) });
+    await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) });
     const summary = container.querySelector("section.draft-share > details:not([open]) > summary");
     const names = new Intl.ListFormat(lang, { type: "conjunction" }).format(["Megan Santiago", "Ana Ruiz"]);
     expect(summary.textContent).toBe(t(lang, "access.shareTitle") + t(lang, "access.sharedWith", { names }));
@@ -57,7 +57,7 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
     expect(container.querySelector("details")).toBeNull();
     api.sharing.mockResolvedValue(stewards);
     fireEvent.click(retry);
-    fireEvent.click(await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) }));
+    fireEvent.click(await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) }));
     const saveError = await screen.findByText(t(lang, "access.shareSaveError"));
     expect(saveError.closest("details")).toBeNull();
   });
@@ -70,7 +70,7 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
     const { container } = show(lang, <DraftSharingPanel api={api} formId="f" />);
     fireEvent.click(await screen.findByText(t(lang, "access.shareTitle"), { selector: "summary" }));
     await waitFor(() => expect(container.querySelector("details").open).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) }));
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) }));
     // During the re-read the names are cleared: loading shows and the fold is gone.
     await screen.findByText(t(lang, "access.loading"));
     expect(container.querySelector("details")).toBeNull();
@@ -85,7 +85,7 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
   // the rows and the closed line show what is shared now, beside a message
   // that says the change could not be confirmed.
   it.each([
-    ["a share", "Dylan Kowalski", "access.shareWith", "access.unshareWith", ["Dylan Kowalski", "Megan Santiago"]],
+    ["a share", "Elena Cruz", "access.shareWith", "access.unshareWith", ["Elena Cruz", "Megan Santiago"]],
     ["a stop", "Megan Santiago", "access.unshareWith", "access.shareWith", []],
   ])("after %s whose reply was lost, shows the list as the server has it now", async (_kind, name, before, after, sharedNow) => {
     let list = stewards.map((steward) => ({ ...steward }));
@@ -109,11 +109,11 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
   it("after a failed save whose list cannot be read again, hides the old list and offers Try again", async () => {
     const api = { sharing: vi.fn().mockResolvedValueOnce(stewards).mockRejectedValueOnce(Error("offline")).mockResolvedValue(stewards), share: vi.fn().mockRejectedValue(Error("offline")) };
     const { container } = show(lang, <DraftSharingPanel api={api} formId="f" />);
-    fireEvent.click(await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) }));
+    fireEvent.click(await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) }));
     expect(await screen.findByText(t(lang, "access.shareSaveUnknown"))).toHaveAttribute("role", "alert");
     expect(container.querySelector("details")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t(lang, "access.retry") }));
-    await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) });
+    await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) });
     expect(screen.queryByText(t(lang, "access.shareSaveUnknown"))).toBeNull();
   });
 
@@ -121,20 +121,24 @@ describe.each(["en", "es"])("sharing a draft with a steward, in %s", (lang) => {
     let release;
     const api = { sharing: vi.fn().mockResolvedValueOnce(stewards).mockImplementationOnce(() => new Promise((resolve) => { release = resolve; })).mockResolvedValue([{ id: "s-3", name: "Ana Ruiz", shared: false }]), share: vi.fn().mockRejectedValue(Error("reply lost")) };
     const view = show(lang, <DraftSharingPanel api={api} formId="f" />);
-    fireEvent.click(await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Dylan Kowalski" }) }));
+    fireEvent.click(await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Elena Cruz" }) }));
     await waitFor(() => expect(api.sharing).toHaveBeenCalledTimes(2));
     view.rerender(<LanguageProvider lang={lang}><DraftSharingPanel api={api} formId="g" /></LanguageProvider>);
     await screen.findByRole("button", { name: t(lang, "access.shareWith", { name: "Ana Ruiz" }) });
     await act(async () => release(stewards.map((steward) => ({ ...steward, shared: true }))));
-    expect(screen.queryByText("Dylan Kowalski", { exact: false })).toBeNull();
+    expect(screen.queryByText("Elena Cruz", { exact: false })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("says why a health and leave draft cannot be shared instead of showing nothing", () => {
+  it("distinguishes a private health and leave draft from a submission for steward review", () => {
     const draft = { id: "health", templateKey: "fmla_self", status: "draft", step: 0, answers: {}, cosigners: [] };
     const sharing = vi.fn();
     show(lang, <FormsView data={{ member: { initials: "FT" }, forms: [draft] }} draftSharingApi={{ sharing, share: vi.fn() }} onSaveDraft={vi.fn()} />);
-    expect(screen.getByText(t(lang, "access.shareSealed"))).toBeInTheDocument();
+    const notice = {
+      en: "Your health and leave drafts stay private. When you submit one for review, authorized committee members can see your answers and attachments.",
+      es: "Tus borradores de formularios de salud y de licencia son privados. Al enviar uno para revisión, cada miembro del comité con permiso puede ver tus respuestas y archivos adjuntos.",
+    }[lang];
+    expect(screen.getByText(notice)).toBeVisible();
     expect(sharing).not.toHaveBeenCalled();
   });
 });

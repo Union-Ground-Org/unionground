@@ -1,5 +1,5 @@
 import { issueIntelligenceCatalogueSpanish } from "./locales/es/namespaces/issueIntelligence.js";
-// Issue intelligence copy (REQ-UG-ISSUE-INTELLIGENCE-SIGNALS-20261001).
+// Issue intelligence copy.
 // Member and staff strings restored from the old app's lib/issue-threads
 // output.ts and privacy.ts, with Spanish for the bilingual web.
 import { lookup } from "./runtime.js";
@@ -20,7 +20,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.loading": "Checking for issue patterns…",
     "issueIntelligence.unavailable": "Issue patterns could not be loaded.",
     "issueIntelligence.retry": "Try again",
-    "issueIntelligence.disabled": "Issue intelligence is turned off for your organization. An administrator can turn it on under Feature switches & limits.",
+    "issueIntelligence.disabled": "Issue intelligence is turned off for your organization. An Admin can turn it on under Feature switches & limits.",
     "issueIntelligence.confidenceTag": "{confidence} · Issue pattern",
     "issueIntelligence.confidence.strong": "Strong",
     "issueIntelligence.confidence.active": "Active",
@@ -36,7 +36,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.evidence.cases": "issues",
     "issueIntelligence.evidence.polls": "poll and pulse responses",
     "issueIntelligence.evidence.retaliation_reports": "retaliation reports",
-    "issueIntelligence.evidence.kyr": "Organizing rights checklists",
+    "issueIntelligence.evidence.kyr": "emergency rights checklists",
     "issueIntelligence.evidence.reviewed_themes": "reviewed issue themes",
     "issueIntelligence.contractRights.title": "Contract and rights confusion",
     "issueIntelligence.contractRights.memberHeadline": "Questions about contract rights are coming up often.",
@@ -56,7 +56,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.retaliation.staffWhatItIs": "Workers may be experiencing pressure after organizing activity like raising issues, raising safety concerns, or asking coworkers for support. Related signs are appearing across retaliation reports, messages, and connected issues.",
     "issueIntelligence.retaliation.staffWhyItMatters": "Potential retaliation needs fast follow-up so workers can document what happened, preserve deadlines, and get support before the pattern deepens.",
     "issueIntelligence.retaliation.staffWhatChanged": "This pattern has expanded across {count} channels recently.",
-    "issueIntelligence.guide.contractRights.rights_explainer.title": "Organizing rights",
+    "issueIntelligence.guide.contractRights.rights_explainer.title": "Organizing rights guide",
     "issueIntelligence.guide.contractRights.rights_explainer.description": "Plain-language explainers for the most common rights and protections in your contract.",
     "issueIntelligence.guide.contractRights.contract_article.title": "Contract reference",
     "issueIntelligence.guide.contractRights.contract_article.description": "Search contract articles covering discipline, leave, overtime, and assignment.",
@@ -64,7 +64,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.guide.contractRights.faq.description": "See what other workers are asking and how these questions are being answered.",
     "issueIntelligence.guide.contractRights.checklist.title": "What to do next",
     "issueIntelligence.guide.contractRights.checklist.description": "Step-by-step help for workers who believe their rights have been violated.",
-    "issueIntelligence.guide.retaliation.rights_explainer.title": "Organizing rights",
+    "issueIntelligence.guide.retaliation.rights_explainer.title": "Organizing rights guide",
     "issueIntelligence.guide.retaliation.rights_explainer.description": "Review core protections around protected activity, discipline, and union participation.",
     "issueIntelligence.guide.retaliation.report_path.title": "Report what happened",
     "issueIntelligence.guide.retaliation.report_path.description": "Open your issue to document the incident so the committee can follow up quickly.",
@@ -98,7 +98,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.poll.protectionConfidence.question": "If you faced a disciplinary action today, how prepared would you feel to respond?",
     "issueIntelligence.draftLoaded": "A poll draft from issue intelligence is ready in the new survey.",
     "issueIntelligence.digest.title": "Weekly issue digest",
-    "issueIntelligence.digest.none": "No weekly digest has been generated yet. The next one arrives Monday at 9 AM Eastern.",
+    "issueIntelligence.digest.none": "No weekly digest has been generated yet. The next one arrives Monday at 9 AM, your organization's time.",
     "issueIntelligence.digest.unavailable": "The weekly digest could not be loaded.",
     "issueIntelligence.digest.confidence.high": "High confidence",
     "issueIntelligence.digest.confidence.medium": "Medium confidence",
@@ -110,7 +110,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.digest.source.cases": "Issues",
     "issueIntelligence.digest.source.polls": "Poll and pulse responses",
     "issueIntelligence.digest.source.retaliationReports": "Retaliation reports",
-    "issueIntelligence.digest.source.kyr": "Organizing rights checklists",
+    "issueIntelligence.digest.source.kyr": "Emergency rights checklists",
     "issueIntelligence.digest.band.few": "A few",
     "issueIntelligence.digest.band.several": "Several",
     "issueIntelligence.digest.band.many": "Many",
@@ -124,7 +124,7 @@ export const issueIntelligenceCatalogue = {
     "issueIntelligence.digest.rec.contractRights.run_full_poll.rationale": "The signal is strong enough to validate which contract-rights topics are driving the confusion.",
     "issueIntelligence.digest.rec.retaliation.publish_explainer.title": "Publish a protected-activity rights explainer",
     "issueIntelligence.digest.rec.retaliation.publish_explainer.rationale": "Workers may need a calmer, clearer explanation of retaliation protections and what documentation helps most.",
-    "issueIntelligence.digest.rec.retaliation.brief_stewards.title": "Brief the committee on the retaliation pattern",
+    "issueIntelligence.digest.rec.retaliation.brief_stewards.title": "Brief committee members on the retaliation pattern",
     "issueIntelligence.digest.rec.retaliation.brief_stewards.rationale": "Staff coordination is warranted when several signals point to protected-activity pressure or connected retaliation concerns.",
     "issueIntelligence.digest.rec.retaliation.run_full_poll.title": "Validate the pattern before broad outreach",
     "issueIntelligence.digest.rec.retaliation.run_full_poll.rationale": "If the signal stays strong, confirm whether pressure after organizing activity is spreading before wider worker outreach.",

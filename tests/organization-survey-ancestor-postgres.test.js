@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readMigrationFunctions } from "../scripts/account-case-graph-inventory.mjs";
+import { loadMigrationSql } from "./helpers/migration.js";
 import { offlinePostgres, postgresBin } from "./tamarack-postgres-helper.mjs";
 
 const directory = fileURLToPath(new URL("../supabase/migrations", import.meta.url));
@@ -62,6 +63,10 @@ describe.skipIf(!postgresBin)("survey ancestor visibility on offline PostgreSQL"
       insert into public.chapters values ('chapter-a'), ('chapter-b');
       insert into auth.users values ('${user}');
     `);
+    // The bilingual survey migration (#11672) adds the translation columns and
+    // copy helpers that the current question writer reads.
+    const bilingual = loadMigrationSql("_bilingual_organization_surveys.sql");
+    await db.client.query(bilingual.slice(bilingual.indexOf("alter table public.organization_surveys"), bilingual.indexOf("do $backfill$")));
     await db.client.query(definition("private.mi1_w2_replace_survey_questions", 3).sql);
     // Both the existing write-window migration and its successor replace only
     // this helper. Apply the whole active migration, including its ACLs.
@@ -172,6 +177,30 @@ describe.skipIf(!postgresBin)("survey ancestor visibility on offline PostgreSQL"
     await rpc("submit", { [ids.root]: "no" });
     await expect(rpc(method, { [ids.root]: "yes" })).rejects.toMatchObject({ code: "P0001" });
     expect(await answers()).toEqual([{ client_key: "root", value: "no" }]);
+  });
+
+  // #12429: the migration's identity backfill leaves a
+  // whole bargaining survey alone, including a question staff added to it,
+  // because the bargaining results read covers every question of the survey.
+  it("promotes ordinary survey choices and leaves every question of a bargaining survey plain", async () => {
+    const bilingual = loadMigrationSql("_bilingual_organization_surveys.sql");
+    const backfill = bilingual.slice(bilingual.indexOf("with choices as ("), bilingual.indexOf("create function private.organization_survey_translations"));
+    const bargaining = "20000000-0000-4000-8000-000000000002";
+    await db.client.query(`insert into public.organization_surveys(id,organization_id,title,status)
+      values ($1,$2,'Bargaining priorities','open')`, [bargaining, organization]);
+    await db.client.query(`insert into public.organization_survey_questions
+        (organization_id,survey_id,sort_index,question_type,label,options,section_key) values
+        ($1,$2,0,'radio','Which shift?','["Day","Night"]','section-1'),
+        ($1,$3,0,'checkbox','What matters most?','["Wages and raises","Health coverage"]','bargaining-v1:priorities'),
+        ($1,$3,1,'radio','Which shift?','["Day","Night"]','section-12')`, [organization, survey, bargaining]);
+    await db.client.query(backfill);
+    const rows = (await db.client.query(`select survey_id, section_key, options from public.organization_survey_questions
+      order by survey_id, sort_index`)).rows;
+    expect(rows.map(({ section_key: section, options }) => [section, options])).toEqual([
+      ["section-1", [{ value: "Day", label: "Day" }, { value: "Night", label: "Night" }]],
+      ["bargaining-v1:priorities", ["Wages and raises", "Health coverage"]],
+      ["section-12", ["Day", "Night"]],
+    ]);
   });
 
   it("keeps the installed helper private, security-definer and on an empty search_path", async () => {

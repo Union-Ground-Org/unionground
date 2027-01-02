@@ -36,8 +36,9 @@ async function generatedManifest(): Promise<string> {
 const manifest = (body: string) => `<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n${body}\n</manifest>`;
 
 describe('Android manifest permissions', () => {
-  it('generates a manifest that removes the foreground-service permissions and the playback service', async () => {
+  it('disables Android backup and removes the foreground-service permissions and playback service', async () => {
     const xml = await generatedManifest();
+    expect(xml).toMatch(/<application\b[^>]*\bandroid:allowBackup="false"/);
     expect(manifestFailures(xml)).toEqual([]);
     expect(readManifest(xml).removed).toEqual(expect.arrayContaining(BLOCKED_PERMISSIONS));
   });
@@ -93,5 +94,11 @@ describe('Android manifest permissions', () => {
     }
     expect(builtManifestPaths(android)).toEqual([join(intermediates, files[0]!), join(intermediates, files[1]!)]);
     expect(builtManifestPaths(join(android, 'missing'))).toEqual([]);
+  });
+
+  it('generates a manifest that removes the foreground-service permissions and the playback service', async () => {
+    const xml = await generatedManifest();
+    expect(manifestFailures(xml)).toEqual([]);
+    expect(readManifest(xml).removed).toEqual(expect.arrayContaining(BLOCKED_PERMISSIONS));
   });
 });

@@ -2,7 +2,7 @@
 // Operator-only: read and work the public "Request to join" requests
 // (REQ-UG-REQUEST-TO-JOIN-PAGE-20261017).
 //
-// An organization asks for an invitation on https://unionground.net/join. The
+// An organization asks for an invitation on https://unionground.org/join. The
 // request lands in public.public_interest_submissions with source
 // 'request-to-join', readable by no tenant. This command is the owner's read
 // and status path: every list and every status change writes one row to

@@ -55,7 +55,7 @@ const WITHOUT_ENTRY = {
   tasks: ["board", "list", "timeline", "calendar", "deadlines", "field_notes", "progress", "report"],
   integrations: ["providers", "constant-contact", "jobs", "sms", "webhooks", "api-keys", "scim"],
   evidence: ["actions", ""],
-  memberOperations: ["welcome", "imports", ""],
+  memberOperations: ["welcome", ""],
   automation: ["discover", "definitions", "recipes", "builder", "definition", "history", "run", "settings"],
   adminAutomation: ["definitions", "recipes", "builder", "definition", "history", "run", "settings", ""],
   vpAutomation: ["definitions", "recipes", "builder", "definition", "history", "run", "settings", ""],
@@ -84,8 +84,11 @@ const REGISTRIES = {
 const KNOWN_VIEWS = new Set([...Object.values(MEMBER_PATH_VIEWS), ...Object.values(STAFF_TOOL_PATH_VIEWS), ...STAFF_VIEWS]);
 const TAB_PAGE_KEYS = new Set(WORKSPACE_PAGES.filter((page) => page.tab).map((page) => page.key));
 // Links named for a tab page under another key: the staff tab page
-// campaigns-polls is the workspace's engagement-polls tab (#8628).
-const TAB_KEY_ALIASES = { "campaigns-polls": "engagement-polls" };
+// campaigns-polls is the workspace's engagement-polls tab (#8628), and the
+// roster officer is named on a panel of The record (#15819).
+const TAB_KEY_ALIASES = {
+  "campaigns-polls": "engagement-polls", "member-imports": "memberOperations-imports", "roster-officer": "hub-record",
+};
 const tabKeyOf = (key) => TAB_KEY_ALIASES[key] ?? key;
 
 // Why a named link does not open the page it names, or null when it does. The
@@ -122,7 +125,12 @@ function misdirectedLinks(registries) {
 describe("every staff page has a menu or search entry (read from the route table)", () => {
   it("finds the staff pages in the route table", () => {
     expect(staffPages().length).toBeGreaterThan(100);
-    for (const page of STAFF_TAB_PAGES) expect(staffPages()).toContain(page.path);
+    // An entry with a `search` opens one panel of a page members have too, so
+    // that page is a workspace page and not a staff page.
+    const shared = STAFF_TAB_PAGES.filter((page) => page.search);
+    expect(shared.map((page) => page.key)).toEqual(["roster-officer"]);
+    for (const page of shared) expect(WORKSPACE_PAGES.map((served) => served.path)).toContain(page.path);
+    for (const page of STAFF_TAB_PAGES.filter((page) => !page.search)) expect(staffPages()).toContain(page.path);
   });
 
   it("gives every staff page an entry, apart from the listed ones", () => {
@@ -132,8 +140,8 @@ describe("every staff page has a menu or search entry (read from the route table
   it("lists only staff pages that still have no entry, so the list can only shrink", () => {
     expect(LISTED.filter((path) => !staffPages().includes(path))).toEqual([]);
     expect(LISTED.filter((path) => ENTRY_PATHS.has(path))).toEqual([]);
-    // Nov 11, 2026: 76. The list may only shrink.
-    expect(LISTED.length).toBeLessThanOrEqual(76);
+    // Nov 11, 2026: 76; Dec 24, 2026: 75. The list may only shrink.
+    expect(LISTED.length).toBeLessThanOrEqual(75);
   });
 
   it("fails on a seeded violation: a new staff tab page with no entry", () => {

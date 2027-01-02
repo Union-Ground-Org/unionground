@@ -1,4 +1,7 @@
+import { handshakeCounterparty } from "../lib/handshakeCounterparty.js";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useApprovalOffer } from "../features/adminApprovals/ApprovalProvider.jsx";
+import { ActingOfficers } from "./ActingOfficers.jsx";
 import { BusyButton } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { Link2, Network, UserRoundCog } from "lucide-react";
@@ -9,23 +12,64 @@ import { NoChapterYetNotice, organizationHasNoChapter } from "./NoChapterYetNoti
 import { UnionNetworkNav } from "../features/unionCatalog/UnionNetworkNav.jsx";
 import { REGISTRY_SEARCH_MIN_LENGTH, registrySearchPlan } from "../features/unionCatalog/registryQuery.js";
 import { WorkspaceCardTitle } from "./WorkspacePages.jsx";
+import { CHAPTER_DOCUMENT_CHOICE_LIMIT, CHAPTER_HANDSHAKE_CHOICE_LIMIT } from "../lib/chapterLifecycleApi.js";
+import { rpcRefusalKey } from "../lib/rpcErrorText.js";
+import "./ChapterLifecycleAdmin.css";
+import { Chip } from "./Chip.jsx";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useGroupTimeZone } from "../lib/groupTimeZones.js";
+import SpokenMessage from "./SpokenMessage.jsx";
+
+// A partnership, connection
+// or handshake status is a toned chip, not a word in a sentence or a grey
+// line. Active, verified and accepted are green; requested amber;
+// configuring blue; an error red; rejected, declined, closed and disabled neutral.
+const LIFECYCLE_TONES = new Map([["active", "ok"], ["verified", "ok"], ["accepted", "ok"], ["requested", "due"], ["configuring", "info"], ["error", "danger"]]);
+
+const PARTNERSHIP_STATUSES = new Set(["requested", "verified", "rejected", "configuring", "active", "error", "disabled"]);
+const HANDSHAKE_ACTIVITY_LIMIT = 5;
+const SHARED_DOCUMENT_LIMIT = 5;
+const VERIFICATION_REFUSALS = new Map([
+  ["session-expired", "rpcError.authenticationRequired"],
+  ["unauthenticated", "rpcError.authenticationRequired"],
+  ["not-permitted", "rpcError.notPermitted"],
+  ["request-changed", "admin.chapterLifecycle.connectionReviewChanged"],
+  ["practice-only", "rpcError.sharedDemoPracticeOnly"],
+]);
 
 const CHAPTER_ROLES = ["steward", "organizer", "coordinator", "advisor", "admin", "vp"];
 const CONNECTIONS = ["sms", "calendar_google", "calendar_microsoft", "cba", "notion", "enterprise"];
+// The answer is the stored connection. One that was approved while this
+// page showed older rows stays active, so it was not a new request.
+const connectionRequestNotice = (connection) => connection?.status === "active"
+  ? "admin.chapterLifecycle.connectionAlreadyActive" : "admin.chapterLifecycle.connectionRequested";
 
 function unionOrg(binding) {
   const value = binding?.union_orgs;
   return Array.isArray(value) ? value[0] ?? null : value ?? null;
 }
 
-function sharedDocumentTitle(row) {
+function sharedDocumentTitle(row, t) {
   const value = row?.chapter_documents;
   const document = Array.isArray(value) ? value[0] : value;
-  return document?.title || row?.document_id || "";
+  return typeof document?.title === "string" && document.title.trim()
+    ? document.title
+    : t("admin.chapterLifecycle.documentNameUnavailable");
+}
+
+function handshakeHistoryLabel(t, key) {
+  const label = t(key);
+  return label === key ? t("admin.chapterLifecycle.labelUnavailable") : label;
 }
 
 function statusLabel(t, value) {
   return t(`admin.chapterLifecycle.status.${value || "unset"}`);
+}
+
+function partnershipStatusLabel(t, value) {
+  return !value || PARTNERSHIP_STATUSES.has(value)
+    ? statusLabel(t, value)
+    : t("admin.chapterLifecycle.labelUnavailable");
 }
 
 // Which chapter this page acts for comes from the server's selected
@@ -66,6 +110,14 @@ function ChapterSelectionNote({ lifecycle, railChapter, api, busy, onSwitch, t }
   </>;
 }
 
+function ChapterPartnershipSetup() {
+  const { t } = useLang();
+  return <div className="xus-cardbody">
+    <p className="xus-note">{t("admin.chapterLifecycle.noPartnershipsYet")}</p>
+    <NoChapterYetNotice />
+  </div>;
+}
+
 export function ChapterBindingCard({ lifecycle, organization, api, reload, onNotice, railChapter = null }) {
   const { t } = useLang();
   const [query, setQuery] = useState("");
@@ -80,19 +132,20 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
   // Synchronous write lock (#8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
-  const [error, setError] = useState(false);
-  const [switchDenied, setSwitchDenied] = useState(false);
+  const [failure, setFailure] = useState(null);
+  const [switchFailure, setSwitchFailure] = useState(null);
   const cardRef = useRef(null);
   const switchControlRef = useRef(null);
   const [focusChapterId, setFocusChapterId] = useState(null);
   const orgWide = organization?.scope === "organization";
+  const noChapterYet = organizationHasNoChapter(organization);
   const binding = lifecycle?.binding ?? null;
   const boundOrg = unionOrg(binding);
   const searchable = registrySearchPlan(query).searchable;
 
   useEffect(() => {
     if (busy !== null) return;
-    if (switchDenied) {
+    if (switchFailure) {
       switchControlRef.current?.focus();
       switchControlRef.current = null;
     } else if (focusChapterId && lifecycle?.chapterId === focusChapterId) {
@@ -100,21 +153,25 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
       switchControlRef.current = null;
       setFocusChapterId(null);
     }
-  }, [busy, focusChapterId, lifecycle?.chapterId, switchDenied]);
+  }, [busy, focusChapterId, lifecycle?.chapterId, switchFailure]);
 
-  function act(key, work, notice) {
-    return runBusyWrite(busyWriteRef, "binding", () => actNow(key, work, notice));
+  function act(action, work, notice, fallback) {
+    return runBusyWrite(busyWriteRef, "binding", () => actNow(action, work, notice, fallback));
   }
 
-  async function actNow(key, work, notice) {
+  async function actNow(action, work, notice, fallback) {
     if (busy) return;
-    setBusy(key); setError(false);
+    setBusy(action); setFailure(null);
+    let saved = false;
     try {
-      await work();
-      onNotice(t(notice));
+      const answer = await work();
+      saved = true;
+      onNotice(t(typeof notice === "function" ? notice(answer) : notice));
       await reload();
-    } catch {
-      setError(true);
+    } catch (error) {
+      const key = saved ? "admin.chapterLifecycle.error"
+        : VERIFICATION_REFUSALS.get(error?.message) ?? rpcRefusalKey(error, fallback);
+      setFailure({ action, key });
     } finally {
       setBusy(null);
     }
@@ -128,14 +185,15 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
     if (busy) return;
     switchControlRef.current = control;
     setFocusChapterId(null);
-    setBusy("switch"); setError(false); setSwitchDenied(false);
+    setBusy("switch"); setFailure(null); setSwitchFailure(null);
     try {
       await api.switchMyChapter(row.chapterId);
       setFocusChapterId(row.chapterId);
       onNotice(t("admin.chapterLifecycle.switched", { chapter: row.name }));
       await reload();
-    } catch {
-      setSwitchDenied(true);
+    } catch (error) {
+      // A cancelled leave question or a refused save never reached the server switch.
+      setSwitchFailure(error?.stoppedForWrite ? "stopped" : "denied");
     } finally {
       setBusy(null);
     }
@@ -149,7 +207,7 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
   }
 
   async function searchNow() {
-    setBusy("search"); setError(false);
+    setBusy("search"); setFailure(null);
     setSearched(false);
     setSearchFailed(false);
     try {
@@ -163,6 +221,9 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
   }
 
   const visibleSelection = selectedOrg && results.some((row) => row.id === selectedOrg.id) ? selectedOrg : null;
+  const bindingBlockedReason = t(results.length > 0 ? "admin.chapterLifecycle.bindingChooseOrganization" : "admin.chapterLifecycle.bindingSearchFirst");
+  const failureFor = (action) => failure?.action === action
+    ? <p className="xus-note xus-note--error" role="alert">{t(failure.key)}</p> : null;
 
   return <article ref={cardRef} id="admin-chapter-handshake" className={`${PLANE_CARD_CLASS} xus-card role-section-target`} tabIndex="-1">
     <UnionNetworkNav staff admin />
@@ -173,16 +234,18 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
         <p className="xus-cardsub">{t("admin.chapterLifecycle.sub")}</p>
       </div>
     </header>
-    {error && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t("admin.chapterLifecycle.error")}</p></div>}
-    {switchDenied && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t("admin.chapterLifecycle.switchDenied")}</p></div>}
-    {lifecycle
+    {!noChapterYet && switchFailure === "denied" && <div className="xus-cardbody"><p className="xus-note xus-note--error" role="alert">{t("admin.chapterLifecycle.switchDenied")}</p></div>}
+    {noChapterYet ? <ChapterPartnershipSetup /> : lifecycle
       ? <div className="xus-cardbody"><ChapterSelectionNote lifecycle={lifecycle} railChapter={railChapter} api={api} busy={busy} onSwitch={switchChapter} t={t} /></div>
       : <div className="xus-cardbody"><p className="xus-note">{t("admin.chapterLifecycle.unavailable")}</p></div>}
-    {!lifecycle?.chapterId ? null : <>
+    {noChapterYet || !lifecycle?.chapterId ? null : <>
       <section className="xus-cardbody xus-form" aria-labelledby="chapter-binding-heading">
-        <div><h3 className="xus-etitle" id="chapter-binding-heading">{t("admin.chapterLifecycle.bindingTitle")}</h3>
+        <div><h3 className="xus-etitle" id="chapter-binding-heading">{t("admin.chapterLifecycle.bindingTitle")}{binding?.status && <> <Chip tone={LIFECYCLE_TONES.get(binding.status) ?? "neutral"} size="compact" data-status={binding.status}>{partnershipStatusLabel(t, binding.status)}</Chip></>}</h3>
           <p className="xus-note">{binding
-            ? t("admin.chapterLifecycle.bindingState", { organization: boundOrg?.name || binding.union_org_id, status: statusLabel(t, binding.status) })
+            ? t("admin.chapterLifecycle.bindingState", {
+              organization: boundOrg?.name || t("admin.chapterLifecycle.bindingNameUnavailable"),
+              status: partnershipStatusLabel(t, binding.status),
+            })
             : t("admin.chapterLifecycle.bindingEmpty")}</p>
           {binding?.public_note && <p className="xus-meta">{binding.public_note}</p>}
         </div>
@@ -200,11 +263,12 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
             </label>)}
           </fieldset>}
           {searchable && searched && results.length === 0 && <p className="xus-note">{t("admin.chapterLifecycle.orgNoResults")}</p>}
-          <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={!visibleSelection} onClick={() => {
+          <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={!visibleSelection} disabledReason={bindingBlockedReason} onClick={() => {
             const orgId = visibleSelection?.id;
             if (!orgId) return;
-            act("binding-request", () => api.requestChapterBinding(orgId), "admin.chapterLifecycle.bindingRequested");
+            act("binding-request", () => api.requestChapterBinding(orgId), "admin.chapterLifecycle.bindingRequested", "admin.chapterLifecycle.bindingUnconfirmed");
           }}>{t("admin.chapterLifecycle.requestBinding")}</BusyButton>
+          {failureFor("binding-request")}
         </form>}
         {binding?.status === "requested" && <p className="xus-note">{t("admin.chapterLifecycle.reviewBoundary")}</p>}
       </section>
@@ -218,14 +282,23 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
             <input className="xus-input" maxLength="100" value={providerLabel} onChange={(event) => setProviderLabel(event.target.value)} />
           </label>
         </div>
-        <BusyButton type="button" className="xus-btn" pending={busy !== null} onClick={() => act("connection-request", () => api.requestConnectionSetup(capability, providerLabel), "admin.chapterLifecycle.connectionRequested")}>{t("admin.chapterLifecycle.requestConnection")}</BusyButton>
+        <BusyButton type="button" className="xus-btn" pending={busy !== null} onClick={() => act("connection-request", () => api.requestConnectionSetup(capability, providerLabel), connectionRequestNotice, "admin.chapterLifecycle.connectionRequestUnconfirmed")}>{t("admin.chapterLifecycle.requestConnection")}</BusyButton>
+        {failureFor("connection-request")}
         {(lifecycle.connections || []).map((connection) => <div className="xus-erow" key={connection.capability}>
-          <div className="xus-emain"><strong className="xus-etitle">{t(`admin.chapterLifecycle.capability.${connection.capability}`)}</strong><p className="xus-eline">{statusLabel(t, connection.status)}{connection.provider_label ? ` · ${connection.provider_label}` : ""}</p><small className="xus-meta">{connection.public_message}</small></div>
+          <div className="xus-emain"><strong className="xus-etitle">{CONNECTIONS.includes(connection.capability) ? t(`admin.chapterLifecycle.capability.${connection.capability}`) : t("admin.chapterLifecycle.labelUnavailable")}</strong><p className="xus-eline"><Chip tone={LIFECYCLE_TONES.get(connection.status) ?? "neutral"} size="compact" data-status={connection.status}>{partnershipStatusLabel(t, connection.status)}</Chip>{connection.provider_label ? ` ${connection.provider_label}` : ""}</p><small className="xus-meta">{connection.public_message}</small></div>
           {orgWide && <div className="xus-form">
             <label className="xus-field">{t("admin.chapterLifecycle.verificationMessage")}
               <input className="xus-input" maxLength="500" value={connectionNotes[connection.capability] || ""} onChange={(event) => setConnectionNotes((current) => ({ ...current, [connection.capability]: event.target.value }))} />
             </label>
-            <div className="xus-btnrow">{["active", "error", "disabled"].map((status) => <BusyButton type="button" className={`xus-btn${status === "active" ? " xus-btn--go" : ""}`} pending={busy !== null} key={status} onClick={() => act(`connection-${connection.capability}-${status}`, () => api.verifyConnectionSetup({ chapterId: lifecycle.chapterId, capability: connection.capability, status, publicMessage: connectionNotes[connection.capability] || "" }), "admin.chapterLifecycle.connectionVerified")}>{t(`admin.chapterLifecycle.mark.${status}`)}</BusyButton>)}</div>
+            {/* Emphasis follows the connection's state. The
+                status it already has is not offered as a change: that button
+                only saves the message, and Mark active is the primary action
+                only while the connection is not active. */}
+            <div className="xus-btnrow">{["active", "error", "disabled"].map((status) => {
+              const current = status === connection.status;
+              return <BusyButton type="button" className={`xus-btn${status === "active" && !current ? " xus-btn--go" : ""}`} pending={busy !== null} key={status} onClick={() => act(`connection-${connection.capability}`, () => api.verifyConnectionSetup({ chapterId: lifecycle.chapterId, capability: connection.capability, status, publicMessage: connectionNotes[connection.capability] || "" }), "admin.chapterLifecycle.connectionVerified", "admin.chapterLifecycle.connectionReviewUnconfirmed")}>{current ? t("admin.chapterLifecycle.saveMessage") : t(`admin.chapterLifecycle.mark.${status}`)}</BusyButton>;
+            })}</div>
+            {failureFor(`connection-${connection.capability}`)}
           </div>}
         </div>)}
         {lifecycle.connections?.length === 0 && <p className="xus-note">{t("admin.chapterLifecycle.connectionsEmpty")}</p>}
@@ -234,9 +307,22 @@ export function ChapterBindingCard({ lifecycle, organization, api, reload, onNot
   </article>;
 }
 
-export function HandshakeDocumentsCard({ lifecycle, api, reload, onNotice }) {
-  const { t } = useLang();
+// `id` names the page target: the Admin page and the President's own page
+// (/m/vp/handshake-documents) both mount this card.
+// `timeZone`: the reader's clock on the President's page; the Admin page reads
+// the organization's.
+export function HandshakeDocumentsCard({ id = "admin-handshake-documents", lifecycle, organization, api, reload, onNotice, timeZone = undefined }) {
+  const { t, lang } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
+  const historyTimeZone = timeZone ?? organizationTimeZone;
+  // The Admin page keeps its element ids; another page prefixes its own.
+  const limitPrefix = id === "admin-handshake-documents" ? "admin-handshake" : id;
   const active = useMemo(() => (lifecycle?.handshakes || []).filter((item) => item.status === "active" && item.data_scope === "docs_only"), [lifecycle]);
+  const handshakesFull = (lifecycle?.handshakes?.length ?? 0) >= CHAPTER_HANDSHAKE_CHOICE_LIMIT;
+  const events = lifecycle?.events || [];
+  const documents = lifecycle?.documents || [];
+  const documentsFull = documents.length >= CHAPTER_DOCUMENT_CHOICE_LIMIT;
+  const sharedDocuments = lifecycle?.sharedDocuments || [];
   const [handshakeId, setHandshakeId] = useState("");
   const [documentId, setDocumentId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -244,6 +330,10 @@ export function HandshakeDocumentsCard({ lifecycle, api, reload, onNotice }) {
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
   const [error, setError] = useState(false);
+  const handshakeBlockedKey = active.length > 0 ? "admin.chapterLifecycle.chooseHandshake"
+    : handshakesFull ? "admin.chapterLifecycle.noRecentDocumentHandshake" : "admin.chapterLifecycle.noDocumentHandshake";
+  const shareBlockedKey = !handshakeId ? handshakeBlockedKey
+    : documents.length > 0 ? "admin.chapterLifecycle.chooseDocument" : "admin.chapterLifecycle.noDocumentToShare";
   function share(event) {
     return runBusyWrite(busyWriteRef, "share", () => shareNow(event), event);
   }
@@ -259,21 +349,42 @@ export function HandshakeDocumentsCard({ lifecycle, api, reload, onNotice }) {
     } catch { setError(true); }
     finally { setBusy(false); }
   }
-  return <article id="admin-handshake-documents" className={`${PLANE_CARD_CLASS} xus-card role-section-target`} tabIndex="-1">
+  return <article id={id} className={`${PLANE_CARD_CLASS} xus-card role-section-target`} tabIndex="-1">
     <header className="xus-cardhead"><span className="xus-glyph" aria-hidden="true"><Network size={18} /></span><div className="xus-cardhead__copy"><WorkspaceCardTitle outline className="xus-cardttl">{t("admin.chapterLifecycle.documentsTitle")}</WorkspaceCardTitle><p className="xus-cardsub">{t("admin.chapterLifecycle.documentsSub")}</p></div></header>
+    {organizationHasNoChapter(organization) ? <ChapterPartnershipSetup /> : <>
     <form className="xus-cardbody xus-form" onSubmit={share}>
       {error && <p className="xus-note xus-note--error" role="alert">{t("admin.chapterLifecycle.documentError")}</p>}
       <label className="xus-field">{t("admin.chapterLifecycle.activeHandshake")}
-        <select className="xus-input" value={handshakeId} onChange={(event) => setHandshakeId(event.target.value)}><option value="">{t("admin.chapterLifecycle.chooseHandshake")}</option>{active.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select>
+        <select className="xus-input" value={handshakeId} aria-describedby={handshakesFull ? `${limitPrefix}-choice-limit` : undefined} onChange={(event) => setHandshakeId(event.target.value)}><option value="">{t("admin.chapterLifecycle.chooseHandshake")}</option>{active.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select>
       </label>
+      {handshakesFull && <SpokenMessage className="xus-note" id={`${limitPrefix}-choice-limit`}>{t("admin.chapterLifecycle.handshakeChoiceLimit", { limit: CHAPTER_HANDSHAKE_CHOICE_LIMIT })}</SpokenMessage>}
       <label className="xus-field">{t("admin.chapterLifecycle.publishedDocument")}
-        <select className="xus-input" value={documentId} onChange={(event) => setDocumentId(event.target.value)}><option value="">{t("admin.chapterLifecycle.chooseDocument")}</option>{(lifecycle?.documents || []).map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select>
+        <select className="xus-input" value={documentId} aria-describedby={documentsFull ? `${limitPrefix}-document-limit` : undefined} onChange={(event) => setDocumentId(event.target.value)}><option value="">{t("admin.chapterLifecycle.chooseDocument")}</option>{documents.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select>
       </label>
-      <BusyButton className="xus-btn xus-btn--go" type="submit" pending={busy} disabled={!handshakeId || !documentId}>{busy ? t("admin.chapterLifecycle.sharing") : t("admin.chapterLifecycle.shareDocument")}</BusyButton>
-      {active.length === 0 && <p className="xus-note">{t("admin.chapterLifecycle.noDocumentHandshake")}</p>}
+      {documentsFull && <p className="xus-note" id={`${limitPrefix}-document-limit`}>{t("admin.chapterLifecycle.documentChoiceLimit", { limit: CHAPTER_DOCUMENT_CHOICE_LIMIT })}</p>}
+      <BusyButton className="xus-btn xus-btn--go" type="submit" pending={busy} disabled={!handshakeId || !documentId}
+        disabledReason={t(shareBlockedKey)}>{busy ? t("admin.chapterLifecycle.sharing") : t("admin.chapterLifecycle.shareDocument")}</BusyButton>
     </form>
-    {(lifecycle?.sharedDocuments || []).slice(0, 5).map((item) => <div className="xus-row" key={`${item.handshake_id}:${item.document_id}`}><div className="xus-rowmain"><strong className="xus-name">{sharedDocumentTitle(item)}</strong><small className="xus-meta">{t("admin.chapterLifecycle.sharedRecord")}</small></div></div>)}
-    {(lifecycle?.events || []).slice(0, 5).map((event) => <div className="xus-row" key={event.id}><div className="xus-rowmain"><strong className="xus-name">{t(`admin.chapterLifecycle.transition.${event.transition}`)}</strong><small className="xus-meta">{statusLabel(t, event.to_status)}</small></div></div>)}
+    {/* The card lists the newest shared records only, and says so.
+        Each list has its own titled heading with its
+        count; the limit sentence is the caption under it. */}
+    {sharedDocuments.length > 0 && <div className="xus-cardbody xus-listhead"><h3 className="xus-listhead__title">{t("admin.chapterLifecycle.sharedDocumentsHeading", { count: Math.min(sharedDocuments.length, SHARED_DOCUMENT_LIMIT) })}</h3><p className="xus-note">{t("admin.chapterLifecycle.sharedDocumentLimit", { limit: SHARED_DOCUMENT_LIMIT })}</p></div>}
+    {sharedDocuments.slice(0, SHARED_DOCUMENT_LIMIT).map((item) => <div className="xus-row" key={`${item.handshake_id}:${item.document_id}`}><div className="xus-rowmain"><strong className="xus-name">{sharedDocumentTitle(item, t)}</strong><small className="xus-meta">{t("admin.chapterLifecycle.sharedRecord")}</small></div></div>)}
+    {events.length > 0 && <div className="xus-cardbody xus-listhead"><h3 className="xus-listhead__title">{t("admin.chapterLifecycle.handshakeActivityHeading", { count: Math.min(events.length, HANDSHAKE_ACTIVITY_LIMIT) })}</h3><p className="xus-note" role="status">{t("admin.chapterLifecycle.handshakeActivityLimit", { limit: HANDSHAKE_ACTIVITY_LIMIT })}</p></div>}
+    {events.slice(0, HANDSHAKE_ACTIVITY_LIMIT).map((event) => {
+      const party = handshakeCounterparty(event.chapter_handshakes, lifecycle.chapterId);
+      const transition = handshakeHistoryLabel(t, `admin.chapterLifecycle.transition.${event.transition}`);
+      const distinctStatus = event.transition === "document_shared" || event.transition === "countersigned";
+      const status = distinctStatus ? handshakeHistoryLabel(t, `admin.chapterLifecycle.status.${event.to_status}`) : null;
+      return <div className="xus-row" key={event.id}>
+        <div className="xus-rowmain">
+          <strong className="xus-name">{party || t("admin.chapterLifecycle.handshakePartnerUnavailable")}</strong>
+          <small className="xus-meta">{transition}{event.created_at && formatGroupMoment(event.created_at, lang, historyTimeZone) ? ` · ${formatGroupMoment(event.created_at, lang, historyTimeZone)}` : ""}</small>
+          {status && <span className="xus-chiprow"><Chip tone={LIFECYCLE_TONES.get(event.to_status) ?? "neutral"} size="compact" className="xus-chip" data-status={event.to_status}>{status}</Chip></span>}
+        </div>
+      </div>;
+    })}
+    </>}
   </article>;
 }
 
@@ -310,9 +421,20 @@ const MEMBERSHIP_REFUSALS = Object.freeze([
   ["unavailable", /membership target unavailable|active organization membership required|unknown role/u],
 ]);
 
-function membershipRefusal(error) {
+// Removing an old chapter-level Regional rep grant is an
+// organization role change. The database refuses it (42501) when the caller is
+// not an organization Admin or Advisor, has no two-step verification on this
+// session, or removes their own grant. The screen deliberately does not read
+// the message: a 42501 on that action shows the whole rule and never guesses
+// which (the holder's own grant is stopped before Remove role). The phones
+// say the same.
+export function membershipRefusal(error, action = null) {
   const code = String(error?.code ?? "");
+  if (code === "42501" && action?.kind === "role-revoke" && action?.role === "regional_rep") return "regionalRepManager";
   if (code === "42501") return "session";
+  // The chapter last-Admin
+  // guard refuses at commit, so nothing was saved; name it.
+  if (code === "23514" && /cannot remove the last chapter admin/u.test(String(error?.message ?? ""))) return "lastChapterAdmin";
   if (code === "22023") {
     const message = String(error?.message ?? "");
     return MEMBERSHIP_REFUSALS.find(([, pattern]) => pattern.test(message))?.[0] ?? "unavailable";
@@ -326,7 +448,7 @@ function membershipRefusal(error) {
 // or null when the row cannot tell. The row names one active chapter (home
 // first) and the member's roles: organization-wide for an organization
 // Admin, the selected chapter's for a chapter Admin, who can act only there.
-function provenOutcome(action, before, reread, orgWide) {
+export function provenOutcome(action, before, reread, orgWide) {
   if (!reread) return null;
   const { row, complete } = reread;
   if (action.kind === "revoke") {
@@ -346,7 +468,8 @@ function provenOutcome(action, before, reread, orgWide) {
   return orgWide ? null : "notApplied";
 }
 
-export function ChapterMembershipCard({ directory, organization, api, reload, onNotice }) {
+export function ChapterMembershipCard({ directory, organization, selfUserId = null, api, reload, onNotice }) {
+  const offerApproval = useApprovalOffer();
   const { t } = useLang();
   const chapters = organization?.chapters || [];
   const orgWide = organization?.scope === "organization";
@@ -507,7 +630,12 @@ export function ChapterMembershipCard({ directory, organization, api, reload, on
     setBusy(action.kind); setOutcome(null);
     let refusal = null;
     try { await action.work(); }
-    catch (error) { refusal = membershipRefusal(error); }
+    catch (error) {
+      if (action.kind === "role-grant" && action.role === "admin" && offerApproval(error, {
+        kind: "grant_chapter_admin", chapterId, chapterName: chapter?.name, targetUserId: before.userId, targetName: before.fullName,
+      })) { setBusy(null); return; }
+      refusal = membershipRefusal(error, action);
+    }
     const reread = await rereadMember(before);
     await loadHoldings(before.userId);
     if (reread?.row) setPeople((current) => current.map((person) => (person.userId === before.userId ? reread.row : person)));
@@ -528,16 +656,22 @@ export function ChapterMembershipCard({ directory, organization, api, reload, on
 
   const roles = Array.isArray(selected?.roles) ? selected.roles : [];
   const currentChapterId = selected?.chapterId || null;
-  const scopeReason = chapterId && outOfScope(chapterId) ? "outOfScope" : null;
+  const targetReason = !selected ? "chooseMember" : !chapterId ? "chooseChapter" : outOfScope(chapterId) ? "outOfScope" : null;
   const exact = holdings?.userId === userId ? holdings : null;
   const holding = (id) => exact?.chapters.find((row) => row.chapterId === id) ?? null;
   const held = chapterId ? holding(chapterId) : null;
   const notHeld = exact && chapterId && !held ? "notMemberHere" : null;
-  const grantReason = scopeReason || (chapterId && (exact ? held : currentChapterId === chapterId) ? "alreadyMember" : null);
-  const revokeReason = scopeReason || notHeld;
+  const grantReason = targetReason || ((exact ? held : currentChapterId === chapterId) ? "alreadyMember" : null);
+  const revokeReason = targetReason || notHeld;
   // #7663: a steward needs a unit, which this screen does not choose.
-  const roleGrantReason = scopeReason || (!role ? "chooseRole" : notHeld || ((exact ? held?.roles.includes(role) : chapterOnly && roles.includes(role)) ? "roleHeld" : role === "steward" ? "stewardNeedsUnit" : null));
-  const roleRevokeReason = scopeReason || (!role ? "chooseRole" : notHeld || (exact ? (held?.roles.includes(role) ? null : "roleNotHeldHere") : !roles.includes(role) ? "roleNotHeld" : null));
+  const roleGrantReason = targetReason || (!role ? "chooseRole" : notHeld || ((exact ? held?.roles.includes(role) : chapterOnly && roles.includes(role)) ? "roleHeld" : role === "steward" ? "stewardNeedsUnit" : role === "regional_rep" ? "regionalRepNeedsRegion" : null));
+  // No one removes their own Regional rep grant (the database refuses
+  // it), so Revoke says so before it is pressed instead of a refusal after.
+  const ownRegionalRep = role === "regional_rep" && Boolean(selfUserId) && userId === selfUserId ? "regionalRepOwnGrant" : null;
+  const roleRevokeReason = targetReason || (!role ? "chooseRole" : notHeld || (exact ? (held?.roles.includes(role) ? null : "roleNotHeldHere") : !roles.includes(role) ? "roleNotHeld" : null) || ownRegionalRep);
+  // When both actions of a step wait on the same
+  // thing ("Choose a member first."), the row says it once, under both.
+  const oneReasonRow = (first, second) => `xus-btnrow${first && first === second ? " xus-btnrow--one-reason" : ""}`;
   const confirmOpen = confirmRevoke?.userId === userId && confirmRevoke?.chapterId === chapterId ? confirmRevoke : null;
   const roleConfirm = confirmingRoleRevoke
     && confirmingRoleRevoke.userId === userId
@@ -551,8 +685,9 @@ export function ChapterMembershipCard({ directory, organization, api, reload, on
     failed: "confirmRevokeUnconfirmed",
     fresh: confirmOpen?.lastChapter ? "confirmRevokeLast" : "confirmRevokeOther",
   }[confirmOpen?.status];
-  const ready = busy === null && Boolean(selected) && Boolean(chapterId);
-  const reasonNote = (reason, id) => reason && ready ? <p className="xus-meta" id={id}>{t(`admin.chapterLifecycle.disabled.${reason}`, { ...names, own: ownChapter?.name || ownChapterId || "" })}</p> : null;
+  const reasonText = (reason) => reason
+    ? t(`admin.chapterLifecycle.disabled.${reason}`, { ...names, own: ownChapter?.name || ownChapterId || "" })
+    : null;
   const chapterLabel = (item) => {
     const row = exact ? holding(item.id) : null;
     if (row?.home) return t("admin.chapterLifecycle.chapterHome", { chapter: item.name });
@@ -590,13 +725,25 @@ export function ChapterMembershipCard({ directory, organization, api, reload, on
       <label className="xus-field">{t("admin.chapterLifecycle.chapter")}
         <select className="xus-input" value={chapterId} onChange={(event) => { setChapterId(event.target.value); clearOutcome(); }}><option value="">{t("admin.chapterLifecycle.chooseChapter")}</option>{chapters.map((item) => <option value={item.id} key={item.id} disabled={outOfScope(item.id)}>{chapterLabel(item)}</option>)}</select>
       </label>
-      <div className="xus-btnrow">
-        <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={!selected || !chapterId || Boolean(grantReason)} aria-describedby={grantReason && ready ? "membership-grant-reason" : undefined} onClick={() => { clearOutcome(); act({ kind: "grant", chapterId, work: () => api.grantChapterMembership(userId, chapterId), notice: "admin.chapterLifecycle.membershipGranted" }); }}>{busy === "grant" ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.grantMembership")}</BusyButton>
-        <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy !== null} disabled={!selected || !chapterId || Boolean(revokeReason)} aria-describedby={revokeReason && ready ? (revokeReason === grantReason ? "membership-grant-reason" : "membership-revoke-reason") : undefined} onClick={openRevoke}>{t("admin.chapterLifecycle.revokeMembership")}</BusyButton>
+      <div className={oneReasonRow(grantReason, revokeReason)}>
+        <div>
+          <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null}
+            disabled={Boolean(grantReason)} disabledReason={reasonText(grantReason)}
+            onClick={() => {
+              clearOutcome();
+              act({ kind: "grant", chapterId, work: () => api.grantChapterMembership(userId, chapterId), notice: "admin.chapterLifecycle.membershipGranted" });
+            }}>
+            {busy === "grant" ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.grantMembership")}
+          </BusyButton>
+        </div>
+        <div>
+          <BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy !== null}
+            disabled={Boolean(revokeReason)} disabledReason={reasonText(revokeReason)} onClick={openRevoke}>
+            {t("admin.chapterLifecycle.revokeMembership")}
+          </BusyButton>
+        </div>
       </div>
-      {reasonNote(grantReason, "membership-grant-reason")}
-      {revokeReason !== grantReason && reasonNote(revokeReason, "membership-revoke-reason")}
-      {confirmOpen && <div className="xus-confirm" role="alert"><p className="xus-note">{t(`admin.chapterLifecycle.${confirmKey}`, names)}</p><div className="xus-btnrow"><BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy !== null || confirmOpen.verifying === true} disabled={confirmOpen.status === "checking"} onClick={confirmRevokeChange}>{busy === "revoke" || confirmOpen.verifying ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.confirm")}</BusyButton><BusyButton type="button" className="xus-btn" pending={busy !== null} onClick={closeConfirm}>{t("admin.cancel")}</BusyButton></div></div>}
+      {confirmOpen && <div className="xus-confirm" role="alert"><p className="xus-note">{t(`admin.chapterLifecycle.${confirmKey}`, names)}</p><div className="xus-btnrow"><BusyButton type="button" className="xus-btn xus-btn--danger" pending={busy !== null || confirmOpen.verifying === true || confirmOpen.status === "checking"} onClick={confirmRevokeChange}>{busy === "revoke" || confirmOpen.verifying ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.confirm")}</BusyButton><BusyButton type="button" className="xus-btn" pending={busy !== null} onClick={closeConfirm}>{t("admin.cancel")}</BusyButton></div></div>}
       {chapters.length === 0 && (organizationHasNoChapter(organization) ? <NoChapterYetNotice /> : <p className="xus-note">{t("admin.chapterLifecycle.chaptersEmpty")}</p>)}
     </section>
     <section className="xus-cardbody xus-form xus-cardbody--divided" aria-labelledby="membership-step-role">
@@ -604,18 +751,38 @@ export function ChapterMembershipCard({ directory, organization, api, reload, on
       <label className="xus-field">{t("admin.chapterLifecycle.chapterRole")}
         <select className="xus-input" value={role} onChange={(event) => { setRole(event.target.value); clearOutcome(); }}><option value="">{t("admin.chapterLifecycle.chooseRole")}</option>{CHAPTER_ROLES.map((item) => <option value={item} key={item}>{t(ROLE_LABEL_KEYS[item])}</option>)}</select>
       </label>
-      <div className="xus-btnrow">
-        <BusyButton type="button" className="xus-btn" pending={busy !== null} disabled={!selected || !chapterId || Boolean(roleGrantReason)} aria-describedby={roleGrantReason && ready ? "membership-role-grant-reason" : undefined} onClick={() => { clearOutcome(); act({ kind: "role-grant", chapterId, role, work: () => api.setChapterRole(userId, chapterId, role, true), notice: "admin.chapterLifecycle.roleGranted" }); }}>{busy === "role-grant" ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.grantRole")}</BusyButton>
-        <BusyButton type="button" className="xus-btn" pending={busy !== null} disabled={!selected || !chapterId || Boolean(roleRevokeReason)} aria-describedby={roleRevokeReason && ready ? (roleRevokeReason === roleGrantReason ? "membership-role-grant-reason" : "membership-role-revoke-reason") : undefined} onClick={() => { clearOutcome(); setConfirmingRoleRevoke({ userId, chapterId, role }); }}>{busy === "role-revoke" ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.revokeRole")}</BusyButton>
+      <div className={oneReasonRow(roleGrantReason, roleRevokeReason)}>
+        <div>
+          <BusyButton type="button" className="xus-btn" pending={busy !== null}
+            disabled={Boolean(roleGrantReason)} disabledReason={reasonText(roleGrantReason)}
+            onClick={() => {
+              clearOutcome();
+              act({ kind: "role-grant", chapterId, role, work: () => api.setChapterRole(userId, chapterId, role, true), notice: "admin.chapterLifecycle.roleGranted" });
+            }}>
+            {busy === "role-grant" ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.grantRole")}
+          </BusyButton>
+        </div>
+        <div>
+          <BusyButton type="button" className="xus-btn" pending={busy !== null}
+            disabled={Boolean(roleRevokeReason)} disabledReason={reasonText(roleRevokeReason)}
+            onClick={() => {
+              clearOutcome();
+              setConfirmingRoleRevoke({ userId, chapterId, role });
+            }}>
+            {busy === "role-revoke" ? t("admin.chapterLifecycle.working") : t("admin.chapterLifecycle.revokeRole")}
+          </BusyButton>
+        </div>
       </div>
-      {reasonNote(roleGrantReason, "membership-role-grant-reason")}
-      {roleRevokeReason !== roleGrantReason && reasonNote(roleRevokeReason, "membership-role-revoke-reason")}
     </section>
+    {chapter && !outOfScope(chapterId) && api.directoryRoles?.actingOfficers && <ActingOfficers
+      key={JSON.stringify([selfUserId, chapterId, userId])} api={api.directoryRoles}
+      chapterId={chapterId} selfId={selfUserId} member={selected} manage blocked={busy !== null} />}
     {roleConfirm && <ConfirmActionDialog
       title={t("admin.chapterLifecycle.confirmRevokeRole", names)}
       effects={[t("admin.chapterLifecycle.confirmRevokeRoleEffect", names)]}
       affected={names.member}
       confirmLabel={t("admin.chapterLifecycle.confirmRevokeRoleGo", names)}
+      destructive
       onClose={() => setConfirmingRoleRevoke(null)}
       onConfirm={() => {
         const pending = roleConfirm;

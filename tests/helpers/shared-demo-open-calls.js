@@ -1,0 +1,113 @@
+// The calls with a text or document argument that a shared demo person may still
+// send (#16388), each with the reason why. A call that is neither here nor in
+// private.shared_demo_practice_calls fails tests/shared-demo-open-writes-db.test.js.
+const names = (text) => text.trim().split(/\s+/);
+
+// Automatic screen events. None carries a visitor's answer.
+export const ON_OPEN = [
+  "record_workspace_page_view", // Focus: route, hat and organization.
+  "evaluate_contextual_pulse", // The website's Voice page: voice.open and the date.
+  "evaluate_contextual_pulse_in_context", // Reading: screen, generated session key, dwell and scroll.
+];
+
+// The rest of the former phone hold: explicit choices or writes. These
+// must now be refused at the request, including on older phone builds.
+export const VISITOR_WRITES = names(`
+  add_chapter_task_comment add_my_case_update begin_member_case_file_upload casework_add_bargaining_event casework_add_bargaining_proposal
+  casework_create_bargaining_workspace casework_create_checklist_template casework_submit_retaliation_report casework_withdraw_retaliation_report
+  claim_reward_for_organization complete_staff_onboarding_step create_member_event_model create_my_case_reminder create_organization_group
+  coordinator_log_case_contact_with open_member_case request_admin_approval request_chapter_connection_handshake
+  request_chapter_handshake respond_contextual_pulse save_case_settlement save_chapter_connection_profile save_chapter_contact_log
+  save_chapter_unit_settings save_configured_workload_log save_learning_content save_my_report_preferences save_organization_chart_node
+  save_organization_timeline_event save_organization_topic_progress save_pulse_chart save_pulse_chart_note save_pulse_layout save_unit_settings set_organization_group_settings
+  save_unit_workload_log send_conversation_named_item set_channel_keyword_alerts set_organization_setting submit_problem_report
+  update_chapter_task_content
+`);
+
+// A call with typed words that a later file brings, while its path is on the list
+// already. None now; move a name up once its function is on Main.
+export const LISTED_AHEAD = [];
+
+// Meant for the platform's operators, and kept from the next visitor: the error
+// report an app writes by itself, with long numbers and addresses taken out, and
+// app feedback, which a demo visitor sends on purpose under a key of their own
+// browser and which only that key reads again.
+export const FOR_THE_OPERATORS = ["record_client_error", "dispatch_app_feedback"];
+
+// A second door to a listed call, and to reads beside it. It lets only publishers
+// of the platform through, and none of the seven is one.
+export const ONLY_FOR_PUBLISHERS = ["platform_announcement_request"];
+
+// Each refuses a shared demo person itself, as practice, before it reads or
+// writes a post. The test asks each of them and wants exactly that answer.
+export const REFUSES_BY_ITSELF = ["remove_chapter_post", "remove_chapter_thread_title", "report_chapter_post"];
+
+// The text is a choice from a fixed set, the id of a row that is there, a code
+// that is compared, or a search. Nothing a person words is kept. The test gets
+// through each of these with a marked sentence and finds nothing.
+export const TRIED = names(`
+  civic_consume_photo_copy_limit delete_member_message_draft get_collective_actions get_compass_ai_context get_conversation_named_item
+  get_free_cosmetics get_member_campaign_pulse_results get_pulse_casework get_pulse_days_to_resolve get_pulse_open_overdue get_pulse_resolution_rate
+  get_weekly_checkin prepare_problem_report request_reward_peer_contact search_demo_research search_regional_rep_candidates
+`);
+
+// The same by reading each function. The test tries these too, but every attempt
+// ends at a missing row, a missing right or a refused value.
+// casework_apply_macro (#16618): its text is the fingerprint of the closing
+// question. It is compared once and never kept. What a macro writes are the
+// macro's own words, and saving a macro is practice; on another member's case
+// the case tables refuse a shared demo person.
+// apply_bulk_role_changes and set_member_organization_role (#16464) take roles, no
+// words. Both refuse a shared demo person the Regional rep role, as
+// set_organization_group_role_anchor refuses a region; other roles stay open.
+export const READ_NOT_TRIED = names(`
+  acknowledge_organization_job_run act_on_connected_workflow_reminder act_on_member_message apply_bulk_role_changes
+  assign_organization_coordination_participant attach_minutes_to_meeting authorize_calendar_oauth_start authorize_google_drive_filing
+  authorize_google_drive_operation authorize_member_account_deletion authorize_organization_retention_run authorize_private_upload_inspection
+  begin_member_message_draft begin_member_signin_recovery casework_apply_macro casework_record_case_export casework_scan_retaliation_patterns
+  casework_scan_retaliation_timing casework_score_case casework_set_bargaining_status casework_set_deadline_status casework_set_reminder_status
+  casework_sync_case_filing_deadlines casework_transition_bargaining_proposal chapter_profile_photo check_in_to_event civic_resolve_local_flag
+  claim_chapter_leadership claim_mfa_recovery_code clear_organization_catalog_placement close_vote_campaign confirm_member_case_file_upload
+  convert_member_intake_report convert_steward_intake_report create_chapter_task_from_source create_connected_workflow_task deactivate_form_template
+  decide_compass_workspace_action delete_knowledge_collection delete_member_event delete_my_native_push_installation delete_vote_campaign_draft
+  demo_act_as_authorize disable_organization_ai_connector disconnect_dues_stripe_account end_acting_officer evidence_log_filing_windows
+  execute_organization_automation_run export_ballot_nominations export_member_directory_csv export_organization_audit_ledger
+  export_organization_survey_window fail_member_password_reissue fail_member_signin_recovery freeze_chapter_connection_issue_aggregates
+  get_admin_desk_trends get_advisor_desk_trends get_advisor_local_overview get_campaign_pulse_tally get_compass_staff_data_context
+  get_coordinator_desk_trends get_coordinator_people_page get_dues_provider_status get_dues_workspace get_event_checkin_expected
+  get_knowledge_file_storage_target get_member_message_actions get_member_message_replies get_member_message_reply_counts
+  get_my_analytics_counted_events get_organization_intelligence_snapshot get_pulse_board get_pulse_engagement_score get_pulse_history get_pulse_layout
+  get_pulse_meeting_turnout get_pulse_member_actions get_pulse_steward_coverage get_pulse_weekly_activity get_vp_desk_trends
+  grant_member_chapter_membership heartbeat_member_presence invite_organization_coordination_participant list_acting_officers list_archived_pulse_charts
+  list_conversation_named_items list_item_share_conversations list_member_later list_pulse_charts list_shared_pulse_boards mark_staff_onboarding_step
+  move_chapter_to_group name_acting_officer offboard_member open_my_home_layout place_member_message_legal_hold prepare_my_signout
+  prepare_twilio_sms_send preview_bulk_role_changes preview_dues_assessment_batch preview_organization_retention_run preview_pulse_chart
+  preview_roster_role_removal publish_campaign_pulse_results pulse_chart_options reactivate_form_template read_conversation_named_items read_pulse_chart
+  record_chapter_health_snapshot record_legal_acceptance record_member_access_event record_member_file_opening record_member_invitation_delivery record_operator_social_count
+  regional_chapter_views remove_calendar_connection remove_previewed_roster_role request_calendar_connection request_chapter_union_org_binding
+  request_digital_action_participant_export request_dues_stripe_connection request_event_checkin_token request_filtered_organization_export
+  request_member_steward request_organization_analytics_export request_organization_job_retry resend_member_invitation reset_my_home_layout
+  reset_organization_setting resolve_announcement_draft respond_chapter_handshake restore_chapter_contact_log restore_chapter_kb_revision
+  restore_chapter_task_part restore_civic_item restore_civic_local_item restore_knowledge_collection restore_knowledge_collection_item
+  restore_member_broadcast restore_member_event restore_pulse_chart restore_vote_campaign_draft retire_chapter_kb_article retract_member_broadcast
+  review_organization_merge_match review_steward_email_intake review_steward_library_file revoke_member_chapter_membership revoke_my_session
+  rollback_organization_automation_run rsvp_organization_live_poll rsvp_to_event run_organization_coordination_export save_compass_workspace_preferences
+  save_learning_policy save_minutes_pre_event_notice save_organization_relationship save_reward_point_rule save_scim_settings save_weekly_checkin
+  save_weekly_question_selection_policy scan_event_checkin search_coordinator_people_candidates sensitive_pattern_source set_ballot_nominations_period
+  set_channel_notification_level set_chapter_access_member set_chapter_access_policy set_chapter_budget_office set_chapter_case_row_topic
+  set_chapter_connection_hidden set_chapter_connection_source_tags set_chapter_minutes_archived set_chapter_notice_glow set_chapter_profile_photo
+  set_chapter_role_capability set_chapter_space_controls set_compass_ai_role_limit set_contract_clause_status set_free_cosmetic set_free_cosmetic_price
+  set_group_placement set_group_time_zone set_integration_chapter_controls set_knowledge_collection_item set_learning_home_hidden set_member_access_role
+  set_member_chapter_role set_member_economics_item_status set_member_event_contact_opt_in set_member_event_organizer set_member_event_quorum
+  set_member_event_rsvp_open set_member_later_status set_member_organization_role set_my_chapter_pin set_my_form_autofill_preference
+  set_my_kit_slot_choice set_my_sms_consent set_organization_automation_definition_status set_organization_automation_enabled
+  set_organization_chart_seat_status set_organization_group_role_anchor set_organization_group_time_zone set_organization_integration_status
+  set_organization_kit_slot_default set_organization_live_poll_event set_organization_network_permission set_organization_regional_formats
+  set_platform_announcement_follow set_pulse_chart_goal set_pulse_chart_goal_checked set_release_time_policy set_reward_item_price set_scim_group_role
+  set_steward_file_audience set_task_checkoff_list_status set_workload_reminder_preferences share_pulse_board share_pulse_chart start_my_release_time
+  steward_action_plans steward_former_chapter_plans submit_ballot_choices submit_ballot_vote submit_disclosed_campaign_pulse_response
+  submit_survey_response switch_my_chapter take_free_cosmetic toggle_digital_action_participation toggle_member_message_reaction toggle_member_qa_vote
+  toggle_member_saved_message transition_learning_content transition_member_welcome_enrollment transition_organization_live_poll
+  triage_member_intake_report triage_steward_request update_my_member_profile update_organization_survey_task upsert_organization_retention_policy
+  vouch_for_organization_claims withdraw_chapter_connection_profile withdraw_chapter_handshake_offer
+`);

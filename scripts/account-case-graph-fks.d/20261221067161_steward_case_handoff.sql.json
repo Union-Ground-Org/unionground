@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "migration": "20261221067161_steward_case_handoff.sql",
+  "migration_sha256": "141f88625896f19abee72fcd1c045833e442e0c175c32549fe771887e8c95049",
+  "add": [
+    {
+      "child": "private.case_handoffs",
+      "parent": "public.member_cases",
+      "name": "case_handoffs_case_id_fkey",
+      "columns": "{case_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_handoffs",
+      "parent": "public.member_profiles",
+      "name": "case_handoffs_from_steward_id_fkey",
+      "columns": "{from_steward_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_handoffs",
+      "parent": "public.chapters",
+      "name": "case_handoffs_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_handoffs",
+      "parent": "public.member_profiles",
+      "name": "case_handoffs_to_steward_id_fkey",
+      "columns": "{to_steward_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    }
+  ],
+  "remove": []
+}

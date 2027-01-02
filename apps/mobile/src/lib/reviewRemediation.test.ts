@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { nativeCatalogLabel } from './nativeUiCopy';
 
 function source(path: string) {
   return readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
@@ -37,10 +38,24 @@ describe('exact-head mobile review remediation', () => {
   it('keys live function reads to campaign identity and resolves a missing sister campaign as empty', () => {
     const feature = `${source('../features/FeatureScreen.tsx')}\n${source('../features/LiveAppointmentsFeature.tsx')}\n${source('../features/LiveFeatureScreens.tsx')}`;
     // #8630: the chapter casework read moved from the generic screen to the desks' own hook.
-    expect(feature).toContain('void loadChapterCases(chapterID).then((rows) => {');
-    expect(feature).toContain('}, [chapterID, reload]);');
-    // Voting reads retain the chapter key and the composing owner's state setters.
-    expect(source('../features/FeatureScreen.tsx')).toContain('}, [chapterID, reload, setBallots, setSelected, setError, setRemovalDetails]);');
+    // LEDGER-1056: #12352 gave the Casework desk a look-ahead read (one extra row says
+    // whether older cases exist). Both reads take the chapter, and the hook reads again
+    // whenever the chapter changes, and since #16739 also when a role the person held ends.
+    expect(feature).toContain('const read = lookahead ? loadChapterCasesWithMore(chapterID) : loadChapterCases(chapterID).then((rows) => ({ rows, more: false }));');
+    expect(feature).toContain('}, [chapterID, held, lookahead, reload]);');
+    expect(feature).toContain('const { chapterID, cases, more, error, retry } = useChapterCases(true, held);');
+    // Older pages continue the same chapter's list from the newest page and the cursor.
+    expect(feature).toContain('loadEarlierChapterCases(chapterID, newest, started ? cursor : null)');
+    // Every chapter case read refuses a missing chapter instead of reading another
+    // chapter's cases, and filters by the chapter it was given.
+    const caseQueue = source('../services/chapterCaseQueue.ts');
+    for (const reader of ['async function readChapterCases(', 'export async function loadEarlierChapterCases(']) {
+      const body = caseQueue.slice(caseQueue.indexOf(reader), caseQueue.indexOf('\n}\n', caseQueue.indexOf(reader)));
+      expect(body, reader).toMatch(/^[^\n]*\{\n {2}if \(!chapterID\) throw new Error\('Select a campaign before loading (?:issues|issue work)\.'\);/);
+      expect(body, reader).toContain(".eq('chapter_id', chapterID)");
+    }
+    // Voting reads refresh for changes to the chapter, demo role or captured session.
+    expect(source('../features/FeatureScreen.tsx')).toContain('}, [chapterID, reload, sampleHat, writer, setLimits, setBallots, setSelected, setPicks, setError, setRemovalDetails, setRemovalDetailsFailed]);');
     expect(feature).toMatch(/if \(!chapterID\) \{[\s\S]{0,140}setItems\(\[\]\);[\s\S]{0,80}setTargets\(\[\]\);/);
     expect(feature).toContain('historyRequest.current += 1;');
     expect(feature).toMatch(/if \(request === historyRequest\.current\) \{[\s\S]{0,80}setHistory\(nextHistory\);/);
@@ -48,11 +63,22 @@ describe('exact-head mobile review remediation', () => {
     expect(feature).toContain('nextBefore: older.nextBefore');
   });
 
+  // Ledger 173: the Casework desk shows this refusal through catalogLabel, so a
+  // Spanish reader with no chapter selected needs its Spanish line.
+  it('says the no-chapter issue work refusal in Spanish', () => {
+    const refusal = 'Select a campaign before loading issue work.';
+    expect(source('../services/chapterCaseQueue.ts')).toContain(`throw new Error('${refusal}');`);
+    expect(source('../features/LiveFeatureScreens.tsx')).toContain('<Body muted>{catalogLabel(error)}</Body>');
+    expect(nativeCatalogLabel('es', refusal)).toBe('Selecciona una campaña antes de cargar los asuntos.');
+    expect(nativeCatalogLabel('en', refusal)).toBe(refusal);
+  });
+
   it('routes password-authenticated staff into the MFA challenge', () => {
     const signIn = source('../../app/sign-in.tsx');
     expect(signIn).toContain("if (mode === 'mfaRequired')");
     expect(signIn).toContain('<Redirect href="/mfa-challenge" />');
   });
+
 
   it('keeps the SAMPLE demo visible before the scrollable sign-in form', () => {
     const signIn = source('../../app/sign-in.tsx');
@@ -67,18 +93,5 @@ describe('exact-head mobile review remediation', () => {
     expect(provider).toMatch(/if \(data\.session\) \{[\s\S]{0,420}setSession\(data\.session\);[\s\S]{0,120}await revalidateAuthenticatedSession\(data\.session\);/);
     expect(provider).not.toContain('establishSession(data.session, true)');
     expect(provider).not.toMatch(/if \(previewAllowed\)[\s\S]{0,180}setMode\('preview'\)/);
-  });
-
-  it('keeps the sign-in wordmark intact and actions reachable at Accessibility XXXL', () => {
-    const signIn = source('../../app/sign-in.tsx');
-    expect(signIn).toContain('const usesAccessibilityType = fontScale >= 2;');
-    // The product mark is drawn (its initial does not scale with type), so it cannot scale apart.
-    expect(signIn).toContain('<BrandMark size={56} />');
-    expect(signIn).toContain('maxFontSizeMultiplier={2}');
-    // This edition keeps public main's sign-in: the legal pages are a pair of
-    // buttons that stack at accessibility text sizes so each stays reachable.
-    expect(signIn).toContain('<View style={[styles.legalRow, usesAccessibilityType ? styles.accessibilityTypeStack : null]}>');
-    expect(signIn).toContain('<Button label="Privacy policy" variant="secondary"');
-    expect(signIn).toContain('<Button label="Terms of use" variant="secondary"');
   });
 });

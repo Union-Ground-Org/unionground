@@ -9,6 +9,7 @@ import { catalogue } from "../src/lib/i18n.js";
 import { MemberApiError } from "../src/lib/memberApi.js";
 import { TaskModal } from "../src/views/TaskModal.jsx";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+import { labelInNameMismatches } from "./helpers/labelInName.js";
 
 // TaskModal is the one surface where a member can change every field on a
 // card, and it replaced FOUR older components at once (TaskEditor, the
@@ -71,7 +72,7 @@ const FOCUSABLE = "button:not([disabled]), textarea:not([disabled]), input:not([
 // fixture's own per-status totals.
 const STATUS_COUNTS = { backlog: 5, to_do: 11, in_progress: 3, needs_review: 2, done: 7 };
 
-const WORKSTREAMS = ["Bargaining", "Chapter", "Communications", "Grievances", "Organizing", "Safety"];
+const WORKSTREAMS = ["Bargaining", "Campaign", "Communications", "Grievances", "Organizing", "Safety"];
 
 const MARIA = "22222222-2222-4222-8222-222222222222";
 const PRIYA = "33333333-3333-4333-8333-333333333333";
@@ -217,6 +218,35 @@ describe("kanban task modal", () => {
     expect(screen.getByRole("listbox", { name: "Assignee" })).toBeInTheDocument();
   });
 
+  // Record #14261 (#6734 class): the assignee pill showed its avatar initials
+  // as text, so its visible words ("PS Priya Shah") were not inside its name
+  // ("Assignee Priya Shah") and Axe failed Label in Name (WCAG 2.5.3). The
+  // initials are drawn (data-glyph); the pill looks the same and its text is
+  // the value its name reads.
+  it.each([
+    ["en", "one", { assigneeId: PRIYA, assigneeIds: [PRIYA], assigneeName: "Priya Shah" }, ["PS"]],
+    ["es", "one", { assigneeId: PRIYA, assigneeIds: [PRIYA], assigneeName: "Priya Shah" }, ["PS"]],
+    ["en", "several", { assigneeId: PRIYA, assigneeIds: [PRIYA, MARIA, JORDAN], assigneeName: "Priya Shah" }, ["PS", "MS", "JL"]],
+    ["es", "several", { assigneeId: PRIYA, assigneeIds: [PRIYA, MARIA, JORDAN], assigneeName: "Priya Shah" }, ["PS", "MS", "JL"]],
+    ["en", "no", { assigneeId: null, assigneeIds: [], assigneeName: "" }, ["\u2014"]],
+    ["es", "no", { assigneeId: null, assigneeIds: [], assigneeName: "" }, ["\u2014"]],
+  ])("names the %s assignee pill with %s assignee by the words it shows (WCAG 2.5.3)", (lang, _count, task, glyphs) => {
+    renderModal({ task }, lang);
+    const pill = document.querySelector(".kan-modal__pill[aria-controls$='-assignee-popover']");
+    // The pill is named by aria-labelledby (field label + value); the shared
+    // helper reads aria-label, so a copy carries that same name as aria-label.
+    const [labelId, valueId] = pill.getAttribute("aria-labelledby").split(" ");
+    const value = document.getElementById(valueId);
+    const probe = pill.cloneNode(true);
+    probe.setAttribute("aria-label", `${document.getElementById(labelId).textContent} ${value.textContent}`);
+    expect(labelInNameMismatches([probe])).toEqual([]);
+    expect(pill.textContent).toBe(value.textContent);
+    const avatars = [...pill.querySelectorAll(".kan-assignee-stack .kan-av")];
+    expect(avatars.map((avatar) => avatar.getAttribute("data-glyph"))).toEqual(glyphs);
+    for (const avatar of avatars) expect(avatar.textContent).toBe("");
+    expect(pill.querySelector(".kan-assignee-stack")).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("ignores quick-pick digits typed into the picker's own filter field", () => {
     const props = renderModal();
     fireEvent.click(screen.getByRole("button", { name: "Assignee Priya Shah" }));
@@ -252,7 +282,7 @@ describe("kanban task modal", () => {
     expect(onUseTemplate).not.toHaveBeenCalled();
     expect(props.onUpdate).not.toHaveBeenCalled();
     expect(type).toHaveValue("general");
-    expect(screen.getByText(/start from a template.*stays General/i).closest("[role=status]")).not.toBeNull();
+    expect(screen.getByText(/start from a template.*stays General/i).closest("[aria-live=polite]")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Start from a template" }));
     expect(onUseTemplate).toHaveBeenCalledTimes(1);
     fireEvent.change(type, { target: { value: "general" } });
@@ -306,7 +336,7 @@ describe("kanban task modal", () => {
     await act(async () => { fireEvent.click(within(panel).getByRole("button", { name: "Change type" })); });
     expect(onConvertType).toHaveBeenCalledWith({ templateKey: "meeting_event", fields: expect.objectContaining({ scheduled_on: "2026-12-01", venue_mode: "video" }) });
     expect(onUseTemplate).not.toHaveBeenCalled();
-    expect(screen.queryByRole("region", { name: "Change this task to Meeting or Event" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Change this task to Meeting" })).toBeNull();
   });
 
   // Change type stays focusable while the conversion runs.
@@ -321,7 +351,7 @@ describe("kanban task modal", () => {
     expect(onConvertType).toHaveBeenCalledTimes(1);
   });
 
-  // Gate round 1 (r2s2): the converter accepts a staff reviewer only, so the
+  // The converter accepts a staff reviewer only, so the
   // Reviewer field offers the staff roster, never the chapter-wide one.
   it("offers only staff reviewers when a General task changes to Review or Approval", async () => {
     const onConvertType = vi.fn().mockResolvedValue({});
@@ -376,7 +406,7 @@ describe("kanban task modal", () => {
       templateDetails: null,
       onUpdateTemplateDetails: vi.fn(),
     });
-    expect(screen.getByText("Template details are not available right now.", { selector: '[role="status"]' })).toBeInTheDocument();
+    expect(screen.getByText("Template details are not available right now.", { selector: '[aria-live="polite"]' })).toBeInTheDocument();
   });
 
   it("commits a trimmed title on blur", () => {
@@ -388,7 +418,37 @@ describe("kanban task modal", () => {
     expect(props.onUpdate).toHaveBeenCalledWith({ title: "Outreach calls, second shift" });
   });
 
-  // Gate review of #9042, P1-1: typing into the middle of a full 160-code-point
+  it.each([
+    ["en", "Task title", "Up to 160 characters.", "Some text did not fit."],
+    ["es", "Título de la tarea", "Hasta 160 caracteres.", "Parte del texto no cabía."],
+  ])("explains the task title limit and reports a shortened edit (%s)", (lang, label, limit, shortened) => {
+    const props = renderModal({}, lang);
+    const field = screen.getByRole("textbox", { name: label });
+    expect(screen.getByText(limit)).toBeVisible();
+    expect(field).toHaveAccessibleDescription(limit);
+
+    fireEvent.change(field, { target: { value: `  ${"🌱".repeat(139)}  ` } });
+    expect(field).toHaveAccessibleDescription(limit);
+    fireEvent.change(field, { target: { value: `  ${"🌱".repeat(140)}  ` } });
+    expect(field).toHaveAccessibleDescription("140 / 160");
+    expect(screen.queryByText(shortened)).toBeNull();
+
+    const fits = "🌱".repeat(160);
+    fireEvent.change(field, { target: { value: `${fits}x` } });
+    expect(field).toHaveValue(fits);
+    expect(field).toHaveAccessibleDescription(`160 / 160 ${shortened}`);
+    expect(screen.getByText(shortened)).toHaveAttribute("aria-live", "polite");
+    expect(props.onUpdate).not.toHaveBeenCalled();
+
+    const shorter = "🌱".repeat(159);
+    fireEvent.change(field, { target: { value: shorter } });
+    expect(field).toHaveAccessibleDescription("159 / 160");
+    expect(screen.queryByText(shortened)).toBeNull();
+    fireEvent.blur(field);
+    expect(props.onUpdate).toHaveBeenCalledExactlyOnceWith({ title: shorter });
+  });
+
+  // #9042: typing into the middle of a full 160-code-point
   // title must not cut its end off and save the shortened title on blur.
   it("keeps a full title whole when a character is inserted before its end", () => {
     const full = `${"a".repeat(159)}X`;
@@ -438,9 +498,9 @@ describe("kanban task modal", () => {
   // #9912 (W6-8 of #9463): the restore used to be silent. The field now says
   // why, and the line goes once the person types again.
   it.each([
-    ["en", "Task title", "A task needs a title. The saved title was put back."],
-    ["es", "Título de la tarea", "Una tarea necesita un título. Se restauró el título guardado."],
-  ])("says a task needs a title when a cleared title is put back (%s)", (lang, label, message) => {
+    ["en", "Task title", "A task needs a title. The saved title was put back.", "Up to 160 characters."],
+    ["es", "Título de la tarea", "Una tarea necesita un título. Se restauró el título guardado.", "Hasta 160 caracteres."],
+  ])("says a task needs a title when a cleared title is put back (%s)", (lang, label, message, limit) => {
     const props = renderModal({}, lang);
     const field = screen.getByLabelText(label);
     expect(screen.queryByText(message)).toBeNull();
@@ -451,7 +511,7 @@ describe("kanban task modal", () => {
     expect(field).toHaveValue("Coworker outreach calls");
     const alert = screen.getByText(message);
     expect(alert).toHaveAttribute("role", "alert");
-    expect(field).toHaveAccessibleDescription(message);
+    expect(field).toHaveAccessibleDescription(`${message} ${limit}`);
     fireEvent.change(field, { target: { value: "Coworker outreach calls, evening" } });
     expect(screen.queryByText(message)).toBeNull();
   });
@@ -713,7 +773,7 @@ describe("kanban task modal", () => {
     expect(selected).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-demo-2", body: "Spanish draft is ready for your review." }));
     fireEvent.change(screen.getByPlaceholderText("Write a message about this task…"), { target: { value: "I will review it now." } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(props.onSendMessage).toHaveBeenCalledWith("task-demo-2", "I will review it now."));
+    await waitFor(() => expect(props.onSendMessage).toHaveBeenCalledWith("task-demo-2", "I will review it now.", expect.any(String)));
   });
 
   it("keeps prior private history visible after reassignment but removes the composer", () => {
@@ -736,13 +796,43 @@ describe("kanban task modal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
     expect(screen.getByRole("link", { name: "Authorized meeting record" })).toHaveAttribute("href", "/m/events");
     expect(screen.queryByText("Confirm room, agenda, Zoom host, and member notices.", { selector: ".kan-records *" })).toBeNull();
-    fireEvent.click(screen.getByText("Add authorized link"));
+    fireEvent.click(screen.getByText("Add a link"));
     fireEvent.change(screen.getByRole("textbox", { name: "Link label" }), { target: { value: "Board record" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Portal path" }), { target: { value: "/m/hub" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Union Ground link" }), { target: { value: "/m/hub" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(props.onAddAttachment).toHaveBeenCalledWith("task-demo-1", "Board record", "/m/hub"));
-    fireEvent.click(screen.getByRole("button", { name: "Remove Authorized meeting record" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive Authorized meeting record" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Archive Authorized meeting record? You can restore it from Archived task items." }))
+      .getByRole("button", { name: "Archive", exact: true }));
     expect(props.onRemoveAttachment).toHaveBeenCalledWith("task-attachment-demo-1");
+  });
+
+  it.each([
+    ["en", "Attachments", "Add a link", "Link label", "Union Ground link", "Add",
+      "Enter just the part of the link that starts with /m, for example /m/tasks.",
+      "Use the part of the link that starts with /m. Remove any spaces and try again."],
+    ["es", "Adjuntos", "Agregar un enlace", "Etiqueta del enlace", "Enlace de Union Ground", "Agregar",
+      "Escribe solo la parte del enlace que empieza por /m, por ejemplo /m/tasks.",
+      "Usa la parte del enlace que empieza por /m. Quita los espacios e inténtalo de nuevo."],
+  ])("explains how to enter and correct an attachment link in %s", async (lang, attachments, form, label, linkName, add, help, error) => {
+    const props = renderModal({}, lang);
+    fireEvent.click(screen.getByRole("button", { name: attachments }));
+    fireEvent.click(screen.getByText(form));
+    const link = screen.getByRole("textbox", { name: linkName });
+    expect(link).toHaveAccessibleDescription(help);
+    const caption = screen.getByRole("textbox", { name: label });
+    fireEvent.change(caption, { target: { value: "Meeting" } });
+    fireEvent.change(link, { target: { value: "https://example.net/work" } });
+    const submit = within(link.closest("form")).getByRole("button", { name: add });
+    fireEvent.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent(error);
+    expect(link).toHaveValue("https://example.net/work");
+    expect(caption).toHaveValue("Meeting");
+    expect(props.onAddAttachment).not.toHaveBeenCalled();
+    fireEvent.change(link, { target: { value: "/m/tasks" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(props.onAddAttachment).toHaveBeenCalledWith("task-demo-3", "Meeting", "/m/tasks"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("attaches an existing chapter document without copying its contents", async () => {
@@ -781,6 +871,76 @@ describe("kanban task modal", () => {
     expect(screen.getByText("Authorized record linked")).toBeInTheDocument();
   });
 
+  // Tooling ledger 1763: the history sorted its times as text, so a server
+  // time on a whole second ("…:00+00:00") outranked a later one in the same
+  // second, and the 24-row cut could keep older rows over newer ones.
+  it("lists history by instant, newest first, with equal instants in one order by id", () => {
+    const at = (id, createdAt) => ({ id, taskId: "task-demo-3", actorId: MARIA, action: "file_added", createdAt });
+    const activity = [
+      at("activity-whole", "2026-08-10T12:00:00+00:00"),
+      at("activity-tie-a", "2026-08-10T07:00:00.25-05:00"),
+      at("activity-later", "2026-08-10T12:00:00.5+00:00"),
+      at("activity-micro", "2026-08-10T12:00:00.500001+00:00"),
+      at("activity-tie-b", "2026-08-10T12:00:00.250Z"),
+      ...Array.from({ length: 24 }, (_, index) => at(`activity-old-${index}`, `2026-08-09T12:00:${String(index).padStart(2, "0")}Z`)),
+    ];
+    renderModal({ activity });
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+
+    const stamps = [...document.querySelectorAll(".kan-histrow time")].map((node) => node.getAttribute("datetime"));
+    expect(stamps).toHaveLength(24);
+    expect(stamps.slice(0, 5)).toEqual([
+      "2026-08-10T12:00:00.500001+00:00",
+      "2026-08-10T12:00:00.5+00:00",
+      "2026-08-10T12:00:00.250Z",
+      "2026-08-10T07:00:00.25-05:00",
+      "2026-08-10T12:00:00+00:00",
+    ]);
+    expect(stamps.slice(5)).toEqual(Array.from({ length: 19 }, (_, index) => `2026-08-09T12:00:${String(23 - index).padStart(2, "0")}Z`));
+  });
+
+  // Tooling ledger 1763: text order also let the 24-row cut drop the newest
+  // row when its offset made it read as earlier text, and left equal instants
+  // in whatever order the rows arrived.
+  it.each([
+    ["as given", false],
+    ["reversed", true],
+  ])("keeps the 24 newest history rows and one tie order with rows %s", (_label, reverse) => {
+    const at = (id, createdAt) => ({ id, taskId: "task-demo-3", actorId: MARIA, action: "file_added", createdAt });
+    const activity = [
+      at("activity-offset-newest", "2026-08-10T00:30:00-05:00"),
+      at("activity-tie-x", "2026-08-10T05:00:00Z"),
+      at("activity-tie-y", "2026-08-10T00:00:00-05:00"),
+      ...Array.from({ length: 24 }, (_, index) => at(`activity-early-${index}`, `2026-08-10T01:00:${String(index).padStart(2, "0")}Z`)),
+    ];
+    renderModal({ activity: reverse ? [...activity].reverse() : activity });
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+
+    const stamps = [...document.querySelectorAll(".kan-histrow time")].map((node) => node.getAttribute("datetime"));
+    expect(stamps).toEqual([
+      "2026-08-10T00:30:00-05:00",
+      "2026-08-10T00:00:00-05:00",
+      "2026-08-10T05:00:00Z",
+      ...Array.from({ length: 21 }, (_, index) => `2026-08-10T01:00:${String(23 - index).padStart(2, "0")}Z`),
+    ]);
+  });
+
+  it("lists history rows whose time cannot be read last, in one order by id", () => {
+    const at = (id, createdAt) => ({ id, taskId: "task-demo-3", actorId: MARIA, action: "file_added", createdAt });
+    renderModal({
+      activity: [
+        at("activity-month-13", "2026-13-01T00:00:00Z"),
+        at("activity-missing", undefined),
+        at("activity-read", "2026-08-10T12:00:00Z"),
+        at("activity-words", "not a time"),
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+
+    const stamps = [...document.querySelectorAll(".kan-histrow time")].map((node) => node.getAttribute("datetime"));
+    expect(stamps).toEqual(["2026-08-10T12:00:00Z", "not a time", "2026-13-01T00:00:00Z", null]);
+  });
+
   it.each([
     ["en", "File attached", "File removed", "History"],
     ["es", "Archivo adjuntado", "Archivo eliminado", "Historial"],
@@ -806,6 +966,25 @@ describe("kanban task modal", () => {
       expect(catalogue.en[key], `English copy missing for ${key}`).toBeTruthy();
       expect(catalogue.es[key], `Spanish copy missing for ${key}`).toBeTruthy();
     }
+  });
+
+  it.each([
+    ["en", "History", ["Priority changed", "Due date changed", "Title changed", "Description changed"]],
+    ["es", "Historial", ["Prioridad cambiada", "Fecha límite cambiada", "Título cambiado", "Descripción cambiada"]],
+  ])("names the four task field audit events without exposing values in %s", (lang, historyLabel, labels) => {
+    const actions = ["priority_changed", "due_date_changed", "title_changed", "description_changed"];
+    const activity = actions.map((action, index) => ({
+      id: `field-audit-${index}`, taskId: "task-demo-3", actorId: MARIA, action,
+      createdAt: "2026-08-10T12:00:00Z", fromValue: "Private earlier text", toValue: "Private changed text",
+    }));
+    renderModal({ activity }, lang);
+    fireEvent.click(screen.getByRole("button", { name: historyLabel }));
+    const history = screen.getByRole("group", { name: historyLabel });
+    for (const label of labels) expect(within(history).getByText(label)).toBeVisible();
+    expect(within(history).getAllByText("Maria Santos")).toHaveLength(4);
+    expect(history).not.toHaveTextContent("Private earlier text");
+    expect(history).not.toHaveTextContent("Private changed text");
+    expect(history).not.toHaveTextContent("kanban.activity.");
   });
 
   it.each([
@@ -964,7 +1143,9 @@ describe("kanban task modal", () => {
     expect(popup.opener).toBeNull();
     expect(objectUrl).toHaveBeenCalledWith(expect.any(Blob));
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove grievance-notes.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive grievance-notes.pdf" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Archive grievance-notes.pdf? You can restore it from Archived task items." }))
+      .getByRole("button", { name: "Archive", exact: true }));
     await waitFor(() => expect(props.onRemoveFile).toHaveBeenCalledWith(expect.objectContaining({ id: "file-1" })));
 
     // The picker is a real file input: attach flows through its change event.
@@ -1004,7 +1185,7 @@ describe("kanban task modal", () => {
       target: { files: [new File(["x"], "photo.png", { type: "image/png" })] },
     });
     await confirmEvidenceUpload();
-    expect(await screen.findByText("Checking this file for safety…")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Checking this file for safety…")).toHaveAttribute("aria-live", "polite");
     release();
     expect(await screen.findByRole("alert"))
       .toHaveTextContent("This file was rejected by the safety check and was not attached.");
@@ -1013,9 +1194,9 @@ describe("kanban task modal", () => {
     fireEvent.click(screen.getByRole("button", { name: /^grievance-notes\.pdf/ }));
     await waitFor(() => expect(popup.close).toHaveBeenCalled());
     expect(await screen.findByText("This file needs a fresh safety check before it can open.")).toHaveAttribute("role", "alert");
-    fireEvent.click(screen.getByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Re-check this file(?:: |$)/ }));
     await waitFor(() => expect(props.onRecheckFile).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Re-check this file(?:: |$)/ })).toBeNull());
     openSpy.mockRestore();
     URL.createObjectURL.mockRestore?.();
     URL.revokeObjectURL.mockRestore?.();
@@ -1050,7 +1231,7 @@ describe("kanban task modal", () => {
     };
 
     await attach();
-    await expectAlert("You have reached the hourly limit of 20 file checks. Try again later.");
+    await expectAlert("You have reached the limit for file checks: 20 an hour and 100 a day. Try again later.");
     await attach();
     await expectAlert("The safety check did not finish, so this file was not attached. Try again.");
     await attach();
@@ -1132,11 +1313,11 @@ describe("kanban task modal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Attachments/ }));
     fireEvent.click(screen.getByRole("button", { name: /^grievance-notes\.pdf/ }));
     expect(await screen.findByRole("alert"))
-      .toHaveTextContent("You have reached the hourly limit of 20 file checks. Try again later.");
+      .toHaveTextContent("You have reached the limit for file checks: 20 an hour and 100 a day. Try again later.");
     expect(popup.close).toHaveBeenCalledTimes(1);
     // Only a stale verdict earns the re-check button: offering it here would
     // spend another inspection against a ceiling the member has already hit.
-    expect(screen.queryByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Re-check this file(?:: |$)/ })).toBeNull();
     expect(props.onRecheckFile).not.toHaveBeenCalled();
     openSpy.mockRestore();
   });
@@ -1155,7 +1336,7 @@ describe("kanban task modal", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Attachments/ }));
     fireEvent.click(screen.getByRole("button", { name: /^grievance-notes\.pdf/ }));
-    const recheck = await screen.findByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ });
+    const recheck = await screen.findByRole("button", { name: /^Re-check this file(?:: |$)/ });
 
     // A re-check that could not decide leaves the file exactly where it was —
     // still openable in principle, so the button has to still be there.
@@ -1163,32 +1344,118 @@ describe("kanban task modal", () => {
     await waitFor(() => expect(props.onRecheckFile).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole("alert"))
       .toHaveTextContent("The safety check did not finish. Try again in a moment."));
-    expect(screen.getByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Re-check this file(?:: |$)/ })).toBeInTheDocument();
 
     // A rejection is a decision about these bytes: the affordance goes away
     // rather than inviting a member to re-check the same file forever.
-    fireEvent.click(screen.getByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Re-check this file(?:: |$)/ }));
     await waitFor(() => expect(props.onRecheckFile).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole("alert"))
       .toHaveTextContent("This file was rejected by the safety check and was not attached."));
-    expect(screen.queryByRole("button", { name: /^Re\-check\ this\ file(?:: |$)/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Re-check this file(?:: |$)/ })).toBeNull();
     openSpy.mockRestore();
   });
 
-  it("reports a failed removal inline instead of dropping the row from the list", async () => {
+  it("keeps the failed file archive open, focused and available for a deliberate retry", async () => {
     const fileRow = { id: "file-1", taskId: "task-demo-3", filename: "grievance-notes.pdf", mimeType: "application/pdf", sizeBytes: 24576 };
+    const first = Promise.withResolvers();
+    const retry = Promise.withResolvers();
     const props = renderModal({
       files: [fileRow],
       onOpenFile: vi.fn(),
-      onRemoveFile: vi.fn().mockRejectedValue(new Error("The tombstone was refused")),
+      onRemoveFile: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise),
     });
-    fireEvent.click(screen.getByRole("button", { name: /Attachments/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove grievance-notes.pdf" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The tombstone was refused");
-    await waitFor(() => expect(props.onRemoveFile).toHaveBeenCalledTimes(1));
-    // G5: removal is a tombstone the service reconciler acts on, so a failure
-    // must leave the file visible rather than pretend it is gone.
+    const attachments = screen.getByRole("button", { name: /Attachments/ });
+    fireEvent.click(attachments);
+    fireEvent.click(screen.getByRole("button", { name: "Archive grievance-notes.pdf" }));
+    const confirmation = screen.getByRole("group", { name: "Archive grievance-notes.pdf? You can restore it from Archived task items." });
+    const confirm = within(confirmation).getByRole("button", { name: "Archive", exact: true });
+    confirm.focus();
+    fireEvent.click(confirm);
+    expect(confirmation).toBeInTheDocument();
+    expect(confirm).toHaveFocus();
+    expect(confirm).toHaveAttribute("aria-busy", "true");
+    expect(within(confirmation).getByRole("status")).toHaveTextContent("Archiving grievance-notes.pdf");
+    fireEvent.click(confirm);
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(props.onRemoveFile).toHaveBeenCalledTimes(1);
+
+    await act(async () => { first.reject(Object.assign(new Error("raw refusal"), { code: "57014" })); });
+    expect(within(confirmation).getByRole("alert")).toHaveTextContent(/Union Ground is busy.*Select Retry/);
+    expect(within(confirmation).getByRole("alert")).not.toHaveTextContent("raw refusal");
     expect(screen.getByRole("button", { name: /^grievance-notes\.pdf/ })).toBeInTheDocument();
+    const retryButton = within(confirmation).getByRole("button", { name: "Retry" });
+    expect(retryButton).toHaveFocus();
+    expect(props.onRemoveFile).toHaveBeenCalledTimes(1);
+    fireEvent.click(retryButton);
+    expect(props.onRemoveFile).toHaveBeenCalledTimes(2);
+    expect(props.onRemoveFile).toHaveBeenLastCalledWith(fileRow);
+    await act(async () => { retry.resolve({ id: fileRow.id }); });
+    expect(confirmation).not.toBeInTheDocument();
+    expect(attachments).toHaveFocus();
+  });
+
+  it("names the held file lock if two archive confirmations are pressed before React updates", async () => {
+    const first = Promise.withResolvers();
+    const files = ["first.pdf", "second.pdf"].map((filename) => ({
+      id: filename, taskId: "task-demo-3", filename, mimeType: "application/pdf", sizeBytes: 1024,
+    }));
+    const remove = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ id: files[1].id });
+    renderModal({ files, onOpenFile: vi.fn(), onRemoveFile: remove });
+    fireEvent.click(screen.getByRole("button", { name: /Attachments/ }));
+    const [firstGroup, secondGroup] = files.map(({ filename }) => {
+      fireEvent.click(screen.getByRole("button", { name: `Archive ${filename}` }));
+      return screen.getByRole("group", { name: `Archive ${filename}? You can restore it from Archived task items.` });
+    });
+    const firstConfirm = within(firstGroup).getByRole("button", { name: "Archive" });
+    const secondConfirm = within(secondGroup).getByRole("button", { name: "Archive" });
+    act(() => {
+      fireEvent.click(firstConfirm);
+      fireEvent.click(secondConfirm);
+    });
+    expect(remove.mock.calls).toEqual([[files[0]]]);
+    await act(async () => { first.resolve({ id: files[0].id }); });
+
+    expect(within(secondGroup).getByRole("alert")).toHaveTextContent("Wait for the current file action to finish before archiving.");
+    fireEvent.click(within(secondGroup).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(secondGroup).not.toBeInTheDocument());
+    expect(remove.mock.calls).toEqual([[files[0]], [files[1]]]);
+  });
+
+  it("explains an archive permission refusal in Spanish without offering a retry", async () => {
+    const link = { id: "record-1", label: "Acta de la reunión", recordUrl: "/m/organize" };
+    const remove = vi.fn().mockRejectedValue({ code: "42501", message: "raw role refusal" });
+    renderModal({ attachments: [link], onRemoveAttachment: remove }, "es");
+    fireEvent.click(screen.getByRole("button", { name: "Adjuntos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archivar Acta de la reunión" }));
+    const confirmation = screen.getByRole("group", { name: /¿Archivar Acta de la reunión\?/ });
+    const archive = within(confirmation).getByRole("button", { name: "Archivar", exact: true });
+    archive.focus();
+    fireEvent.click(archive);
+    const alert = await within(confirmation).findByRole("alert");
+    expect(alert.textContent).toBe("Tu rol no permite este cambio, así que no se cambió nada.");
+    expect(within(confirmation).queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+    expect(within(confirmation).getByRole("button", { name: "Conservar la tarea" })).toHaveFocus();
+    expect(screen.getByRole("link", { name: /Acta de la reunión/ })).toBeInTheDocument();
+    expect(remove.mock.calls).toEqual([[link.id]]);
+  });
+
+  it("keeps an unconfirmed archive open and offers a retry in Spanish", async () => {
+    const link = { id: "record-1", label: "Acta de la reunión", recordUrl: "/m/organize" };
+    const remove = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: link.id });
+    renderModal({ attachments: [link], onRemoveAttachment: remove }, "es");
+    fireEvent.click(screen.getByRole("button", { name: "Adjuntos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archivar Acta de la reunión" }));
+    const confirmation = screen.getByRole("group", { name: /¿Archivar Acta de la reunión\?/ });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Archivar", exact: true }));
+    expect(await within(confirmation).findByRole("alert")).toHaveTextContent(
+      "No se pudo confirmar que se archivó este elemento. Selecciona Reintentar para volver a archivar este elemento.",
+    );
+    expect(screen.getByRole("link", { name: /Acta de la reunión/ })).toBeInTheDocument();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
+    expect(remove.mock.calls).toEqual([[link.id], [link.id]]);
   });
 
   it("refuses an oversized file locally with named copy", async () => {
@@ -1256,7 +1523,7 @@ describe("task modal writes keep focus while they run (#8435)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Private task messages" }));
     fireEvent.change(screen.getByPlaceholderText("Write a message about this task…"), { target: { value: "On it." } });
     await expectHeldWriteFocus(props.onSendMessage, screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(props.onSendMessage).toHaveBeenCalledWith("task-demo-2", "On it."));
+    await waitFor(() => expect(props.onSendMessage).toHaveBeenCalledWith("task-demo-2", "On it.", expect.any(String)));
     expect(props.onSendMessage).toHaveBeenCalledTimes(1);
   });
 });

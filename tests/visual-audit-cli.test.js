@@ -202,7 +202,7 @@ describe("visual audit preview CLI contract", () => {
     expect(selectHatSource.indexOf("await waitForAuditShell(page)"))
       .toBeGreaterThan(selectHatSource.indexOf("await page.waitForURL"));
     expect(runner).not.toContain("desktop-rail__hat-menu-trigger");
-    expect(runner).toContain('await selectHat(page, "coordinator", "Coordinator", "/m/coordinator", restartTargetRuntimeCapture)');
+    expect(runner).toContain('await selectHat(page, "coordinator", "Campaign lead", "/m/coordinator", restartTargetRuntimeCapture)');
     expect(runner).toContain("window.__ugPendingDeviceParity=[['app.selectedStaffHat','steward']]");
     expect(runner).toContain("await dismissWelcome(page)");
     expect(runner).toContain("await waitForStableSurface(page, { expectWelcome: false })");
@@ -244,14 +244,14 @@ describe("visual audit preview CLI contract", () => {
   it("pins every default route to its explicit hat and unique visible landmark", async () => {
     const { DEFAULT_VISUAL_AUDIT_ROUTES, visualAuditRouteContract } = await import(routeContractsPath.href);
     const expected = {
-      "/m": { hat: "member", hatLabel: "Member", landmark: ".screen.screen--today.home" },
-      "/m/events": { hat: "member", hatLabel: "Member", landmark: ".screen.mevents" },
-      "/m/numbers": { hat: "member", hatLabel: "Member", landmark: '.screen.screen--reports, .qsg-banner[data-quarterly-gate="locked"]' },
-      "/m/voice": { hat: "member", hatLabel: "Member", landmark: ".screen.bevoice-screen" },
-      "/m/rights": { hat: "member", hatLabel: "Member", landmark: ".screen.learn-screen" },
-      "/m/messages": { hat: "member", hatLabel: "Member", landmark: ".screen.inbox-screen" },
-      "/m/cases": { hat: "member", hatLabel: "Member", landmark: ".screen.mcases" },
-      "/m/tasks": { hat: "coordinator", hatLabel: "Coordinator", landmark: ".screen.tasks-screen" },
+      "/m": { hat: "member", hatLabel: "Worker", landmark: ".screen.screen--today.home" },
+      "/m/events": { hat: "member", hatLabel: "Worker", landmark: ".screen.mevents" },
+      "/m/numbers": { hat: "member", hatLabel: "Worker", landmark: '.screen.screen--reports, .qsg-banner[data-quarterly-gate="locked"]' },
+      "/m/voice": { hat: "member", hatLabel: "Worker", landmark: ".screen.bevoice-screen" },
+      "/m/rights": { hat: "member", hatLabel: "Worker", landmark: ".screen.learn-screen" },
+      "/m/messages": { hat: "member", hatLabel: "Worker", landmark: ".screen.inbox-screen" },
+      "/m/cases": { hat: "member", hatLabel: "Worker", landmark: ".screen.mcases" },
+      "/m/tasks": { hat: "coordinator", hatLabel: "Campaign lead", landmark: ".screen.tasks-screen" },
     };
 
     expect(DEFAULT_VISUAL_AUDIT_ROUTES).toEqual(Object.keys(expected));

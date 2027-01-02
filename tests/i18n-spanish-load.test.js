@@ -14,6 +14,9 @@ const namespaceDir = resolve("src/lib/i18n/locales/es/namespaces");
 const lookupProbes = [
   { module: "eventTypes", fn: "eventTypeText", key: "deadline", fullKey: "events.deadline" },
   { module: "connectedWorkflows", fn: "connectedWorkflowsT", key: "connectedWorkflows.actions.remind", fullKey: "connectedWorkflows.actions.remind" },
+  ...["moreStepUp", "moreSignIn", "moreVerify", "morePeopleSignIn", "morePeopleVerify"].map((key) => ({
+    module: "connectedWorkflows", fn: "connectedWorkflowsT", key: `connectedWorkflows.discussion.${key}`, fullKey: `connectedWorkflows.discussion.${key}`,
+  })),
   { module: "issueIntelligence", fn: "issueIntelligenceT", key: "issueIntelligence.kicker", fullKey: "issueIntelligence.kicker" },
   { module: "partnerOffices", fn: "partnerOfficesT", key: "partnerTitle", fullKey: "partnerOffices.partnerTitle" },
   { module: "connectedWorkflows", fn: "connectedWorkflowsT", key: "connectedWorkflows.unknownKey", fullKey: "connectedWorkflows.unknownKey" },
@@ -55,10 +58,20 @@ describe("Spanish namespace loading", () => {
 
   it("emits no Spanish namespace data in the English load, including direct shared helper imports", async () => {
     const files = (await readdir(namespaceDir)).sort();
-    // The per-namespace Spanish modules this edition ships (the press, pilot,
-    // public home and ask-your-union pages are not part of it, and the unused
-    // landing tour-link copy is gone).
-    expect(files).toHaveLength(48);
+    // 47 from #8084, plus crossChapterPeers.js (#7666), pressCopy.js (#8118),
+    // pilotCopy.js (REQ-UNIONGROUND-FREE-PILOT-PAGE-20261113) and homeCopy.js
+    // (REQ-UNIONGROUND-HOME-IN-LAYOUT-PLAN-ORDER-20261113), and
+    // askYourUnionCopy.js (REQ-UNIONGROUND-MEMBER-ASKS-THEIR-UNION-TO-JOIN-20261118)
+    // and connectionProfilePublish.js (#9468), and workloadConfigurationEditor.js
+    // (#9893, carved out of #9468), and componentKitCopy.js
+    // (REQ-UNIONGROUND-COMPONENT-KIT-PAGE-20261208).
+    // Civic watchlist display and the five native event discussion refusals
+    // share narrow leaves while their Spanish data stays behind this load.
+    // #14335 adds the shared Compass member starters leaf.
+    // #15122 adds the public geographic map's isolated leaf.
+    // #15919 adds the channel removal and report words.
+    // The trust page and the steward guides add publicArticlesCopy.js.
+    expect(files).toHaveLength(51);
     const imports = files.map((file, index) => `import * as n${index} from ${JSON.stringify(resolve("src/lib/i18n", file))};`);
     const entry = `${imports.join("\n")}\nexport const namespaces = [${files.map((_, index) => `n${index}`).join(",")}];\nexport { catalogue, loadLanguage, languageLoaded } from ${JSON.stringify(resolve("src/lib/i18n.js"))};`;
     const dir = await mkdtemp(join(tmpdir(), "spanish-load-"));

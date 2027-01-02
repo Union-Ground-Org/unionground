@@ -11,14 +11,6 @@ export const SEAT_FILTERS = Object.freeze(["all", "vacant", "needsReview"]);
 const STALE_AFTER_DAYS = 365;
 const DAY_MS = 86400000;
 
-export function easternToday(now = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(now);
-  const part = (type) => parts.find((item) => item.type === type)?.value;
-  return `${part("year")}-${part("month")}-${part("day")}`;
-}
-
 function dayNumber(isoDate) {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoDate ?? ""));
   return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / DAY_MS : null;
@@ -28,11 +20,12 @@ function dayNumber(isoDate) {
 // the server: a confirmation older than a year, or one with no review date,
 // reads stale. An absent or unrecognized status is unconfirmed, never
 // confirmed, so a database that predates the column labels every seat honestly.
-export function effectiveSeatStatus(node, today = easternToday()) {
+export function effectiveSeatStatus(node, today) {
   const status = SEAT_STATUSES.includes(node?.seatStatus) ? node.seatStatus : "unconfirmed";
   if (status !== "confirmed") return status;
   const reviewed = dayNumber(node?.seatStatusReviewedOn);
-  const current = dayNumber(today);
+  // Chapter-scoped seats keep the pre-existing day on both surfaces.
+  const current = dayNumber(node.chapterId ? today.scoped : today.organization);
   if (reviewed === null || current === null || reviewed < current - STALE_AFTER_DAYS) return "stale";
   return "confirmed";
 }
@@ -100,7 +93,7 @@ export function outlineRows(nodes) {
 
 // The export is built only from the chart the server already scoped to the
 // caller's organization and chapter; it adds no row the page did not receive.
-export function buildOrgChartCsv({ chart, organizationId = null, chapterId = null, labels = {}, lang = "en", today = easternToday() }) {
+export function buildOrgChartCsv({ chart, organizationId = null, chapterId = null, labels = {}, lang = "en", today }) {
   const nodes = Array.isArray(chart?.nodes) ? chart.nodes : [];
   const header = labels.headers ?? ["Organization", "Chapter", "Chart", "Level", "Path", "Position", "Kind", "Detail", "Reports to", "Seat status", "Vacant", "Reviewed on", "Source", "Source as of"];
   const body = outlineRows(nodes).map(({ node, depth, path }) => [

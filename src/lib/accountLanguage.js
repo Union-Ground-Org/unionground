@@ -12,8 +12,9 @@
 //
 // The slot names the account by a short tag, not its id. The tag only tells
 // accounts apart; it is not a secret.
+import { isShippedLanguage } from "./languages.js";
+
 const ACCOUNT_KEY = "sg-lang-account";
-const LANGUAGES = new Set(["en", "es"]);
 
 const storage = (win) => {
   try { return win?.localStorage ?? null; } catch { return null; }
@@ -30,7 +31,7 @@ export function accountTag(userId) {
 }
 
 export function rememberAccountLanguage(userId, lang, win = typeof window === "undefined" ? null : window) {
-  if (!userId || !LANGUAGES.has(lang)) return;
+  if (!userId || !isShippedLanguage(lang)) return;
   try { storage(win)?.setItem(ACCOUNT_KEY, JSON.stringify({ account: accountTag(userId), lang })); } catch { /* storage may be unavailable */ }
 }
 
@@ -38,7 +39,7 @@ export function accountLanguage(userId, win = typeof window === "undefined" ? nu
   if (!userId) return null;
   try {
     const slot = JSON.parse(storage(win)?.getItem(ACCOUNT_KEY) ?? "null");
-    return slot?.account === accountTag(userId) && LANGUAGES.has(slot.lang) ? slot.lang : null;
+    return slot?.account === accountTag(userId) && isShippedLanguage(slot.lang) ? slot.lang : null;
   } catch {
     return null;
   }

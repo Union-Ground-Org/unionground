@@ -85,13 +85,17 @@ describe("casework audit reader kind vocabulary (static)", () => {
     const reader = contract.functions.find((entry) => entry.sig.startsWith("public.list_casework_audit_events("));
     expect(reader?.secdef).toBe(true);
     expect(reader?.exec).toBe("authenticated");
-    expect(reader?.bodyMd5).toBe("dd460c3b5189465a459da7b4be5c5a26");
+    expect(reader?.bodyMd5).toBe("97eca0d7cb629fa2c50363d5a96981d4");
     expect(reader?.bodyContains).toContain("private.casework_audit_event_kinds()");
-    expect(reader?.bodyContains).toContain("private.has_organization_role(a.organization_id, array['advisor', 'admin', 'vp'])");
-    expect(reader?.bodyContains).toContain("private.has_organization_role(a.organization_id, array['coordinator'])");
-    expect(reader?.bodyContains).toContain("public.staff_can_see_user(c.user_id, 'coordinator')");
+    // #14811 (20261218225000): Admin and VP read every row; an Advisor no longer clears a restriction.
+    expect(reader?.bodyContains).toContain("officer boolean := private.has_organization_role(org, array['admin', 'vp'])");
+    expect(reader?.bodyContains).toContain("(a.case_id is not null and not private.member_case_restriction_hides(a.case_id))");
+    expect(reader?.bodyContains).toContain("coordinator boolean := private.has_organization_role(org, array['coordinator'])");
+    // #15854: by the case's own chapter; #15743: asked once for all cases of the page.
+    expect(reader?.bodyContains).toContain("from private.case_reads_for_caller(array(");
+    expect(reader?.bodyContains).toContain("a.case_id in (select pg_catalog.unnest(covered))");
     expect(reader?.bodyContains).toContain("private.member_case_visible_to_caller(a.case_id)");
-    expect(reader?.bodyContains).toContain("private.casework_staff_can_read(a.case_id)");
+    expect(reader?.bodyContains).toContain("a.case_id in (select pg_catalog.unnest(staff_reads))");
     expect(reader?.bodyContains).not.toContain(UNGATED_ROLE_DISJUNCTION);
     expect(reader?.bodyForbids).toContain("p_kind <> all (array[");
     expect(reader?.bodyForbids).toContain(UNGATED_ROLE_DISJUNCTION);
@@ -100,15 +104,21 @@ describe("casework audit reader kind vocabulary (static)", () => {
   it("gates the last reader definition on parent-case visibility without delegating to member_cases RLS", () => {
     expect(findMigrationName(GATE) > `${NAME}.sql`).toBe(true);
     const last = lastFnMigration("public.list_casework_audit_events(");
-    expect(last.name).toBe("20261102005607_unit_committee_scoped_access.sql");
+    expect(last.name).toBe("20261221067103_large_chapters_read_and_notify_in_time.sql");
     const reader = fnBody(last.sql, "public.list_casework_audit_events(");
     expect(reader).toMatch(/security definer/i);
     expect(reader).toMatch(/set search_path (?:=|to) ''/i);
-    expect(reader).toContain("private.has_organization_role(a.organization_id, array['advisor', 'admin', 'vp'])");
-    expect(reader).toContain("private.has_organization_role(a.organization_id, array['coordinator'])");
-    expect(reader).toContain("public.staff_can_see_user(c.user_id, 'coordinator')");
+    expect(reader).toContain("officer boolean := private.has_organization_role(org, array['admin', 'vp'])");
+    expect(reader).toContain("advisor boolean := private.has_organization_role(org, array['advisor'])");
+    expect(reader).not.toContain("array['advisor', 'admin', 'vp']");
+    expect(reader).toContain("coordinator boolean := private.has_organization_role(org, array['coordinator'])");
+    // #15743: both one-case rules are asked once for all cases, or for the one case asked about.
+    expect(reader).toContain("filter (where reading.staff_can_read)");
+    expect(reader).toContain("filter (where reading.coordinated)");
+    expect(reader).toContain("select p_case_id where private.casework_staff_can_read(p_case_id)");
+    expect(reader).toContain("private.coordinator_covers_case(listed)");
     expect(reader).toContain("private.member_case_visible_to_caller(a.case_id)");
-    expect(reader).toContain("private.casework_staff_can_read(a.case_id)");
+    expect(reader).toContain("a.case_id in (select pg_catalog.unnest(staff_reads))");
     expect(reader).not.toContain(UNGATED_ROLE_DISJUNCTION);
     expect(reader).not.toMatch(/\b(insert|update|delete)\s+/i);
     expect(gateSql).toContain(
@@ -120,12 +130,12 @@ describe("casework audit reader kind vocabulary (static)", () => {
     expect(gateSql).not.toMatch(/grant execute on function public\.list_casework_audit_events[^;]*to[^;]*anon/i);
     expect(gateSql).not.toMatch(/grant execute on function public\.list_casework_audit_events[^;]*to[^;]*service_role/i);
 
-    const coordinatorStart = reader.indexOf("private.has_organization_role(a.organization_id, array['coordinator'])");
-    const staffAccessStart = reader.indexOf("private.casework_staff_can_read(a.case_id)");
+    const coordinatorStart = reader.search(/\n\s+or \(\s+coordinator\s+and \(/u);
+    const branchEnd = reader.indexOf("order by a.created_at desc", coordinatorStart);
     expect(coordinatorStart).toBeGreaterThan(-1);
-    expect(staffAccessStart).toBeGreaterThan(coordinatorStart);
-    const coordinatorBranch = reader.slice(coordinatorStart, staffAccessStart);
-    expect(coordinatorBranch).toContain("public.staff_can_see_user(c.user_id, 'coordinator')");
+    expect(branchEnd).toBeGreaterThan(coordinatorStart);
+    const coordinatorBranch = reader.slice(coordinatorStart, branchEnd);
+    expect(coordinatorBranch).toContain("a.case_id in (select pg_catalog.unnest(covered))");
     expect(coordinatorBranch).toContain("private.member_case_visible_to_caller(a.case_id)");
     expect(coordinatorBranch).toMatch(/a\.case_id is null/i);
 
@@ -142,12 +152,7 @@ describe("casework audit reader kind vocabulary (static)", () => {
     const delegatedProbe = squash("or exists ( select 1 from public.member_cases c where c.id = a.case_id )");
     expect(squash(policy)).toContain(policyProbe);
     expect(squash(reader)).not.toContain(delegatedProbe);
-    expect(squash(reader)).toContain(squash(`exists (
-      select 1
-      from public.member_cases c
-      where c.id = a.case_id
-        and public.staff_can_see_user(c.user_id, 'coordinator')
-    )
+    expect(squash(reader)).toContain(squash(`a.case_id in (select pg_catalog.unnest(covered))
     and private.member_case_visible_to_caller(a.case_id)`));
 
     // The helper is the union of the three member_cases SELECT policies'
@@ -168,9 +173,11 @@ describe("casework audit reader kind vocabulary (static)", () => {
       "p_case.user_id = (select auth.uid())",
       "p_case.steward_user_id = (select auth.uid())",
       "p_case.coordinator_user_id = (select auth.uid())",
-      "private.has_organization_role(p_case.organization_id, array['advisor','admin','vp'])",
+      // #14655: Admin and VP clear the restriction; an Advisor no longer does.
+      "private.has_organization_role(p_case.organization_id, array['admin','vp'])",
       "private.casework_actor_has_active_grant(p_case.id)",
     ]) expect(predicate).toContain(branch);
+    expect(predicate).not.toContain("'advisor'");
     expect(gateSql).not.toMatch(/create or replace function private\./);
     expect(gateSql).not.toMatch(/create policy|drop policy/);
   });
@@ -405,7 +412,7 @@ live("casework audit reader kind vocabulary on a disposable database", () => {
       "select md5(pg_get_functiondef($1::regprocedure)) as body",
       [READER_REGPROCEDURE],
     )).rows[0].body;
-    expect(md5).toBe("dd460c3b5189465a459da7b4be5c5a26");
+    expect(md5).toBe("97eca0d7cb629fa2c50363d5a96981d4");
   });
 
   it("hides a restricted case's audit row from a coordinator until granted, matching the table policy", async () => {

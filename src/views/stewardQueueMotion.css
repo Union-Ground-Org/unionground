@@ -1,0 +1,20 @@
+/* Switching the steward messages filter replaced the list and its count in one
+   frame, and the chip gave no press. While page one of the new filter loads,
+   the rows still on screen dim (they belong to the old filter); when it
+   arrives the new rows fade in (StewardView flips data-rows-swap between a and
+   b, which restarts the fade). A filter chip presses down under the pointer.
+   In both looks; Reduce Motion keeps the dim and drops every movement. */
+.cwk-panel[aria-busy="true"] > .cwk-row { opacity: .6; }
+@media (prefers-reduced-motion: no-preference) {
+  .cwk-panel[data-rows-swap] > .cwk-row { animation: var(--sg-motion-duration-base) var(--sg-motion-ease-standard) both; }
+  .cwk-panel[data-rows-swap="a"] > .cwk-row { animation-name: steward-rows-swap-a; }
+  .cwk-panel[data-rows-swap="b"] > .cwk-row { animation-name: steward-rows-swap-b; }
+}
+@keyframes steward-rows-swap-a { from { opacity: 0; transform: translateY(4px); } }
+@keyframes steward-rows-swap-b { from { opacity: 0; transform: translateY(4px); } }
+
+.cwk-toolbar > .cwk-btn[aria-pressed] { transition: transform var(--sg-motion-duration-quick) var(--sg-motion-ease-standard); }
+.cwk-toolbar > .cwk-btn[aria-pressed]:active { transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) {
+  .cwk-toolbar > .cwk-btn[aria-pressed]:active { transform: none; }
+}

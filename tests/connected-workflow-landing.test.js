@@ -9,6 +9,7 @@ import {
   mergeLandedMessage,
   mergeLandedRows,
 } from "../src/features/connectedWorkflows/landing.js";
+import { canRemoveOwnMessage } from "../src/features/messaging/bodyLifecycle.js";
 
 // REQ-UG-CONNECTED-WORKFLOW-SHORTCUTS-20260928. A link can name a private
 // message the loaded list never carried. loadPrivateMessageLanding re-asks the
@@ -100,14 +101,29 @@ describe("a member landing on an older message", () => {
     expect(landing.conversation.messages).toEqual([landing.message]);
   });
 
-  it("returns a bounded projection: no user id, and the reactions the row already carries", async () => {
+  it("returns a bounded projection: the conversation's member, and the reactions the row already carries", async () => {
     const landing = await loadPrivateMessageLanding(fakeClient(), { messageId: OLD }, { userId: ME });
-    expect(landing.message).not.toHaveProperty("user_id");
+    expect(landing.message.user_id).toBe(ME);
     expect(Object.keys(landing.message).sort()).toEqual([
       "body", "conversation_id", "created_at", "edited_at", "id", "reactions", "read_at", "reminder",
-      "redacted_at", "redaction_reason", "resource", "saved", "sender_kind", "sender_name",
+      "redacted_at", "redaction_reason", "resource", "saved", "sender_kind", "sender_name", "user_id",
     ].sort());
     expect(landing.message.reactions).toEqual([expect.objectContaining({ id: "r1", actor_id: STEWARD, reaction: "support" })]);
+  });
+
+  // Ledger 1165 (#12620): Remove is offered only to the conversation's member
+  // on a row they wrote, so the landed row must carry the member as the
+  // loader read it. The rows here are the loader's own reads, untouched.
+  it("keeps Remove for the member on their own older message reached by a link, and never for a steward", async () => {
+    const api = { redactMessage: vi.fn() };
+    const landing = await loadPrivateMessageLanding(fakeClient(), { messageId: OLD, conversationId: CONV }, { userId: ME });
+    expect(canRemoveOwnMessage({ sourceKind: "private", api, message: landing.message, actorId: ME })).toBe(true);
+    expect(canRemoveOwnMessage({ sourceKind: "private", api, message: landing.message, actorId: STEWARD })).toBe(false);
+    const window = await loadPrivateMessageLanding(fakeClient(), { conversationId: CONV }, { userId: ME });
+    const own = window.conversation.messages.find((message) => message.id === OLD);
+    const reply = window.conversation.messages.find((message) => message.id === NEW);
+    expect(canRemoveOwnMessage({ sourceKind: "private", api, message: own, actorId: ME })).toBe(true);
+    expect(canRemoveOwnMessage({ sourceKind: "private", api, message: reply, actorId: ME })).toBe(false);
   });
 
   it("never copies any message text into a title, name or preview", async () => {
@@ -510,12 +526,29 @@ describe("loadChannelThreadLanding", () => {
     const landing = await loadChannelThreadLanding(channelClient(), { threadId: THREAD_1, postId: P_OLD, window: 0 });
     const { posts, ...frame } = landing.thread;
     expect(JSON.stringify(frame)).not.toContain("PRIVATE");
-    expect(landing.post).not.toHaveProperty("chapter_id");
-    expect(Object.keys(frame).sort()).toEqual(["created_at", "id", "kind", "space_id", "status", "title", "unreadCount", "updated_at"]);
+    // The post names its own chapter: an office counts only there (#16486).
+    expect(landing.post.chapter_id).toBe(landing.thread.chapter_id);
+    expect(Object.keys(landing.post).sort()).toEqual(["author_id", "author_role", "body", "body_es", "chapter_id", "created_at", "deleted_at", "edited_at", "id", "parent_post_id", "reactions", "reminder", "removed_at", "saved", "thread_id", "written_as_staff", "written_in_office"]);
+    expect(Object.keys(frame).sort()).toEqual(["case_id", "chapter_id", "created_at", "created_by", "id", "kind", "space_id", "status", "title", "title_removed_at", "unreadCount", "updated_at"]);
     expect(posts).toHaveLength(1);
   });
 
-  // REQ-UG-SPANISH-SPACES-AND-POSTS-20261030: the Spanish version
+  // #15919: a link, or an older topic from Organize, opens outside the loaded
+  // pages; the dialog still has to know what was removed and who may remove.
+  it("carries a removed post and a removed title as removed, and what the title's removal asks", async () => {
+    const removed = "2026-07-20T10:00:00.000Z";
+    const kept = channelRows();
+    Object.assign(kept.chapter_threads[0], { title: "Topic removed / Tema eliminado", title_removed_at: removed, case_id: "case-1" });
+    Object.assign(kept.chapter_thread_posts.find((row) => row.id === P_MID), { body: "This post was removed.", removed_at: removed });
+    const landing = await loadChannelThreadLanding(channelClient({ data: { ...rows(), ...kept } }), { threadId: THREAD_1, postId: P_MID, window: 3 });
+    expect(landing.post).toMatchObject({ id: P_MID, removed_at: removed });
+    expect(landing.thread.posts.map((row) => [row.id, row.removed_at])).toEqual([[P_OLD, null], [P_MID, removed], [P_NEW, null]]);
+    expect(landing.thread).toMatchObject({ chapter_id: "chapter-1", created_by: STEWARD, case_id: "case-1", title_removed_at: removed });
+    const plain = await loadChannelThreadLanding(channelClient(), { threadId: THREAD_1, window: 0 });
+    expect(plain.thread).toMatchObject({ case_id: null, title_removed_at: null });
+  });
+
+  // REQ-UNIONGROUND-SPANISH-SPACES-AND-POSTS-20261030: the Spanish version
   // survives the projection, for the named post and the recent window.
   it("keeps each post's Spanish version, or null when it has none", async () => {
     const named = await loadChannelThreadLanding(channelClient(), { threadId: THREAD_1, postId: P_MID, window: 0 });

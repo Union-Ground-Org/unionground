@@ -50,6 +50,12 @@ export const SYSTEM_WRITERS = Object.freeze({
   "public.uniondemo_remove_batch": "Operator-run demo seed removal.",
   "public.uniondemo_seed_channels": "Operator-run demo seed.",
   "public.production_residue_remove_batch": "Operator-run production residue removal.",
+  // #10088: the demo seed's own evidence files, run only by the database
+  // lane's service_role session on the bound SAMPLE installation. A journal
+  // entry would read as a person's practice action; no reader needs one.
+  "public.demo_seed_begin_case_file": "#10088: the demo seed's the operator reserves its own pending evidence file on SAMPLE.",
+  "public.demo_seed_confirm_case_file": "#10088: the demo seed's the operator confirms its own evidence file on SAMPLE.",
+  "public.demo_seed_remove_case_file": "#10088: the demo seed's the operator removes or aborts only its own evidence file on SAMPLE.",
   // Task file bookkeeping: an upload is journalled when it is confirmed and
   // becomes visible, never while it is still pending or aborted; the
   // reconciler and finalizer finish removals someone already requested.
@@ -87,13 +93,14 @@ export const SYSTEM_WRITERS = Object.freeze({
   "private.demo_seed_apply_organization_coordination": "Operator-run demo seed.",
   "private.demo_seed_remove_organization_coordination": "Operator-run demo seed removal.",
   "public.begin_member_case_file_upload": "Reserves a pending upload that nobody sees until it is confirmed.",
+  "private.begin_member_case_file_upload_implementation": "The shared body of both case upload reservations (#15394); reserves a pending upload that nobody sees until it is confirmed.",
   "public.abort_member_case_file_upload": "Discards the caller's own pending upload that never became visible.",
   "public.finalize_member_case_file_removal": "Finalizer run by the service after the bytes are destroyed.",
   "public.set_sensitive_case_envelope": "Key handling; excluded from undo by design.",
   // Events and live polls (#6944): the reminder sweep stamps when it sent a
   // reminder; the poll recount and the scheduled open and close follow from
   // the poll's own settings and votes; the rest are operator-run seeders.
-  "private.event_notice_sweep": "Event reminder job; it only stamps that the reminder went out.",
+  "private.end_notice_send": "Part of the event reminder job; it only stamps that the reminder went out.",
   "private.recalculate_organization_live_poll": "Recounts a poll's votes and results; derived, not a person's action.",
   "private.run_due_live_poll_transitions": "Opens and closes polls on their saved schedule.",
   "public.presg_demo_seed_org": "Operator-run demo seed.",
@@ -106,6 +113,7 @@ export const SYSTEM_WRITERS = Object.freeze({
   "private.dispatch_due_member_messaging": "Delivers due scheduled messages and reminders; the scheduling was the person's action.",
   "private.dispatch_due_here_reminders": "Delivers due reminders; setting the reminder was the person's action.",
   "private.dispatch_due_workflow_reminders": "Delivers due workflow reminders; setting the reminder was the person's action.",
+  "private.follow_personal_reminder_clocks": "Moves a pending reminder to its owner's new group clock; setting the reminder was the person's action.",
   "private.redact_member_message_row": "The one body-destruction path; every person-facing caller journals its own removal.",
   "private.redact_member_scheduled_message_row": "Retention's destruction of an undelivered scheduled copy.",
   "private.guard_member_message_destruction": "Deletion guard that redacts and cancels copies when a conversation is deleted.",
@@ -121,6 +129,7 @@ export const SYSTEM_WRITERS = Object.freeze({
   "public.finalize_member_invitation": "The invitee's acceptance finishing, not the inviter's action.",
   "public.record_member_invitation_delivery": "The email worker recording the delivery outcome.",
   "public.record_member_sent_invitation_delivery": "The email route recording the delivery outcome of a member's own invitation (#8171).",
+  "public.record_roster_officer_invitation_delivery": "The email route recording the delivery outcome of a roster officer's invitation, sent for them by the server (#14531).",
   "public.record_organization_founder_invitation_delivery": "The email worker recording a founder invitation's delivery outcome.",
   "public.create_organization_founder_invitation": "Platform operator inviting a new organization's founder; the platform organization has no learning period.",
   "public.resend_organization_founder_invitation": "Platform operator resending a founder invitation; the platform organization has no learning period.",
@@ -169,10 +178,21 @@ export const TRIGGER_JOURNALLED_TABLES = Object.freeze({
 // One function's write on one covered table that is not a learning action
 // of its own, keyed "function|table", with the reason.
 export const SIDE_WRITES = Object.freeze({
+  "private.drop_repeated_post|public.chapter_thread_posts": "#15766: removes the second copy of a post the phone sent twice by itself, in the statement that added it; the first one is journalled.",
   "public.edit_member_message|public.member_scheduled_messages": "Keeps the dispatched copy equal to the edited message; the edit is journalled as message_edit.",
   "public.redact_member_message|public.member_scheduled_messages": "Destroys the dispatched copy of a message whose removal it holds or redacts; the removal is journalled on the message.",
+  "public.send_member_message|public.member_messages": "#15782: stores the key of the message it has just sent on that message; the send itself is journalled by the trigger, once.",
+  "public.send_member_resource|public.member_messages": "#15782: stores the key of the message it has just sent on that message; the send itself is journalled by the trigger, once.",
+  "public.send_steward_reply|public.member_messages": "#15782: stores the key of the message it has just sent on that message; the send itself is journalled by the trigger, once.",
+  "public.send_steward_resource|public.member_messages": "#15782: stores the key of the message it has just sent on that message; the send itself is journalled by the trigger, once.",
+  "public.start_member_conversation|public.member_messages": "#15782: stores the key of the message it has just sent on that message; the send itself is journalled by the trigger, once.",
+  "public.start_member_steward_conversation|public.member_messages": "#15782: stores the key of the message it has just sent on that message; the send itself is journalled by the trigger, once.",
+  "public.schedule_member_message|public.member_scheduled_messages": "#15782: the form with a key stores that key on the message it has just scheduled; the scheduling is journalled as scheduled_message_create, whose fingerprint leaves the key out.",
+  "private.keep_case_note_key|public.member_case_updates": "#16004: stores the key of the note that was just saved on that note; the note itself is journalled as case_note_add, whose fingerprint leaves the key out.",
   "public.request_filtered_organization_export|public.organization_data_export_runs": "Deletes only the organization's expired runs before adding the requested one, which the trigger journals.",
   "public.request_digital_action_participant_export|public.digital_action_exports": "Deletes only the organization's expired receipts before adding the requested one, which the trigger journals.",
+  "public.commit_member_operations_import|public.member_profile_details": "#14662, #15822: a member import fills a member's empty phone, and corrects one an earlier import of the same local put there while the member has not changed it; it never replaces a phone the member saved. A wrong correction is repaired by the next import or by the member, whose own change stays their undoable action.",
+  "private.withdraw_import_shared_phone_on_other_organization|public.member_profile_details": "#14875: when a member becomes active in another organization, makes private a phone the import shared that nobody has changed since; it never changes a choice the member made, and sharing the phone again stays the member's own undoable action.",
 });
 
 // Writers a person runs that the design keeps outside undo on purpose (#6946):
@@ -191,7 +211,18 @@ export const OUTSIDE_UNDO_WRITERS = Object.freeze({
   "public.create_admin_chapter": "Creating a chapter adds its creator as a member; chapter creation is not a membership change.",
   "private.revoke_organization_role_grants_on_membership_revoke": "Trigger: an ended organization membership takes its organization roles with it; ending it is permanent.",
   "public.switch_my_chapter": "Choosing which of your chapters you are working in; navigation, not a setting undo restores.",
+  "private.organization_currency_follows_country": "#11327 trigger: an organization's currency follows its country on creation or a country change, before any money is recorded. The country change is the action; undoing it moves the currency back the same way.",
+  "public.restore_archived_member_event": "#12411: restoring a deleted event from Archived events is itself the way back from a delete (practised or kept). Deleting it again archives it again, so delete is its remedy; a journalled creation's undo would hold the event as a tombstone and lose the archive.",
+  "public.mark_peer_conversation_read": "#13650: marking one's own private two-person chat read is a receipt, not a learning action, as a steward message's read_at is (public.member_messages).",
+  "public.mark_peer_conversation_unread": "#13650: marking one's own private two-person chat unread again is a receipt, not a learning action; opening the chat marks it read, which is the way back.",
   "public.convert_chapter_task_to_template": "#8211: changing a General task to a specialized type; the type guard keeps specialized types fixed, so an undo could not restore General. The task's own history records the change.",
+  "private.clear_deleted_account_identity": "#15592: runs inside the deletion of an account and takes the person's name and address off finished invitations. No practice undo may bring them back.",
+  "private.clear_expired_contact_details": "#15601: a daily job removes contact details past their end date. Nobody presses it, and no practice undo may bring them back.",
+  "private.clear_suggestion_notice_names": "#15601: runs inside the deletion of an account and the daily job, and takes the suggested person's name out of the answer the requester received.",
+  "private.clear_deleted_account_notice_names": "#15601: runs inside the deletion of an account, and daily after it, and takes the person's name out of notifications other members received. No practice undo may bring it back.",
+  "private.remove_channel_post_row": "#15919: removing a channel post destroys its words for good, by the project decision; a private address comes out in a learning period too, and no practice undo may bring it back. private.chapter_post_removals keeps who, when and why.",
+  "public.offboard_member": "#14683: offboarding a departing officer ends every sign-in session, which no undo can restore, so it is refused while the organization's learning period runs and is never a practice action. Its one member_offboarded audit row and the child audit rows carry the operation id.",
+  "public.save_case_handoff": "#14158: a handoff needs two people: the Steward who holds the case offers it and the other accepts. An undo by one of them would move the case without the other, and leave the note and any reminders sent along. The new Steward hands it back the same way, or a Grievance coordinator reassigns it; an earlier assignment's undo already refuses once somebody else has changed it.",
 });
 
 // One write a journalled writer makes on a second covered table, where its
@@ -219,6 +250,9 @@ export const PENDING_SLICE_WRITERS = Object.freeze({
 // under another table's kind. Each needs a reason.
 export const COVERED_BY_ROW_KIND = Object.freeze({
   "public.open_member_case": "Opening a case names its first steward as part of creating it; the creation is journalled as case_create (#6942) and undoing it tombstones the whole case.",
+  "public.open_member_case_once": "#15766: the unchanged body of public.open_member_case, kept behind it; the creation is journalled as case_create.",
+  "private.open_member_case_once": "#15766/#15811: the private body of public.open_member_case (moved to private by 20261221067086); naming its first steward is part of creating the case, journalled as case_create (#6942) and tombstoned whole on undo.",
+  "public.open_form_as_case": "#15837: opening a case from an approved form names the opening steward as its first steward as part of creating it; the creation is journalled as case_create (#6942), and undoing it tombstones the whole case and clears member_forms.case_id.",
 });
 
 // A kind may journal one facet of a row under its own target, so its undo
@@ -331,7 +365,23 @@ const dropTypes = (list) => list.split(",").map((part) => part.trim().toLowerCas
 const OPERATIONS = { insert: "insert\\s+into", update: "update", delete: "delete\\s+from" };
 const writesWith = (source, table) => Object.entries(OPERATIONS)
   .filter(([, verb]) => new RegExp(`\\b${verb}\\s+${table.replace(".", "\\.")}\\b`, "i").test(source)).map(([op]) => op);
-const writes = (source, table) => writesWith(source, table).length > 0;
+// #11564: send_reward_peer_message inserts the row and its AFTER INSERT
+// trigger journals the send. This separate UPDATE stamps only the retry
+// receipt. Discount that statement alone, so additions to it or other writes
+// in the same function still need journal coverage.
+const CROSS_CHAPTER_RECEIPT_UPDATE = `update public.member_peer_messages
+  set cross_chapter_operation_id = p_operation_id,
+    cross_chapter_operation_org = caller_organization,
+    cross_chapter_operation_size = pg_catalog.cardinality(p_recipient_ids),
+    cross_chapter_operation_created = created_count
+  where id = any(message_ids);`.replace(/\s+/g, " ");
+
+function learningWrites(signature, source, table) {
+  if (signature === "private.write_cross_chapter_peer_message(uuid[],text,uuid)" && table === "public.member_peer_messages") {
+    source = source.replace(/\s+/g, " ").replace(CROSS_CHAPTER_RECEIPT_UPDATE, "");
+  }
+  return writesWith(source, table);
+}
 // The trigger's operations as a migration creates it, or null.
 const SENT_TRIGGER = /create\s+trigger\s+z90_learning_journal_sent\s+after\s+([\s\S]*?)\s+on\s+((?:public|private)\.[a-z_]+)\s+for\s+each\s+row\s+execute\s+function\s+private\.learning_journal_sent\(\)/gi;
 
@@ -344,8 +394,8 @@ function latestFunctions(sqlTexts) {
     // one dropped and created again in the same file still is.
     const events = parseFunctions(sql).map((fn) => ({ offset: fn.offset, fn }));
     // Only an executed drop counts: one inside a comment or a quoted string
-    // is text (#7033 r1s4).
-    const masked = maskSqlCommentsAndLiterals(sql);
+    // is text (#7033).
+    const masked = /\bdrop\b|\brename\b/i.test(sql) ? maskSqlCommentsAndLiterals(sql) : "";
     for (const match of masked.matchAll(DROP_FUNCTION)) {
       events.push({ offset: match.index, drop: match[1].toLowerCase(), types: match[2] === undefined ? null : dropTypes(match[2]) });
     }
@@ -354,7 +404,7 @@ function latestFunctions(sqlTexts) {
         to: `${match[1].toLowerCase().split(".")[0]}.${match[3].toLowerCase()}` });
     }
     for (const event of events.sort((left, right) => left.offset - right.offset)) {
-      if (event.fn) { latest.set(signature(sql, event.fn), { ...event.fn, source: stripSqlComments(event.fn.source) }); continue; }
+      if (event.fn) { latest.set(signature(sql, event.fn), event.fn); continue; }
       for (const [key, fn] of [...latest]) {
         if (fn.name !== event.drop) continue;
         const types = key.slice(fn.name.length + 1, -1).split(",").filter(Boolean).map(canonicalType);
@@ -369,13 +419,15 @@ function latestFunctions(sqlTexts) {
       }
     }
   }
+  // Comments come out at the end, of the definitions that are still in force only.
+  for (const [key, fn] of latest) latest.set(key, { ...fn, source: stripSqlComments(fn.source) });
   return latest;
 }
 
 // sqlTexts: migration texts in apply order. grants: table grants
 // ({table, role, privileges}) and column grants ({table, role, privilege,
 // columns}) as scripts/db-contract.json pins them.
-export function learningParityIssues(sqlTexts, grants = [], { triggerTables = TRIGGER_JOURNALLED_TABLES, sideWrites = SIDE_WRITES } = {}) {
+export function learningParityIssues(sqlTexts, grants = [], { triggerTables = TRIGGER_JOURNALLED_TABLES, sideWrites = SIDE_WRITES, latest = latestFunctions(sqlTexts) } = {}) {
   const kinds = learningKinds(sqlTexts);
   const byTable = new Map();
   for (const kind of kinds) {
@@ -383,9 +435,9 @@ export function learningParityIssues(sqlTexts, grants = [], { triggerTables = TR
     if (!byTable.has(kind.targetTable)) byTable.set(kind.targetTable, new Set());
     byTable.get(kind.targetTable).add(kind.actionKind);
   }
-  const latest = latestFunctions(sqlTexts);
   const triggerOps = new Map();
   for (const sql of sqlTexts) {
+    if (!/z90_learning_journal_sent/i.test(sql)) continue;
     for (const match of stripSqlComments(sql).matchAll(SENT_TRIGGER)) {
       triggerOps.set(match[2].toLowerCase(), Object.keys(OPERATIONS).filter((op) => new RegExp(`\\b${op}\\b`, "i").test(match[1])));
     }
@@ -402,14 +454,13 @@ export function learningParityIssues(sqlTexts, grants = [], { triggerTables = TR
       issues.push(`${table} is listed as journalled by private.learning_journal_sent on ${trigger.ops.join(", ")} but its trigger covers ${covered.join(", ") || "nothing"}`);
     }
     const coveredOps = trigger ? trigger.ops.filter((op) => covered.includes(op)) : [];
-    for (const fn of latest.values()) {
+    for (const [signature, fn] of latest) {
       if (ENGINE.has(fn.name) || Object.hasOwn(SYSTEM_WRITERS, fn.name) || Object.hasOwn(PENDING_SLICE_WRITERS, fn.name)
         || Object.hasOwn(COVERED_BY_ROW_KIND, fn.name)
         || Object.hasOwn(OUTSIDE_UNDO_WRITERS, fn.name) || Object.hasOwn(CASCADE_WRITES, `${fn.name} ${table}`)
         || Object.hasOwn(sideWrites, `${fn.name}|${table}`)
-        || fn.name.startsWith("private.learning_undo_") || !writes(fn.source, table)) continue;
-      // Every write this function makes on a trigger-journalled table is one the trigger journals.
-      if (writesWith(fn.source, table).every((op) => coveredOps.includes(op))) continue;
+        || fn.name.startsWith("private.learning_undo_")) continue;
+      if (learningWrites(signature, fn.source, table).every((op) => coveredOps.includes(op))) continue;
       // The engine's append, or a domain helper named private.learning_<domain>_journal.
       const journalled = [...fn.source.matchAll(/private\.learning_(?:journal_append|[a-z]+_journal)\s*\(\s*'([a-z0-9_]+)'/gi)].map((match) => match[1]);
       // The casework journal (20261104123000) journals every case history row
@@ -438,7 +489,7 @@ export function learningParityIssues(sqlTexts, grants = [], { triggerTables = TR
 // The dispatcher is static and re-emitted by every slice that adds a
 // handler, so a slice merged after another must carry the other's branches.
 // Every handler a kinds row names needs a branch in the latest dispatcher.
-export function learningDispatchIssues(sqlTexts) {
+export function learningDispatchIssues(sqlTexts, latest = latestFunctions(sqlTexts)) {
   const handlers = new Set();
   for (const sql of sqlTexts) {
     for (const match of sql.matchAll(KINDS_INSERT)) {
@@ -455,7 +506,6 @@ export function learningDispatchIssues(sqlTexts) {
   // a new name and delegates every handler it does not list to it
   // (20261104111500, 20261104120000), so a branch counts when the latest
   // dispatcher or any dispatcher it hands off to has it.
-  const latest = latestFunctions(sqlTexts);
   const named = (name) => [...latest.values()].find((fn) => fn.name === name);
   const reaches = (name, branch, seen = new Set()) => {
     const fn = named(name);
@@ -471,5 +521,7 @@ export function learningDispatchIssues(sqlTexts) {
 export function repositoryLearningParityIssues(directory = "supabase/migrations", contractPath = "scripts/db-contract.json") {
   const texts = readdirSync(directory).filter((file) => file.endsWith(".sql")).sort().map((file) => readFileSync(`${directory}/${file}`, "utf8"));
   const contract = JSON.parse(readFileSync(contractPath, "utf8"));
-  return [...learningParityIssues(texts, [...(contract.tableGrants ?? []), ...(contract.columnGrants ?? [])]), ...learningDispatchIssues(texts)];
+  // Read once for both: going through the whole history is the slow part (#16791).
+  const latest = latestFunctions(texts);
+  return [...learningParityIssues(texts, [...(contract.tableGrants ?? []), ...(contract.columnGrants ?? [])], { latest }), ...learningDispatchIssues(texts, latest)];
 }

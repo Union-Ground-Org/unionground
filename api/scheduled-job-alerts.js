@@ -3,6 +3,7 @@ import { pinnedSampleSupabaseOrigin, sampleBackendContract, supabaseRefFromOrigi
 import { productionBackendFromEnv } from "./_lib/backend.js";
 import { json, methodGuard, supabaseRpc } from "./_lib/http.js";
 import { constantTimeEqual as safeEqual, cronAuthorization, cronRefusalBody } from "./_lib/cronAuth.js";
+import { beginOptionalScheduledRun } from "./_lib/optionalScheduledRun.js";
 import { runScheduledJobAlerts } from "./_lib/scheduledJobAlerts.js";
 
 // Five-minute operator alerts for failing and stalled scheduled jobs
@@ -20,6 +21,30 @@ import { runScheduledJobAlerts } from "./_lib/scheduledJobAlerts.js";
 // refused before any call, exactly as api/account-deletion-reconcile.js
 // refuses it. The answer carries counts only, never a job's details.
 const RPC_TIMEOUT_MS = 15_000;
+const HEARTBEAT_TIMEOUT_MS = 5_000;
+const HEARTBEAT_URL = /^https:\/\/(?:uptime|incidents)\.betterstack\.com\/api\/v1\/heartbeat\/([A-Za-z0-9]{8,128})$/;
+
+// A separate Better Stack monitor can page even when this route never runs.
+// Only send a bodyless ping, and never log the URL or a fetch error.
+async function pingMonitorHeartbeat(env = process.env) {
+  const url = String(env.SCHEDULED_JOB_ALERTS_HEARTBEAT_URL || "").trim();
+  if (env.VERCEL_ENV !== "production" || !url) return;
+  const token = HEARTBEAT_URL.exec(url)?.[1];
+  const uploadToken = HEARTBEAT_URL.exec(String(env.PRIVATE_UPLOAD_CURRENCY_HEARTBEAT_URL || "").trim())?.[1];
+  if (!token || token === uploadToken) {
+    console.warn("[scheduled-job-alerts] heartbeat_url_refused");
+    return;
+  }
+  try {
+    const result = await fetch(url, {
+      method: "GET", redirect: "error", signal: AbortSignal.timeout(HEARTBEAT_TIMEOUT_MS),
+    });
+    if (result.ok) return;
+  } catch {
+    // Better Stack reports a missed ping; this route keeps its own response.
+  }
+  console.warn("[scheduled-job-alerts] heartbeat_failed");
+}
 
 function normalizedOrigin(value) {
   try {
@@ -72,13 +97,34 @@ export default async function handler(request, response) {
   if (!isolatedProductionBackend(backend, process.env)) {
     return json(response, 503, { ok: false, error: "production_backend_isolation_required" });
   }
-  const callRpc = (name, body) => supabaseRpc(backend.url, backend.serviceRoleKey, backend.serviceRoleKey, name, body, { timeoutMs: RPC_TIMEOUT_MS });
-  const result = await runScheduledJobAlerts({ callRpc });
+  const settleRun = process.env.VERCEL_ENV === "production"
+    ? await beginOptionalScheduledRun(backend, "record_scheduled_job_alerts_run",
+      (status) => console.warn("[scheduled-job-alerts] run_record_unconfirmed", { status }))
+    : null;
+  const callRpc = (name, body) => supabaseRpc(backend.url, backend.serviceRoleKey, backend.serviceRoleKey, name, body, {
+    timeoutMs: RPC_TIMEOUT_MS,
+    ...(name === "claim_scheduled_job_alerts" && {
+      knownRefusal: { code: "22023", message: "invalid scheduled job alert thresholds" },
+    }),
+  });
+  let result;
+  try {
+    result = await runScheduledJobAlerts({ callRpc });
+  } finally {
+    if (settleRun) {
+      const completed = result?.outcome === "disabled" || (result?.outcome === "done"
+        && result.alerts.every(({ delivery, confirmed }) => delivery === "posted" && confirmed));
+      await settleRun(completed ? "completed" : "failed");
+    }
+  }
   if (result.outcome === "claim_failed") return json(response, 503, { ok: false, error: "job_health_unavailable" });
   // A failed post whose claim could not be released is not raised again, so
   // the tick answers as failed, after the CHECK FAILED notice was tried.
   if (result.outcome === "release_failed") return json(response, 503, { ok: false, error: "alert_release_failed" });
   const count = (delivery) => result.alerts.filter((alert) => alert.delivery === delivery).length;
+  if (result.outcome === "done" && result.alerts.every(({ delivery }) => delivery === "posted")) {
+    await pingMonitorHeartbeat();
+  }
   return json(response, 200, {
     ok: true,
     outcome: result.outcome,

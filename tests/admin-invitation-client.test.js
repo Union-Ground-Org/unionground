@@ -27,7 +27,21 @@ describe("admin invitation client", () => {
     expect(invitationErrorKey(failure)).toBe("admin.emailDomainBlocked");
   });
 
-  // REQ-UG-MEMBER-SENT-INVITATIONS-20261111 (#8171).
+  // REQ-UNIONGROUND-CHAPTER-ROSTER-DELEGATE-20261217 (#14531): a
+  // roster officer's row names the office, so the server sends it for them.
+  it("names the roster office on a roster officer's row only", async () => {
+    const fetchMock = vi.fn(async () => response({ accepted: true }, 202));
+    vi.stubGlobal("fetch", fetchMock);
+    const row = { email: "ana@example.com", fullName: "Ana Prueba", chapterId: "wor", initialRole: null, locale: "es", source: "roster" };
+    await inviteMember(session, { ...row, office: true });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: "create", email: "ana@example.com", fullName: "Ana Prueba", chapterId: "wor", initialRole: null, locale: "es", source: "roster", office: true });
+    await inviteMember(session, row);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("office");
+    await inviteMember(session, { ...row, source: undefined, office: true });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).not.toHaveProperty("office");
+  });
+
+  // REQ-UNIONGROUND-MEMBER-SENT-INVITATIONS-20261111 (#8171).
   it("sends a member's own invitation with no chapter, role or other field, and keeps the limit's time", async () => {
     const fetchMock = vi.fn(async () => response({ accepted: true }, 202));
     vi.stubGlobal("fetch", fetchMock);

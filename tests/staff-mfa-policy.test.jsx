@@ -34,7 +34,7 @@ function memberClient({ roles = [], standing = null, standingError = null } = {}
           first_name: "Ana",
           full_name: "Ana Rivera",
           initials: "AR",
-          role_line: "Member",
+          role_line: "Worker",
           member_since: 2024,
           language: "en",
           notification_prefs: {},
@@ -217,14 +217,36 @@ describe("staff MFA policy UI", () => {
     expect(screen.queryByText(copy[required ? "admin.mfaPolicyOff" : "admin.mfaPolicyOn"])).toBeNull();
     expect(screen.getByText(copy[required ? "admin.mfaPolicySource" : "admin.mfaPolicyRecommendation"])).toBeInTheDocument();
     expect(screen.queryByText(copy[required ? "admin.mfaPolicyRecommendation" : "admin.mfaPolicySource"])).toBeNull();
+    expect(screen.getByText(lang === "en"
+      ? "The setup count checks verified authenticator apps."
+      : "El recuento incluye las apps de autenticación verificadas.")).toBeVisible();
     const enable = screen.queryByRole("button", { name: copy["admin.mfaPolicyEnable"] });
-    if (required) expect(enable).toBeNull();
-    else {
+    if (required) {
+      expect(enable).toBeNull();
+      expect(screen.getByText(lang === "en"
+        ? "Required — to use a staff role, sign in with a code from an authenticator app."
+        : "Obligatorio: para usar un rol de personal, inicia sesión con un código de una app de autenticación.")).toBeInTheDocument();
+    } else {
       expect(enable).toBeEnabled();
       expect(screen.getByText(lang === "en"
-        ? "If you require two-step for staff, 2 of 7 staff members will lose their staff roles until they set up an authenticator app."
-        : "Si exiges dos pasos al personal, 2 de 7 integrantes del personal perderán sus roles hasta que configuren una app de autenticación.")).toBeInTheDocument();
+        ? "This check did not confirm setup for 2 of 7 staff members. If you require two-step, staff need a code from an authenticator app."
+        : "Esta revisión no pudo confirmar la configuración de 2 de 7 integrantes del personal. Si exiges dos pasos, el personal necesita un código de una app de autenticación.")).toBeInTheDocument();
     }
+  });
+
+  it.each([
+    ["en", "Require for all workers", "If you require two-step for everyone, workers open their data with a code from an authenticator app. Workers who still need to set up an authenticator app can do so or sign out. Changing this setting leaves the staff requirement and existing authenticator apps in place."],
+    ["es", "Exigir para todos los trabajadores", "Si exiges dos pasos para todos, los trabajadores acceden a sus datos con un código de una app de autenticación. Si todavía necesitan configurar una app, pueden hacerlo o cerrar sesión. Este ajuste mantiene el requisito del personal y las apps de autenticación ya configuradas."],
+  ])("explains both ways members can meet the requirement before the admin enables it (%s)", async (lang, action, message) => {
+    const nextDesk = { ...desk, mfaPolicy: { ...desk.mfaPolicy, requireStaffMfa: true, requireMemberMfa: false } };
+    const setMemberMfaPolicy = vi.fn();
+    render(<LanguageProvider lang={lang}><AdminView
+      data={{ member: { initials: "AR" }, rewardItems: [] }}
+      api={{ loadDesk: vi.fn().mockResolvedValue(nextDesk), setMemberMfaPolicy }} onNotice={vi.fn()}
+    /></LanguageProvider>);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole("button", { name: action })).toBeEnabled();
+    expect(setMemberMfaPolicy).not.toHaveBeenCalled();
   });
 
   it("lets an admin require all members without offering to disable staff two-step", async () => {
@@ -252,7 +274,7 @@ describe("staff MFA policy UI", () => {
     };
     const onNotice = vi.fn();
     renderEnglish(<AdminView data={{ member: { initials: "AR" }, rewardItems: [] }} api={api} onNotice={onNotice} />);
-    expect(await screen.findByText("If you require two-step for staff, 2 of 7 staff members will lose their staff roles until they set up an authenticator app.")).toBeInTheDocument();
+    expect(await screen.findByText("This check did not confirm setup for 2 of 7 staff members. If you require two-step, staff need a code from an authenticator app.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Require for staff" }));
     await waitFor(() => expect(api.setStaffMfaPolicy).toHaveBeenCalledWith(true));
     await waitFor(() => expect(api.loadDesk).toHaveBeenCalledTimes(2));
@@ -265,6 +287,26 @@ describe("staff MFA policy UI", () => {
     renderEnglish(<AdminView data={{ member: { initials: "AR" } }} api={{ loadDesk: vi.fn().mockResolvedValue(nextDesk) }} onNotice={vi.fn()} />);
     expect(await screen.findByText("Set up your own authenticator app before requiring it for staff.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Require for staff" })).toBeDisabled();
+    const members = screen.getByRole("button", { name: /^(Require for all workers|Make optional for other workers)$/ });
+    expect(members).toHaveAttribute("aria-disabled", "true");
+    expect(members).toHaveAccessibleDescription("Set up your own authenticator app before changing this setting.");
+  });
+
+  it.each([
+    ["en", "Set up your own authenticator app before requiring it for staff.", "Add a second Admin"],
+    ["es", "Configura tu propia app de autenticación antes de exigirla al personal.", "Agrega a una segunda persona como Administrador/a"],
+  ])("links a new administrator to personal two-step settings and role access (%s)", async (lang, setup, addAdmin) => {
+    const nextDesk = {
+      ...desk,
+      mfaPolicy: { ...desk.mfaPolicy, requireStaffMfa: false, staffTotal: 1, staffEnrolled: 0, callerEnrolled: false },
+      mfa: { staff: [{ userId: "founder", fullName: "Ana Rivera", initials: "AR", roles: ["admin"], totpVerified: false }] },
+    };
+    render(<LanguageProvider lang={lang}><AdminView data={{ member: { id: "founder", initials: "AR", organizationRoles: ["admin"] } }} api={{ loadDesk: vi.fn().mockResolvedValue(nextDesk) }} onNotice={vi.fn()} /></LanguageProvider>);
+    await screen.findByText(setup);
+    const setupLink = screen.queryByRole("link", { name: setup });
+    const addLink = screen.queryByRole("link", { name: addAdmin });
+    expect.soft(setupLink).toHaveAttribute("href", "/m/settings/security");
+    expect(addLink).toHaveAttribute("href", "/m/admin/access");
   });
 
   it("tells a blocked staffer why the hats are paused and refreshes standing after enrollment", async () => {

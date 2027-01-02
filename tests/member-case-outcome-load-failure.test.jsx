@@ -1,10 +1,10 @@
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 // BUG-UG-MEMBER-CASE-OUTCOME-VANISHES-ON-A-FAILED-READ-20261125 (#9984,
 // from #9465): a member's resolved case turned a failed outcome read into "no
-// outcome" and showed no How your case ended section, the same as a case whose
+// outcome" and showed no How your issue ended section, the same as a case whose
 // outcome was never recorded. A refusal for role or scope still shows nothing;
 // any other failure says so, with Try again. Fictional data.
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CasesView } from "../src/views/CasesView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -17,8 +17,8 @@ const outcome = { outcome: "settled", summary: "Overtime offers return to the po
 const handlers = { onCreateCase: vi.fn(), onUpdateCase: vi.fn(), onAddCaseUpdate: vi.fn(), onAddCaseFile: vi.fn(), onRemoveCaseFile: vi.fn(), onOpenCaseFile: vi.fn() };
 const offline = () => Object.assign(new Error("Load outcome: Failed to fetch"), { code: null });
 const refusal = () => Object.assign(new Error("Load outcome: permission denied"), { code: "42501" });
-const TITLE = "How your case ended";
-const LOAD_ERROR = "The outcome of your case could not be loaded.";
+const TITLE = "How your issue ended";
+const LOAD_ERROR = "The outcome of your issue could not be loaded.";
 
 function view(loadCaseOutcome, lang = "en", caseItem = item) {
   return <LanguageProvider lang={lang}><CasesView data={{ cases: [caseItem] }} {...handlers} caseworkApi={{ loadCaseOutcome }} /></LanguageProvider>;
@@ -66,14 +66,14 @@ describe("a member's case outcome after a failed read", () => {
   it("says in Spanish when a retry finds no outcome to show, without claiming none was recorded", async () => {
     const { read, set } = switchableRead(offline());
     openCase(read, "es");
-    const block = await screen.findByRole("region", { name: "Cómo terminó tu caso" });
-    expect(within(block).getByRole("alert")).toHaveTextContent("No se pudo cargar el resultado de tu caso.");
+    const block = await screen.findByRole("region", { name: "Cómo terminó tu asunto" });
+    expect(within(block).getByRole("alert")).toHaveTextContent("No se pudo cargar el resultado de tu asunto.");
     set(null);
     const retry = within(block).getByRole("button", { name: "Intentar de nuevo" });
     retry.focus();
     fireEvent.click(retry);
-    expect(await within(block).findByText("Todavía no hay un resultado que mostrar para tu caso.")).toHaveAttribute("role", "status");
-    expect(within(block).getByRole("heading", { name: "Cómo terminó tu caso" })).toHaveFocus();
+    expect(await within(block).findByText("Todavía no hay un resultado que mostrar para tu asunto.")).toHaveAttribute("aria-live", "polite");
+    await waitFor(() => expect(within(block).getByRole("heading", { name: "Cómo terminó tu asunto" })).toHaveFocus());
   });
 
   it("keeps the outcome shown when the re-read after a projection refresh fails, and says it may be out of date", async () => {
@@ -166,14 +166,14 @@ describe("a member's case outcome after a failed read", () => {
     const slow = held(offline());
     const read = vi.fn().mockRejectedValueOnce(offline()).mockImplementation(slow.run);
     openCase(read, "es");
-    const block = await screen.findByRole("region", { name: "Cómo terminó tu caso" });
+    const block = await screen.findByRole("region", { name: "Cómo terminó tu asunto" });
     const first = within(block).getByRole("alert");
     fireEvent.click(within(block).getByRole("button", { name: "Intentar de nuevo" }));
     expect(within(block).queryByRole("alert")).not.toBeInTheDocument();
-    expect(within(block).getByRole("status")).toHaveTextContent("Cargando el resultado de tu caso…");
+    expect(within(block).getByRole("status")).toHaveTextContent("Cargando el resultado de tu asunto…");
     await act(async () => { slow.release(); });
     const again = await within(block).findByRole("alert");
-    expect(again).toHaveTextContent("No se pudo cargar el resultado de tu caso.");
+    expect(again).toHaveTextContent("No se pudo cargar el resultado de tu asunto.");
     expect(again).not.toBe(first);
   });
 

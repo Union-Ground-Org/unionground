@@ -40,6 +40,7 @@ import { supabaseRpc } from "../api/_lib/http.js";
 import { productionProviderDecision } from "../api/_lib/providerBoundary.js";
 import { digest, invitationSecret, invitationUrl, sendInvitationEmail, UUID } from "../api/_lib/memberInvitations.js";
 import { describeServerKey, resolveServerKey } from "./lib/supabase-server-key.mjs";
+import { DEFAULT_LANGUAGE, SHIPPED_LANGUAGES, isShippedLanguage } from "../src/lib/languages.js";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -114,12 +115,12 @@ function createFields(flags) {
   const organization = String(flags.organization || "").trim();
   const email = String(flags.email || "").trim().toLowerCase();
   const fullName = String(flags.name || "").trim();
-  const locale = String(flags.locale || "en").trim().toLowerCase();
+  const locale = String(flags.locale || DEFAULT_LANGUAGE).trim().toLowerCase();
   const key = String(flags.key || randomUUID());
   if (organization.length < 2 || organization.length > 120) throw new Error("--organization must be 2-120 characters");
   if (!EMAIL.test(email) || email.length > 254) throw new Error("--email must be an email address");
   if (fullName.length < 2 || fullName.length > 120) throw new Error("--name must be 2-120 characters");
-  if (!["en", "es"].includes(locale)) throw new Error("--locale must be en or es");
+  if (!isShippedLanguage(locale)) throw new Error(`--locale must be ${SHIPPED_LANGUAGES.join(" or ")}`);
   if (!UUID.test(key)) throw new Error("--key must be a UUID");
   return { organization, email, fullName, locale, key };
 }
@@ -284,7 +285,7 @@ export async function run(argv, env, log = console.log, keySource = {}) {
     const email = String(result.normalizedEmail || "");
     if (!EMAIL.test(email)) throw new Error("unexpected response from resend_organization_founder_invitation");
     log(`Founder invitation ${result.invitationId} (version ${result.deliveryVersion}) for organization ${result.organizationId}.`);
-    return (await deliver(config, result, { email, locale: result.locale === "es" ? "es" : "en", secret }, log)) ? 0 : 1;
+    return (await deliver(config, result, { email, locale: result.locale, secret }, log)) ? 0 : 1;
   }
   if (command === "from-request") return fromRequest(flags, env, log, keySource);
   throw new Error("usage: invite-organization-founder.mjs create|resend|from-request [flags] (see the file header)");

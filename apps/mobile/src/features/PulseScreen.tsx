@@ -23,6 +23,7 @@ import { trendBars, trendDirection, trendDirectionPhrase } from '../lib/pulseFig
 import { explicitLiveStaffHat } from '../lib/hatFunctions';
 import { caseStepInReview } from '../lib/caseStepLabels';
 import { dashboardMetrics } from '../models/member';
+import { useNativeUi } from '../lib/useNativeUi';
 import { haptics } from '../services/haptics';
 import { useApp } from '../state/AppProvider';
 import { useTheme } from '../theme/ThemeProvider';
@@ -53,7 +54,7 @@ function pulseColors(theme: ThemeTokens) {
   };
 }
 
-// The owner's October 31 trio supplies chart series. Status colors stay on
+// The Pulse trio supplies chart series. Status colors stay on
 // state dots and badges; labels and legends identify each chart's categories.
 
 type PeriodKey = 'D' | 'W' | 'M' | 'Y';
@@ -160,6 +161,7 @@ export default function PulseScreen() {
   const pulseEcho = useScreenNameAlreadySpoken('Campaign pulse');
   const bottomInset = screenBottomInset(insets.bottom);
   const { dashboard, mode, previewDesk, previewHat, authorizedRoles, refreshing, refresh } = useApp();
+  const { t } = useNativeUi();
   const [period, setPeriod] = useState<PeriodKey>('W');
   useSyncExternalStore(channelStore.subscribe, channelStore.getVersion);
 
@@ -175,7 +177,8 @@ export default function PulseScreen() {
   // role normalization and is retired. The sampled charts below are
   // demo-workspace visualizations and never render for a live account.
   if ((mode === 'preview' && previewHat === 'member') || mode === 'authenticated') return <MemberPulseScreen />;
-  if (!dashboard) return <Screen bottomInset={bottomInset}><StateMessage title="Campaign pulse is loading" body="Charts appear once your workspace loads." /></Screen>;
+  // Anything but the fictional preview waits here: the sample charts below never show while a live session settles.
+  if (!dashboard || mode !== 'preview') return <Screen bottomInset={bottomInset}><StateMessage loading title={t('Campaign pulse is loading')} body={t('Charts appear once your workspace loads.')} /></Screen>;
 
   const metrics = dashboardMetrics(dashboard);
   const data = periods[period];
@@ -504,7 +507,7 @@ function createStyles(theme: ThemeTokens) {
   scroll: { paddingHorizontal: spacing.lg, gap: spacing.md },
   ptop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   ptitle: { color: NIGHT.ink, fontSize: 17, lineHeight: 22, ...typeface.heading },
-  psub: { color: NIGHT.sub, fontSize: 10.5, lineHeight: 14, ...typeface.heading, letterSpacing: 1, textTransform: 'uppercase' },
+  psub: { color: NIGHT.sub, fontSize: 11, lineHeight: 15, ...typeface.heading, letterSpacing: 1, textTransform: 'uppercase' },
   hero: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
   heroNumber: { color: NIGHT.ink, fontSize: 92, lineHeight: 96, ...typeface.control, letterSpacing: -2 },
   heroStatus: { color: NIGHT.mint, fontSize: 12, lineHeight: 16, ...typeface.heading, letterSpacing: 4 },
@@ -541,10 +544,10 @@ function createStyles(theme: ThemeTokens) {
   legendText: { color: NIGHT.ink, fontSize: 12, lineHeight: 16, ...typeface.controlStrong },
   sectionLabel: { color: NIGHT.sub, fontSize: 11, lineHeight: 15, ...typeface.heading, letterSpacing: 1.4, marginTop: spacing.sm },
   kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  kpiCard: { flexBasis: '47%', flexGrow: 1, backgroundColor: NIGHT.card2, borderRadius: radii.md + 2, padding: spacing.md, gap: spacing.sm },
+  kpiCard: { width: '47%', flexGrow: 1, backgroundColor: NIGHT.card2, borderRadius: radii.md + 2, padding: spacing.md, gap: spacing.sm },
   kpiLabelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   kpiDot: { width: 8, height: 8, borderRadius: 4 },
-  kpiLabel: { color: NIGHT.ink, fontSize: 10, lineHeight: 14, ...typeface.heading, letterSpacing: 1 },
+  kpiLabel: { color: NIGHT.ink, fontSize: 11, lineHeight: 15, ...typeface.heading, letterSpacing: 1 },
   kpiBody: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: spacing.sm },
   kpiValue: { color: NIGHT.ink, fontSize: 26, lineHeight: 31, ...typeface.heading, letterSpacing: -0.5 },
   kpiSpark: { width: 62 },
@@ -555,7 +558,7 @@ function createStyles(theme: ThemeTokens) {
   legendLabel: { flex: 1, color: NIGHT.ink, fontSize: 14.5, lineHeight: 20 },
   legendValue: { color: NIGHT.ink, fontSize: 15, lineHeight: 20, ...typeface.heading },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: NIGHT.card2, borderRadius: radii.md, overflow: 'hidden' },
-  statCell: { flexBasis: '50%', padding: spacing.md, gap: 2 },
+  statCell: { width: '50%', padding: spacing.md, gap: 2 },
   statLabel: { color: NIGHT.sub, fontSize: 11, lineHeight: 15, ...typeface.control },
   statValueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   statValue: { color: NIGHT.ink, fontSize: 20, lineHeight: 25, ...typeface.heading },

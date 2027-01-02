@@ -19,7 +19,7 @@ async function pendingComposer(sourceKind, action) {
   const input = screen.getByRole('textbox');
   fireEvent.change(input, { target: { value: 'Submitted text' } });
   fireEvent.click(screen.getByRole('button', { name: action === 'edit' ? 'Save edit' : 'Send reply' }));
-  expect(api.messageAction).toHaveBeenLastCalledWith(sourceKind, 'm1', action, 'Submitted text');
+  expect(api.messageAction).toHaveBeenLastCalledWith(sourceKind, 'm1', action, 'Submitted text', ...(action === 'reply' ? [expect.any(String)] : []));
   const response = { id: action === 'edit' ? 'm1' : 'reply-1', body: 'Submitted text' };
   return { input, resolve, reject, api, response, onMessageChange, onReply, onNotice };
 }
@@ -49,5 +49,7 @@ it.each(cases)('keeps a later draft when the %s %s fails transiently', async (so
   expect(screen.getByRole('textbox')).toHaveValue('Later unsent words');
   expect(pending.onMessageChange).not.toHaveBeenCalled();
   expect(pending.onReply).not.toHaveBeenCalled();
-  expect(pending.onNotice).toHaveBeenCalled();
+  // Tooling ledger 710: the row's own alert says the failure, not the page notice too.
+  expect(screen.getByRole('alert')).toHaveTextContent('Action not confirmed. Try again.');
+  expect(pending.onNotice).not.toHaveBeenCalled();
 });

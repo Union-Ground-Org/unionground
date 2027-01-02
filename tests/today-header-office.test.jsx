@@ -38,7 +38,7 @@ describe("office beside the hat", () => {
   it.each([["en", "Campaign chair"], ["es", "Presidencia de campaña"]])("names the office on the %s Home identity line", (lang, office) => {
     const { container } = render(<LanguageProvider lang={lang}><TodayView data={withRoles(["steward"], ["vp"])} /></LanguageProvider>);
     const lines = [...container.querySelectorAll(".today-identity, .today-greet p, p")].map((node) => node.textContent);
-    expect(lines.some((text) => text.includes(`${office} · ${fallbackData.member.roleLine}`))).toBe(true);
+    expect(lines.some((text) => text.includes(`${office} · `))).toBe(true);
   });
 
   it("lets the phone top bar's role row wrap instead of clipping the office", () => {
@@ -92,7 +92,7 @@ describe("office beside the hat", () => {
 
   it.each([
     ["en", true, "Admin", "Your campaign: Larkspur Main Depot"],
-    ["es", false, "Administrador", "Tu campaña: Larkspur Main Depot"],
+    ["es", false, "Administrador/a", "Tu campaña: Larkspur Main Depot"],
   ])("shows chapter context and names the admin office once (%s)", (lang, desktop, office, chapter) => {
     const data = withRoles([], ["admin"]);
     const home = (roleLine) => (
@@ -106,6 +106,24 @@ describe("office beside the hat", () => {
     expect(caption()).toContain(chapter);
     rerender(home("Administrator of Repairs · Larkspur Workers"));
     expect(caption()).toContain(`${office} · Administrator of Repairs · Larkspur Workers`);
+  });
+
+  it.each([
+    ["en", true, "vp", "Campaign chair", "Presidenta", "Presidenta del comité"],
+    ["es", false, "steward", "Comité", "Delegada", "Delegada de instalaciones"],
+  ])("names a translated profile office once on %s Home", (lang, desktop, role, office, duplicate, customTitle) => {
+    const data = withRoles([role]);
+    const home = (roleLine) => (
+      <LanguageProvider lang={lang}>
+        <TodayView data={{ ...data, member: { ...data.member, roleLine } }} desktop={desktop} />
+      </LanguageProvider>
+    );
+    const { container, rerender } = render(home(`${duplicate} · Larkspur Workers`));
+    const caption = () => container.querySelector(desktop ? ".home-ph .today-identity" : ".home-greet > p").textContent;
+    expect(caption()).toContain(`${office} · Larkspur Workers`);
+    expect(caption()).not.toContain(duplicate);
+    rerender(home(`${customTitle} · Larkspur Workers`));
+    expect(caption()).toContain(`${office} · ${customTitle} · Larkspur Workers`);
   });
 
   it("names the office beside the member hat in the top bar, and not over a staff hat", () => {

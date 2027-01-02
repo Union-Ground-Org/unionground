@@ -1,3 +1,4 @@
+import { dateTimeFormatCore } from "../../lib/i18n/format.js";
 import { ANALYTICS_WINDOW_DAYS, analyticsAnonymityFloor } from "./contract.js";
 import {
   average,
@@ -34,6 +35,19 @@ function weekKey(iso, timeZone = "UTC") {
   return utc.toISOString().slice(0, 10);
 }
 
+// A meeting reads by its name; one whose name this reader may not see reads by
+// its day, time and chapter, never by its internal code. The page passes the reader's
+// own words: the phone apps load this module too, without the website's catalogue.
+const MEETING_WORDS = Object.freeze({ on: "Meeting on {date}", onIn: "Meeting on {date}, {chapter}" });
+
+export function attendanceEventName(row, words = MEETING_WORDS, lang = "en") {
+  if (row.title) return row.title;
+  const date = dateTimeFormatCore(lang, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: row.timeZone || "UTC",
+  }).format(new Date(row.startsAt));
+  return (row.chapterName ? words.onIn : words.on).replace(/\{date\}|\{chapter\}/gu, (slot) => slot === "{date}" ? date : row.chapterName);
+}
+
 export function buildAttendanceAnalytics(snapshot = {}, viewer = {}, now = new Date()) {
   const organizationId = viewer.organizationId;
   const floor = analyticsAnonymityFloor(snapshot.privacyThreshold);
@@ -48,11 +62,16 @@ export function buildAttendanceAnalytics(snapshot = {}, viewer = {}, now = new D
       return Number.isFinite(startsAtMs) && startsAtMs >= cutoffMs && startsAtMs <= upperBoundMs;
     });
 
+  const chapterNames = new Map(keepOrganizationRows(snapshot.chapters, organizationId).map((chapter) => [chapter.id, chapter.label]));
   const rows = events.map((event) => {
     const checkIns = Number(event.checkIns) || 0;
-    const expected = Number(event.rsvpGoing) || 0;
+    // The server holds the roster back when few people missed the meeting; a
+    // hidden roster is not a roster of nobody.
+    const expected = event.rsvpGoing == null ? null : Number(event.rsvpGoing) || 0;
     return {
       id: event.id,
+      title: event.title || null,
+      chapterName: chapterNames.get(event.chapterId) || null,
       chapterId: event.chapterId || null,
       startsAt: event.startsAt || null,
       timeZone: event.timeZone || snapshot.timeZone || "UTC",
@@ -71,7 +90,7 @@ export function buildAttendanceAnalytics(snapshot = {}, viewer = {}, now = new D
     const current = weekly.get(key) || { week: key, events: 0, checkIns: 0, expected: 0, suppressed: false };
     current.events += 1;
     current.checkIns += row.checkIns;
-    current.expected += row.expected;
+    current.expected = current.expected === null || row.expected === null ? null : current.expected + row.expected;
     current.suppressed ||= suppressHeatmapCell(row.checkIns, floor).suppressed;
     weekly.set(key, current);
   }
@@ -88,7 +107,7 @@ export function buildAttendanceAnalytics(snapshot = {}, viewer = {}, now = new D
     };
     current.events += 1;
     current.checkIns += row.checkIns;
-    current.expected += row.expected;
+    current.expected = current.expected === null || row.expected === null ? null : current.expected + row.expected;
     current.suppressed ||= suppressHeatmapCell(row.checkIns, floor).suppressed;
     byChapter.set(row.chapterId, current);
   }

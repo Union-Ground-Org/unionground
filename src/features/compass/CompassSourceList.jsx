@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { compassSourceTarget } from "./compassSourceTarget.js";
+import { compassDirectoryPath, compassSourceTarget } from "./compassSourceTarget.js";
 
 // UX-UG-COMPASS-WEB-SOURCES-ONE-CLUTTERED-LINE-20261108 (#7462): the
 // sources under a Compass answer used to print as one uppercase run of refs
@@ -49,13 +49,17 @@ export function CompassSourceList({ sources, articles = [], onOpen = null }) {
       <ul aria-labelledby={labelId}>
         {rows.map((row) => {
           const target = onOpen ? compassSourceTarget(row.source, articles) : null;
+          const directory = target ? null : compassDirectoryPath(row.source);
           const name = <span className="guide2-msg__source-name">{row.name}</span>;
           const reference = row.reference ? <span className="guide2-msg__source-ref">{row.reference}</span> : null;
           return (
             <li key={row.key}>
               {target
                 ? <button type="button" className="guide2-msg__source-open" onClick={() => onOpen(target)}>{name}{reference}</button>
-                : <>{name}{reference}</>}
+                // A new tab, so the conversation stays open beside the page.
+                : directory
+                  ? <a className="guide2-msg__source-open" href={directory} target="_blank" rel="noopener noreferrer" aria-label={t("nav.customLinkOpens", { label: [row.name, row.reference].filter(Boolean).join(", ") })}>{name}{reference}</a>
+                  : <>{name}{reference}</>}
             </li>
           );
         })}

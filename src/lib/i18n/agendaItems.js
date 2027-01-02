@@ -20,6 +20,8 @@ export const agendaItemsCatalogue = {
     "agendaItems.moved": "Item moved to position {number}",
     "agendaItems.removed": "Item {number} removed",
     "agendaItems.appended": "Items appended to the agenda",
+    "agendaItems.keepOne": "Keep at least one item. Clear its fields instead.",
+    "agendaItems.maxItems": "You can add up to {max} items at a time. Append these first.",
   },
   es: {
     "agendaItems.title": "Puntos ordenados de la agenda",
@@ -42,5 +44,7 @@ export const agendaItemsCatalogue = {
     "agendaItems.moved": "Punto movido a la posición {number}",
     "agendaItems.removed": "Punto {number} quitado",
     "agendaItems.appended": "Puntos añadidos a la agenda",
+    "agendaItems.keepOne": "Deja al menos un punto. En su lugar, borra sus campos.",
+    "agendaItems.maxItems": "Puedes agregar hasta {max} puntos a la vez. Añade estos primero.",
   },
 };

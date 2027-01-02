@@ -171,7 +171,7 @@ live("repeated member-side appointment actions do not drain the steward's shared
   it("shows the latest action, so a withdrawal is never collapsed into the request it withdraws", async () => {
     const appointmentNotice = async () => (await stewardNotices()).find((row) => row.kind === "appointments");
     let notice = await appointmentNotice();
-    expect(notice.title).toBe("Member One cancelled an appointment");
+    expect(notice.title).toBe("Member One cancelled a one-on-one");
     expect(notice.read_at).toBeNull();
 
     await client.query("update public.member_notifications set read_at = now() where id = $1", [notice.id]);
@@ -193,7 +193,7 @@ live("repeated member-side appointment actions do not drain the steward's shared
     `, [id.memberOne])).rows;
     expect(events).toEqual([{ action: "booked", n: 9 }, { action: "cancelled", n: 8 }]);
     const own = (await client.query(
-      "select count(*)::int as n from public.member_notifications where user_id = $1 and title = 'Appointment confirmed'",
+      "select count(*)::int as n from public.member_notifications where user_id = $1 and title = 'One-on-one confirmed'",
       [id.memberOne],
     )).rows[0].n;
     expect(own).toBe(9);
@@ -230,7 +230,7 @@ live("repeated member-side appointment actions do not drain the steward's shared
     const notices = (await stewardNotices()).filter((row) => row.kind === "appointments");
     expect(notices.map((row) => [row.title, row.emails])).toEqual([
       ["Member One booked time with you", 1],
-      ["Member Two rescheduled an appointment", 1],
+      ["Member Two rescheduled a one-on-one", 1],
     ]);
     const rescheduled = (await client.query(`
       select count(*)::int as n from public.member_appointment_events e
@@ -242,7 +242,7 @@ live("repeated member-side appointment actions do not drain the steward's shared
 
   it("does not coalesce a steward-initiated cancellation notice to the member", async () => {
     const before = (await client.query(
-      "select count(*)::int as n from public.member_notifications where user_id = $1 and title = 'An appointment was cancelled'",
+      "select count(*)::int as n from public.member_notifications where user_id = $1 and title = 'A one-on-one was cancelled'",
       [id.memberTwo],
     )).rows[0].n;
     const current = (await client.query(
@@ -253,7 +253,7 @@ live("repeated member-side appointment actions do not drain the steward's shared
     await client.query("select public.cancel_appointment($1)", [current]);
     await client.query("reset role");
     const after = (await client.query(
-      "select count(*)::int as n from public.member_notifications where user_id = $1 and title = 'An appointment was cancelled'",
+      "select count(*)::int as n from public.member_notifications where user_id = $1 and title = 'A one-on-one was cancelled'",
       [id.memberTwo],
     )).rows[0].n;
     expect(after).toBe(before + 1);

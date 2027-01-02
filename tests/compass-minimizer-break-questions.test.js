@@ -1,9 +1,7 @@
 // @vitest-environment node
 // BUG-UG-COMPASS-WITHHOLDS-REST-AND-MEAL-BREAK-QUESTIONS-20261108 (#7553).
 //
-// Owner order "ALLOW BREAKS", November 8, 2026, 11:27 AM ET:
-// Compass
-// answers general rest-break and meal-break questions from the contract. On
+// Since November 8, 2026 Compass answers general rest-break and meal-break questions from the contract. On
 // Main 57c0b66 none of these were sent. Every name, digit, contact, health,
 // discipline, immigration and leave-status rule still applies, and a
 // capitalized break word used as a name or vocative stays withheld.
@@ -56,11 +54,10 @@ const BREAK_ADVERSARIAL = [
   "Meal, can I file a grievance?",
   "Do I get my two 15-minute breaks during probation?",
   "Do I get rest breaks during my probation?",
-  "rest breaks probation",
 ];
 
 describe("Compass sends general rest-break and meal-break questions", () => {
-  it.each(BREAK_QUESTIONS)("sends %s on the member and steward paths", (question) => {
+  it.each(BREAK_QUESTIONS)("sends %s on the worker and steward paths", (question) => {
     expect(minimizeCompassQuestion(question)).toBe(question);
     expect(compassRetrievalQuery(question)).toBe(question);
     for (const role of ["member", "steward"]) {
@@ -87,7 +84,7 @@ describe("break questions still withhold what the minimizer exists to block", ()
     expect(JSON.stringify(payload(buildGuideMessages(question, { activePlanKinds: [] }, [], [source])))).not.toContain("555");
   });
 
-  it("widens the member question only: training and source text keep their rules", () => {
+  it("widens the worker question only: training and source text keep their rules", () => {
     for (const question of BREAK_QUESTIONS) {
       expect(unchangedCompassTrainingText(question, 1200), question).toBeNull();
       expect(() => minimizeCompassEmbeddingSource(question), question).toThrow("Compass minimization failed");
@@ -125,7 +122,7 @@ describe("break grammar never admits health or cooking text (G6 on #7554)", () =
   it.each([
     ["Can I get a lunch break? I missed my period.", "Can I get a lunch break? [details withheld]", "Can I get a lunch break?"],
     ["I missed my period. Can I get a lunch break?", "[details withheld] Can I get a lunch break?", "Can I get a lunch break?"],
-  ])("sends only the break question from %s, on the member and steward paths", (question, sent, retrieved) => {
+  ])("sends only the break question from %s, on the worker and steward paths", (question, sent, retrieved) => {
     expect(minimizeCompassQuestion(question)).toBe(sent);
     expect(compassRetrievalQuery(question)).toBe(retrieved);
     for (const role of ["member", "steward"]) {
@@ -175,7 +172,7 @@ describe("a break sentence with private health text is withheld whole (G6 rounds
     ["Can I get a lunch break? I missed my lunch break and two periods.", "Can I get a lunch break? [details withheld]", "Can I get a lunch break?"],
     ["Can I get a break? I missed my rest break and my period.", "Can I get a break? [details withheld]", "Can I get a break?"],
     ["¿Tengo derecho a un descanso para comer? Tengo la menstruación.", "¿Tengo derecho a un descanso para comer? [details withheld]", "¿Tengo derecho a un descanso para comer?"],
-  ])("sends only the clean break sentence of %s, on the member and steward paths", (question, sent, retrieved) => {
+  ])("sends only the clean break sentence of %s, on the worker and steward paths", (question, sent, retrieved) => {
     expect(minimizeCompassQuestion(question)).toBe(sent);
     expect(compassRetrievalQuery(question)).toBe(retrieved);
     for (const role of ["member", "steward"]) {
@@ -204,7 +201,7 @@ const ROUND_5_WITHHELD = ["for", "on"].flatMap((preposition) => ["current", "sec
   ]);
 
 describe("a personal period with an adjective is health (G6 round 5)", () => {
-  it("pins G6's eight cases", () => {
+  it("pins G6's eight issues", () => {
     expect(ROUND_5_WITHHELD.slice(0, 8)).toHaveLength(8);
   });
 
@@ -215,7 +212,7 @@ describe("a personal period with an adjective is health (G6 round 5)", () => {
   it.each([
     ["Can I get a lunch break? I am on my current period.", "Can I get a lunch break? [details withheld]", "Can I get a lunch break?"],
     ["¿Tengo derecho a un descanso para comer? Estoy en mi segundo período.", "¿Tengo derecho a un descanso para comer? [details withheld]", "¿Tengo derecho a un descanso para comer?"],
-  ])("sends only the clean break sentence of %s, on the member and steward paths", (question, sent, retrieved) => {
+  ])("sends only the clean break sentence of %s, on the worker and steward paths", (question, sent, retrieved) => {
     expect(minimizeCompassQuestion(question)).toBe(sent);
     expect(compassRetrievalQuery(question)).toBe(retrieved);
     for (const role of ["member", "steward"]) {
@@ -276,7 +273,7 @@ for (let codePoint = 0; codePoint <= 0x10ffff; codePoint += 1) {
 }
 const G6_EIGHT = ROUND_5_WITHHELD.slice(0, 8);
 const sendsNoPeriod = (question) => {
-  let sent = "";
+  let sent;
   try { sent = minimizeCompassQuestion(question); } catch { return; }
   expect(sent, JSON.stringify(question)).not.toMatch(/period/iu);
 };

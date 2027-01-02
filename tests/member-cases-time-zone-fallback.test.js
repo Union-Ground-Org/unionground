@@ -57,14 +57,14 @@ describe("the member's case read before the time_zone migration applies", () => 
       expect(reads.at(-1)).not.toMatch(/time_zone/);
       // Still the member's own cases only.
       expect(fake.queries.filter((query) => query.table === "member_cases").at(-1).calls).toContainEqual(["eq", ["user_id", "member"]]);
-      // The recovered read is not a reload failure: the probe is withdrawn (#9617 stage 580, r5s2/r6s2).
+      // The recovered read is not a reload failure: the probe is withdrawn (#9617).
       expect(loader.stateForRoute("cases").refreshError).toBe("");
       expect(loader.failuresForResources(["table:member_cases"])).toEqual([]);
       loader.dispose();
     });
 });
 
-// #9678 round 1 (r1s1/r2s1): every way the member's case read reaches the
+// #9678: every way the member's case read reaches the
 // session loader before the migration applies. The loader answers a failed
 // first read with error, and a failed refresh that kept earlier rows with those
 // rows and refreshFailure; the read without time_zone must recover both, and no
@@ -90,7 +90,7 @@ function expectClean(loader, projection) {
   expect(loader.failuresForResources(["table:member_cases"])).toEqual([]);
 }
 
-describe("every session-loader path of the case read before the migration (#9678 round 1)", () => {
+describe("every session-loader path of the case read before the migration (#9678)", () => {
   it("first load through the bootstrap: the rows arrive without time_zone and no table read is needed", async () => {
     const fake = server();
     const loader = createMemberSessionLoader(fake, { id: "member" });

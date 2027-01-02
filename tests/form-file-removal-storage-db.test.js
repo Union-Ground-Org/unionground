@@ -78,7 +78,7 @@ databaseIt("removes a member's own unconfirmed form file through the server with
     };
     const remove = async (who, row) => {
       const res = response();
-      await handler({ method: "POST", headers: { host: "unionground.net", authorization: `Bearer ${who.token}` }, body: { action: "remove", fileId: row.id } }, res);
+      await handler({ method: "POST", headers: { host: "unionground.org", authorization: `Bearer ${who.token}` }, body: { action: "remove", fileId: row.id } }, res);
       return res;
     };
     const readable = async (who, row) => !(await who.caller.storage.from(row.bucketId).download(row.objectName)).error;
@@ -103,9 +103,15 @@ databaseIt("removes a member's own unconfirmed form file through the server with
     [confirmed.bucketId, confirmed.objectName, createHash("sha256").update(bytes).digest("hex")]);
     const confirm = await alex.caller.rpc("confirm_member_form_file", { p_file_id: confirmed.id });
     expect(confirm.error).toBeNull();
-    expect((await remove(alex, confirmed)).code).toBe(200);
-    expect(await objectExists(confirmed)).toBe(false);
-    expect(await fileRow(confirmed)).toBeNull();
+    // #12411 (20261206094920): an accepted file is archived, not deleted. The
+    // route deletes nothing; the row and its bytes stay, unreadable until a restore.
+    const archived = await remove(alex, confirmed);
+    expect(archived.code).toBe(200);
+    expect(archived.body).toEqual({ fileId: confirmed.id, status: "removed", receipt: { deleted: true, archived: true, id: confirmed.id } });
+    expect(await objectExists(confirmed)).toBe(true);
+    expect(await readable(alex, confirmed)).toBe(false);
+    expect((await sql.query("select archived_by from public.member_form_files where id=$1 and archived_at is not null and deletion_requested_at is null", [confirmed.id])).rows)
+      .toEqual([{ archived_by: alex.id }]);
 
     // 3. Someone else's file: refused before anything is marked or deleted.
     const othersFile = await attach(alex, "not-blairs.txt");

@@ -67,7 +67,7 @@ export function posthogFrameSchemaErrors(frame: unknown, path = "frame"): string
 
 export function posthogExceptionSchemaErrors(event: unknown): string[] {
   const errors: string[] = [];
-  if (!isObject(event) || event.event !== "$exception") return ["event: not a $exception event"];
+  if (!isObject(event) || event.event !== "$exception") return ["meeting: not a $exception meeting"];
   const properties = event.properties;
   if (!isObject(properties)) return ["properties: not an object"];
   checkFields(properties, { $exception_fingerprint: { type: isString }, $exception_handled: { type: isBool }, $issue_name: { type: isString }, $issue_description: { type: isString } }, "properties", errors);

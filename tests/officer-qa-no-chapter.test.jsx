@@ -114,6 +114,16 @@ describe("Q&A queue for an officer who is in no chapter yet (#9594 D1-14)", () =
     expect(screen.getByRole("link", { name: "Add a campaign in Organization & campaigns" })).toHaveClass("xus-btn", "xus-btn--wrap");
   });
 
+  it("gives an organization-level officer on another hat the same sentence", () => {
+    const steward = buildQaActor({
+      userId: "officer-b", organizationId: "org-new", chapterId: null,
+      roles: ["steward"], organizationRoles: ["steward"], mfaSatisfied: true, selectedHat: "steward",
+    });
+    render(<OfficerQaQueue actor={steward} />);
+    expect(screen.getByText(NO_CHAPTER_EN)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
 
   it("still refuses a member with no officer grant, and anyone missing two-step sign-in or an active membership", () => {
     const member = buildQaActor({ userId: "m-1", organizationId: "org-new", chapterId: null, mfaSatisfied: true });

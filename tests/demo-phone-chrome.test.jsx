@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { DemoWelcome } from "../src/components/FloatingControls.jsx";
@@ -29,8 +29,8 @@ describe("phone demo chip (UB-DEMO-02)", () => {
     expect(document.querySelector(".toast")).toBeNull();
     expect(screen.queryByText(/cannot open that page/i)).not.toBeInTheDocument();
     const chip = screen.getByRole("button", { name: "Demo tour. Open the preview guide." });
-    // The disclosure is VISIBLE text, not just the accessible name (sol F1
-    // on 89660c497): a sighted visitor must read the demo marker on screen.
+    // The disclosure is VISIBLE text, not just the accessible name:
+    // a sighted visitor must read the demo marker on screen.
     // Revised contract 2026-08-20: the marker says "demo", never "sample".
     expect(chip.textContent).toContain("Demo tour");
     // The disclosure owns a normal-flow row, so it cannot cover the Home
@@ -42,9 +42,7 @@ describe("phone demo chip (UB-DEMO-02)", () => {
   it("keeps the marker on inner phone screens, where no other demo wording exists", async () => {
     window.history.replaceState({}, "", "/m/events?demo=1");
     render(<App />);
-    // Union Ground has no points economy: the RSVP control carries no reward.
-    expect((await screen.findAllByRole("button", { name: "RSVP" })).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: /pts/ })).toBeNull();
+    await screen.findAllByRole("button", { name: /^RSVP: .+/ });
     const chip = document.querySelector(".demo-chip");
     expect(chip).not.toBeNull();
     expect(chip.closest(".demo-chip-row")).not.toBeNull();
@@ -59,8 +57,10 @@ describe("phone demo chip (UB-DEMO-02)", () => {
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m/advisor?demo=1");
     render(<App />);
-    expect(await screen.findByRole("status")).toHaveTextContent("Your Worker role cannot open that page. Opening Home instead.");
-    expect(screen.getByRole("status")).not.toHaveTextContent(/Steward|Committee/);
+    // The steward's Home cards move (#13183), so the page also carries the
+    // drag announcer's own status region; the toast is the one that says so.
+    await waitFor(() => expect(screen.getAllByRole("status").find((node) => node.textContent.includes("Your Worker role cannot open that page. Opening Home instead."))).toBeTruthy());
+    for (const status of screen.getAllByRole("status")) expect(status).not.toHaveTextContent(/Steward|Committee/);
     expect(document.querySelector(".demo-chip")?.textContent || "").not.toContain("This link starts as");
   });
 
@@ -83,13 +83,19 @@ describe("phone tour reachability (UB-DEMO-03)", () => {
   it("reaches the six-step tour through the chip: chip → guide → tour", async () => {
     window.history.replaceState({}, "", "/m?demo=1");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Demo tour. Open the preview guide." }));
+    const opener = await screen.findByRole("button", { name: "Demo tour. Open the preview guide." });
+    opener.focus();
+    fireEvent.click(opener);
     // The guide chunk lands through Suspense on the real macrotask queue.
     const guide = await screen.findByRole("dialog", { name: "Preview guide" });
     fireEvent.click(within(guide).getByRole("button", { name: "▶ Watch this in the guided tour" }));
     expect(await screen.findByText("Step 1 of 6")).toBeInTheDocument();
     // The tour's navigation contract keeps the demo flag riding along.
     expect(window.location.search).toContain("demo=1");
+    const tour = screen.getByRole("dialog", { name: "Guided tour" });
+    expect(within(tour).getByRole("heading", { level: 2 })).toHaveFocus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 });
 
@@ -114,7 +120,7 @@ describe("demo survives member navigation in the URL", () => {
   it("preserves ?demo=1 when a member-route push would have dropped it", async () => {
     window.history.replaceState({}, "", "/m/events?demo=1");
     render(<App />);
-    await screen.findAllByRole("button", { name: "RSVP" });
+    await screen.findAllByRole("button", { name: /^RSVP: .+/ });
     // The Home orb navigates with the bare "/m" path — before the fix this
     // stripped the flag, so a reload or share from Home left the demo.
     fireEvent.click(document.querySelector(".home-orb"));

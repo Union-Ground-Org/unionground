@@ -12,6 +12,7 @@ const backend = vi.hoisted(() => {
   const rowFor = (resource, member) => resource === "table:member_profiles"
     ? { id: member.id, first_name: member.id === "model-a" ? "Model" : `Identity ${member.id}`, full_name: member.id, initials: "MT", language: "en", chapter_id: "chapter-model" }
     : resource === "rpc:get_member_rewards_summary" ? { totalPoints: 100 }
+    : resource === "rpc:get_my_channel_blocks" ? { people: [], official: [] }
       : state.rows[resource] ?? (resource.startsWith("rpc:") ? null : []);
   const execute = (resource, loader = state.loader, member = state.session?.user, args = undefined) => {
     if (resource === MEMBER_HOME_BOOTSTRAP_RESOURCE) {

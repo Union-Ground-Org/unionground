@@ -34,6 +34,24 @@ export function connectedReminderActions(reminder) {
   ];
 }
 
+// What already happened to a reminder in the open list, so a delivered one and
+// one whose time passed without delivery do not read as still to come.
+// Presentation only: the server owns delivery. `dueAt` is the parsed remind
+// time in milliseconds (each client parses its own timestamp); `now` likewise.
+// Returns 'delivered', 'due' (scheduled, time passed, not delivered yet),
+// 'scheduled', or null for any other status or an unreadable time.
+/**
+ * @param {{ status?: string | null } | null | undefined} reminder
+ * @param {number} dueAt
+ * @param {number} [now]
+ * @returns {'delivered' | 'due' | 'scheduled' | null}
+ */
+export function connectedReminderState(reminder, dueAt, now = Date.now()) {
+  if (reminder?.status === 'delivered') return 'delivered';
+  if (!['scheduled', 'pending'].includes(reminder?.status) || !Number.isFinite(dueAt)) return null;
+  return dueAt <= now ? 'due' : 'scheduled';
+}
+
 export function retainAuthorizedRecipients(selectedIds, recipients) {
   const allowed = new Set((recipients || []).map((recipient) => recipient.id));
   return [...new Set(selectedIds || [])].filter((id) => allowed.has(id));

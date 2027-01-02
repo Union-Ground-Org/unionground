@@ -7,7 +7,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import pg from 'pg';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import {loadMigrationSql} from './helpers/migration.js';
+import {loadMigrationSql, stripComments} from './helpers/migration.js';
 import {sourceTransactionProblem} from '../scripts/hosted-migration-apply-runner.mjs';
 import {assertDisposableProofUrl} from '../scripts/run-required-db-proofs.mjs';
 
@@ -35,7 +35,10 @@ describe('notice publish operation key migration', () => {
       const entry = contract.functions.find((row) => row.sig === sig);
       expect(entry, name).toBeTruthy();
       expect(entry.exec).toBe(exec);
-      expect(entry.bodyMd5).toBe(createHash('md5').update(definition(name) + '\n').digest('hex'));
+      // #9520 step A re-emits both with only their language test asking the
+      // registry; the contract pins that definition.
+      const reemitted = definition(name).replace(/(\w+) not in \('en', 'es'\)/g, 'not private.is_language($1)');
+      expect(entry.bodyMd5).toBe(createHash('md5').update(reemitted + '\n').digest('hex'));
     }
     const absent = contract.functionsAbsent.map((row) => row.sig);
     expect(absent).toContain('public.publish_member_broadcast(text, text, text, text)');
@@ -262,4 +265,141 @@ live('a repeat that arrives while the first try is still open', () => {
     await second.query('reset role');
     expect(Number((await second.query('select count(*) n from public.member_broadcasts where organization_id=$1', [f.org])).rows[0].n)).toBe(1);
   }, 60_000);
+});
+
+// BUG-UG-NOTICE-GUIDE-RETRY-KEY-CROSSES-WRITERS-20261218 (#14702): the
+// guided writer and the plain writers keep one operation name, so a draft key
+// that published through either writer is refused (22023) by the other.
+const crossSql = loadMigrationSql('notice_retry_key_shared_across_writers');
+const legacyMove = crossSql.slice(crossSql.indexOf('update private.mi1_w2_operation_receipt_rows guided'),
+  crossSql.indexOf(';', crossSql.indexOf('update private.mi1_w2_operation_receipt_rows guided')) + 1);
+const GUIDE = JSON.stringify({version: 1, title: 'Understand the options', start: 'Read the proposal',
+  finish: 'Decide what works for you', steps: [{type: 'decision', label: 'Can you attend?', branches: [
+    {label: 'Available', steps: [{type: 'action', label: 'Read the dates'}]},
+    {label: 'Unavailable', steps: [{type: 'action', label: 'Review the alternate date'}]}]}]});
+const GUIDED = "select public.publish_notice_with_decision_guide($2,'Polls open at noon in the union hall.','en','chapter',$1,null,null,null,$4::jsonb,$3) v";
+
+describe('one notice retry key across the guided and plain writers (migration)', () => {
+  it('passes the hosted transaction guard, pins its predecessor and uses the plain writers\' operation name', () => {
+    expect(sourceTransactionProblem(crossSql)).toBeNull();
+    expect(crossSql).toContain("is distinct from '1cad0556ffd8396b7bba9a3b02c677c5'");
+    const body = stripComments(crossSql.slice(crossSql.indexOf('create or replace function public.publish_notice_with_decision_guide(')));
+    expect(body).toContain("operation text := 'publish_notice';");
+    expect(body).toContain('private.member_operations_replay(org, operation, p_idempotency_key, fingerprint)');
+    expect(body).toContain('private.member_operations_store_receipt(org, operation, p_idempotency_key, fingerprint, result)');
+    // Two replays: the old name first (a receipt an earlier body still running
+    // during the apply stored after the rename), then the shared name.
+    const legacy = body.indexOf("private.member_operations_replay(org, 'publish_notice_with_guide', p_idempotency_key, fingerprint)");
+    const shared = body.indexOf('private.member_operations_replay(org, operation, p_idempotency_key, fingerprint)');
+    expect(body.split('private.member_operations_replay(').length).toBe(3);
+    expect(legacy).toBeGreaterThan(0);
+    expect(shared).toBeGreaterThan(legacy);
+    expect(body.indexOf('public.publish_group_notice(')).toBeGreaterThan(shared);
+    expect(body.match(/member_operations_store_receipt\(/g)).toHaveLength(1);
+    expect(legacyMove).toContain("where guided.operation = 'publish_notice_with_guide'");
+  });
+
+  it('records the guided writer\'s shared operation name in the database contract', () => {
+    const contract = JSON.parse(readFileSync(new URL('../scripts/db-contract.json', import.meta.url), 'utf8'));
+    const entry = contract.functions.find((row) => row.sig.startsWith('public.publish_notice_with_decision_guide('));
+    expect(entry.bodyContains).toContain("operation text := 'publish_notice';");
+    expect(entry.bodyContains).toContain("private.member_operations_replay(org, 'publish_notice_with_guide', p_idempotency_key, fingerprint)");
+  });
+});
+
+live('one notice retry key across the guided and plain writers on an owned rollback database', () => {
+  let db, f;
+  const one = async (query, args = []) => (await db.query(query, args)).rows[0]?.v;
+  const rows = async () => {
+    await db.query('reset role');
+    return Number((await db.query('select count(*) n from public.member_broadcasts where organization_id=$1', [f.org])).rows[0].n);
+  };
+  const refused = async (query, args) => {
+    await db.query('savepoint refused_cross');
+    let error;
+    try { await db.query(query, args); } catch (caught) { error = caught; }
+    await db.query('rollback to savepoint refused_cross');
+    await db.query('release savepoint refused_cross');
+    return error;
+  };
+  const expectKeyReused = (error) => {
+    expect(error?.code).toBe('22023');
+    expect(error?.message).toBe('idempotency key reused for a different request');
+  };
+  beforeEach(async () => {
+    db = new pg.Client({connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), application_name: 'notice-cross-writer-key-proof'});
+    await db.connect();
+    await db.query('begin');
+    const org = randomUUID();
+    f = {org, chapter: 'notice-cross-' + org, people: {}};
+    await seed(db, f);
+    await actAs(db, f.people.admin);
+  });
+  afterEach(async () => { if (db) { await db.query('rollback'); await db.end(); } });
+
+  it('plain then guided: the guided writer refuses a key the plain writer published, and posts one notice', async () => {
+    const key = randomUUID();
+    const first = await one(OFFICE, [f.chapter, 'Contract vote this Thursday', key]);
+    expect(first.broadcastId).toMatch(/^bc-/);
+    await actAs(db, f.people.admin);
+    expectKeyReused(await refused(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE]));
+    await actAs(db, f.people.admin);
+    expectKeyReused(await refused(GUIDED, [f.chapter, 'Contract vote on Friday', key, GUIDE]));
+    expect(await rows()).toBe(1);
+    // The plain writer still answers its own repeat with the first notice.
+    await actAs(db, f.people.admin);
+    expect(await one(OFFICE, [f.chapter, 'Contract vote this Thursday', key])).toEqual(first);
+    expect(await rows()).toBe(1);
+  });
+
+  it('guided then plain: each plain writer refuses a key the guided writer published, and the guided repeat replays', async () => {
+    const key = randomUUID();
+    const first = await one(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE]);
+    expect(first.broadcastId).toMatch(/^bc-/);
+    await actAs(db, f.people.admin);
+    expectKeyReused(await refused(OFFICE, [f.chapter, 'Contract vote this Thursday', key]));
+    await actAs(db, f.people.admin);
+    expectKeyReused(await refused(BROADCAST, ['Contract vote this Thursday', key]));
+    await actAs(db, f.people.admin);
+    expect(await one(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE])).toEqual(first);
+    expect(await rows()).toBe(1);
+    await db.query('reset role');
+    const receipts = (await db.query('select operation from private.mi1_w2_operation_receipt_rows where organization_id=$1 and idempotency_key=$2', [f.org, key])).rows;
+    expect(receipts).toEqual([{operation: 'publish_notice'}]);
+  });
+
+  it('moves a receipt the guided writer wrote before this change, so a plain retry of it is refused too', async () => {
+    const key = randomUUID();
+    const first = await one(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE]);
+    await db.query('reset role');
+    // Put the receipt back under the old name, as the earlier guided writer stored it.
+    await db.query("update private.mi1_w2_operation_receipt_rows set operation='publish_notice_with_guide' where organization_id=$1 and idempotency_key=$2", [f.org, key]);
+    // A key both writers already used keeps both rows; the move skips it.
+    const both = randomUUID();
+    await db.query(`insert into private.mi1_w2_operation_receipt_rows(organization_id,actor_user_id,operation,idempotency_key,request_payload,result)
+      values ($1,$2,'publish_notice',$3,'{"title":"plain"}','{"broadcastId":"bc-plain"}'),
+             ($1,$2,'publish_notice_with_guide',$3,'"guided"','{"broadcastId":"bc-guided"}')`, [f.org, f.people.admin.id, both]);
+    await db.query(legacyMove);
+    const moved = (await db.query('select operation, idempotency_key::text k from private.mi1_w2_operation_receipt_rows where organization_id=$1 order by operation', [f.org])).rows;
+    expect(moved.filter((row) => row.k === key)).toEqual([{operation: 'publish_notice', k: key}]);
+    expect(moved.filter((row) => row.k === both).map((row) => row.operation)).toEqual(['publish_notice', 'publish_notice_with_guide']);
+    await actAs(db, f.people.admin);
+    expectKeyReused(await refused(OFFICE, [f.chapter, 'Contract vote this Thursday', key]));
+    await actAs(db, f.people.admin);
+    expect(await one(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE])).toEqual(first);
+    expect(await rows()).toBe(1);
+  });
+
+  it('answers a receipt an earlier guided body stored under the old name after the rename', async () => {
+    const key = randomUUID();
+    const first = await one(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE]);
+    await db.query('reset role');
+    // As a call already running the 20261218170200 body during the apply leaves it.
+    await db.query("update private.mi1_w2_operation_receipt_rows set operation='publish_notice_with_guide' where organization_id=$1 and idempotency_key=$2", [f.org, key]);
+    await actAs(db, f.people.admin);
+    expect(await one(GUIDED, [f.chapter, 'Contract vote this Thursday', key, GUIDE])).toEqual(first);
+    await actAs(db, f.people.admin);
+    expectKeyReused(await refused(GUIDED, [f.chapter, 'Contract vote on Friday', key, GUIDE]));
+    expect(await rows()).toBe(1);
+  });
 });

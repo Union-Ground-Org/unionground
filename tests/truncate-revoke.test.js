@@ -80,22 +80,16 @@ describe("contract coordination (knownGaps.surplusClientTableGrants)", () => {
     expect(kb.find((entry) => entry.role === "anon").note).toContain("removes the historical stock-default anon SELECT residue");
   });
 
-  it("keeps exactly the 23 remaining DML entries and records each closure in why", () => {
-    // 20261104075000 closed member_case_updates (24 -> 23).
-    expect(gaps.entries).toHaveLength(23);
-    expect(gaps.why).toContain("20261104075000");
-    expect(gaps.why).toContain("20260725220000");
-    expect(gaps.why).toContain("UB-VOTE-01");
-    const byKey = new Map(gaps.entries.map((entry) => [`${entry.table}|${entry.role}`, entry.privileges]));
-    // INSERT left this list when 20260726030000 column-scoped it to the two
-    // columns the client actually writes; the exact scope (and the four denied
-    // columns) is pinned in tests/steward-requests-insert-scope.test.js.
-    expect(byKey.get("member_steward_requests|authenticated")).toBe("UPDATE,DELETE");
-    expect(byKey.get("member_steward_requests|authenticated")).not.toContain("INSERT");
-    expect(byKey.get("member_ballot_votes|authenticated")).toBe("SELECT,DELETE");
-    expect(byKey.get("demo_members|authenticated")).toBe("SELECT,INSERT,UPDATE,DELETE");
+  it("moves the last 23 DML gaps to exact grants and preserves the closure history", () => {
+    expect(gaps.entries).toEqual([]);
+    for (const id of ["20261104075000", "20260725220000", "UB-VOTE-01", "#16458"]) expect(gaps.why).toContain(id);
+    const grants = new Map(contract.tableGrants.filter(e => e.role === "authenticated").map(e => [e.table, e.privileges]));
+    // The old demo tables were dropped later, so only the living tables carry a grant row.
+    for (const table of TABLES.filter((name) => !name.startsWith("demo_"))) {
+      expect(grants.has(`public.${table}`), table).toBe(true);
+      expect(grants.get(`public.${table}`)).not.toContain("TRUNCATE");
+    }
     for (const table of ["member_ballots", "member_ballot_options", "member_surveys", "member_survey_options"]) {
-      expect(byKey.has(`${table}|authenticated`)).toBe(false);
       const expected = table.endsWith("_options") ? "SELECT" : "";
       expect(contract.tableGrants.find((entry) => entry.table === `public.${table}` && entry.role === "authenticated")?.privileges).toBe(expected);
     }

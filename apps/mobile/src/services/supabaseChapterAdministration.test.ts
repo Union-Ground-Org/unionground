@@ -52,7 +52,7 @@ describe('native chapter-membership administration adapters', () => {
 
   it('reports a refused scope read rather than rendering an empty organization', async () => {
     backend.rpc.mockResolvedValue({ data: null, error: { message: 'admin role required' } });
-    await expect(loadMobileAdminChapterScope()).rejects.toThrow('Your administrator scope could not be confirmed.');
+    await expect(loadMobileAdminChapterScope()).rejects.toThrow('Your Admin scope could not be confirmed.');
   });
 
   it('searches the directory with the argument names the migration declares', async () => {
@@ -113,7 +113,7 @@ describe('native chapter-membership administration adapters', () => {
     expect(backend.rpc).toHaveBeenCalledWith('revoke_member_chapter_membership', {
       p_user_id: 'user-1', p_chapter_id: 'springfield',
     });
-    backend.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'campaign outside admin scope' } });
+    backend.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'chapter outside admin scope' } });
     await expect(revokeMobileChapterMembership(businessWriter, 'user-1', 'springfield')).rejects.toThrow('membership-revoke-refused');
   });
 
@@ -130,9 +130,9 @@ describe('native chapter-membership administration adapters', () => {
   });
 
   it('reports a refused membership grant instead of a local success', async () => {
-    backend.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'campaign outside admin scope' } });
+    backend.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'chapter outside admin scope' } });
     await expect(grantMobileChapterMembership(businessWriter, 'user-1', 'other')).rejects.toThrow('membership-grant-refused');
-    backend.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'active campaign membership required' } });
+    backend.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'active chapter membership required' } });
     await expect(setMobileChapterRole(businessWriter, 'user-1', 'other', 'vp', true)).rejects.toThrow('chapter-role-refused');
   });
 

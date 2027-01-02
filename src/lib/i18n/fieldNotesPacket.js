@@ -1,5 +1,5 @@
 import { fieldNotesPacketCatalogueSpanish } from "./locales/es/namespaces/fieldNotesPacket.js";
-// REQ-UG-FIELD-NOTES-AI-PACKET-20261001 copy (restore-everything lane
+// copy (restore-everything lane
 // L11b). Split out of the src/lib/i18n.js barrel like compassAssistant.js;
 // this file is the ONLY declaration of every `fieldNotes.packet.` key and of
 // the settings.def copy for the two settings this lane registers.

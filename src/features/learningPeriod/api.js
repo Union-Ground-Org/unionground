@@ -17,9 +17,15 @@ export const HISTORY_PAGE = 50;
  * @property {(entryId: string, version: number) => Promise<{ status: string, undoneCount: number }>} undo
  */
 
+// A database answer carries a code. Without one the reply came from something
+// in between, or could not be read, and an undo may have gone through: status 0
+// says that nobody answered (src/lib/lostReply.js).
 function failure(error, fallback) {
   const out = new Error(typeof error?.message === "string" && error.message ? error.message : fallback);
-  out.code = typeof error?.code === "string" ? error.code : null;
+  out.code = typeof error?.code === "string" && error.code ? error.code : null;
+  if (!out.code) out.status = 0;
+  // The phones put the answer's own status on the error: a gateway's can carry a code, too.
+  else if (Number.isInteger(error.status)) out.status = error.status;
   return out;
 }
 
@@ -32,7 +38,8 @@ export function createLearningPeriodApi(client) {
     const { data, error } = await request;
     if (error) throw failure(error, "learning period request failed");
     const cleaned = clean(data);
-    if (!cleaned) throw failure(null, "learning period response unreadable");
+    // An answer of null is the server saying that there is no period to show, not a lost one.
+    if (!cleaned) throw Object.assign(failure(null, "learning period response unreadable"), { nothingToShow: data === null });
     return cleaned;
   }
   return {

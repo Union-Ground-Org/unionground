@@ -226,7 +226,7 @@ describe('native catalog documents are for workers', () => {
   });
 
   // REQ-UG-CATALOG-ORGANIZATION-NAMES-OVER-200-CHARACTERS-20261114
-  // (#8743, final review r3s1/r4s1): the page title stays at two lines, so a
+  // (#8743): the page title stays at two lines, so a
   // long catalog name is also shown whole as wrapping text, once for a screen
   // reader (the title already carries it).
   it('shows a long catalog name whole as wrapping text under the two-line title', async () => {

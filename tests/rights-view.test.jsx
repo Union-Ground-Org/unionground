@@ -1,9 +1,17 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { RightsView } from "../src/views/RightsView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
+import { WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
+
+const saidNow = () => [...document.querySelectorAll('[aria-live="polite"][aria-atomic="true"]')].map((line) => line.textContent).filter((text) => text.startsWith("No committee member could be notified"));
+
+// Record 12758 area 11: Fern and Proxy both draw the Fern layout. These tests
+// keep the plain surface with no workspace theme until area 15 removes it.
+const plainLook = ({ children }) => <WorkspaceThemeContext.Provider value={null}>{children}</WorkspaceThemeContext.Provider>;
+const renderPlain = (ui, options = {}) => render(ui, { wrapper: plainLook, ...options });
 
 // Role-map UB-RGT-03, member half: data.stewardRequests has carried the
 // member's own {id, lesson_id, status, created_at} rows since the loader
@@ -16,7 +24,7 @@ import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyW
 const LESSON = "section-7";
 
 function renderRights(stewardRequests, { desktop = true, alt = false, lang = "en", onMessageSteward } = {}) {
-  return render(
+  return renderPlain(
     <LanguageProvider lang={lang}>
       <RightsView
         data={fallbackData}
@@ -34,6 +42,68 @@ function renderRights(stewardRequests, { desktop = true, alt = false, lang = "en
 
 const requestButton = () => screen.queryByRole("button", { name: "Request" });
 
+async function withClipboard(writeText, run) {
+  const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    await run();
+  } finally {
+    if (before) Object.defineProperty(navigator, "clipboard", before);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+}
+
+describe("script copy feedback", () => {
+  it.each([
+    [false, "en", "Copy the script", "Copy is blocked here — select the script text to copy it.", "Script copied"],
+    [true, "es", "Copiar el guion", "No se pudo copiar — selecciona el texto del guion para copiarlo.", "Guion copiado"],
+  ])("keeps refusal and retry feedback in the script card (alternate=%s, %s)", async (alt, lang, label, refusal, receipt) => {
+    const write = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
+    await withClipboard(write, async () => {
+      vi.useFakeTimers();
+      try {
+        renderRights([], { alt, lang });
+        const button = screen.getByRole("button", { name: label });
+        const card = within(button.closest(alt ? ".ug-script" : ".learn-say"));
+        button.focus();
+        await act(async () => { fireEvent.click(button); });
+        expect(card.getByRole("alert")).toHaveTextContent(refusal);
+        expect(screen.getAllByText(refusal)).toHaveLength(1);
+        expect(button).toHaveFocus();
+        await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+        expect(card.getByRole("alert")).toHaveTextContent(refusal);
+
+        await act(async () => { fireEvent.click(button); });
+        expect(card.getByText(receipt)).toHaveAttribute("aria-live", "polite");
+        expect(card.queryByRole("alert")).not.toBeInTheDocument();
+        expect(screen.getAllByText(receipt)).toHaveLength(1);
+        expect(button).toHaveFocus();
+        expect(write.mock.calls).toEqual([[fallbackData.rights.script], [fallbackData.rights.script]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("does not replace the latest copy result when an older attempt finishes late", async () => {
+    let refuse;
+    const write = vi.fn().mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }))
+      .mockResolvedValue(undefined);
+    await withClipboard(write, async () => {
+      renderRights([]);
+      const button = screen.getByRole("button", { name: "Copy the script" });
+      fireEvent.click(button);
+      await act(async () => { fireEvent.click(button); });
+      expect(screen.getByText("Script copied")).toBeInTheDocument();
+      await act(async () => { refuse(new Error("first attempt blocked")); });
+      expect(screen.getByText("Script copied")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /^Cards & majority/ }));
+      expect(screen.queryByText("Script copied")).not.toBeInTheDocument();
+    });
+  });
+});
+
 describe("rights card steward-request status", () => {
   it("selects a desktop guide from the article list", () => {
     renderRights([], { desktop: true });
@@ -48,16 +118,22 @@ describe("rights card steward-request status", () => {
   it("keeps the Request button when the member has no request for this lesson", () => {
     renderRights([]);
     expect(requestButton()).toBeInTheDocument();
-    expect(screen.queryByText("Request sent — a committee member has been pinged.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Request saved.")).not.toBeInTheDocument();
     expect(screen.queryByText("A committee member is on it.")).not.toBeInTheDocument();
   });
 
   it("replaces the button with the sent status while the request is still open", () => {
     renderRights([{ id: "req-1", lesson_id: LESSON, status: "requested", created_at: "2026-08-08T10:00:00Z" }]);
-    expect(screen.getByText("Request sent — a committee member has been pinged.")).toBeInTheDocument();
+    expect(screen.getByText("Request saved.")).toBeInTheDocument();
     // The button must go, not merely be disabled: a second identical row is
     // exactly what the table has no dedupe against.
     expect(requestButton()).not.toBeInTheDocument();
+  });
+
+  it("confirms the saved request in Spanish without claiming that a steward got an alert", () => {
+    renderRights([{ id: "req-1", lesson_id: LESSON, status: "requested" }], { lang: "es" });
+    expect(screen.getByText("Solicitud guardada.")).toBeInTheDocument();
+    expect(screen.queryByText(/recibió el aviso/)).not.toBeInTheDocument();
   });
 
   it("says a steward is on it once the request is acknowledged", () => {
@@ -85,7 +161,7 @@ describe("rights card steward-request status", () => {
 
   it("keeps a request with a missing timestamp visible without time or follow-up", () => {
     const view = renderRights([{ id: "req-1", lesson_id: LESSON, status: "requested" }], { onMessageSteward: vi.fn() });
-    expect(screen.getByText("Request sent — a committee member has been pinged.")).toBeVisible();
+    expect(screen.getByText("Request saved.")).toBeVisible();
     expect(view.container.querySelector("time")).toBeNull();
     expect(screen.queryByRole("button", { name: "Open Messages" })).not.toBeInTheDocument();
   });
@@ -119,6 +195,48 @@ describe("rights card steward-request status", () => {
     }
   });
 
+  // #14158 (A5): before a member asks, the card says who will see the request.
+  it("says who will see a request beside the Request button, in both languages and the alternate layout", () => {
+    const english = renderRights([]);
+    expect(screen.getByText(/Only the committee members who cover you see this request\./)).toBeInTheDocument();
+    english.unmount();
+    const spanish = renderRights([], { lang: "es" });
+    expect(screen.getByText(/Solo ven esta solicitud quienes te tienen a su cargo como miembros del comité\./)).toBeInTheDocument();
+    spanish.unmount();
+    renderRights([], { alt: true });
+    expect(screen.getAllByText("Only the committee members who cover you see this request.").length).toBeGreaterThan(0);
+  });
+
+  // #13794: a request whose notice reached nobody is not open. The card says
+  // so, gives the words to say, and offers the request again.
+  it("says no steward could be notified and offers the request again when the last one reached nobody", () => {
+    renderRights([{ id: "req-1", lesson_id: LESSON, status: "requested", created_at: "2026-08-08T10:00:00Z", stewards_notified: 0 }]);
+    expect(screen.getByText("No committee member could be notified about your last request.")).toBeInTheDocument();
+    expect(screen.getByText(/Read the script out loud and ask for a coworker to be present; the employer may say no\./)).toBeInTheDocument();
+    expect(screen.queryByText(/only after setting up two-step sign-in/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Request saved.")).not.toBeInTheDocument();
+    // What to do in the meeting is said with it (#17086), in this layout and the alternate one below.
+    expect(saidNow()).toEqual([expect.stringMatching(/^No committee member could be notified.*ask for a coworker to be present/)]);
+    expect(requestButton()).toBeInTheDocument();
+  });
+
+  it("keeps a request that reached someone, or one made before the count existed, open", () => {
+    renderRights([{ id: "req-1", lesson_id: LESSON, status: "requested", created_at: "2026-08-08T10:00:00Z", stewards_notified: 2 }]);
+    expect(screen.getByText("Request saved.")).toBeInTheDocument();
+    expect(screen.queryByText("No committee member could be notified about your last request.")).not.toBeInTheDocument();
+  });
+
+  it("says the same in Spanish and in the alternate layout", () => {
+    const unreached = [{ id: "req-1", lesson_id: LESSON, status: "requested", created_at: "2026-08-08T10:00:00Z", stewards_notified: 0 }];
+    const spanish = renderRights(unreached, { lang: "es" });
+    expect(screen.getByText("No se pudo avisar de tu última solicitud a nadie con el rol de miembro del comité.")).toBeInTheDocument();
+    spanish.unmount();
+    renderRights(unreached, { alt: true });
+    expect(screen.getAllByText("No committee member could be notified about your last request.").length).toBeGreaterThan(0);
+    expect(saidNow()).toEqual([expect.stringMatching(/^No committee member could be notified.*ask for a coworker to be present/)]);
+    expect(screen.queryByText(/only after setting up two-step sign-in/)).not.toBeInTheDocument();
+  });
+
   it("returns the button once the request is closed — asking again is never blocked", () => {
     renderRights([{ id: "req-1", lesson_id: LESSON, status: "closed", created_at: "2026-08-08T10:00:00Z" }]);
     expect(requestButton()).toBeInTheDocument();
@@ -147,19 +265,19 @@ describe("rights card steward-request status", () => {
   it("never leaks another lesson's request into this card", () => {
     renderRights([{ id: "req-1", lesson_id: "supervisor-questions", status: "requested", created_at: "2026-08-08T10:00:00Z" }]);
     expect(requestButton()).toBeInTheDocument();
-    expect(screen.queryByText("Request sent — a committee member has been pinged.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Request saved.")).not.toBeInTheDocument();
   });
 
   it("shows the same status on the phone walkthrough, where the card also lives", async () => {
     renderRights([{ id: "req-1", lesson_id: LESSON, status: "requested", created_at: "2026-08-08T10:00:00Z" }], { desktop: false });
     // The phone parks the steward card behind the lesson detail.
     fireEvent.click(screen.getByRole("button", { name: "Start the walkthrough" }));
-    expect(await screen.findByText("Request sent — a committee member has been pinged.")).toBeInTheDocument();
+    expect(await screen.findByText("Request saved.")).toBeInTheDocument();
     expect(requestButton()).not.toBeInTheDocument();
   });
 
   it("defaults to the button when the prop is absent entirely", () => {
-    render(
+    renderPlain(
       <LanguageProvider lang="en">
         <RightsView
           data={fallbackData}
@@ -174,6 +292,17 @@ describe("rights card steward-request status", () => {
   });
 });
 
+// The app shell says once that a save failed (mutateWithOutcome), so the page only takes the step back.
+it("takes a step back when it could not be saved", async () => {
+  const data = structuredClone(fallbackData);
+  data.rights.lessonRecords.find(item => item.label === "Section 7").completedSteps = [];
+  const save = vi.fn().mockRejectedValue(new Error("offline"));
+  render(<LanguageProvider lang="en"><RightsView data={data} desktop onSaveProgress={save} onRequestSteward={vi.fn()} /></LanguageProvider>);
+  await act(async () => { fireEvent.click(document.querySelector(".learn-step")); });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "false");
+});
+
 it("reconciles a changed successful progress snapshot without overwriting a pending optimistic save", async () => {
   let resolveSave;
   const saving = new Promise(resolve => { resolveSave = resolve; });
@@ -182,7 +311,7 @@ it("reconciles a changed successful progress snapshot without overwriting a pend
   record.completedSteps = [];
   const save = vi.fn(() => saving);
   const element = data => <LanguageProvider lang="en"><RightsView data={data} desktop onSaveProgress={save} onRequestSteward={vi.fn()} /></LanguageProvider>;
-  const rendered = render(element(initial));
+  const rendered = renderPlain(element(initial));
   const step = document.querySelector(".learn-step");
   fireEvent.click(step);
   expect(step).toHaveAttribute("aria-pressed", "true");
@@ -209,7 +338,7 @@ it("rolls back only the failed step while a later in-flight toggle stays pressed
       <RightsView data={rightsData} desktop onSaveProgress={save} onRequestSteward={vi.fn()} />
     </LanguageProvider>
   );
-  const rendered = render(element(data));
+  const rendered = renderPlain(element(data));
   const steps = document.querySelectorAll(".learn-step");
   fireEvent.click(steps[0]);
   fireEvent.click(steps[1]);
@@ -233,7 +362,7 @@ it("keeps a different lesson's progress when an older lesson save fails after sw
   const data = structuredClone(fallbackData);
   data.rights.lessonRecords.find(item => item.label === "Section 7").completedSteps = [];
   data.rights.lessonRecords.find(item => item.label === "Supervisor questions").completedSteps = [1];
-  render(<LanguageProvider lang="en"><RightsView data={data} desktop onSaveProgress={() => saving} onRequestSteward={vi.fn()} /></LanguageProvider>);
+  renderPlain(<LanguageProvider lang="en"><RightsView data={data} desktop onSaveProgress={() => saving} onRequestSteward={vi.fn()} /></LanguageProvider>);
   fireEvent.click(document.querySelector(".learn-step"));
   fireEvent.click(screen.getByRole("button", { name: /Supervisor questionsIf a supervisor asks about organizing/ }));
   expect(document.querySelectorAll(".learn-step")[0]).toHaveAttribute("aria-pressed", "false");
@@ -250,7 +379,7 @@ it("keeps a different lesson's progress when an older lesson save fails after sw
 // name in both languages. The glyph belongs to sight only.
 describe("phone walkthrough back control", () => {
   function openWalkthrough(lang) {
-    render(
+    renderPlain(
       <LanguageProvider lang={lang}>
         <RightsView
           data={fallbackData}
@@ -261,15 +390,15 @@ describe("phone walkthrough back control", () => {
         />
       </LanguageProvider>,
     );
-    const back = document.querySelector(".learn-back");
+    const back = document.querySelector("button.learn-back");
     if (!back) fireEvent.click(document.querySelector(".learn-hero__cta"));
-    return document.querySelector(".learn-back");
+    return document.querySelector("button.learn-back");
   }
 
   it("names the back control with the destination alone in English", () => {
     const back = openWalkthrough("en");
-    expect(back).toHaveAccessibleName("Learn");
-    expect(screen.getByRole("button", { name: "Learn" })).toBe(back);
+    expect(back).toHaveAccessibleName("Organizing rights");
+    expect(screen.getByRole("button", { name: "Organizing rights" })).toBe(back);
     // The chevron still shows, hidden from the accessibility tree.
     expect(back.textContent).toContain("‹");
     expect(back.querySelector("[aria-hidden='true']").textContent).toContain("‹");
@@ -277,21 +406,20 @@ describe("phone walkthrough back control", () => {
 
   it("names the back control with the destination alone in Spanish", () => {
     const back = openWalkthrough("es");
-    expect(back).toHaveAccessibleName("Aprender");
+    expect(back).toHaveAccessibleName("Derechos de organización");
     expect(back.textContent).toContain("‹");
   });
 });
 
 // Union Ground: the rollback was silent, so a worker whose step never saved
 // saw the checkbox spring back with no reason. The view now says so.
-it("tells the worker when a step could not be saved", async () => {
+it("puts the step back when it could not be saved; the page shell says why", async () => {
   const data = structuredClone(fallbackData);
   data.rights.lessonRecords.find(item => item.label === "Section 7").completedSteps = [];
   const save = vi.fn().mockRejectedValue(new Error("offline"));
   render(<LanguageProvider lang="en"><RightsView data={data} desktop onSaveProgress={save} onRequestSteward={vi.fn()} /></LanguageProvider>);
   await act(async () => { fireEvent.click(document.querySelector(".learn-step")); });
-  expect(await screen.findByRole("status")).toHaveTextContent("That step could not be saved");
-  expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "false");
+  await waitFor(() => expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "false"));
 });
 
 it("teaches organizing rights, never grievance-era doctrine, from the demo data", () => {
@@ -306,7 +434,7 @@ it("teaches organizing rights, never grievance-era doctrine, from the demo data"
 // Record 8435: Request keeps focus while the steward request is sent, and a
 // second activation in the same tick sends no second request.
 describe("steward request while it is sent", () => {
-  const mount = (onRequestSteward) => render(
+  const mount = (onRequestSteward) => renderPlain(
     <LanguageProvider lang="en">
       <RightsView data={fallbackData} desktop stewardRequests={[]} onAssistant={vi.fn()} onSaveProgress={vi.fn().mockResolvedValue(undefined)} onRequestSteward={onRequestSteward} />
     </LanguageProvider>,
@@ -332,7 +460,7 @@ describe("steward request while it is sent", () => {
 // offered Request, which saves a row only steward accounts can read.
 describe("Organizing rights with no steward named (#9595)", () => {
   function renderNoSteward({ lang = "en", alt = false, presence = "none", desktop = true } = {}) {
-    return render(
+    return renderPlain(
       <LanguageProvider lang={lang}>
         <RightsView
           alt={alt}
@@ -349,14 +477,11 @@ describe("Organizing rights with no steward named (#9595)", () => {
     );
   }
 
-
-
-
   it("says the same in Spanish", () => {
     renderNoSteward({ lang: "es" });
     expect(screen.queryByText(/recibe el aviso al instante/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Solicitar" })).not.toBeInTheDocument();
-    expect(screen.getByText("Todavía no hay un miembro del comité nombrado para tu campaña.")).toBeInTheDocument();
+    expect(screen.getByText("Todavía no se ha nombrado a nadie como miembro del comité para tu campaña.")).toBeInTheDocument();
   });
 
   it("keeps the phone walkthrough's card honest too", () => {
@@ -369,9 +494,34 @@ describe("Organizing rights with no steward named (#9595)", () => {
 
   it("says the only-steward line in Spanish", () => {
     renderNoSteward({ presence: "only-self", lang: "es" });
-    expect(screen.getByText("No hay otro miembro del comité nombrado en tu campaña con quien comunicarte.")).toBeInTheDocument();
+    expect(screen.getByText("No hay otra persona nombrada como miembro del comité en tu campaña con quien comunicarte.")).toBeInTheDocument();
     expect(screen.queryByText(/No tienes que responder/)).not.toBeInTheDocument();
   });
 
-  // Sol re-read of dadafe1f, P1: paused stewards keep the page exactly as on Main.
+  // A named or unknown steward keeps Request and the meeting guidance.
+  it("keeps Request with meeting guidance when a steward is named or unknown", () => {
+    for (const presence of ["named", "unknown"]) {
+      const view = renderPlain(
+        <LanguageProvider lang="en">
+          <RightsView data={fallbackData} desktop stewardPresence={presence} stewardRequests={[]} onAssistant={vi.fn()} onSaveProgress={vi.fn()} onRequestSteward={vi.fn()} />
+        </LanguageProvider>,
+      );
+      expect(requestButton(), presence).toBeInTheDocument();
+      expect(screen.getByText(/use the script to ask for a coworker to be present/), presence).toBeInTheDocument();
+      expect(screen.queryByText(/No committee member is named/), presence).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+  // #11078 (#11065): paused stewards are on the roster but none can
+  // read this member's request (two-step sign-in, unit), so nothing promises one.
+  it.each([
+    ["en", "Your campaign's committee members can't see requests yet.", /only after setting up two-step sign-in, and only for the workers they cover/],
+    ["es", "Quienes son miembros del comité en tu campaña todavía no pueden ver las solicitudes.", /solo después de activar el inicio de sesión en dos pasos, y solo de los trabajadores a su cargo/],
+  ])("says honestly in %s that paused stewards cannot see a request", (lang, title, how) => {
+    renderNoSteward({ presence: "paused", lang });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getByText(how)).toBeInTheDocument();
+    expect(requestButton()).not.toBeInTheDocument();
+    expect(screen.queryByText(/pinged instantly|recibe el aviso al instante/)).not.toBeInTheDocument();
+  });
 });

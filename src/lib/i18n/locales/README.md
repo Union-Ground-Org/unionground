@@ -28,3 +28,18 @@ directly by the English screen. Edit a namespace's Spanish copy in its data
 module, and keep its exported binding in the registry and `es.js` registration.
 `tests/i18n-spanish-load.test.js` builds the shared APIs and proves that English
 fetches no Spanish namespace data and that loading Spanish restores every table.
+
+A signed-out page in Spanish loads `esPublic.js` instead of `es.js`. A
+production build fills it with the keys the public pages can name
+(`scripts/lib/public-spanish.mjs`), read from the source, so nothing is listed
+by hand. The member app waits for `es.js` before it opens. In development and
+the tests `esPublic.js` is the whole table.
+`tests/public-spanish.test.js` covers the split.
+
+Read words through `t()`. A production build sends the words of a page that is
+not open with that page (`scripts/lib/deferred-english.mjs`), from the area
+modules and from the namespace modules that only `src/lib/i18n.js` imports. A
+module that imports such a namespace itself keeps all of it in the file every
+page loads. A namespace that no first-paint module imports goes with the pages
+that import it. Every build checks the finished files and stops when a page can
+ask for a word that is not there.

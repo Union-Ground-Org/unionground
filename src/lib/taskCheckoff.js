@@ -1,3 +1,4 @@
+import { readSignedIn } from "./reloadAccess.js";
 import { MemberApiError } from "./memberApiError.js";
 
 // Member check-off lists on Standard Tasks (REQ-UG-COOP-CHECKOFF-LISTS-20261001).
@@ -87,12 +88,15 @@ export function filterCheckoffEntries(entries, filter) {
 function unwrap({ data, error }, label) {
   if (!error) return data;
   const failure = new MemberApiError(label, error);
+  // Read the reason from the server's own message. MemberApiError rewrites
+  // message, so reading it afterwards loses "checkoff:stale" and every other
+  // named refusal.
   failure.reason = checkoffDenialReason(error);
   throw failure;
 }
 
 export async function loadTaskCheckoff(client, taskId) {
-  return unwrap(await client.rpc("get_task_checkoff_list", { p_task_id: taskId }), "Member check-off list");
+  return readSignedIn(client, async () => unwrap(await client.rpc("get_task_checkoff_list", { p_task_id: taskId }), "Member check-off list"));
 }
 
 export async function loadTaskCheckoffCandidates(client, taskId) {

@@ -12,24 +12,29 @@ const tEs = (key, vars) => t("es", key, vars);
 describe("caseRowLine", () => {
   it("says the type and step in English and Spanish", () => {
     expect(caseRowLine({ caseType: "Discipline", step: "Step 2" }, tEn)).toBe("Discipline · Step 2");
-    expect(caseRowLine({ caseType: "Discipline", step: "Step 2" }, tEs)).toBe("Disciplina · Step 2");
+    expect(caseRowLine({ caseType: "Discipline", step: "Step 2" }, tEs)).toBe("Disciplina · Paso 2");
     expect(caseRowLine({ caseType: "Pay", step: "" }, tEs)).toBe("Salario");
   });
 
   it("keeps an untranslated type as stored and names a typeless case plainly", () => {
-    expect(caseRowLine({ caseType: "Grievance", step: "Intake" }, tEs)).toBe("Grievance · Intake");
+    expect(caseRowLine({ caseType: "Lab coat policy", step: "Loudermill" }, tEs)).toBe("Lab coat policy · Loudermill");
     expect(caseRowLine({ caseType: " ", step: null }, tEn)).toBe("Issue");
     expect(caseRowLine({}, tEs)).toBe("Asunto");
+  });
+
+  it("names the type of a case opened from a submitted form", () => {
+    expect(caseRowLine({ caseType: "Grievance", step: "Step 1" }, tEn)).toBe("Issue · Step 1");
+    expect(caseRowLine({ caseType: "Grievance", step: "Step 1" }, tEs)).toBe("Asunto · Paso 1");
   });
 
   it("shows the topic only when the server marks it shown (#7043)", () => {
     const row = { caseType: "Discipline", step: "Step 2", title: "Overtime withheld" };
     expect(caseRowLine({ ...row, topicShown: true }, tEn)).toBe("Overtime withheld");
     expect(caseRowLine({ ...row, topicShown: true }, tEs)).toBe("Overtime withheld");
-    expect(caseRowLine({ ...row, topicShown: false }, tEs)).toBe("Disciplina · Step 2");
+    expect(caseRowLine({ ...row, topicShown: false }, tEs)).toBe("Disciplina · Paso 2");
     expect(caseRowLine(row, tEn)).toBe("Discipline · Step 2");
     expect(caseRowLine({ ...row, topicShown: "true" }, tEn)).toBe("Discipline · Step 2");
-    expect(caseRowLine({ ...row, title: "  ", topicShown: true }, tEs)).toBe("Disciplina · Step 2");
+    expect(caseRowLine({ ...row, title: "  ", topicShown: true }, tEs)).toBe("Disciplina · Paso 2");
   });
 
   it("translates every type the intake form offers", () => {

@@ -1,0 +1,15 @@
+{
+  "note": "#12169: closed campaign polls in the caller's chapter and a neighbouring chapter or organization. The dedicated campaign proof also checks after-close membership, suppression and exactly one publication.",
+  "functions": {
+    "get_member_campaign_pulse_results(p_before_published_at timestamp with time zone, p_before_survey_id text, p_survey_ids text[])": {
+      "reason": "Read an automatically available closed-survey result. A publication for another chapter or organization cannot appear in the result.",
+      "arguments": {}
+    },
+    "publish_campaign_pulse_results(p_survey_id text)": {
+      "reason": "Publish a closed, unsuppressed poll within the staff member's scope. The neighbouring chapter or organization has an independent eligible poll that the caller cannot publish.",
+      "arguments": {
+        "p_survey_id": "@campaign_pulse_to_publish"
+      }
+    }
+  }
+}

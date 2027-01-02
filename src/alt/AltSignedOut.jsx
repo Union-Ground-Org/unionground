@@ -4,6 +4,8 @@
 import { Component, lazy, Suspense, useEffect, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { captureViewError } from "../lib/deferredObservability.js";
+import { siteHomeHref } from "../lib/siteHomeHref.js";
+import { SiteLanguageToggle } from "../components/SiteLanguageToggle.jsx";
 import { BrandMark } from "./icons.jsx";
 import "./styles/design.css";
 import "./styles/shell.css";
@@ -55,20 +57,34 @@ function SignedOutStory() {
   );
 }
 
-export default function AltSignedOut({ onBackToLanding = null, children }) {
-  const { t } = useLang();
+export default function AltSignedOut({ lang, onLanguageChange, onBackToLanding = null, children }) {
+  const { t, lang: contextLang } = useLang();
+  const homeHref = siteHomeHref(lang ?? contextLang);
+  function followHome(event) {
+    // Only same-site regular clicks use the in-page Back action. The demo
+    // follows the Home address to carry its language across origins.
+    if (homeHref !== "/" || !onBackToLanding || event.defaultPrevented || event.button !== 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onBackToLanding();
+  }
   return (
     <div className="ugalt ug-signed-out" data-shell="alt">
       <header className="ug-hdr" id="ug-hdr">
         <div className="ug-wrap"><div className="ug-hdr-bar">
-          <a className="ug-brand" href="/" aria-label="Union Ground" onClick={onBackToLanding ? (event) => { event.preventDefault(); onBackToLanding(); } : undefined}>
+          <a className="ug-brand" href={homeHref} aria-label={t("landing.homeLabel")} onClick={followHome}>
             <BrandMark /><span>Union Ground<small>{t("altShell.brandTag")}</small></span>
           </a>
-          {onBackToLanding ? (
+          {(onBackToLanding || onLanguageChange) && (
             <div className="ug-hdr-tools">
-              <button className="ug-btn ug-btn-dark ug-btn-sm" type="button" onClick={onBackToLanding}>{t("altShell.backToSite")}</button>
+              {onBackToLanding && (homeHref === "/" ? (
+                <button className="ug-btn ug-btn-dark ug-btn-sm" type="button" onClick={onBackToLanding}>{t("altShell.backToSite")}</button>
+              ) : (
+                <a className="ug-btn ug-btn-dark ug-btn-sm" href={homeHref}>{t("altShell.backToSite")}</a>
+              ))}
+              {onLanguageChange && <SiteLanguageToggle lang={lang} onChange={onLanguageChange} />}
             </div>
-          ) : null}
+          )}
         </div></div>
       </header>
       <section className="ug-page-hero">

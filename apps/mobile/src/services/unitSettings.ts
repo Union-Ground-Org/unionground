@@ -138,6 +138,38 @@ export async function loadNativeOrganizationWorkload(): Promise<OrganizationWork
 export async function saveNativeOrganizationWorkload(writer: MobileSessionWriter, form: OrganizationWorkload, values: Record<string, string | number | boolean>, status: string): Promise<void> {
   await businessRpc(writer, 'save_configured_workload_log', { p_entry_id: null, p_version: form.version, p_values: values, p_status: status, p_organization_id: form.organizationId });
 }
+/** When the person's newest workload entry was logged, on the server's clock; null when there is none (#16114). */
+export async function newestOwnWorkloadTime(userID: string | null): Promise<string | null> {
+  const [row] = await ownWorkloadRows(userID, 'created_at', null, 1);
+  return typeof row?.created_at === 'string' ? row.created_at : null;
+}
+
+async function ownWorkloadRows(userID: string | null, columns: string, after: string | null, limit: number): Promise<Record<string, unknown>[]> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !userID) throw new Error('No signed-in person to read workload entries for.');
+  const own = supabase.from('member_workload_logs').select(columns).eq('user_id', userID);
+  const { data, error } = await (after ? own.gt('created_at', after) : own).order('created_at', { ascending: false }).limit(limit);
+  if (error) throw error;
+  const rows: unknown = data;
+  if (!Array.isArray(rows)) throw new Error('The workload entries could not be read.');
+  return rows as Record<string, unknown>[];
+}
+
+/**
+ * Record 16114: after a lost answer, the entry the person just logged: their
+ * own, newer than `after` (their newest before the first send; null for none),
+ * with every answer and the status as sent. The same figures on another day
+ * are another entry, so an older one is never taken for it.
+ */
+export async function findOwnWorkloadEntry(userID: string | null, sent: { values: Record<string, string | number | boolean>; status: string }, after: string | null): Promise<{ day: string } | null> {
+  const rows = await ownWorkloadRows(userID, 'logged_on,workload_values,workload_status', after, 20);
+  const row = rows.find((item) => {
+    const stored = item.workload_values && typeof item.workload_values === 'object' ? item.workload_values as Record<string, unknown> : null;
+    return stored !== null && item.workload_status === sent.status && Object.entries(sent.values).every(([key, value]) => Object.hasOwn(stored, key) && stored[key] === value);
+  });
+  if (!row) return null;
+  return { day: typeof sent.values.workedOn === 'string' ? sent.values.workedOn : String(row.logged_on) };
+}
 export async function loadNativeUnitEditor(chapterId: string, unitId: string | null, offset = 0): Promise<UnitWorkspace> {
   return workspace(await call('get_unit_settings_workspace', { p_chapter: chapterId, p_unit: unitId, ...(offset ? { p_offset: offset } : {}) }));
 }

@@ -145,11 +145,16 @@ describe("the two doors into workstream maintenance", () => {
 describe("a board with no workstreams yet", () => {
   it("lets staff name the first one inline", async () => {
     const props = renderTasks({ data: emptyBoard(staffData()) });
-    expect(screen.getByText("Nothing is assigned to you yet.")).toBeInTheDocument();
+    expect(screen.getByText("There are no campaign tasks to show yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New task" })).toHaveAccessibleDescription("Add a workstream below before creating your first task.");
 
     const save = screen.getByRole("button", { name: "Save name" });
-    // Nothing typed is not a workstream: the save cannot fire on an empty name.
-    expect(save).toBeDisabled();
+    // Nothing typed is not a workstream: the save cannot fire on an empty name,
+    // and it says what it waits for (#15410 area 3).
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveAccessibleDescription("Type a workstream name to save it.");
+    fireEvent.click(save);
+    expect(props.onAddWorkstream).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("Workstream name"), { target: { value: "  Housing  " } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -163,7 +168,9 @@ describe("a board with no workstreams yet", () => {
     await waitFor(() => expect(props.onAddWorkstream).toHaveBeenCalledTimes(1));
   });
 
-  it("says the name is taken instead of a generic save error", async () => {
+  // Ledger 1136: with no active workstream, the name is held by an archived
+  // one, and the message says so and where to restore it.
+  it("says the name belongs to an archived workstream instead of a generic save error", async () => {
     const collision = new Error("that name is already in use in this chapter");
     collision.code = "23505";
     renderTasks({
@@ -173,7 +180,7 @@ describe("a board with no workstreams yet", () => {
     fireEvent.change(screen.getByLabelText("Workstream name"), { target: { value: "Housing" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent('"Housing" already exists.');
+    expect(await screen.findByRole("alert")).toHaveTextContent('"Housing" is the name of an archived workstream. Open Workstreams, then Archived workstreams, to restore it, or choose another name.');
   });
 
   it("gives a member the composer CTA and no name field", () => {
@@ -192,26 +199,26 @@ describe("a board with no workstreams yet", () => {
 // ---------------------------------------------------------------------------
 
 const ENTITIES = [
-  { id: "w-events", name: "Events" },
+  { id: "w-events", name: "Meetings" },
   { id: "w-evnts", name: "Evnts" },
   { id: "w-empty", name: "Empty" },
 ];
 
 const TASKS = [
   ...Array.from({ length: 14 }, (_, index) => ({ id: `s${index}`, workstream: "Evnts", status: index < 9 ? "done" : "backlog" })),
-  ...Array.from({ length: 27 }, (_, index) => ({ id: `t${index}`, workstream: "Events", status: "backlog" })),
+  ...Array.from({ length: 27 }, (_, index) => ({ id: `t${index}`, workstream: "Meetings", status: "backlog" })),
 ];
 
 const PREVIEW = {
   sourceName: "Evnts",
-  targetName: "Events",
+  targetName: "Meetings",
   movingTasks: 14,
   movingDoneTasks: 9,
   targetExistingTasks: 27,
 };
 
 function collision() {
-  const error = new Error("Rename workstream: that name is already in use in this chapter");
+  const error = new Error("Rename workstream: that name is already in use in this campaign");
   error.code = "23505";
   return error;
 }
@@ -224,7 +231,10 @@ function renderPanel(overrides = {}) {
     onClose: vi.fn(),
     onRename: vi.fn(async () => ({ id: "w-evnts", name: "renamed", movedTasks: 14 })),
     onPreviewMerge: vi.fn(async () => structuredClone(PREVIEW)),
-    onMerge: vi.fn(async () => ({ targetId: "w-events", targetName: "Events", removedName: "Evnts", movedTasks: 14 })),
+    onMerge: vi.fn(async () => ({ targetId: "w-events", targetName: "Meetings", removedName: "Evnts", movedTasks: 14 })),
+    onArchive: vi.fn(async (id) => ({ id, archived: true })),
+    onListArchive: vi.fn(async () => ({ rows: [], hasMore: false })),
+    onRestore: vi.fn(async (id) => ({ id, restored: true })),
     ...overrides,
   };
   render(<WorkstreamSettings {...props} />);
@@ -237,6 +247,25 @@ async function renameEvntsTo(name) {
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
 }
 
+it.each([
+  ["en", "0 tasks", "1 task", "2 tasks"],
+  ["es", "0 tareas", "1 tarea", "2 tareas"],
+])("uses the singular for a workstream with one task (%s)", (lang, none, one, many) => {
+  renderPanel({
+    t: (key, vars) => translate(lang, key, vars),
+    tasks: [
+      { id: "single", workstream: "Meetings", status: "backlog" },
+      { id: "first", workstream: "Evnts", status: "backlog" },
+      { id: "second", workstream: "Evnts", status: "done" },
+    ],
+  });
+
+  for (const [name, count] of [["Empty", none], ["Meetings", one], ["Evnts", many]]) {
+    const row = screen.getByText(name).closest(".workstream-row");
+    expect(within(row).getByText(count)).toBeVisible();
+  }
+});
+
 describe("rename", () => {
   it("keeps Save name focused while the rename is saved, and renames once (record 8435)", async () => {
     const props = renderPanel();
@@ -248,7 +277,7 @@ describe("rename", () => {
 
   it("lists each workstream with its live board count and renames in place", async () => {
     const props = renderPanel();
-    expect(screen.getByText("Events").closest(".workstream-row")).toHaveTextContent("27 tasks");
+    expect(screen.getByText("Meetings").closest(".workstream-row")).toHaveTextContent("27 tasks");
     expect(screen.getByText("Evnts").closest(".workstream-row")).toHaveTextContent("14 tasks");
     expect(screen.getByText("Empty").closest(".workstream-row")).toHaveTextContent("0 tasks");
 
@@ -258,20 +287,38 @@ describe("rename", () => {
 
   it("surfaces a collision as the merge offer, not an error", async () => {
     const props = renderPanel({ onRename: vi.fn(async () => { throw collision(); }) });
-    await renameEvntsTo("Events");
+    await renameEvntsTo("Meetings");
 
     // The offer states what exists, what would move, and offers the review.
-    expect(await screen.findByText('"Events" already exists.')).toBeInTheDocument();
+    expect(await screen.findByText('"Meetings" already exists.')).toBeInTheDocument();
     expect(screen.getByText(/would move 14 tasks/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review the merge" })).toBeInTheDocument();
     // Built from the server preview, never from a client-side count.
     expect(props.onPreviewMerge).toHaveBeenCalledWith("w-evnts", "w-events");
   });
+
+  // Ledger 1136: archived workstreams keep their names, so a collision with no
+  // active namesake is an archived one. Say so and point to its list, not
+  // "already exists" for a workstream the panel does not show.
+  it.each([
+    ["en", '"Housing" is the name of an archived workstream. Restore it from Archived workstreams, or choose another name.'],
+    ["es", '"Housing" es el nombre de un frente de trabajo archivado. Restáuralo desde Frentes de trabajo archivados o elige otro nombre.'],
+  ])("names an archived workstream's hold on the name and points to Archived workstreams (%s)", async (lang, message) => {
+    const tr = (key, vars) => translate(lang, key, vars);
+    const props = renderPanel({ t: tr, onRename: vi.fn(async () => { throw collision(); }) });
+    fireEvent.click(screen.getByRole("button", { name: tr("tasks.workstreamRenameAction", { name: "Evnts" }) }));
+    fireEvent.change(screen.getByLabelText(tr("tasks.workstreamName")), { target: { value: "Housing" } });
+    fireEvent.click(screen.getByRole("button", { name: tr("tasks.workstreamSave") }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(props.onPreviewMerge).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: tr("tasks.workstreamArchiveList") })).toBeInTheDocument();
+  });
 });
 
 describe("the merge dialog", () => {
   async function openMergeDialog(props) {
-    await renameEvntsTo("Events");
+    await renameEvntsTo("Meetings");
     fireEvent.click(await screen.findByRole("button", { name: "Review the merge" }));
     await waitFor(() => expect(props.onPreviewMerge).toHaveBeenCalledTimes(2));
   }
@@ -280,7 +327,7 @@ describe("the merge dialog", () => {
   it("keeps Merge into Events focused while the merge runs, and merges once", async () => {
     const props = renderPanel({ onRename: vi.fn(async () => { throw collision(); }) });
     await openMergeDialog(props);
-    await expectHeldWriteFocus(props.onMerge, screen.getByRole("button", { name: "Merge into Events" }));
+    await expectHeldWriteFocus(props.onMerge, screen.getByRole("button", { name: "Merge into Meetings" }));
     await waitFor(() => expect(props.onMerge).toHaveBeenCalledTimes(1));
   });
 
@@ -288,29 +335,29 @@ describe("the merge dialog", () => {
     const props = renderPanel({ onRename: vi.fn(async () => { throw collision(); }) });
     await openMergeDialog(props);
 
-    expect(screen.getByText('Merge "Evnts" into "Events"?')).toBeInTheDocument();
-    expect(screen.getByText(/14 tasks move to Events/)).toBeInTheDocument();
+    expect(screen.getByText('Merge "Evnts" into "Meetings"?')).toBeInTheDocument();
+    expect(screen.getByText(/14 tasks move to Meetings/)).toBeInTheDocument();
     // The finished count is called out separately — it rewrites history.
     expect(screen.getByText(/9 of them are finished/)).toBeInTheDocument();
-    expect(screen.getByText("Events currently has 27 tasks.")).toBeInTheDocument();
+    expect(screen.getByText("Meetings currently has 27 tasks.")).toBeInTheDocument();
     // Said once, and meant.
     expect(screen.getAllByText("This cannot be undone.")).toHaveLength(1);
 
     const footer = document.querySelector(".workstream-merge footer");
     const buttons = within(footer).getAllByRole("button");
     expect(buttons[0]).toHaveTextContent("Keep them separate");
-    expect(buttons[1]).toHaveTextContent("Merge into Events");
+    expect(buttons[1]).toHaveTextContent("Merge into Meetings");
 
     // Keeping them separate is a decision, not a cancel-shaped merge.
     fireEvent.click(buttons[0]);
     expect(props.onMerge).not.toHaveBeenCalled();
-    expect(screen.queryByText('Merge "Evnts" into "Events"?')).not.toBeInTheDocument();
+    expect(screen.queryByText('Merge "Evnts" into "Meetings"?')).not.toBeInTheDocument();
   });
 
   it("passes the preview's count back as optimistic concurrency", async () => {
     const props = renderPanel({ onRename: vi.fn(async () => { throw collision(); }) });
     await openMergeDialog(props);
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
     await waitFor(() => expect(props.onMerge).toHaveBeenCalledWith("w-evnts", "w-events", 14));
   });
 
@@ -324,22 +371,22 @@ describe("the merge dialog", () => {
         .mockRejectedValueOnce(new Error("nope")),
     });
     await openMergeDialog(props);
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
 
     expect(await screen.findByText("This changed while you were looking at it. Review the merge again.")).toBeInTheDocument();
     // The dialog re-read the preview rather than trusting the one on screen.
     expect(props.onPreviewMerge).toHaveBeenCalledTimes(3);
-    expect(screen.getByText('Merge "Evnts" into "Events"?')).toBeInTheDocument();
+    expect(screen.getByText('Merge "Evnts" into "Meetings"?')).toBeInTheDocument();
     // The stale-preview copy is the only alert — do not also paint the merge failure.
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.queryByText(t("tasks.errorMerge"))).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(t("tasks.errorMerge"));
-    expect(screen.getByText('Merge "Evnts" into "Events"?')).toBeInTheDocument();
+    expect(screen.getByText('Merge "Evnts" into "Meetings"?')).toBeInTheDocument();
     expect(screen.queryByText(t("tasks.mergeStale"))).not.toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Merge into Events" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Merge into Meetings" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Keep them separate" })).toBeEnabled();
   });
 
@@ -352,28 +399,28 @@ describe("the merge dialog", () => {
         .mockImplementationOnce(() => new Promise((resolve) => { releaseRetry = resolve; })),
     });
     await openMergeDialog(props);
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
 
-    expect(await screen.findByText('Merge "Evnts" into "Events"?')).toBeInTheDocument();
+    expect(await screen.findByText('Merge "Evnts" into "Meetings"?')).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toHaveTextContent(t("tasks.errorMerge"));
-    expect(screen.getByRole("button", { name: "Merge into Events" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Merge into Meetings" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Keep them separate" })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
     await waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
-    expect(screen.getByText('Merge "Evnts" into "Events"?')).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Merge into Events" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText('Merge "Evnts" into "Meetings"?')).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge into Meetings" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Keep them separate" })).toHaveAttribute("aria-disabled", "true");
     // ...and both refuse a click while the retry runs.
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
     fireEvent.click(screen.getByRole("button", { name: "Keep them separate" }));
     expect(props.onMerge).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('Merge "Evnts" into "Events"?')).toBeInTheDocument();
-    releaseRetry({ targetId: "w-events", targetName: "Events", removedName: "Evnts", movedTasks: 14 });
+    expect(screen.getByText('Merge "Evnts" into "Meetings"?')).toBeInTheDocument();
+    releaseRetry({ targetId: "w-events", targetName: "Meetings", removedName: "Evnts", movedTasks: 14 });
     await waitFor(() => {
-      expect(screen.queryByText('Merge "Evnts" into "Events"?')).not.toBeInTheDocument();
+      expect(screen.queryByText('Merge "Evnts" into "Meetings"?')).not.toBeInTheDocument();
     });
   });
 });
@@ -394,7 +441,7 @@ describe("the failure each action reports", () => {
       onRename: vi.fn(async () => { throw collision(); }),
       onPreviewMerge: vi.fn(async () => { throw new Error("nope"); }),
     });
-    await renameEvntsTo("Events");
+    await renameEvntsTo("Meetings");
 
     // The rename is finished — the name exists. What the steward is now being
     // offered, and what failed, is the merge.
@@ -410,7 +457,7 @@ describe("the failure each action reports", () => {
         .mockImplementationOnce(async () => structuredClone(PREVIEW))
         .mockImplementationOnce(async () => { throw new Error("nope"); }),
     });
-    await renameEvntsTo("Events");
+    await renameEvntsTo("Meetings");
     fireEvent.click(await screen.findByRole("button", { name: "Review the merge" }));
     await waitFor(() => expect(props.onPreviewMerge).toHaveBeenCalledTimes(2));
 
@@ -420,22 +467,20 @@ describe("the failure each action reports", () => {
     expect(screen.queryByText(t("tasks.errorRename"))).not.toBeInTheDocument();
   });
 
-  it("says the removal failed when the zero-move merge behind Remove fails", async () => {
-    renderPanel({ onMerge: vi.fn(async () => { throw new Error("nope"); }) });
+  it("says the archive failed when the write fails", async () => {
+    renderPanel({ onArchive: vi.fn(async () => { throw new Error("nope"); }) });
     const row = screen.getByText("Empty").closest(".workstream-row");
-    fireEvent.click(within(row).getByRole("button", { name: "Remove Empty" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Archive Empty" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
 
-    // The server path is a merge; the steward asked to remove. The copy
-    // follows the steward, and is neither the rename nor the merge sentence.
-    expect(await screen.findByRole("alert")).toHaveTextContent(t("tasks.errorRemove"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("tasks.workstreamArchiveError"));
     expect(screen.queryByText(t("tasks.errorRename"))).not.toBeInTheDocument();
     expect(screen.queryByText(t("tasks.errorMerge"))).not.toBeInTheDocument();
   });
 
-  it("gives rename, merge and removal three distinct sentences in both catalogues", () => {
+  it("gives rename, merge and archive three distinct sentences in both catalogues", () => {
     for (const lang of ["en", "es"]) {
-      const keys = ["tasks.errorRename", "tasks.errorMerge", "tasks.errorRemove"];
+      const keys = ["tasks.errorRename", "tasks.errorMerge", "tasks.workstreamArchiveError"];
       const said = keys.map((key) => translate(lang, key));
       expect(said.every((line) => typeof line === "string" && line.length > 0)).toBe(true);
       expect(new Set(said).size).toBe(3);
@@ -446,31 +491,55 @@ describe("the failure each action reports", () => {
 });
 
 describe("edge states", () => {
-  it("offers Remove, not merge, for a workstream with nothing on the board", async () => {
+  it("archives an empty workstream without invoking merge", async () => {
     const props = renderPanel();
     const row = screen.getByText("Empty").closest(".workstream-row");
-    fireEvent.click(within(row).getByRole("button", { name: "Remove Empty" }));
-    expect(screen.getByText('Nothing on the board uses "Empty". Removing it moves no tasks.')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Archive Empty" }));
+    expect(screen.getByText('Hide "Empty" from the board? You can restore it from Archived workstreams. Restoring one of its tasks also brings the workstream back.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    // Removal is the merge that moves nothing — previewed and counted the
-    // same way, with an expected count of zero.
-    await waitFor(() => expect(props.onMerge).toHaveBeenCalledWith("w-empty", "w-events", 0));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(props.onArchive).toHaveBeenCalledWith("w-empty"));
+    expect(props.onMerge).not.toHaveBeenCalled();
   });
 
   it("keeps the last workstream un-mergeable — every card must name one", () => {
-    renderPanel({ workstreams: [{ id: "w-events", name: "Events" }], tasks: [] });
+    renderPanel({ workstreams: [{ id: "w-events", name: "Meetings" }], tasks: [] });
     expect(screen.getByText("A campaign needs at least one workstream.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Archive / })).not.toBeInTheDocument();
+  });
+
+  it("explains why the default workstream stays active even when empty", () => {
+    renderPanel({ workstreams: [...ENTITIES, { id: "w-general", name: "General" }], tasks: [] });
+    const row = screen.getByText("General").closest(".workstream-row");
+    expect(within(row).getByText("General stays active for new tasks.")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Archive General" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the last loaded cursor after restoring its workstream", async () => {
+    const first = { id: "w-archive-first", name: "Earlier" };
+    const next = { id: "w-archive-next", name: "Later" };
+    const props = renderPanel({
+      onListArchive: vi.fn()
+        .mockResolvedValueOnce({ rows: [first], hasMore: true })
+        .mockResolvedValueOnce({ rows: [next], hasMore: false }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Archived workstreams" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Earlier" }));
+    await waitFor(() => expect(screen.queryByText("Earlier")).not.toBeInTheDocument());
+    expect(props.onRestore).toHaveBeenCalledWith(first.id);
+    expect(screen.getByRole("heading", { name: "Archived workstreams" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("button", { name: "Restore Later" })).toBeInTheDocument();
+    expect(props.onListArchive).toHaveBeenLastCalledWith(first);
   });
 });
 
 describe("row action names", () => {
-  // A row action that only ever says "Remove" reads as one of N identical
+  // A row action that only ever says "Archive" reads as one of N identical
   // buttons in a screen reader's element list: the name has to carry the
   // workstream it acts on. The visible word stays inside the spoken name so
   // speech input still reaches it (WCAG 2.5.3).
-  it("names the workstream in every rename and remove trigger", () => {
+  it("names the workstream in every rename and archive trigger", () => {
     renderPanel({ tasks: [] });
 
     const names = [...document.querySelectorAll(".workstream-row__actions button")]
@@ -480,20 +549,20 @@ describe("row action names", () => {
 
     for (const entity of ENTITIES) {
       expect(screen.getByRole("button", { name: `Rename ${entity.name}` })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: `Remove ${entity.name}` })).toHaveTextContent(t("tasks.workstreamRemove"));
+      expect(screen.getByRole("button", { name: `Archive ${entity.name}` })).toHaveTextContent(t("tasks.workstreamArchive"));
     }
   });
 
-  it("keeps the confirm dialog's Remove button undisambiguated — its body already names the workstream", () => {
+  it("keeps the confirm dialog's Archive button undisambiguated — its body already names the workstream", () => {
     renderPanel();
     const row = screen.getByText("Empty").closest(".workstream-row");
-    fireEvent.click(within(row).getByRole("button", { name: "Remove Empty" }));
-    expect(screen.getByRole("button", { name: t("tasks.workstreamRemove") })).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Archive Empty" }));
+    expect(screen.getByRole("button", { name: t("tasks.workstreamArchive") })).toBeInTheDocument();
   });
 
   it("keeps the visible label inside the Spanish name too", () => {
-    expect(translate("es", "tasks.workstreamRemoveAction", { name: "Vivienda" }))
-      .toContain(translate("es", "tasks.workstreamRemove"));
+    expect(translate("es", "tasks.workstreamArchiveAction", { name: "Vivienda" }))
+      .toContain(translate("es", "tasks.workstreamArchive"));
   });
 });
 
@@ -519,7 +588,7 @@ describe("panel keyboard focus", () => {
 
   it("returns focus to the row rename trigger after a merge keep", async () => {
     const props = renderPanel({ onRename: vi.fn(async () => { throw collision(); }) });
-    await renameEvntsTo("Events");
+    await renameEvntsTo("Meetings");
     fireEvent.click(await screen.findByRole("button", { name: "Review the merge" }));
     await waitFor(() => expect(props.onPreviewMerge).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "Keep them separate" })).toHaveFocus();
@@ -529,24 +598,24 @@ describe("panel keyboard focus", () => {
     expect(screen.getByRole("button", { name: "Rename Evnts" })).toHaveFocus();
   });
 
-  it("returns focus to the row remove trigger after a removal keep", () => {
+  it("returns focus to the row archive trigger after cancelling", () => {
     renderPanel();
     const row = screen.getByText("Empty").closest(".workstream-row");
-    fireEvent.click(within(row).getByRole("button", { name: "Remove Empty" }));
-    expect(screen.getByRole("button", { name: "Keep them separate" })).toHaveFocus();
+    fireEvent.click(within(row).getByRole("button", { name: "Archive Empty" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
 
-    fireEvent.click(screen.getByRole("button", { name: "Keep them separate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expectFocusInsideDialog();
-    expect(within(screen.getByText("Empty").closest(".workstream-row")).getByRole("button", { name: "Remove Empty" })).toHaveFocus();
+    expect(within(screen.getByText("Empty").closest(".workstream-row")).getByRole("button", { name: "Archive Empty" })).toHaveFocus();
   });
 
   it("restores to the heading after a merge succeeds, not the row about to vanish", async () => {
     const props = renderPanel({ onRename: vi.fn(async () => { throw collision(); }) });
-    await renameEvntsTo("Events");
+    await renameEvntsTo("Meetings");
     fireEvent.click(await screen.findByRole("button", { name: "Review the merge" }));
     await waitFor(() => expect(props.onPreviewMerge).toHaveBeenCalledTimes(2));
 
-    fireEvent.click(screen.getByRole("button", { name: "Merge into Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into Meetings" }));
     await waitFor(() => expect(props.onMerge).toHaveBeenCalledWith("w-evnts", "w-events", 14));
     // The parent has not reconciled yet, so the merged-away row is still on
     // screen. Focus must not land on it — it disappears on the refresh.

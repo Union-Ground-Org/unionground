@@ -52,8 +52,8 @@ export function UnitWorkflowChoice({ workflow, pending = false }) {
       {context.units.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
     </BusySelect></label>}
     {context && Boolean(workflow.offset || context.nextUnitOffset) && <div>
-      <BusyButton type="button" pending={pending} disabled={!workflow.offset} onClick={() => workflow.page(Math.max(0, workflow.offset - 30))}>{t("unitSettings.previous")}</BusyButton>
-      <BusyButton type="button" pending={pending} disabled={context.nextUnitOffset == null} onClick={() => workflow.page(context.nextUnitOffset)}>{t("unitSettings.next")}</BusyButton>
+      <BusyButton type="button" pending={pending} disabled={!workflow.offset} disabledReason={t("unitSettings.firstUnits")} onClick={() => workflow.page(Math.max(0, workflow.offset - 30))}>{t("unitSettings.previous")}</BusyButton>
+      <BusyButton type="button" pending={pending} disabled={context.nextUnitOffset == null} disabledReason={t("unitSettings.lastUnits")} onClick={() => workflow.page(context.nextUnitOffset)}>{t("unitSettings.next")}</BusyButton>
     </div>}
     {context && !context.needsChoice && <p>{context.unitId ? context.unitName || context.units.find((unit) => unit.id === context.unitId)?.name : t("unitSettings.chapter")}</p>}
   </div>;

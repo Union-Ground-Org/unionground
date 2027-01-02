@@ -2,6 +2,7 @@
 // REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001 (CR-090): organization OAuth,
 // the scheduled copy job and the administrator status route.
 import { createHash } from "node:crypto";
+import { waitUntil } from "@vercel/functions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import handler from "../api/google-activations.js";
 import { unauthenticatedCronTickHeaders, vercelCronTickHeaders } from "./helpers/vercelCronTick.js";
@@ -16,6 +17,8 @@ import {
   runOrganizationCalendarPush,
 } from "../api/_lib/organizationCalendar.js";
 import { PORTAL_HOST, PORTAL_ORIGIN, SUPABASE_ORIGIN } from "./helpers/fictional-provider.js";
+
+vi.mock("@vercel/functions", () => ({ waitUntil: vi.fn() }));
 
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
 
@@ -57,6 +60,147 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetcher);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("Google activations scheduled alerts", () => {
+  const hook = "https://hooks.slack.com/services/fixture/private/operator";
+  const cron = { method: "GET", headers: vercelCronTickHeaders(cronSecret, "*/15 * * * *") };
+  const privateOrg = "private-organization";
+  const privateEmail = "private-operator@example.test";
+  const privateToken = "private-refresh-token";
+  const runWrites = () => fetcher.mock.calls
+    .filter(([url]) => String(url).endsWith("record_google_activations_run"))
+    .map(([, init]) => JSON.parse(init.body));
+  const alertCalls = () => fetcher.mock.calls.filter(([url]) => String(url) === hook);
+  const flushAlerts = () => Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+  beforeEach(() => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("UG_ALERTS_SLACK_WEBHOOK_URL", hook);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    waitUntil.mockClear();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["backend unavailable", 15, 503, { ok: false, error: "not-configured" }, "backend is unavailable"],
+    ["work list unavailable", 16, 502, { ok: false, error: "work-list-unavailable" }, "could not list"],
+    ["token refresh failure", 17, 207, { ok: false, tokenFailures: 1, failed: 0 }, "incomplete work"],
+    ["calendar push failure", 18, 207, { ok: false, tokenFailures: 0, failed: 1 }, "incomplete work"],
+    ["unreadable work list", 19, 502, { ok: false, error: "work-list-unavailable" }, "could not list"],
+    ["run status write failure", 20, 207, { ok: false, upserted: 1, failed: 0, runStatusFailures: 1 }, "incomplete work"],
+  ])("alerts for %s without including provider or organization details", async (failure, hour, statusCode, body, reason) => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 3, hour)));
+    if (failure === "backend unavailable") vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    const operation = {
+      op: "upsert", eventId: "private-event", calendarId: privateEmail, googleEventId: "private-google-event", contentHash: "private-content",
+      event: { title: "Private event", startsAt: "2026-12-04T12:00:00Z", endsAt: "2026-12-04T13:00:00Z" },
+    };
+    fetcher.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === hook || path.endsWith("record_google_activations_run")) return reply(true);
+      if (path.endsWith("list_organization_calendar_push_work")) {
+        if (failure === "work list unavailable") return reply({ message: privateEmail }, 503);
+        if (failure === "unreadable work list") return reply({ message: privateEmail });
+        return reply([{ organizationId: privateOrg, operations: [operation] }]);
+      }
+      if (path.endsWith("read_organization_calendar_refresh_token")) return reply({ refreshToken: privateToken });
+      if (path === "https://oauth2.googleapis.com/token") {
+        return failure === "token refresh failure" ? reply({ error: "server_error", message: privateEmail }, 503) : reply({ access_token: "private-access-token" });
+      }
+      if (path.startsWith("https://www.googleapis.com/calendar/")) {
+        return failure === "run status write failure" ? reply({ id: "private-google-event" }) : reply({ message: privateEmail }, 503);
+      }
+      if (path.endsWith("record_organization_calendar_push_run") && failure === "run status write failure") {
+        return reply({ message: privateEmail }, 503);
+      }
+      if (/record_organization_calendar_push_(run|result)$/.test(path)) return reply(undefined, 204);
+      throw new Error("Unexpected external request");
+    });
+    const result = await invoke(cron);
+    expect(result).toMatchObject({ statusCode, body });
+    const writes = runWrites();
+    expect(writes).toEqual(failure === "backend unavailable" ? [] : [
+      { p_run_id: expect.stringMatching(/^[a-f0-9-]{36}$/), p_status: "in_progress" },
+      { p_run_id: writes[0]?.p_run_id, p_status: "failed" },
+    ]);
+    if (writes.length) expect(JSON.stringify(result.body)).not.toContain(writes[0].p_run_id);
+    if (failure === "calendar push failure") {
+      expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/events\/private-google-event$/), expect.objectContaining({ method: "PUT" }));
+    }
+    await flushAlerts();
+    expect(alertCalls()).toHaveLength(1);
+    const [, options] = alertCalls()[0];
+    const text = JSON.parse(options.body).text;
+    expect(text).toContain("job: google-activations");
+    expect(text).toContain(reason);
+    expect(text).not.toMatch(/private-|Private event|googleapis|server_error/);
+  });
+
+  it("keeps refused, manual, preview, idle and unset runs and OAuth callbacks quiet", async () => {
+    let listReply = reply({ message: privateEmail }, 503);
+    fetcher.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === hook || path.endsWith("record_google_activations_run")) return reply(true);
+      if (path.endsWith("list_organization_calendar_push_work")) return listReply;
+      throw new Error("Unexpected external request");
+    });
+    expect(await invoke({ ...cron, headers: { authorization: "Bearer wrong" } })).toMatchObject({ statusCode: 401 });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await invoke({ method: "POST", query: { action: "calendar-sync" }, headers: cron.headers })).toMatchObject({ statusCode: 502 });
+    expect(await invoke({ method: "GET", query: { action: "calendar-callback", error: "access_denied" } })).toMatchObject({ statusCode: 302 });
+    vi.stubEnv("VERCEL_ENV", "preview");
+    expect(await invoke(cron)).toMatchObject({ statusCode: 502 });
+    expect(runWrites()).toEqual([]);
+    vi.stubEnv("VERCEL_ENV", "production");
+    listReply = reply([]);
+    expect(await invoke(cron)).toMatchObject({ statusCode: 200, body: { ok: true, organizations: 0 } });
+    vi.stubEnv("GOOGLE_ORG_CALENDAR_CLIENT_ID", "");
+    expect(await invoke(cron)).toMatchObject({ statusCode: 200, body: { skipped: "activation_unset" } });
+    const writes = runWrites();
+    expect(writes).toHaveLength(4);
+    expect(writes[1]).toEqual({ p_run_id: writes[0].p_run_id, p_status: "completed" });
+    expect(writes[3]).toEqual({ p_run_id: writes[2].p_run_id, p_status: "completed" });
+    expect(writes[2].p_run_id).not.toBe(writes[0].p_run_id);
+    expect(writes[0].p_status).toBe("in_progress");
+    expect(writes[2].p_status).toBe("in_progress");
+    await flushAlerts();
+    expect(alertCalls()).toHaveLength(0);
+  });
+
+  it("keeps a healthy response and alerts when the durable terminal write is unconfirmed", async () => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 4, 21)));
+    fetcher.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path === hook) return reply(true);
+      if (path.endsWith("list_organization_calendar_push_work")) return reply([]);
+      if (path.endsWith("record_google_activations_run")) return reply(JSON.parse(init.body).p_status === "in_progress");
+      throw new Error("Unexpected external request");
+    });
+    expect(await invoke(cron)).toMatchObject({ statusCode: 200, body: { ok: true, organizations: 0 } });
+    await flushAlerts();
+    expect(alertCalls()).toHaveLength(1);
+    expect(JSON.parse(alertCalls()[0][1].body).text).toContain("run record could not be confirmed");
+  });
+
+  it.each([
+    ["PGRST202", 18, true],
+    ["PGRST123", 19, false],
+  ])("degrades without blocking the push on a recorder 404 %s", async (code, hour, absent) => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 5, hour)));
+    fetcher.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === hook) return reply(true);
+      if (path.endsWith("list_organization_calendar_push_work")) return reply([]);
+      if (path.endsWith("record_google_activations_run")) return reply({ code }, 404);
+      throw new Error("Unexpected external request");
+    });
+    expect(await invoke(cron)).toMatchObject({ statusCode: 200, body: { ok: true, organizations: 0 } });
+    expect(runWrites().map(({ p_status }) => p_status)).toEqual(absent ? ["in_progress"] : ["in_progress", "completed"]);
+    await flushAlerts();
+    expect(alertCalls()).toHaveLength(absent ? 0 : 1);
+  });
+});
 
 describe("configuration", () => {
   it("is unset without a client id, a real secret and an https redirect", () => {
@@ -201,7 +345,7 @@ describe("calendar operations", () => {
       return JSON.parse(options.body).extendedProperties.private.unionGroundEventId === "evt-2" ? reply({}, 500) : reply({ id: JSON.parse(options.body).id });
     });
     const summary = await runOrganizationCalendarPush({ service, config, fetchImpl: local });
-    expect(summary).toEqual({ organizations: 3, upserted: 1, deleted: 1, failed: 1, tokenFailures: 2, skippedBudget: 0 });
+    expect(summary).toEqual({ organizations: 3, upserted: 1, deleted: 1, failed: 1, tokenFailures: 2, runStatusFailures: 0, skippedBudget: 0 });
     const results = calls.filter(([name]) => name === "record_organization_calendar_push_result").map(([, args]) => [args.p_event_id, args.p_outcome, args.p_error_code]);
     expect(results).toEqual([["evt-1", "upserted", null], ["evt-2", "failed", "calendar_unavailable"], ["evt-3", "deleted", null]]);
     const runs = calls.filter(([name]) => name === "record_organization_calendar_push_run").map(([, args]) => [args.p_organization_id, args.p_status, args.p_error_code]);

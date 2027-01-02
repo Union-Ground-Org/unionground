@@ -1,0 +1,181 @@
+.sg-app[data-fern-layout] [data-fern-admin-tool] {
+  --fern-admin-gutter: clamp(12px, 2.5vw, 28px);
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] > .phead {
+  position: relative;
+  inset-block-start: auto;
+  align-items: center;
+  margin: var(--fern-admin-gutter) var(--fern-admin-gutter) 0;
+  padding: clamp(16px, 3vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .phead__title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.phead__eyebrow, .phead__sub) {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .phead__btn {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-corner-control);
+  color: var(--sg-light-brand-deep);
+  background: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .phead__btn:focus-visible {
+  outline: 3px solid var(--sg-light-brand-tint-2);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] > .xus-body {
+  min-width: 0;
+  padding-inline: var(--fern-admin-gutter);
+  gap: clamp(14px, 2vw, 22px);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-card, .state-block, .xus-sechead) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-sechead {
+  padding: 16px 20px;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-cardhead {
+  gap: 12px;
+  padding: clamp(14px, 2vw, 22px);
+  border-radius: var(--sg-radius-card) var(--sg-radius-card) 0 0;
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-cardttl {
+  color: var(--sg-light-ink);
+  font-size: clamp(17px, 2vw, 22px);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-glyph {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-row, .xus-arow, .xus-erow) {
+  min-width: 0;
+  margin: 10px clamp(10px, 1.5vw, 16px);
+  padding: clamp(10px, 1.4vw, 16px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-lg);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-av {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-name, .xus-atext) {
+  font-size: 14px;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-meta, .xus-cardsub, .xus-secsub, .xus-atime) {
+  color: var(--sg-light-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-eyebrow, .xus-chip, .xus-badge, .xus-atime) {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-chip, .xus-badge, .xus-btn) {
+  max-width: 100%;
+  border-radius: var(--sg-radius-pill);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Pill buttons and tabs are the workspace layout's own shape; in this theme they take the 10px
+   control corner. */
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-btn {
+  border-radius: var(--sg-corner-control);
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-btn {
+  min-height: 48px;
+}
+
+/* In a setting row a value, its chip and its
+   buttons keep one line ("Sav / e" and a three-line chip were the result of
+   letting them break anywhere); the row wraps them instead. */
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-config-control :is(.xus-chip, .xus-btn) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-admin-tool] .xus-input {
+  max-width: 100%;
+  border-color: var(--sg-light-line-strong);
+}
+
+/* Outrank the alternate shell's input halo even when its adapter loads last. */
+.sg-app[data-fern-layout] .xus-plane[data-fern-admin-tool] :is(.xus-btn, .xus-input, .xus-role-remove, .state-block__action, .xus-action-menu > summary, .workspace-list-pager > button):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+@media (max-width: 540px) {
+  .sg-app[data-fern-layout] [data-fern-admin-tool] .xus-searchrow > .xus-field {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .sg-app[data-fern-layout] [data-fern-admin-tool] .xus-searchrow .xus-field > .xus-input {
+    min-width: 0;
+  }
+
+  .sg-app[data-fern-layout] [data-fern-admin-tool] :is(.xus-config-control, .xus-rowact) {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-admin-tool] .xus-body :is(.xus-card, .xus-sec) {
+    animation: fern-admin-rise 240ms ease-out backwards;
+  }
+}
+
+@keyframes fern-admin-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}

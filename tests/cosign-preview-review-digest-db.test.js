@@ -58,7 +58,7 @@ describe("respond_to_cosign compares the previewed version (static)", () => {
     const preview = migration.slice(migration.indexOf("create or replace function public.cosign_invite_preview("), migration.indexOf("drop function public.respond_to_cosign("));
     expect(preview.indexOf("private.member_pin_require_full_session()")).toBeLessThan(preview.indexOf("private.mfa_satisfied()"));
     expect(preview.indexOf("private.mfa_satisfied()")).toBeLessThan(preview.indexOf("from public.member_form_cosigners"));
-    // The digest is read in the same statement as the answers (gate stage 173, r1s1 and r2s1).
+    // The digest is read in the same statement as the answers.
     expect(preview).toMatch(/select f\.user_id, f\.template_key, f\.answers,\s+private\.form_content_digest\(f\.id\) as content_digest\s+into frec/);
     expect(preview).toContain("'reviewDigest', private.cosign_review_digest(inv.id, frec.content_digest)");
     expect(preview.match(/form_content_digest/g)).toHaveLength(1);
@@ -267,7 +267,7 @@ live("respond_to_cosign compares the previewed version on a disposable database"
   });
 
   it("pairs the summary with the digest of its own version when a save commits while the preview runs", async () => {
-    // Gate stage 173 (r1s1, r2s1): the preview read the answers and the digest
+    // The preview read the answers and the digest
     // in two statements, so a save committed between them returned summary A
     // with the digest of version B. Another session holds the member profiles
     // table, which the preview reads after the answers, so the preview stops

@@ -205,6 +205,8 @@ const TOKEN_BY_PRIVATE_FILE_CODE = Object.freeze({
   unavailable: "unavailable",
 });
 
+const ARCHIVED_LIMIT = /attachment limit reached \(max 60 including archived files\)/u;
+
 const TOKEN_BY_DETAILS = Object.freeze({
   private_file_rejected: "rejected",
   private_file_invalid_format: "unsupportedExtension",
@@ -214,6 +216,7 @@ const TOKEN_BY_DETAILS = Object.freeze({
   private_file_stale: "stale",
   private_file_unavailable: "unavailable",
   private_file_unsupported_format: "unsupportedFormat",
+  form_file_registration_unconfirmed: "registrationUnconfirmed",
 });
 
 /**
@@ -237,6 +240,9 @@ export function uploadErrorToken(error) {
   if (typeof details === "string" && Object.hasOwn(TOKEN_BY_DETAILS, details)) {
     return TOKEN_BY_DETAILS[details];
   }
+  // A form at its 60-file bound, archived files included, is told so
+  // and pointed to its archived files, where Delete for good frees a place.
+  if (error?.code === "22023" && ARCHIVED_LIMIT.test(String(error?.message ?? ""))) return "archivedLimit";
   return "unavailable";
 }
 
@@ -272,16 +278,19 @@ export const EVIDENCE_UPLOAD_COPY = Object.freeze({
     "evidenceUpload.stage.preparing": "Reading this file…",
     "evidenceUpload.stage.converting": "Converting this photo to JPEG…",
     "evidenceUpload.stage.staged": "Ready. Nothing is sent until you choose Upload.",
+    "evidenceUpload.stage.stagedPractice": "Ready to practice the upload.",
     "evidenceUpload.stage.uploading": "Uploading…",
     "evidenceUpload.stage.checking": "Checking this file for safety…",
     "evidenceUpload.stage.confirming": "Attaching this file…",
     "evidenceUpload.stage.done": "Attached.",
+    "evidenceUpload.practice": "This upload is practice. The demo will not keep your file.",
     "evidenceUpload.nameLabel": "File name",
     "evidenceUpload.nameHelp": "The {extension} extension is kept automatically.",
     "evidenceUpload.finalName": "Will be attached as",
     "evidenceUpload.upload": "Upload",
     "evidenceUpload.retry": "Try again",
     "evidenceUpload.reconcile": "Check upload status",
+    "evidenceUpload.error.registrationUnconfirmed": "We could not confirm the attachment. Choose “Check upload status” to check the first attempt before sending the file.",
     "evidenceUpload.error.reconcile": "The previous upload still needs confirmation. Check its status to finish the same upload. Clearing this selection does not cancel that upload.",
     "evidenceUpload.cancel": "Cancel",
     "evidenceUpload.size.kb": "{kilobytes} KiB",
@@ -297,9 +306,10 @@ export const EVIDENCE_UPLOAD_COPY = Object.freeze({
     "evidenceUpload.error.unsupportedFormat": "This browser cannot convert that photo. Save it as JPEG or PNG, then attach it.",
     "evidenceUpload.error.rejected": "This file was rejected by the safety check and was not attached.",
     "evidenceUpload.error.pendingCheck": "The safety check did not finish, so this file was not attached. Try again. Your file and name are still here.",
-    "evidenceUpload.error.rateLimited": "You have reached the hourly limit of 20 file checks. Try again later. Your file and name are still here.",
+    "evidenceUpload.error.rateLimited": "You have reached the limit for file checks: 20 an hour and 100 a day. Try again later. Your file and name are still here.",
     "evidenceUpload.error.stale": "This file needs a fresh safety check. Your file and name are still here — try again.",
     "evidenceUpload.error.unavailable": "This file could not be attached right now. Your file and name are still here — try again.",
+    "evidenceUpload.error.archivedLimit": "Attachment limit reached (max 60 including archived files). Open Archived files below and delete one for good to add this file. Your file and name are still here.",
     "evidenceUpload.permanent": "Trying again with this file will give the same answer. Choose a different file.",
   },
   es: {
@@ -313,16 +323,19 @@ export const EVIDENCE_UPLOAD_COPY = Object.freeze({
     "evidenceUpload.stage.preparing": "Leyendo este archivo…",
     "evidenceUpload.stage.converting": "Convirtiendo esta foto a JPEG…",
     "evidenceUpload.stage.staged": "Listo. No se envía nada hasta que elijas Subir.",
+    "evidenceUpload.stage.stagedPractice": "El archivo está listo para practicar la carga.",
     "evidenceUpload.stage.uploading": "Subiendo…",
     "evidenceUpload.stage.checking": "Comprobando la seguridad de este archivo…",
     "evidenceUpload.stage.confirming": "Adjuntando este archivo…",
     "evidenceUpload.stage.done": "Adjuntado.",
+    "evidenceUpload.practice": "Esta carga es de práctica. La demostración no guardará tu archivo.",
     "evidenceUpload.nameLabel": "Nombre del archivo",
     "evidenceUpload.nameHelp": "La extensión {extension} se conserva automáticamente.",
     "evidenceUpload.finalName": "Se adjuntará como",
     "evidenceUpload.upload": "Subir",
     "evidenceUpload.retry": "Intentar de nuevo",
     "evidenceUpload.reconcile": "Consultar estado de carga",
+    "evidenceUpload.error.registrationUnconfirmed": "No pudimos confirmar el archivo adjunto. Selecciona «Consultar estado de carga» para comprobar el primer intento antes de enviar el archivo.",
     "evidenceUpload.error.reconcile": "La carga anterior aún necesita confirmación. Consulta su estado para terminar la misma carga. Borrar esta selección no cancela esa carga.",
     "evidenceUpload.cancel": "Cancelar",
     "evidenceUpload.size.kb": "{kilobytes} KiB",
@@ -338,9 +351,10 @@ export const EVIDENCE_UPLOAD_COPY = Object.freeze({
     "evidenceUpload.error.unsupportedFormat": "Este navegador no puede convertir esa foto. Guárdala como JPEG o PNG y elígela otra vez.",
     "evidenceUpload.error.rejected": "La comprobación de seguridad rechazó este archivo y no se adjuntó.",
     "evidenceUpload.error.pendingCheck": "La comprobación de seguridad no terminó, así que el archivo no se adjuntó. Tu archivo y su nombre siguen aquí: inténtalo de nuevo.",
-    "evidenceUpload.error.rateLimited": "Alcanzaste el límite de 20 comprobaciones por hora. Tu archivo y su nombre siguen aquí: inténtalo más tarde.",
+    "evidenceUpload.error.rateLimited": "Alcanzaste el límite de comprobaciones de archivos: 20 por hora y 100 al día. Tu archivo y su nombre siguen aquí: inténtalo más tarde.",
     "evidenceUpload.error.stale": "Este archivo necesita una comprobación de seguridad nueva. Tu archivo y su nombre siguen aquí: inténtalo de nuevo.",
     "evidenceUpload.error.unavailable": "No se pudo adjuntar este archivo ahora. Tu archivo y su nombre siguen aquí: inténtalo de nuevo.",
+    "evidenceUpload.error.archivedLimit": "Se alcanzó el límite de archivos adjuntos (máximo 60, incluidos los archivados). Abre Archivos archivados más abajo y elimina uno definitivamente para añadir este. Tu archivo y su nombre siguen aquí.",
     "evidenceUpload.permanent": "Intentarlo otra vez con este archivo dará la misma respuesta. Elige un archivo distinto.",
   },
 });

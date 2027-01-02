@@ -34,7 +34,7 @@ describe("backend configuration gate", () => {
     const previousLocation = window.location;
     Object.defineProperty(window, "location", {
       configurable: true,
-      value: { ...previousLocation, hostname: DENIED_APP_HOST, search: "" },
+      value: { ...previousLocation, hostname: "demo.example.com", search: "" },
     });
     try {
       const mod = await import("../src/lib/supabase.js");

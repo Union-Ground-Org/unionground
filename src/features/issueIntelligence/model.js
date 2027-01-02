@@ -11,6 +11,10 @@ export const ISSUE_FAMILIES = Object.freeze({
   contractRights: "contract_rights_confusion",
 });
 
+// The only input to a group draft is a recognized family. Never carry
+// through a server title, offer, person, location, count or trend.
+const PAY_SIGNAL_FAMILIES = /** @type {const} */ (["repeated_wage_practice", "same_shift_pay_spread"]);
+
 // Old ISSUE_THREAD_PRIORITY (families.ts:13-16): retaliation first.
 const FAMILY_ORDER = [ISSUE_FAMILIES.retaliation, ISSUE_FAMILIES.contractRights];
 const THREAD_KEYS = Object.freeze({
@@ -44,7 +48,8 @@ export function normalizeIssueSignals(payload) {
   const viewer = payload.viewer === "staff" ? "staff" : "member";
   if (payload.enabled !== true) return { ...empty, viewer };
   const seen = new Set();
-  const signals = (Array.isArray(payload.signals) ? payload.signals : []).flatMap((raw) => {
+  const rows = Array.isArray(payload.signals) ? payload.signals : [];
+  const signals = rows.flatMap((raw) => {
     if (!raw || typeof raw !== "object") return [];
     const family = FAMILY_ORDER.includes(raw.family) ? raw.family : null;
     if (!family || seen.has(family)) return [];
@@ -63,6 +68,13 @@ export function normalizeIssueSignals(payload) {
   });
   signals.sort((a, b) => FAMILY_ORDER.indexOf(a.family) - FAMILY_ORDER.indexOf(b.family)
     || CONFIDENCE.indexOf(a.confidence ?? "emerging") - CONFIDENCE.indexOf(b.confidence ?? "emerging"));
+  if (payload.viewer === viewer) {
+    for (const family of PAY_SIGNAL_FAMILIES) {
+      if (rows.some((row) => row?.family === family)) {
+        signals.push({ family, threadKey: family.replaceAll("_", "-"), payPattern: true });
+      }
+    }
+  }
   return { enabled: true, viewer, signals };
 }
 
@@ -112,7 +124,7 @@ export function guidanceRecommendations(signal, viewer = "member") {
     ];
   }
   // No contract-article recommendation: Union Ground has no contract
-  // clauses to open (owner decision, 2026-10-13).
+  // clauses to open.
   const recommendations = [
     { kind: "rights_explainer", destination: "rights" },
   ];

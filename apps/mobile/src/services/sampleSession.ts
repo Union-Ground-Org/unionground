@@ -11,8 +11,8 @@ type SampleAuth = {
 type SampleSessionTokens = { access_token: string; refresh_token: string };
 
 // The demo entry and its hat switcher
-// (UB-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107, owner ruling
-// an owner decision): on the SAMPLE host a visitor enters with one
+// (BUG-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107): on
+// the SAMPLE host a visitor enters with one
 // tap and explores every role the Tamarack seed keeps there. The persona
 // behind each hat is the server's own list (src/lib/sampleBackend, the
 // allowlist api/demo-session mints from), so the app never names an account
@@ -42,13 +42,20 @@ export const SAMPLE_HATS: readonly SampleHat[] = samplePersonas().flatMap((perso
   return hat ? [hat] : [];
 });
 
-// The entry starts as the member hat (owner ruling, Nov 7, 2026); every other
+// The entry starts as the member hat; every other
 // role is one switch away.
 export const DEFAULT_SAMPLE_HAT: PreviewHatKey = 'member';
 
 // Product words for every failure: no status code, provider detail or token
 // reaches the screen.
 export const SAMPLE_UNAVAILABLE = 'The demo is unavailable right now. Try again.';
+// The shared network window lasts 15 minutes; the endpoint sends no reset time.
+export const SAMPLE_NETWORK_LIMIT = 'This network has reached the demo sign-in limit. Wait 15 minutes before trying again.';
+export class SampleNetworkLimitError extends Error {
+  constructor() {
+    super(SAMPLE_NETWORK_LIMIT);
+  }
+}
 
 export function sampleHatForSession(config: SampleConfig, session: unknown): PreviewHatKey | null {
   if (!isLiveSampleBackend(config) || !session || typeof session !== 'object'
@@ -103,6 +110,7 @@ export async function openSampleSession(
           redirect: 'error',
           signal: controller.signal,
         });
+        if (response.status === 429) throw new SampleNetworkLimitError();
         if (response.status === 503) retryable = true;
         else if (!response.ok) throw new Error();
         else tokens = sessionTokens(await response.json());
@@ -119,7 +127,8 @@ export async function openSampleSession(
       return;
     }
     throw new Error();
-  } catch {
+  } catch (failure) {
+    if (failure instanceof SampleNetworkLimitError) throw failure;
     throw new Error(SAMPLE_UNAVAILABLE);
   }
 }
@@ -131,18 +140,22 @@ export async function switchSampleSession(
   nextHat: string,
   signOut: () => Promise<void>,
   stillWanted: () => boolean = () => true,
-): Promise<void> {
+): Promise<boolean> {
+  // Resolves true only when the persona really changed (record 14723), so a
+  // caller can tell a switch from a choice of the role already worn.
   try {
     const current = await auth.getSession();
     if (current.error || !sampleHatEntry(nextHat) || !samplePersonaForHat(nextHat)
       || sampleHatForSession(config, current.data.session) !== expectedHat
       || !stillWanted()) throw new Error();
-    if (nextHat === expectedHat) return;
+    if (nextHat === expectedHat) return false;
     // Reuse the complete installation/session cleanup boundary. A failed or
     // superseded sign-out leaves a session that openSampleSession refuses.
     await signOut();
     await openSampleSession(config, auth, stillWanted, nextHat);
-  } catch {
+    return true;
+  } catch (failure) {
+    if (failure instanceof SampleNetworkLimitError) throw failure;
     throw new Error(SAMPLE_UNAVAILABLE);
   }
 }

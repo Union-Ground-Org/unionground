@@ -21,7 +21,7 @@ describe("classifyVisualMeasurements", () => {
   it("fails a material text/control collision", () => {
     const result = classifyVisualMeasurements(base({ elements: [
       { id: "title", kind: "text", selector: "h1", rect: box(8, 8, 180, 40) },
-      { id: "save", kind: "interactive", selector: "button.save", rect: box(150, 10, 80, 44) },
+      { id: "save", kind: "interactive", selector: "button.save", rect: box(150, 10, 80, 48) },
     ] }), []);
     expect(result.failures[0].rule).toBe("element-collision");
   });
@@ -29,7 +29,7 @@ describe("classifyVisualMeasurements", () => {
   it("does not fail elements that only meet at a sub-pixel boundary", () => {
     const result = classifyVisualMeasurements(base({ elements: [
       { id: "header", kind: "text", selector: "header", rect: box(0, 0, 200, 40.000001) },
-      { id: "footer", kind: "interactive", selector: "footer button", rect: box(0, 40, 200, 44) },
+      { id: "footer", kind: "interactive", selector: "footer button", rect: box(0, 40, 200, 48) },
     ] }), []);
 
     expect(result.failures).toEqual([]);
@@ -47,7 +47,7 @@ describe("classifyVisualMeasurements", () => {
   it("warns when an intentionally positioned surface overlaps normal content", () => {
     const result = classifyVisualMeasurements(base({ elements: [
       { id: "menu", kind: "container", selector: ".menu", positioning: "absolute", rect: box(20, 20, 180, 120) },
-      { id: "link", kind: "interactive", selector: ".nav-link", positioning: "static", rect: box(30, 30, 120, 44) },
+      { id: "link", kind: "interactive", selector: ".nav-link", positioning: "static", rect: box(30, 30, 120, 48) },
     ] }), []);
 
     expect(result.failures).toEqual([]);
@@ -67,18 +67,34 @@ describe("classifyVisualMeasurements", () => {
     expect(result.inspected).toBe(2);
   });
 
-  it("fails a 43 by 44 target", () => {
-    const result = classifyVisualMeasurements(base({ elements: [
-      { id: "small", kind: "interactive", selector: "button", rect: box(0, 0, 43, 44) },
-    ] }), []);
-    expect(result.failures.map((item) => item.rule)).toContain("small-target");
+  it.each([[320, 48], [390, 48], [768, 44], [1280, 44]])("measures targets at %i CSS px against %i", (width, minimum) => {
+    for (const side of [43, 44, 46, 47, 48]) {
+      const result = classifyVisualMeasurements(base({
+        viewport: { width, height: 800 }, document: { scrollWidth: width },
+        elements: [{ kind: "interactive", selector: "button", rect: box(0, 0, side, 48) }],
+      }));
+      expect(result.failures.map(item => item.rule)).toEqual(side < minimum ? ["small-target"] : []);
+      if (side < minimum) expect(createVisualBaseline(result.failures)[0].maxSeverity).toBe(minimum - side);
+    }
   });
 
-  it("passes a 44 by 44 target", () => {
-    const result = classifyVisualMeasurements(base({ elements: [
-      { id: "exact", kind: "interactive", selector: "button.exact", rect: box(0, 0, 44, 44) },
-    ] }), []);
-    expect(result.failures).toEqual([]);
+  it("measures the primary Proxy rail and one-column Home separately from ordinary desktop controls", () => {
+    document.body.innerHTML = `<nav class="desktop-rail" data-workspace-theme="union-ground"><div class="desktop-rail__items">
+      <button class="desktop-rail__row">Cases</button><button>Other</button></div></nav>
+      <div class="home"><button>Options</button></div><div class="home home--desktop"><button>Move</button></div>`;
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(4, 4, 46, 46));
+    try {
+      const measurements = collectVisualMeasurements();
+      measurements.viewport.width = 1280;
+      const targets = measurements.elements.filter(e => e.kind === "interactive");
+      expect(targets.map(t => t.largeTarget)).toEqual([true, false, true, false]);
+      const failures = classifyVisualMeasurements(measurements).failures.filter(f => f.rule === "small-target");
+      expect(failures).toHaveLength(2);
+      expect(createVisualBaseline(failures)[0].maxSeverity).toBe(4);
+    } finally {
+      spy.mockRestore();
+      document.body.replaceChildren();
+    }
   });
 
   it("does not classify a wholly off-screen control as a visible small or clipped target", () => {
@@ -137,7 +153,7 @@ describe("classifyVisualMeasurements", () => {
       fixedObstructions: [{ selector: ".header", rect: box(0, 0, 390, 60) }],
       elements: [
         { id: "header", kind: "container", selector: ".header", rect: box(0, 0, 390, 60) },
-        { id: "menu", kind: "interactive", selector: "button.menu", rect: box(10, 10, 44, 44), domAncestors: [".header"] },
+        { id: "menu", kind: "interactive", selector: "button.menu", rect: box(10, 10, 48, 48), domAncestors: [".header"] },
       ],
     }), []);
     expect(result.failures).toEqual([]);
@@ -146,7 +162,7 @@ describe("classifyVisualMeasurements", () => {
   it("fails a definite fixed obstruction independently", () => {
     const result = classifyVisualMeasurements(base({
       fixedObstructions: [{ selector: ".banner", rect: box(0, 0, 390, 20) }],
-      elements: [{ id: "under", kind: "interactive", selector: "button.under", rect: box(10, 10, 80, 44), domAncestors: [] }],
+      elements: [{ id: "under", kind: "interactive", selector: "button.under", rect: box(10, 10, 80, 48), domAncestors: [] }],
     }), []);
     expect(result.failures.map((item) => item.rule)).toEqual(["fixed-obstruction"]);
   });
@@ -190,7 +206,7 @@ describe("classifyVisualMeasurements", () => {
   it("fails an unrelated full-screen fixed overlay behind a button", () => {
     const result = classifyVisualMeasurements(base({
       fixedObstructions: [{ selector: ".overlay", rect: box(0, 0, 390, 844) }],
-      elements: [{ id: "behind", kind: "interactive", selector: "#behind", rect: box(10, 10, 80, 44), domAncestors: [] }],
+      elements: [{ id: "behind", kind: "interactive", selector: "#behind", rect: box(10, 10, 80, 48), domAncestors: [] }],
     }), []);
     expect(result.failures.map((item) => item.rule)).toEqual(["fixed-obstruction"]);
   });
@@ -198,7 +214,7 @@ describe("classifyVisualMeasurements", () => {
   it("warns when fixed obstruction ancestry is unavailable", () => {
     const result = classifyVisualMeasurements(base({
       fixedObstructions: [{ selector: ".unknown", rect: box(0, 0, 390, 844) }],
-      elements: [{ id: "unknown", kind: "interactive", selector: "#unknown", rect: box(10, 10, 80, 44) }],
+      elements: [{ id: "unknown", kind: "interactive", selector: "#unknown", rect: box(10, 10, 80, 48) }],
     }), []);
     expect(result.failures).toEqual([]);
     expect(result.warnings.map((item) => item.rule)).toEqual(["fixed-obstruction"]);
@@ -295,13 +311,13 @@ describe("classifyVisualMeasurements", () => {
       elements: [{
         kind: "interactive",
         selector: "#edge-target",
-        rect: { left: 0, top: 0, right: 44, bottom: 43.99999, width: 44, height: 43.99999 },
+        rect: { left: 0, top: 0, right: 48, bottom: 47.99999, width: 48, height: 47.99999 },
       }],
     };
 
     expect(classifyVisualMeasurements(measurements).failures).toEqual([]);
-    measurements.elements[0].rect.height = 43;
-    measurements.elements[0].rect.bottom = 43;
+    measurements.elements[0].rect.height = 47;
+    measurements.elements[0].rect.bottom = 47;
     expect(classifyVisualMeasurements(measurements).failures).toEqual([
       expect.objectContaining({ rule: "small-target", selector: "#edge-target" }),
     ]);
@@ -316,7 +332,7 @@ describe("classifyVisualMeasurements", () => {
 
   it("allows exact route, selector, and rule exceptions only", () => {
     const measurements = base({ elements: [
-      { id: "small", kind: "interactive", selector: "button.small", rect: box(0, 0, 43, 44) },
+      { id: "small", kind: "interactive", selector: "button.small", rect: box(0, 0, 47, 48) },
     ] });
     expect(classifyVisualMeasurements(measurements, [
       { route: "/home", selector: "button.small", rule: "small-target" },
@@ -339,7 +355,7 @@ describe("classifyVisualMeasurements", () => {
       viewport: { width: 390, height: 844 },
       selector: "button.small",
       selectors: ["button.small"],
-      rectangles: [box(0, 0, 43, 44)],
+      rectangles: [box(0, 0, 47, 48)],
       severity: "failure",
     };
     const baseline = [{
@@ -363,7 +379,7 @@ describe("classifyVisualMeasurements", () => {
 
     const worsened = applyVisualBaseline({ failures: [{
       ...knownFinding,
-      rectangles: [box(0, 0, 42, 44)],
+      rectangles: [box(0, 0, 46, 48)],
     }], warnings: [] }, baseline);
     expect(worsened.failures).toHaveLength(1);
   });
@@ -375,13 +391,13 @@ describe("classifyVisualMeasurements", () => {
       viewport: { width: 390, height: 844 },
       selector: "button.small",
       selectors: ["button.small"],
-      rectangles: [box(0, 0, 43, 44)],
+      rectangles: [box(0, 0, 47, 48)],
     };
 
     expect(createVisualBaseline([
       finding,
       finding,
-      { ...finding, rectangles: [box(0, 0, 42, 44)] },
+      { ...finding, rectangles: [box(0, 0, 46, 48)] },
     ])).toEqual([{
       rule: "small-target",
       route: "/home",

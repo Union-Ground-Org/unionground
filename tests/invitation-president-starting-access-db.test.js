@@ -2,7 +2,7 @@
 //
 // REQ-UG-OFFICER-ROLES-VP-TREASURER-SECRETARY-20261006
 //
-// Owner decision, October 8, 2026 (question 7, option A): officer titles are
+// Officer titles are
 // display labels only, President can be chosen when inviting, and chapter
 // authority stays separate from organization-wide tools. 20261008122000 lets
 // an administrator of the target chapter start an invitee as President; the
@@ -54,12 +54,12 @@ describe("President as invitation starting access (static)", () => {
 
   it("pins the widened constraint and create body in the database contract", () => {
     const check = contract.constraints.find((row) => row.name === "member_invitations_initial_role_check");
-    for (const role of ["steward", "coordinator", "advisor", "admin", "vp", "secretary", "records", "treasurer"]) {
+    for (const role of ["steward", "coordinator", "regional_rep", "advisor", "admin", "vp", "secretary", "records", "treasurer"]) {
       expect(check.defContains.join(" ")).toContain(`'${role}'::text`);
     }
     // Unit-required creation lives in the seven-argument core.
     const pinned = contract.functions.find((row) => row.sig === CREATE.replace("p_token_hash text)","p_token_hash text, p_unit_id uuid)"));
-    expect(pinned.bodyContains).toContain("clean_role not in ('steward', 'organizer', 'coordinator', 'advisor', 'vp', 'admin', 'secretary', 'records', 'treasurer')");
+    expect(pinned.bodyContains).toContain("clean_role not in ('steward', 'organizer', 'coordinator', 'regional_rep', 'advisor', 'vp', 'admin', 'secretary', 'records', 'treasurer')");
   });
 });
 

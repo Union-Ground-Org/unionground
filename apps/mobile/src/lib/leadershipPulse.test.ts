@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { leadershipHat, leadershipPulse, leadershipPulseForDisplay, organizationFloor, type LeadershipHat, type LeadershipInput, type LeadershipRead } from './leadershipPulse';
+import { describe, expect, it, vi } from 'vitest';
+import { writeSpanishDatesAsAnIphone } from '../testing/iphoneSpanishDates';
+import { leadershipHat, leadershipPulse, leadershipPulseForDisplay, MEMBERSHIP_HIDDEN, organizationFloor, type LeadershipHat, type LeadershipInput, type LeadershipRead } from './leadershipPulse';
 const read = (data: unknown): LeadershipRead => ({ data, error: null });
 const now = new Date('2026-11-01T12:00:00-05:00');
 // The organization floors the server reports in the staff scope (never below 25).
@@ -7,12 +8,26 @@ const floors = { privacy: 25, chapterHealth: 25 };
 function vp(): LeadershipInput { return { floors, overview: read({ memberCount: 100, newThisYear: 30, turnout: { totalVotes: 50, quorumTarget: 40 }, attention: [{ memberName: 'PRIVATE PERSON', title: 'PRIVATE CASE' }] }), events: read([{ id: 'm', title: 'Campaign meeting' }]), quorum: read([{ eventId: 'm', checkedIn: 40, quorum: 50 }]), notices: read([{ id: 'n', title: 'Campaign notice' }]), receipts: read([{ id: 'n', readCount: 60, audienceCount: 100, readers: ['PRIVATE READER'] }]) }; }
 function coordinator(): LeadershipInput {
   const cases = Array.from({ length: 75 }, (_, index) => ({ id: `case-${index}`, user_id: `person-${index}`, status: index < 50 ? 'active' : 'resolved', chapter_id: 'chapter-a', steward_user_id: index < 25 ? null : 'assigned' }));
-  return { floors, workload: read({ enoughData: true, submittersBand: '25-49', period: '2026-Q3', categories: [{ key: 'pending', avg: 4, p90: 20 }, { key: 'todos', avg: 10, p90: 12 }] }), cases: read(cases), unassigned: read(cases.slice(0, 25)) };
+  return { floors, workload: read({ enoughData: true, submittersBand: '25-49', period: '2026-Q3', categories: [{ key: 'pending', avg: 4, p90: 20 }, { key: 'todos', avg: 10, p90: 12 }] }), cases: read(cases) };
 }
 function admin(): LeadershipInput { return { floors, overview: read({ memberCount: 100 }), mfa: read({ staffTotal: 100, staffEnrolled: 70 }), logins: read({ openCount: 15, verifiedSubjects: 25 }), events: read([{}, {}]), forms: read({ withheld: false, states: [{ status: 'approved', count: 25 }, { status: 'submitted', count: 30 }], privacyFloor: 25 }) }; }
 const byID = (input: ReturnType<typeof leadershipPulse>, id: string) => input.cards.find((row) => row.id === id)!;
 
 describe('leadership aggregates and the reporting floor', () => {
+  it('keeps the dated adjustment out of the campaign lead comparison and respects the scope floor', () => {
+    const input = coordinator();
+    const adjusted = { comparable: false, submittersBand: '25-49', startsAt: '2027-01-01T05:00Z', endsAt: '2027-03-31T22:00Z', timeZone: 'Europe/Berlin' };
+    input.workload = read({ ...input.workload!.data as object, comparable: false, minSubmitters: 25, adjusted });
+    const pulse = leadershipPulse('coordinator', input);
+    expect(pulse.week.workload).toBeUndefined();
+    expect(byID(pulse, 'workload').rows).toEqual([]);
+    expect(byID(leadershipPulseForDisplay(pulse, 'es')!, 'workload').period).toMatch(/Período ajustado.*6:00.*25-49/);
+    input.floors = { ...floors, privacy: 40 };
+    expect(byID(leadershipPulseForDisplay(leadershipPulse('coordinator', input), 'en')!, 'workload').period).not.toContain('25-49');
+    delete input.floors;
+    expect(byID(leadershipPulseForDisplay(leadershipPulse('coordinator', input), 'en')!, 'workload').period).not.toContain('25-49');
+  });
+
   it('keeps privacy descriptions accurate without a fixed group-size claim', () => {
     const views = [leadershipPulse('vp', vp()), leadershipPulse('president', vp()),
       leadershipPulse('advisor', { floors, health: read([]) }), leadershipPulse('coordinator', coordinator()), leadershipPulse('admin', admin())];
@@ -26,19 +41,49 @@ describe('leadership aggregates and the reporting floor', () => {
     for (const hat of ['president', 'vp', 'advisor', 'coordinator', 'admin']) expect(leadershipHat([hat])).toBe(hat);
     for (const roles of [[], ['member'], ['treasurer'], ['vp', 'admin'], ['vp', 'unknown']]) expect(leadershipHat(roles)).toBeNull();
   });
-  it.each(['vp', 'president'] as const)('uses recorded readiness and notice counts for %s, never people or issue details', (hat) => {
+  it.each<LeadershipHat>(['vp', 'president'])('uses recorded readiness and notice counts for %s, never people or issue details', (hat) => {
     const result = leadershipPulse(hat, vp(), now);
     expect(result.week).toMatchObject({ title: 'Can the campaign act?', href: '/feature/events-desk' });
     expect(result.week.detail).toContain('40'); expect(result.week.detail).toContain('50');
-    expect(result.cards.map((row) => row.number)).toEqual(['01', '02', '03', '04']);
+    expect(result.cards).toHaveLength(4);
     expect(byID(result, 'reach').rows.map((row) => row.value)).toEqual([60, 100]);
     expect(JSON.stringify(result)).not.toContain('PRIVATE');
+  });
+  it.each<LeadershipHat>(['president', 'vp'])('localizes every fixed %s heading and keeps the meeting title intact', (hat) => {
+    const input = vp();
+    const meeting = 'Training: Campaign meeting';
+    input.events = read([{ id: 'm', title: meeting }]);
+    const result = leadershipPulse(hat, input, now);
+    const english = leadershipPulseForDisplay(result, 'en');
+    const spanish = leadershipPulseForDisplay(result, 'es');
+    expect(english?.cards).toEqual(result.cards);
+    expect(english?.week).toMatchObject({
+      title: 'Can the campaign act?',
+      detail: `${meeting} · checked in: 40. ${meeting} · quorum target: 50. These are the latest recorded meeting figures, not a forecast.`,
+    });
+    expect(spanish?.cards.map(({ title, period }) => [title, period])).toEqual([
+      ['Membresía de la campaña', 'Campaña seleccionada actualmente'],
+      ['¿Puede actuar la campaña?', 'Últimas cuatro reuniones de la campaña que ya comenzaron'],
+      ['Participación en la última votación', 'Última votación publicada que ya cerró'],
+      ['Alcance de tus avisos publicados', 'Tus últimos tres avisos de la campaña que siguen publicados'],
+    ]);
+    expect(spanish?.week).toMatchObject({
+      title: '¿Puede actuar la campaña?',
+      detail: `${meeting} · asistencias registradas: 40. ${meeting} · cuórum requerido: 50. Estas son las cifras registradas más recientes de la reunión, no un pronóstico.`,
+    });
   });
   it('withholds membership when the workers who joined before this year fall below the floor', () => {
     for (const [members, joined] of [[40, 25], [49, 25], [25, 26], [100, 91], [100, 24]]) {
       const input = vp(); input.overview = read({ memberCount: members, newThisYear: joined, turnout: { totalVotes: 50, quorumTarget: 40 } });
-      expect(byID(leadershipPulse('vp', input), 'membership')).toMatchObject({ rows: [], unavailable: false });
+      expect(byID(leadershipPulse('vp', input), 'membership')).toMatchObject({ rows: [], unavailable: false,
+        message: MEMBERSHIP_HIDDEN.en });
+      const languages: (keyof typeof MEMBERSHIP_HIDDEN)[] = ['en', 'es'];
+      for (const language of languages) expect(byID(leadershipPulseForDisplay(leadershipPulse('vp', input), language)!, 'membership').message).toBe(MEMBERSHIP_HIDDEN[language]);
     }
+    // A chapter that is itself too small, or a floor nobody knows, keeps the
+    // general words: no other page is named for a figure that is not there.
+    const small = vp(); small.overview = read({ memberCount: 24, newThisYear: 0, turnout: { totalVotes: 50, quorumTarget: 40 } });
+    expect(byID(leadershipPulse('vp', small), 'membership').message).toMatch(/^Withheld: a reporting group is too small/);
     for (const [members, joined] of [[50, 25], [100, 0], [25, 25], [100, 30]]) {
       const input = vp(); input.overview = read({ memberCount: members, newThisYear: joined, turnout: { totalVotes: 50, quorumTarget: 40 } });
       expect(byID(leadershipPulse('vp', input), 'membership').rows).toEqual([{ label: 'Campaign workers', value: members }, { label: 'Joined this year', value: joined }]);
@@ -58,7 +103,7 @@ describe('leadership aggregates and the reporting floor', () => {
     expect(byID(leadershipPulse('vp', small), 'meetings').rows).toEqual([]);
     small.quorum = read([{ eventId: 'm', checkedIn: null, quorum: 50 }]); expect(byID(leadershipPulse('vp', small), 'meetings').rows).toEqual([]);
     const noTurnout = vp(); noTurnout.overview = read({ memberCount: 100, newThisYear: 20 }); expect(byID(leadershipPulse('vp', noTurnout), 'turnout').unavailable).toBe(true);
-    for (const key of ['overview', 'events', 'quorum', 'notices', 'receipts'] as const) {
+    for (const key of ['overview', 'events', 'quorum', 'notices', 'receipts'] satisfies (keyof LeadershipInput)[]) {
       const next = vp(); next[key] = { data: null, error: new Error('offline') };
       const result = leadershipPulse('vp', next); expect(JSON.stringify(result)).not.toContain('NaN');
       expect(result.cards.some((row) => row.unavailable || !row.rows.length)).toBe(true);
@@ -74,20 +119,32 @@ describe('leadership aggregates and the reporting floor', () => {
     expect(result.week.title).toContain('Worsening recorded trend: Tamarack West'); expect(result.week.detail).toContain('Moderate');
     expect(result.cards[0]?.rows).toHaveLength(2); expect(JSON.stringify(result)).not.toMatch(/PRIVATE|PROTECTED CHAPTER/);
     const english = leadershipPulseForDisplay(result, 'en');
-    expect(english?.week.detail).toContain('measured Oct 31, 2026');
+    expect(english?.week.detail).toContain('measured Oct 31, 2026. The score reflects that day.');
+    // #12818 (android-advisor-048): one shared measurement day is said once, under the title.
     expect(english?.cards[0]?.rows.map((row) => row.label)).toEqual([
-      'Tamarack West · Moderate · Oct 31, 2026',
-      'Tamarack East · Healthy · Oct 31, 2026',
+      'Tamarack West · Moderate',
+      'Tamarack East · Healthy',
     ]);
+    expect(english?.cards[0]?.subtitle).toBe('Latest measurement for each campaign shown · measured Oct 31, 2026');
+    // Ledger 1496: the same line without its period, for when Pulse shows the period once.
+    expect(english?.cards[0]?.subtitleWithoutPeriod).toBe('Measured Oct 31, 2026');
+    expect(english?.cards[0]?.healthScores).toBe(true);
+    // Record 15653: on an iPhone es-US wrote "oct 31, 2026".
+    writeSpanishDatesAsAnIphone();
     const spanish = leadershipPulseForDisplay(result, 'es');
+    vi.restoreAllMocks();
+    expect(spanish?.week.detail).toContain('31 oct 2026');
+    expect(spanish?.week.title).toBe('Empeoramiento en la tendencia registrada: Tamarack West');
     expect(spanish?.week.detail).toMatch(/^Moderado · 60\/100 · /);
-    expect(spanish?.week.detail).toContain('Medición del 31 oct 2026. La puntuación corresponde a esa fecha y no se actualiza en tiempo real.');
+    expect(spanish?.week.detail).toContain('Medición del 31 oct 2026. La puntuación corresponde a esa fecha.');
     expect(spanish?.cards[0]?.rows.map((row) => row.label)).toEqual([
-      'Tamarack West · Moderado · 31 oct 2026',
-      'Tamarack East · Saludable · 31 oct 2026',
+      'Tamarack West · Moderado',
+      'Tamarack East · Saludable',
     ]);
-    expect(result.cards[0]?.message).toContain("hidden by the organization's privacy rule");
-    expect(result.cards[0]?.notCounted).toContain('Privacy-protected campaigns');
+    expect(spanish?.cards[0]?.subtitle).toMatch(/· medición del 31 oct 2026$/);
+    expect(spanish?.cards[0]?.subtitleWithoutPeriod).toBe('Medición del 31 oct 2026');
+    expect(result.cards[0]?.message).toContain("their scores are hidden for privacy");
+    expect(result.cards[0]?.notCounted).toContain('The chart excludes campaigns whose scores are hidden for privacy');
     expect(result.cards[0]?.privacy).toContain('Groups that do not meet the privacy rule stay hidden.');
     expect(JSON.stringify(result)).not.toMatch(/fewer than ten|ten-person|at least ten/);
     const tied = { ...declining, trend: [{ measuredOn: '2026-10-31', score: 80 }, { measuredOn: '2026-10-31', score: 60 }] };
@@ -115,12 +172,21 @@ describe('leadership aggregates and the reporting floor', () => {
     const crowded = coordinator(); crowded.cases = read((crowded.cases!.data as Record<string, unknown>[]).map((row, index) => index < 25 ? { ...row, user_id: 'one-person' } : row));
     expect(byID(leadershipPulse('coordinator', crowded), 'flow').rows).toEqual([]); expect(byID(leadershipPulse('coordinator', crowded), 'unassigned').rows).toEqual([]);
     const missing = coordinator(); missing.cases = read([]); expect(byID(leadershipPulse('coordinator', missing), 'flow').rows).toEqual([]);
-    const none = coordinator(); none.unassigned = read([]); expect(byID(leadershipPulse('coordinator', none), 'unassigned').rows[0]?.value).toBe(0);
+    const none = coordinator();
+    none.cases = read((none.cases!.data as Record<string, unknown>[]).map((row) => ({ ...row, steward_user_id: 'assigned' })));
+    expect(byID(leadershipPulse('coordinator', none), 'unassigned').rows[0]?.value).toBe(0);
     none.cases = read([{ id: 'bad' }]); expect(byID(leadershipPulse('coordinator', none), 'unassigned').rows).toEqual([]);
-    none.unassigned = read([{ id: 'bad' }]); expect(byID(leadershipPulse('coordinator', none), 'unassigned').rows).toEqual([]);
     const locked = coordinator(); locked.workload = read({ enoughData: false, locked: true }); expect(byID(leadershipPulse('coordinator', locked), 'workload').rows).toEqual([]);
     const bad = coordinator(); bad.workload = read({ enoughData: true, submittersBand: '1-9', categories: [{ key: 'private', avg: 1, p90: 2 }] }); expect(byID(leadershipPulse('coordinator', bad), 'workload').rows).toEqual([]);
-    for (const key of ['workload', 'cases', 'unassigned'] as const) { const next = coordinator(); next[key] = { data: null, error: {} }; expect(leadershipPulse('coordinator', next).cards.some((row) => row.unavailable)).toBe(true); }
+    for (const key of ['workload', 'cases'] satisfies (keyof LeadershipInput)[]) { const next = coordinator(); next[key] = { data: null, error: {} }; expect(leadershipPulse('coordinator', next).cards.some((row) => row.unavailable)).toBe(true); }
+  });
+  it('names the reporting window without inventing a quarter label when the response omits it', () => {
+    const input = coordinator();
+    input.workload = read({ enoughData: true, submittersBand: '25-49', categories: [{ key: 'pending', avg: 4, p90: 20 }] });
+    const result = leadershipPulse('coordinator', input, now);
+    const display = leadershipPulseForDisplay(result, 'es');
+    expect.soft(display?.cards.find((card) => card.id === 'workload')?.period).toBe('Último trimestre completado');
+    expect(display?.week.detail).toContain('Último trimestre completado. Promedio registrado de la campaña de 4.');
   });
   it('withholds both issue charts for small campaign/assignment complements or unverifiable metadata', () => {
     for (const change of [
@@ -135,7 +201,7 @@ describe('leadership aggregates and the reporting floor', () => {
     }
     const missing = coordinator(); missing.cases = read([{ id: 'bad', status: 'active', user_id: 'one', chapter_id: 'chapter-a' }]);
     expect(byID(leadershipPulse('coordinator', missing), 'flow').rows).toEqual([]);
-    const empty = coordinator(); empty.cases = read([]); empty.unassigned = read([]);
+    const empty = coordinator(); empty.cases = read([]);
     expect(byID(leadershipPulse('coordinator', empty), 'flow')).toMatchObject({ rows: [], unavailable: false, message: 'No recorded figures in this view.' });
     expect(byID(leadershipPulse('coordinator', empty), 'unassigned').rows).toEqual([]);
   });
@@ -168,6 +234,32 @@ describe('leadership aggregates and the reporting floor', () => {
     input.forms = read({ withheld: false, states: [{ status: 'approved' }] }); expect(byID(leadershipPulse('admin', input), 'forms').unavailable).toBe(true);
     expect(leadershipPulse('admin', {}).cards.every((row) => row.unavailable)).toBe(true);
   });
+  it('translates every Admin heading and period, including both weekly fallbacks', () => {
+    const input = admin();
+    const result = leadershipPulse('admin', input, now);
+    const english = leadershipPulseForDisplay(result, 'en');
+    const spanish = leadershipPulseForDisplay(result, 'es');
+    expect(english?.cards.map(({ title, period }) => [title, period])).toEqual(result.cards.map(({ title, period }) => [title, period]));
+    expect(spanish?.cards.map(({ title, period }) => [title, period])).toEqual([
+      ['Acceso del personal', 'Personal con acceso en esta organización ahora'],
+      ['Informes de acceso que requieren atención', 'Todos los informes abiertos, con la privacidad verificada en la última página de la bandeja'],
+      ['Reuniones de la campaña', 'Reuniones actuales de la campaña que puedes consultar'],
+      ['Formularios por estado registrado', 'Últimos 100 formularios de los trabajadores actuales de la campaña seleccionada'],
+    ]);
+    input.logins = read({ openCount: 100, verifiedSubjects: 1 });
+    const enrollment = leadershipPulse('admin', input, now);
+    expect(leadershipPulseForDisplay(enrollment, 'en')?.week.title).toBe('Check two-step enrollment');
+    expect(leadershipPulseForDisplay(enrollment, 'es')?.week).toMatchObject({
+      title: 'Revisar la activación de la verificación en dos pasos',
+      detail: '30 cuentas del personal necesitan activar la verificación.',
+    });
+    const fallback = leadershipPulse('admin', {}, now);
+    expect(leadershipPulseForDisplay(fallback, 'en')?.week.title).toBe('Review the Admin desk');
+    expect(leadershipPulseForDisplay(fallback, 'es')?.week).toMatchObject({
+      title: 'Revisar el área de administración',
+      detail: 'Las listas privadas, ocultas o no disponibles aún pueden requerir atención. Pulso no las cuenta como si estuvieran vacías.',
+    });
+  });
   it('sets the access-report floor from the organization inbox, not the selected campaign register', () => {
     const input = admin(); input.overview = read({ memberCount: 3 });
     expect(byID(leadershipPulse('admin', input), 'attention').rows).toEqual([{ label: 'Open sign-in reports', value: 15 }]);
@@ -190,18 +282,20 @@ describe('leader cards follow the organization privacy floor', () => {
     ['reach', 'notice readers', (size) => ['vp', { ...vp(), receipts: read([{ id: 'n', readCount: size, audienceCount: 100 }]) }]],
     ['reach', 'the notice audience', (size) => ['vp', { ...vp(), receipts: read([{ id: 'n', readCount: 0, audienceCount: size }]) }]],
     ['health', 'a campaign health cohort', (size) => ['advisor', { floors, health: read([{ chapterName: 'Tamarack East', memberCount: size, cohortProtected: false, measuredOn: '2026-10-31', score: 70 }]) }]],
-    ['flow', 'an issue status group', (size) => ['coordinator', { ...coordinator(), cases: read(cases(size + 25, 25).map((row, index) => index >= 25 && index < 25 + size ? row : { ...row, status: index < 25 ? 'active' : 'resolved', steward_user_id: index < 25 ? null : 'assigned' })), unassigned: read([]) }]],
-    ['unassigned', 'the people with unassigned issues', (size) => ['coordinator', { ...coordinator(), cases: read([...cases(size, size), ...cases(50, 0).map((row) => ({ ...row, id: `other-${row.id}`, user_id: `other-${row.user_id}` }))]), unassigned: read(cases(size, size)) }]],
+    ['flow', 'an issue status group', (size) => ['coordinator', { ...coordinator(), cases: read(cases(size + 25, 25).map((row, index) => index >= 25 && index < 25 + size ? row : { ...row, status: index < 25 ? 'active' : 'resolved', steward_user_id: index < 25 ? null : 'assigned' })) }]],
+    ['unassigned', 'the people with unassigned issues', (size) => ['coordinator', { ...coordinator(), cases: read([...cases(size, size), ...cases(50, 0).map((row) => ({ ...row, id: `other-${row.id}`, user_id: `other-${row.user_id}` }))]) }]],
     ['access', 'staff accounts', (size) => ['admin', { ...admin(), mfa: read({ staffTotal: size + 25, staffEnrolled: size }) }]],
     ['attention', 'the access-report subjects', (size) => ['admin', { ...admin(), logins: read({ openCount: 3, verifiedSubjects: size }) }]],
     ['events', 'the campaign cohort', (size) => ['admin', { ...admin(), overview: read({ memberCount: size }) }]],
     ['forms', 'a form state', (size) => ['admin', { ...admin(), forms: read({ withheld: false, states: [{ status: 'approved', count: 30 }, { status: 'submitted', count: size }], privacyFloor: 25 }) }]],
   ];
-  it.each(groups)('%s: withholds %s at 24 and shows it at 25', (id, _group, build) => {
+  it.each(groups)('%s: withholds %s at 24 and shows it at 25', (id, what, build) => {
     const [hatAt24, at24] = build(24), [hatAt25, at25] = build(25);
     expect(byID(leadershipPulse(hatAt24, at24), id).rows).toEqual([]);
     // The portfolio hides one small chapter and says so; every other card withholds whole.
-    expect(byID(leadershipPulse(hatAt24, at24), id).message).toBe(id === 'health' ? "Some campaigns have no dated snapshot yet or are hidden by the organization's privacy rule." : 'Withheld: a reporting group is too small to share safely, or its size is not known.');
+    // Only here is the chapter itself large enough, so Home has its count.
+    expect(byID(leadershipPulse(hatAt24, at24), id).message).toBe(what === 'campaign workers and the workers who joined earlier' ? MEMBERSHIP_HIDDEN.en
+      : id === 'health' ? "Some campaigns have no measurement yet or their scores are hidden for privacy." : 'Withheld: a reporting group is too small to share safely, or its size is not known.');
     expect(byID(leadershipPulse(hatAt25, at25), id).rows.length).toBeGreaterThan(0);
   });
   it.each(groups)('%s: follows a higher organization floor for %s', (id, _group, build) => {
@@ -219,5 +313,67 @@ describe('leader cards follow the organization privacy floor', () => {
     expect([organizationFloor(null), organizationFloor(undefined), organizationFloor('many'), organizationFloor(-1)]).toEqual([null, null, null, null]);
     const input = { ...admin(), floors: { privacy: 10, chapterHealth: 10 }, forms: read({ withheld: false, states: [{ status: 'submitted', count: 24 }], privacyFloor: 25 }) };
     expect(byID(leadershipPulse('admin', input), 'forms').rows).toEqual([]);
+  });
+});
+
+// #13699 item 8: with every staff account on two-step, nothing waits
+// on the administrator, so the card shows no amber count and no pill.
+it('shows the amber two-step count only while someone still needs two-step', () => {
+  expect(byID(leadershipPulse('admin', admin()), 'access').waiting).toEqual({ value: 30, words: 'staff still need two-step' });
+  const everyone = byID(leadershipPulse('admin', { ...admin(), mfa: read({ staffTotal: 100, staffEnrolled: 100 }) }), 'access');
+  expect(everyone.rows.length).toBeGreaterThan(0);
+  expect(everyone.waiting).toBeUndefined();
+});
+
+// Record #15828: This week asked for a refresh after a complete load that had
+// nothing to show, and refreshing changed nothing.
+describe('This week when there is no figure to show', () => {
+  const refresh = { en: 'Refresh to check your current role and the latest totals. Small groups stay private.', es: 'Actualiza' };
+  const emptyTitle = { en: 'No figures to show yet', es: 'Todavía no hay cifras para mostrar' };
+  const small = { ...vp(), overview: read({ memberCount: 10, newThisYear: 2 }) };
+  const fewCheckedIn = { ...vp(), quorum: read([{ eventId: 'm', checkedIn: 3, quorum: 50 }]) };
+  const noTarget = { ...vp(), quorum: read([]) };
+  const noMeeting = { ...vp(), events: read([]), quorum: read([]) };
+  const workload = (data: unknown): LeadershipInput => ({ ...coordinator(), workload: read(data) });
+  const health = (data: unknown): LeadershipInput => ({ floors, health: read(data) });
+  it.each<[string, LeadershipHat, LeadershipInput, string, string]>([
+    ['no meeting is recorded', 'president', noMeeting, 'No recent campaign meeting has a required quorum, so there are no check-ins to compare.', 'Ninguna reunión reciente de la campaña tiene un cuórum requerido, así que no hay asistencias registradas que comparar.'],
+    ['no meeting has a target', 'vp', noTarget, 'No recent campaign meeting has a required quorum, so there are no check-ins to compare.', 'Ninguna reunión reciente de la campaña tiene un cuórum requerido, así que no hay asistencias registradas que comparar.'],
+    ['the campaign is small', 'president', small, 'The latest meeting figures stay hidden because a group is too small to share safely.', 'Las cifras de las reuniones más recientes siguen ocultas porque un grupo es demasiado pequeño para compartirlas con seguridad.'],
+    ['few people checked in', 'president', fewCheckedIn, 'The latest meeting figures stay hidden because a group is too small to share safely.', 'Las cifras de las reuniones más recientes siguen ocultas porque un grupo es demasiado pequeño para compartirlas con seguridad.'],
+    ['too few people answered', 'coordinator', workload({ enoughData: false, reason: 'anonymity_floor', period: '2026-Q3' }), 'Too few people have shared their workload for the last completed quarter, so the figures stay hidden.', 'Muy pocas personas compartieron su carga de trabajo del último trimestre completado, así que las cifras siguen ocultas.'],
+    ['the own survey is open', 'coordinator', workload({ enoughData: false, reason: 'quarterly_survey_gate', locked: true }), 'Complete the quarterly survey to see collective workload figures.', 'Completa la encuesta trimestral para ver las cifras de carga de trabajo conjunta.'],
+    ['no category is recorded', 'coordinator', workload({ enoughData: true, submittersBand: '25-49', categories: [] }), 'There is no collective workload figure to compare for the last completed quarter.', 'No hay ninguna cifra de carga de trabajo conjunta que comparar del último trimestre completado.'],
+    ['the period was adjusted', 'coordinator', workload({ enoughData: false, reason: 'adjusted_period', minSubmitters: 25, comparable: false, adjusted: { startsAt: '2027-01-01T05:00Z', endsAt: '2027-03-31T22:00Z', timeZone: 'Europe/Berlin', submittersBand: '25-49', comparable: false } }), 'There is no collective workload figure to compare for the last completed quarter.', 'No hay ninguna cifra de carga de trabajo conjunta que comparar del último trimestre completado.'],
+    ['the history cannot be used yet', 'coordinator', workload({ enoughData: false, reason: 'history_unavailable' }), 'There is no collective workload figure to compare for the last completed quarter.', 'No hay ninguna cifra de carga de trabajo conjunta que comparar del último trimestre completado.'],
+    ['figures come marked as not comparable', 'coordinator', workload({ ...coordinator().workload!.data as object, comparable: false }), 'There is no collective workload figure to compare for the last completed quarter.', 'No hay ninguna cifra de carga de trabajo conjunta que comparar del último trimestre completado.'],
+    ['no campaign is listed', 'advisor', health([]), 'No campaigns to show.', 'No hay campañas para mostrar.'],
+    ['every score is protected', 'advisor', health([{ chapterName: 'Tamarack East', cohortProtected: true, memberCount: null, score: null }]), 'Some campaigns have no measurement yet or their scores are hidden for privacy.', 'Algunas campañas aún no tienen'],
+  ])('says why in both languages and asks for no refresh when %s (%s)', (_case, hat, input, english, spanish) => {
+    const result = leadershipPulse(hat, input, now);
+    expect(leadershipPulseForDisplay(result, 'en')?.week).toMatchObject({ title: emptyTitle.en, detail: english });
+    const translated = leadershipPulseForDisplay(result, 'es')?.week;
+    expect(translated?.title).toBe(emptyTitle.es); expect(translated?.detail).toContain(spanish);
+    expect(translated?.detail).not.toContain(refresh.es);
+  });
+  const failed: LeadershipRead = { data: null, error: { message: 'private' } };
+  it.each<[LeadershipHat, keyof LeadershipInput, LeadershipInput]>([
+    ['president', 'overview', noMeeting], ['president', 'events', noMeeting], ['president', 'quorum', noMeeting], ['vp', 'quorum', small],
+    ['coordinator', 'workload', coordinator()], ['advisor', 'health', health([])],
+  ])('keeps the refresh text for %s when the %s read failed', (hat, key, input) => {
+    const week = leadershipPulseForDisplay(leadershipPulse(hat, { ...input, [key]: failed }, now), 'en')?.week;
+    expect(week).toMatchObject({ title: 'Figures need a current check', detail: refresh.en });
+  });
+  it('keeps the refresh text while a privacy floor changed during the load or a row cannot be read', () => {
+    const changed = { privacy: null, chapterHealth: null };
+    for (const [hat, input] of [['president', noMeeting], ['coordinator', workload({ enoughData: false })], ['advisor', health([])]] satisfies [LeadershipHat, LeadershipInput][]) {
+      expect(leadershipPulse(hat, { ...input, floors: changed }).week.detail).toBe(refresh.en);
+    }
+    expect(leadershipPulse('president', { ...vp(), quorum: read([{ eventId: 'm', checkedIn: null, quorum: 50 }]) }).week.detail).toBe(refresh.en);
+    expect(leadershipPulse('coordinator', workload({ enoughData: true, submittersBand: '25-49', categories: [{ key: 'private', avg: 1, p90: 2 }] })).week.detail).toBe(refresh.en);
+  });
+  it('does not blame This week on a read that is not behind it', () => {
+    expect(leadershipPulse('president', { ...noMeeting, notices: failed, receipts: failed }).week.title).toBe(emptyTitle.en);
+    expect(leadershipPulse('coordinator', { ...workload({ enoughData: false }), cases: failed }).week.title).toBe(emptyTitle.en);
   });
 });

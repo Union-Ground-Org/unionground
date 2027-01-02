@@ -13,22 +13,23 @@
 // allowed to see, nothing more.
 //
 // THE RULES, stated once:
-//   direct        an inbound (steward-sent) message with no read_at
-//   channel       a post strictly newer than the space read cursor, written
-//                 by someone other than the viewer
-//   task          an inbound task message with no read_at
-//   announcement  a broadcast with no receipt — binary, not a count
-//   saved         never unread; saving is a bookmark, not a delivery
-//   reminder      never unread; a due reminder produces its own notification
+// direct an unredacted inbound (steward-sent) message with no read_at;
+// in a private two-person chat, a message from the
+// other person with no read_at, counted by the server
+// (list_reward_peer_contact's unreadCount)
+// channel a post strictly newer than the space read cursor, written
+// by someone other than the viewer
+// task an inbound task message with no read_at
+// announcement a broadcast with no receipt — binary, not a count
+// saved never unread; saving is a bookmark, not a delivery
+// reminder never unread; a due reminder produces its own notification
 //
 // TIE-BREAKS, chosen deliberately and covered by the fixture matrix:
-//   * A timestamp exactly equal to the read cursor is READ. Cursors are stamped
-//     at the moment of reading, so `>=` would re-flag the message that caused
-//     the stamp on every reconnect.
-//   * An unparseable or missing timestamp is READ, never unread. A badge that
-//     cannot be cleared is worse than one that never appears.
-//   * A redacted message stays unread if it was unread: removal of content is
-//     not the recipient having seen it.
+// * A timestamp exactly equal to the read cursor is READ. Cursors are stamped
+// at the moment of reading, so `>=` would re-flag the message that caused
+// the stamp on every reconnect.
+// * An unparseable or missing timestamp is READ, never unread. A badge that
+// cannot be cleared is worse than one that never appears.
 
 export const INBOX_TYPES = Object.freeze([
   "direct",
@@ -57,7 +58,7 @@ export function readCursor(value) {
 
 export function isDirectMessageUnread(message) {
   if (!message) return false;
-  return message.sender_kind === "steward" && !message.read_at;
+  return message.sender_kind === "steward" && !message.read_at && !message.redacted_at;
 }
 
 export function isTaskMessageUnread(message, viewerId) {
@@ -91,6 +92,8 @@ export function isOwnChannelPost(post, viewerId) {
  */
 export function isChannelPostUnread(post, lastReadAt, viewerId = null) {
   if (isOwnChannelPost(post, viewerId)) return false;
+  // The reader blocked the author, so the post is one quiet line.
+  if (post?.withheld) return false;
   const posted = messageTimestamp(post && (post.created_at ?? post.createdAt));
   if (posted == null) return false;
   return posted > readCursor(lastReadAt);
@@ -117,9 +120,10 @@ export function taskUnreadCount(messages, viewerId) {
  * @param {string | null} [viewerId]
  * @returns {number}
  */
-export function channelUnreadCount(posts, lastReadAt, viewerId = null) {
+export function channelUnreadCount(posts, lastReadAt, viewerId = null, { includeReplies = true } = {}) {
   const cursor = readCursor(lastReadAt);
   return (Array.isArray(posts) ? posts : [])
+    .filter((post) => includeReplies || !(post.parent_post_id ?? post.parentPostId ?? post.parent_id))
     .filter((post) => isChannelPostUnread(post, cursor, viewerId)).length;
 }
 

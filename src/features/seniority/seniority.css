@@ -1,0 +1,328 @@
+/* The
+   seniority list and bids (the steward and coordinator desks) and a member's
+   seniority card in Settings had no stylesheet, so they drew as browser HTML:
+   text on the card edge, 20px inputs glued to their labels, bare tables with
+   no rules, and a full-width pill on every bid row. These rules give them the
+   casework card's padding, labelled fields, ruled rows and a capped table that scrolls in
+   place. Colours come from the theme tokens, so the workspace layout both apply. No
+   rule draws a bordered box inside the card. */
+
+.seniority-panel__body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 16px 20px 20px;
+}
+
+.seniority-panel__body :is(p, div:where([data-spoken])),
+.seniority-panel__body :is(h3, h4, h5),
+.my-seniority :is(h3, h4, h5) {
+  margin: 0;
+}
+
+.seniority-panel__body :is(h3, h4),
+.my-seniority :is(h3, h4) {
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.seniority-panel__body h5,
+.my-seniority h5 {
+  font-size: var(--sg-type-size-body);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* One section after another, parted by a rule rather than boxed. */
+.seniority-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+
+.seniority-panel .seniority-more,
+.seniority-form__actions > * {
+  justify-self: start;
+}
+
+/* Fields: the label above its control, every control at least 48px tall. */
+.seniority-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.seniority-field > label {
+  font-size: var(--sg-type-size-meta);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--sec);
+}
+
+:is(.seniority-panel, .seniority-deadlines, .my-seniority) :is(input:not([type="file"]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--sg-corner-control);
+  background: var(--input);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--sg-type-size-body);
+}
+
+:is(.seniority-panel, .my-seniority) textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+:is(.seniority-panel, .my-seniority) input[type="file"] {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--sg-type-size-meta);
+  color: var(--sec);
+}
+
+:is(.seniority-panel, .my-seniority) input[type="file"]::file-selector-button {
+  min-height: 48px;
+  margin-inline-end: 12px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--sg-corner-control);
+  background: var(--card2);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+:is(.seniority-panel, .seniority-deadlines, .my-seniority) :is(input, select, textarea, summary, .seniority-scroll):focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* A form lays its fields in a row on a wide desk and stacks them at 320px. */
+.seniority-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  min-width: 0;
+}
+
+.seniority-form > :not(.seniority-field),
+.seniority-field--wide {
+  grid-column: 1 / -1;
+}
+
+.seniority-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* A failure line beside an action takes its own row under that action. */
+.seniority-form__actions > :is(p, div:where([data-spoken])) {
+  flex-basis: 100%;
+}
+
+.seniority-form__note:empty {
+  display: none;
+}
+
+/* A one-field form beside its action: an answer, an award. */
+.seniority-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 28rem) auto;
+  justify-content: start;
+  gap: 8px 12px;
+  align-items: end;
+  min-width: 0;
+}
+
+.seniority-inline-form > :not(.seniority-field, .cwk-btn) {
+  grid-column: 1 / -1;
+}
+
+.seniority-inline-form > .seniority-field--wide {
+  grid-column: 1;
+}
+
+/* Tables: ruled rows, a header that stays in view, capped in height so a
+   long chapter scrolls inside the card instead of stretching the page. */
+.seniority-scroll {
+  min-width: 0;
+  max-block-size: min(32rem, 70vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.seniority-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--sg-type-size-body);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.seniority-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--sec);
+  font-size: var(--sg-type-size-meta);
+  font-weight: 700;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.seniority-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.seniority-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.seniority-table td :is(p, div:where([data-spoken])) {
+  margin: 0 0 8px;
+}
+
+.seniority-table td.seniority-table__action {
+  width: 1%;
+  text-align: end;
+}
+
+.seniority-table__action .cwk-btn {
+  white-space: nowrap;
+}
+
+.seniority-table tr.my-seniority__me td {
+  background: var(--green-soft);
+  color: var(--green-text);
+  font-weight: 700;
+}
+
+/* Row lists: the bids of a round, archived entries, bid deadlines. */
+.seniority-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.seniority-rows > li {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.seniority-rows > li:first-child {
+  padding-top: 0;
+}
+
+.seniority-rows > li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* One bid round: its name and status, its window, then its bids. */
+.seniority-bid {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+
+.seniority-bid__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.seniority-bid__who {
+  color: var(--ink);
+}
+
+.seniority-bid__fold > summary,
+.my-seniority__fold > summary {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--green-text);
+  cursor: pointer;
+}
+
+.seniority-bid__fold[open] > summary,
+.my-seniority__fold[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* A member's card in Settings. */
+.my-seniority > :not(.setin-card__head) {
+  margin-inline: 20px;
+}
+
+.my-seniority > .setin-card__head + * {
+  margin-top: 16px;
+}
+
+.my-seniority > :last-child {
+  margin-bottom: 20px;
+}
+
+.my-seniority__chapter,
+.my-seniority__list,
+.my-seniority__bids,
+.my-seniority__round,
+.my-seniority__entry,
+.my-seniority__mine {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.my-seniority__chapter,
+.my-seniority__round {
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+
+.my-seniority :is(p, div:where([data-spoken])) {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .seniority-panel__body {
+    padding: 14px 16px 16px;
+  }
+
+  .seniority-inline-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .my-seniority > :not(.setin-card__head) {
+    margin-inline: 16px;
+  }
+}

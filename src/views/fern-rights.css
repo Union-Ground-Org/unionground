@@ -1,0 +1,325 @@
+.fern-rights__body {
+  container-type: inline-size;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding-block: 14px 24px;
+  color: var(--sg-light-ink);
+}
+/* On a phone the page fills the screen, so its words keep their own margin. */
+@media (max-width: 767px) { .fern-rights__body { padding-inline: 16px; } }
+.fern-rights__header {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.fern-rights__header h1 {
+  margin: 0;
+  color: var(--sg-light-ink);
+  font: 800 clamp(24px, 3vw, 34px)/1.2 var(--sg-font-family-body);
+}
+.fern-rights__header p,
+.fern-rights__empty {
+  margin: 0;
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.fern-rights__actions,
+.fern-rights__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fern-rights .fern-rights__action,
+.fern-rights__hero :is(.learn-say__copy, .learn-request-btn, .ug-btn) {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 44px;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--sg-color-border);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  font: 700 13px/1.25 var(--sg-font-family-body);
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+}
+.fern-rights :is(.fern-rights__action, .learn-say__copy, .learn-request-btn, .ug-btn):hover {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+.fern-rights .fern-rights__action--primary,
+.fern-rights__hero .learn-request-btn {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+.fern-rights__hero .learn-request-btn:hover,
+.fern-rights .fern-rights__action--primary:hover {
+  background: var(--sg-light-brand-2);
+  color: var(--sg-light-on-primary);
+}
+.fern-rights__overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.fern-rights__hero,
+.fern-rights__guide {
+  min-width: 0;
+  border: 1px solid var(--sg-color-border);
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-rights__hero {
+  display: grid;
+  justify-items: start;
+  gap: 11px;
+  padding: clamp(14px, 2vw, 24px);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  overflow-wrap: anywhere;
+}
+.fern-rights__hero > p,
+.fern-rights__progress p {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 500 13px/1.5 var(--sg-font-family-body);
+}
+.fern-rights__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-2);
+  color: var(--sg-light-on-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.fern-rights__hero .fern-rights__walk-title {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 750 clamp(20px, 2.4vw, 28px)/1.2 var(--sg-font-family-body);
+}
+.fern-rights__hero .learn-steps {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  margin: 0;
+}
+.fern-rights__hero .learn-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 9px 10px;
+  border: 1px solid var(--sg-light-brand);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-2);
+  color: var(--sg-light-on-primary);
+  font: 650 14px/1.4 var(--sg-font-family-body);
+  text-align: start;
+}
+.fern-rights__hero .learn-step__label { color: inherit; text-decoration: none; }
+.fern-rights__hero .learn-step__dot {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+.fern-rights__hero .learn-step:hover,
+.fern-rights__hero .learn-step--done {
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.fern-rights__hero .learn-step--done .learn-step__dot {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+.fern-rights__progress { display: grid; width: 100%; gap: 4px; }
+.fern-rights__progress .learn-track {
+  height: 6px;
+  margin: 0;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-2);
+  box-shadow: inset 0 0 0 1px var(--sg-light-brand-tint-2);
+}
+.fern-rights__progress .learn-track__fill { background: var(--sg-light-on-primary); }
+.fern-rights__hero .learn-say,
+.fern-rights__contact {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.fern-rights__hero .learn-say__kicker {
+  color: var(--sg-light-brand-text);
+  font-weight: 750;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.fern-rights__hero .learn-say__script {
+  margin: 0;
+  color: var(--sg-light-brand-deep);
+  font: 600 15px/1.5 var(--sg-font-family-body);
+}
+.fern-rights__hero .learn-say__script:is([role="alert"], [aria-live]) {
+  width: 100%;
+  padding: 7px 9px;
+  border-inline-start: 3px solid currentColor;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font: 600 13px/1.4 var(--sg-font-family-body);
+}
+.fern-rights__hero .learn-say__script[role="alert"] {
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+.fern-rights__contact .fern-rights__steward {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.fern-rights__contact > p { margin: 0; font-size: 13px; }
+.fern-rights__contact :is(.learn-steward__body, .learn-steward__body strong, .learn-steward__icon) {
+  color: var(--sg-light-brand-deep);
+}
+/* On a narrow card Request goes under the words, after who will see it. */
+.fern-rights__contact .learn-steward__body { flex: 1 1 200px; }
+.learn-steward__guide { margin: 6px 0 0; }
+.fern-rights__contact .learn-steward__status {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.fern-rights__contact .learn-steward__status > div {
+  padding: 6px 8px;
+  border-inline-start: 3px solid currentColor;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+.fern-rights__guides {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+.fern-rights__guides h2 {
+  margin: 0 0 4px;
+  color: var(--sg-light-ink);
+  font: 750 19px/1.25 var(--sg-font-family-body);
+}
+.fern-rights__guides .learn-search { min-width: 0; margin: 0; }
+/* Standards 2.4: 48px targets in both looks. */
+.fern-rights__guides .learn-search input { min-height: 48px; }
+.fern-rights__guide {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 9px;
+  min-height: 56px;
+  padding: 10px;
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  cursor: pointer;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.fern-rights .fern-rights__action[aria-pressed="true"],
+.fern-rights__guide[aria-pressed="true"] {
+  border-color: var(--sg-light-brand);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+}
+/* The pointer lifts a guide and edges it in green; only the chosen
+   guide takes the tint, and its icon tile turns solid so it stays visible on it. */
+.fern-rights__guide {
+  transition: border-color var(--sg-motion-duration-quick) var(--sg-motion-ease-standard), box-shadow var(--sg-motion-duration-quick) var(--sg-motion-ease-standard), transform var(--sg-motion-duration-quick) var(--sg-motion-ease-standard);
+}
+.fern-rights__guide:hover {
+  border-color: var(--sg-light-brand);
+  box-shadow: var(--sg-shadow-pop);
+  transform: translateY(-2px);
+}
+.fern-rights__guide[aria-pressed="true"] .fern-rights__guide-icon {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+}
+.fern-rights__guide-copy { display: grid; gap: 4px; min-width: 0; }
+.fern-rights__guide-copy strong { font: 750 15px/1.3 var(--sg-font-family-body); }
+.fern-rights__guide-copy :is(span, small) { color: var(--sg-light-ink-2); font: 500 13px/1.4 var(--sg-font-family-body); }
+.fern-rights__guide-heading { margin: 0; min-width: 0; }
+.fern-rights__guide-heading > .fern-rights__guide { width: 100%; }
+.fern-rights__guide-copy .fern-rights__guide-label {
+  justify-self: start;
+  padding: 3px 8px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint-2);
+  color: var(--sg-light-on-brand-tint);
+  font: 650 12px/1.4 var(--sg-font-family-body);
+}
+.fern-rights__guide-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+}
+.fern-rights__guide-arrow { align-self: center; }
+.fern-rights__extras:empty { display: none; }
+.fern-rights :is(.fern-rights__action, .fern-rights__guide, input, .learn-say__copy, .learn-request-btn, .ug-btn, .fern-rights__header h1):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+}
+.fern-rights__hero :is(.learn-step, .fern-rights__walk-title):focus-visible,
+.fern-rights .fern-rights__hero > .fern-rights__action:focus-visible {
+  outline: 3px solid var(--sg-light-accent-on-dark);
+  outline-offset: 2px;
+}
+@container (min-width: 650px) {
+  .fern-rights__overview { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fern-rights__overview > * { animation: fern-rights-rise 430ms cubic-bezier(.22, 1, .36, 1) both; }
+  .fern-rights__guides { animation-delay: 40ms; }
+  @keyframes fern-rights-rise {
+    from { transform: translateY(12px); }
+    to { transform: none; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fern-rights .learn-track__fill { animation: none; transition: none; }
+  .fern-rights__guide:hover { transform: none; }
+}

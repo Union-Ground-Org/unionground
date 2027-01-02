@@ -1,4 +1,4 @@
-// Integrations Union Ground does not offer (owner decisions, 2026-10-15):
+// Integrations Union Ground does not offer:
 // the CBA ingest, because there is no collective bargaining agreement before a
 // first contract and contract articles are left out; and the Stripe dues
 // integration with its dues jobs, because dues are left out. Their inert
@@ -62,7 +62,7 @@ describe("left-out integrations", () => {
     expect(JOB_KINDS.filter((kind) => /dues|stripe/i.test(kind))).toEqual([]);
     const crons = JSON.parse(readFileSync("vercel.json", "utf8")).crons.map((cron) => cron.path);
     expect(crons.filter((path) => /dues|stripe/i.test(path))).toEqual([]);
-    for (const key of ["features.notifications.dues_reminders", "limits.notifications.dues_reminder_days_past_due"]) {
+    for (const key of ["features.notifications.dues_reminders", "limits.notifications.dues_reminder_days_past_due", "features.dues.enabled", "features.civic.watchlist", "features.release_time.tracker", "features.release_time.period_report", "limits.casework.ulp_window_days", "limits.security.member_pin_lockout_minutes"]) {
       expect(isLeftOutSetting({ key }), key).toBe(true);
     }
     // The donor ledger records that no dues or card-payment planner was ever

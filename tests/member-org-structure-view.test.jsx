@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { OrgStructureView } from "../src/views/OrgStructureView.jsx";
 
 // REQ-UG-MEMBER-ORG-STRUCTURE-VIEW-20260922 — the web half.
@@ -49,6 +50,94 @@ const emptyChart = { organizationId: "org-1", chapterId: "larkspur", charts: [] 
 
 describe("member org structure page", () => {
   it.each([
+    ["en", "Union office and contract", "Office hours", "Contract expires"],
+    ["es", "Oficina sindical y contrato", "Horario de la oficina", "Vencimiento del contrato"],
+  ])("shows the organization's office and contract before a chart is published (%s)", async (lang, title, hours, expires) => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: { organizationId: "org-1", officePhone: "+1 617 555 0123", officeHours: "09:00–15:00", contractEndsOn: "2027-06-30" },
+      error: null,
+    });
+    render(<LanguageProvider lang={lang}><OrgStructureView client={{ rpc }} structure={emptyChart} scopeLabels={chapterContext} /></LanguageProvider>);
+    const card = await screen.findByRole("region", { name: title });
+    expect(within(card).getByText(hours)).toBeVisible();
+    expect(within(card).getByText(expires)).toBeVisible();
+    expect(within(card).getByText("+1 617 555 0123")).toBeVisible();
+    expect(within(card).getByText(/30.*2027/)).toBeVisible();
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("get_member_organization_local_profile", {});
+  });
+
+  it("retries a failed union office read without reloading the chart", async () => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "57014" } })
+      .mockResolvedValueOnce({ data: { organizationId: "org-1", officeAddress: "12 Example Street" }, error: null });
+    show({ client: { rpc }, structure: emptyChart, scopeLabels: chapterContext });
+
+    const card = await screen.findByRole("region", { name: "Union office and contract" });
+    expect(within(card).getByRole("alert")).toHaveTextContent("We couldn’t load your union’s office and contract details.");
+    fireEvent.click(within(card).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("12 Example Street")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the previous organization's office on a scope change", async () => {
+    let resolvePrevious;
+    const previous = { rpc: vi.fn().mockImplementation(() => new Promise(resolve => { resolvePrevious = resolve; })) };
+    const next = { rpc: vi.fn().mockResolvedValue({ data: { organizationId: "org-2", officeAddress: "New office" } }) };
+    const view = (client, scopeLabels) => (
+      <LanguageProvider lang="en"><OrgStructureView client={client} structure={emptyChart} scopeLabels={scopeLabels} /></LanguageProvider>
+    );
+    const { rerender } = render(view(previous, chapterContext));
+    await vi.waitFor(() => expect(previous.rpc).toHaveBeenCalledOnce());
+    rerender(view(next, { ...chapterContext, organizationId: "org-2" }));
+    expect(await screen.findByText("New office")).toBeVisible();
+    resolvePrevious({ data: { organizationId: "org-1", officeAddress: "Previous office" } });
+    await vi.waitFor(() => expect(screen.queryByText("Previous office")).toBeNull());
+    expect(screen.getByText("New office")).toBeVisible();
+  });
+
+  it("shows only the scoped chart positions and reporting lines the filters leave visible in Fern", () => {
+    const { container } = render(
+      <LanguageProvider lang="es">
+        <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+          <OrgStructureView structure={STRUCTURE} />
+        </WorkspaceThemeContext.Provider>
+      </LanguageProvider>,
+    );
+    const figures = () => [...container.querySelectorAll(".fern-org-figures dt")].map((label) => [
+      label.textContent, label.nextElementSibling.textContent,
+    ]);
+    expect(figures()).toEqual([["Puestos mostrados", "2"], ["Líneas de reporte mostradas", "1"]]);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Sam" } });
+    expect(figures()).toEqual([["Puestos mostrados", "1"]]);
+    expect(container.querySelector("[aria-live=polite]")).toHaveTextContent("1 puestos · 0 líneas de reporte");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "No such position" } });
+    expect(figures()).toHaveLength(0);
+    expect(screen.getByText("Ningún puesto coincide con esa búsqueda.")).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Your organization has not published a structure yet.", "An organization Admin can publish the chart. Meanwhile, ask your campaign officers who your committee contact is."],
+    ["es", "Tu organización aún no ha publicado una estructura.", "Cualquier Administrador/a de la organización puede publicar el organigrama. Mientras tanto, pregunta a los responsables de tu campaña quién es tu contacto en el comité."],
+  ])("explains who can publish an empty chart and how to find help (%s)", (lang, title, help) => {
+    render(<LanguageProvider lang={lang}><OrgStructureView structure={emptyChart} /></LanguageProvider>);
+    const card = screen.getByRole("heading", { name: title }).closest("[data-state-block]");
+    expect(within(card).getByText(help)).toBeVisible();
+  });
+
+  it.each([
+    ["en", "You need a campaign to see the organization structure.", "An organization Admin can publish the chart. Ask them to add a campaign or help you join one."],
+    ["es", "Necesitas una campaña para ver la estructura de la organización.", "Cualquier Administrador/a de la organización puede publicar el organigrama. Pídele que cree una campaña o te ayude a unirte a una."],
+  ])("explains the chapter requirement before loading the chart (%s)", (lang, title, help) => {
+    const loader = vi.fn().mockResolvedValue(emptyChart);
+    render(<LanguageProvider lang={lang}><OrgStructureView loader={loader} scopeLabels={{ organizationId: "org-1", chapterId: "" }} /></LanguageProvider>);
+    const card = screen.getByRole("heading", { name: title }).closest("[data-state-block]");
+    expect(within(card).getByText(help)).toBeVisible();
+    expect(loader).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ["en", true, "Organization: Larkspur Workers", "Campaign: Larkspur Main Depot"],
     ["es", false, "Organización: Larkspur Workers", "Campaña: Larkspur Main Depot"],
   ])("shows membership context before chart publication (%s)", (lang, desktop, org, chapter) => {
@@ -60,6 +149,27 @@ describe("member org structure page", () => {
     expect(screen.getByText(org)).toBeInTheDocument();
     expect(screen.getByText(chapter)).toBeInTheDocument();
     expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("hides labels during a scope transition until the chart matches both IDs", () => {
+    const next = { organizationId: "org-2", chapterId: "east", organizationName: "Cedar Workers", chapterName: "Cedar East" };
+    const view = (structure, scopeLabels) => (
+      <LanguageProvider lang="en"><OrgStructureView structure={structure} scopeLabels={scopeLabels} /></LanguageProvider>
+    );
+    const { rerender } = render(view(emptyChart, chapterContext));
+    expect(screen.getByText("Campaign: Larkspur Main Depot")).toBeInTheDocument();
+    rerender(view(emptyChart, null));
+    expect(screen.queryByText("Campaign: Larkspur Main Depot")).toBeNull();
+    rerender(view(emptyChart, next));
+    expect(screen.queryByText("Campaign: Cedar East")).toBeNull();
+    for (const scope of [{ organizationId: "org-1", chapterId: "east" }, { organizationId: "org-2", chapterId: "larkspur" }]) {
+      rerender(view({ ...emptyChart, ...scope }, next));
+      expect(screen.queryByText("Organization: Cedar Workers")).toBeNull();
+      expect(screen.queryByText("Campaign: Cedar East")).toBeNull();
+    }
+    rerender(view({ ...emptyChart, organizationId: "org-2", chapterId: "east" }, next));
+    expect(screen.getByText("Organization: Cedar Workers")).toBeInTheDocument();
+    expect(screen.getByText("Campaign: Cedar East")).toBeInTheDocument();
   });
 
 
@@ -104,7 +214,13 @@ describe("member org structure page", () => {
   it("opens on the union chart and renders its nodes and reporting line", () => {
     show();
     expect(screen.getByRole("heading", { name: "Org structure", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Union" })).toHaveAttribute("aria-pressed", "true");
+    const union = screen.getByRole("button", { name: "Union" });
+    expect(union).toHaveAttribute("aria-pressed", "true");
+    const toolbar = union.closest(".orgstructure__toolbar");
+    expect(toolbar).toContainElement(screen.getByRole("searchbox", { name: "Search this chart" }));
+    expect(toolbar).toContainElement(screen.getByRole("button", { name: "Expand all" }));
+    const outline = screen.getByRole("list", { name: "Union hierarchy" });
+    expect(outline.closest(".orgstructure__panel")).toContainElement(screen.getByText("2 positions · 1 reporting lines"));
     expect(screen.getByText("2 positions · 1 reporting lines")).toBeInTheDocument();
     expect(screen.getAllByText("Sam Okafor").length).toBeGreaterThan(0);
   });
@@ -124,6 +240,22 @@ describe("member org structure page", () => {
     // The edge went with the filtered-out node rather than pointing at nothing.
     fireEvent.change(search, { target: { value: "nobody here" } });
     expect(screen.getByText("No position matches that search.")).toBeInTheDocument();
+  });
+
+  // #9529: an unfamiliar stored kind printed its translation key on the card
+  // and in the details.
+  it.each([
+    ["en", "Type unavailable", "Selected position"],
+    ["es", "Tipo no disponible", "Puesto seleccionado"],
+  ])("names an unfamiliar position kind in words (%s)", (lang, unavailable, detailName) => {
+    const nodes = [{ id: "tamarack-unit", nodeKind: "bargaining_unit", label: "Tamarack unit", positionX: 0, positionY: 0 }];
+    const { container } = render(<LanguageProvider lang={lang}><OrgStructureView structure={{ charts: [{ chartKind: "union", nodes, edges: [] }] }} /></LanguageProvider>);
+    const card = container.querySelector(".oi-map__node");
+    expect(card.querySelector("span:first-child")).toHaveTextContent(unavailable);
+    fireEvent.click(card);
+    const detail = screen.getByRole("complementary", { name: detailName });
+    expect(within(detail).getByText(unavailable)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/nodeKind_|bargaining_unit/);
   });
 
   it("opens a detail panel for a selected node and closes it again", () => {
@@ -239,7 +371,7 @@ describe("importer-carried node detail", () => {
       nodes: [{
         id: "u1", parentId: null, chapterId: "wor", nodeKind: "person",
         label: "Sam Okafor", subtitle: "Steward", positionX: 0, positionY: 0, sortOrder: 1,
-        badge: "Casework", chipLabel: "Area 3", reportsToLabel: "Chapter president",
+        badge: "Issue work", chipLabel: "Area 3", reportsToLabel: "campaign chair",
         vacant: false, sourceLabel: "Imported chart", sourceAsOf: "2026-09-01",
       }],
       edges: [],
@@ -250,9 +382,9 @@ describe("importer-carried node detail", () => {
     render(<LanguageProvider lang="en"><OrgStructureView structure={RICH} /></LanguageProvider>);
     fireEvent.click(within(screen.getByRole("list", { name: "Union hierarchy" })).getByRole("button", { name: /Sam Okafor/ }));
     const detail = screen.getByRole("complementary", { name: "Selected position" });
-    expect(within(detail).getByText("Casework")).toBeInTheDocument();
+    expect(within(detail).getByText("Issue work")).toBeInTheDocument();
     expect(within(detail).getByText("Area 3")).toBeInTheDocument();
-    expect(within(detail).getByText("Chapter president")).toBeInTheDocument();
+    expect(within(detail).getByText("campaign chair")).toBeInTheDocument();
     // reports_to_label is a label, not a parent: the chart still draws nothing.
     expect(screen.getByText("1 positions · 0 reporting lines")).toBeInTheDocument();
     expect(screen.getByText("Source: Imported chart · Sep 1, 2026")).toBeInTheDocument();
@@ -342,6 +474,7 @@ describe("member org chart initial viewport (#9534)", () => {
       .mockImplementation(function clientWidth() { return this.classList.contains("oi-map-scroll") ? 400 : 0; });
     try {
       const { container } = render(<LanguageProvider lang="en"><OrgStructureView structure={WIDE} /></LanguageProvider>);
+      fireEvent.click(screen.getByRole("button", { name: "Diagram view" }));
       const frame = container.querySelector(".oi-map-scroll");
       const canvasWidth = Number.parseFloat(frame.querySelector(".oi-map--chart").style.minWidth);
       expect(canvasWidth).toBeGreaterThan(400);
@@ -363,6 +496,7 @@ describe("member org chart initial viewport (#9534)", () => {
       const chart = WIDE.charts[0];
       const nodes = chart.nodes.map(node => node.id === "root" ? { ...node, parentId: "p0" } : node);
       const { container } = show({ structure: { charts: [{ ...chart, nodes }] } });
+      fireEvent.click(screen.getByRole("button", { name: "Diagram view" }));
       const frame = container.querySelector(".oi-map-scroll");
       const canvasWidth = parseFloat(frame.querySelector(".oi-map--chart").style.minWidth);
       const card = within(frame).getByRole("button", { name: /Tamarack person 0/ });
@@ -378,6 +512,7 @@ describe("member org chart initial viewport (#9534)", () => {
       .mockImplementation(function clientWidth() { return this.classList.contains("oi-map-scroll") ? 3000 : 0; });
     try {
       const { container } = render(<LanguageProvider lang="en"><OrgStructureView structure={WIDE} /></LanguageProvider>);
+      fireEvent.click(screen.getByRole("button", { name: "Diagram view" }));
       expect(container.querySelector(".oi-map-scroll").scrollLeft).toBe(0);
     } finally {
       frameWidth.mockRestore();

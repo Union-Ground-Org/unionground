@@ -41,7 +41,7 @@ describe("the inbox's empty line reads as a sentence under every filter (#9596 D
     ["Channels", "No channel messages"],
     ["Tasks", "No task messages"],
     ["Announcements", "No announcements"],
-    ["Saved", "No saved messages"],
+    ["Later", "Nothing in Later"],
     ["Reminders", "No reminders"],
   ])("%s says %s", (label, sentence) => {
     const { container } = inbox();
@@ -62,7 +62,7 @@ describe("the inbox's empty line reads as a sentence under every filter (#9596 D
     expect(container).not.toHaveTextContent(/No hay mensajes en /);
   });
 
-  // Sol read of 8d129787 (answer 1): walks the view's own filter list, so a
+  // Walks the view's own filter list, so a
   // filter added without its sentence fails here.
   it("has an English and a Spanish sentence for every filter the inbox offers", () => {
     expect(MESSAGE_FILTERS.length).toBeGreaterThan(0);
@@ -74,7 +74,7 @@ describe("the inbox's empty line reads as a sentence under every filter (#9596 D
 
   it("does not ask the reader to select something when nothing is listed", () => {
     inbox();
-    pickFilter("Saved");
+    pickFilter("Later");
     const pane = screen.getByRole("region", { name: "Message detail" });
     expect(within(pane).queryByText(/Select a conversation/)).not.toBeInTheDocument();
     expect(within(pane).getByText(/When a message, thread or announcement arrives/)).toBeInTheDocument();
@@ -82,7 +82,7 @@ describe("the inbox's empty line reads as a sentence under every filter (#9596 D
     expect(within(pane).getByText(/Select a conversation, thread, or announcement/)).toBeInTheDocument();
   });
 
-  // Sol read of 8d129787 (answer 5): a search with no match is not an inbox
+  // A search with no match is not an inbox
   // waiting for mail; the pane says what to search for.
   it("does not promise an arrival when a search matches nothing", () => {
     inbox();
@@ -95,7 +95,7 @@ describe("the inbox's empty line reads as a sentence under every filter (#9596 D
 
   it("uses the filter chip's word for announcements in Spanish", () => {
     inbox({ lang: "es" });
-    pickFilter("Guardados");
+    pickFilter("Para después");
     const pane = screen.getByRole("region", { name: "Detalle del mensaje" });
     expect(within(pane).getByText(/un comunicado/)).toBeInTheDocument();
     expect(catalogue.es["inbox.filter.announcement"]).toBe("Comunicados");
@@ -106,10 +106,10 @@ const ROWS = [{ id: "c1", title: "Overtime", status: "open", step: "step_1" }];
 const bulk = (props) => render(<CaseBulkActions rows={ROWS} onSelectionChange={() => {}} api={{}} t={t} exportPrefix="coordinator-cases" exportFilterKeys={[]} {...props} />);
 
 describe("Active cases with no case shown (#9596 D3-10)", () => {
-  it("draws no bulk select and no Export all 0 matching", () => {
-    const { container } = bulk({ rows: [], visibleIds: [], selection: [] });
-    expect(within(container).queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(within(container).queryByRole("button", { name: /export/i })).not.toBeInTheDocument();
+  it("draws no bulk select or export for an empty list", () => {
+    const { container } = bulk({ visibleIds: [], selection: [] });
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("button", { name: t("caseBulk.exportVisible", { count: 0 }) })).not.toBeInTheDocument();
   });
 
   it("keeps the bar while a chosen case is filtered out of view", () => {

@@ -42,8 +42,7 @@ const GUIDE = normalizeOnboardingGuide({
 // 616 and 636).
 // Superseded enumeration, quoted: "no attribute, the outer-desktop Evergreen
 // guide, the member hat's own palette and each selectable theme"; the desktop
-// Evergreen forcing and the selectable palettes were retired by the owner's
-// rulings of October 3, 2026.
+// Evergreen forcing and the selectable palettes were retired.
 const MEMBER_RAIL_THEMES = [
   null,
   HAT_WORKSPACE_THEMES.member,
@@ -151,13 +150,13 @@ function toggleContrast(page) {
 }
 
 it.each([
-  ["en", false, false, "Show everything (15 more)"],
+  ["en", false, false, "Show everything (17 more)"],
   ["en", true, false, "Show the guided view"],
-  ["es", false, false, "Mostrar todo (15 más)"],
+  ["es", false, false, "Mostrar todo (17 más)"],
   ["es", true, false, "Mostrar la vista guiada"],
-  ["en", false, true, "Show everything (15 more)"],
+  ["en", false, true, "Show everything (17 more)"],
   ["en", true, true, "Show the guided view"],
-  ["es", false, true, "Mostrar todo (15 más)"],
+  ["es", false, true, "Mostrar todo (17 más)"],
   ["es", true, true, "Mostrar la vista guiada"],
 ])("gives the %s guided-view toggle (show all %s, tablet %s) the rail's full row and a 48px target", async (lang, guideShowAll, tablet, text) => {
   const page = await railPage({ lang, guideShowAll, tablet });

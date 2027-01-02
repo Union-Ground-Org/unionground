@@ -45,7 +45,7 @@ describe("peer message notification (static)", () => {
     expect(trigger).toMatch(/exception\s+when query_canceled then/);
   });
 
-  it("stamps the notice with the organization of the conversation's chapter (#9191 round 1)", () => {
+  it("stamps the notice with the organization of the conversation's chapter (#9191)", () => {
     const trigger = sql.slice(sql.indexOf("create function private.peer_message_notify_after_insert"), sql.indexOf("create trigger member_peer_messages_notify_recipient"));
     expect(trigger).toMatch(/ch\.organization_id\s+into recipient, source_org\s+from public\.member_peer_conversations c\s+left join public\.chapters ch on ch\.id = c\.chapter_id/);
     expect(trigger).toContain("insert into public.member_notifications (user_id, title, body, kind, copy_key, peer_conversation_id, organization_id)");
@@ -303,7 +303,7 @@ live("peer message notification on a disposable database", () => {
     } finally { await db.query("rollback"); }
   }, 120_000);
 
-  // #9191 round 1 (r1s2 = r2s3): the row carries the organization of the
+  // #9191: the row carries the organization of the
   // conversation's chapter, so organization notification retention takes it
   // and its deliveries; a chapter with no organization still gets the notice.
   it("is purged with its deliveries by the organization's notification retention", async () => {

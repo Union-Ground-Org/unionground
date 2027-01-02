@@ -1,0 +1,241 @@
+.sg-app[data-fern-layout] .cwk-screen:is([data-fern-steward-tool], [data-fern-steward-home]) {
+  --fern-steward-gutter: clamp(12px, 2.5vw, 28px);
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-steward-tool], [data-fern-steward-home]) > .phead {
+  align-items: center;
+  margin: var(--fern-steward-gutter) var(--fern-steward-gutter) 0;
+  padding: clamp(16px, 3.2vw, 28px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-steward-tool], [data-fern-steward-home]) .phead__title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.2vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] :is([data-fern-steward-tool], [data-fern-steward-home]) :is(.phead__eyebrow, .phead__sub) {
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-steward-tool], [data-fern-steward-home]) .phead__actions :is(.cwk-btn, .cwk-iconbtn) {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] :is([data-fern-steward-tool], [data-fern-steward-home]) .phead__actions :is(.cwk-btn, .cwk-iconbtn):hover {
+  background: var(--sg-light-brand-tint-2);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] > .cwk-plane {
+  min-width: 0;
+  padding-inline: var(--fern-steward-gutter);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-grid > .cwk-col:empty {
+  display: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-panel, .cwk-card, .cwk-alert) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-panel {
+  overflow: visible;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-panel__title, .cwk-card__title) {
+  font-size: clamp(17px, 1.7vw, 22px);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-count, .cwk-chip) {
+  max-width: 100%;
+  border-radius: var(--sg-radius-pill);
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-count {
+  padding: 7px 12px;
+  font-size: 14px;
+  color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-toolbar__search {
+  min-height: 48px;
+  border-color: var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-toolbar, .cwk-actions) > .cwk-btn {
+  border-radius: var(--sg-radius-pill);
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-toolbar, .cwk-actions) > .cwk-btn[aria-pressed="true"] {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-panel > :is(.cwk-row, .cwk-email) {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  margin: 10px 16px;
+  padding: 14px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-lg);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-panel > .cwk-row:last-child {
+  border-bottom: 1px solid var(--sg-light-line);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-panel > .cwk-row--tap {
+  display: flex;
+  width: calc(100% - 32px);
+  min-height: 48px;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-panel > .cwk-row--tap:hover {
+  background: var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-row .cwk-av {
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-workload__trends {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-workload__trend, .mappt-setup, .mappt-weekday) {
+  min-width: 0;
+  border-radius: var(--sg-radius-lg);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.cwk-row--tap, .cwk-request__open, .cwk-btn, .cwk-iconbtn, .cwk-toolbar__search, .case-list__control, .case-list__open, .case-list__sort, .case-board-card__handle, .case-board-card__open):focus-visible,
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-form__label > :is(input, select, textarea):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] .case-list__scroll {
+  padding: 6px;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-tool] :is(.case-list__sort, .case-list__eyebrow, .case-list__facet label) {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] :is([data-fern-steward-tool], [data-fern-steward-home]) .phead__actions :is(.cwk-btn, .cwk-iconbtn):focus-visible,
+.sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-compass .cwk-btn:focus-visible {
+  outline-color: var(--sg-light-brand-tint-2);
+}
+
+@media (min-width: 1260px) {
+  .sg-app[data-fern-layout] [data-fern-steward-tool="steward-caseload"] .cwk-grid {
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  }
+  .sg-app[data-fern-layout] [data-fern-steward-tool="steward-broadcasts"] .cwk-grid > .cwk-col:last-child {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+@media (max-width: 550px) {
+  .sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-panel > .cwk-row--review {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-plane :is(.cwk-panel, .cwk-card) {
+    animation: fern-desk-rise 240ms ease-out backwards;
+  }
+  .sg-app[data-fern-layout] [data-fern-steward-tool] .cwk-plane :is(.cwk-panel, .cwk-card):nth-child(2n) {
+    animation-delay: 35ms;
+  }
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-bar {
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-views {
+  padding: 6px;
+  gap: 6px;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-views button:where([role="tab"]) {
+  min-width: 44px;
+  min-height: 48px;
+  border-radius: var(--sg-radius-pill);
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-views [role="tab"][aria-selected="true"] {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-sum {
+  padding: 12px 16px;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-sum .ug-bad {
+  color: var(--sg-light-danger);
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] :is(.ug-work-find, .ug-work-new, .ug-cd-more) {
+  min-width: 44px;
+  min-height: 48px;
+}
+
+.sg-app[data-fern-layout] [data-fern-steward-board] :is(.ug-work-new, .ug-cd-more, .ug-case):focus-visible,
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-views [role="tab"]:focus-visible,
+.sg-app[data-fern-layout] [data-fern-steward-board] .ug-work-find:focus-within {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}

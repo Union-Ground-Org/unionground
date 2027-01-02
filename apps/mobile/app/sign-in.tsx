@@ -132,7 +132,7 @@ export default function SignInScreen() {
                 right pane, not a Home drawer) and taught a gesture instead of
                 the map. It now states where each drawer lives and stops
                 describing swipes. */}
-            <Body muted>Starts as Darnell Foster, a fictional worker at a fictional employer. All tools sit under Home on the left, and Campaign work sits under Home on the right. Switch hats from the compact pill at the top. Nothing here is a real coworker or record.</Body>
+            <Body muted>Starts as Darnell Foster, a fictional worker at a fictional employer. All tools sit under Home on the left, and your work sits in My work. Switch hats from the compact pill at the top. Nothing here is a real coworker or record.</Body>
           </View>
         ) : null}
         {resetOffered && resetOpen ? <PasswordResetRequest initialEmail={email} onBack={(typed) => { setEmail(typed); setResetOpen(false); }} /> : (

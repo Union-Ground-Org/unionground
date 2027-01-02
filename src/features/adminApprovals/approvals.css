@@ -1,0 +1,15 @@
+.admin-approvals {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-approvals .xus-btn,
+.admin-approvals .xus-chip {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+
+.admin-approvals .xus-btn {
+  min-height: 48px;
+}

@@ -22,7 +22,7 @@ export const StaffAuthoringContext = createContext(NO_AUTHORING_HATS);
 // here, so on these views it says the role must be organization-wide.
 // Collective actions left this list with #9166: a hat granted for the
 // selected chapter now writes that chapter's actions.
-export const ORGANIZATION_GRANT_AUTHORING_VIEWS = new Set(["clauses", "coordination"]);
+export const ORGANIZATION_GRANT_AUTHORING_VIEWS = new Set(["coordination"]);
 
 const HAT_LABEL_KEYS = Object.freeze({
   steward: "demo.hatSteward",

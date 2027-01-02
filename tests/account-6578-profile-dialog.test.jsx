@@ -24,7 +24,7 @@ describe("Profile dialog account menu (#6578 finding 114)", () => {
     const dialog = screen.getByRole("dialog");
     const menu = within(dialog).getByRole("region", { name: catalogue[lang]["morehub.account"] });
     const signOut = within(menu).getByRole("button", { name: catalogue[lang]["dialogs.signOut"] });
-    const settings = within(menu).getByRole("button", { name: catalogue[lang]["dialogs.settingsLink"] });
+    const settings = within(menu).getByRole("button", { name: catalogue[lang]["nav.settings"] });
     expect(signOut).toHaveClass("morehub-row");
     expect(settings).toHaveClass("morehub-row");
     const form = dialog.querySelector("form");

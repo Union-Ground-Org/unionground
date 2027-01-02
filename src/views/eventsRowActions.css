@@ -1,0 +1,26 @@
+/* From 600px an event row's Actions button sits on the row's line after RSVP
+   and the arrow, in their weight; its panel opens under the row. After a failed
+   download they stand in a wrapper (lazyPanel.jsx), so no rule asks for a child. */
+@media (min-width: 600px) {
+  .mevents-row:has(.connected-actions) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .mevents-row .connected-actions { display: contents; }
+  .mevents-row .connected-actions > .connected-actions__trigger { grid-area: 1 / 2; margin-inline-end: 16px; font-weight: 700; }
+  .mevents-row .connected-actions > :not(.connected-actions__trigger) { grid-column: 1 / -1; margin-inline: 16px; }
+}
+/* The words of an event keep a readable width: in a narrow list (a phone, or a
+   tablet beside the Next up card) the row's buttons go under them. */
+.mevents-row__top { flex-wrap: wrap; }
+.mevents-row__top > .mevents-row__text { flex-basis: 6.5rem; }
+/* The Next up
+   meeting has no list row, so its record actions sit under its card, and the
+   list says in one muted line that the next meeting is shown above. */
+.mevents-nextup-extra:empty { display: none; }
+.mevents-list-note { margin: 0; padding: 16px; color: var(--muted-foreground); font-size: 13px; }
+.mevents-icontile.mevents-icontile--checkin { color: var(--primary-foreground); }
+/* The note names where the Next up card is: above the list below 900px,
+   beside it from 900px (the .mevents-body grid in styles.css). */
+.mevents-list-note__beside { display: none; }
+@media (min-width: 900px) {
+  .mevents-list-note__above { display: none; }
+  .mevents-list-note__beside { display: inline; }
+}

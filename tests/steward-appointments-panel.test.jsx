@@ -3,10 +3,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import { StewardAppointmentsPanel } from "../src/components/StewardAppointmentsPanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { localeFor } from "../src/lib/i18n.js";
+import { localeFor, t } from "../src/lib/i18n.js";
 import { MemberApiError } from "../src/lib/memberApi.js";
 import { loadCalendarOAuthStatus, startCalendarOAuth } from "../src/lib/calendarOAuthClient.js";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const stateWrites = vi.hoisted(() => ({ active: false, calls: [] }));
 vi.mock("react", async (importOriginal) => {
@@ -37,8 +40,8 @@ const desk = {
   blackouts: [{ id: "b1", startDate: "2036-08-24", endDate: "2036-08-28" }],
   connections: [],
   upcoming: [
-    { id: "sa-1", memberName: "Jordan Mills", type: "grievance_followup", durationMinutes: 30, startsAt: "2036-08-06T13:30:00Z", endsAt: "2036-08-06T14:00:00Z", status: "confirmed", reasonCategory: "discipline", routedVia: "committee member" },
-    { id: "sa-2", memberName: "Ava Ramos", type: "office_hours", durationMinutes: 20, startsAt: "2020-01-06T15:00:00Z", endsAt: "2020-01-06T15:20:00Z", status: "confirmed", reasonCategory: "scheduling", routedVia: "campaign" },
+    { id: "sa-1", memberName: "Jordan Mills", type: "grievance_followup", durationMinutes: 30, startsAt: "2036-08-06T13:30:00Z", endsAt: "2036-08-06T14:00:00Z", status: "confirmed", reasonCategory: "discipline", routedVia: "steward" },
+    { id: "sa-2", memberName: "Ava Ramos", type: "office_hours", durationMinutes: 20, startsAt: "2020-01-06T15:00:00Z", endsAt: "2020-01-06T15:20:00Z", status: "confirmed", reasonCategory: "scheduling", routedVia: "chapter" },
   ],
   recent: [
     { id: "sa-3", memberName: "Jordan Bell", type: "office_hours", durationMinutes: 30, startsAt: "2026-07-18T16:00:00Z", status: "no_show" },
@@ -56,7 +59,7 @@ function fakeApi(overrides = {}) {
     setSchedule: vi.fn().mockResolvedValue({}),
     setWindows: vi.fn().mockResolvedValue({}),
     addBlackout: vi.fn().mockResolvedValue({}),
-    removeBlackout: vi.fn().mockResolvedValue({}),
+    archiveBlackout: vi.fn().mockResolvedValue({}),
     requestConnection: vi.fn().mockResolvedValue({}),
     removeConnection: vi.fn().mockResolvedValue({}),
     ...overrides,
@@ -94,6 +97,96 @@ describe("steward appointments panel", () => {
     expect(screen.getByText("Jordan Bell")).toBeInTheDocument();
   });
 
+  // BUG-UG-STEWARD-APPOINTMENTS-FUTURE-CANCELLATIONS-UNDER-RECENT-20261125
+  // (demo walk row 81): get_steward_appointments puts every cancelled booking
+  // in `recent`, newest start first, so a cancellation dated ahead led the
+  // list under "Recent". It now sits under its own heading, above the history.
+  it.each([
+    ["en", "Cancelled upcoming one-on-ones", "Recent", "Cancelled"],
+    ["es", "Reuniones individuales próximas canceladas", "Recientes", "Cancelada"],
+  ])("lists cancellations dated ahead apart from recent history (%s)", async (lang, aheadTitle, recentTitle, cancelledChip) => {
+    const withCancellations = {
+      ...desk,
+      recent: [
+        { id: "sa-10", memberName: "Rosa Lindqvist", type: "contract_questions", durationMinutes: 30, startsAt: "2036-09-03T15:00:00Z", endsAt: "2036-09-03T15:30:00Z", status: "cancelled", place: "Union hall, room 2" },
+        { id: "sa-11", memberName: "Tomas Ekberg", type: "office_hours", durationMinutes: 30, startsAt: "2036-08-27T15:00:00Z", endsAt: "2036-08-27T15:30:00Z", status: "cancelled" },
+        { id: "sa-12", memberName: "Priya Nandakumar", type: "office_hours", durationMinutes: 30, startsAt: "2020-03-02T15:00:00Z", endsAt: "2020-03-02T15:30:00Z", status: "cancelled" },
+        { id: "sa-3", memberName: "Jordan Bell", type: "office_hours", durationMinutes: 30, startsAt: "2020-02-18T16:00:00Z", status: "no_show" },
+      ],
+    };
+    const api = fakeApi({ loadAppointments: vi.fn().mockResolvedValue(withCancellations) });
+    const view = render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={vi.fn()} /></LanguageProvider>);
+    await screen.findByText("Rosa Lindqvist");
+    const heads = [...view.container.querySelectorAll(".mappt-recent-head")].map((node) => node.textContent);
+    expect(heads).toEqual([aheadTitle, recentTitle]);
+    // Reading order: the heading for cancellations ahead, its two rows, then
+    // "Recent" with the past cancellation and the no-show.
+    const order = [aheadTitle, "Rosa Lindqvist", "Tomas Ekberg", recentTitle, "Priya Nandakumar", "Jordan Bell"]
+      .map((text) => screen.getByText(text));
+    for (let index = 1; index < order.length; index++) {
+      expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(within(screen.getByText("Rosa Lindqvist").closest(".cwk-row")).getByText(cancelledChip)).toBeInTheDocument();
+    expect(screen.getByText("Union hall, room 2")).toBeInTheDocument();
+  });
+
+  it("keeps the single Recent heading when nothing cancelled is dated ahead", async () => {
+    const view = render(<StewardAppointmentsPanel api={fakeApi()} onNotice={vi.fn()} />);
+    await screen.findByText("Jordan Bell");
+    expect([...view.container.querySelectorAll(".mappt-recent-head")].map((node) => node.textContent)).toEqual(["Recent"]);
+  });
+
+  it.each(["en", "es"])("shows a failed cancellation beside the booking's Cancel button in %s", async (lang) => {
+    const api = fakeApi({ cancelAppointment: vi.fn().mockRejectedValue(new Error("Cancellation refused")) });
+    const onNotice = vi.fn();
+    render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={onNotice} /></LanguageProvider>);
+    const booking = (await screen.findByText("Jordan Mills")).closest(".cwk-row");
+    const otherBooking = screen.getByText("Ava Ramos").closest(".cwk-row");
+    const cancel = within(booking).getByRole("button", { name: t(lang, "appt.cancel") });
+    const initialReads = api.loadAppointments.mock.calls.length;
+
+    fireEvent.click(cancel);
+
+    const alert = await within(booking).findByRole("alert");
+    expect(alert).toHaveTextContent(t(lang, "steward.actionFailed"));
+    expect(alert.previousElementSibling).toContainElement(cancel);
+    expect(within(otherBooking).queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.cancelAppointment).toHaveBeenCalledExactlyOnceWith("sa-1");
+    expect(api.loadAppointments).toHaveBeenCalledTimes(initialReads);
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed cancellation once if the appointments desk closes while saving", async () => {
+    const pending = Promise.withResolvers();
+    const api = fakeApi({ cancelAppointment: vi.fn().mockReturnValue(pending.promise) });
+    const onNotice = vi.fn();
+    const { rerender } = render(<StewardAppointmentsPanel api={api} onNotice={onNotice} />);
+    const booking = (await screen.findByText("Jordan Mills")).closest(".cwk-row");
+    fireEvent.click(within(booking).getByRole("button", { name: "Cancel" }));
+    expect(api.cancelAppointment).toHaveBeenCalledExactlyOnceWith("sa-1");
+
+    rerender(<p>Steward dashboard</p>);
+    expect(booking).not.toBeInTheDocument();
+    await act(async () => { pending.reject(new Error("Cancellation refused")); });
+
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(t("en", "steward.actionFailed"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reports a refused outcome once if the appointment row goes away", async () => {
+    const pending = Promise.withResolvers();
+    const api = fakeApi({ markOutcome: vi.fn().mockReturnValue(pending.promise) });
+    const onNotice = vi.fn();
+    const { rerender } = render(<StewardAppointmentsPanel api={api} onNotice={onNotice} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Completed" }));
+
+    rerender(<p>Steward dashboard</p>);
+    await act(async () => { pending.reject(new Error("Outcome refused")); });
+
+    expect(api.markOutcome).toHaveBeenCalledExactlyOnceWith("sa-2", "completed");
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(t("en", "steward.actionFailed"));
+  });
+
   it("marks an ended appointment as a no-show", async () => {
     const api = fakeApi();
     const onNotice = vi.fn();
@@ -104,19 +197,87 @@ describe("steward appointments panel", () => {
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Marked as no-show"));
   });
 
-  it("proposes a new time with the assigned steward, type, and duration", async () => {
-    const api = fakeApi();
+  it.each(["en", "es"])("confirms a new appointment time in the proposal dialog (%s)", async (lang) => {
+    const refresh = Promise.withResolvers();
+    const write = Promise.withResolvers();
+    const api = fakeApi({
+      loadAppointments: vi.fn().mockResolvedValueOnce(desk).mockReturnValueOnce(refresh.promise),
+      rescheduleAppointment: vi.fn().mockReturnValue(write.promise),
+    });
     const onNotice = vi.fn();
-    render(<StewardAppointmentsPanel api={api} onNotice={onNotice} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Propose new time" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Propose new time" }));
+    render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={onNotice} /></LanguageProvider>);
+    const opener = await screen.findByRole("button", { name: t(lang, "appt.proposeTime") });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog");
     await waitFor(() => expect(api.slots).toHaveBeenCalledWith(expect.objectContaining({
       type: "grievance_followup", duration: 30,
     })));
-    fireEvent.click(await screen.findByRole("button", { name: /Aug/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm new time" }));
-    await waitFor(() => expect(api.rescheduleAppointment).toHaveBeenCalledWith("sa-1", "2036-08-20T14:00:00Z"));
-    expect(onNotice).toHaveBeenCalledWith("New time proposed");
+    fireEvent.click(await within(dialog).findByRole("button", { name: /aug|ago/i }));
+    const submit = within(dialog).getByRole("button", { name: t(lang, "appt.rescheduleConfirm") });
+    submit.focus();
+    fireEvent.click(submit);
+    expect(api.rescheduleAppointment).toHaveBeenCalledExactlyOnceWith("sa-1", "2036-08-20T14:00:00Z");
+    expect(submit).toHaveFocus();
+    const replacement = { ...desk.upcoming[0], id: "replacement", startsAt: "2036-08-20T14:00:00Z", endsAt: "2036-08-20T14:30:00Z" };
+    await act(async () => { write.resolve({ id: replacement.id }); });
+
+    const receipt = t(lang, "appt.proposedTime");
+    expect(within(dialog).getByText(SPOKEN)).toHaveTextContent(receipt);
+    expect(submit).toHaveAccessibleName(t(lang, "dialogs.close"));
+    expect(submit).toHaveAccessibleDescription(receipt);
+    expect(submit).toHaveFocus();
+    expect(onNotice).not.toHaveBeenCalled();
+
+    const finishRefresh = async () => {
+      await act(async () => { refresh.resolve({ ...desk, upcoming: [replacement, desk.upcoming[1]] }); });
+      expect(opener).not.toBeInTheDocument();
+    };
+    if (lang === "es") await finishRefresh();
+    fireEvent.click(submit);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(api.rescheduleAppointment).toHaveBeenCalledTimes(1);
+    const appointmentDesk = screen.getByRole("region", { name: t(lang, "appt.deskTitle") });
+    expect(appointmentDesk).toHaveFocus();
+    if (lang === "en") await finishRefresh();
+    expect(appointmentDesk).toHaveFocus();
+  });
+
+  it("uses the page notice if a proposal succeeds after the dialog was dismissed", async () => {
+    const pending = Promise.withResolvers();
+    const api = fakeApi({ rescheduleAppointment: vi.fn().mockReturnValue(pending.promise) });
+    const onNotice = vi.fn();
+    render(<StewardAppointmentsPanel api={api} onNotice={onNotice} />);
+    const opener = await screen.findByRole("button", { name: "Propose new time" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Aug/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm new time" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+    await act(async () => { pending.resolve({ id: "replacement" }); });
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith("New time proposed");
+    expect(api.loadAppointments).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a refused proposal open with the selected time ready to retry", async () => {
+    const api = fakeApi({ rescheduleAppointment: vi.fn().mockRejectedValue(new Error("Slot already taken")) });
+    const onNotice = vi.fn();
+    render(<StewardAppointmentsPanel api={api} onNotice={onNotice} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Propose new time" }));
+    const dialog = screen.getByRole("dialog");
+    const slot = await within(dialog).findByRole("button", { name: /Aug/ });
+    fireEvent.click(slot);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm new time" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't propose the new time.");
+    expect(within(dialog).queryByText("New time proposed")).not.toBeInTheDocument();
+    expect(slot).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByRole("button", { name: "Confirm new time" })).toBeEnabled();
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
   it("saves availability: settings then the whole weekly window set", async () => {
@@ -130,6 +291,29 @@ describe("steward appointments panel", () => {
     expect(api.setSchedule.mock.calls[0][0]).toMatchObject({ timezone: "America/New_York", accepting: true });
     // The editor submits the full replace-all window list, minutes-since-midnight.
     expect(api.setWindows).toHaveBeenCalledWith([{ weekday: 2, startMinute: 540, endMinute: 720 }]);
+  });
+
+  it.each([
+    ["en", "Availability", "Save availability", "Availability saved"],
+    ["es", "Disponibilidad", "Guardar disponibilidad", "Disponibilidad guardada"],
+  ])("confirms a saved schedule beside the availability control (%s)", async (lang, openerName, saveName, receipt) => {
+    const api = fakeApi();
+    const onNotice = vi.fn();
+    const { rerender } = render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={onNotice} /></LanguageProvider>);
+    const opener = await screen.findByRole("button", { name: openerName });
+    fireEvent.click(opener);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: saveName }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(opener.parentElement).getByText(SPOKEN)).toHaveTextContent(receipt);
+    expect(opener).toHaveFocus();
+    expect(opener).toHaveAccessibleDescription(receipt);
+    expect(onNotice).not.toHaveBeenCalled();
+
+    const otherApi = fakeApi();
+    rerender(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={otherApi} onNotice={onNotice} /></LanguageProvider>);
+    await waitFor(() => expect(otherApi.loadAppointments).toHaveBeenCalled());
+    expect(screen.queryByText(receipt)).not.toBeInTheDocument();
   });
 
   it("rejects overlapping weekly hours before changing the saved settings", async () => {
@@ -241,6 +425,9 @@ describe("steward appointments panel", () => {
     expect(api.loadAppointments).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Nothing booked yet. Workers can book your open weekly hours.")).toBeInTheDocument();
     expect(screen.queryByText(/as soon as you set weekly hours/)).toBeNull();
+    const opener = screen.getByRole("button", { name: "Availability" });
+    expect(within(opener.parentElement).getByText(SPOKEN)).toHaveTextContent("Availability saved");
+    expect(opener).toHaveFocus();
   });
 
   it("says the hours are set but bookings are paused when the steward is not accepting", async () => {
@@ -295,8 +482,26 @@ describe("steward appointments panel", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each([
+    ["en", "Your campaign has set up Google Calendar. When you connect, we can check when your meetings start and end without seeing titles, attendees, or locations.",
+      "Your campaign needs to set up Microsoft Outlook before you can connect it. You can still send a request. Until you connect, this calendar won’t affect the times workers can book."],
+    ["es", "Tu campaña ya configuró Google Calendar. Al conectarlo, podemos consultar cuándo empiezan y terminan tus reuniones sin ver sus títulos, asistentes ni ubicaciones.",
+      "Tu campaña necesita configurar Microsoft Outlook antes de que puedas conectarlo. Aún puedes enviar una solicitud. Hasta que lo conectes, este calendario no cambiará los horarios que los trabajadores pueden reservar."],
+  ])("explains calendar setup and what is imported in %s", async (lang, configured, unavailable) => {
+    const api = fakeApi({ loadOAuthStatus: vi.fn().mockResolvedValue({
+      ok: true, providers: { google: { configured: true }, microsoft: { configured: false } },
+    }) });
+    render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={vi.fn()} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: t(lang, "appt.editAvailability") }));
+    await screen.findByText("Microsoft Outlook");
+    const googleRow = screen.getByText("Google Calendar").closest(".mappt-windowrow");
+    const microsoftRow = screen.getByText("Microsoft Outlook").closest(".mappt-windowrow");
+    expect(await within(googleRow).findByText(configured)).toBeInTheDocument();
+    expect(within(microsoftRow).getByText(unavailable)).toBeInTheDocument();
+  });
+
   it("requests a free-busy connection and reports its honest pending state", async () => {
-    const api = fakeApi();
+    const api = fakeApi({ loadOAuthStatus: vi.fn().mockResolvedValue({ ok: true, providers: {} }) });
     api.loadAppointments
       .mockResolvedValueOnce(JSON.parse(JSON.stringify(desk)))
       .mockResolvedValue({
@@ -307,11 +512,57 @@ describe("steward appointments panel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Availability" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Availability" }));
     const googleRow = (await screen.findByText("Google Calendar")).closest(".mappt-windowrow");
-    expect(googleRow).toHaveTextContent("Request still records the ask; busy-time sync stays off");
+    expect(await within(googleRow).findByText(/You can still send a request/)).toBeInTheDocument();
     const requestButtons = screen.getAllByRole("button", { name: "Request" });
     fireEvent.click(requestButtons[0]);
     await waitFor(() => expect(api.requestConnection).toHaveBeenCalledWith("google"));
     expect(await screen.findByText("Requested")).toBeInTheDocument();
+  });
+
+  it("describes Request only after the provider note is rendered", async () => {
+    let finish;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const loadOAuthStatus = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({
+      ok: true, providers: { google: { configured: false } },
+    });
+    render(<StewardAppointmentsPanel api={fakeApi({ loadOAuthStatus })} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
+    const googleRow = screen.getByText("Google Calendar").closest(".mappt-windowrow");
+    const request = within(googleRow).getByRole("button", { name: "Request" });
+    expect(request).not.toHaveAttribute("aria-describedby");
+
+    await act(async () => { finish({ ok: false }); });
+    const failure = await screen.findByText("Calendar provider status couldn’t be loaded.");
+    expect(request).not.toHaveAttribute("aria-describedby");
+    fireEvent.click(within(failure.parentElement).getByRole("button", { name: "Try again" }));
+
+    const note = await within(googleRow).findByText(/Your campaign needs to set up Google Calendar/);
+    expect(request).toHaveAttribute("aria-describedby", note.id);
+    expect(request).toHaveAccessibleDescription(note.textContent);
+  });
+
+  it("distinguishes failed calendar reads from unregistered providers and pending imports", async () => {
+    const loadImportStatus = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+    const loadOAuthStatus = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({
+      ok: true, providers: { google: { configured: true }, microsoft: { configured: false } },
+    });
+    const api = fakeApi({
+      loadAppointments: vi.fn().mockResolvedValue({ ...desk, connections: [{ provider: "google", status: "active" }] }),
+      loadImportStatus, loadOAuthStatus,
+    });
+    render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
+    const providerAlert = await screen.findByText("Calendar provider status couldn’t be loaded.");
+    const importAlert = await screen.findByText("Calendar import status couldn’t be loaded.");
+    expect(providerAlert).toHaveAttribute("role", "alert");
+    expect(importAlert).toHaveAttribute("role", "alert");
+    expect(screen.queryByText(/Your campaign needs to set up/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Waiting for the first scheduled import")).not.toBeInTheDocument();
+    for (const alert of [providerAlert, importAlert]) {
+      fireEvent.click(within(alert.parentElement).getByRole("button", { name: "Try again" }));
+    }
+    expect(await screen.findByText(/Your campaign has set up Google Calendar/)).toBeInTheDocument();
+    expect(await screen.findByText("Waiting for the first scheduled import")).toBeInTheDocument();
   });
 
   it("shows the last opaque event reconciliation for an active provider", async () => {
@@ -395,6 +646,21 @@ describe("steward appointments panel", () => {
     expect(assignOAuthUrl).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?client_id=chapter");
   });
 
+  it("offers another try when Reconnect meets an outage instead of saying the provider app is unregistered", async () => {
+    const api = fakeApi({
+      loadAppointments: vi.fn().mockResolvedValue({ ...desk, connections: [{ provider: "google", status: "pending" }] }),
+      loadOAuthStatus: vi.fn().mockResolvedValue({ ok: true, providers: { google: { configured: true }, microsoft: { configured: false } } }),
+      startOAuth: vi.fn().mockResolvedValue({ ok: false, error: "calendar_unavailable" }),
+      assignOAuthUrl: vi.fn(),
+    });
+    render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Calendar authorization could not start. Try again");
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeEnabled();
+    expect(api.assignOAuthUrl).not.toHaveBeenCalled();
+  });
+
   it("starts OAuth after Request only when a provider app is registered", async () => {
     const assignOAuthUrl = vi.fn();
     const api = fakeApi({
@@ -410,7 +676,7 @@ describe("steward appointments panel", () => {
     });
     render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
-    await waitFor(() => expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument());
     fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]);
     await waitFor(() => expect(api.requestConnection).toHaveBeenCalledWith("google"));
     await waitFor(() => expect(api.startOAuth).toHaveBeenCalledWith("google"));
@@ -498,7 +764,7 @@ describe("steward appointments panel", () => {
     });
     render(<NoticeHarness api={api} />);
     fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
-    await waitFor(() => expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument());
     fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]);
 
     // The sheet stays open, so the outcome lives inside the Dialog, not in the
@@ -597,7 +863,7 @@ describe("steward appointments panel", () => {
         await vi.advanceTimersByTimeAsync(600);
         resolveStatus({ ok: true, json: async () => configured });
       });
-      expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument();
+      expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
         commitRequest({});
@@ -607,7 +873,7 @@ describe("steward appointments panel", () => {
       expect(within(row).getByRole("button", { name: "Reconnect" })).toBeEnabled();
       await act(() => vi.advanceTimersByTimeAsync(10_000));
       expect(within(row).getByRole("button", { name: "Reconnect" })).toBeEnabled();
-      expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument();
+      expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save availability" })).toBeEnabled();
       expect(api.requestConnection).toHaveBeenCalledOnce();
       expect(api.loadOAuthStatus).toHaveBeenCalledOnce();
@@ -648,7 +914,7 @@ describe("steward appointments panel", () => {
       });
       const pendingRow = screen.getByText("Google Calendar").closest(".mappt-windowrow");
       expect(within(pendingRow).getByRole("button", { name: "Reconnect" })).toBeEnabled();
-      expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument();
+      expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument();
       fireEvent.click(within(pendingRow).getByRole("button", { name: "Reconnect" }));
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(api.requestConnection).toHaveBeenCalledOnce();
@@ -675,12 +941,12 @@ describe("steward appointments panel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
     await waitFor(() => expect(oldApi.loadOAuthStatus).toHaveBeenCalledOnce());
     rerender(<NoticeHarness api={nextApi} />);
-    await screen.findByText(/Google Calendar is registered for this campaign/i);
+    await screen.findByText(/Your campaign has set up Google Calendar/i);
     await act(async () => {
       if (settlement === "resolve") resolveOld({ ok: true, providers: { google: { configured: false } } });
       else rejectOld(new Error("old status unavailable"));
     });
-    expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument();
+    expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument();
     const row = screen.getByText("Google Calendar").closest(".mappt-windowrow");
     expect(within(row).getByRole("button", { name: "Reconnect" })).toBeEnabled();
   });
@@ -771,7 +1037,7 @@ describe("steward appointments panel", () => {
     });
     render(<NoticeHarness api={api} />);
     fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
-    await waitFor(() => expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument());
     fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]);
 
     const confirmation = await within(screen.getByRole("dialog")).findByRole("status");
@@ -810,7 +1076,7 @@ describe("steward appointments panel", () => {
     const pendingRow = (await screen.findByText("Requested")).closest(".mappt-windowrow");
     // The click-time read learned the provider is registered; the render must agree.
     expect(within(pendingRow).getByRole("button", { name: "Reconnect" })).toBeEnabled();
-    expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument();
+    expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument();
     expect(api.loadOAuthStatus).toHaveBeenCalledTimes(2);
     expect(api.startOAuth).toHaveBeenCalledTimes(1);
   });
@@ -838,7 +1104,7 @@ describe("steward appointments panel", () => {
     });
     render(<NoticeHarness api={api} />);
     fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
-    await waitFor(() => expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument());
     fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]);
 
     const pendingRow = (await screen.findByText("Requested")).closest(".mappt-windowrow");
@@ -873,7 +1139,7 @@ describe("steward appointments panel", () => {
       });
       render(<NoticeHarness api={api} />);
       fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
-      await waitFor(() => expect(screen.getByText(/Google Calendar is registered for this campaign/i)).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText(/Your campaign has set up Google Calendar/i)).toBeInTheDocument());
       fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]);
 
       const failure = await within(screen.getByRole("dialog")).findByRole("alert");
@@ -917,7 +1183,7 @@ describe("steward appointments panel", () => {
       });
       render(<NoticeHarness api={api} />);
       fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
-      await waitFor(() => expect(screen.getByText(/Microsoft Outlook is registered for this campaign/i)).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText(/Your campaign has set up Microsoft Outlook/i)).toBeInTheDocument());
       fireEvent.click(screen.getAllByRole("button", { name: "Request" })[1]);
 
       await waitFor(() => expect(api.startOAuth).toHaveBeenCalledWith("microsoft"));
@@ -939,8 +1205,8 @@ describe("steward appointments panel", () => {
 
     const googleRow = (await screen.findByText("Google Calendar")).closest(".mappt-windowrow");
     const microsoftRow = screen.getByText("Microsoft Outlook").closest(".mappt-windowrow");
-    expect(googleRow).toHaveTextContent("Google Calendar is registered for this campaign");
-    expect(microsoftRow).toHaveTextContent("Microsoft Outlook is unavailable");
+    expect(googleRow).toHaveTextContent("Your campaign has set up Google Calendar");
+    expect(microsoftRow).toHaveTextContent("Your campaign needs to set up Microsoft Outlook");
     expect(within(microsoftRow).getByRole("button", { name: "Request" })).toBeEnabled();
 
     fireEvent.click(within(microsoftRow).getByRole("button", { name: "Request" }));
@@ -962,7 +1228,7 @@ describe("steward appointments panel", () => {
           id: "sa-7", memberName: "Noor Haddad", type: "office_hours", durationMinutes: 20,
           startsAt: new Date(Date.now() - 1_200_000).toISOString(),
           endsAt: new Date(Date.now() + 30_000).toISOString(),
-          status: "confirmed", reasonCategory: "general", routedVia: "committee member",
+          status: "confirmed", reasonCategory: "general", routedVia: "steward",
         }],
         recent: [],
       };
@@ -1083,7 +1349,7 @@ describe("steward appointments panel", () => {
     });
   });
 
-  // sol  F9: the two lists page server-side. The desk payload carries
+  // The two lists page server-side. The desk payload carries
   // page one plus cursor and TRUE total; loadAppointmentsPage walks the rest.
   describe("paged lists", () => {
     const pagedDesk = {
@@ -1111,7 +1377,7 @@ describe("steward appointments panel", () => {
         const bookingNames = () => screen.getAllByText(/^(Jordan Mills|Ava Ramos)$/).map((row) => row.textContent);
         const rows = bookingNames();
         expect(rows).toEqual(["Jordan Mills", "Ava Ramos"]);
-        expect(screen.getByText("5")).toBeInTheDocument();
+        expect(screen.getByText("5 upcoming")).toBeInTheDocument();
         expect(screen.getByRole("status")).toBe(loading);
         expect(loading).toHaveTextContent("Loading your schedule…");
         expect(screen.queryByRole("button", { name: "Availability" })).not.toBeInTheDocument();
@@ -1120,7 +1386,7 @@ describe("steward appointments panel", () => {
 
         await act(async () => { pendingDesk.resolve(pagedDesk); });
         expect(bookingNames()).toEqual(rows);
-        expect(screen.getByText("5")).toBeInTheDocument();
+        expect(screen.getByText("5 upcoming")).toBeInTheDocument();
         expect(screen.queryByText("Loading your schedule…")).not.toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Availability" })).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
@@ -1158,12 +1424,12 @@ describe("steward appointments panel", () => {
         render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
         await act(async () => { await vi.advanceTimersByTimeAsync(500); });
         expect(Boolean(screen.queryByText("Jordan Mills"))).toBe(visibleEarly);
-        expect(screen.getByText(String(early.upcomingTotal))).toBeInTheDocument();
+        expect(screen.getByText(`${early.upcomingTotal} upcoming`)).toBeInTheDocument();
         expect(api.loadAppointments).toHaveBeenCalledTimes(1);
 
         await showGrouped();
         expect(Boolean(screen.queryByText("Jordan Mills"))).toBe(!visibleEarly);
-        expect(screen.getByText(String(grouped.upcomingTotal))).toBeInTheDocument();
+        expect(screen.getByText(`${grouped.upcomingTotal} upcoming`)).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Availability" })).toBeInTheDocument();
         expect(screen.queryByText("Loading your schedule…")).not.toBeInTheDocument();
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1171,7 +1437,7 @@ describe("steward appointments panel", () => {
 
         await act(async () => { refresh.resolve(early); });
         expect(Boolean(screen.queryByText("Jordan Mills"))).toBe(visibleEarly);
-        expect(screen.getByText(String(early.upcomingTotal))).toBeInTheDocument();
+        expect(screen.getByText(`${early.upcomingTotal} upcoming`)).toBeInTheDocument();
         expect(api.loadAppointments).toHaveBeenCalledTimes(2);
       } finally {
         vi.useRealTimers();
@@ -1184,11 +1450,11 @@ describe("steward appointments panel", () => {
         const { api, refresh, showGrouped } = mismatchedReads({ ...pagedDesk, upcomingTotal: 6 }, pagedDesk);
         render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
         await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-        expect(screen.getByText("6")).toBeInTheDocument();
+        expect(screen.getByText("6 upcoming")).toBeInTheDocument();
         await showGrouped();
         expect(api.loadAppointments).toHaveBeenCalledTimes(2);
         await act(async () => { refresh.reject(new Error("Quiet refresh failed")); });
-        expect(screen.getByText("5")).toBeInTheDocument();
+        expect(screen.getByText("5 upcoming")).toBeInTheDocument();
         expect(screen.getByText("Jordan Mills")).toBeInTheDocument();
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
@@ -1290,7 +1556,7 @@ describe("steward appointments panel", () => {
         await act(async () => { pendingPage.resolve({ rows: [], total: 0 }); });
         expect(stateWrites.calls).toEqual([]);
         expect(screen.getByText("Jordan Mills")).toBeInTheDocument();
-        expect(screen.getByText("5")).toBeInTheDocument();
+        expect(screen.getByText("5 upcoming")).toBeInTheDocument();
         expect(api.loadAppointments).toHaveBeenCalledTimes(1);
       } finally {
         stateWrites.active = false;
@@ -1337,7 +1603,7 @@ describe("steward appointments panel", () => {
       const api = fakeApi({
         loadAppointments: vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(pagedDesk))),
         loadAppointmentsPage: vi.fn().mockResolvedValue({
-          rows: [{ id: "sa-9", memberName: "Marisol Vega", type: "contract_questions", durationMinutes: 45, startsAt: "2036-08-11T17:00:00Z", endsAt: "2036-08-11T17:45:00Z", status: "confirmed", reasonCategory: "pay", routedVia: "campaign" }],
+          rows: [{ id: "sa-9", memberName: "Marisol Vega", type: "contract_questions", durationMinutes: 45, startsAt: "2036-08-11T17:00:00Z", endsAt: "2036-08-11T17:45:00Z", status: "confirmed", reasonCategory: "pay", routedVia: "chapter" }],
           nextCursor: null,
           total: 5,
         }),
@@ -1346,7 +1612,7 @@ describe("steward appointments panel", () => {
       const loadMore = await screen.findByRole("button", { name: "Load more" });
       // The header count and the pager line report the TRUE windowed total,
       // not the loaded slice.
-      expect(screen.getByText("5")).toBeInTheDocument();
+      expect(screen.getByText("5 upcoming")).toBeInTheDocument();
       expect(screen.getByText(/Showing 2 of 5/)).toBeInTheDocument();
       fireEvent.click(loadMore);
       await waitFor(() => expect(screen.getByText("Marisol Vega")).toBeInTheDocument());
@@ -1411,20 +1677,34 @@ describe("steward appointments panel", () => {
     });
 
     it.each([
-      ["en", "That committee action could not be saved."],
-      ["es", "No se pudo guardar esa acción del comité."],
-    ])("announces the %s catalogue line when a row action fails", async (lang, expected) => {
+      ["en", "Completed", "completed", "That committee action could not be saved."],
+      ["es", "No asistió", "no_show", "No se pudo guardar esa acción del comité."],
+    ])("keeps a refused %s appointment outcome beside that booking", async (lang, name, outcome, expected) => {
       const onNotice = vi.fn();
+      const retry = Promise.withResolvers();
       const api = fakeApi({
-        markOutcome: vi.fn().mockRejectedValue(new MemberApiError("One-on-ones outcome", {
+        markOutcome: vi.fn().mockRejectedValueOnce(new MemberApiError("One-on-ones outcome", {
           message: "permission denied for table member_appointments",
-        })),
+        })).mockReturnValueOnce(retry.promise),
       });
       renderIn(lang, api, onNotice);
-      const noShow = await screen.findByRole("button", { name: lang === "es" ? "No asistió" : "No-show" });
-      fireEvent.click(noShow);
-      await waitFor(() => expect(onNotice).toHaveBeenCalledWith(expected));
-      assertNoBackendText(onNotice.mock.calls.flat().join(" "));
+      const booking = (await screen.findByText("Ava Ramos")).closest(".cwk-row");
+      const otherBooking = screen.getByText("Jordan Mills").closest(".cwk-row");
+      const action = within(booking).getByRole("button", { name });
+      fireEvent.click(action);
+
+      const alert = await within(booking).findByRole("alert");
+      expect(alert).toHaveTextContent(expected);
+      expect(alert.previousElementSibling).toContainElement(action);
+      expect(within(otherBooking).queryByRole("alert")).not.toBeInTheDocument();
+      expect(api.markOutcome).toHaveBeenCalledExactlyOnceWith("sa-2", outcome);
+      expect(onNotice).not.toHaveBeenCalled();
+      assertNoBackendText(alert.textContent);
+
+      fireEvent.click(action);
+      expect(within(booking).queryByRole("alert")).not.toBeInTheDocument();
+      await act(async () => { retry.resolve({}); });
+      expect(api.markOutcome).toHaveBeenCalledTimes(2);
     });
 
     it.each([
@@ -1532,31 +1812,79 @@ describe("steward appointments panel", () => {
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
 
-    it("reports a blackout addition as an in-dialog status with the sheet still open", async () => {
-      const onNotice = vi.fn();
+    it.each([
+      ["en", "Availability", "Block dates", "First blocked day", "Last blocked day", "Choose the first blocked day.", "Choose the last blocked day.", "The last blocked day must be on or after the first."],
+      ["es", "Disponibilidad", "Bloquear fechas", "Primer día bloqueado", "Último día bloqueado", "Elige el primer día bloqueado.", "Elige el último día bloqueado.", "El último día bloqueado debe ser el mismo día que el primero o posterior."],
+    ])("explains what blocks adding blackout dates (%s)", async (lang, availability, submit, firstLabel, lastLabel, needsFirst, needsLast, needsOrder) => {
       const api = fakeApi();
-      const dialog = await openEditor(api, onNotice);
-      fireEvent.change(within(dialog).getByLabelText("First blocked day"), { target: { value: "2036-09-01" } });
-      fireEvent.change(within(dialog).getByLabelText("Last blocked day"), { target: { value: "2036-09-04" } });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Block dates" }));
+      render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} /></LanguageProvider>);
+      fireEvent.click(await screen.findByRole("button", { name: availability }));
+      const dialog = within(screen.getByRole("dialog"));
+      const add = dialog.getByRole("button", { name: submit });
+      function expectBlocked(reason) {
+        expect(add).toBeEnabled();
+        expect(add).toHaveAttribute("aria-disabled", "true");
+        expect(add).toHaveAccessibleDescription(reason);
+        expect(fireEvent.keyDown(add, { key: "Enter" })).toBe(false);
+        expect(dialog.getByRole("alert")).toHaveTextContent(reason);
+        expect(api.addBlackout).not.toHaveBeenCalled();
+        expect(api.setSchedule).not.toHaveBeenCalled();
+      }
+      expectBlocked(needsFirst);
+      fireEvent.change(dialog.getByLabelText(firstLabel), { target: { value: "2036-09-04" } });
+      expectBlocked(needsLast);
+      fireEvent.change(dialog.getByLabelText(lastLabel), { target: { value: "2036-09-01" } });
+      expectBlocked(needsOrder);
+      fireEvent.change(dialog.getByLabelText(lastLabel), { target: { value: "2036-09-04" } });
+      fireEvent.click(add);
+      await waitFor(() => expect(api.addBlackout).toHaveBeenCalledExactlyOnceWith("2036-09-04", "2036-09-04"));
+    });
 
-      await waitFor(() => expect(api.addBlackout).toHaveBeenCalledWith("2036-09-01", "2036-09-04"));
-      const status = await within(screen.getByRole("dialog")).findByRole("status");
-      expect(status).toHaveTextContent("Dates blocked");
+    it.each(["en", "es"])("shows blackout add results beside Block dates in %s", async (lang) => {
+      const onNotice = vi.fn();
+      const api = fakeApi({ addBlackout: vi.fn()
+        .mockRejectedValueOnce(new Error("blackout refused"))
+        .mockResolvedValue({}) });
+      render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={onNotice} /></LanguageProvider>);
+      fireEvent.click(await screen.findByRole("button", { name: t(lang, "appt.editAvailability") }));
+      const dialog = within(screen.getByRole("dialog"));
+      const add = dialog.getByRole("button", { name: t(lang, "appt.addBlackout") });
+      const first = dialog.getByLabelText(t(lang, "appt.blackoutStart"));
+      const last = dialog.getByLabelText(t(lang, "appt.blackoutEnd"));
+      fireEvent.change(first, { target: { value: "2036-09-01" } });
+      fireEvent.change(last, { target: { value: "2036-09-04" } });
+      fireEvent.click(add);
+
+      const alert = await dialog.findByRole("alert");
+      expect(alert).toHaveTextContent(t(lang, "appt.availabilitySaveFailed"));
+      expect(alert.previousElementSibling).toContainElement(add);
+      // The alert commits before the panel's focus effect runs.
+      await waitFor(() => expect(alert).toHaveFocus());
+      expect(first).toHaveValue("2036-09-01");
+      expect(last).toHaveValue("2036-09-04");
+
+      fireEvent.click(add);
+      const status = await dialog.findByRole("status");
+      expect(status).toHaveTextContent(t(lang, "appt.blackoutAdded"));
+      expect(status.previousElementSibling).toContainElement(add);
+      expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+      expect(first).toHaveValue("");
+      expect(last).toHaveValue("");
+      expect(api.addBlackout.mock.calls).toEqual([["2036-09-01", "2036-09-04"], ["2036-09-01", "2036-09-04"]]);
       expect(onNotice).not.toHaveBeenCalled();
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
 
-    it("reports a blackout removal failure as an in-dialog alert in catalogue copy", async () => {
+    it("reports a blackout archiving failure as an in-dialog alert in catalogue copy", async () => {
       const onNotice = vi.fn();
       const api = fakeApi({
-        removeBlackout: vi.fn().mockRejectedValue(new Error("permission denied for table steward_blackouts")),
+        archiveBlackout: vi.fn().mockRejectedValue(new Error("permission denied for table steward_blackouts")),
       });
       const dialog = await openEditor(api, onNotice);
-      fireEvent.click(within(dialog).getByRole("button", { name: "Remove blocked dates Aug 24, 2036 – Aug 28, 2036" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Archive blocked dates Aug 24, 2036 – Aug 28, 2036" }));
 
       const alert = await within(dialog).findByRole("alert");
-      expect(alert).toHaveTextContent("Couldn't save availability.");
+      expect(alert).toHaveTextContent("The dates could not be archived.");
       expect(alert.textContent).not.toMatch(/permission denied/);
       expect(onNotice).not.toHaveBeenCalled();
     });
@@ -1564,11 +1892,11 @@ describe("steward appointments panel", () => {
     it("clears a stale outcome when the next action starts", async () => {
       const onNotice = vi.fn();
       const api = fakeApi({
-        removeBlackout: vi.fn().mockRejectedValue(new Error("permission denied for table steward_blackouts")),
+        archiveBlackout: vi.fn().mockRejectedValue(new Error("permission denied for table steward_blackouts")),
       });
       const dialog = await openEditor(api, onNotice);
-      fireEvent.click(within(dialog).getByRole("button", { name: "Remove blocked dates Aug 24, 2036 – Aug 28, 2036" }));
-      expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't save availability.");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Archive blocked dates Aug 24, 2036 – Aug 28, 2036" }));
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent("The dates could not be archived.");
 
       fireEvent.change(within(dialog).getByLabelText("First blocked day"), { target: { value: "2036-09-01" } });
       fireEvent.change(within(dialog).getByLabelText("Last blocked day"), { target: { value: "2036-09-04" } });
@@ -1579,14 +1907,17 @@ describe("steward appointments panel", () => {
       expect(within(screen.getByRole("dialog")).queryByRole("alert")).not.toBeInTheDocument();
     });
 
-    it("keeps the app toast for the save that closes the sheet", async () => {
-      const onNotice = vi.fn();
+    it("clears the previous availability receipt when the editor opens again", async () => {
       const api = fakeApi();
-      await openEditor(api, onNotice);
+      await openEditor(api, vi.fn());
       fireEvent.click(screen.getByRole("button", { name: "Save availability" }));
-
-      await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Availability saved"));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      const opener = screen.getByRole("button", { name: "Availability" });
+      expect(opener).toHaveAccessibleDescription("Availability saved");
+      fireEvent.click(opener);
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(screen.queryByText("Availability saved")).not.toBeInTheDocument();
     });
   });
 });
@@ -1594,7 +1925,7 @@ describe("steward appointments panel", () => {
 // A11Y-UG-AVAILABILITY-EDITOR-WEEKDAY-AND-BLACKOUT-NAMES-20260920. Seven
 // weekday blocks used to share four accessible names — "Add hours", "Start",
 // "End", "Remove window" — with the day itself a decorative span, and blackout
-// rows painted the Postgres wire date in both languages behind a bare "Remove".
+// rows painted the Postgres wire date in both languages with a bare action label.
 describe("availability editor weekday groups and blackout names", () => {
   function openEditor(lang) {
     render(
@@ -1604,6 +1935,135 @@ describe("availability editor weekday groups and blackout names", () => {
     );
     return screen.findByRole("button", { name: lang === "es" ? "Disponibilidad" : "Availability" });
   }
+
+  it.each([
+    ["en", "Availability", /^Archive blocked dates /, "Archived blocked dates", /^Restore blocked dates /],
+    ["es", "Disponibilidad", /^Archivar los días bloqueados /, "Días bloqueados archivados", /^Restaurar los días bloqueados /],
+  ])("archives and restores a blocked date range without leaving Availability (%s)", async (lang, availability, archive, archiveList, restore) => {
+    const row = desk.blackouts[0];
+    let archived = false;
+    const api = fakeApi({
+      loadAppointments: vi.fn(async () => ({ ...desk, blackouts: archived ? [] : [row] })),
+      archiveBlackout: vi.fn(async () => { archived = true; }),
+      loadArchivedBlackouts: vi.fn(async () => ({ items: archived ? [row] : [], next: null })),
+      restoreBlackout: vi.fn(async () => { archived = false; }),
+    });
+    render(<LanguageProvider lang={lang}><StewardAppointmentsPanel api={api} onNotice={vi.fn()} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: availability }));
+    fireEvent.click(await screen.findByRole("button", { name: archive }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: archive })).toBeNull());
+    expect(api.archiveBlackout).toHaveBeenCalledExactlyOnceWith("b1");
+    fireEvent.click(screen.getByRole("button", { name: archiveList }));
+    fireEvent.click(await screen.findByRole("button", { name: restore }));
+    expect(await screen.findByRole("button", { name: archive })).toBeVisible();
+    expect(api.restoreBlackout).toHaveBeenCalledExactlyOnceWith("b1");
+  });
+
+  // #13894: a restore that saved but whose desk could not be
+  // read again must not claim success or empty the archive, or the range
+  // vanishes from both lists while the read error sits behind the editor.
+  it("says when a restore saved but the desk could not be read again, and keeps the archive as it was", async () => {
+    const row = desk.blackouts[0];
+    let archived = true;
+    let deskFails = false;
+    const api = fakeApi({
+      loadAppointments: vi.fn(async () => {
+        if (deskFails) throw new Error("network unavailable");
+        return { ...desk, blackouts: archived ? [] : [row] };
+      }),
+      loadArchivedBlackouts: vi.fn(async () => ({ items: archived ? [row] : [], next: null })),
+      restoreBlackout: vi.fn(async () => { archived = false; deskFails = true; }),
+    });
+    render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archived blocked dates" }));
+    const restore = await screen.findByRole("button", { name: /^Restore blocked dates / });
+    const archiveReads = api.loadArchivedBlackouts.mock.calls.length;
+    fireEvent.click(restore);
+    await waitFor(() => expect(api.restoreBlackout).toHaveBeenCalledExactlyOnceWith("b1"));
+    expect(await screen.findByText(t("en", "appt.blackoutChangeNotShown"))).toBeVisible();
+    expect(screen.queryByText(t("en", "appt.blackoutRestored"))).toBeNull();
+    expect(api.loadArchivedBlackouts.mock.calls.length).toBe(archiveReads);
+    expect(screen.getByRole("button", { name: /^Restore blocked dates / })).toBeVisible();
+    // #13894: reopening Availability does not read the desk, so the
+    // warning offers a Try again that does; once it answers, the archive is
+    // read again and the restore is confirmed.
+    const deskReads = api.loadAppointments.mock.calls.length;
+    deskFails = false;
+    fireEvent.click(screen.getByRole("button", { name: t("en", "appt.blackoutChangeRetry") }));
+    expect(await screen.findByText(t("en", "appt.blackoutRestored"))).toBeVisible();
+    expect(api.loadAppointments.mock.calls.length).toBeGreaterThan(deskReads);
+    await waitFor(() => expect(api.loadArchivedBlackouts.mock.calls.length).toBeGreaterThan(archiveReads));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Restore blocked dates / })).toBeNull());
+    expect(screen.getByRole("button", { name: /^Archive blocked dates / })).toBeVisible();
+  });
+
+  // #14000: while Try again reads the desk, the button says so and
+  // is announced busy, stays focusable, and a second press starts nothing.
+  it("marks Try again busy while it reads the desk again", async () => {
+    const row = desk.blackouts[0];
+    let archived = true;
+    let deskFails = false;
+    let releaseDesk = null;
+    const api = fakeApi({
+      loadAppointments: vi.fn(async () => {
+        if (releaseDesk === false) return new Promise((resolve) => { releaseDesk = () => resolve({ ...desk, blackouts: [row] }); });
+        if (deskFails) throw new Error("network unavailable");
+        return { ...desk, blackouts: archived ? [] : [row] };
+      }),
+      loadArchivedBlackouts: vi.fn(async () => ({ items: archived ? [row] : [], next: null })),
+      restoreBlackout: vi.fn(async () => { archived = false; deskFails = true; }),
+    });
+    render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archived blocked dates" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore blocked dates / }));
+    expect(await screen.findByText(t("en", "appt.blackoutChangeNotShown"))).toBeVisible();
+    const retry = screen.getByRole("button", { name: t("en", "appt.blackoutChangeRetry") });
+    expect(retry).not.toHaveAttribute("aria-busy");
+    const deskReads = api.loadAppointments.mock.calls.length;
+    releaseDesk = false;
+    fireEvent.click(retry);
+    const pending = await screen.findByRole("button", { name: t("en", "appt.blackoutChangeRetrying") });
+    expect(pending).toHaveAttribute("aria-busy", "true");
+    expect(pending).toHaveAttribute("aria-disabled", "true");
+    expect(pending).not.toBeDisabled();
+    pending.focus();
+    expect(pending).toHaveFocus();
+    fireEvent.click(pending);
+    expect(api.loadAppointments.mock.calls.length).toBe(deskReads + 1);
+    expect(t("es", "appt.blackoutChangeRetrying")).toBe("Leyendo tus días bloqueados…");
+    await waitFor(() => expect(typeof releaseDesk).toBe("function"));
+    await act(async () => { releaseDesk(); });
+    expect(await screen.findByText(t("en", "appt.blackoutRestored"))).toBeVisible();
+    expect(screen.queryByRole("button", { name: t("en", "appt.blackoutChangeRetrying") })).toBeNull();
+    expect(api.loadAppointments.mock.calls.length).toBe(deskReads + 1);
+  });
+
+  it("retries a failed archive read, walks pages, and keeps a refused restore available", async () => {
+    const cursor = { id: "b1", archivedAt: "2036-06-01T00:00:00Z" };
+    const first = { ...desk.blackouts[0] };
+    const second = { id: "b2", startDate: "2036-09-01", endDate: "2036-09-02" };
+    const api = fakeApi({
+      loadArchivedBlackouts: vi.fn(async (before) => before ? { items: [second], next: null } : { items: [first], next: cursor })
+        .mockRejectedValueOnce(new Error("network unavailable")),
+      restoreBlackout: vi.fn().mockRejectedValue(new MemberApiError("Blackout restore", { code: "23P01", message: "booking conflict" })),
+    });
+    render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archived blocked dates" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Archived dates could not load.");
+    fireEvent.click(screen.getByRole("button", { name: "Try loading again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    const restore = await screen.findByRole("button", { name: "Restore blocked dates Sep 1, 2036 – Sep 2, 2036" });
+    fireEvent.click(restore);
+    expect(await screen.findByRole("alert")).toHaveTextContent("An existing one-on-one falls within these dates.");
+    expect(restore).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByRole("button", { name: "Restore blocked dates Aug 24, 2036 – Aug 28, 2036" })).toBeVisible();
+    expect(api.loadArchivedBlackouts.mock.calls).toEqual([[null], [null], [cursor], [null]]);
+    expect(api.restoreBlackout).toHaveBeenCalledExactlyOnceWith("b2");
+  });
 
   it("puts each weekday's controls in a group named by that weekday", async () => {
     fireEvent.click(await openEditor("en"));
@@ -1636,7 +2096,7 @@ describe("availability editor weekday groups and blackout names", () => {
     expect(screen.getByRole("group", { name: "lunes" })).toHaveTextContent("No reservable");
   });
 
-  it("renders a blackout range through the date formatter and names its Remove button", async () => {
+  it("renders a blackout range through the date formatter and names its Archive button", async () => {
     const api = fakeApi();
     render(<StewardAppointmentsPanel api={api} onNotice={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Availability" }));
@@ -1645,9 +2105,9 @@ describe("availability editor weekday groups and blackout names", () => {
     expect(await screen.findByText(range)).toBeInTheDocument();
     expect(screen.queryByText(/2036-08-24/)).toBeNull();
 
-    const remove = screen.getByRole("button", { name: `Remove blocked dates ${range}` });
+    const remove = screen.getByRole("button", { name: `Archive blocked dates ${range}` });
     fireEvent.click(remove);
-    await waitFor(() => expect(api.removeBlackout).toHaveBeenCalledWith("b1"));
+    await waitFor(() => expect(api.archiveBlackout).toHaveBeenCalledWith("b1"));
   });
 
   it("renders the blackout range in Spanish", async () => {
@@ -1661,7 +2121,7 @@ describe("availability editor weekday groups and blackout names", () => {
 
     expect(range).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(screen.getByText(range)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: `Quitar los días bloqueados ${range}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Archivar los días bloqueados ${range}` })).toBeInTheDocument();
   });
 
   // A Postgres `date` has no instant in it. Formatted in the viewer's zone,

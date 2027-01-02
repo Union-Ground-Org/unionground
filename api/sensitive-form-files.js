@@ -2,7 +2,7 @@ import { createSensitiveServiceClient } from "./_lib/sensitiveSupabase.js";
 import { createSensitiveStorage } from "./_lib/sensitiveStorage.js";
 import { createClient } from "@supabase/supabase-js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { bearerToken, json, methodGuard, validateMutationOrigin } from "./_lib/http.js";
+import { bearerToken, json, methodGuard, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
 import { sensitiveKeyring, encryptSensitive } from "./_lib/sensitiveDataCrypto.js";
 import { SENSITIVE_DOCUMENT_MAX_BYTES, SENSITIVE_DOCUMENT_CHUNK_BYTES, SENSITIVE_DOCUMENT_FULL_READ_MAX_BYTES } from "./_lib/sensitiveCaseDocuments.js";
 import { assembleFormChunks, decryptFormDocument, encryptFormDocument, formChunkContext } from "./_lib/sensitiveFormDocuments.js";
@@ -18,11 +18,12 @@ export default async function handler(request, response) {
   const token = bearerToken(request);
   if (!token) return json(response, 401, { error: "not-authorized" });
   const { action, fileId, bytes, index, offset } = request.body || {};
-  if (!["upload", "chunk", "finish", "read", "remove"].includes(action) || !/^[0-9a-f-]{36}$/.test(fileId || "")) return json(response, 400, { error: "invalid-input" });
+  if (!["upload", "chunk", "finish", "read", "remove", "delete-archived"].includes(action) || !/^[0-9a-f-]{36}$/.test(fileId || "")) return json(response, 400, { error: "invalid-input" });
   const backend = resolveSupabaseBackend(request);
   // Union Ground has no member PIN sign-in, so no session is a restricted PIN
   // session; the database policies still close form documents to one.
   if (action === "remove") return removeFormFile(response, backend, token, fileId);
+  if (action === "delete-archived") return deleteArchivedFormFile(response, backend, token, fileId);
   try {
     const ring = sensitiveKeyring(backend.surface);
     const client = createClient(backend.url, backend.publishableKey, {
@@ -31,6 +32,7 @@ export default async function handler(request, response) {
     if (["upload", "chunk", "finish"].includes(action)) {
       if (action !== "finish" && (typeof bytes !== "string" || bytes.length > Math.ceil(SENSITIVE_DOCUMENT_CHUNK_BYTES / 3) * 4)) return json(response, 413, { error: "sensitive-document-chunk-too-large" });
       const target = await client.rpc("sensitive_form_upload_target", { p_file_id: fileId });
+      if (target.error && withoutVerdict(target.error, target.status)) return json(response, 503, { error: "sensitive-document-unavailable" });
       if (target.error || !target.data) return json(response, 403, { error: "not-authorized" });
       if (target.data.size_bytes < 1 || target.data.size_bytes > SENSITIVE_DOCUMENT_MAX_BYTES) return json(response, 413, { error: "sensitive-document-max-10-mib" });
       const service = createSensitiveServiceClient(backend.url, backend.serviceRoleKey);
@@ -65,6 +67,7 @@ export default async function handler(request, response) {
     const fullRead = offset === undefined || offset === "full";
     if (!fullRead && (!Number.isInteger(offset) || offset < 0 || offset >= SENSITIVE_DOCUMENT_MAX_BYTES || offset % SENSITIVE_DOCUMENT_CHUNK_BYTES !== 0)) return json(response, 400, { error: "invalid-input" });
     const result = await client.from("member_form_files").select("id,size_bytes,encrypted_content,object_name,mime_type,member_forms!inner(organization_id)").eq("id", fileId).single();
+    if (result.error && withoutVerdict(result.error, result.status)) return json(response, 503, { error: "sensitive-document-unavailable" });
     if (result.error || !result.data?.encrypted_content) return json(response, 403, { error: "not-authorized" });
     let download;
     try { download = await createSensitiveStorage(backend.url, backend.publishableKey, { token, bucket: "member-form-files" }).download(result.data.object_name); }
@@ -107,12 +110,25 @@ export default async function handler(request, response) {
 // that call names, never a name from the request; and finalize, as the member,
 // retires the row only once the bytes are gone. Any failure leaves the mark in
 // place for a retry and is never reported as a removal. Nothing is read.
+//
+// #12411: once the database has the file archive, an accepted file is archived
+// by that same call: its row and bytes stay, and the reply says archived with
+// no object to delete. Nothing is deleted then. The receipt keeps deleted:
+// true, which installed phone builds check to mean "left the form", and adds
+// archived: true, so a current client tells the filer where to find it and
+// how to restore it. The deletion path above is left for
+// an upload that was never accepted, and for a database without the archive.
 async function removeFormFile(response, backend, token, fileId) {
   const client = createClient(backend.url, backend.publishableKey, {
     global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false },
   });
   try {
     const requested = await client.rpc("request_member_form_file_removal", { p_file_id: fileId });
+    if (!requested.error && requested.data?.archived === true) {
+      if (requested.data?.id !== fileId) return json(response, 503, { error: "form-file-removal-unavailable" });
+      return json(response, 200, { fileId, status: "removed", receipt: { id: fileId, deleted: true, archived: true } });
+    }
+    if (requested.error && withoutVerdict(requested.error, requested.status)) return json(response, 503, { error: "form-file-removal-unavailable" });
     const bucket = requested.data?.bucketId ?? requested.data?.bucket_id;
     const objectName = requested.data?.objectName ?? requested.data?.object_name;
     if (requested.error || bucket !== "member-form-files" || typeof objectName !== "string" || !objectName) {
@@ -127,5 +143,61 @@ async function removeFormFile(response, backend, token, fileId) {
     return json(response, 200, { fileId, status: "removed", receipt: finalized.data });
   } catch {
     return json(response, 503, { error: "form-file-removal-unavailable" });
+  }
+}
+
+// REQ-UNIONGROUND-ARCHIVED-FORM-FILE-DELETE-FOR-GOOD-20261208 (#13116): the
+// filer gives up an archived file of their own draft or returned form for
+// good, so it no longer holds one of the form's 60 places. The same three
+// steps as a removal above: the member's own token requests the deletion
+// (request_archived_member_form_file_deletion checks the filer, the form's
+// state and that the file is archived); the service role deletes exactly the
+// object that call names, never a name from the request; finalize, as the
+// member, retires the row only once the bytes are gone. Any failure leaves
+// the request in place, so trying again finishes it, and is never reported as
+// a deletion.
+// when the request is refused, the file may already be gone
+// because an earlier attempt finished and only its reply was lost. Finalize,
+// as the member, says so ({deleted:true} for a file the caller no longer
+// holds on their own forms), and that is answered as a deletion. A failure
+// after the request step succeeded answers form-file-deletion-pending: the
+// deletion is recorded and Restore can no longer bring the file back, so the
+// clients say it started and offer Delete for good again.
+async function deleteArchivedFormFile(response, backend, token, fileId) {
+  const client = createClient(backend.url, backend.publishableKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false },
+  });
+  let requestRecorded = false;
+  try {
+    const requested = await client.rpc("request_archived_member_form_file_deletion", { p_file_id: fileId });
+    const bucket = requested.data?.bucketId;
+    const objectName = requested.data?.objectName;
+    if (requested.error || requested.data?.id !== fileId || bucket !== "member-form-files"
+      || typeof objectName !== "string" || !objectName) {
+      // As the member, with the member's own token, never the service key.
+      // The rpc builder is only thenable (postgrest-js has no catch on it), so
+      // it is awaited inside its own try rather than chained with .catch.
+      let settled = null;
+      try {
+        settled = await client.rpc("finalize_member_form_file_removal", { p_file_id: fileId });
+      } catch {
+        settled = null; // swallow-ok: a finalize that cannot answer leaves the refusal exactly as the request gave it
+      }
+      if (settled && !settled.error && settled.data?.id === fileId && settled.data?.deleted === true) {
+        return json(response, 200, { fileId, status: "deleted", receipt: { id: fileId, deleted: true } });
+      }
+      if (requested.error && withoutVerdict(requested.error, requested.status)) return json(response, 503, { error: "form-file-deletion-unavailable" });
+      return json(response, 403, { error: "not-authorized" });
+    }
+    requestRecorded = true;
+    const removed = await createSensitiveServiceClient(backend.url, backend.serviceRoleKey).storage.from(bucket).remove([objectName]);
+    if (removed.error && !/not.?found/i.test(removed.error.message || "")) return json(response, 503, { error: "form-file-deletion-pending" });
+    const finalized = await client.rpc("finalize_member_form_file_removal", { p_file_id: fileId });
+    if (finalized.error || finalized.data?.id !== fileId || finalized.data?.deleted !== true) {
+      return json(response, 503, { error: "form-file-deletion-pending" });
+    }
+    return json(response, 200, { fileId, status: "deleted", receipt: { id: fileId, deleted: true } });
+  } catch {
+    return json(response, 503, { error: requestRecorded ? "form-file-deletion-pending" : "form-file-deletion-unavailable" });
   }
 }

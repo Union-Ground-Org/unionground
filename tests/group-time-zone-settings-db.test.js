@@ -261,6 +261,33 @@ live("setting and reading a group's time zone on a migrated database", () => {
     expect((await read()).chapters[0]).toMatchObject({ ownTimeZone: "America/Los_Angeles", timeZone: "America/Los_Angeles" });
   });
 
+  it("resolves one member unit in the active chapter without returning their unit ID", async () => {
+    const member = f.people.member.id;
+    const secondUnit = randomUUID();
+    await db.query("insert into private.chapter_units(id,organization_id,chapter_id,name) values($1,$2,$3,'Second worksite')", [secondUnit, f.org, f.chapter]);
+    await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [member, f.ridge]);
+    await db.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values($1,$2,$3),($4,$5,$3)",
+      [f.unit, f.chapter, member, f.ridgeUnit, f.ridge]);
+    await as("admin");
+    await set(f.chapter, null, "America/Los_Angeles");
+    await set(f.chapter, f.unit, "Asia/Kathmandu");
+    await as("member");
+    expect((await read()).memberClock).toEqual({ chapterId: f.chapter, timeZone: "Asia/Kathmandu" });
+    // No membership in the worksite means no access to its clock as one's own.
+    await as("chapterAdmin");
+    expect((await read()).memberClock?.timeZone).not.toBe("Asia/Kathmandu");
+    await set(f.chapter, f.unit, null);
+    await as("member");
+    expect((await read()).memberClock).toEqual({ chapterId: f.chapter, timeZone: "America/Los_Angeles" });
+    await owner();
+    await db.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values($1,$2,$3)", [secondUnit, f.chapter, member]);
+    await as("member");
+    expect(await read()).not.toHaveProperty("memberClock");
+    await release(false);
+    await as("member");
+    expect(await read()).toEqual({ released: false });
+  });
+
   it("gives the two functions to signed-in callers only, and the helpers to nobody", async () => {
     await owner();
     const granted = (await db.query(`

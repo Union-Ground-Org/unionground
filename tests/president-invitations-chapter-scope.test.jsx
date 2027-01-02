@@ -50,8 +50,9 @@ describe("the Campaign chair's invitation list holds only one campaign", () => {
       const region = await screen.findByRole("region", { name: translate(lang, "admin.inviteTitle") });
       await within(region).findByText("Invitee a-accepted");
       expect(shown(region)).toEqual(["Invitee a-accepted", "Invitee a-pending", "Invitee a-expired"]);
-      expect(within(region).queryByText(/Transportation & Facilities/)).not.toBeInTheDocument();
-      expect(within(region).queryByText(/Brightwater Health/)).not.toBeInTheDocument();
+      // The disabled chapter picker names every chapter; the list holds one.
+      const rows = [...region.querySelectorAll(".xus-row")].map((row) => row.textContent).join(" ");
+      expect(rows).not.toMatch(/Transportation & Facilities|Brightwater Health/);
     });
 
     it(`lists the campaign picked for the next invitation, with its actions first, when sending works (${lang})`, async () => {
@@ -102,7 +103,7 @@ describe("the Campaign chair's invitation list holds only one campaign", () => {
       const region = await screen.findByRole("region", { name: translate(lang, "admin.inviteTitle") });
       fireEvent.change(await within(region).findByLabelText(translate(lang, "admin.inviteChapter")), { target: { value: transport.id } });
       expect(chapterStatus(region)).toHaveTextContent(said(2, transport.name));
-      fireEvent.click(within(within(region).getByText("Invitee t-new").closest(".xus-row")).getByRole("button", { name: translate(lang, "admin.invitationResend") }));
+      fireEvent.click(within(within(region).getByText("Invitee t-new").closest(".xus-row")).getByRole("button", { name: translate(lang, "admin.invitationSendNewTo", { name: "Invitee t-new" }) }));
       await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
       expect(chapterStatus(region)).toHaveTextContent(/^$/);
       await act(async () => { answer({ ...listed, items: [row("t-newest", transport, "pending"), ...items] }); });
@@ -141,14 +142,17 @@ describe("the Campaign chair's invitation list holds only one campaign", () => {
       inviteMember: vi.fn(), resendInvitation: vi.fn(), revokeInvitation: vi.fn() };
     renderPage(api, "en");
     const region = await screen.findByRole("region", { name: "Invite a worker" });
-    const pagerStatus = () => region.querySelector("nav span[role=status]");
+    const pagerStatus = () => region.querySelector("nav > span");
     await within(region).findByText("Invitee a-0");
     fireEvent.click(within(region).getByRole("button", { name: "Next" }));
     const before = pagerStatus();
     expect(before).toHaveTextContent("Page 2 of 2");
+    // A page somebody turned to speaks; one a new chapter put back does not (#17086).
+    expect(before).toHaveAttribute("aria-live", "polite");
     fireEvent.change(within(region).getByLabelText("Campaign"), { target: { value: transport.id } });
     const after = pagerStatus();
     expect(after).toHaveTextContent("Page 1 of 3");
+    expect(after).not.toHaveAttribute("aria-live");
     expect(after).not.toBe(before);
     expect(before.isConnected).toBe(false);
     fireEvent.click(within(region).getByRole("button", { name: "Next" }));
@@ -163,7 +167,7 @@ describe("the Campaign chair's invitation list holds only one campaign", () => {
     let answer;
     renderPage({ load: vi.fn(() => new Promise((resolve) => { answer = resolve; })), inviteMember: vi.fn(), resendInvitation: vi.fn(), revokeInvitation: vi.fn() }, "en");
     const line = document.getElementById("vp-invitations-status");
-    expect(line).toHaveAttribute("role", "status");
+    expect(line).toHaveAttribute("aria-live", "polite");
     expect(line).toHaveTextContent(/^$/);
     await act(async () => { answer({ chapter: alder, chapters: [transport, alder], items }); });
     await screen.findByText("Invitee a-accepted");

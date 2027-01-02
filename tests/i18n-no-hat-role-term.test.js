@@ -37,7 +37,7 @@ describe("no hat in product copy", () => {
     for (const key of SAMPLE_SWITCHER_KEYS) expect(catalogue.en[key], key).toBeTypeOf("string");
   });
 
-  // Round 1 review (r1g1): the scan above strips {hat}, so also render the
+  // Round 1 review: the scan above strips {hat}, so also render the
   // sentences with every label the product puts into {hat}.
   it("never says hat once a real role label fills {hat}", () => {
     const labels = ["demo.hatMember", ...STAFF_PLANES.map((plane) => plane.labelKey)].map((key) => translate("en", key));
@@ -55,7 +55,7 @@ describe("no hat in product copy", () => {
     expect(catalogue.en["demo.hatRouteRefused"]).toBe("Your {hat} role cannot open that page. Opening {destination} instead.");
     expect(catalogue.en["staffAuthoring.wearHat"]).toBe("Act as {hat} here");
     expect(catalogue.en["qa.forbidden"]).toBe("You cannot do that in this role.");
-    // The alternate shell's role group reaches production staff accounts (round 1 review r1s1).
+    // The alternate shell's role group reaches production staff accounts.
     expect(catalogue.en["altShell.groupHats"]).toBe("Roles");
   });
 });

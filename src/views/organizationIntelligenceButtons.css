@@ -1,0 +1,35 @@
+/* System B on the organizationIntelligence website controls. Uses the
+   existing role tokens in every signed-in look, including the workspace layout. The view imports this lazy sheet;
+   no eager rules are added. Chips, view toggles, sorting, row controls and header icons keep their
+   existing looks. Specificity also preserves the result when layout sheets load last. */
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:not(.oi-button--secondary):where(:not([aria-pressed], .oi-button--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:not(.oi-button--secondary):where(:not([aria-pressed], .oi-button--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:not(.oi-button--secondary):where(:not([aria-pressed], .oi-button--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button.oi-button--destructive {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button.oi-button--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="organization-intelligence"] .oi-button:where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

@@ -183,11 +183,11 @@ describe("native sign-out ordering", () => {
     const signOut = appProvider.slice(signOutStart, signOutEnd);
     // Local operations now carry explicit provenance; the awaited wrapper must
     // still preserve the same registration -> RPC -> local-clear ordering.
-    const pause = signOut.indexOf("await runLocalSignOutStep(() => pauseNativePushRegistration())");
-    const exactDelete = signOut.indexOf("await deleteNativePushInstallationForSignOut(");
-    const sessionCleanup = signOut.indexOf("await prepareMySignOut(serverCleanupClient, scope, expectedUserID)");
-    const localClear = signOut.indexOf("await runLocalSignOutStep(() => clearNativePushPreferenceForSignOut(");
-    const authSignOut = signOut.indexOf("await runLocalSignOutStep(() => revokeAndClearCapturedMobileSession(revocationSession, scope))");
+    const pause = signOut.indexOf("await runLocalSignOutStep(() => server.wait(() => pauseNativePushRegistration()))");
+    const exactDelete = signOut.indexOf("await server.wait(() => deleteNativePushInstallationForSignOut(");
+    const sessionCleanup = signOut.indexOf("await server.wait(() => prepareMySignOut(serverCleanupClient, scope, expectedUserID))");
+    const localClear = signOut.indexOf("await runLocalSignOutStep(() => server.wait(() => clearNativePushPreferenceForSignOut(");
+    const authSignOut = signOut.indexOf("await runLocalSignOutStep(() => server.wait(() => (revocation = revokeAndClearCapturedMobileSession(revocationSession, scope))))");
     expect(signOutStart).toBeGreaterThan(-1);
     expect(signOutEnd).toBeGreaterThan(signOutStart);
     expect(pause).toBeGreaterThan(-1);
@@ -207,7 +207,7 @@ describe("native sign-out ordering", () => {
     // localized action word stays the visible text.
     expect(accountScreen).toContain('accessibilityRole="switch"');
     expect(accountScreen).toContain("accessibilityLabel={notificationCopy.title}");
-    expect(accountScreen).toContain("accessibilityState={{ checked: notificationsOn, busy, disabled: notificationDisabled }}");
+    expect(accountScreen).toContain("accessibilityState={{ checked: notificationsOn, busy: changingPush, disabled: notificationDisabled }}");
     expect(accountScreen).not.toContain("accessibilityLabel={notificationAction}");
     expect(accountScreen).toContain("{notificationAction}");
   });
@@ -217,7 +217,7 @@ describe("native sign-out ordering", () => {
     expect(appProvider).toContain("setMemberLanguage(language)");
     expect(accountScreen).toContain("dashboard?.member.language ?? memberLanguage");
     expect(accountScreen).toContain("notificationLanguage ? notificationCopyFor(notificationLanguage) : null");
-    expect(accountScreen).toContain("{notificationCopy ? (");
+    expect(accountScreen).toContain("notificationCopy && nativePush && mode === 'authenticated' ? (");
   });
 });
 

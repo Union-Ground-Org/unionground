@@ -4,8 +4,8 @@ import { CasesView } from "../src/views/CasesView.jsx";
 import { CaseHistoryTimeline } from "../src/components/CaseHistoryTimeline.jsx";
 import { loadCaseHistory as loadCaseHistoryFrom } from "../src/lib/caseworkApi.js";
 
-const item = { id: "case-1", reference: "GRV-1", title: "Schedule case", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: "", updates: [], files: [] };
-const second = { ...item, id: "case-2", reference: "GRV-2", title: "Overtime case" };
+const item = { id: "case-1", reference: "GRV-1", title: "Schedule issue", type: "Scheduling", articles: "", status: "active", step: "Intake", deadlineValue: "", updates: [], files: [] };
+const second = { ...item, id: "case-2", reference: "GRV-2", title: "Overtime issue" };
 const note = (body, id = "saved") => ({ event_id: `note:${id}`, kind: "note", at: "2026-10-07T16:00:00Z", details: { body } });
 const page = (...rows) => ({ rows, nextBefore: null });
 function deferred() {
@@ -16,6 +16,8 @@ function deferred() {
 function openCase({ loadCaseHistory, onAddCaseUpdate }) {
   const props = { data: { cases: [item, second] }, caseworkApi: { loadCaseHistory }, onAddCaseUpdate };
   const view = render(<CasesView {...props} focus={{ caseId: item.id, nonce: 1 }} />);
+  // Notes and the history are on the Timeline tab.
+  fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
   return { ...view, props };
 }
 function submitNote(body = "New saved note") {
@@ -81,6 +83,8 @@ describe("successful case note history refresh", () => {
     const stale = deferred();
     const loadCaseHistory = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(page(note("New saved note")));
     openCase({ loadCaseHistory, onAddCaseUpdate: vi.fn().mockResolvedValue(undefined) });
+    // The history loads on demand; its first read must be out before the note is saved.
+    await waitFor(() => expect(loadCaseHistory).toHaveBeenCalledOnce());
     submitNote();
     expect(await screen.findByText("New saved note")).toBeInTheDocument();
     await act(async () => stale[settlement](settlement === "resolve" ? page(note("Stale history")) : new Error("old read failed")));
@@ -102,7 +106,7 @@ describe("successful case note history refresh", () => {
     fireEvent.change(input, { target: { value: "Second case draft" } });
     const reads = loadCaseHistory.mock.calls.length;
     await act(async () => save[settlement](settlement === "resolve" ? undefined : new Error("old write failed")));
-    expect(screen.getByRole("dialog", { name: "Overtime case" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Overtime issue" })).toBeInTheDocument();
     expect(input).toHaveValue("Second case draft");
     expect(screen.getByText("Second history")).toBeInTheDocument();
     expect(loadCaseHistory).toHaveBeenCalledTimes(reads);
@@ -170,7 +174,7 @@ describe("saved notes during a slow or failed history refresh", () => {
     await waitFor(() => expect(loadCaseHistory).toHaveBeenCalledTimes(2));
     const history = screen.getByRole("region", { name: "Issue history" });
     expect(within(history).getByText("Already visible")).toBeInTheDocument();
-    expect(screen.getByText("Issue note saved")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Issue note saved")).toHaveAttribute("aria-live", "polite");
     expect(within(history).queryByText("New saved note")).not.toBeInTheDocument();
     expect(input).toHaveValue("");
     await act(async () => readback.reject(new Error("offline")));

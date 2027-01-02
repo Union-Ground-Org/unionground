@@ -31,7 +31,79 @@
 .workspace-directory summary { min-height: 48px; padding: 14px 16px; cursor: pointer; font-weight: 700; line-height: 1.5; }
 .workspace-directory summary span { color: var(--muted-foreground); font-weight: 400; }
 .workspace-directory details > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 12px 12px; gap: 4px 16px; }
+/* Classic staff directories keep the shared disclosure treatment. */
+:where(.sg-app:not(.ugalt)) .workspace-directory details { margin-block: 8px; border: 1px solid var(--border); border-radius: var(--sg-radius-lg, 14px); }
+:where(.sg-app:not(.ugalt)) .workspace-directory summary { display: flex; align-items: center; gap: 12px; }
+:where(.sg-app:not(.ugalt)) .workspace-directory summary::after { margin-inline-start: auto; }
+:where(.sg-app:not(.ugalt)) .workspace-directory details[open] > summary { border-bottom: 1px solid var(--border); }
+:where(.sg-app:not(.ugalt)) .workspace-directory details > div { padding-top: 8px; }
 .workspace-directory a { min-height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 8px; color: var(--primary); }
+
+/* Settings mounts the same directory in the classic hub and alternate account page. */
+:is(.morehub, .ug-alt-help) .workspace-directory { display: grid; gap: 10px; overflow-wrap: anywhere; }
+:is(.morehub, .ug-alt-help) .workspace-directory > p { margin: 0; color: var(--sg-light-ink-2); }
+.ug-alt-help-card:has(> .ug-legacy > .workspace-directory) > h2 {
+  font-family: var(--sg-font-family-display);
+  font-weight: var(--sg-font-weight-extrabold);
+}
+:is(.morehub, .ug-alt-help) :is(.workspace-directory, .workspace-directory__stack) > details {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-tonal);
+}
+:is(.morehub, .ug-alt-help) .workspace-directory summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  list-style: none;
+  border-radius: var(--sg-radius-card);
+  font: var(--sg-font-weight-extrabold) var(--sg-font-size-subhead)/1.3 var(--sg-font-family-display);
+}
+:is(.morehub, .ug-alt-help) .workspace-directory summary::-webkit-details-marker { display: none; }
+:is(.morehub, .ug-alt-help) .workspace-directory summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline-start: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  color: var(--sg-light-brand);
+  transform: rotate(45deg);
+}
+:is(.morehub, .ug-alt-help) .workspace-directory details[open] > summary {
+  border-bottom: 1px solid var(--sg-light-line);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+:is(.morehub, .ug-alt-help) .workspace-directory details[open] > summary::after { transform: rotate(-135deg); }
+:is(.morehub, .ug-alt-help) .workspace-directory details > div {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+:is(.morehub, .ug-alt-help) .workspace-directory a {
+  gap: 8px;
+  min-width: 48px;
+  padding: 8px 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font-weight: var(--sg-font-weight-semibold);
+  text-decoration: none;
+}
+:is(.morehub, .ug-alt-help) .workspace-directory a span { flex: none; }
+:is(.morehub, .ug-alt-help) .workspace-directory summary:hover { background: var(--sg-light-card-2); }
+:is(.morehub, .ug-alt-help) .workspace-directory :is(summary:active, a:hover) { background: var(--sg-light-brand-tint-2); }
+:is(.morehub, .ug-alt-help) .workspace-directory a:active { box-shadow: inset 0 0 0 1px var(--sg-light-brand); }
+:is(.morehub, .ug-alt-help) .workspace-directory :is(summary, a):focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: 3px; }
+
 .workspace-subpages { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .workspace-subpages a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 6px; color: var(--foreground); background: var(--card); font-weight: 600; }
 .workspace-subpages a[aria-current="page"] { color: var(--primary-foreground); background: var(--primary); border-color: var(--primary); }
@@ -50,16 +122,21 @@ h1[data-member-route-heading][tabindex="-1"]:focus { outline: none; }
 .workspace-list-pager button { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--foreground); font: inherit; }
 .workspace-list-pager button:disabled { color: var(--muted-foreground); cursor: not-allowed; }
 .workspace-list-pager button:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .workspace-subpages a, .workspace-routed-tab, .workspace-list-pager button, .workspace-page-menu__panel a { min-height: var(--target); }
+}
 /* The two formerly desktop-only task views remain usable on responsive web.
    Index and conversation scroll independently, with all records reachable. */
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(.tasks-deadlines-view, .tasks-field-notes-view) { padding: 16px; background: var(--card); color: var(--foreground); }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(.tasks-work-docket__head, .tasks-work-row, .tasks-field-notes__detail > header, .tasks-field-notes__composer, .tasks-field-notes__packet) { display: grid; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(.tasks-work-row__copy, .tasks-field-notes__index button) { display: grid; gap: 6px; text-align: start; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(.tasks-deadlines-view, .tasks-field-notes-view) button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--foreground); }
+.tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(.tasks-deadlines-view, .tasks-field-notes-view) button:is(:disabled, [data-blocked-reason]):not([aria-busy="true"]) { opacity: .55; cursor: not-allowed; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) .tasks-field-notes__index { max-height: 14rem; overflow: auto; padding: 0; list-style: none; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) .tasks-field-notes__index button { width: 100%; margin-bottom: 6px; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(.tasks-work-docket__head > span, .tasks-field-notes__index button > span, .tasks-field-notes__detail > header > div:last-child, .tasks-field-notes__mentions, .tasks-field-notes__composer footer, .tasks-field-notes__packet footer) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) .tasks-field-notes__index button[aria-current] { background: var(--secondary); color: var(--secondary-foreground); }
+.tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) .tasks-field-note > header { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) .tasks-field-notes__thread { max-height: 24rem; overflow: auto; overflow-wrap: anywhere; }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) textarea { width: 100%; min-height: 96px; padding: 12px; border: 1px solid var(--border); background: var(--input); color: var(--foreground); }
 .tasks-screen[data-workspace-tasks]:not(.tasks-screen--desktop-work) :is(button, textarea):focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
@@ -73,9 +150,36 @@ h1[data-member-route-heading][tabindex="-1"]:focus { outline: none; }
   .workspace-page-menu__picker { flex: 0 1 auto; }
   .workspace-directory details > div { grid-template-columns: minmax(0, 1fr); }
   .tasks-screen[data-workspace-tasks] .kan-topbar__primary { flex-wrap: wrap; }
-  .tasks-screen[data-workspace-tasks] .kan-views { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; border-radius: 6px; }
+  .tasks-screen[data-workspace-tasks] .kan-views { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); width: 100%; border-radius: 6px; }
   .tasks-screen[data-workspace-tasks] .kan-views__indicator { display: none; }
   .tasks-screen[data-workspace-tasks] .kan-views a { width: auto; min-width: 44px; min-height: 64px; flex-direction: column; padding: 6px 2px; }
   .tasks-screen[data-workspace-tasks] .kan-views a .kan-pill__label { display: inline; white-space: normal; text-align: center; }
   .tasks-screen[data-workspace-tasks] .kan-views a[aria-current="page"] { background: var(--secondary); color: var(--secondary-foreground); }
 }
+
+/* A settings group snapped open in one frame. Its
+   links now grow open as the shared disclosure fade plays, where the
+   browser can size to auto; elsewhere they still fade. Still under Reduce
+   Motion. The clip leaves room for the links' focus rings. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) {
+    .workspace-directory details[open] > div {
+      interpolate-size: allow-keywords;
+      overflow-y: clip;
+      overflow-clip-margin: 8px;
+      animation: workspace-directory-grow var(--sg-motion-duration-base) var(--sg-motion-ease-standard);
+    }
+  }
+}
+@keyframes workspace-directory-grow { from { height: 0; padding-block: 0; opacity: 0; } }
+
+/* Member Settings' groups sit in two
+   stacks. A stack is a plain column of its groups; where the directory is two
+   columns (the workspace layout settings) each stack is one column, so opening a group moves
+   nothing in the other stack. */
+.workspace-directory__stack { display: grid; align-content: start; gap: inherit; min-width: 0; }
+
+
+/* A
+   lone last card fills its row (src/lib/loneLastCard.js). */
+.sg-app [data-last-span] > :last-child { grid-column: span var(--last-span); }

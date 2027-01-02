@@ -12,9 +12,9 @@ export const CONTACT_HELP = {
     intro: "Most sign-in and invitation problems have a quick fix.",
     items: [
       { key: "password", text: "I forgot my password or cannot sign in.", href: "/reset-password", action: "Reset your password" },
-      { key: "invitation", text: "My invitation did not arrive or its link no longer works. Ask your campaign administrator to send a new invitation. If it was the invitation to set up a new campaign, there is no administrator to ask yet: reach the Union Ground team through Request an invite.", href: null, action: null },
+      { key: "invitation", text: "My invitation did not arrive or its link no longer works. Ask your campaign Admin to send a new invitation. If it was the invitation to set up a new campaign, there is no Admin to ask yet: reach the Union Ground team through Request an invite.", href: null, action: null },
       { key: "union", text: "My campaign is not on Union Ground yet.", href: "/request-invite", action: "Request an invite" },
-      { key: "authenticator", text: "I lost my authenticator app. Use a recovery code if you saved one. Otherwise ask your campaign administrator to reset your two-step sign-in. If you are your campaign's only administrator, reach the Union Ground team through Request an invite.", href: null, action: null },
+      { key: "authenticator", text: "I lost my authenticator app. Use a recovery code if you saved one. Otherwise ask your campaign Admin to reset your two-step sign-in. If you are your campaign's only Admin, reach the Union Ground team through Request an invite.", href: null, action: null },
     ],
   },
   es: {

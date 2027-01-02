@@ -10,6 +10,8 @@ export const HAT_MENU_OPEN_MS = 220;
 export const HAT_MENU_CLOSE_MS = 160;
 // The menu starts this far above its resting place and settles down into it.
 export const HAT_MENU_TRAVEL = -8;
+// #12805: and grows to full size from this scale, out of the pill it hangs from.
+export const HAT_MENU_START_SCALE = 0.94;
 
 export type HatSwitcherMenuValue = {
   setValue: (value: number) => void;

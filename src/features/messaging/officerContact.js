@@ -9,6 +9,22 @@ export function contactableOfficers(people) {
   return (Array.isArray(people) ? people : []).filter((person) => person?.canMessage === true && typeof person.id === "string");
 }
 
+// Everybody of one chapter's list the reader may write to: its officers,
+// then the Regional reps whose region covers it.
+export function contactablePeople(loaded) {
+  return [...contactableOfficers(loaded?.people), ...contactableOfficers(loaded?.regionalReps)];
+}
+
+// Why a closed conversation is closed, when the server names the reason.
+// It never names a block, and an unknown reason adds nothing.
+const CLOSED_REASON_KEYS = Object.freeze({
+  rep_coverage_ended: "officerContact.repCoverageEnded",
+  own_coverage_ended: "officerContact.ownCoverageEnded",
+});
+export function closedConversationReasonKey(conversation) {
+  return Object.hasOwn(CLOSED_REASON_KEYS, conversation?.closedReason ?? "") ? CLOSED_REASON_KEYS[conversation.closedReason] : null;
+}
+
 // Folds a start_officer_conversation result into the member-contact
 // projection (list_reward_peer_contact's shape), so the new or reused
 // conversation shows in the inbox at once with the message just sent.

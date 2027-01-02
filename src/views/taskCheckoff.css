@@ -2,7 +2,7 @@
    task modal. Kanban modal tokens only, so light and dark themes follow the
    board. */
 .task-checkoff h3 { margin: 0 0 8px; font-size: 15px; }
-.task-checkoff p { margin: 0 0 10px; }
+.task-checkoff :is(p, div:where([data-spoken])) { margin: 0 0 10px; }
 .task-checkoff fieldset { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--kan-line); border-radius: 12px; }
 .task-checkoff legend { padding: 0 4px; font-weight: 600; }
 .task-checkoff__choice { display: flex; align-items: center; gap: 8px; min-height: 48px; }

@@ -61,4 +61,24 @@ describe.each(["en", "es"])("web slice 2 (%s)", lang => {
     expect(remove).not.toHaveAttribute("aria-disabled");
   });
 
+
+  // #15538: an outage and an open request each name their own cause, whichever way the member proves who they are.
+  it.each([
+    [false, "account-lifecycle-unavailable", "hub.lifecycle.deleteUnavailable"], [true, "account-lifecycle-unavailable", "hub.lifecycle.deleteUnavailable"],
+    [false, "deletion-in-progress", "hub.lifecycle.deleteInProgress"], [true, "deletion-in-progress", "hub.lifecycle.deleteInProgress"],
+  ])("account deletion (password re-entry %s) answers %s with its own sentence and another try", async (passwordReauth, code, key) => {
+    const onDelete = vi.fn().mockRejectedValue(Object.assign(new Error(code), { code }));
+    wrap(lang, <DeleteAccountDialog t={T} onClose={vi.fn()} onDelete={onDelete} onIndeterminateClose={vi.fn()} passwordReauth={passwordReauth} />);
+    const box = screen.getByLabelText(T("hub.lifecycle.deleteConfirmation"));
+    fireEvent.change(box, { target: { value: "DELETE MY ACCOUNT" } });
+    if (passwordReauth) fireEvent.change(screen.getByLabelText(T("hub.lifecycle.deletePassword")), { target: { value: "typed" } });
+    fireEvent.click(screen.getByRole("button", { name: T("hub.lifecycle.deletePermanent") }));
+    const alert = await screen.findByRole("alert");
+    expect(T(key)).not.toBe(key);
+    expect(alert).toHaveTextContent(T(key));
+    expect(alert).not.toHaveTextContent(/two-step|dos pasos/u);
+    expect(box).toHaveValue("DELETE MY ACCOUNT");
+    if (passwordReauth) expect(screen.getByLabelText(T("hub.lifecycle.deletePassword"))).toHaveValue("typed");
+    expect(screen.getByRole("button", { name: T("hub.lifecycle.deletePermanent") })).toBeEnabled();
+  });
 });

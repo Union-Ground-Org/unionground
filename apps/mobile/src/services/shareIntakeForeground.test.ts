@@ -6,10 +6,18 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SecureShareCleanupBoundary } from './secureShareIntake';
 import { nativeCatalogLabel, nativeUiText } from '../lib/nativeUiCopy';
 
+it('localizes the authorized attachment destination filter label in Spanish', () => {
+  const label = 'Filter authorized attachment destinations';
+  expect(screen).toContain(`accessibilityLabel={t('${label}')}`);
+  expect(nativeUiText('es')(label)).toBe('Filtrar destinos autorizados para adjuntos');
+});
+
 it('localizes the exact-upload retry busy label in Spanish', () => {
-  const label = screen.match(/label=\{busy \? (.*?) : 'Check exact upload again'\}/)?.[1];
+  const label = screen.match(/const recoveryButtonLabel = (t\(busy \? 'Checking…' : markerCleanupPending \? 'Check recovery again' : 'Check exact upload again'\));/)?.[1];
   expect(label).toBeTruthy();
-  expect(runInNewContext(label!, { t: nativeUiText('es') })).toBe('Comprobando…');
+  expect(runInNewContext(label!, { t: nativeUiText('es'), busy: true })).toBe('Comprobando…');
+  expect(runInNewContext(label!, { t: nativeUiText('es'), busy: false, markerCleanupPending: false })).toBe('Vuelve a comprobar esa carga');
+  expect(runInNewContext(label!, { t: nativeUiText('es'), busy: false, markerCleanupPending: true })).toBe('Vuelve a comprobar la recuperación');
   expect(nativeCatalogLabel('en', 'Checking…')).toBe('Checking…');
 });
 
@@ -58,6 +66,7 @@ it('runs a successor load after a foreground request cancels an older pending re
   const operation = operationPort(value => { env.busy = value; });
   env = {
     ...operation, busy: false, loadRequested: true, mode: 'authenticated', locked: false, privacyCovered: false, foregroundReady: true,
+    practice: false, practiceComplete: false,
     interrupted: { current: false }, loadGeneration: { current: 0 }, mounted: { current: true }, session: { user: { id: 'member-a' } },
     recoveredUpload: { current: null }, recoveryInFlight: { current: 0 }, recoveryBlocked: { current: false },
     committed: { current: false }, uploadCompleted: { current: false }, uploadAttempted: { current: false }, liveStaffHat: null,
@@ -113,7 +122,7 @@ describe('share result belongs to its presenting screen', () => {
       setCleanupRequired: vi.fn(), setUploadError: vi.fn(), setLoadingError: vi.fn(),
       setRemoteCleanupUnconfirmed: vi.fn(), setRetryRequiresReshare: vi.fn(), setCurrentPending: vi.fn(),
       queueAccessibilityAnnouncement: vi.fn(), haptics: { success: vi.fn(), warning: vi.fn() },
-      router: { replace: vi.fn() },
+      router: { replace: vi.fn() }, t: (text: string) => text,
     };
     const complete = runInNewContext(shareCallback('completePresentedUpload'), env) as (operation: { attachmentID: string; target: { kind: string; id: string }; token: string }) => Promise<boolean>;
     const abandon = runInNewContext(shareCallback('abandon'), env) as () => Promise<void>;
@@ -177,7 +186,7 @@ function fixture() {
     setCurrentPending: (next: { token: string } | null) => { pendingRef.current = next; },
     getPendingSharedAttachmentUpload: () => null,
     captureSecureShareCleanupBoundary, discardPendingSharedAttachment,
-    discardPendingSharedAttachmentCreatedAtOrBefore,
+    discardPendingSharedAttachmentCreatedAtOrBefore, t: (text: string) => text,
   };
   const handle = runInNewContext(executable, env) as (state: 'active' | 'background') => void;
   return { staged, env, handle };

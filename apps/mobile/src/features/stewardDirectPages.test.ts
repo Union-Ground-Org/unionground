@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberConversation } from '../models/member';
 import type { DemoChannel } from '../data/demoChannels';
 import { STAFF_HAT_FUNCTIONS } from '../lib/hatFunctions';
+import { staffDeskNumberDestination } from '../lib/staffDeskNumbers';
 import type { PeerConversation } from '../lib/peerConversations';
 import type { TaskDiscussion } from '../lib/taskDiscussions';
 import type { AppMode } from '../state/AppProvider';
@@ -43,6 +44,11 @@ const runtime = vi.hoisted(() => ({
   refuse: false,
   calls: [] as { search: string | null; after: { updatedAt: string; id: string } | null }[],
   pending: [] as (() => void)[],
+  memberPage: vi.fn<(userID: string, after: Pick<MemberConversation, 'id' | 'updatedAt'> | null, ownsSession: () => boolean) => Promise<{
+    rows: MemberConversation[];
+    next: Pick<MemberConversation, 'id' | 'updatedAt'> | null;
+    total: number | null;
+  }>>(),
   hold: false,
   push: vi.fn(),
   setParams: vi.fn(),
@@ -53,6 +59,12 @@ const runtime = vi.hoisted(() => ({
   tasks: [] as TaskDiscussion[],
 }));
 
+// Record #13572: Messages now draws the Catch up tile; this suite's stand-in has no press primitive, so the row is stood in.
+vi.mock('../components/MessagesTileRow', () => ({ MessagesTileRow: () => null }));
+// #13574: the Threads tile reads the server; tiles are not under test here.
+vi.mock('./useThreadsTile', () => ({ useThreadsTile: () => null }));
+// #16430: Reported posts reads the server for staff; not under test here.
+vi.mock('../components/ReportedChannelPosts', () => ({ ReportedChannelPosts: () => null }));
 vi.mock('../state/AppProvider', () => ({
   useApp: () => ({
     dashboard: runtime.dashboardReady
@@ -60,6 +72,7 @@ vi.mock('../state/AppProvider', () => ({
       : null,
     mode: runtime.mode,
     session: { user: { id: runtime.userID } },
+    captureAccountSessionGuard: (userID: string) => () => runtime.userID === userID,
     previewHat: null,
     authorizedRoles: ['steward'],
     error: null,
@@ -75,7 +88,9 @@ vi.mock('../state/AppProvider', () => ({
 vi.mock('../services/supabase', async () => {
   const inbox = await import('../services/stewardDirectInbox');
   return {
+    captureSessionWriter: vi.fn(),
     startMemberConversation: vi.fn(),
+    loadMemberDirectPage: runtime.memberPage,
     loadStewardDirectPage: (options: { search?: string | null; after?: { updatedAt: string; id: string } | null }) => {
       runtime.calls.push({ search: options.search ?? null, after: options.after ?? null });
       const settle = () => {
@@ -118,16 +133,19 @@ vi.mock('react-native', async () => {
   const { createElement: h } = await import('react');
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return {
+    // The Messages header's word fit reads the text size (ledger 1183).
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     View: box,
     ScrollView: box,
     Text: ({ children }: { children?: ReactNode }) => h('span', null, children),
     TextInput: () => null,
-    Pressable: ({ children, onPress, accessibilityLabel }: { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); onPress?: () => void; accessibilityLabel?: string }) => (
-      h('button', { type: 'button', onClick: onPress, 'aria-label': accessibilityLabel }, typeof children === 'function' ? children({ pressed: false }) : children)
+    Pressable: ({ children, onPress, accessibilityLabel, accessibilityState }: { children?: ReactNode | ((state: { pressed: boolean }) => ReactNode); onPress?: () => void; accessibilityLabel?: string; accessibilityState?: { selected?: boolean } }) => (
+      h('button', { type: 'button', onClick: onPress, 'aria-label': accessibilityLabel, 'aria-selected': accessibilityState?.selected }, typeof children === 'function' ? children({ pressed: false }) : children)
     ),
     StyleSheet: { create: <T,>(value: T) => value, hairlineWidth: 1 },
     Platform: { OS: 'android' },
-    AccessibilityInfo: { announceForAccessibility: () => undefined },
+    // Record #13572: a member's steward row can be swiped to mark it read or unread, which reads the motion setting.
+    AccessibilityInfo: { announceForAccessibility: () => undefined, isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => undefined }) },
     AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
   };
 });
@@ -150,7 +168,6 @@ vi.mock('../components/ui', async () => {
     ),
   };
 });
-vi.mock('../components/MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
 vi.mock('../components/RowHighlight', async () => {
   const { createElement: h } = await import('react');
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
@@ -161,7 +178,7 @@ vi.mock('../data/useChannels', () => ({
   useChannelStore: () => ({ subscribe: () => () => undefined, getVersion: () => 0, channels: () => runtime.channels, status: () => 'ready', loadFault: () => null, refresh: async () => undefined }),
 }));
 vi.mock('../features/NativePlatformAnnouncements', () => ({ NativeAnnouncementToggle: () => null }));
-vi.mock('../features/usePeerConversations', () => ({ usePeerConversations: () => ({ items: runtime.peers, failed: false }) }));
+vi.mock('../features/PeerInbox', () => ({ usePeerInbox: () => ({ reload: vi.fn(), items: runtime.peers, failed: false }) }));
 vi.mock('../features/useTaskDiscussions', () => ({ useTaskDiscussions: () => ({ items: runtime.tasks, failed: false }) }));
 vi.mock('../features/guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null }));
 vi.mock('../data/channelControls', () => ({ useChannelControls: () => ({ controls: { switches: { channelPinning: false, mentionSearch: false } } }) }));
@@ -172,11 +189,10 @@ vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabConten
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: ({ children }: { children: unknown }) => children }));
 vi.mock('../services/haptics', () => ({ haptics: { select: async () => undefined, success: async () => undefined, warning: async () => undefined } }));
 vi.mock('../services/messageWorkflowPreference', () => ({
-  latestMessageWorkflowRequest: () => 0,
-  readMessageWorkflowOnboarded: async () => true,
-  readMessageWorkflowPreference: async () => 'inbox',
-  saveMessageWorkflowPreference: async () => undefined,
-  subscribeMessageWorkflowPreference: () => () => undefined,
+  latestMessageLayoutRequest: () => 0,
+  readMessageLayoutPreference: async () => 'newest',
+  saveMessageLayoutPreference: async (value: string) => value,
+  subscribeMessageLayoutPreference: () => () => undefined,
 }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => new Proxy({}, { get: () => '#000000' }) }));
 
@@ -192,10 +208,11 @@ function serverFirstPage() {
 }
 
 function conversationNames(): string[] {
+  const conversationKind = runtime.language === 'es' ? 'Conversación privada' : 'Private conversation';
   return Array.from(host.querySelectorAll('button'))
     .map((button) => button.getAttribute('aria-label') ?? '')
-    // Inbox rows only; the five RECENT shortcuts carry no "Private conversation".
-    .filter((label) => label.startsWith('Tamarack Worker') && label.includes(', Private conversation, '))
+    // The recent shortcuts omit the inbox row descriptor.
+    .filter((label) => label.startsWith('Tamarack Worker') && label.includes(`, ${conversationKind}, `))
     .map((label) => label.split(',')[0]!);
 }
 
@@ -262,14 +279,14 @@ describe('the Committee messages shortcut', () => {
     runtime.firstPage = serverFirstPage();
     runtime.peers = [{
       id: 'peer-a', peerName: peer, peerInitials: 'FP', updatedAt: newer,
-      state: 'open', blockable: true, messages: [],
+      state: 'open', blockable: true, unreadCount: 0, messages: [],
     }];
     runtime.channels = [{
       id: 'space-a', name: channel, topic: 'Campaign updates', unread: 1,
       messages: [{ id: 'post-a', author: 'Avery', initials: 'A', time: '3:00 PM', createdAt: newer, body: 'Update' }],
     }];
     runtime.tasks = [{
-      taskID: 'task-a', title: task, reference: 'NORTH-1', latestAt: newer,
+      taskID: 'task-a', title: task, chapterID: 'north', taskNumber: 1, reference: 'NORTH-1', latestAt: newer,
       latestPreview: 'Task update', latestFromYou: false,
     }];
   });
@@ -291,7 +308,7 @@ describe('the Committee messages shortcut', () => {
     return field;
   }
 
-  it.each([['en', 'Committee messages'], ['es', 'Mensajes del integrante del comité']])('puts Committee Direct first from the actual shortcut in %s', async (language, heading) => {
+  it.each([['en', 'Committee messages'], ['es', 'Mensajes del comité']])('puts Committee Direct first from the actual shortcut in %s', async (language, heading) => {
     const shortcut = STAFF_HAT_FUNCTIONS.steward.find((item) => item.key === 'steward-messages');
     const href = new URL(shortcut!.href, 'https://example.invalid');
     runtime.show = href.searchParams.get('show') ?? undefined;
@@ -301,15 +318,83 @@ describe('the Committee messages shortcut', () => {
     expectBefore(direct, peer);
     expectBefore(direct, channel);
     expectBefore(direct, task);
-    expect(host.textContent).toContain(heading);
+    expect(host.textContent?.replaceAll('\u2060', '')).toContain(heading);
     expect(runtime.setParams).toHaveBeenCalledExactlyOnceWith({ show: undefined });
     expect(runtime.calls).toEqual([]);
 
-    // The last button for each inbox item is its row, after any Recent shortcut.
+    // The last button for each inbox item is its row.
     const labels = Array.from(host.querySelectorAll('button'), (button) => button.getAttribute('aria-label') ?? '');
-    const indexOfRow = (name: string) => labels.findLastIndex((label) => label.startsWith(`${name},`));
+    const indexOfRow = (name: string) => labels.findLastIndex((label) => label.startsWith(`${name},`) || label.startsWith(`${name}.`));
     expect(indexOfRow(direct)).toBeGreaterThanOrEqual(0);
     for (const later of [peer, channel, task]) expect(indexOfRow(later)).toBeGreaterThan(indexOfRow(direct));
+  });
+
+  // Tooling ledger 1004: Home's count of member conversations awaiting a reply
+  // opened Messages on All, with those conversations among channels, task
+  // discussions and announcements. It now opens the steward landing on the
+  // Direct filter, so only the conversations it counts are listed.
+  it.each([['en', 'Committee messages', 'Direct', 'All'], ['es', 'Mensajes del comité', 'Directos', 'Todos']])('opens the Direct filter from the Home count of conversations awaiting a reply in %s', async (language, heading, directFilter, allFilter) => {
+    const href = new URL(staffDeskNumberDestination('steward', 'Worker conversations awaiting a reply').href, 'https://example.invalid');
+    expect(href.pathname).toBe('/messages');
+    runtime.show = href.searchParams.get('show') ?? undefined;
+    runtime.language = language;
+    await render();
+
+    const chip = (name: string) => host.querySelector(`[aria-label="${name}"]`);
+    expect(chip(directFilter)?.getAttribute('aria-selected')).toBe('true');
+    expect(chip(allFilter)?.getAttribute('aria-selected')).not.toBe('true');
+    expectBefore(direct, peer);
+    expect(host.textContent).not.toContain(channel);
+    expect(host.textContent).not.toContain(task);
+    expect(host.textContent?.replaceAll('\u2060', '')).toContain(heading);
+    expect(runtime.setParams).toHaveBeenCalledExactlyOnceWith({ show: undefined });
+  });
+
+  // #12243: with no member conversations, the
+  // Recent strip fell back to the whole inbox, so channels showed above a
+  // Direct list that leaves them out. #13571 removed the strip.
+  it('shows no channel on the Direct landing when no worker conversation is waiting', async () => {
+    runtime.catalog = [];
+    runtime.firstPage = [];
+    runtime.show = 'awaiting';
+    await render();
+
+    expect(host.querySelector('[aria-label="Direct"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(host.textContent).not.toContain(channel);
+  });
+
+  it('keeps the committee messages shortcut on All', async () => {
+    const shortcut = STAFF_HAT_FUNCTIONS.steward.find((item) => item.key === 'steward-messages');
+    runtime.show = new URL(shortcut!.href, 'https://example.invalid').searchParams.get('show') ?? undefined;
+    await render();
+    expect([...host.querySelectorAll('[aria-label="All"]')].at(-1)?.getAttribute('aria-selected')).toBe('true');
+    expect(host.textContent).toContain(channel);
+  });
+
+  // Tooling ledger 1027 (2), #12243: Messages stays mounted
+  // with an old search while the steward presses the Home count again.
+  it('clears an old search when the awaiting-reply count is pressed while Messages stays open', async () => {
+    runtime.show = 'steward';
+    await render();
+    const field = await typeSearch('zzzz-no-match');
+    expect(field.value).toBe('zzzz-no-match');
+
+    runtime.show = 'awaiting';
+    await render();
+    expect((host.querySelector('input') as HTMLInputElement).value).toBe('');
+    expect(host.querySelector('[aria-label="Direct"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(host.textContent).toContain(direct);
+  });
+
+  it.each(['member', 'coordinator'])('keeps the regular inbox when %s receives the awaiting-reply intent', async (hat) => {
+    runtime.show = 'awaiting';
+    runtime.hat = hat;
+    await render();
+
+    expectBefore(peer, direct);
+    expect(host.querySelector('[aria-label="All"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(host.textContent).not.toContain('Committee messages');
+    expect(runtime.setParams).toHaveBeenCalledExactlyOnceWith({ show: undefined });
   });
 
   it.each(['member', 'coordinator'])('keeps the regular inbox when %s receives the Committee intent', async (hat) => {
@@ -318,7 +403,7 @@ describe('the Committee messages shortcut', () => {
     await render();
 
     expectBefore(peer, direct);
-    expectBefore(task, 'Inbox');
+    expectBefore('Newest activity first', task);
     expect(host.textContent).not.toContain('Committee messages');
     expect(runtime.setParams).toHaveBeenCalledExactlyOnceWith({ show: undefined });
     expect(runtime.calls).toEqual([]);
@@ -368,19 +453,18 @@ describe('the Committee messages shortcut', () => {
     expectBefore(peer, direct);
   });
 
-  it('keeps ordinary Recent and task order when the Committee has no Direct rows', async () => {
+  it('keeps ordinary inbox and task order when the Committee has no Direct rows', async () => {
     runtime.show = 'steward';
     runtime.catalog = [];
     runtime.firstPage = [];
     await render();
 
-    expectBefore('RECENT', peer);
-    expectBefore(peer, 'Inbox');
-    expectBefore(channel, 'Inbox');
-    expectBefore(task, 'Inbox');
+    expectBefore('Newest activity first', peer);
+    expectBefore(peer, task);
+    expectBefore(channel, task);
   });
 
-  it('keeps the signed-in Committee’s own thread reachable outside the priority group and strip', async () => {
+  it('keeps the signed-in Committee’s own thread reachable outside the priority group', async () => {
     const own = 'Fixture own committee member thread';
     const ownID = row(2).id;
     runtime.catalog = projectStewardDirectInbox([
@@ -395,8 +479,6 @@ describe('the Committee messages shortcut', () => {
       .find((span) => span.textContent === label)?.parentElement;
     expect(section('Committee messages')?.textContent).toContain(direct);
     expect(section('Committee messages')?.textContent).not.toContain(own);
-    expect(section('RECENT')?.textContent).toContain(direct);
-    expect(section('RECENT')?.textContent).not.toContain(own);
     const ownRow = [...host.querySelectorAll('button')].find((item) => item.getAttribute('aria-label')?.startsWith(`${own}, Private conversation`));
     expect(ownRow).toBeDefined();
     await act(async () => { ownRow?.click(); });
@@ -446,7 +528,7 @@ describe('the Committee messages shortcut', () => {
     expectBefore(peer, direct);
   });
 
-  it('still clears filters and returns to regular ordering for a task alert', async () => {
+  it('opens task discussions directly from a task alert', async () => {
     runtime.show = 'steward';
     await render();
     await press('Channels');
@@ -455,13 +537,68 @@ describe('the Committee messages shortcut', () => {
     runtime.show = 'tasks';
     await render();
 
-    expectBefore(task, 'Inbox');
-    expectBefore(peer, direct);
+    // The alert lands on the Tasks filter: the discussions, and no conversation rows.
+    expect(host.querySelector('[aria-label="Tasks"]')?.getAttribute('aria-selected')).toBe('true');
+    expectBefore('Newest activity first', task);
+    expect(host.textContent).not.toContain(peer);
+    expect(host.textContent).not.toContain('Committee messages');
     expect(runtime.setParams).toHaveBeenLastCalledWith({ show: undefined });
   });
 });
 
+it.each([
+  ['en', 'Show older conversations', 'Try again'],
+  ['es', 'Mostrar conversaciones anteriores', 'Reintentar'],
+])('pages past 200 own conversations without calling committee member Direct (%s)', async (language, showOlder, retry) => {
+  runtime.language = language;
+  runtime.hat = 'member';
+  runtime.userID = 'member-a';
+  runtime.firstPage = Array.from({ length: 200 }, (_, index) => row(201 - index));
+  const oldest = row(1);
+  runtime.memberPage.mockReset().mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ rows: [oldest], next: null, total: null });
+  await render();
+
+  expect(conversationNames()).toHaveLength(200);
+  await press(showOlder);
+  expect(conversationNames()).toHaveLength(200);
+  await press(retry);
+  expect(conversationNames()).toHaveLength(201);
+  expect(runtime.memberPage).toHaveBeenNthCalledWith(2, 'member-a', { updatedAt: UPDATED, id: row(2).id }, expect.any(Function));
+  expect(runtime.calls).toEqual([]);
+
+  const olderRow = [...host.querySelectorAll('button')].find(item => item.getAttribute('aria-label')?.startsWith('Tamarack Worker 001,'));
+  expect(olderRow).toBeTruthy();
+  await act(async () => { olderRow?.click(); });
+  expect(runtime.push).toHaveBeenCalledWith(`/conversation/${oldest.id}`);
+  expect(button(showOlder)).toBeUndefined();
+
+  runtime.userID = 'member-b';
+  runtime.firstPage = [row(900)];
+  await render();
+  expect(conversationNames()).toEqual(['Tamarack Worker 900']);
+});
+
 describe('Committee Direct continuation on the mounted Messages tab', () => {
+  const removedPreviews: [string, string, string][] = [
+    ['en', 'Message removed.', 'Open to read the messages.'],
+    ['es', 'Mensaje eliminado.', 'Abre la conversación para ver los mensajes autorizados.'],
+  ];
+  for (const [language, removed, empty] of removedPreviews) {
+    it(`shows a localized removal preview under the Steward hat (${language})`, async () => {
+      runtime.language = language;
+      runtime.firstPage = projectStewardDirectInbox([
+        { id: 'removed-thread', member_name: 'Fictional worker', updated_at: UPDATED, last_body: '', last_sender_kind: 'steward' },
+        { id: 'empty-thread', member_name: 'Empty Thread', updated_at: UPDATED, last_body: null },
+      ]);
+      await render();
+
+      const labels = Array.from(host.querySelectorAll('button'), (item) => item.getAttribute('aria-label') ?? '');
+      expect(labels.findLast((label) => label.startsWith('Fictional worker,'))).toContain(removed);
+      expect(labels.findLast((label) => label.startsWith('Empty Thread,'))).toContain(empty);
+    });
+  }
+
   it('shows the first 100, then loads conversation 101 in order and states the end', async () => {
     await render();
     expect(conversationNames()).toHaveLength(100);
@@ -543,7 +680,7 @@ describe('Committee Direct continuation on the mounted Messages tab', () => {
     expect(runtime.calls.at(-1)).toEqual({ search: null, after: { updatedAt: UPDATED, id: row(2).id } });
   });
 
-  // G6-7900-1: a role the server stops granting is not in the scope key (the
+  // A role the server stops granting is not in the scope key (the
   // summary poll refreshes rows, not roles). No cached row may outlive the
   // refusal, the empty poll that follows it, or an empty first page.
   it('drops every row on a refused later page and through the empty poll that follows', async () => {
@@ -569,7 +706,7 @@ describe('Committee Direct continuation on the mounted Messages tab', () => {
     expect(button('Show older conversations')).toBeTruthy();
   });
 
-  // G7-7900 (Grok): a summary poll that began before the refusal resolves
+  // A summary poll that began before the refusal resolves
   // after it with the old first page. It must not bring the rows back.
   it('drops a summary poll that began before the refusal and resolves after it', async () => {
     runtime.catalog = Array.from({ length: 250 }, (_, index) => row(index + 1));
@@ -630,9 +767,9 @@ describe('Committee Direct continuation on the mounted Messages tab', () => {
     expect(conversationNames()).not.toContain('Tamarack Worker 001');
   });
 
-  // G6-7900-2: the server search matches names, not message text. It says so,
+  // The server search matches names, not message text. It says so,
   // and older pages stay one press away, after which the text match shows.
-  // G6-7900 final: a complete first page from the server is
+  // A complete first page from the server is
   // authoritative. Two conversations the steward may no longer read leave the
   // screen, names and previews included, from both streams.
   it('drops conversations a complete authoritative refresh no longer returns', async () => {
@@ -674,7 +811,7 @@ describe('Committee Direct continuation on the mounted Messages tab', () => {
     expect(names).toContain('Tamarack Worker 050');
   });
 
-  // G6-7900 final: after a refusal releases, the unchanged
+  // After a refusal releases, the unchanged
   // query is asked of the server again; Show older keeps working.
   it('asks the same search again once a refusal releases', async () => {
     await render();

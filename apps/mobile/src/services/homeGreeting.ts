@@ -22,13 +22,12 @@ export function homeGreetingText(greeting: HomeGreeting): string {
 // The one gate for reading (and so spending) the greeting. Home shows the
 // intro line only when every clause holds: a signed-in account, a loaded
 // dashboard, this run's long-absence decision known and not taking Home over
-// (gate rounds 1-2 on #5056), and no root modal in front of the tab tree: the
+// (#5056), and no root modal in front of the tab tree: the
 // biometric lock and the privacy cover both hide Home while mounted, and a
-// marker written under them is spent unseen if the app is killed there (gate
-// round 4 on #5056, Grok r4g1).
+// marker written under them is spent unseen if the app is killed there (#5056).
 // ...and Home itself has navigation focus: the native tabs keep every tab
 // mounted and Account is pushed over Home, so the long-absence decision can
-// resolve while another screen is on top (gate round 5 on #5056, Grok r5g1).
+// resolve while another screen is on top (#5056).
 export type HomeGreetingVisibility = {
   userID: string | null;
   dashboardLoaded: boolean;
@@ -47,11 +46,10 @@ export function homeGreetingShown(state: HomeGreetingVisibility): boolean {
 // greeting line is eligible to show and withdraw when it is not (Home's
 // effect cleanup). A Home that remounts while the attempt is in flight joins
 // the same attempt instead of reading the marker the first call just wrote
-// (gate round 1 on #5056, Grok r1g1). When the last subscriber withdraws
+// (#5056). When the last subscriber withdraws
 // before the attempt settles, the attempt takes back only a marker it wrote
 // itself this run, never a pre-existing one, and holds no answer, so a later
-// eligible visit decides again and can still say Welcome (gate round 5,
-// ).
+// eligible visit decides again and can still say Welcome.
 type Attempt = {
   subscribers: Set<(greeting: HomeGreeting) => void>;
   settled: Promise<HomeGreeting | null>;
@@ -139,8 +137,8 @@ async function decideHomeGreeting(userID: string, key: string, attempt: Attempt)
 
 // Call this only while the greeting line is eligible to show (homeGreetingShown):
 // the first read writes the marker, so a read behind a loading or error
-// screen would spend the member's one "Welcome" unseen (gate round 1 on
-// #5056, Grok r1g2, Sol r1s1). Returns the unsubscribe for the effect cleanup.
+// screen would spend the member's one "Welcome" unseen (#5056).
+// Returns the unsubscribe for the effect cleanup.
 export function subscribeHomeGreeting(userID: string, onDecision: (greeting: HomeGreeting) => void): () => void {
   const held = decided.get(userID);
   if (held) { onDecision(held); return () => undefined; }

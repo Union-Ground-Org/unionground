@@ -1,22 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "../components/Dialog.jsx";
+import { ProfilePhoto } from "../features/profilePhoto/ProfilePhoto.jsx";
 import { EmptyState } from "../components/Primitives.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { dateTimeFormat, localeFor } from "../lib/i18n.js";
+import { localeFor } from "../lib/i18n.js";
+import { regionalDateTimeFormat } from "../lib/regionalFormats.js";
+import { formatCalendarDay, formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { groupTimeZone, zoneDay, zoneLabel } from "../lib/zoneTime.js";
+import { useGroupTimeZone } from "../lib/groupTimeZones.js";
 import { downloadEventIcs } from "../lib/ics.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import { useSourceReference } from "../features/automation/useSourceReference.js";
-import { formatEasternTimestamp } from "../lib/easternTimestamp.js";
+import { formatGroupTimestampRange } from "../lib/easternTimestamp.js";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { NoStewardNote } from "../components/NoStewardNote.jsx";
 import { noStewardNamed } from "../lib/stewardConversations.js";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { isOfflineError, isRequestTimeoutError } from "../lib/outbox.js";
+import { isServiceBusyError, rpcRefusalKey, sharedDemoPracticeRefusalKey } from "../lib/rpcErrorText.js";
+import { ArrivalCount, ChartArrival } from "../components/ChartArrival.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import { Chip } from "../components/Chip.jsx";
+import { appointmentTone } from "../lib/statusTone.js";
+import "./fern-appointments.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // Member side of steward appointments (REQ-UG-STEWARD-APPOINTMENTS-20260801).
 // The booking flow borrows Cal.com's shape — pick a type and length, pick an
 // open time, confirm — but every instant on screen came from the server's slot
-// engine. Display clocks use Eastern time in the member's language; this view
-// never computes availability.
+// engine. The picker and review use the group zone in the member's
+// language. This view never computes availability.
 
 const TYPES = ["office_hours", "grievance_followup", "onboarding", "contract_questions"];
 const DURATIONS = [20, 30, 45];
@@ -27,10 +40,6 @@ const REASONS = ["general", "pay", "benefits", "scheduling", "safety", "discipli
 // format IS ISO; it is a formatting trick, not a language choice.
 function localDateKey(value) {
   return new Date(value).toLocaleDateString("en-CA");
-}
-
-function easternDateKey(value) {
-  return new Date(value).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 }
 
 function addDays(date, days) {
@@ -44,19 +53,24 @@ function dayLabel(key, lang) {
   return new Intl.DateTimeFormat(localeFor(lang), { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(when);
 }
 
-function timeLabel(value, lang) {
-  return `${dateTimeFormat(lang, { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(value))} ET`;
+function timeLabel(value, lang, zone, regionalFormats) {
+  const label = zoneLabel(value, zone);
+  if (!label) return "";
+  const clock = regionalDateTimeFormat(lang, { timeZone: zone, hour: "numeric", minute: "2-digit" }, regionalFormats); // zone-labelled
+  return `${clock.format(new Date(value))} ${label}`;
 }
 
-const STATUS_CHIP = {
-  confirmed: "mappt-chip--live",
-  completed: "mappt-chip--rest",
-  cancelled: "mappt-chip--rest",
-  no_show: "mappt-chip--warn",
-};
+// One status chip, toned by appointmentTone, so Confirmed,
+// Completed and Cancelled no longer share two near-identical colours.
+function AppointmentStatusChip({ item, now }) {
+  const { t } = useLang();
+  return <Chip tone={appointmentTone(item.status, item.endsAt, now)} size="compact" className="mappt-chip" data-status={item.status}>{appointmentLabel(t, "status", item.status)}</Chip>;
+}
 
 export function AppointmentsView({ data, api, onBook, onCancel, onReschedule, renderAutomationLink = null, focus = null, stewardPresence = null }) {
   const { t, lang } = useLang();
+  const bookingZone = useGroupTimeZone({ chapterId: data.member?.chapterId });
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   const appointments = data.appointments || [];
   const sourceReference = useSourceReference("appointment", appointments);
   const now = Date.now();
@@ -94,17 +108,49 @@ export function AppointmentsView({ data, api, onBook, onCancel, onReschedule, re
   useEffect(() => {
     if (noSteward) setWizardOpen(false);
   }, [noSteward, setWizardOpen]);
+  const figures = [
+    ["appt.upcomingTitle", upcoming.length],
+    ["appt.cancelledTitle", cancelled.length],
+    ["appt.pastTitle", past.length],
+  ].filter(([, count]) => count > 0);
+  const history = [["appt.cancelledTitle", cancelled], ["appt.pastTitle", past]].map(([titleKey, rows]) => rows.length > 0 && (
+    <section className="mappt-card" aria-label={t(titleKey)} key={titleKey}>
+      <h2 className="mappt-eyebrow">{t(titleKey)}</h2>
+      {rows.map((item) => (
+        <div className="mappt-row mappt-row--past" key={item.id} data-automation-source-id={item.id}>
+          <div className="mappt-row__main">
+            <span className="mappt-name">{appointmentLabel(t, "type", item.type)}</span>
+            <span className="mappt-meta">{formatGroupTimestampRange(item.startsAt, item.endsAt, lang, item.timeZone)} · {item.stewardName}</span>
+            <ProfilePhoto userId={item.stewardId} name={item.stewardName} />
+            <span className="mappt-meta">{item.place || t("appt.placeMissing")}</span>
+            {renderAutomationLink?.(item.id)}
+          </div>
+          <AppointmentStatusChip item={item} now={now} />
+        </div>
+      ))}
+    </section>
+  ));
+
   return (
     <div className="screen mappt">
       <header className="mappt-ph">
         <div>
-          <h1 className="mappt-title">{t("appt.title")}</h1>
-          <p className="mappt-sub">{t("appt.sub")}</p>
+          <h1 className="mappt-title">{t("nav.appointments")}</h1>
         </div>
         {noSteward ? null : (
           <button type="button" className="mappt-btn mappt-btn--gold" onClick={() => setWizardOpen(true)}>
             {t("appt.request")}
           </button>
+        )}
+        {fern && figures.length > 0 && (
+          <ChartArrival as="dl" className="fern-appointments-figures" name="fern-appointments-overview">
+            {figures.map(([key, count], index) => (
+              <div key={key}>
+                <dt>{t(key)}</dt>
+                <dd><ArrivalCount value={count} index={index} /></dd>
+              </div>
+            ))}
+          </ChartArrival>
         )}
       </header>
       <div className="mappt-body">
@@ -114,8 +160,8 @@ export function AppointmentsView({ data, api, onBook, onCancel, onReschedule, re
             <p className="mappt-sub">{t("appt.noStewardBody")}</p>
           </section>
         )}
-        {sourceReference.missing && <p role="status">{t("appt.unavailable")}</p>}
-        <section className="mappt-card" aria-label={t("appt.upcomingTitle")}>
+        {sourceReference.missing && <SpokenMessage>{t("appt.unavailable")}</SpokenMessage>}
+        <section className="mappt-card mappt-upcoming" aria-label={t("appt.upcomingTitle")}>
           <h2 className="mappt-eyebrow">{t("appt.upcomingTitle")}</h2>
           {upcoming.length === 0 && (
             <EmptyState>
@@ -133,30 +179,15 @@ export function AppointmentsView({ data, api, onBook, onCancel, onReschedule, re
               onReschedule={() => setReschedule(item)}
             />
           ))}
-          <p className="mappt-tznote">{t("settings.zoneNewYork")} (ET)</p>
         </section>
-        {[["appt.cancelledTitle", cancelled], ["appt.pastTitle", past]].map(([titleKey, rows]) => rows.length > 0 && (
-          <section className="mappt-card" aria-label={t(titleKey)} key={titleKey}>
-            <h2 className="mappt-eyebrow">{t(titleKey)}</h2>
-            {rows.map((item) => (
-              <div className="mappt-row mappt-row--past" key={item.id} data-automation-source-id={item.id}>
-                <div className="mappt-row__main">
-                  <span className="mappt-name">{t(`appt.type.${item.type}`)}</span>
-                  <span className="mappt-meta">{formatEasternTimestamp(item.startsAt, lang, { weekday: "short" })?.text}{item.endsAt && <> – {formatEasternTimestamp(item.endsAt, lang)?.text}</>} · {item.stewardName}</span>
-                  <span className="mappt-meta">{item.place || t("appt.placeMissing")}</span>
-                  {renderAutomationLink?.(item.id)}
-                </div>
-                <span className={`mappt-chip ${STATUS_CHIP[item.status] || "mappt-chip--rest"}`}>
-                  {t(`appt.status.${item.status}`)}
-                </span>
-              </div>
-            ))}
-          </section>
-        ))}
+        {fern && (cancelled.length > 0 || past.length > 0) ? (
+          <div className="mappt-history">{history}</div>
+        ) : history}
       </div>
       {wizardOpen && !noSteward && (
         <BookingWizard
           api={api}
+          zone={bookingZone}
           onClose={() => setWizardOpen(false)}
           onBook={async (fields) => {
             const result = await onBook(fields);
@@ -184,7 +215,17 @@ export function AppointmentsView({ data, api, onBook, onCancel, onReschedule, re
 // One upcoming appointment. Cancel is a two-tap inline confirm — the second
 // tap is the real one, so a mis-tap costs nothing and no browser modal blocks
 // the page.
+// A stored appointment type or status with no label reads as
+// unavailable in words instead of printing its translation key. The label is
+// looked up first, so a newly translated value needs no second list here.
+function appointmentLabel(t, field, value) {
+  const key = `appt.${field}.${value}`;
+  const label = t(key);
+  return label === key ? t(`appt.${field}Unavailable`) : label;
+}
+
 function AppointmentRow({ item, lang, t, onCancel, onReschedule, automationLink = null }) {
+  const timeZone = groupTimeZone(item);
   const [confirming, setConfirming] = useDeviceParityState(`appointments.${item.id}.confirmCancel`, false);
   const [busy, setBusy] = useState(false);
   // A synchronous write lock, refused before React commits busy.
@@ -211,17 +252,18 @@ function AppointmentRow({ item, lang, t, onCancel, onReschedule, automationLink 
     <div className="mappt-row" data-automation-source-id={item.id}>
       <div className="mappt-datebox" aria-hidden="true">
         <span className="mappt-datebox__day">
-          {new Intl.DateTimeFormat(localeFor(lang), { timeZone: "America/New_York", day: "numeric" }).format(new Date(item.startsAt))}
+          {new Intl.DateTimeFormat(localeFor(lang), { timeZone, day: "numeric" }).format(new Date(item.startsAt))}
         </span>
         <span className="mappt-datebox__month">
-          {new Intl.DateTimeFormat(localeFor(lang), { timeZone: "America/New_York", month: "short" }).format(new Date(item.startsAt))}
+          {new Intl.DateTimeFormat(localeFor(lang), { timeZone, month: "short" }).format(new Date(item.startsAt))}
         </span>
       </div>
       <div className="mappt-row__main">
-        <span className="mappt-name">{t(`appt.type.${item.type}`)}</span>
+        <span className="mappt-name">{appointmentLabel(t, "type", item.type)}</span>
         <span className="mappt-meta">
-          {formatEasternTimestamp(item.startsAt, lang, { weekday: "short" })?.text} – {formatEasternTimestamp(item.endsAt, lang)?.text} · {t("appt.withSteward", { name: item.stewardName })}
+          {formatGroupTimestampRange(item.startsAt, item.endsAt, lang, item.timeZone)} · {t("appt.withSteward", { name: item.stewardName })}
         </span>
+        <ProfilePhoto userId={item.stewardId} name={item.stewardName} />
         <span className="mappt-meta">{item.place || t("appt.placeMissing")}</span>
         <div className="mappt-actions">
           {automationLink}
@@ -235,7 +277,7 @@ function AppointmentRow({ item, lang, t, onCancel, onReschedule, automationLink 
                 onClick={() => downloadEventIcs({
                   id: item.id,
                   startsAt: item.startsAt,
-                  title: t(`appt.type.${item.type}`),
+                  title: appointmentLabel(t, "type", item.type),
                   location: item.place || "",
                   summary: t("appt.icsSummary", { name: item.stewardName }),
                   durationHours: item.durationMinutes / 60,
@@ -257,19 +299,28 @@ function AppointmentRow({ item, lang, t, onCancel, onReschedule, automationLink 
           )}
         </div>
       </div>
-      <span className={`mappt-chip ${STATUS_CHIP[item.status] || "mappt-chip--rest"}`}>{t(`appt.status.${item.status}`)}</span>
+      <AppointmentStatusChip item={item} />
     </div>
   );
 }
 
 // Shared slot picker: fetches two weeks of open instants for a type/duration/
-// steward choice and renders them as Eastern-day groups. Used by the booking
+// steward choice and groups them by calendar day in the group zone. Used by the booking
 // wizard (any steward or a named one) and the reschedule dialog (same steward,
 // fixed type).
-function SlotPicker({ api, type, duration, stewardId, value, onPick }) {
-  const { t, lang } = useLang();
+function slotReadFailureKey(error) {
+  if (error?.code === "22023" && /^(?:Open times: )?member chapter required$/.test(error.message ?? "")) return "appt.slotsNeedChapter";
+  if (error?.code === "42501") return rpcRefusalKey(error, "appt.slotsFailed");
+  if (isRequestTimeoutError(error)) return "error.requestTimedOut";
+  if (isServiceBusyError(error)) return "error.serviceBusy";
+  return isOfflineError(error, null) ? "appt.slotsOffline" : "appt.slotsFailed";
+}
+
+function SlotPicker({ api, type, duration, stewardId, value, onPick, zone = groupTimeZone() }) {
+  const { t, lang, regionalFormats } = useLang();
   const [slots, setSlots] = useState(null);
   const [error, setError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const pickerKey = `appointments.slotPicker.${type}.${duration}.${stewardId || "any"}`;
   const [dayKey, setDayKey] = useDeviceParityState(`${pickerKey}.day`, null);
 
@@ -279,31 +330,35 @@ function SlotPicker({ api, type, duration, stewardId, value, onPick }) {
     setError("");
     const from = localDateKey(new Date());
     const to = localDateKey(addDays(new Date(), 13));
-    api.slots({ type, duration, from, to, stewardId })
+    Promise.resolve().then(() => api.slots({ type, duration, from, to, stewardId }))
       .then((result) => {
         if (!live) return;
         setSlots(result?.slots || []);
       })
       .catch((err) => {
         if (!live) return;
-        setError(err.message || t("appt.slotsFailed"));
+        setError(slotReadFailureKey(err));
       });
     return () => { live = false; };
-  }, [api, type, duration, stewardId, t]);
+  }, [api, type, duration, stewardId, loadAttempt]);
 
   const byDay = useMemo(() => {
     const groups = new Map();
     for (const slot of slots || []) {
-      const key = easternDateKey(slot.startsAt);
+      const key = zoneDay(slot.startsAt, zone);
+      if (!key) continue;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(slot);
     }
     return groups;
-  }, [slots]);
+  }, [slots, zone]);
   const dayKeys = [...byDay.keys()];
   const activeDay = dayKey && byDay.has(dayKey) ? dayKey : dayKeys[0] || null;
 
-  if (error) return <p className="mappt-alert" role="alert">{error}</p>;
+  if (error) return <div className="mappt-alert">
+    <p role="alert">{t(error)}</p>
+    {error !== "appt.slotsNeedChapter" && <button type="button" className="mappt-btn mappt-btn--ghost" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>{t("app.tryAgain")}</button>}
+  </div>;
   if (slots === null) return <p className="mappt-loading">{t("appt.slotsLoading")}</p>;
   if (dayKeys.length === 0) return <p className="mappt-alert">{t("appt.slotsEmpty")}</p>;
 
@@ -331,28 +386,32 @@ function SlotPicker({ api, type, duration, stewardId, value, onPick }) {
             className={`mappt-time${value === slot.startsAt ? " mappt-time--on" : ""}`}
             onClick={() => onPick(slot.startsAt)}
           >
-            {timeLabel(slot.startsAt, lang)}
+            {timeLabel(slot.startsAt, lang, zone, regionalFormats)}
           </button>
         ))}
       </div>
-      <p className="mappt-tznote">{t("settings.zoneNewYork")} (ET)</p>
+      <p className="mappt-tznote">{t("appt.slotTimeZone")}</p>
     </div>
   );
 }
 
-// get_bookable_stewards' own refusals (no permission; no chapter) keep the
-// empty sentence; only a failed read says "could not be loaded".
-const STEWARD_REFUSAL_CODES = new Set(["42501", "22023"]);
+function stewardLoadFailure(error) {
+  // The member API prefixes the RPC's message with "Stewards". Only these
+  // exact refusals explain why the list could not be read.
+  if (error?.code === "42501" && error.message === "Stewards: authentication required") return "appt.stewardsVerify";
+  if (error?.code === "22023" && error.message === "Stewards: member chapter required") return "appt.stewardsNeedChapter";
+  return "appt.stewardsFailed";
+}
 
-function BookingWizard({ api, onClose, onBook }) {
-  const { t, lang } = useLang();
+function BookingWizard({ api, onClose, onBook, zone }) {
+  const { t, lang, regionalFormats } = useLang();
   const [step, setStep] = useDeviceParityState("appointments.booking.step", 0);
   const [type, setType] = useDeviceParityState("appointments.booking.type", null);
   const [duration, setDuration] = useDeviceParityState("appointments.booking.duration", 30);
   const [stewardId, setStewardId] = useDeviceParityState("appointments.booking.stewardId", null);
   const [stewards, setStewards] = useState(null);
   // Record #9465 (W4-3): a failed steward read is not "no stewards".
-  const [stewardsFailed, setStewardsFailed] = useState(false);
+  const [stewardsFailure, setStewardsFailure] = useState(null);
   const [stewardsAttempt, setStewardsAttempt] = useState(0);
   const [slot, setSlot] = useDeviceParityState("appointments.booking.slot", null);
   const [reason, setReason] = useDeviceParityState("appointments.booking.reason", "general");
@@ -364,7 +423,7 @@ function BookingWizard({ api, onClose, onBook }) {
 
   useEffect(() => {
     let live = true;
-    setStewardsFailed(false);
+    setStewardsFailure(null);
     api.stewards()
       .then((rows) => {
         if (!live) return;
@@ -381,7 +440,7 @@ function BookingWizard({ api, onClose, onBook }) {
       .catch((error) => {
         if (!live) return;
         setStewards([]);
-        setStewardsFailed(!STEWARD_REFUSAL_CODES.has(String(error?.code ?? "")));
+        setStewardsFailure(stewardLoadFailure(error));
       });
     return () => { live = false; };
   }, [api, stewardsAttempt]);
@@ -395,8 +454,10 @@ function BookingWizard({ api, onClose, onBook }) {
     setBusy(true);
     try {
       await onBook({ type, duration, startsAt: slot, place: place.trim(), stewardId, reason });
-    } catch {
-      // mutate() already toasted; a stale slot sends the member back a step.
+    } catch (error) {
+      // mutate() already toasted. Practice in the shared demo keeps the choices;
+      // a stale slot sends the member back a step.
+      if (sharedDemoPracticeRefusalKey(error)) return;
       setSlot(null);
       setStep(1);
     } finally {
@@ -406,12 +467,22 @@ function BookingWizard({ api, onClose, onBook }) {
 
   const stewardName = stewardId ? (stewards || []).find((row) => row.id === stewardId)?.name : null;
   const chosenDetails = stewardId ? stewardDetails.get(stewardId) : null;
+  // The button that was pressed leaves with its step; the next step's first
+  // line takes the focus, so the keyboard and a screen reader start there.
+  const wizard = useRef(null);
+  const shownStep = useRef(step);
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    wizard.current?.querySelector("[data-step-start]")?.focus();
+  }, [step]);
 
   return (
     <Dialog eyebrow={t("appt.wizardEyebrow")} title={t("appt.wizardTitle")} onClose={onClose} wide>
+      <div ref={wizard}>
       {step === 0 && (
         <div className="mappt-step">
-          <h3 className="mappt-steplabel">{t("appt.pickType")}</h3>
+          <h3 className="mappt-steplabel" data-step-start="" tabIndex={-1}>{t("appt.pickType")}</h3>
           <div className="mappt-typegrid">
             {TYPES.map((key) => (
               <button
@@ -442,19 +513,19 @@ function BookingWizard({ api, onClose, onBook }) {
           </div>
           <h3 className="mappt-steplabel">{t("appt.pickWho")}</h3>
           {stewards === null && <p className="mappt-loading">{t("appt.stewardsLoading")}</p>}
-          {stewardsFailed && (
+          {stewardsFailure && (
             <div className="mappt-alert" role="alert">
-              <p>{t("appt.stewardsFailed")}</p>
+              <p>{t(stewardsFailure)}</p>
               <button
                 type="button"
                 className="dialog-secondary"
-                onClick={() => { setStewards(null); setStewardsFailed(false); setStewardsAttempt((n) => n + 1); }}
+                onClick={() => { setStewards(null); setStewardsFailure(null); setStewardsAttempt((n) => n + 1); }}
               >
                 {t("appt.stewardsRetry")}
               </button>
             </div>
           )}
-          {stewards !== null && !stewardsFailed && stewards.length === 0 && <p className="mappt-alert">{t("appt.stewardsEmpty")}</p>}
+          {stewards !== null && !stewardsFailure && stewards.length === 0 && <p className="mappt-alert">{t("appt.stewardsEmpty")}</p>}
           {stewards !== null && stewards.length > 0 && (
             <div className="mappt-who">
               <button
@@ -466,15 +537,17 @@ function BookingWizard({ api, onClose, onBook }) {
                 {t("appt.anySteward")}
               </button>
               {stewards.map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  aria-pressed={stewardId === row.id}
-                  className={`mappt-time${stewardId === row.id ? " mappt-time--on" : ""}`}
-                  onClick={() => setStewardId(row.id)}
-                >
-                  {row.name}
-                </button>
+                <span key={row.id} className="profile-photo__choice">
+                  <ProfilePhoto userId={row.id} name={row.name} />
+                  <button
+                    type="button"
+                    aria-pressed={stewardId === row.id}
+                    className={`mappt-time${stewardId === row.id ? " mappt-time--on" : ""}`}
+                    onClick={() => setStewardId(row.id)}
+                  >
+                    {row.name}
+                  </button>
+                </span>
               ))}
             </div>
           )}
@@ -483,28 +556,30 @@ function BookingWizard({ api, onClose, onBook }) {
               {[chosenDetails.title,
                 chosenDetails.location && t("appt.detailsAt", { location: chosenDetails.location }),
                 chosenDetails.audience && t("appt.detailsFor", { audience: chosenDetails.audience }),
-                chosenDetails.startsOn && t("appt.detailsFrom", { date: chosenDetails.startsOn })].filter(Boolean).join(" · ")}
+                chosenDetails.startsOn && t("appt.detailsFrom", { date: formatCalendarDay(chosenDetails.startsOn, lang) || chosenDetails.startsOn })].filter(Boolean).join(" · ")}
             </p>
           )}
           <div className="mappt-wizardnav">
-            <button
+            <BusyButton
               type="button"
               className="dialog-primary"
               disabled={!type || !stewards?.length}
+              disabledReason={!type ? t("appt.pickTypeFirst") : t(stewards === null ? "appt.stewardsLoading" : stewardsFailure || "appt.stewardsEmpty")}
               onClick={() => { setSlot(null); setStep(1); }}
             >
               {t("appt.next")}
-            </button>
+            </BusyButton>
           </div>
         </div>
       )}
       {step === 1 && (
         <div className="mappt-step">
-          <p className="mappt-summaryline">
+          <p className="mappt-summaryline" data-step-start="" tabIndex={-1}>
             {t(`appt.type.${type}`)} · {t("appt.minutes", { minutes: duration })} · {stewardName || t("appt.anySteward")}
           </p>
           <SlotPicker
             api={api}
+            zone={zone}
             type={type}
             duration={duration}
             stewardId={stewardId}
@@ -513,13 +588,13 @@ function BookingWizard({ api, onClose, onBook }) {
           />
           <div className="mappt-wizardnav">
             <button type="button" className="dialog-secondary" onClick={() => setStep(0)}>{t("appt.back")}</button>
-            <button type="button" className="dialog-primary" disabled={!slot} onClick={() => setStep(2)}>{t("appt.next")}</button>
+            <BusyButton type="button" className="dialog-primary" disabled={!slot} disabledReason={t("appt.pickTimeFirst")} onClick={() => { if (!place.trim() && chosenDetails?.location) setPlace(chosenDetails.location); setStep(2); }}>{t("appt.next")}</BusyButton>
           </div>
         </div>
       )}
       {step === 2 && (
         <div className="mappt-step">
-          <h3 className="mappt-steplabel">{t("appt.pickReason")}</h3>
+          <h3 className="mappt-steplabel" data-step-start="" tabIndex={-1}>{t("appt.pickReason")}</h3>
           {/* A bounded category, never a text box: what the meeting is about in
               detail belongs in the meeting, not in calendar data. */}
           <label className="mappt-field">{t("appt.reasonLabel")}
@@ -537,18 +612,19 @@ function BookingWizard({ api, onClose, onBook }) {
           <p className="mappt-privacy">{t("appt.privacyNote")}</p>
           <div className="mappt-review">
             <strong>{t(`appt.type.${type}`)}</strong>
-            <span>{dayLabel(easternDateKey(slot), lang)} · {timeLabel(slot, lang)} · {t("appt.minutes", { minutes: duration })}</span>
+            <span>{formatGroupMoment(slot, lang, zone, regionalFormats)} · {t("appt.minutes", { minutes: duration })}</span>
             <span>{stewardName ? t("appt.withSteward", { name: stewardName }) : t("appt.anyStewardNote")}</span>
             <span>{place.trim() || t("appt.placeRequired")}</span>
           </div>
           <div className="mappt-wizardnav">
             <button type="button" className="dialog-secondary" onClick={() => setStep(1)}>{t("appt.back")}</button>
-            <BusyButton type="button" className="dialog-primary" pending={busy} disabled={!place.trim()} onClick={confirm}>
+            <BusyButton type="button" className="dialog-primary" pending={busy} disabled={!place.trim()} disabledReason={t("appt.placeRequired")} onClick={confirm}>
               {busy ? t("appt.booking") : t("appt.confirm")}
             </BusyButton>
           </div>
         </div>
       )}
+      </div>
     </Dialog>
   );
 }
@@ -577,9 +653,9 @@ function RescheduleDialog({ item, api, onClose, onReschedule }) {
   }
 
   return (
-    <Dialog eyebrow={t("appt.rescheduleEyebrow")} title={t(`appt.type.${item.type}`)} onClose={onClose} wide>
+    <Dialog eyebrow={t("appt.rescheduleEyebrow")} title={appointmentLabel(t, "type", item.type)} onClose={onClose} wide>
       <p className="mappt-summaryline">
-        {t("appt.currently", { date: dayLabel(easternDateKey(item.startsAt), lang), time: timeLabel(item.startsAt, lang) })} · {t("appt.withSteward", { name: item.stewardName })}
+        {t("appt.currently", { time: formatGroupMoment(item.startsAt, lang, item.timeZone) })} · {t("appt.withSteward", { name: item.stewardName })}
       </p>
       {/* Same steward by design: the server refuses a steward change on
           reschedule — that is a cancel plus a fresh booking. */}
@@ -588,12 +664,13 @@ function RescheduleDialog({ item, api, onClose, onReschedule }) {
         type={item.type}
         duration={item.durationMinutes}
         stewardId={item.stewardId}
+        zone={groupTimeZone(item)}
         value={slot}
         onPick={setSlot}
       />
       <div className="mappt-wizardnav">
         <button type="button" className="dialog-secondary" onClick={onClose}>{t("appt.keep")}</button>
-        <BusyButton type="button" className="dialog-primary" pending={busy} disabled={!slot} onClick={confirm}>
+        <BusyButton type="button" className="dialog-primary" pending={busy} disabled={!slot} disabledReason={t("appt.pickTimeFirst")} onClick={confirm}>
           {busy ? t("appt.rescheduling") : t("appt.rescheduleConfirm")}
         </BusyButton>
       </div>

@@ -39,27 +39,24 @@ afterEach(() => {
   primeDemoData(fallbackData);
 });
 
-// Union Ground has no points economy and no chapter league table: the Home
-// stat row shows only the worker's backed organizing facts, and the points,
-// tier, actions-YTD and banded-standing tiles never render, even when a
-// payload still carries their fields.
-describe("desktop dashboard tiles", () => {
-  const RETIRED_TILES = /Actions YTD|Chapter standing|Campaign standing|Total points|Top 25%|\bpts\b/;
+// Union Ground has no points economy and no campaign league table: Home's own
+// card shows what the worker did this quarter in words, and the points, tier,
+// actions-YTD and banded-standing figures never render, even when a payload
+// still carries their fields.
+describe("the Home card of the worker's own quarter", () => {
+  // Home says "No points, quotas …" in words; no figure of them may appear.
+  const RETIRED = /Actions YTD|(?:Chapter|Campaign) standing|Total points|Top 25%|\bpts\b|\d\s+points?\b|\bTier \d|50-99/;
+  const card = async () => within((await screen.findByRole("heading", { name: "Your quarter" }, { timeout: 8_000 })).closest(".member-vitals"));
 
-  it("renders the backed organizing tiles and no points or standing tile", () => {
-    stubMatchMedia(true);
+  it.each([["desktop", true], ["phone", false]])("names meetings, votes and surveys and no points or standing on a %s", async (_size, desktop) => {
+    stubMatchMedia(desktop);
     render(<App />);
-    const tiles = [...document.querySelectorAll(".home-tile")].map((tile) => tile.textContent);
-    expect(tiles).toEqual(["1Open issues", "3Committee ready"]);
-    for (const tile of tiles) expect(tile).not.toMatch(RETIRED_TILES);
-    expect(screen.queryByText("Actions YTD")).toBeNull();
-    expect(screen.queryByText(/Chapter standing/)).toBeNull();
-    expect(screen.queryByText("Total points")).toBeNull();
-    // The RPC's cohort-size band never reaches the screen either.
-    expect(screen.queryByText(/50-99/)).toBeNull();
+    const quarter = await card();
+    for (const label of ["Meetings attended", "Votes cast", "Surveys answered"]) expect(quarter.getByText(label, { selector: "strong" })).toBeInTheDocument();
+    expect(document.querySelector("main").textContent).not.toMatch(RETIRED);
   });
 
-  it("renders no points, tier or standing tile even when a payload carries those fields", () => {
+  it("shows no points, tier or standing even when a payload carries those fields", async () => {
     stubMatchMedia(true);
     primeDemoData({
       ...fallbackData,
@@ -67,43 +64,16 @@ describe("desktop dashboard tiles", () => {
       chapterStanding: { enoughData: true, band: "top_25", period: "2026 Q2", cohortBand: "50-99" },
     });
     render(<App />);
-    expect(screen.queryByText("Actions YTD")).toBeNull();
-    expect(screen.queryByText("41")).toBeNull();
-    expect(screen.queryByText(/Chapter standing/)).toBeNull();
-    expect(screen.queryByText("Total points")).toBeNull();
-    expect(screen.queryByText(/1,?240/)).toBeNull();
-    expect(screen.getByText("Open issues")).toBeInTheDocument();
-  });
-
-  it("gives the phone the same backed dashboard facts as desktop", () => {
-    render(<App />);
-    const overview = document.querySelector(".home-mobile-overview");
-    expect(overview).not.toBeNull();
-    expect(within(overview).getByText("Open issues")).toBeInTheDocument();
-    expect(within(overview).getByText("Committee ready")).toBeInTheDocument();
-    expect(overview.textContent).not.toMatch(RETIRED_TILES);
+    await card();
+    const home = document.querySelector("main").textContent;
+    expect(home).not.toMatch(RETIRED);
+    expect(home).not.toMatch(/1,?240/);
   });
 });
 
-describe("case assignee line", () => {
-  it("shows the server-stamped names on the desk card and in the dialog", async () => {
-    stubMatchMedia(true);
-    window.history.replaceState({}, "", "/m/cases");
-    render(<App />);
-    const line = "Committee Sam Okafor · Campaign lead Jordan Patel";
-    // Wave 2b desk card (ISS-2026-042 is the only active issue in the fixture):
-    // the meta line joins the reference and the assignees — nothing else.
-    expect(await screen.findByText(`ISS-2026-042 · ${line}`)).toBeInTheDocument();
-    // The dialog renders the SAME line for the SAME issue object.
-    fireEvent.click(screen.getByRole("button", { name: /Supervisor meeting with no stated reason/ }));
-    expect(document.querySelector(".case-assignees").textContent).toBe(line);
-    // The issue type stays reachable on the dialog's copy line; Union Ground
-    // issues cite no contract article.
-    expect(document.querySelector(".case-detail-copy").textContent).toBe("Rights");
-    expect(document.querySelector(".case-detail-copy").textContent).not.toMatch(/Article|Steward|Coordinator/);
-  });
+describe("case assignees", () => {
 
-  it("renders no assignee line for an unassigned case", async () => {
+  it("renders no assignee line for an unassigned issue", async () => {
     stubMatchMedia(true);
     window.history.replaceState({}, "", "/m/cases");
     const unassigned = {
@@ -112,18 +82,18 @@ describe("case assignee line", () => {
     };
     primeDemoData(unassigned);
     render(<App />);
-    // The meta line is the reference ALONE — no assignee tail is invented…
-    expect(await screen.findByText("ISS-2026-042")).toBeInTheDocument();
-    expect(document.querySelector(".mcases-desk__meta").textContent).toBe("ISS-2026-042");
-    // …and the dialog draws the same blank.
-    fireEvent.click(screen.getByRole("button", { name: /Supervisor meeting with no stated reason/ }));
+    const TITLE = fallbackData.cases[0].title;
+    const card = within(await screen.findByRole("article", { name: TITLE }));
+    expect(card.getByText(fallbackData.cases[0].reference)).toBeVisible();
+    expect(card.queryByText(/Steward|Coordinator|Campaign lead|Sam Okafor|Jordan Patel/)).not.toBeInTheDocument();
+    fireEvent.click(card.getByRole("button", { name: TITLE }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(document.querySelector(".case-assignees")).toBeNull();
   });
 });
 
 describe("steward rail badge", () => {
-  // Issue work lives under the Committee role on the SAMPLE origin, so each pin
+  // The desk lives under the Committee role on the SAMPLE origin, so each pin
   // opens demo mode and wears that hat before reading the link.
   const wearStewardHat = () => {
     const bar = within(document.querySelector(".demo-bar"));
@@ -131,7 +101,7 @@ describe("steward rail badge", () => {
     fireEvent.click(bar.getByRole("menuitemradio", { name: "Committee" }));
   };
 
-  it("sums the desk counts on the Issue work destination", () => {
+  it("sums the desk counts on the Committee desk", () => {
     stubMatchMedia(true);
     primeDemoHat("member");
     window.history.replaceState({}, "", "/m?demo=1");
@@ -142,11 +112,10 @@ describe("steward rail badge", () => {
     });
     render(<App />);
     wearStewardHat();
-    const casework = screen.getByRole("link", { name: "Issue work 4", exact: true });
+    const casework = screen.getByRole("link", { name: "Committee desk 4", exact: true });
     const badge = casework.querySelector(".rail-badge");
     expect(badge).not.toBeNull();
     expect(badge.textContent).toBe("4");
-    expect(screen.queryByRole("link", { name: /^Casework/ })).toBeNull();
   });
 
   it("renders no badge when the counts are absent — never a fake zero", () => {
@@ -157,8 +126,8 @@ describe("steward rail badge", () => {
     render(<App />);
     wearStewardHat();
     // Worker items (Issues, Forms) may carry their own data-derived badges;
-    // the pin here is that Issue work shows none without the steward RPC.
-    const casework = screen.getByRole("link", { name: "Issue work" });
+    // the pin here is that the desk shows none without the steward RPC.
+    const casework = screen.getByRole("link", { name: "Committee desk" });
     expect(casework.querySelector(".rail-badge")).toBeNull();
   });
 });

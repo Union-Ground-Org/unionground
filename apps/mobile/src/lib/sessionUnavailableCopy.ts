@@ -1,8 +1,8 @@
 // Copy for the fail-closed screen shown when a saved session could not be
 // confirmed. Offline, the member is told the phone has no connection
-// (UX-UG-NATIVE-OFFLINE-START-SHOWN-AS-SECURITY-CHECK-20261018);
-// every other reason keeps the security wording. The buttons and the locked
-// protected data are the same in both cases; only the words change.
+// (UX-UNIONGROUND-NATIVE-OFFLINE-START-SHOWN-AS-SECURITY-CHECK-20261018);
+// every other reason keeps the security wording. Protected data stays locked
+// in both cases.
 import type { SessionUnavailableReason } from '../services/sessionResume';
 
 export const SESSION_UNAVAILABLE_ERROR: Readonly<Record<SessionUnavailableReason, string>> = Object.freeze({
@@ -16,7 +16,7 @@ export function sessionUnavailableCopy(reason: SessionUnavailableReason | null):
   if (reason === 'offline') {
     return {
       title: "You're offline",
-      body: "Union Ground needs a connection to open your account. Try again when you're back online. Protected worker data stays locked until then.",
+      body: "Union Ground needs a connection to open your account. We’ll check again when you reconnect. Protected worker data stays locked until then.",
     };
   }
   return {

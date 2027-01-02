@@ -15,6 +15,7 @@ async function load(fetcher, compose, actor, request = {}) {
 export function createOrganizationIntelligenceAdapter({
   fetchIntelligence = null,
   fetchActions = null,
+  fetchChapters = null,
   saveChartNode = null,
   saveRelationship = null,
   saveTopicProgress = null,
@@ -27,6 +28,7 @@ export function createOrganizationIntelligenceAdapter({
   return Object.freeze({
     loadIntelligence: ({ actor } = {}) => load(fetchIntelligence, composeOrganizationIntelligence, actor),
     loadActions: ({ actor, ...request } = {}) => load(fetchActions, composeCollectiveActions, actor, request),
+    loadChapters: ({ organizationId } = {}) => fetchChapters ? fetchChapters(organizationId) : Promise.reject(new Error("organization intelligence is unwired")),
     saveChartNode: (input) => saveChartNode ? saveChartNode(input) : Promise.reject(new Error("organization intelligence is unwired")),
     saveRelationship: (input) => saveRelationship ? saveRelationship(input) : Promise.reject(new Error("organization intelligence is unwired")),
     saveTopicProgress: (input) => saveTopicProgress ? saveTopicProgress(input) : Promise.reject(new Error("organization intelligence is unwired")),

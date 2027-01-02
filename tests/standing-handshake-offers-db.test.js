@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { latestFnBody } from "./helpers/migration.js";
 //
 // REQ-UG-INVITE-AND-STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031
 //
@@ -23,7 +24,10 @@ describe("standing handshake offers (static)", () => {
     expect(sigs).toHaveLength(10);
     for (const sig of sigs) {
       const entry = contract.functions.find((row) => row.sig === sig);
-      for (const needle of entry.bodyContains) expect(migration, `${sig}: ${needle}`).toContain(needle);
+      // Ledger 1109: one scan of the migration history per routine, not per
+      // needle; 48 scans of 1,000+ migrations ran this past its 10 s limit.
+      const body = latestFnBody(sig.split("(")[0]);
+      for (const needle of entry.bodyContains) expect(body, `${sig}: ${needle}`).toContain(needle);
     }
     for (const name of ["take_partner_invitation_request(uuid)", "note_partner_founder_invitation(uuid, uuid)", "finish_partner_invitation_request(uuid, text)", "deliver_standing_handshake_offers(text, text, uuid)"]) {
       expect(migration).toContain(`grant execute on function public.${name} to service_role;`);
@@ -174,6 +178,16 @@ live("standing handshake offers on a disposable database", () => {
     expect(byState.rows.map((row) => row.unionOrgId)).toEqual([OFFICE]);
   });
 
+  // BUG-UG-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U07-120): the
+  // organization's own parent union has no chapter binding (a chapter binds to its own
+  // office), so it was listed as "not yet on Union Ground" to that same organization.
+  it("leaves out the office named as the caller's own organization, and only that one", async () => {
+    await office("standing-offer-own", "IL", "  STANDING OFFER PROOF ");
+    await office("standing-offer-own-council", "IL", "Standing offer proof council");
+    const found = await as(ID.admin, "select public.list_partner_offices_not_on_platform('admin',$1,'standing offer proof',25) data", [CHAPTER]);
+    expect(found.rows.map((row) => row.unionOrgId)).toEqual(["standing-offer-own-council"]);
+  });
+
   it("always lists every open offer, however much history follows it", async () => {
     const open = await offer();
     await db.query(`insert into private.chapter_handshake_offers
@@ -245,7 +259,7 @@ live("standing handshake offers on a disposable database", () => {
     expect((await db.query("select status from private.chapter_handshake_offers where id = $1", [created.id])).rows[0].status).toBe("withdrawn");
   });
 
-  // The verified side-review P0: a tenant administrator could bind their own
+  // The case that matters most: a tenant administrator could bind their own
   // chapter to an unclaimed catalogue office and verify that binding
   // themselves. That must not hand them the office's standing offers. Since
   // SEC-UG-TENANT-SELF-VERIFIED-UNION-OFFICE-BINDINGS-20261101 the

@@ -1,0 +1,35 @@
+/* Button system B on Workload (2.17; record 13528 area 8), in every signed-in look, including the workspace layout. It lives in the view's own sheet, which loads with the view, so the
+   eager sheet does not grow. The green actions are the primary and the ghost ones the green-edged
+   secondary, one 10px shape; a held one has the dashed disabled look. Clearing every entry (red on
+   Main) is the red-edged destructive kind. Chips, steppers and icon buttons keep their looks. Each
+   rule outweighs fern-workload.css. */
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn:not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn:not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn:is(.mwl-btn--primary, .mwl-btn--go) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn:is(.mwl-btn--primary, .mwl-btn--go):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn:is(.mwl-btn--primary, .mwl-btn--go):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn.mwl-btn--danger {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn.mwl-btn--danger:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .screen .mwl-btn:is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

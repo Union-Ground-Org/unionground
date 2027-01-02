@@ -115,16 +115,22 @@ describe("CR-104 organization retention engine migration", () => {
       const body = latestDeclaration(`public.${name}`);
       expect(body, name).toContain("security definer");
       expect(body, name).toContain("set search_path = ''");
-      expect(body, name).toContain("private.assert_retention_admin(org)");
+      // #12895 area 4: the view checks its caller with the same guard without
+      // the message-lifecycle gate, under the shared read admission.
+      expect(body, name).toContain(name === "get_organization_retention_engine"
+        ? "private.assert_retention_admin_read(org)" : "private.assert_retention_admin(org)");
       // The grants were made once, in 20260830180000, and no later migration
       // revokes them; a create-or-replace leaves them in place.
       expect(sql, name).toContain(`grant execute on function public.${name}`);
     }
-    const guard = latestDeclaration("private.assert_retention_admin");
-    expect(guard).toContain("p_organization_id is distinct from private.current_member_organization()");
-    expect(guard).toContain("not private.mfa_satisfied()");
-    expect(guard).toContain("private.has_organization_role(p_organization_id, array['admin'])");
-    expect(guard).toContain("for key share");
+    for (const name of ["private.assert_retention_admin", "private.assert_retention_admin_read"]) {
+      const guard = latestDeclaration(name);
+      expect(guard, name).toContain("p_organization_id is distinct from private.current_member_organization()");
+      expect(guard, name).toContain("not private.mfa_satisfied()");
+      expect(guard, name).toContain("private.has_organization_role(p_organization_id, array['admin'])");
+      expect(guard, name).toContain("for key share");
+    }
+    expect(latestDeclaration("private.assert_retention_admin_read")).toContain("if not private.lifecycle_read_admitted() then");
   });
 
   it("uses a closed allowlist, minimum windows, and exact typed enable/authorization phrases", () => {
@@ -275,9 +281,10 @@ describe("CR-104 organization retention engine migration", () => {
     expect(entry).toMatchObject({ schedule: "47 3 * * *", active: true });
     expect(entry.commandContains).toContain("private.run_due_organization_retention_jobs(25)");
     expect(sql).toContain("'47 3 * * *'");
-    for (const needle of entry.commandContains) {
-      expect(sql).toContain(`'select ${needle};'`);
-    }
+    expect(sql).toContain("'select private.run_due_organization_retention_jobs(25);'");
+    const backstop = "private.expire_admin_approval_requests(null::uuid)";
+    expect(entry.commandContains).toContain(backstop);
+    expect(stripComments(loadMigrationSql("second_admin_approval_execution"))).toContain(`' select ${backstop};'`);
   });
 
   it("flags every class a global purge cron already deletes within its window as platform-enforced", () => {
@@ -307,7 +314,10 @@ describe("CR-104 organization retention engine migration", () => {
         for (const statement of bodyOf(name).split(";")) {
           const target = statement.match(/delete\s+from\s+((?:public|private)\.[a-z_]+)/i);
           const age = statement.match(/interval\s+'(\d+)\s+days'/i);
-          if (target && age) purges.push({ job: job.jobname, fn: name, table: target[1], days: Number(age[1]) });
+          // Rows younger than the window ("created_at > now() - interval") are no
+          // purge by age: #16151 takes back its own recent notices that way.
+          const younger = />=?\s*[\w.()]+\s*-\s*interval\s+'\d+\s+days'/i.test(statement);
+          if (target && age && !younger) purges.push({ job: job.jobname, fn: name, table: target[1], days: Number(age[1]) });
         }
       }
     }

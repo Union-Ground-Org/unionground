@@ -1,10 +1,17 @@
-import { eventDisplayDate, eventModelLabels, compareEventSchedule } from "../lib/eventModel.js";
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { eventDisplayDate, eventHasEnded, eventHasPassed, eventModelLabels, eventOnGroupClock, compareEventSchedule, isUpcomingMemberEvent, nextMeetingEnd } from "../lib/eventModel.js";
+import { memberEventTimingLabel } from "../lib/memberEventTiming.js";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { EmptyState } from "../components/Primitives.jsx";
+import { EventsReadError } from "../components/SnapshotReadError.jsx";
 import { CheckinQrCode } from "../components/CheckinQrCode.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { dateTimeFormat, localeFor } from "../lib/i18n.js";
+import { localeFor } from "../lib/i18n.js";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { homeViewerTimeZone } from "../lib/homeFeed.js";
+import { useGroupTimeZones } from "../lib/groupTimeZones.js";
+import { useZoneCalendarDay } from "../lib/useZoneCalendarDay.js";
+import { groupTimeZone } from "../lib/zoneTime.js";
 import { buildIcsCalendar, downloadEventIcs } from "../lib/ics.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
 import { useSourceReference } from "../features/automation/useSourceReference.js";
@@ -12,6 +19,10 @@ import { QuorumLine, useEventQuorum } from "../components/EventQuorum.jsx";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { useCalendarFeed } from "../lib/useCalendarFeed.js";
+import { FernHeadingText } from "../components/FernChrome.jsx";
+import { RailIcon } from "../components/RailIcons.jsx";
+import "./eventsRowActions.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // Wave 2b restyle: Union Base prototype pg.events parity (mevents-* CSS).
 // The page renders its own in-page header (the prototype's .ph block); the
@@ -27,9 +38,10 @@ function datePartsFor(event, lang) {
   if (!event.startsAt && !event.eventDate) return null;
   const when = eventDisplayDate(event);
   if (Number.isNaN(when.getTime())) return null;
+  const timeZone = event.eventDate ? undefined : event.viewerZone ?? groupTimeZone(event);
   return {
-    day: new Intl.DateTimeFormat(localeFor(lang), { timeZone: event.eventDate ? undefined : "America/New_York", day: "numeric" }).format(when),
-    month: new Intl.DateTimeFormat(localeFor(lang), { timeZone: event.eventDate ? undefined : "America/New_York", month: "short" }).format(when),
+    day: new Intl.DateTimeFormat(localeFor(lang), { timeZone, day: "numeric" }).format(when),
+    month: new Intl.DateTimeFormat(localeFor(lang), { timeZone, month: "short" }).format(when),
   };
 }
 
@@ -40,7 +52,8 @@ function monthHeadline(event, lang) {
   if (!event?.startsAt && !event?.eventDate) return "";
   const when = eventDisplayDate(event);
   if (Number.isNaN(when.getTime())) return "";
-  const label = new Intl.DateTimeFormat(localeFor(lang), { timeZone: event.eventDate ? undefined : "America/New_York", month: "long", year: "numeric" }).format(when);
+  const timeZone = event.eventDate ? undefined : event.viewerZone ?? groupTimeZone(event);
+  const label = new Intl.DateTimeFormat(localeFor(lang), { timeZone, month: "long", year: "numeric" }).format(when);
   return label ? label.charAt(0).toUpperCase() + label.slice(1) : "";
 }
 
@@ -50,8 +63,6 @@ function eventScopeLabel(event, t) {
   return t("mevents.scopeChapter", { chapter: event.chapterName || "" });
 }
 
-// Union Ground has no points economy, so no check-in names a point award.
-const pts = Object.freeze({});
 
 // The server issues check-in codes (request_event_checkin_token) and accepts
 // door codes (check_in_to_event) only from 2 hours before to 4 hours after an
@@ -59,13 +70,12 @@ const pts = Object.freeze({});
 // so they are not offered; before it opens the card says when it will.
 const CHECKIN_OPENS_BEFORE_MS = 2 * 60 * 60 * 1000;
 const CHECKIN_CLOSES_AFTER_MS = 4 * 60 * 60 * 1000;
-const CHECKIN_OPENS_FORMAT = Object.freeze({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 // The demo's events always sit days ahead and its check-in handlers accept any
 // code, so the demo turns the window off; and a page left open must change
 // state when a window opens or closes, so the view re-renders at the next
 // boundary of any upcoming event.
-const CheckinClockContext = createContext({ enforced: true, now: null });
+const CheckinClockContext = createContext({ enforced: true, now: null, keepUpcoming: () => undefined, drafts: null });
 
 function nextCheckinBoundary(events, now) {
   let next = Infinity;
@@ -82,20 +92,21 @@ function nextCheckinBoundary(events, now) {
 function useCheckinClock(events, enforced) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!enforced) return undefined;
-    const wait = nextCheckinBoundary(events, Date.now()) - Date.now();
+    const nowMs = Date.now();
+    const checkin = enforced ? nextCheckinBoundary(events, nowMs) : Infinity;
+    const wait = Math.min(checkin, nextMeetingEnd(events, nowMs)) - nowMs;
     if (!Number.isFinite(wait)) return undefined;
     // setTimeout holds at most about 24.8 days; a later edge re-arms on the next render.
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(Math.max(wait, 0), 2_147_000_000));
     return () => window.clearTimeout(timer);
   }, [events, enforced, now]);
-  return now;
+  return Date.now();
 }
 
 function useCheckinWindow(event) {
-  const { enforced } = useContext(CheckinClockContext);
+  const { enforced, now } = useContext(CheckinClockContext);
   if (event.checkInOffered !== true || (event.eventKind && event.eventKind !== "meeting")) return { state: "not_offered" };
-  return enforced ? checkinWindow(event) : { state: "open" };
+  return enforced ? checkinWindow(event, now ?? Date.now()) : { state: "open" };
 }
 
 function checkinWindow(event, now = Date.now()) {
@@ -107,13 +118,18 @@ function checkinWindow(event, now = Date.now()) {
   return { state: "open" };
 }
 
-function CheckinWindowNote({ window: checkin }) {
+function CheckinWindowNote({ window: checkin, timeZone, viewerZone }) {
   const { t, lang } = useLang();
   if (checkin.state === "open") return null;
+  const opens = () => {
+    const viewer = formatGroupMoment(checkin.opensAt, lang, viewerZone ?? timeZone);
+    const host = timeZone && formatGroupMoment(checkin.opensAt, lang, timeZone);
+    return host && host !== viewer ? `${viewer} · ${host}` : viewer;
+  };
   const text = checkin.state === "not_offered"
     ? t("mevents.noCheckIn")
     : checkin.state === "before"
-    ? t("mevents.checkInOpensAt", { time: dateTimeFormat(lang, CHECKIN_OPENS_FORMAT).format(checkin.opensAt) })
+    ? t("mevents.checkInOpensAt", { time: opens() })
     : t("mevents.checkInClosed");
   return <p className="mevents-row__summary">{text}</p>;
 }
@@ -141,47 +157,123 @@ function downloadChapterIcs(events, doc = document) {
   URL.revokeObjectURL(url);
 }
 
-export function EventsView({ data, onRsvp, onCheckIn, onRequestCheckinCode, onCalendarRotate, onCalendarRevoke, loadCalendarFeedStatus, calendarFeedScope, sessionRestricted = false, renderAutomationLink = null, renderConnectedActions = null, checkinWindowEnforced = true, loadEventQuorum = null }) {
+export function EventsView({ data, onRsvp, onCheckIn, onRequestCheckinCode, onCalendarRotate, onCalendarRevoke, loadCalendarFeedStatus, calendarFeedScope, sharedDemoPersona = false, sessionRestricted = false, renderAutomationLink = null, renderConnectedActions = null, checkinWindowEnforced = true, loadEventQuorum = null, practiceRsvps = null, retrySnapshot = null, renderLayout = null, renderCalendar = null }) {
   const { t, lang } = useLang();
-  const events = (data.events || []).map((event) => event.startsAt || event.eventDate
-    ? { ...event, ...eventModelLabels(event, lang) } : event).sort(compareEventSchedule);
-  const checkinNow = useCheckinClock(events, checkinWindowEnforced);
+  const zones = useGroupTimeZones()?.zones;
+  const readerZone = zones?.released && data.member?.chapterId ? homeViewerTimeZone(zones, data.member.chapterId) : null;
+  const eventRows = data.events || [];
+  const nowMs = useCheckinClock(eventRows, checkinWindowEnforced);
+  const events = eventRows.map((event) => {
+    const choice = practiceRsvps?.get(event.id);
+    const row = eventOnGroupClock(choice ? { ...event, rsvpStatus: choice } : event, zones, nowMs);
+    if (!row.startsAt && !row.eventDate) return row;
+    // A visible event need not belong to this organization. Use the
+    // delivered event clock, or a chapter in the authorized zone list.
+    const hostZone = row.timeZone ? groupTimeZone(row) : null;
+    const viewerZone = readerZone ?? hostZone ?? groupTimeZone();
+    const timeZone = hostZone ?? viewerZone;
+    const year = eventHasPassed(row, nowMs);
+    const labels = eventModelLabels(row, lang, year, viewerZone);
+    if (!row.eventDate && timeZone !== viewerZone) {
+      const host = eventModelLabels(row, lang, year, timeZone).startsLabel;
+      if (host !== labels.startsLabel) {
+        labels.timeLabel += ` · ${host}`;
+        labels.startsLabel += ` · ${host}`;
+      }
+    }
+    return { ...row, timeZone: hostZone, viewerZone, ...labels };
+  }).sort(compareEventSchedule);
+  useZoneCalendarDay(events.filter((row) => row.eventDate).map((row) => row.timeZone));
   const sourceReference = useSourceReference("event", events);
-  const upcoming = events.filter((item) => item.isPast !== true);
-  // REQ-UG-MEETING-QUORUM-COUNTS-20261030: the aggregate count only,
+  // A focused or submitting form keeps its row mounted. A draft outlives
+  // regrouping in this view, without holding an idle meeting in Upcoming.
+  const [checkInHolds, setCheckInHolds] = useState(() => new Map());
+  const checkInDrafts = useRef(new Map());
+  const keepUpcoming = useCallback((event) => {
+    const startedAt = Date.now();
+    if (!isUpcomingMemberEvent(event, startedAt)) return undefined;
+    const hold = (holds, delta) => {
+      const next = new Map(holds);
+      const current = next.get(event.id);
+      const count = (current?.count ?? 0) + delta;
+      if (count > 0) next.set(event.id, { count, startedAt: current?.startedAt ?? startedAt });
+      else next.delete(event.id);
+      return next;
+    };
+    setCheckInHolds((holds) => hold(holds, 1));
+    return () => setCheckInHolds((holds) => hold(holds, -1));
+  }, []);
+  const groupAt = (item) => Math.min(nowMs, checkInHolds.get(item.id)?.startedAt ?? nowMs);
+  const notPast = events.filter((item) => item.isPast !== true);
+  const upcoming = notPast.filter((item) => isUpcomingMemberEvent(item, groupAt(item)));
+  const recentlyEnded = notPast.filter((item) => !eventIsCancelled(item) && eventHasEnded(item, groupAt(item)));
+  const cancelledUpcoming = notPast.filter(eventIsCancelled);
+  const timingLabelFor = (event) => !eventIsCancelled(event) && eventHasEnded(event, nowMs)
+    ? t("admin.eventTiming.ended") : memberEventTimingLabel(event, nowMs, t);
+  // The aggregate count only,
   // for the meetings still ahead; past meetings never take the request.
   const quorum = useEventQuorum(loadEventQuorum, upcoming);
   const past = events.filter((item) => item.isPast === true).sort((a, b) => compareEventSchedule(a, b, -1));
   const [historyOpen, setHistoryOpen] = useState(false);
+  const nextEventHeading = useRef(null);
   const referencedPastEvent = Boolean(sourceReference.requestedId && events.some((row) => row.id === sourceReference.requestedId && row.isPast));
   useEffect(() => { if (referencedPastEvent) setHistoryOpen(true); }, [referencedPastEvent]);
-  // The hero and its check-in cards promote the soonest actionable event: a
-  // cancelled event must never land there with an active RSVP button.
-  const next = upcoming.find((item) => (item.eventKind ?? "meeting") === "meeting" && !eventIsCancelled(item)) || null;
+  // The hero and its check-in cards promote the soonest actionable meeting.
+  const next = upcoming.find((item) => (item.eventKind ?? "meeting") === "meeting") || null;
+  // The meeting in the Next up card is not repeated in the list beside it.
+  const listed = next ? upcoming.filter((item) => item.id !== next.id) : upcoming;
   // cancel_member_event keeps an existing `going` RSVP row; the Your RSVPs
   // card would otherwise list that cancelled event with a green check.
-  const going = upcoming.filter((item) => item.rsvpStatus === "going" && !eventIsCancelled(item));
-  const headline = monthHeadline(next, lang);
+  const going = notPast.filter((item) => !eventIsCancelled(item) && item.rsvpStatus === "going");
+  // With the calendar drawn below, the calendar names the month on show; a
+  // second month in the header (the next meeting's) read as a mismatch, for
+  // example "September 2026" above December.
+  const headline = renderCalendar ? "" : monthHeadline(next, lang);
+  const renderEvent = (event) => (
+    <EventRow key={event.id} event={event} timingLabel={timingLabelFor(event)} onRsvp={onRsvp} onCheckIn={onCheckIn} onRequestCheckinCode={onRequestCheckinCode} automationLink={renderAutomationLink?.(event.id)} connectedActions={renderConnectedActions?.(event)} />
+  );
 
-  return (
-    <CheckinClockContext.Provider value={{ enforced: checkinWindowEnforced, now: checkinNow }}>
+  const content = (
+    <CheckinClockContext.Provider value={{ enforced: checkinWindowEnforced, now: nowMs, keepUpcoming, drafts: checkInDrafts }}>
     <CheckinCodeProvider onRequestCode={onRequestCheckinCode}>
-      <div className="screen mevents">
+      <div className={`screen mevents${renderCalendar ? " mevents--fern" : ""}`}>
       <header className="mevents-ph">
         <div>
-          <h1 className="mevents-title">{t("mevents.title")}</h1>
+          <h1 className="mevents-title" aria-label={renderCalendar ? t("mevents.title") : undefined}>
+            {renderCalendar ? <FernHeadingText>{t("mevents.title")}</FernHeadingText> : t("mevents.title")}
+          </h1>
           <p className="mevents-sub">{headline ? `${headline} · ${t("mevents.chapterSub")}` : t("mevents.chapterSub")}</p>
         </div>
       </header>
+      {!data.eventsUnavailable && renderCalendar?.({ events, nowMs, requestedId: sourceReference.requestedId })}
       <div className="mevents-body">
-        {sourceReference.missing && <p role="status">{t("mevents.unavailable")}</p>}
+        {sourceReference.missing && !data.eventsUnavailable && <SpokenMessage>{t("mevents.unavailable")}</SpokenMessage>}
         <div className="mevents-maincol">
           <section className="mevents-list-card" aria-label={t("mevents.listAria")}>
-            {upcoming.length === 0 && <EmptyState><p>{t("mevents.empty")}</p></EmptyState>}
-            {upcoming.map((event) => (
-              <EventRow key={event.id} event={event} onRsvp={onRsvp} onCheckIn={onCheckIn} onRequestCheckinCode={onRequestCheckinCode} automationLink={renderAutomationLink?.(event.id)} connectedActions={renderConnectedActions?.(event)} />
-            ))}
+            {data.eventsUnavailable ? <EmptyState><EventsReadError retrySnapshot={retrySnapshot} /></EmptyState>
+              : upcoming.length === 0 && <EmptyState><p>{t("mevents.empty")}</p></EmptyState>}
+            {listed.map(renderEvent)}
+            {/* The list says where the next meeting went.
+                Below 900px the card sits above the list; from 900px it sits
+                beside it, so the stylesheet shows the sentence that is true
+                at that width. */}
+            {!data.eventsUnavailable && next && <p className="mevents-list-note">
+              <span className="mevents-list-note__above">{t("mevents.nextShownAbove")}</span>
+              <span className="mevents-list-note__beside">{t("mevents.nextShownBeside")}</span>
+            </p>}
           </section>
+          {recentlyEnded.length > 0 && (
+            <section aria-label={t("mevents.recentlyEnded")}>
+              <div className="mevents-history__head"><h2>{t("mevents.recentlyEnded")}</h2></div>
+              <div className="mevents-list-card">{recentlyEnded.map(renderEvent)}</div>
+            </section>
+          )}
+          {cancelledUpcoming.length > 0 && (
+            <section aria-label={t("mevents.cancelledUpcoming")}>
+              <div className="mevents-history__head"><h2>{t("mevents.cancelledUpcoming")}</h2></div>
+              <div className="mevents-list-card">{cancelledUpcoming.map(renderEvent)}</div>
+            </section>
+          )}
           {past.length > 0 && (
             // The phone shell keeps the archive behind this disclosure: its
             // home orb is fixed over the bottom of the screen, and an
@@ -214,19 +306,31 @@ export function EventsView({ data, onRsvp, onCheckIn, onRequestCheckinCode, onCa
           )}
         </div>
         <aside className="mevents-aside">
-          {next && <NextUpHero event={next} onRsvp={onRsvp} />}
+          {next && <NextUpHero event={next} headingRef={nextEventHeading} timingLabel={timingLabelFor(next)} onRsvp={onRsvp} />}
+          {/* The row's own links and record actions (organizer contact,
+              reminders, automations) follow the card, since the meeting
+              has no list row any more. */}
+          {next && (renderAutomationLink || renderConnectedActions) && <div className="mevents-nextup-extra">{renderAutomationLink?.(next.id)}{renderConnectedActions?.(next)}</div>}
           {next && !next.checkedIn && (
-            <CheckInCard event={next} pts={pts} onCheckIn={onCheckIn} onRequestCheckinCode={onRequestCheckinCode} quorum={quorum.byId.get(next.id)} />
+            <CheckInCard key={next.id} event={next} onCheckIn={onCheckIn} focusAfterCheckIn={nextEventHeading} onRequestCheckinCode={onRequestCheckinCode} quorum={quorum.byId.get(next.id)} />
           )}
-          {next && next.checkedIn && <CheckedInCard event={next} pts={pts} quorum={quorum.byId.get(next.id)} />}
-          {events.length > 0 && <SubscribeCard key={calendarFeedScope} events={events} loadCalendarFeedStatus={sessionRestricted ? null : loadCalendarFeedStatus} onCalendarRotate={onCalendarRotate} onCalendarRevoke={onCalendarRevoke} />}
-          {going.length > 0 && <RsvpsCard going={going} />}
+          {next && next.checkedIn && <CheckedInCard event={next} quorum={quorum.byId.get(next.id)} />}
+          {events.length > 0 && <SubscribeCard
+            key={sharedDemoPersona ? "practice" : calendarFeedScope}
+            events={events}
+            practiceOnly={sharedDemoPersona}
+            loadCalendarFeedStatus={sessionRestricted || sharedDemoPersona ? null : loadCalendarFeedStatus}
+            onCalendarRotate={sharedDemoPersona ? null : onCalendarRotate}
+            onCalendarRevoke={sharedDemoPersona ? null : onCalendarRevoke}
+          />}
+          {going.length > 0 && <RsvpsCard going={going} timingLabelFor={timingLabelFor} />}
         </aside>
       </div>
     </div>
     </CheckinCodeProvider>
     </CheckinClockContext.Provider>
   );
+  return renderLayout ? renderLayout({ data, nowMs, upcoming, content }) : content;
 }
 
 function PastEventRow({ event, automationLink = null, connectedActions = null }) {
@@ -290,30 +394,32 @@ function RsvpButton({ event, onRsvp, labelKey, variant }) {
   const className = variant === "hero"
     ? (going ? "mevents-btn mevents-btn--onhero" : "mevents-btn mevents-btn--gold")
     : (going ? "mevents-btn mevents-btn--soft" : "mevents-btn mevents-btn--green");
+  const label = going ? t("mevents.going") : t(labelKey);
   return (
-    <BusyButton type="button" className={className} aria-pressed={going} pending={busy} onClick={submit}>
-      {going ? t("mevents.going") : t(labelKey)}
+    <BusyButton type="button" className={className} aria-label={t("mevents.rsvpEvent", { action: label, title: event.title })} aria-pressed={going} pending={busy} onClick={submit}>
+      {label}
     </BusyButton>
   );
 }
 
 // Prototype right-column "NEXT UP" green panel.
-function NextUpHero({ event, onRsvp }) {
+function NextUpHero({ event, headingRef, timingLabel, onRsvp }) {
   const { t } = useLang();
-  const when = [event.dateLabel, event.timeLabel].filter(Boolean).join(" · ");
+  const when = [event.dateLabel, event.timeLabel, timingLabel].filter(Boolean).join(" · ");
   return (
-    <section className="mevents-hero" aria-label={t("mevents.nextEventAria")}>
+    <section className="mevents-hero" aria-label={t("mevents.nextEventAria")} data-automation-source-id={event.id}>
       <div className="mevents-hero__top">
         <span className="mevents-hero__when">{when}</span>
         <span className="mevents-chip mevents-chip--nextup">{t("mevents.nextUp")}</span>
       </div>
-      <h2 className="mevents-hero__title">{event.title}</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="mevents-hero__title">{event.title}</h2>
       <p className="mevents-scope mevents-scope--hero">{eventScopeLabel(event, t)}</p>
       {/* Two paragraphs, not one with a <br>: text extraction and assistive
           reading ran "Main Library community roomMonthly membership meeting"
           together (October 6 swarm). */}
       {event.location ? <p className="mevents-hero__body">{event.location}</p> : null}
       {event.summary ? <p className="mevents-hero__body">{event.summary}</p> : null}
+      {event.seriesId && <p className="mevents-hero__body">{t("mevents.seriesRsvpScope")}</p>}
       <div className="mevents-hero__actions">
         <RsvpButton event={event} onRsvp={onRsvp} labelKey="mevents.rsvp" variant="hero" />
         <button type="button" className="mevents-btn mevents-btn--onhero" onClick={() => downloadEventIcs(event)}>
@@ -328,17 +434,18 @@ function NextUpHero({ event, onRsvp }) {
 // RSVP pill, and a real disclosure button standing in for the prototype's
 // click-anywhere row (there is no event-detail page). The expanded panel holds
 // the preserved check-in / my-code / calendar machinery.
-function EventRow({ event, onRsvp, onCheckIn, onRequestCheckinCode, automationLink = null, connectedActions = null }) {
+function EventRow({ event, timingLabel, onRsvp, onCheckIn, onRequestCheckinCode, automationLink = null, connectedActions = null }) {
   const { t, lang } = useLang();
   const [open, setOpen] = useDeviceParityState(`events.${event.id}.details`, false);
   const requestedEvent = new URLSearchParams(window.location.search).get("event");
   useEffect(() => { if (requestedEvent === event.id) setOpen(true); }, [event.id, requestedEvent, setOpen]);
+  const detailsButton = useRef(null);
   const [showCheckIn, setShowCheckIn] = useDeviceParityState(`events.${event.id}.rowCheckIn`, false);
   const [showCode, setShowCode] = useDeviceParityState(`events.${event.id}.rowCode`, false);
   const checkin = useCheckinWindow(event);
   const canCheckIn = !event.checkedIn && !eventIsCancelled(event) && checkin.state === "open";
   const parts = datePartsFor(event, lang);
-  const meta = [event.dateLabel, event.timeLabel, event.location].filter(Boolean).join(" · ");
+  const meta = [event.dateLabel, event.timeLabel, timingLabel, event.location].filter(Boolean).join(" · ");
   return (
     <article className="mevents-row" data-automation-source-id={event.id}>
       {automationLink}
@@ -363,6 +470,9 @@ function EventRow({ event, onRsvp, onCheckIn, onRequestCheckinCode, automationLi
             ) : null}
           </div>
           <div className="mevents-row__meta">{meta}</div>
+          {event.seriesId && !eventIsCancelled(event) && (
+            <div className="mevents-row__meta">{t("mevents.seriesRsvpScope")}</div>
+          )}
           {eventIsCancelled(event) && event.cancelledReason && (
             <p className="mevents-row__summary">{t("mevents.cancelledReason", { reason: event.cancelledReason })}</p>
           )}
@@ -373,6 +483,7 @@ function EventRow({ event, onRsvp, onCheckIn, onRequestCheckinCode, automationLi
         )}
         <button
           type="button"
+          ref={detailsButton}
           className="mevents-row__more"
           aria-expanded={open}
           aria-label={t("mevents.toggleDetails", { title: event.title })}
@@ -385,7 +496,7 @@ function EventRow({ event, onRsvp, onCheckIn, onRequestCheckinCode, automationLi
       {open && (
         <div className="mevents-row__detail">
           {event.summary && <p className="mevents-row__summary">{event.summary}</p>}
-          {!event.checkedIn && !eventIsCancelled(event) && <CheckinWindowNote window={checkin} />}
+          {!event.checkedIn && !eventIsCancelled(event) && <CheckinWindowNote window={checkin} timeZone={event.timeZone} viewerZone={event.viewerZone} />}
           <div className="mevents-row__actions">
             {canCheckIn && (
               <button type="button" className="mevents-btn mevents-btn--soft" aria-expanded={showCheckIn} onClick={() => setShowCheckIn((value) => !value)}>
@@ -402,7 +513,7 @@ function EventRow({ event, onRsvp, onCheckIn, onRequestCheckinCode, automationLi
             </button>
           </div>
           {showCheckIn && canCheckIn && (
-            <CheckInForm event={event} onCheckIn={onCheckIn} onDone={() => setShowCheckIn(false)} />
+            <CheckInForm event={event} onCheckIn={onCheckIn} focusAfterCheckIn={detailsButton} onDone={() => setShowCheckIn(false)} />
           )}
           {showCode && canCheckIn && (
             <CheckinCodeTile event={event} />
@@ -417,7 +528,7 @@ function EventRow({ event, onRsvp, onCheckIn, onRequestCheckinCode, automationLi
 // prototype prints the door code itself (seed data); here the member either
 // types the posted code (CheckInForm) or mints their own signed code to show
 // a steward (CheckinCodeTile).
-function CheckInCard({ event, onCheckIn, onRequestCheckinCode, quorum = null }) {
+function CheckInCard({ event, onCheckIn, focusAfterCheckIn, onRequestCheckinCode, quorum = null }) {
   const { t } = useLang();
   const [showForm, setShowForm] = useDeviceParityState(`events.${event.id}.asideCheckIn`, false);
   const [showCode, setShowCode] = useDeviceParityState(`events.${event.id}.asideCode`, false);
@@ -426,10 +537,10 @@ function CheckInCard({ event, onCheckIn, onRequestCheckinCode, quorum = null }) 
     return (
       <div className="mevents-card mevents-calendar-card">
         <div className="mevents-card__row">
-          <span className="mevents-icontile mevents-icontile--green" aria-hidden="true">▣</span>
+          <span className="mevents-icontile mevents-icontile--green mevents-icontile--checkin" aria-hidden="true"><RailIcon name="signin" size={22} /></span>
           <div className="mevents-cardtext">
             <strong>{t(checkin.state === "not_offered" ? "mevents.noCheckIn" : "mevents.checkInTitle")}</strong>
-            {checkin.state !== "not_offered" && <CheckinWindowNote window={checkin} />}
+            {checkin.state !== "not_offered" && <CheckinWindowNote window={checkin} timeZone={event.timeZone} viewerZone={event.viewerZone} />}
             <QuorumLine className="mevents-quorum" status={quorum} />
           </div>
         </div>
@@ -439,7 +550,7 @@ function CheckInCard({ event, onCheckIn, onRequestCheckinCode, quorum = null }) 
   return (
     <div className="mevents-card mevents-calendar-card">
       <div className="mevents-card__row">
-        <span className="mevents-icontile mevents-icontile--green" aria-hidden="true">▣</span>
+        <span className="mevents-icontile mevents-icontile--green mevents-icontile--checkin" aria-hidden="true"><RailIcon name="signin" size={22} /></span>
         <div className="mevents-cardtext">
           <strong>{t("mevents.checkInTitle")}</strong>
           <small>{t("mevents.checkInBlurb")}</small>
@@ -449,7 +560,7 @@ function CheckInCard({ event, onCheckIn, onRequestCheckinCode, quorum = null }) 
           {t("mevents.checkIn")}
         </button>
       </div>
-      {showForm && <CheckInForm event={event} onCheckIn={onCheckIn} onDone={() => setShowForm(false)} />}
+      {showForm && <CheckInForm event={event} onCheckIn={onCheckIn} focusAfterCheckIn={focusAfterCheckIn} onDone={() => setShowForm(false)} />}
       {onRequestCheckinCode && (
         <button type="button" className="mevents-linkbtn" aria-expanded={showCode} onClick={() => setShowCode((value) => !value)}>
           {t("mevents.myCode")}
@@ -477,20 +588,36 @@ function CheckedInCard({ event, quorum = null }) {
   );
 }
 
-function SubscribeCard({ events, loadCalendarFeedStatus, onCalendarRotate, onCalendarRevoke }) {
+function SubscribeCard({ events, practiceOnly, loadCalendarFeedStatus, onCalendarRotate, onCalendarRevoke }) {
   const { t } = useLang();
   const { status, link: feedLink, busy, retrying, retry, mint, turnOff, nextActionRef } = useCalendarFeed(loadCalendarFeedStatus, onCalendarRotate, onCalendarRevoke);
   const [announcement, setAnnouncement] = useState("");
   const warningId = useId();
   const replaceWarningId = useId();
   const feedLinkRef = useRef(null);
+  const mintFocus = useRef(null);
   const active = status === "active";
   const canReplace = onCalendarRotate && active && !feedLink;
   const showFeedStatus = loadCalendarFeedStatus && status !== "refused";
 
   useEffect(() => {
-    if (feedLink) feedLinkRef.current?.focus();
+    if (!feedLink) return;
+    const trigger = mintFocus.current;
+    mintFocus.current = null;
+    if (trigger && (document.activeElement === trigger || (!trigger.isConnected && document.activeElement === document.body))) {
+      feedLinkRef.current?.focus();
+    }
   }, [feedLink]);
+
+  function createLink(event) {
+    const trigger = event.currentTarget;
+    return mint(() => {
+      // The create/replace button disappears when the link is shown. Carry
+      // focus forward only if the member has stayed on that button.
+      if (document.activeElement === trigger) mintFocus.current = trigger;
+      setAnnouncement(t("mevents.liveLinkMinted"));
+    });
+  }
 
   return (
     <div className="mevents-card mevents-calendar-card">
@@ -498,12 +625,14 @@ function SubscribeCard({ events, loadCalendarFeedStatus, onCalendarRotate, onCal
         <span className="mevents-icontile mevents-icontile--soft" aria-hidden="true"><CalendarDays size={18} /></span>
         <div className="mevents-cardtext">
           <strong>{t("mevents.subscribeTitle")}</strong>
-          <small>{t("mevents.subscribeBlurb")}</small>
+          {practiceOnly
+            ? <SpokenMessage as="small">{t("rpcError.sharedDemoPracticeOnly")}</SpokenMessage>
+            : <small>{t("mevents.subscribeBlurb")}</small>}
           {showFeedStatus && <small id={warningId}>{t("settings.calendarShareWarning")}</small>}
-          {showFeedStatus && <small className={status === "loading" || status === "error" ? undefined : "visually-hidden"} role="status">
+          {showFeedStatus && <SpokenMessage as="small" className={status === "loading" || status === "error" ? undefined : "visually-hidden"}>
             {status === "loading" && t("settings.calendarStatusLoading")}
             {status === "error" && t("settings.calendarStatusFailed")}
-          </small>}
+          </SpokenMessage>}
           {canReplace && <small id={replaceWarningId}>{t("settings.calendarReplaceWarning")}</small>}
           {feedLink && (
             <>
@@ -527,19 +656,19 @@ function SubscribeCard({ events, loadCalendarFeedStatus, onCalendarRotate, onCal
             <BusyButton type="button" className="mevents-btn mevents-btn--soft" pending={retrying} onClick={retry}>{t("settings.calendarStatusRetry")}</BusyButton>
           )}
           {(canReplace || (onCalendarRotate && status === "inactive")) && (
-            <BusyButton ref={active ? undefined : nextActionRef} type="button" className="mevents-btn mevents-btn--green" pending={busy} aria-describedby={canReplace ? `${warningId} ${replaceWarningId}` : warningId} onClick={() => mint(() => setAnnouncement(t("mevents.liveLinkMinted")))}>{t(active ? "settings.calendarReplaceLink" : "mevents.liveLink")}</BusyButton>
+            <BusyButton ref={active ? undefined : nextActionRef} type="button" className="mevents-btn mevents-btn--green" pending={busy} aria-describedby={canReplace ? `${warningId} ${replaceWarningId}` : warningId} onClick={createLink}>{t(active ? "settings.calendarReplaceLink" : "mevents.liveLink")}</BusyButton>
           )}
           {onCalendarRevoke && active && (
-            <BusyButton ref={nextActionRef} type="button" className="mevents-btn mevents-btn--soft" pending={busy} onClick={(event) => turnOff(event, () => setAnnouncement(t("mevents.liveLinkRevoked")))}>{t("settings.calendarRevoke")}</BusyButton>
+            <BusyButton ref={nextActionRef} type="button" className="mevents-btn mevents-btn--soft mevents-btn--destructive" pending={busy} onClick={(event) => turnOff(event, () => setAnnouncement(t("mevents.liveLinkRevoked")))}>{t("settings.calendarRevoke")}</BusyButton>
           )}
         </div>
       </div>
-      <p className="visually-hidden" role="status" aria-live="polite">{announcement}</p>
+      <SpokenMessage className="visually-hidden">{announcement}</SpokenMessage>
     </div>
   );
 }
 
-function RsvpsCard({ going }) {
+function RsvpsCard({ going, timingLabelFor }) {
   const { t } = useLang();
   return (
     <div className="mevents-card">
@@ -548,7 +677,7 @@ function RsvpsCard({ going }) {
         {going.map((event) => (
           <li key={event.id} className="mevents-rsvps__row">
             <span className="mevents-rsvps__tick" aria-hidden="true">✓</span>
-            <span className="mevents-rsvps__label">{[event.title, event.dateLabel].filter(Boolean).join(" · ")}</span>
+            <span className="mevents-rsvps__label">{[event.title, event.dateLabel, timingLabelFor(event)].filter(Boolean).join(" · ")}</span>
             {event.checkedIn && <span className="mevents-chip mevents-chip--green">{t("mevents.checkedIn")}</span>}
           </li>
         ))}
@@ -557,9 +686,28 @@ function RsvpsCard({ going }) {
   );
 }
 
-function CheckInForm({ event, onCheckIn, onDone }) {
+function CheckInForm({ event, onCheckIn, focusAfterCheckIn, onDone }) {
   const { t } = useLang();
+  const { keepUpcoming, drafts } = useContext(CheckinClockContext);
+  const [eventWhenOpened] = useState(() => event);
+  const [initialCode] = useState(() => drafts?.current.get(event.id) ?? "");
+  const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
+  const active = focused || busy;
+  useLayoutEffect(() => active ? keepUpcoming(eventWhenOpened) : undefined, [active, keepUpcoming, eventWhenOpened]);
+  const formRef = useRef(null);
+  const checkInStarted = useRef(false);
+  useLayoutEffect(() => {
+    const form = formRef.current;
+    const next = focusAfterCheckIn.current;
+    return () => {
+      // A refresh can remove this form before the check-in promise returns.
+      // Move only focus that would otherwise disappear with the form.
+      if (checkInStarted.current && form.contains(document.activeElement) && next?.isConnected) {
+        next.focus({ preventScroll: true });
+      }
+    };
+  }, [focusAfterCheckIn]);
   // Record 8435: a check-in is locked by its event synchronously.
   const busyWriteRef = useRef(new Set());
   function submit(submitEvent) {
@@ -569,11 +717,14 @@ function CheckInForm({ event, onCheckIn, onDone }) {
     submitEvent.preventDefault();
     const code = String(new FormData(submitEvent.currentTarget).get("code") || "").trim();
     if (!code || busy) return;
+    checkInStarted.current = true;
     setBusy(true);
     try {
       await onCheckIn(event.id, code);
+      drafts?.current.delete(event.id);
       onDone();
     } catch {
+      checkInStarted.current = false;
       // mutate() already toasted the failure; leave the form open with the code
       // still in it rather than letting the rejection escape unhandled.
     } finally {
@@ -581,19 +732,25 @@ function CheckInForm({ event, onCheckIn, onDone }) {
     }
   }
   return (
-    <form className="mevents-checkin-form" onSubmit={submit}>
-      <input className="mevents-input" name="code" placeholder={t("mevents.codePlaceholder")} aria-label={t("mevents.codeAria")} maxLength="15" required />
-      <BusyButton className="mevents-btn mevents-btn--green" pending={busy}>{busy ? t("mevents.checkingIn") : pts.checkin != null ? t("mevents.checkInPoints", { points: pts.checkin }) : t("mevents.checkIn")}</BusyButton>
+    <form ref={formRef} className="mevents-checkin-form" onSubmit={submit}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+      <input className="mevents-input" name="code" placeholder={t("mevents.codePlaceholder")} aria-label={t("mevents.codeAria")} maxLength="15" required
+        defaultValue={initialCode} onChange={(change) => {
+          if (change.target.value) drafts?.current.set(event.id, change.target.value);
+          else drafts?.current.delete(event.id);
+        }} />
+      <BusyButton className="mevents-btn mevents-btn--green" pending={busy}>{busy ? t("mevents.checkingIn") : t("mevents.checkIn")}</BusyButton>
     </form>
   );
 }
 
 // The signed check-in code is a property of the EVENT, not of any one tile.
-// The soonest event renders both a list-row tile and the aside-card tile, and
-// every server mint DELETES the caller's previous unconsumed token for that
-// event — so two tile instances minting independently leave one tile showing
-// a code the scanner will reject. This provider owns one live token per event
-// (one mint, one countdown) shared by every tile for the event.
+// Every server mint DELETES the caller's previous unconsumed token for that
+// event, so a tile that is closed and opened again, or a second tile for the
+// event (the soonest meeting had one in its list row until December 10, 2026), must not mint on its own and leave a
+// shown code the scanner will reject. This provider owns one live token per
+// event (one mint, one countdown) shared by every tile for the event.
 const CheckinCodeContext = createContext(null);
 
 function CheckinCodeProvider({ onRequestCode, children }) {
@@ -732,7 +889,7 @@ function CheckinCodeTile({ event }) {
 
   return (
     <div className="mevents-code-tile">
-      <p className="visually-hidden" role="status" aria-live="polite">{announcement}</p>
+      <SpokenMessage className="visually-hidden">{announcement}</SpokenMessage>
       {!code ? (
         <BusyButton type="button" className="mevents-btn mevents-btn--soft" pending={busy} onClick={mint}>{t("mevents.getNewCode")}</BusyButton>
       ) : remaining > 0 ? (

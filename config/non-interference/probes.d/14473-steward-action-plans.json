@@ -1,0 +1,18 @@
+{
+  "note": "#14473: private index visibility in the current chapter. The disposable proof covers write ownership, linking and deletion.",
+  "functions": {
+    "steward_action_plans(p_organization_id uuid, p_chapter_id text, p_action text, p_plan_id uuid, p_revision integer, p_title text, p_answers jsonb, p_task_id uuid)": {
+      "reason": "Only the caller's active steward scope can list plans; foreign plans must never change this result.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_chapter_id": "$chapterId",
+        "p_action": "list",
+        "p_plan_id": null,
+        "p_revision": null,
+        "p_title": null,
+        "p_answers": null,
+        "p_task_id": null
+      }
+    }
+  }
+}

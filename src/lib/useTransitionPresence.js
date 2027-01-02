@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { prefersReducedMotion } from "./reducedMotion.js";
 
-function reducedMotionPreferred() {
-  try {
-    return typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
+const reducedMotionPreferred = () => prefersReducedMotion();
 
 function nextFrame(callback) {
   if (typeof window.requestAnimationFrame === "function") {
@@ -150,7 +144,7 @@ export function useRetainedTransition(value, options = {}) {
 
 /**
  * A menu or popover that mounts with its trigger's `open` and fades out after
- * it closes, the prototype's `.menu` (an owner decision: opacity
+ * it closes, the prototype's `.menu` (opacity
  * and a 6px drop over .18s). `shown` is true from the render that opens it,
  * so the opener's layout effects can place and focus it at once; `state` is
  * "opening" for the painted closed frame, then "open", then "closing" while

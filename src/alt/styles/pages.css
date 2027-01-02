@@ -11,7 +11,7 @@
 }
 .ugalt .ug-alt-page-hero .ug-alt-hero-title {
   margin: 0; max-width: 980px; color: var(--ug-ink);
-  font: 500 clamp(40px, calc(5 * var(--ug-vw)), 70px)/1.02 var(--ug-display); letter-spacing: -.042em;
+  font: 500 clamp(40px, calc(5 * var(--ug-vw)), 70px)/1.02 var(--ug-display); letter-spacing: var(--ug-fern-tight-tracking, -.042em);
 }
 .ugalt .ug-alt-page-calendar { position: relative; margin: 12px auto 28px; }
 .ugalt .ug-alt-page-kpis { position: relative; margin: 8px auto 20px; }

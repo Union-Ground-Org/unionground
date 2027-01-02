@@ -166,8 +166,8 @@ export const DEMO_SURVEY_QUESTIONS = [
     section: "priorities",
     type: "checkbox",
     prompt: bilingual(
-      "Which issues should the chapter prioritize?",
-      "¿Qué asuntos debería priorizar el capítulo?",
+      "Which issues should the campaign prioritize?",
+      "¿Qué asuntos debería priorizar la campaña?",
     ),
     options: [
       option("staffing", "Staffing", "Dotación de personal"),
@@ -198,8 +198,8 @@ export const DEMO_SURVEY_QUESTIONS = [
     section: "follow-up",
     type: "yesno",
     prompt: bilingual(
-      "May a steward follow up with you privately?",
-      "¿Puede un delegado comunicarse contigo en privado?",
+      "May a committee member follow up with you privately?",
+      "¿Puede un miembro del comité comunicarse contigo en privado?",
     ),
     required: true,
   },
@@ -208,8 +208,8 @@ export const DEMO_SURVEY_QUESTIONS = [
     section: "follow-up",
     type: "text",
     prompt: bilingual(
-      "Anything else the chapter should know?",
-      "¿Hay algo más que el capítulo deba saber?",
+      "Anything else the campaign should know?",
+      "¿Hay algo más que la campaña deba saber?",
     ),
   },
 ];
@@ -311,8 +311,8 @@ export function createDemoVoiceState() {
       {
         id: "weekly-1",
         body: bilingual(
-          "Which shift needs a steward walk-through next?",
-          "¿Qué turno necesita un recorrido del delegado a continuación?",
+          "Which shift needs a committee walk-through next?",
+          "¿Qué turno necesita un recorrido del comité a continuación?",
         ),
         options: [
           bilingual("Day", "Día"),
@@ -327,8 +327,8 @@ export function createDemoVoiceState() {
       {
         id: "weekly-2",
         body: bilingual(
-          "Should the chapter publish a monthly staffing snapshot?",
-          "¿Debería el capítulo publicar un resumen mensual de dotación?",
+          "Should the campaign publish a monthly staffing snapshot?",
+          "¿Debería la campaña publicar un resumen mensual de dotación?",
         ),
         options: [
           bilingual("Yes", "Sí"),
@@ -343,8 +343,8 @@ export function createDemoVoiceState() {
       {
         id: "weekly-3",
         body: bilingual(
-          "What training would help new stewards most?",
-          "¿Qué capacitación ayudaría más a los nuevos delegados?",
+          "What training would help new committee members most?",
+          "¿Qué capacitación ayudaría más a los nuevos integrantes del comité?",
         ),
         options: [
           bilingual("Intake", "Recepción de casos"),
@@ -376,7 +376,7 @@ export function createDemoVoiceState() {
         replies: [
           {
             id: "reply-1",
-            author: "Steward Sam",
+            author: "Committee member Sam",
             body: bilingual(
               "Record the date, scheduled break, who denied it, and any witnesses. Keep medical details in the private case channel.",
               "Anota la fecha, el descanso programado, quién lo denegó y cualquier testigo. Mantén los detalles médicos en el canal privado del caso.",
@@ -403,8 +403,8 @@ export function createDemoVoiceState() {
           "¿Dónde encuentro la rotación de horas extra?",
         ),
         body: bilingual(
-          "Is there one current copy for the chapter?",
-          "¿Hay una copia actual para el capítulo?",
+          "Is there one current copy for the campaign?",
+          "¿Hay una copia actual para la campaña?",
         ),
         author: "Morgan Chen",
         votes: 8,
@@ -416,8 +416,8 @@ export function createDemoVoiceState() {
             id: "reply-3",
             author: viewerAuthor(),
             body: bilingual(
-              "The latest copy is in Chapter hub under Workplace records.",
-              "La copia más reciente está en el Hub del capítulo, bajo Registros laborales.",
+              "The latest copy is in My campaign, under Workplace records.",
+              "La copia más reciente está en Mi campaña, bajo Registros laborales.",
             ),
             votes: 2,
             voted: false,
@@ -478,7 +478,7 @@ export function createDemoVoiceState() {
         {
           id: "response-3",
           label: "Response 019",
-          issue: "Steward contact assigned",
+          issue: "Committee contact assigned",
           age: "Yesterday",
         },
       ],

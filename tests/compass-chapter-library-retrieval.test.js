@@ -40,11 +40,17 @@ describe("compass chapter library retrieval migration", () => {
     });
     expect(definers.length).toBeGreaterThan(1);
     // Migrations apply in filename order, so the last definer is the live one.
-    // This file pins the CHAPTER-LIBRARY branch of the union, which no later
-    // migration has touched; the article branch's provenance conjunct has moved
-    // through source provenance and ingestion classification, so the live definer
-    // is named here explicitly rather than assumed to be this file's own.
-    expect(definers.at(-1)).toBe("20261003065000_compass_scope_path_resolver.sql");
+    // This file pins the CHAPTER-LIBRARY branch of the union, whose filters no
+    // later migration has touched (#13774 changed only how much of each source
+    // its snippet shows; ledger 1837 changed only lexical matching
+    // and ranking for English and Spanish questions; #14962 only folds
+    // inclusive slash endings such as Delegado/a in the question and texts;
+    // #15551 only lets a Spanish question read the rights guides' Spanish
+    // text); the article branch's provenance
+    // conjunct has moved through source provenance and ingestion classification,
+    // so the live definer is named here explicitly rather than assumed to be
+    // this file's own.
+    expect(definers.at(-1)).toBe("20261221067076_compass_spanish_guide_order_and_account_questions.sql");
     // ...and this file's own definition is still in the lineage, so the pins
     // below describe a real ancestor rather than a file nothing applies.
     expect(definers.some((name) => name.includes(FINAL_FRAGMENT))).toBe(true);
@@ -58,7 +64,7 @@ describe("compass chapter library retrieval migration", () => {
     expect(squash(body)).toContain(") @@ (select ts from q)");
   });
 
-  it("keeps published knowledge and rights sources while excluding private cases", () => {
+  it("keeps published knowledge and rights sources while excluding private issues", () => {
     expect(body).toContain("from public.member_kb_articles a");
     expect(body).toContain("from public.member_rights_lessons l");
     expect(body).not.toContain("from public.member_cases c");

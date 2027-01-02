@@ -153,7 +153,7 @@ live("member steward message availability on a disposable database", () => {
     }
   });
 
-  // Gate r1s2: the named-steward form's write is not refused (its conversation
+  // The named-steward form's write is not refused (its conversation
   // is bound to that steward), so its warning says the message waits unread.
   it("stores a named steward's message while nobody can read it, and shows it to the steward once they can", async () => {
     await client.query("begin");

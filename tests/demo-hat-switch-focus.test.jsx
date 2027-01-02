@@ -48,8 +48,8 @@ describe("demo hat switch focus", () => {
   });
 });
 
-// UB-UG-DEMO-HAT-SWITCH-FASTER-ONE-WAIT-20261107: the live profile of
-// a Steward switch on demo.example.com (6.8 s) showed the destination's reads
+// UB-UNIONGROUND-DEMO-HAT-SWITCH-FASTER-ONE-WAIT-20261107: the live profile of
+// a Steward switch on the live demo (6.8 s) showed the destination's reads
 // starting only after the shell's (2.8 s in), under a generic "Loading Union
 // Ground…" between the hat-named wait and the desk's own.
 describe("demo hat switch load order and wait", () => {
@@ -64,17 +64,23 @@ describe("demo hat switch load order and wait", () => {
 
   it("keeps the hat-named wait on the in-shell page wait until the switched page loads", () => {
     expect(source).toContain("const routeOpeningHat = sampleHatOpening ? DEMO_HATS.find((hat) => hat.key === sampleHatOpening) : null;");
-    expect(source).toContain('const routeOpeningLabel = routeOpeningHat ? tr("demo.hatOpening", { hat: tr(routeOpeningHat.labelKey) }) : tr("app.loading");');
-    expect(source).toContain(') : routeLoad.status !== "loaded" ? (\n              <ViewLoading label={routeOpeningLabel} />');
+    // #12799: a wait with no hat switch names the page it opens instead.
+    expect(source).toContain('const routeOpeningLabel = routeOpeningHat ? tr("demo.hatOpening", { hat: tr(routeOpeningHat.labelKey) })\n    : routePageLabel ? tr("app.openingPage", { page: routePageLabel }) : tr("app.loading");');
+    expect(source).toContain(') : routeLoad.status !== "loaded" ? routeLoading :');
+    expect(source).toContain([
+      'const routeLoading = resolvedView === "coordinator" || routeOpeningHat?.key === "coordinator"',
+      '    ? <CoordinatorLoading label={routeOpeningLabel} title={coordinatorRoutePage ? tr(coordinatorRoutePage.labelKey) : undefined} />',
+      '    : <ViewLoading label={routeOpeningLabel} />;',
+    ].join("\n"));
   });
 
-  // BUG-UG-DEMO-HAT-SWITCH-WAIT-GENERIC-WHILE-DESK-CHUNK-LOADS-20261108:
-  // live on demo.example.com (Nov 8, 5:00 AM ET, with) a Member to Steward
+  // BUG-UNIONGROUND-DEMO-HAT-SWITCH-WAIT-GENERIC-WHILE-DESK-CHUNK-LOADS-20261108:
+  // on the live demo (with #7497) a Member to Steward
   // switch still showed "Loading Union Ground..." for 0.3 s at 4.7 s: the
   // shell's Suspense fallback while the Steward desk's chunk loaded, first
   // requested only once the desk's data had loaded.
   it("names the hat on the shell's page Suspense fallback too", () => {
-    expect(source).toContain('<Suspense key={sessionGeneration} fallback={<ViewLoading label={routeOpeningLabel} />}>');
+    expect(source).toContain('<Suspense key={sessionGeneration} fallback={routeLoading}>');
   });
 
   it("clears the hat-named wait only once the switched page has committed", () => {

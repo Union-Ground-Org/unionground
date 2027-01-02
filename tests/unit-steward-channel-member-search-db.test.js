@@ -186,7 +186,7 @@ live("unit steward channel member search on a disposable database", () => {
   });
 
   it("lets a steward who covers another unit than their own still find themselves, and no one else of their own unit", async () => {
-    // Gate round 1 (stage 218): the caller's own profile is always searchable,
+    // The caller's own profile is always searchable,
     // as the member_profiles row policy allows; their personal unit is not.
     expect(await searched("crossSteward")).toEqual(["crossSteward", "memberA", "plainA", "stewardA"]);
   });

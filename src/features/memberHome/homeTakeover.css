@@ -11,9 +11,9 @@
   padding: 16px 18px;
 }
 .home-takeover__card--broadcast { border-left-color: var(--sg-color-gold); }
-.home-takeover__head { display: flex; align-items: center; gap: 8px; }
+.home-takeover__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .home-takeover__icon { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--sg-color-green-soft); color: var(--sg-color-green-text); flex: none; }
-.home-takeover__eyebrow { flex: 1; min-width: 0; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--sg-color-sec); }
+.home-takeover__eyebrow { flex: 1 1 10rem; min-width: 0; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--sg-color-sec); }
 .home-takeover__when { font-size: 12px; color: var(--sg-color-sec); }
 .home-takeover__title { margin: 10px 0 0; font-family: var(--display); font-size: 17px; font-weight: 800; color: var(--ink); overflow-wrap: anywhere; }
 .home-takeover__byline { margin: 2px 0 0; font-size: 12px; color: var(--sg-color-sec); }

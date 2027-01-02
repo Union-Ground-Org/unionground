@@ -1,0 +1,52 @@
+{
+  "note": "#16618: the five saves that close or reopen a case, for the version of the case the page showed, the state a closing question was read in, and the case behind a notice. Each keyed form mirrors the reviewed probe of its first form; an older version is refused in tests/case-closing-notices-db.test.js.",
+  "functions": {
+    "casework_apply_macro(p_macro_id uuid, p_case_ids uuid[], p_idempotency_key uuid, p_expected_state text)": {
+      "reason": "As the first form, for the state the variant's macro and case are in.",
+      "arguments": {
+        "p_macro_id": "@casework_macros__saved",
+        "p_case_ids": "@casework_macros__case",
+        "p_idempotency_key": "c0000000-0000-4000-8000-000000016618",
+        "p_expected_state": "@casework_macros__state"
+      }
+    },
+    "casework_get_macro_state(p_macro_id uuid, p_case_ids uuid[])": {
+      "reason": "Reads the state of the variant's saved macro over its own case; another world's macro or case is refused as a missing one.",
+      "arguments": {
+        "p_macro_id": "@casework_macros__saved",
+        "p_case_ids": "@casework_macros__case"
+      }
+    },
+    "coordinator_move_case_deadline_earlier(p_case_id uuid, p_expected_updated_at timestamp with time zone, p_expected_deadline date, p_deadline date, p_reason text, p_status text, p_articles text)": {
+      "reason": "As the first form, for the version the variant's case has.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_expected_updated_at": "@member_cases__updated_at",
+        "p_expected_deadline": "@member_cases__deadline",
+        "p_deadline": "$now-400d",
+        "p_reason": "Fictional typing mistake"
+      }
+    },
+    "coordinator_record_case_outcome(p_case_id uuid, p_expected_updated_at timestamp with time zone, p_outcome text, p_summary text)": {
+      "reason": "As the first form, for the version the variant's case has.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_expected_updated_at": "@member_cases__updated_at",
+        "p_outcome": "settled",
+        "p_summary": "Fictional settlement summary"
+      }
+    },
+    "coordinator_update_case(p_case_id uuid, p_expected_updated_at timestamp with time zone, p_status text, p_step text, p_deadline date, p_reason text, p_articles text)": {
+      "reason": "As the first form, for the version the variant's case has. This form has no defaults: a missing deadline would be sent as null, which every save refuses.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_expected_updated_at": "@member_cases__updated_at",
+        "p_status": "resolved",
+        "p_step": null,
+        "p_deadline": "-infinity",
+        "p_reason": "Fictional review of the case record",
+        "p_articles": null
+      }
+    }
+  }
+}

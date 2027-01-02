@@ -352,7 +352,7 @@ live('unit steward access stays per member on an owned database',()=>{
     await db.query('delete from public.member_chapter_memberships where user_id=$1',[f.people.steward.id]);
     await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')",[f.people.steward.id,sibling]);
     await db.query('update public.member_profiles set chapter_id=$2 where id=$1',[f.people.steward.id,sibling]);
-    // #8589 round 1: settle the removed chapter scope before the historical
+    // #8589: settle the removed chapter scope before the historical
     // organization grant exists; its own backfill then supplies the units.
     for(const {name} of (await db.query("select quote_ident(n.nspname)||'.'||quote_ident(c.conname) as name from pg_catalog.pg_constraint c join pg_catalog.pg_namespace n on n.oid=c.connamespace where c.conrelid='private.chapter_role_scopes'::regclass and c.condeferrable")).rows) await db.query('set constraints '+name+' immediate');
     await db.query('set constraints all deferred');
@@ -696,9 +696,12 @@ live('unit steward access stays per member on an owned database',()=>{
       grants[name]=(await db.query("insert into public.casework_access_grants(case_id,organization_id,chapter_id,grantee_user_id,granted_by,reason) values($1,$2,$3,$4,$5,'Fictional review') returning id",[cases[name],name==='foreign'?f.foreignOrg:f.org,name==='foreign'?f.foreign:f.chapter,name==='foreign'?f.people.foreignCoordinator.id:f.people.coordinator.id,name==='foreign'?f.people.foreignSteward.id:f.people.admin.id])).rows[0].id;
     }
     await scope();
-    expect((await one("select to_jsonb(public.casework_grant_access($1,$2,'Fictional authorized review')) v",[cases.a,f.people.coordinator.id])).case_id).toBe(cases.a);
-    await denied("select public.casework_grant_access($1,$2,'Fictional unauthorized review')",[cases.b,f.people.coordinator.id]);
-    await denied("select public.casework_grant_access($1,$2,'Fictional unauthorized review')",[cases.foreign,f.people.coordinator.id]);
+    // #15200: granting access is a grievance coordinator
+    // action, so the unit steward's own case refuses by name, and the cases out
+    // of the steward's scope still read as not there.
+    expect(await denied("select public.casework_grant_access($1,$2,'Fictional authorized review')",[cases.a,f.people.coordinator.id])).toMatchObject({code:'42501',detail:'casework_access_coordinator_only'});
+    expect((await denied("select public.casework_grant_access($1,$2,'Fictional unauthorized review')",[cases.b,f.people.coordinator.id])).detail).not.toBe('casework_access_coordinator_only');
+    expect((await denied("select public.casework_grant_access($1,$2,'Fictional unauthorized review')",[cases.foreign,f.people.coordinator.id])).detail).not.toBe('casework_access_coordinator_only');
     const rows=(await db.query('select id from public.casework_management_entries where id=any($1::uuid[])',[Object.values(entries)])).rows;
     expect(rows.map(row=>row.id)).toEqual([entries.a]);
     expect((await one("select to_jsonb(public.casework_add_management_addendum($1,'Own unit note')) v",[entries.a])).entry_id).toBe(entries.a);
@@ -710,39 +713,28 @@ live('unit steward access stays per member on an owned database',()=>{
       await denied('select public.casework_revoke_access($1)',[grants[name]]);
       await denied("select public.create_chapter_task_from_source('case',$1)",[cases[name]]);
     }
-    expect((await one('select to_jsonb(public.casework_revoke_access($1)) v',[grants.a])).revoked_at).toBeTruthy();
+    // #15200: revoking is a grievance coordinator action as well.
+    expect(await denied('select public.casework_revoke_access($1)',[grants.a])).toMatchObject({code:'42501',detail:'casework_access_coordinator_only'});
     expect((await one("select public.create_chapter_task_from_source('case',$1) v",[cases.a])).attachment.source_id).toBe(cases.a);
     expect((await one('select to_jsonb(public.casework_save_intake_draft(null,$1,$2,$3,$4::jsonb,0)) v',[f.chapter,f.people.a.id,cases.a,JSON.stringify({note:'Own case'})])).case_id).toBe(cases.a);
     await denied('select public.casework_save_intake_draft(null,$1,$2,$3,$4::jsonb,0)',[f.chapter,f.people.a.id,cases.b,JSON.stringify({note:'Other unit case'})]);
   });
 
-  it('counts civic residences only within the unit and preserves the minimum cohort',async()=>{
-    const geoA='test-'+randomUUID(),geoB='test-'+randomUUID();
-    await db.query("insert into public.civic_places(geoid,kind,name,state,source,retrieved_at) values($1,'place','Fictional A town','MA','fictional regression',now()),($2,'place','Fictional B town','MA','fictional regression',now())",[geoA,geoB]);
-    for(const name of ['a','a2','a3','b','b2','b3','foreign']){
-      await db.query('insert into public.civic_user_places(user_id,geoid,resolved_at) values($1,$2,now())',[f.people[name].id,name.startsWith('b')?geoB:geoA]);
-    }
+  it('refuses Civic management even to an assigned unit steward (decision 3B)',async()=>{
     await scope();
-    expect(await one('select public.civic_is_org_officer($1) v',[f.chapter])).toBe(true);
-    const rows=(await db.query('select * from public.civic_member_place_counts($1)',[f.chapter])).rows;
-    expect(rows.map(row=>row.geoid)).toEqual([geoA]);
-    expect(Number(rows[0].members)).toBe(3);
+    expect(await one('select public.civic_is_org_officer($1) v',[f.chapter])).toBe(false);
+    await denied('select * from public.civic_member_place_counts($1)',[f.chapter]);
     await denied('select * from public.civic_member_place_counts($1)',[f.foreign]);
-    await owner();
-    await db.query('delete from public.civic_user_places where user_id=$1',[f.people.a3.id]);
-    await as('steward');
-    expect((await db.query('select * from public.civic_member_place_counts($1)',[f.chapter])).rows).toEqual([]);
   });
 
-  it('counts civic campaign participation only for visible members',async()=>{
+  it('reserves Civic campaign participation counts for officers',async()=>{
     const campaign=randomUUID();
     await db.query("insert into public.civic_campaigns(id,org_id,title,topic,status,created_by) values($1,$2,'Fictional campaign','Fictional issue','active',$3)",[campaign,f.chapter,f.people.steward.id]);
     for(const name of ['a','b','foreign']){
       await db.query("insert into public.civic_member_messages(campaign_id,user_id,official_key,official_name,office,channel,status) values($1,$2,$3,'Fictional official','Fictional office','letter','sent')",[campaign,f.people[name].id,'test-official-'+name]);
     }
     await scope();
-    const rows=(await db.query('select * from public.civic_campaign_stats_for_org($1)',[f.chapter])).rows;
-    expect(rows).toEqual([{campaign_id:campaign,messages_sent:'1',messages_drafted:'0',members_participating:'1',officials_contacted:'1'}]);
+    await denied('select * from public.civic_campaign_stats_for_org($1)',[f.chapter]);
     await denied('select * from public.civic_campaign_stats_for_org($1)',[f.foreign]);
     await as('admin');
     expect((await db.query('select * from public.civic_campaign_stats_for_org($1)',[f.chapter])).rows[0].messages_sent).toBe('2');

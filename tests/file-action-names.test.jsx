@@ -38,6 +38,7 @@ describe.each(["en", "es"])("per-file action names in %s", (lang) => {
     const onOpenCaseFile = vi.fn().mockRejectedValue(stale());
     render(<LanguageProvider lang={lang}><CasesView data={{ cases: [caseRow] }} onOpenCaseFile={onOpenCaseFile} onRemoveCaseFile={vi.fn()} onRecheckCaseFile={vi.fn()} /></LanguageProvider>);
     fireEvent.click(screen.getByRole("button", { name: /Tamarack agenda/ }));
+    fireEvent.click(screen.getByRole("tab", { name: t("mcases.tabEvidence") }));
     const view = within(screen.getByRole("dialog"));
     for (const file of files) {
       expect(view.getByRole("button", { name: `${t("cases.removeDocument")}: ${file.filename}` })).toBeInTheDocument();

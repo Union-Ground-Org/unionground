@@ -1,8 +1,8 @@
 import { learningContentCatalogueSpanish } from "./locales/es/namespaces/learningContent.js";
-// Governed quotes and mini-lessons (REQ-UG-QUOTES-MINI-LESSONS-20260928):
+// Governed quotes and mini-lessons:
 // the chrome for the web Home card, the Learn library and the authorized
 // editor. A namespace chunk like connectionSuggestions.js, resolved through
-// the same lookup() the barrel's t() uses, so a native screen can reach these
+// the same lookup the barrel's t uses, so a native screen can reach these
 // labels without the whole web catalogue. Content itself never falls back
 // between languages; only this chrome resolves es -> en -> key.
 import { lookup } from "./runtime.js";
@@ -87,6 +87,7 @@ export const learningContentCatalogue = {
     "learningContent.settings.choicesMore": "Load more items",
     "learningContent.settings.platformSelection": "The platform library uses the default flag on each item instead of a selection.",
     "learningContent.settings.tooMany": "Select up to {limit} items.",
+    "learningContent.settings.noChanges": "Change a setting before saving.",
     "learningContent.settings.save": "Save module settings",
     "learningContent.settings.saving": "Saving…",
     "learningContent.settings.saved": "Module settings saved.",
@@ -151,6 +152,7 @@ export const learningContentCatalogue = {
     "learningContent.editor.direction": "Editorial direction",
     "learningContent.editor.directionHint": "Your editorial intent only. Never include worker names, issues or other private information.",
     "learningContent.editor.isDefault": "Show to every organization by default",
+    "learningContent.editor.noChanges": "Edit the draft before saving it again.",
     "learningContent.editor.count": "{count} / {limit}",
     "learningContent.editor.save": "Save draft",
     "learningContent.editor.saving": "Saving…",
@@ -188,7 +190,6 @@ export const learningContentCatalogue = {
     "learningContent.publish.checkMissing": "Missing",
     "learningContent.publish.startsAt": "Start",
     "learningContent.publish.endsAt": "End (optional)",
-    "learningContent.publish.timeZone": "Enter schedule dates in this device's time zone ({timezone}). Publication dates and history use Eastern time (ET).",
     "learningContent.publish.publishNow": "Publish now",
     "learningContent.publish.schedule": "Schedule",
     "learningContent.publish.withdraw": "Withdraw",
@@ -244,4 +245,8 @@ export function learningContentT(lang, key, vars) {
 }
 
 // A translator bound to one language, for components that pass it down.
-export const learningContentCopy = (lang = "en") => (key, vars) => learningContentT(lang, `learningContent.${key}`, vars);
+export const learningContentCopy = (lang = "en", organizationTranslate = null) => (key, vars) => (
+  organizationTranslate
+    ? organizationTranslate(`learningContent.${key}`, vars)
+    : learningContentT(lang, `learningContent.${key}`, vars)
+);

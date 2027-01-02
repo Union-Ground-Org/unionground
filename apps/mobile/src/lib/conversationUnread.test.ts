@@ -180,7 +180,7 @@ describe('createConversationUnreadPoller', () => {
     // Single-flight regression: with intervalMs below the load latency the
     // interval must skip ticks while one load is in flight instead of
     // starting overlapping requests whose last-write-wins would starve the
-    // badge (the Codex round-4 seq guard rejected every response here).
+    // badge (an earlier sequence guard rejected every response here).
     let pending = 0;
     let maxPending = 0;
     let latest: MemberConversation[] = [stewardConversation('direct-1', 1, 'First reply.')];
@@ -362,7 +362,7 @@ describe('conversation unread poll wiring', () => {
     expect(provider).toContain('conversationUnreadStore.reset()');
     expect(tabs).toContain('useSyncExternalStore(conversationUnreadStore.subscribe, conversationUnreadStore.getVersion)');
     expect(tabs).toContain("mode === 'authenticated'");
-    expect(tabs).toContain('nativeInboxUnreadItemCount(conversations, channels)');
+    expect(tabs).toContain('nativeInboxUnreadItemCount(conversations, channels, peers.items)');
   });
 
   it('acknowledges the read in the open thread reconcile path, not only on initial load', () => {
@@ -384,7 +384,7 @@ describe('conversation unread poll wiring', () => {
     expect(reconcileBody).toMatch(/try \{\s*await markConversationRead\(writer, userID, id\);\s*\} catch \{\s*return;\s*\}/);
     // A null reload (conversation deleted or hidden by RLS) clears the thread.
     expect(reconcileThreadResult(null)).toBe('clear');
-    expect(reconcileBody).toContain("if (reconcileThreadResult(next) === 'clear' || !next) { retireAuthoring(); setThread(null); return; }");
+    expect(reconcileBody).toContain("if (reconcileThreadResult(next) === 'clear' || !next) { keepDraft(); retireAuthoring(); setThread(null); return; }");
     // The initial-load branch keeps its acknowledgement.
     expect(thread).toContain('if (nextThread?.conversation.unreadCount && !nextThread.readerIsStaff)');
   });
@@ -461,7 +461,7 @@ it('rejects a policy-disconnected response before it can restore revoked counts'
   expect(conversationUnreadStore.conversations()).toBeNull();
 });
 
-// G7-7900: a Steward Direct refusal that lands while a summary load awaits
+// A Steward Direct refusal that lands while a summary load awaits
 // means the load began before it; its rows are not published.
 it('does not publish a load that began before a Committee Direct refusal', async () => {
   conversationUnreadStore.reset();
@@ -485,7 +485,7 @@ it('does not publish a load that began before a Committee Direct refusal', async
   expect(onPublished).toHaveBeenCalledWith([]);
 });
 
-// G4-7900: the load's own read met the refusal and moved the epoch. Its empty
+// The load's own read met the refusal and moved the epoch. Its empty
 // page is still published, so the refused rows leave the screen.
 it('publishes the empty page of a load that met the refusal itself', async () => {
   conversationUnreadStore.reset();

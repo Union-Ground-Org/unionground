@@ -1,0 +1,7 @@
+export type CaseHandoffErrors = Record<'load' | 'save' | 'case_handoff_unavailable' | 'case_handoff_blocked' | 'case_handoff_receiver' | 'case_handoff_pending' | 'case_handoff_changed' | 'case_handoff_note' | 'case_handoff_limit' | 'case_handoff_scope' | 'practice', string>;
+export type CaseHandoffWords = Record<'title' | 'stays' | 'open' | 'close' | 'to' | 'choose' | 'load' | 'loadOne' | 'note' | 'noteHelp' | 'noteLeft' | 'reminders' | 'remindersHelp' | 'offer' | 'pickFirst' | 'nobody' | 'restricted' | 'pending' | 'pendingStaff' | 'someone' | 'takeBack' | 'notes' | 'noteFrom' | 'noteFromGone' | 'formerSteward' | 'offersTitle' | 'offersHelp' | 'offerFrom' | 'kind' | 'step' | 'due' | 'noDue' | 'accept' | 'decline' | 'accepted' | 'openCase' | 'declined' | 'offered' | 'takenBack' | 'working' | 'ownLoad' | 'ownLoadOne' | 'loadOverdue' | 'loadAverage' | 'loadHigh' | 'retry' | 'refresh', string> & { errors: CaseHandoffErrors };
+export declare const CASE_HANDOFF_WORDS: Readonly<Record<'en' | 'es', CaseHandoffWords>>;
+export function caseHandoffWords(language: string): CaseHandoffWords;
+export function handoffProblem(words: CaseHandoffWords, code: string): string;
+export function fillHandoffWords(text: string, values: Record<string, string | number>): string;
+export function ownLoadLine(words: CaseHandoffWords, load: { open: number; overdue: number; average: number | null }, locale: string): string;

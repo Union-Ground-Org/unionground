@@ -178,7 +178,7 @@ live("operator-verified union office bindings on a disposable database", () => {
     await db.query("update public.chapter_union_org_bindings set verified_by = $2 where chapter_id = $1", [CHAPTER, ID.revoked]);
     expect((await mine()).map((row) => row.verifiedBy)).toEqual([ID.revoked]);
 
-    const reopen = (operator) => service("select public.reopen_chapter_union_org_binding($1,$2,$3,'Owner ruling: decide again') data", [CHAPTER, OFFICE, operator]);
+    const reopen = (operator) => service("select public.reopen_chapter_union_org_binding($1,$2,$3,'Decide again') data", [CHAPTER, OFFICE, operator]);
     for (const nonOperator of [ID.admin, ID.revoked]) {
       await expect(reopen(nonOperator)).rejects.toMatchObject({ code: "42501", message: "platform operator required" });
     }

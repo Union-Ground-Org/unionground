@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnnouncementApi } from '../../../../src/features/platformAnnouncements/api.js';
+import { announcementCopy } from '../../../../src/features/platformAnnouncements/copy.js';
 
 // Execute real native callbacks and the shared memory reader; only native
 // host primitives, navigation focus and the RPC transport are substituted.
@@ -27,12 +28,17 @@ const host = vi.hoisted(() => {
   };
 });
 vi.mock('react',async original=>({...await original<typeof React>(),useState:host.useState,useRef:host.useRef,useCallback:host.useCallback,useEffect:host.useEffect}));
-vi.mock('react-native',()=>({View:'View',AppState:{addEventListener:(_kind:string,fn:(state:string)=>void)=>{host.appState=fn;return {remove:()=>{host.appState=null;}};}}}));
+vi.mock('react-native',()=>({View:'View',Pressable:'Pressable',StyleSheet:{create:(styles: unknown)=>styles},AppState:{addEventListener:(_kind:string,fn:(state:string)=>void)=>{host.appState=fn;return {remove:()=>{host.appState=null;}};}}}));
+vi.mock('@expo/vector-icons',()=>({Ionicons:'Ionicons'}));
 vi.mock('expo-router',()=>({useFocusEffect:(fn:()=>void|(()=>void))=>host.useEffect(()=>{const cleanup=fn();host.focusCleanup=cleanup||null;const blur=()=>{host.focusCleanups.delete(blur);cleanup?.();};host.focusCleanups.add(blur);return()=>{if(host.focusCleanups.has(blur))blur();host.focusCleanup=null;};},[fn])}));
+vi.mock('./HomeAccountButton', () => ({ HomeAccountButton: 'Button' }));
 vi.mock('../components/ui',()=>({Body:'Body',Button:'Button',Card:'Card',Heading:'Heading',Notice:'Notice'}));
+vi.mock('../components/Text',()=>({Text:'Text'}));
+vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../services/supabase',()=>({createCapturedSessionRpcClient:vi.fn()}));
 vi.mock('../state/AppProvider',()=>({useApp:()=>host.app}));
 import { NativeAnnouncementFollow, NativeAnnouncementReader, NativeAnnouncementToggle } from './NativePlatformAnnouncements';
+import palette from '../theme/palette.json';
 
 type Node = React.ReactElement<Record<string,unknown>>;
 function nodes(value:unknown):Node[] {
@@ -46,7 +52,7 @@ function text(value:unknown):string {
   return React.isValidElement<Record<string,unknown>>(value)?text(value.props.children):'';
 }
 function press(tree:unknown,label:string) {
-  const button=nodes(tree).find(node=>node.type==='Button'&&node.props.label===label);
+  const button=nodes(tree).find(node=>(node.type==='Button'&&node.props.label===label)||(node.type==='Pressable'&&node.props.accessibilityLabel===label));
   expect(button, label).toBeDefined();
   (button?.props.onPress as ()=>void)();
 }
@@ -55,14 +61,29 @@ const item={id:'a',announcementId:'p',revision:1,title:'Product update',body:'Pl
 function api():AnnouncementApi {
   return {feed:vi.fn().mockResolvedValue({items:[item],generation:1,hidden:false}),preference:vi.fn().mockResolvedValue({hidden:true}),settings:vi.fn().mockResolvedValue({enabled:false,generation:0,consentVersion:'platform-updates-v1',platformOrganizationId:null}),follow:vi.fn().mockResolvedValue({enabled:true,generation:1,consentVersion:'platform-updates-v1',platformOrganizationId:'platform'})};
 }
-afterEach(()=>host.reset());
+afterEach(()=>{ host.reset(); host.app = {}; });
 describe('native private platform announcements',()=>{
+  it('requests Spanish updates and keeps the supplied article text', async () => {
+    host.app = { memberLanguage: 'es' };
+    const transport = api();
+    vi.mocked(transport.feed).mockResolvedValue({ items: [{ ...item, title: 'Una actualización', publishedAt: '2026-01-05T15:00:00Z' }], generation: 1, hidden: false });
+    const render = () => { host.begin(); const tree = NativeAnnouncementReader({ api: transport }); host.flush(); return tree; };
+    render();
+    await settle();
+    const reader = text(render());
+    expect.soft(transport.feed).toHaveBeenCalledWith('es', null);
+    expect.soft(reader).toContain(announcementCopy('es').title);
+    expect.soft(reader).toContain(announcementCopy('es').notice);
+    expect.soft(reader).toContain('Una actualización');
+    expect.soft(reader).toContain('5\u00a0ene\u00a02026, 10:00\u00a0a.\u00a0m.\u00a0EST');
+    expect(reader).toContain(item.body);
+  });
   it('keeps the updates toggle usable when the dashboard member is absent',()=>{
     const session={user:{id:'member'},access_token:`header.${btoa(JSON.stringify({session_id:'session'}))}.signature`};
     for(const dashboard of [undefined,null,{}, {member:null}]) {
       host.app={mode:'authenticated',session,organizationID:'organization',dashboard};host.begin();
       const tree=NativeAnnouncementToggle({query:''});
-      expect(nodes(tree).some(node=>node.type==='Button'&&node.props.label==='Union Ground updates')).toBe(true);
+      expect(nodes(tree).some(node=>node.type==='Pressable'&&node.props.accessibilityLabel==='Union Ground updates')).toBe(true);
     }
   });
   it('offers the updates toggle only when its actual reader can render',()=>{
@@ -73,7 +94,9 @@ describe('native private platform announcements',()=>{
     }
     host.app=live;host.begin();expect(NativeAnnouncementToggle({query:'search'})).toBeNull();
     host.begin();let tree=NativeAnnouncementToggle({query:''});press(tree,'Union Ground updates');
-    host.begin();tree=NativeAnnouncementToggle({query:''});expect(nodes(tree).some(node=>node.type==='Button'&&node.props.label==='Close product updates')).toBe(true);
+    host.begin();tree=NativeAnnouncementToggle({query:''});
+    const expandedToggle = nodes(tree).find(node => node.type === 'Pressable' && node.props.accessibilityLabel === 'Union Ground updates');
+    expect(expandedToggle).toMatchObject({ props: { accessibilityState: { expanded: true } } });
   });
   it('reads plain authorized content in English and clears memory on background',async()=>{
     const transport=api();
@@ -105,6 +128,16 @@ describe('native private platform announcements',()=>{
     activate?.('active');await settle();
     expect(transport.feed).toHaveBeenCalledTimes(calls);
     expect(host.appState).toBeNull();
+  });
+  // #12824 (ios-admin-167, android-admin-096): the follow card is the
+  // administrator's own control, so it does not send them to "your administrator".
+  it('tells the administrator on the follow card that they can stop following',async()=>{
+    const transport=api();
+    const render=()=>{host.begin();const tree=NativeAnnouncementFollow({api:transport});host.flush();return tree;};
+    render();await settle();
+    const shown=text(render());
+    expect(shown).toContain('You can stop following at any time.');
+    expect(shown).not.toMatch(/Your (?:administrator|Admin) can stop following/u);
   });
   it('follows with the displayed token and confirms revoke for everyone',async()=>{
     const transport=api();
@@ -193,7 +226,7 @@ describe('native private platform announcements',()=>{
     finishRead({enabled:false,generation:0,consentVersion:'platform-updates-v1',platformOrganizationId:null});await settle();
     expect(text(render())).not.toContain('Updates are unavailable. Refresh to try again.');
   });
-  // Round 1 r1s1 of #9391: the server's generation only grows (a follow makes
+  // #9391: the server's generation only grows (a follow makes
   // it odd, a revoke the next even number), so a settings answer older than
   // the one on screen is stale wherever it comes from. Administrator A's
   // follow (generation 1) is delayed; administrator B revokes (generation 2)

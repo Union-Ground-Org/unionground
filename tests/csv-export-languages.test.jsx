@@ -36,7 +36,7 @@ describe.each(["en", "es"])("%s CSV download language", (lang) => {
   it("writes report headings in the reader language with unchanged authored report text", async () => {
     const blobs = downloads();
     // No points card in this edition: the actions card carries the authored value.
-    const data = { member: { initials: "TF" }, rewards: { actionsYtd: prose }, reportPreferences: {
+    const data = { member: { initials: "TF" }, metrics: { tasksDone: 1 }, rewards: { actionsYtd: prose }, reportPreferences: {
       order: ["actions"], hidden: ["streak"], custom: [],
     } };
     render(<LanguageProvider lang={lang}><NumbersView data={data} /></LanguageProvider>);
@@ -70,7 +70,7 @@ describe.each(["en", "es"])("%s CSV download language", (lang) => {
   it("writes only the selected case rows with localized canonical states and stable date-only values", async () => {
     const blobs = downloads();
     const rows = [
-      { id: "one", reference: "TM-1", memberName: prose, title: prose, step: "Step 3", status: "active", deadline: "2026-07-06" },
+      { id: "one", reference: "TM-1", memberName: prose, title: prose, caseType: "Discipline", step: "Step 3", status: "active", deadline: "2026-07-06" },
       { id: "two", reference: "TM-2", memberName: "Tamarack", title: "Filed", step: "Closed", status: "resolved", deadline: "" },
       { id: "three", reference: "TM-3", title: "Authored", step: "Custom phase", status: "custom-status" },
     ];
@@ -78,13 +78,13 @@ describe.each(["en", "es"])("%s CSV download language", (lang) => {
     downloadCaseCsv(rows, CASE_EXPORT_COLUMNS, translate, { prefix: "tamarack" });
     expect(blobs).toHaveLength(1);
     const parsed = writtenRows(await blobs[0].text(), lang, "cases");
-    expect(parsed[0]).toEqual(lang === "es" ? ["Referencia", "Trabajador", "Título", "Vence", "Estado"] : ["Reference", "Worker", "Title", "Due", "Status"]);
+    expect(parsed[0]).toEqual(lang === "es" ? ["Referencia", "Trabajador", "Título", "Tipo de asunto", "Vence", "Estado"] : ["Reference", "Worker", "Title", "Issue type", "Due", "Status"]);
     expect(parsed.slice(1).map((row) => row[0])).toEqual(["TM-1", "TM-2", "TM-3"]);
-    expect(parsed[1]).toEqual(["TM-1", prose, prose, "2026-07-06", lang === "es" ? "Activo" : "active"]);
-    expect(parsed[2][3]).toBe("");
-    expect(parsed[2][4]).toBe(lang === "es" ? "Resuelto" : "resolved");
-    expect(parsed[3][3]).toBe("");
-    expect(parsed[3][4]).toBe("custom-status");
+    expect(parsed[1]).toEqual(["TM-1", prose, prose, lang === "es" ? "Disciplina" : "Discipline", "2026-07-06", lang === "es" ? "Activo" : "active"]);
+    expect(parsed[2][4]).toBe("");
+    expect(parsed[2][5]).toBe(lang === "es" ? "Resuelto" : "resolved");
+    expect(parsed[3][4]).toBe("");
+    expect(parsed[3][5]).toBe("custom-status");
     expect(rows).toEqual(snapshot);
   });
 });

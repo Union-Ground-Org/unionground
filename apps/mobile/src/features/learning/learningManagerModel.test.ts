@@ -62,28 +62,51 @@ describe('switch and selection drafts', () => {
 });
 
 describe('publication input', () => {
-  it('opens a schedule on tomorrow at 9:00 local time', () => {
-    expect(defaultLearningWindowInput(new Date(2026, 11, 31, 22, 0))).toEqual({ startDate: '2027-01-01', startTime: '09:00', endDate: '', endTime: '' });
+  it('opens a schedule on tomorrow at 9:00 on the group clock, whatever day the phone is on', () => {
+    const now = new Date('2027-01-01T03:00:00Z');
+    expect(defaultLearningWindowInput(now, 'America/New_York')).toEqual({ startDate: '2027-01-01', startTime: '09:00', endDate: '', endTime: '' });
+    expect(defaultLearningWindowInput(now, 'Asia/Tokyo').startDate).toBe('2027-01-02');
   });
 
   it('needs a start only for a schedule and both halves of any end', () => {
+    const zone = 'America/New_York';
     const input = { startDate: '2026-10-01', startTime: '09:00', endDate: '', endTime: '' };
-    expect(parseLearningWindowInput('schedule', input)).toMatchObject({ ok: true, endsAt: null });
-    expect(parseLearningWindowInput('schedule', { ...input, startTime: '' })).toEqual({ ok: false, field: 'starts_at' });
-    expect(parseLearningWindowInput('publish', { ...input, startDate: 'never' })).toEqual({ ok: true, startsAt: null, endsAt: null });
-    expect(parseLearningWindowInput('publish', { ...input, endDate: '2026-10-02' })).toEqual({ ok: false, field: 'ends_at' });
-    expect(parseLearningWindowInput('withdraw', { ...input, endDate: 'x', endTime: 'y' })).toEqual({ ok: true, startsAt: null, endsAt: null });
+    expect(parseLearningWindowInput('schedule', input, zone)).toMatchObject({ ok: true, endsAt: null });
+    expect(parseLearningWindowInput('schedule', { ...input, startTime: '' }, zone)).toEqual({ ok: false, field: 'starts_at' });
+    expect(parseLearningWindowInput('publish', { ...input, startDate: 'never' }, zone)).toEqual({ ok: true, startsAt: null, endsAt: null });
+    expect(parseLearningWindowInput('publish', { ...input, endDate: '2026-10-02' }, zone)).toEqual({ ok: false, field: 'ends_at' });
+    expect(parseLearningWindowInput('withdraw', { ...input, endDate: 'x', endTime: 'y' }, zone)).toEqual({ ok: true, startsAt: null, endsAt: null });
   });
+
+  it.each<[string, string, string, string]>([
+    ['2026-10-01', '09:30', 'America/New_York', '2026-10-01T13:30:00.000Z'],
+    [' 2026-10-01 ', '9:05', 'Asia/Tokyo', '2026-10-01T00:05:00.000Z'],
+    // 1:30 comes twice this night: the second one, as the database reads it.
+    ['2026-11-01', '01:30', 'America/New_York', '2026-11-01T06:30:00.000Z'],
+    // No such day, hour or form, and an hour that only this clock skips.
+    ['2026-02-31', '09:00', 'America/New_York', 'starts_at'],
+    ['2026-13-01', '09:00', 'America/New_York', 'starts_at'],
+    ['2026-10-01', '24:00', 'America/New_York', 'starts_at'],
+    ['10/01/2026', '09:00', 'America/New_York', 'starts_at'],
+    ['2026-10-01', '9am', 'America/New_York', 'starts_at'],
+    ['2026-10-01', ':30', 'America/New_York', 'starts_at'],
+    ['2027-03-14', '02:30', 'America/New_York', 'starts_at'],
+    ['2027-03-14', '02:30', 'America/Phoenix', '2027-03-14T09:30:00.000Z'],
+  ])('reads %s %s on the clock of %s as %s', (startDate, startTime, zone, expected) => {
+    const parsed = parseLearningWindowInput('schedule', { startDate, startTime, endDate: '', endTime: '' }, zone);
+    expect(parsed.ok ? parsed.startsAt?.toISOString() : parsed.field).toBe(expected);
+  });
+
 });
 
 describe('presentation', () => {
   it('maps every status onto the shared status ramp', () => {
-    expect(['draft', 'published', 'scheduled', 'withdrawn'].map((status) => learningStatusState(status as LearningItem['status']))).toEqual(['attention', 'active', 'queued', 'done']);
+    expect(['draft', 'published', 'scheduled', 'withdrawn'].map((status) => learningStatusState(status as LearningItem['status']))).toEqual(['queued', 'done', 'queued', 'done']);
   });
 
   it('formats server microsecond timestamps in the worker language', () => {
-    expect(formatLearningMoment('2026-09-28T23:30:00.123456+00:00', 'en')).toMatch(/2026/);
-    expect(formatLearningMoment('2026-09-28T23:30:00.123456+00:00', 'en')).not.toContain('123456');
+    expect(formatLearningMoment('2026-09-28T23:30:00.123456+00:00', 'en', 'America/Los_Angeles')).toBe('Sep 28, 2026, 4:30 PM PDT');
+    expect(formatLearningMoment('2026-09-28T23:30:00.123456+00:00', 'es', 'America/Los_Angeles')).toBe('28 sept 2026, 4:30 p. m. PDT');
     expect(formatLearningMoment('not a time', 'es')).toBe('not a time');
   });
 

@@ -1,4 +1,5 @@
 import { t } from "../../lib/i18n.js";
+import { roleName } from "../../lib/roleNames.js";
 
 export const ACCESS_VIEW_STATES = Object.freeze([
   "empty",
@@ -15,6 +16,10 @@ const ACTION_KEYS = Object.freeze({
   viewed_case: "accessHistory.action.viewed_case",
   updated_profile: "accessHistory.action.updated_profile",
   updated_case: "accessHistory.action.updated_case",
+  viewed_form: "accessHistory.action.viewed_form",
+  opened_case_file: "accessHistory.action.opened_case_file",
+  opened_form_file: "accessHistory.action.opened_form_file",
+  opened_pay_proof_file: "accessHistory.action.opened_pay_proof_file",
   granted_role: "accessHistory.action.granted_role",
   revoked_role: "accessHistory.action.revoked_role",
 });
@@ -26,9 +31,34 @@ const SELF_ACTION_KEYS = Object.freeze({
   revoked_role: "accessHistory.action.revoked_role_self",
 });
 
+// A role change names the role, the place and the region. An entry
+// that names no role (an older database) keeps the general wording above.
+const NAMED_ACTION_KEYS = Object.freeze({
+  granted_role: ["accessHistory.action.granted_role_named", "accessHistory.action.granted_role_named_self"],
+  revoked_role: ["accessHistory.action.revoked_role_named", "accessHistory.action.revoked_role_named_self"],
+  granted_region: ["accessHistory.action.granted_region", "accessHistory.action.granted_region_self"],
+  revoked_region: ["accessHistory.action.revoked_region", "accessHistory.action.revoked_region_self"],
+});
+
+function namedLabel(lang, event) {
+  const role = roleName(event.role, lang);
+  const keys = NAMED_ACTION_KEYS[event.action];
+  if (!keys || !role || !event.place) return null;
+  const vars = { role, place: event.place, region: event.region || copy(lang, "accessHistory.regionGone") };
+  return event.actorIsSelf ? copy(lang, keys[1], vars) : `${event.actorLabel} ${copy(lang, keys[0], vars)}`;
+}
+
+// "staff" is what the database sends in place of a name it does not have. For
+// somebody without a role in the case's union that word would be wrong.
+function actorName(lang, event) {
+  return event.byCaseAccess && event.actorLabel === "staff" ? copy(lang, "accessHistory.actor.caseAccess") : event.actorLabel;
+}
+
 function eventLabel(lang, event) {
+  const named = namedLabel(lang, event);
+  if (named) return named;
   if (event.actorIsSelf && SELF_ACTION_KEYS[event.action]) return copy(lang, SELF_ACTION_KEYS[event.action]);
-  return `${event.actorLabel} ${ACTION_KEYS[event.action] ? copy(lang, ACTION_KEYS[event.action]) : event.action}`;
+  return `${actorName(lang, event)} ${ACTION_KEYS[event.action] ? copy(lang, ACTION_KEYS[event.action]) : event.action}`;
 }
 
 const FAILURE_KEYS = Object.freeze({

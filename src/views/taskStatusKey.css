@@ -1,0 +1,54 @@
+/* A colour
+   that carries a task status has a key and a word. Loaded with the calendar and
+   the board, so the first-paint sheet is unchanged. Each swatch and status word
+   takes its status's own fill and ink pair (--kan-<status>-s1, --kan-<status>-ink),
+   the pairs the chips already use. */
+ul.task-status-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--kan-line);
+  list-style: none;
+  color: var(--sg-color-sec, var(--muted-foreground));
+  font-size: 12px;
+  font-weight: 600;
+}
+ul.task-status-key > li { display: inline-flex; align-items: center; gap: 6px; }
+span.task-status-key__swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+span.task-status-word { font-weight: 700; }
+span.task-status-word::before { content: "·"; margin-inline-end: 4px; font-weight: 400; }
+span.task-status-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+span.task-status-chip[data-status="backlog"] { background: var(--kan-backlog-s1); color: var(--kan-backlog-ink); }
+span.task-status-chip[data-status="to_do"] { background: var(--kan-to_do-s1); color: var(--kan-to_do-ink); }
+span.task-status-chip[data-status="in_progress"] { background: var(--kan-in_progress-s1); color: var(--kan-in_progress-ink); }
+span.task-status-chip[data-status="needs_review"] { background: var(--kan-needs_review-s1); color: var(--kan-needs_review-ink); }
+span.task-status-chip[data-status="done"] { background: var(--kan-done-s1); color: var(--kan-done-ink); }
+span.task-status-key__swatch[data-status="backlog"] { background: var(--kan-backlog-s1); }
+span.task-status-key__swatch[data-status="to_do"] { background: var(--kan-to_do-s1); }
+span.task-status-key__swatch[data-status="in_progress"] { background: var(--kan-in_progress-s1); }
+span.task-status-key__swatch[data-status="needs_review"] { background: var(--kan-needs_review-s1); }
+span.task-status-key__swatch[data-status="done"] { background: var(--kan-done-s1); }
+
+/* Above phone width a compact chip's detail line holds the status
+   word alone (styles.css), so it drops the dot that separates it. */
+@media (min-width: 701px) {
+  .kan-chip--compact span.task-status-word::before { content: none; }
+}

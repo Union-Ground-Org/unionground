@@ -12,11 +12,11 @@ import { CasesView } from "../src/views/CasesView.jsx";
 
 const NO_CHAPTER = { id: "m-1", initials: "IC", chapterId: "" };
 const IN_CHAPTER = { id: "m-1", initials: "IC", chapterId: "c-1" };
-const wrap = (node, lang = "en") => render(<LanguageProvider lang={lang}>{node}</LanguageProvider>);
+const wrap = (node, lang = "en", labelOverrides) => render(<LanguageProvider lang={lang} labelOverrides={labelOverrides}>{node}</LanguageProvider>);
 
 const voting = (member, { lang, ...extra } = {}) => wrap(<VotingView data={{ planItems: [], ...(member ? { member } : {}) }} onPlanAction={vi.fn()} {...extra} />, lang);
 
-// Grok read of #9682 (P2): the My cases empty state still said "your steward
+// #9682: the My cases empty state still said "your steward
 // walks with you the whole way" with no steward named. no-chapter shows the
 // setup line instead (App passes caseIntakeAvailable only with a chapter).
 describe("My cases empty state with no steward named (#9595)", () => {
@@ -35,18 +35,20 @@ describe("My cases empty state with no steward named (#9595)", () => {
 
   it("says how filing works without promising a steward, in both languages", () => {
     const view = cases("none", "en");
-    expect(screen.getByText("If something's wrong at work, filing takes 5 minutes. With no committee member named to review it yet, there is no set time for an answer.")).toBeInTheDocument();
+    expect(screen.getByText(/You can still start an issue here\. A Campaign lead with access to the issue can review it\./)).toBeInTheDocument();
     view.unmount();
     cases("only-self", "es");
-    expect(screen.getByText(/no hay un plazo fijo de respuesta/)).toBeInTheDocument();
+    expect(screen.getByText(/con acceso al asunto puede revisarlo\./)).toBeInTheDocument();
   });
 
-  it.each(["named", "paused", "unknown"])("keeps Main's sentence when %s", (presence) => {
+  it.each(["named", "paused", "unknown"])("describes intake as a way to record and follow the case when %s", (presence) => {
     let view = cases(presence, "en");
-    expect(screen.getByText(EN)).toBeInTheDocument();
+    expect(screen.getByText(/record what happened at work and track its progress/)).toBeInTheDocument();
+    expect(screen.queryByText(EN)).not.toBeInTheDocument();
     view.unmount();
     view = cases(presence, "es");
-    expect(screen.getByText(ES)).toBeInTheDocument();
+    expect(screen.getByText(/dejar constancia de lo que pasó en el trabajo y seguir su avance/)).toBeInTheDocument();
+    expect(screen.queryByText(ES)).not.toBeInTheDocument();
     view.unmount();
   });
 });
@@ -74,12 +76,12 @@ describe("Voting with no chapter (#9595 D2-2)", () => {
 
   it("does the same in the alternate layout and in Spanish", () => {
     voting(NO_CHAPTER, { alt: true, desktop: true, lang: "es" });
-    expect(screen.queryByText(/boletas de tu campaña/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/votaciones de tu campaña/)).not.toBeInTheDocument();
     expect(screen.getByText(/tanto de la campaña como de todo el sindicato, se abren para ti cuando estés en una campaña/)).toBeInTheDocument();
-    expect(screen.queryByText(/Votas en las boletas de todo el sindicato/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Votas en las votaciones de todo el sindicato/)).not.toBeInTheDocument();
   });
 
-  it.each([["in a chapter", IN_CHAPTER], ["not loaded", undefined]])("keeps Main's rule when the member is %s", (_label, member) => {
+  it.each([["in a campaign", IN_CHAPTER], ["not loaded", undefined]])("keeps Main's rule when the member is %s", (_label, member) => {
     voting(member, { desktop: true });
     expect(screen.getByText("One worker, one vote. You vote in your campaign's ballots.")).toBeInTheDocument();
   });

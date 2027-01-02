@@ -148,7 +148,9 @@ describe("db-contract closes the coverage ratchet after batch 4", () => {
     const entry = contract.functions.find((f) => f.sig.startsWith("public.submit_workload_log("));
     // Includes the later source-pinned case-graph entry block and the
     // workload_daily_limit DETAIL token (20261005170000).
-    expect(entry?.bodyMd5).toBe("2da59264c6d95d1b57fab4478d0058d5");
+    // #8388 keeps the MFA and daily limit guards while reading the scoped award rule.
+    // #9446 Part 5 keeps those guards and counts the day on the group's clock.
+    expect(entry?.bodyMd5).toBe("7b627c466b50ea685c3e8f67b3319189");
   });
 
   it("md5-pins every RPC the four audit batches touched, not just this batch", () => {

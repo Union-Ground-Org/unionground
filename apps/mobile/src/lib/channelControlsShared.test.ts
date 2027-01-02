@@ -59,6 +59,12 @@ describe('pinned threads in the native channel list', () => {
     expect(items.find((item) => item.id === 'pinned')?.meta).toMatch(/^Pinned · /);
   });
 
+  it('names a pin in Spanish without changing the timeline', () => {
+    const rows = buildMessageInbox([], channels, undefined, 'es-US', true);
+    expect(rows[0]?.id).toBe('newest');
+    expect(rows.find((item) => item.pinned)?.meta).toMatch(/^Fijado · /);
+  });
+
   it('ignores pins while the organization switch is off', () => {
     const items = buildMessageInbox([], channels, undefined, 'en-US', false);
     expect(filterMessageInbox(items, 'channel', '').map((item) => item.id)).toEqual(['newest', 'older', 'pinned']);
@@ -82,8 +88,9 @@ describe('K7 compact native message chrome', () => {
   const channel = read('../../app/channel/[id].tsx');
   const inbox = read('../../app/messages.tsx');
   const controls = read('../components/ChannelControls.tsx');
-  it('keeps long thread names out of the Back row and shows the full name below it', () => {
-    expect(channel).toContain('<PinnedHeaderScreen title={t(\'Messages\')}');
+  it('uses the stored channel name in the history capsule beside Back', () => {
+    expect(channel).toContain("<PinnedHeaderScreen title={channelName ?? undefined} screenName={t('Channel')} language={language} historyTitle>");
+    expect(channel).toContain('onScreenName(channelName)');
     expect(channel).toContain('<Heading2 name={channel.name}');
     expect(channel).not.toContain('>#{name}</Text>');
   });
@@ -98,7 +105,8 @@ describe('K7 compact native message chrome', () => {
   });
 
   it('offers mention as a labelled, 48-point icon inside the composer', () => {
-    const composer = channel.slice(channel.indexOf('<View style={[styles.composer,'), channel.indexOf('{sendError ?'));
+    const start = channel.indexOf('<View {...composerReveal.block} style={[styles.composer,');
+    const composer = channel.slice(start, channel.indexOf('{composerReveal.docked ?', start));
     expect(composer).toContain("accessibilityLabel={t('Mention someone')}");
     expect(composer).toContain('name="at-outline"');
     expect(composer).toContain('accessibilityState={{ disabled: sending, expanded: mentionOpen }}');

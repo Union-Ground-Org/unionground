@@ -1,9 +1,11 @@
-import { useLang } from "../../lib/LanguageContext.jsx";
+import { useLang, useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { formatCount } from "../../lib/formatCount.js";
 import "../../lib/i18n/features/caseIntakeStrings.js";
 
-export function CaseTextLimit({ id, count = 0, max, className, pasteHint = false, children }) {
-  const { t, lang } = useLang();
+export function CaseTextLimit({ id, count = 0, max, lang: language, className, pasteHint = false, children }) {
+  const { lang: contextLanguage } = useLang();
+  const lang = language ?? contextLanguage;
+  const t = useOrganizationTranslator(lang);
   const limit = formatCount(max, lang);
   const nearLimit = count >= Math.ceil(max * 0.8);
   return (

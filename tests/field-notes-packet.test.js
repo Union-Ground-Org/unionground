@@ -11,6 +11,8 @@ import { FIELD_NOTES_PACKET_INSTRUCTION, assertMinimizedCompassMessages, buildFi
 import { PACKET_NOTES_CEILING, fieldNotesPacketEnabled, fieldNotesPacketNoteLimit } from "../src/features/compass/fieldNotesPacket.js";
 import { requestFieldNotesPacket } from "../src/lib/guideApi.js";
 import { t as translate } from "../src/lib/i18n.js";
+
+const MESH_MODEL = "gpt-fixture-1";
 // The handler reaches only an approved backend (api/_lib/providerBoundary.js).
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 
@@ -267,12 +269,15 @@ describe("field_notes_packet on /api/guide", () => {
     expect(calls.map((call) => call.name)).not.toContain("reserve_compass_ai_request");
   });
 
-  it("drafts the packet from minimized notes, binds the organization and verifies the citations", async () => {
+  it("drafts the packet from minimized notes and cites only sources for the organization", async () => {
     const capture = {};
+    const bundled = { source_id: "rights:weingarten", kind: "rights", title: "Weingarten", ref: "Organizing rights · Weingarten",
+      snippet: "Use this if management pulls you into a meeting that could lead to discipline." };
     install({
       user: res({ id: "staff-1" }),
       get_compass_field_notes_packet_context: res(envelope()),
-      get_compass_ai_context: res({ organization_id: ORG, data: [source] }),
+      get_compass_ai_context: res({ organization_id: ORG, data: [bundled, source] }),
+      get_organization_regional_formats: res({ country: "MX" }),
       ...governed(),
       [CONNECTOR_URL]: connector(JSON.stringify({ ...DRAFT, citations: [{ marker: "S1", title: "Fabricated source" }, { marker: "S4", title: "Invented" }] }), capture),
     });
@@ -287,6 +292,7 @@ describe("field_notes_packet on /api/guide", () => {
       .toEqual({ p_request_id: reservationId, p_user_id: "staff-1", p_outcome: "answered" });
     expect(calls.find((call) => call.name === "get_compass_field_notes_packet_context").body).toEqual({ p_task_id: TASK, p_note_ids: NOTES });
     expect(JSON.stringify(capture.body.messages)).not.toMatch(/\b(Jane|Mark|Smith|Tuesday)\b/);
+    expect(JSON.stringify(capture.body.messages)).not.toContain(bundled.title);
     // The draft is for review: nothing is written back.
     expect(calls.map((call) => call.name)).not.toContain("save_guide_exchange");
   });
@@ -374,5 +380,19 @@ describe("field_notes_packet on /api/guide", () => {
     await expect(requestFieldNotesPacket({ access_token: "t" }, TASK, NOTES)).rejects.toMatchObject({ code: "feature_disabled" });
     await expect(requestFieldNotesPacket(null, TASK, NOTES)).rejects.toThrow(/session expired/);
     await expect(requestFieldNotesPacket({ access_token: "t" }, TASK, [])).rejects.toThrow(/at least one/);
+  });
+
+  it("maps reservation refusals and a missing mesh credential before retrieval", async () => {
+    const routes = {
+      user: res({ id: "staff-1" }),
+      get_compass_field_notes_packet_context: res(envelope()),
+      resolve_compass_ai_provider: res({ gateway: "ai_connector_gpt", model: MESH_MODEL, api_key: "test-key-test-key-test" }),
+    };
+    install({ ...routes, reserve_compass_ai_request: res({ id: null, cause: "role" }) });
+    expect(await ask({ mode: "field_notes_packet", taskId: TASK, noteIds: NOTES })).toMatchObject({ status: 429, payload: { code: "role_rate_limit" } });
+    vi.stubEnv("MESH_AI_ACCESS_CLIENT_SECRET", "");
+    install({ ...routes });
+    expect(await ask({ mode: "field_notes_packet", taskId: TASK, noteIds: NOTES })).toMatchObject({ status: 503 });
+    expect(calls.map((call) => call.name)).not.toContain("get_compass_ai_context");
   });
 });

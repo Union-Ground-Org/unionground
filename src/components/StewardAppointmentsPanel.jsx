@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Component, Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BusyButton } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { appointmentWindowsError } from "../lib/stewardAvailability.js";
@@ -6,14 +6,25 @@ import { withLoadDeadline } from "../lib/loadDeadline.js";
 import { CalendarDays } from "lucide-react";
 import { Dialog } from "./Dialog.jsx";
 import { QueuePager } from "./QueuePager.jsx";
+import { Chip } from "./Chip.jsx";
+import { appointmentTone } from "../lib/statusTone.js";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { sharedDemoPracticeRefusalKey } from "../lib/rpcErrorText.js";
 import { WorkspaceCardTitle } from "./WorkspacePages.jsx";
-import { dateTimeFormat, localeFor } from "../lib/i18n.js";
+import { countKey, dateTimeFormat, localeFor } from "../lib/i18n.js";
+import { formatCount } from "../lib/formatCount.js";
 import { usePagedQueue } from "../lib/usePagedQueue.js";
+import "./StewardAppointmentsPanel.css";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { useDropForms, useKeptAgain, useKeptForm, useKeptScope } from "../lib/keptDrafts.jsx";
+import { useKeptFields } from "../lib/keptFields.js";
+import { KeptClashes } from "./KeptClashes.jsx";
 import { CALENDAR_OAUTH_AUTHORIZE_URLS } from "../features/calendarFreeBusy/config.js";
+import { formatGroupTimestamp, formatGroupTimestampRange } from "../lib/easternTimestamp.js";
+import { timeZoneChoices, useGroupTimeZones, usePersonTimeZone, zoneChoicesKeeping, zoneForGroup, zonePlaceLabel } from "../lib/groupTimeZones.js";
+import { homeViewerTimeZone } from "../lib/homeFeed.js";
 import { BOOKING_TIME_ZONES } from "../lib/appointmentDetailsApi.js";
-import { formatEasternTimestamp } from "../lib/easternTimestamp.js";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // Steward side of appointments (REQ-UG-STEWARD-APPOINTMENTS-20260801):
 // the desk panel (upcoming + outcomes + no-show count) and the availability
@@ -92,14 +103,19 @@ function minutesToTimeValue(minutes) {
   return `${h}:${m}`;
 }
 
+// A time of day of the weekly hours; the window's Time zone field names its zone.
+function clockText(minutes, lang) {
+  return dateTimeFormat(lang, { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(new Date(minutes * 60_000)); // zone-labelled
+}
+
 function timeValueToMinutes(value) {
   if (!value) return null;
   const [h, m] = String(value).split(":").map(Number);
   return h * 60 + m;
 }
 
-function whenLabel(value, lang) {
-  return formatEasternTimestamp(value, lang, { weekday: "short" })?.text || "";
+function whenLabel(value, lang, timeZone) {
+  return formatGroupTimestamp(value, lang, timeZone, { weekday: "short" })?.text || "";
 }
 
 function localDateKey(value) {
@@ -112,7 +128,12 @@ function addDays(value, days) {
   return next;
 }
 
-const OUTCOME_CHIP = { completed: "cwk-chip--live", no_show: "cwk-chip--new", cancelled: "cwk-chip--rest", confirmed: "cwk-chip--rest" };
+
+// A cancelled booking whose start is still ahead was never held: it is not
+// recent history, so the desk lists it under its own heading.
+function recentIsCancelledAhead(item, now) {
+  return item?.status === "cancelled" && new Date(item.startsAt).getTime() > now;
+}
 
 // The two lists page server-side (sol PR #734 F9) with no search or filter —
 // the params objects stay empty, but each queue needs its own stable identity
@@ -129,22 +150,93 @@ export function appointmentDeskEmptyKey(desk) {
   return desk.schedule?.accepting === false ? "appt.deskEmptyPaused" : "appt.deskEmptyWithHours";
 }
 
-export function StewardAppointmentsPanel({ api, onNotice }) {
+function UpcomingAppointmentActions({ t, pending, onPropose, onCancel, onNotice }) {
+  const cancelRef = useRef(null);
+  const [failure, setFailure] = useState("");
+
+  function cancel() {
+    setFailure("");
+    void onCancel((message) => {
+      if (cancelRef.current) setFailure(message);
+      else onNotice(message);
+    });
+  }
+
+  return (
+    <>
+      <div className="cwk-actions">
+        <button className="cwk-btn cwk-btn--soft" type="button" onClick={onPropose}>
+          {t("appt.proposeTime")}
+        </button>
+        <BusyButton ref={cancelRef} className="cwk-btn cwk-btn--ghost cwk-btn--destructive" type="button" pending={pending} onClick={cancel}>
+          {t("appt.cancel")}
+        </BusyButton>
+      </div>
+      {failure && <p className="mappt-alert" role="alert">{failure}</p>}
+    </>
+  );
+}
+
+function AppointmentOutcomeActions({ t, completing, markingNoShow, onMark, onNotice }) {
+  const actionsRef = useRef(null);
+  const [failure, setFailure] = useState("");
+
+  function mark(outcome) {
+    setFailure("");
+    void onMark(outcome, (message) => {
+      if (actionsRef.current) setFailure(message);
+      else onNotice(message);
+    });
+  }
+
+  return (
+    <>
+      <div className="cwk-actions" ref={actionsRef}>
+        <BusyButton className="cwk-btn cwk-btn--soft" type="button" pending={completing} onClick={() => mark("completed")}>
+          {t("appt.markCompleted")}
+        </BusyButton>
+        <BusyButton className="cwk-btn cwk-btn--ghost" type="button" pending={markingNoShow} onClick={() => mark("no_show")}>
+          {t("appt.markNoShow")}
+        </BusyButton>
+      </div>
+      {failure && <p className="mappt-alert" role="alert">{failure}</p>}
+    </>
+  );
+}
+
+export function StewardAppointmentsPanel({ api, onNotice, chapterId = null }) {
+  const keeper = useKeptScope();
+  const [editorOpen, setEditorOpen] = useDeviceParityState("steward.appointments.editorOpen", false);
+  const [scope, setScope] = useState({ api, chapterId, generation: 0 });
+  if (scope.api !== api || scope.chapterId !== chapterId) {
+    // Retire the loaded desk with its editor. A new editor alone would
+    // initialize from the previous account's hours while the read is pending.
+    setScope({ api, chapterId, generation: scope.generation + 1 });
+    return null;
+  }
+  return <AppointmentsDesk key={`${keeper}:${scope.generation}`} api={api} onNotice={onNotice} chapterId={chapterId}
+    editorOpen={editorOpen} setEditorOpen={setEditorOpen} />;
+}
+
+function AppointmentsDesk({ api, onNotice, chapterId, editorOpen, setEditorOpen }) {
   const { t, lang } = useLang();
+  const zones = useGroupTimeZones()?.zones;
+  const viewerZone = homeViewerTimeZone(zones, chapterId);
+  const owningZone = zoneForGroup(zones, { chapterId });
   const [desk, setDesk] = useState(null);
   const [firstPage, setFirstPage] = useState(null);
   const [error, setError] = useState("");
-  const [editorOpen, setEditorOpen] = useDeviceParityState("steward.appointments.editorOpen", false);
   const setupHeading = useId();
-  // The editor's opener: "Set availability" while no hours exist, then the
-  // Availability bar's button. The first save swaps one for the other, so the
-  // dialog returns focus through this ref, which follows whichever is mounted.
+  const availabilityReceiptId = useId();
   const availabilityButtonRef = useRef(null);
+  const [availabilitySavedFor, setAvailabilitySavedFor] = useState(null);
+  const availabilitySaved = availabilitySavedFor === api;
   const [busyKeys, setBusyKeys] = useState(() => new Set());
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
-  const [rescheduleItem, setRescheduleItem] = useState(null);
+  const [reschedule, setReschedule] = useState(null);
+  const deskRef = useRef(null);
   const loadGeneration = useRef(0);
   const retired = useRef(false);
   // Once the timer fires or the desk loads, this mount has used its early read.
@@ -183,6 +275,8 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
       return false;
     }
   }, [api, t]);
+  // Saved after its page was left: a window reopened on the old hours closes.
+  useKeptAgain("appointments.hours", ({ done }) => { if (done) setEditorOpen(false); return reload(); });
   // A committed schedule the refresh could not confirm still belongs on the
   // desk, or a later reopen would resubmit the previous one over it.
   // The same for committed weekly hours, so the desk's empty line and the
@@ -227,19 +321,19 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
   }, [api, reload]);
 
   // One lock per row action, matching the per-key busy set (record 8435).
-  function run(work, success, busyKey) {
-    return runBusyWrite(busyWriteRef, busyKey, () => runNow(work, success, busyKey));
+  function run(work, success, busyKey, reportFailure = onNotice) {
+    return runBusyWrite(busyWriteRef, busyKey, () => runNow(work, success, busyKey, reportFailure));
   }
 
-  async function runNow(work, success, busyKey) {
+  async function runNow(work, success, busyKey, reportFailure) {
     if (busyKeys.has(busyKey)) return;
     setBusyKeys((prev) => new Set(prev).add(busyKey));
     try {
       await work();
       await reload();
       onNotice(success);
-    } catch {
-      onNotice(t("steward.actionFailed"));
+    } catch (error) {
+      reportFailure(t(practiceOr(error, "steward.actionFailed")));
     } finally {
       setBusyKeys((prev) => {
         const next = new Set(prev);
@@ -273,16 +367,18 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+  const hasHours = appointmentDeskHasHours(desk);
   const deskHistory = (desk?.stats?.completed30d ?? 0) + (desk?.stats?.noShows30d ?? 0) > 0;
 
   return (
-    <section id="steward-appointments" className="cwk-panel role-section-target" tabIndex="-1" aria-label={t("appt.deskTitle")}>
+    <section ref={deskRef} id="steward-appointments" className="cwk-panel role-section-target" tabIndex="-1" aria-label={t("appt.deskTitle")}>
       <div className="cwk-panel__head">
         <div className="cwk-panel__heading">
           <WorkspaceCardTitle as="span" className="cwk-panel__title">{t("appt.deskTitle")}</WorkspaceCardTitle>
           {/* The TRUE windowed total, not the loaded slice — the count must
               never under-report the desk (sol PR #734 F9). */}
-          {upcomingTotal != null && <span className="cwk-count">{upcomingTotal}</span>}
+          {/* The chip names what it counts. */}
+          {upcomingTotal != null && <span className="cwk-count">{t(countKey("appt.upcomingCount", upcomingTotal), { count: formatCount(upcomingTotal, lang) })}</span>}
         </div>
         {/* A failed first load leaves desk null, so the loading sentence used
             to sit right above the failure card. The note only speaks while
@@ -309,27 +405,47 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
               hours, setting them is the first task, so the status, what hours
               do and the action sit together instead of a small button at one
               edge and the status at the other. */}
-          {desk && (appointmentDeskHasHours(desk) ? <div className="cwk-actions mappt-deskbar">
-            <button ref={availabilityButtonRef} className="cwk-btn cwk-btn--soft" type="button" onClick={() => setEditorOpen(true)}>
-              {t("appt.editAvailability")}
-            </button>
-            <span className={`cwk-chip ${desk.schedule?.accepting ? "cwk-chip--live" : "cwk-chip--rest"}`}>
-              {desk.schedule
-                ? (desk.schedule.accepting ? t("appt.accepting") : t("appt.notAccepting"))
-                : t("appt.noScheduleYet")}
-            </span>
-          </div> : <div className="mappt-setup" role="group" aria-labelledby={setupHeading} aria-describedby={`${setupHeading}-body`}>
-            <p className="mappt-setup__title" id={setupHeading}>{t("appt.noScheduleYet")}</p>
-            <p className="mappt-setup__body" id={`${setupHeading}-body`}>{t(upcoming.length === 0 && !upcomingQ.error ? "appt.deskEmpty" : "appt.setupBody")}</p>
-            <button ref={availabilityButtonRef} className="cwk-btn cwk-btn--green" type="button" onClick={() => setEditorOpen(true)}>{t("appt.setAvailability")}</button>
-          </div>)}
+          {desk && (
+            <div
+              className={hasHours ? "cwk-actions mappt-deskbar" : "mappt-setup"}
+              role={hasHours ? undefined : "group"}
+              aria-labelledby={hasHours ? undefined : setupHeading}
+              aria-describedby={hasHours ? undefined : `${setupHeading}-body`}
+            >
+              {!hasHours && (
+                <>
+                  <p className="mappt-setup__title" id={setupHeading}>{t("appt.noScheduleYet")}</p>
+                  <p className="mappt-setup__body" id={`${setupHeading}-body`}>{t(upcoming.length === 0 && !upcomingQ.error ? "appt.deskEmpty" : "appt.setupBody")}</p>
+                </>
+              )}
+              <button
+                ref={availabilityButtonRef}
+                className={hasHours ? "cwk-btn cwk-btn--soft" : "cwk-btn cwk-btn--green"}
+                type="button"
+                aria-describedby={availabilityReceiptId}
+                onClick={() => { setAvailabilitySavedFor(null); setEditorOpen(true); }}
+              >
+                {t(hasHours ? "appt.editAvailability" : "appt.setAvailability")}
+              </button>
+              <SpokenMessage as="span" id={availabilityReceiptId} className={availabilitySaved ? "cwk-chip cwk-chip--live" : "sr-only"}>
+                {availabilitySaved ? t("appt.availabilitySaved") : ""}
+              </SpokenMessage>
+              {hasHours && (
+                <span className={`cwk-chip ${desk.schedule?.accepting ? "cwk-chip--live" : "cwk-chip--rest"}`}>
+                  {desk.schedule
+                    ? (desk.schedule.accepting ? t("appt.accepting") : t("appt.notAccepting"))
+                    : t("appt.noScheduleYet")}
+                </span>
+              )}
+            </div>
+          )}
           {/* The empty line follows the saved hours: "set weekly hours" only
               while none are saved (REQ-UG-STALE-OR-CONTRADICTORY-STATE-AFTER-SAVE-20261030). */}
-          {appointmentDeskHasHours(desk) && upcoming.length === 0 && !upcomingQ.error && <p className="cwk-empty">{t(appointmentDeskEmptyKey(desk))}</p>}
+          {hasHours && upcoming.length === 0 && !upcomingQ.error && <p className="cwk-empty">{t(appointmentDeskEmptyKey(desk))}</p>}
           {upcoming.map((item) => {
             const ended = new Date(item.endsAt).getTime() <= now;
             return (
-              <div className="cwk-row" key={item.id}>
+              <div className="cwk-row mappt-desk-row" key={item.id}>
                 <span className="cwk-av" aria-hidden="true"><CalendarDays size={17} /></span>
                 <div className="cwk-row__main">
                   <div className="cwk-row__top">
@@ -337,35 +453,41 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
                     <span className="cwk-chip cwk-chip--rest">{t(`appt.type.${item.type}`)}</span>
                   </div>
                   <div className="cwk-meta">
-                    <span className="cwk-time">{whenLabel(item.startsAt, lang)}{item.endsAt && <> – {whenLabel(item.endsAt, lang)}</>}</span>
+                    <span className="cwk-time">{formatGroupTimestampRange(item.startsAt, item.endsAt, lang, viewerZone, owningZone)}</span>
                     <span className="cwk-note">{t("appt.minutes", { minutes: item.durationMinutes })} · {t(`appt.reason.${item.reasonCategory}`)}</span>
                     <span className="cwk-note">{item.place || t("appt.placeMissing")}</span>
                   </div>
                   {desk && api.loadNotes && <BookingNote api={api} appointmentId={item.id} memberName={item.memberName} />}
-                  {desk && <div className="cwk-actions">
-                    {ended ? (
-                      <>
-                        <BusyButton className="cwk-btn cwk-btn--soft" type="button" pending={busyKeys.has(`done-${item.id}`)}
-                          onClick={() => run(() => api.markOutcome(item.id, "completed"), t("appt.markedCompleted"), `done-${item.id}`)}>
-                          {t("appt.markCompleted")}
-                        </BusyButton>
-                        <BusyButton className="cwk-btn cwk-btn--ghost" type="button" pending={busyKeys.has(`miss-${item.id}`)}
-                          onClick={() => run(() => api.markOutcome(item.id, "no_show"), t("appt.markedNoShow"), `miss-${item.id}`)}>
-                          {t("appt.markNoShow")}
-                        </BusyButton>
-                      </>
-                    ) : (
-                      <>
-                        <button className="cwk-btn cwk-btn--soft" type="button" onClick={() => setRescheduleItem(item)}>
-                          {t("appt.proposeTime")}
-                        </button>
-                        <BusyButton className="cwk-btn cwk-btn--ghost" type="button" pending={busyKeys.has(`cancel-${item.id}`)}
-                          onClick={() => run(() => api.cancelAppointment(item.id), t("appt.stewardCancelled"), `cancel-${item.id}`)}>
-                          {t("appt.cancel")}
-                        </BusyButton>
-                      </>
-                    )}
-                  </div>}
+                  {desk && (ended ? (
+                    <AppointmentOutcomeActions
+                      t={t}
+                      completing={busyKeys.has(`done-${item.id}`)}
+                      markingNoShow={busyKeys.has(`miss-${item.id}`)}
+                      onMark={(outcome, reportFailure) => {
+                        const completed = outcome === "completed";
+                        return run(
+                          () => api.markOutcome(item.id, outcome),
+                          t(completed ? "appt.markedCompleted" : "appt.markedNoShow"),
+                          `${completed ? "done" : "miss"}-${item.id}`,
+                          reportFailure,
+                        );
+                      }}
+                      onNotice={onNotice}
+                    />
+                  ) : (
+                    <UpcomingAppointmentActions
+                      t={t}
+                      pending={busyKeys.has(`cancel-${item.id}`)}
+                      onPropose={(event) => setReschedule({ item, opener: event.currentTarget })}
+                      onCancel={(reportFailure) => run(
+                        () => api.cancelAppointment(item.id),
+                        t("appt.stewardCancelled"),
+                        `cancel-${item.id}`,
+                        reportFailure,
+                      )}
+                      onNotice={onNotice}
+                    />
+                  ))}
                 </div>
               </div>
             );
@@ -373,24 +495,34 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
           {desk && <QueuePager query={upcomingQ} />}
           {desk && (recent.length > 0 || recentQ.error) && (
             <>
-              <p className="cwk-panel__note mappt-recent-head">{t("appt.recentTitle")}</p>
-              {recent.map((item) => (
-                <div className="cwk-row" key={item.id}>
+              {/* get_steward_appointments puts every settled row in `recent`,
+                  a cancellation whose date is still ahead included. The list
+                  runs newest start first, so those rows lead it: they get
+                  their own heading instead of reading as recent history. */}
+              {recent.map((item, index) => {
+                const cancelledAhead = recentIsCancelledAhead(item, now);
+                const headingKey = index === 0 || recentIsCancelledAhead(recent[index - 1], now) !== cancelledAhead
+                  ? (cancelledAhead ? "appt.cancelledAheadTitle" : "appt.recentTitle") : null;
+                return <Fragment key={item.id}>
+                {headingKey && <p className="cwk-panel__note mappt-recent-head">{t(headingKey)}</p>}
+                <div className="cwk-row">
                   <div className="cwk-row__main">
                     <div className="cwk-row__top">
                       <span className="cwk-name">{item.memberName}</span>
-                      <span className={`cwk-chip ${OUTCOME_CHIP[item.status] || "cwk-chip--rest"}`}>{t(`appt.status.${item.status}`)}</span>
+                      <Chip tone={appointmentTone(item.status, item.endsAt, now)} size="compact" className="cwk-chip" data-status={item.status}>{t(`appt.status.${item.status}`)}</Chip>
                     </div>
                     <div className="cwk-meta">
-                      <span className="cwk-time">{whenLabel(item.startsAt, lang)}{item.endsAt && <> – {whenLabel(item.endsAt, lang)}</>}</span>
+                      <span className="cwk-time">{formatGroupTimestampRange(item.startsAt, item.endsAt, lang, viewerZone, owningZone)}</span>
                       <span className="cwk-note">{t(`appt.type.${item.type}`)}</span>
                       <span className="cwk-note">{item.place || t("appt.placeMissing")}</span>
                     </div>
                     {api.loadNotes && <BookingNote api={api} appointmentId={item.id} memberName={item.memberName} />}
                   </div>
                 </div>
-              ))}
-              <QueuePager query={recentQ} />
+                </Fragment>;
+              })}
+              {recent.length === 0 && <p className="cwk-panel__note mappt-recent-head">{t("appt.recentTitle")}</p>}
+              <QueuePager query={recentQ} navigationLabel={`${t("pager.navigation")}: ${t("appt.recentTitle")}`} />
             </>
           )}
         </>
@@ -399,28 +531,38 @@ export function StewardAppointmentsPanel({ api, onNotice }) {
         <AvailabilityEditor
           desk={desk}
           api={api}
-          onNotice={onNotice}
+          onAvailabilitySaved={() => setAvailabilitySavedFor(api)}
           onSaved={reload}
           onScheduleCommitted={keepCommittedSchedule}
           onClose={() => setEditorOpen(false)}
           returnFocusRef={availabilityButtonRef}
         />
       )}
-      {rescheduleItem && (
-        <StewardRescheduleDialog item={rescheduleItem} api={api} lang={lang}
-          onClose={() => setRescheduleItem(null)}
-          onSaved={async () => { await reload(); setRescheduleItem(null); onNotice(t("appt.proposedTime")); }} />
+      {reschedule && (
+        <StewardRescheduleDialog viewerZone={viewerZone} owningZone={owningZone} item={reschedule.item} opener={reschedule.opener} deskRef={deskRef} api={api} lang={lang}
+          onClose={() => setReschedule(null)} onSaved={reload} onNotice={onNotice} />
       )}
     </section>
   );
 }
 
-function StewardRescheduleDialog({ item, api, lang, onClose, onSaved }) {
+function StewardRescheduleDialog({ item, opener, deskRef, api, lang, viewerZone, owningZone, onClose, onSaved, onNotice }) {
   const { t } = useLang();
   const [slots, setSlots] = useState(null);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const receiptId = useId();
+  const bodyRef = useRef(null);
+  const savedRef = useRef(false);
+  const returnFocusRef = useMemo(() => ({
+    get current() {
+      // A successful proposal replaces the booking. Focus the desk even if
+      // its refresh has not yet removed the old opener.
+      return !savedRef.current && opener.isConnected ? opener : deskRef.current;
+    },
+  }), [deskRef, opener]);
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
@@ -443,48 +585,190 @@ function StewardRescheduleDialog({ item, api, lang, onClose, onSaved }) {
     setBusy(true);
     try {
       await api.rescheduleAppointment(item.id, selected);
-      await onSaved();
-    } catch {
-      setError(t("appt.rescheduleFailed"));
+    } catch (error) {
+      setError(t(practiceOr(error, "appt.rescheduleFailed")));
       setBusy(false);
+      return;
     }
+    if (bodyRef.current?.closest('.dialog-backdrop:not([data-state="closing"])')) {
+      savedRef.current = true;
+      setSaved(true);
+      setBusy(false);
+    } else {
+      onNotice(t("appt.proposedTime"));
+    }
+    await onSaved();
   }
 
   return (
-    <Dialog eyebrow={t("appt.proposeEyebrow")} title={t("appt.proposeTitle", { name: item.memberName })} onClose={onClose} wide>
+    <Dialog eyebrow={t("appt.proposeEyebrow")} title={t("appt.proposeTitle", { name: item.memberName })}
+      onClose={onClose} bodyRef={bodyRef} returnFocusRef={returnFocusRef} wide>
       <p className="mappt-summaryline">{t(`appt.type.${item.type}`)} · {t("appt.minutes", { minutes: item.durationMinutes })}</p>
-      {slots === null && <p className="mappt-loading">{t("appt.slotsLoading")}</p>}
-      {error && <p className="mappt-alert" role="alert">{error}</p>}
-      {slots?.length === 0 && !error && <p className="mappt-alert">{t("appt.slotsEmpty")}</p>}
-      <div className="mappt-times" aria-label={t("appt.pickTime")}>
-        {(slots || []).map((slot) => (
-          <button key={slot.startsAt} type="button" aria-pressed={selected === slot.startsAt}
-            className={`mappt-time${selected === slot.startsAt ? " mappt-time--on" : ""}`}
-            onClick={() => setSelected(slot.startsAt)}>{whenLabel(slot.startsAt, lang)}</button>
-        ))}
-      </div>
+      {!saved && <>
+        {slots === null && <p className="mappt-loading">{t("appt.slotsLoading")}</p>}
+        {error && <p className="mappt-alert" role="alert">{error}</p>}
+        {slots?.length === 0 && !error && <p className="mappt-alert">{t("appt.slotsEmpty")}</p>}
+        <div className="mappt-times" aria-label={t("appt.pickTime")}>
+          {(slots || []).map((slot) => (
+            <button key={slot.startsAt} type="button" aria-pressed={selected === slot.startsAt}
+              className={`mappt-time${selected === slot.startsAt ? " mappt-time--on" : ""}`}
+              onClick={() => setSelected(slot.startsAt)}>{formatGroupTimestampRange(slot.startsAt, slot.endsAt, lang, viewerZone, owningZone)}</button>
+          ))}
+        </div>
+      </>}
+      <SpokenMessage id={receiptId} className={saved ? "mappt-alert" : "sr-only"}>
+        {saved ? t("appt.proposedTime") : ""}
+      </SpokenMessage>
       <div className="mappt-wizardnav">
-        <button type="button" className="dialog-secondary" onClick={onClose}>{t("appt.keep")}</button>
-        <BusyButton type="button" className="dialog-primary" pending={busy} disabled={!selected} onClick={confirm}>
-          {busy ? t("appt.rescheduling") : t("appt.rescheduleConfirm")}
+        {!saved && <button type="button" className="dialog-secondary" onClick={onClose}>{t("appt.keep")}</button>}
+        <BusyButton type="button" className="dialog-primary" pending={busy} disabled={!selected} disabledReason={t("appt.pickTimeFirst")}
+          aria-describedby={saved ? receiptId : undefined} onClick={saved ? onClose : confirm}>
+          {t(saved ? "dialogs.close" : busy ? "appt.rescheduling" : "appt.rescheduleConfirm")}
         </BusyButton>
       </div>
     </Dialog>
   );
 }
 
-function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted = null, onClose, returnFocusRef = null }) {
+function blackoutRangeLabel(row, lang, t) {
+  return t("appt.blackoutRange", {
+    start: blackoutDateLabel(row.startDate, lang),
+    end: blackoutDateLabel(row.endDate, lang),
+  });
+}
+
+// A shared demo persona's refused appointment or availability
+// change says the demo's practice sentence, not that it failed or was denied.
+function practiceOr(error, fallbackKey) {
+  return sharedDemoPracticeRefusalKey(error) ?? fallbackKey;
+}
+
+function blackoutArchiveErrorKey(error, restore) {
+  const practice = sharedDemoPracticeRefusalKey(error);
+  if (practice) return practice;
+  if (error?.code === "42501") return "appt.blackoutArchivePermission";
+  if (["PGRST202", "42883"].includes(error?.code)) return "appt.blackoutArchiveUnavailable";
+  if (error?.code === "22023") return "appt.blackoutArchiveMissing";
+  if (restore) {
+    if (error?.code === "23P01") return "appt.blackoutRestoreBooking";
+    if (error?.code === "22008") return "appt.blackoutRestorePast";
+    if (error?.code === "54000") return "appt.blackoutRestoreLimit";
+  }
+  return restore ? "appt.blackoutRestoreFailed" : "appt.blackoutArchiveFailed";
+}
+
+function ArchivedBlackouts({ api, busy, onRestore }) {
+  const { t, lang } = useLang();
+  const [cursors, setCursors] = useState([null]);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
+  const cursor = cursors.at(-1);
+  useEffect(() => {
+    let live = true;
+    withLoadDeadline(() => api.loadArchivedBlackouts(cursor)).then((page) => {
+      if (live) setResult({ api, cursor, attempt, page });
+    }).catch(() => {
+      if (live) setResult({ api, cursor, attempt, failed: true });
+    });
+    return () => { live = false; };
+  }, [api, cursor, attempt]);
+  const current = result?.api === api && result.cursor === cursor && result.attempt === attempt ? result : null;
+  if (!current) return <p role="status" className="cwk-panel__note">{t("appt.blackoutArchiveLoading")}</p>;
+  if (current.failed) return <>
+    <p role="alert" className="cwk-panel__note">{t("appt.blackoutArchiveLoadFailed")}</p>
+    <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => setAttempt((value) => value + 1)}>{t("appt.blackoutArchiveRetry")}</button>
+  </>;
+  const { items, next } = current.page;
+  return <>
+    {!items.length && <p className="cwk-panel__note">{t("appt.blackoutArchiveEmpty")}</p>}
+    {items.map((row) => {
+      const range = blackoutRangeLabel(row, lang, t);
+      return <div className="mappt-windowrow" key={row.id}>
+        <span className="cwk-time">{range}</span>
+        <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={busy}
+          aria-label={t("appt.restoreBlackoutNamed", { range })} onClick={() => onRestore(row.id)}>
+          {t("appt.restoreBlackout")}
+        </BusyButton>
+      </div>;
+    })}
+    {cursors.length > 1 && <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => setCursors((values) => values.slice(0, -1))}>{t("appt.blackoutArchivePrevious")}</button>}
+    {next && <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => setCursors((values) => [...values, next])}>{t("appt.next")}</button>}
+  </>;
+}
+
+// useKeptFields restores and discards drafts directly on the form. Capture
+// the actual selection just before React replaces the options, including an
+// edit restored without a change event. Keep the same focused select.
+class AvailabilityZone extends Component {
+  getSnapshotBeforeUpdate(previous) {
+    return previous.released !== this.props.released ? this.props.fieldRef.current.value : null;
+  }
+
+  componentDidUpdate(_previous, _state, choice) {
+    const field = this.props.fieldRef.current;
+    if (choice !== null && (!field.options || Array.from(field.options).some((option) => option.value === choice))) {
+      field.value = choice;
+    }
+  }
+
+  render() {
+    const { fieldRef, defaultValue, typeExample, onChange, children } = this.props;
+    return typeExample
+      ? <input ref={fieldRef} name="timezone" defaultValue={defaultValue} placeholder={typeExample} autoComplete="off" spellCheck={false} />
+      : <select ref={fieldRef} name="timezone" defaultValue={defaultValue} onChange={onChange}>{children}</select>;
+  }
+}
+
+function AvailabilityEditor({ desk, api, onAvailabilitySaved, onSaved, onScheduleCommitted = null, onClose, returnFocusRef = null }) {
   const { t, lang } = useLang();
   const providerAvailabilityId = useId();
   const weekdayGroupId = useId();
   const schedule = desk.schedule || {
-    timezone: "America/New_York", minNoticeMinutes: 240, bufferBeforeMinutes: 10,
+    timezone: null, minNoticeMinutes: 240, bufferBeforeMinutes: 10,
     bufferAfterMinutes: 10, maxPerDay: 6, accepting: true,
   };
+  // Booking hours start on the steward's own zone (their
+  // group's), offer the full world list, and keep a saved zone selectable.
+  const personTimeZone = usePersonTimeZone();
+  const groupZones = useGroupTimeZones();
+  const zonesReleased = groupZones?.zones?.released === true;
+  // The clock the server saves for an empty zone: that of the chapter open
+  // there, which another tab may have changed.
+  const homeZone = groupZones?.zones?.homeTimeZone ?? groupZones?.zones?.personTimeZone;
+  // With no saved zone and group clocks released, the field starts on "your
+  // group's time zone", sent empty, so the server sets the steward's own
+  // group clock at save time (private.person_time_zone): a zone read here
+  // could be out of date by then. When the read has answered, the
+  // option names that zone. A pending or failed read only has New York's
+  // display fallback, so that guess is never sent either. While the switch is
+  // held and the read has answered, the field starts on the zone it shows and
+  // sends it, as before. A read that was pending when the editor opened
+  // and then answers held moves an untouched field onto the shown zone too; otherwise the choice is kept for the editor's life
+  // so it never vanishes.
+  const [noSavedZone] = useState(() => !schedule.timezone);
+  const groupZoneUnresolved = Boolean(groupZones) && (groupZones.ready === false || groupZones.readFailed === true);
+  const groupZoneKnown = Boolean(groupZones) && !groupZoneUnresolved && Boolean(homeZone);
+  const [emptyZoneChoice, setEmptyZoneChoice] = useState(() => noSavedZone && (zonesReleased || groupZoneUnresolved));
+  const [zoneTouched, setZoneTouched] = useState(false);
+  const zoneField = useRef(null);
+  useEffect(() => {
+    // A draft can restore a choice without firing onChange. Only replace a blank field.
+    if (emptyZoneChoice && !zoneTouched && groupZones && !groupZoneUnresolved && !zonesReleased && zoneField.current?.value === "") {
+      setEmptyZoneChoice(false);
+    }
+  }, [emptyZoneChoice, zoneTouched, groupZones, groupZoneUnresolved, zonesReleased]);
+  const scheduleZone = schedule.timezone || (emptyZoneChoice ? "" : personTimeZone);
+  const scheduleZones = useMemo(() => zoneChoicesKeeping(scheduleZone, timeZoneChoices()), [scheduleZone]);
   const [windows, setWindows] = useDeviceParityState("steward.appointments.windows", () => (desk.windows || []).map((w) => ({ ...w })));
   const [blackoutStart, setBlackoutStart] = useDeviceParityState("steward.appointments.blackoutStart", "");
   const [blackoutEnd, setBlackoutEnd] = useDeviceParityState("steward.appointments.blackoutEnd", "");
-  const [busy, setBusy] = useState(false);
+  const blackoutProblem = !blackoutStart ? "appt.blackoutNeedsStart"
+    : !blackoutEnd ? "appt.blackoutNeedsEnd"
+      : Date.parse(blackoutEnd) < Date.parse(blackoutStart) ? "appt.blackoutEndBeforeStart" : null;
+  const [writing, setBusy] = useState(false);
+  const [rereading, setRereading] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveRevision, setArchiveRevision] = useState(0);
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
@@ -496,6 +780,52 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
   // "error" renders role="alert", "status" renders role="status".
   const [outcome, setOutcome] = useState(null);
   const outcomeRef = useRef(null);
+  // Typed and not saved: the plain fields, and beside them the weekly hours
+  // and the dates to block, with the hours they were written against.
+  const dropForms = useDropForms();
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const savedWeek = desk.windows || [];
+  const weekText = JSON.stringify(savedWeek);
+  const typedOver = useRef(savedWeek); // the saved hours the typed ones were written over
+  if (JSON.stringify(windows) === weekText) typedOver.current = savedWeek;
+  const kept = useKeptFields("appointments.hours", {
+    label: () => t("steward.leave.hours"),
+    also: {
+      read: () => {
+        const changed = JSON.stringify(windows) !== weekText;
+        return changed || blackoutStart || blackoutEnd ? { windows: changed ? windows : null, over: typedOver.current, blackoutStart, blackoutEnd } : null;
+      },
+      restore: (value) => {
+        if (value.windows) {
+          // Day by day: a day left alone shows what is saved now, and one that
+          // was changed here and elsewhere says what a save would replace.
+          const day = (rows, weekday) => rows.filter((row) => row.weekday === weekday);
+          const hours = (rows) => rows.map((row) => `${minutesToTimeValue(row.startMinute)}–${minutesToTimeValue(row.endMinute)}`).join(", ");
+          const mine = WEEKDAYS.filter((weekday) => hours(day(value.windows, weekday)) !== hours(day(value.over, weekday)));
+          setWindows(WEEKDAYS.flatMap((weekday) => day(mine.includes(weekday) ? value.windows : savedWeek, weekday)));
+          const both = mine.filter((weekday) => hours(day(savedWeek, weekday)) !== hours(day(value.over, weekday)) && hours(day(savedWeek, weekday)) !== hours(day(value.windows, weekday)));
+          // From here on the hours stand over the week shown, but a day that
+          // still clashes keeps its own, so the next visit says it again.
+          typedOver.current = WEEKDAYS.flatMap((weekday) => day(both.includes(weekday) ? value.over : savedWeek, weekday));
+          if (both.length) setOutcome({ tone: "error", text: t("steward.leave.hoursChanged", { hours: both.map((weekday) => `${weekdayName(weekday, lang)} ${day(savedWeek, weekday).map((row) => `${clockText(row.startMinute, lang)}–${clockText(row.endMinute, lang)}`).join(", ") || t("appt.dayOff")}`).join("; ") }) });
+        }
+        setBlackoutStart(value.blackoutStart);
+        setBlackoutEnd(value.blackoutEnd);
+      },
+      reset: () => { setWindows((desk.windows || []).map((w) => ({ ...w }))); setBlackoutStart(""); setBlackoutEnd(""); },
+    },
+  });
+  const busy = writing || kept.saving;
+  const fieldLabel = (name) => {
+    const key = { "accepting=on": "acceptingLabel", timezone: "timezoneLabel", minNotice: "minNoticeLabel", bufferBefore: "bufferBeforeLabel", bufferAfter: "bufferAfterLabel",
+      maxPerDay: "maxPerDayLabel", bookingTitle: "detailsTitle", bookingLocation: "detailsLocation", bookingAudience: "detailsAudience", bookingStartsOn: "detailsStartsOn" }[name];
+    return key ? t(`appt.${key}`) : "";
+  };
+  const fieldValue = (name, value) => (name === "timezone" ? zonePlaceLabel(value, lang) || t("appt.timezoneYourGroup")
+    : name === "minNotice" ? t({ 60: "appt.notice1h", 240: "appt.notice4h", 1440: "appt.notice1d", 2880: "appt.notice2d" }[value])
+      : name.startsWith("buffer") ? t("appt.minutes", { minutes: value })
+        : name === "bookingStartsOn" ? blackoutDateLabel(value, lang) : value);
   useEffect(() => {
     // Save sits at the bottom of a long sheet. Bring a refused/partial save
     // into view and keep keyboard focus inside the dialog.
@@ -517,13 +847,15 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
   }, [api, detailsAttempt]);
   const detailsReady = Boolean(details && !details.failed);
   const [oauthStatus, setOauthStatus] = useState(null);
-  const [importStatus, setImportStatus] = useState([]);
+  const [importStatus, setImportStatus] = useState(null);
+  const [importAttempt, setImportAttempt] = useState(0);
   const oauthStatusPromiseRef = useRef(null);
   const oauthStatusReadRef = useRef(null);
 
   useEffect(() => {
     let live = true;
     let latestStatus = null;
+    setOauthStatus(null);
     let readGeneration = 0;
     // Observe every read, including a click's replacement after the mount
     // timeout. It may finish after the bounded click wait; its configured
@@ -536,11 +868,11 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
       const pending = loadOAuthStatusOnce(api, oauthStatusPromiseRef);
       pending.then((result) => {
         if (live && generation === readGeneration) {
-          latestStatus = result;
-          setOauthStatus(result);
+          latestStatus = result?.ok ? result : null;
+          setOauthStatus(latestStatus ?? false);
         }
       }, () => {
-        if (live && generation === readGeneration) setOauthStatus(null);
+        if (live && generation === readGeneration) setOauthStatus(false);
       });
       return pending;
     };
@@ -556,13 +888,14 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
   useEffect(() => {
     if (typeof api.loadImportStatus !== "function") return undefined;
     let live = true;
-    api.loadImportStatus().then((result) => {
-      if (live) setImportStatus(Array.isArray(result) ? result : []);
-    }).catch(() => {
-      if (live) setImportStatus([]);
+    setImportStatus(null);
+    withLoadDeadline(() => api.loadImportStatus()).then((result) => {
+      if (live) setImportStatus(Array.isArray(result) ? result : false);
+    }, () => {
+      if (live) setImportStatus(false);
     });
     return () => { live = false; };
-  }, [api]);
+  }, [api, importAttempt]);
 
   function saveSettings(event) {
     return runBusyWrite(busyWriteRef, "availability", () => saveSettingsNow(event), event);
@@ -589,23 +922,28 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
       accepting: form.get("accepting") === "on",
     };
     try {
-      await api.setSchedule(submitted);
-      // The schedule is committed from here on: any later failure keeps it.
-      settingsSaved = true;
-      if (api.setScheduleDetails && detailsReady) {
-        await api.setScheduleDetails({
-          title: form.get("bookingTitle"), location: form.get("bookingLocation"),
-          audience: form.get("bookingAudience"), startsOn: form.get("bookingStartsOn") || null,
-        });
-      }
       const savedWindows = windows.map((w) => ({
         weekday: w.weekday, startMinute: w.startMinute, endMinute: w.endMinute,
       }));
-      await api.setWindows(savedWindows);
+      await kept.send(async () => {
+        await api.setSchedule(submitted);
+        // The schedule is committed from here on: any later failure keeps it.
+        settingsSaved = true;
+        if (api.setScheduleDetails && detailsReady) {
+          await api.setScheduleDetails({
+            title: form.get("bookingTitle"), location: form.get("bookingLocation"),
+            audience: form.get("bookingAudience"), startsOn: form.get("bookingStartsOn") || null,
+          });
+        }
+        await api.setWindows(savedWindows);
+      });
       if ((await onSaved()) !== true) onScheduleCommitted?.(submitted, savedWindows);
-      // The only outcome that closes the sheet, so the only one the app toast
-      // can still announce.
-      onNotice(t("appt.availabilitySaved"));
+      // Left meanwhile: what is typed or open by now belongs to a new visit.
+      if (!here.current) return;
+      // The desk was read again meanwhile, so what is saved no longer matches
+      // what the fields were compared with.
+      dropForms("appointments.hours");
+      onAvailabilitySaved();
       onClose();
     } catch (error) {
       // The schedule write committed even though the hours did not: bring the
@@ -614,7 +952,7 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
       // could not confirm the desk, keep the committed schedule locally.
       if (settingsSaved && (await onSaved()) !== true) onScheduleCommitted?.(submitted);
       setOutcome({ tone: "error", text: t(settingsSaved ? "appt.availabilityPartiallySaved"
-        : error?.code === "42501" ? "appt.availabilityDenied" : "appt.availabilitySaveFailed") });
+        : practiceOr(error, error?.code === "42501" ? "appt.availabilityDenied" : "appt.availabilitySaveFailed")) });
     } finally {
       setBusy(false);
     }
@@ -625,39 +963,68 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
   }
 
   async function addBlackoutNow() {
-    if (busy || !blackoutStart || !blackoutEnd) return;
+    if (busy || blackoutProblem) return;
     setBusy(true);
     setOutcome(null);
     try {
       await api.addBlackout(blackoutStart, blackoutEnd);
       await onSaved();
-      setOutcome({ tone: "status", text: t("appt.blackoutAdded") });
+      setOutcome({ tone: "status", text: t("appt.blackoutAdded"), besideBlockDates: true });
       setBlackoutStart("");
       setBlackoutEnd("");
-    } catch {
-      setOutcome({ tone: "error", text: t("appt.availabilitySaveFailed") });
+    } catch (error) {
+      setOutcome({ tone: "error", text: t(practiceOr(error, "appt.availabilitySaveFailed")), besideBlockDates: true });
     } finally {
       setBusy(false);
     }
   }
 
-  function removeBlackout(id) {
-    return runBusyWrite(busyWriteRef, "availability", () => removeBlackoutNow(id));
+  function changeBlackout(id, restore = false) {
+    return runBusyWrite(busyWriteRef, "availability", () => changeBlackoutNow(id, restore));
   }
 
-  async function removeBlackoutNow(id) {
+  async function changeBlackoutNow(id, restore) {
     if (busy) return;
     setBusy(true);
     setOutcome(null);
     try {
-      await api.removeBlackout(id);
-      await onSaved();
-      setOutcome({ tone: "status", text: t("appt.blackoutRemoved") });
-    } catch {
-      setOutcome({ tone: "error", text: t("appt.availabilitySaveFailed") });
+      if (restore) await api.restoreBlackout(id);
+      else await api.archiveBlackout(id);
+      // reload answers true only when the desk was read again. When it was
+      // not, the change is saved but neither list can show it yet: say so here,
+      // beside the dates, and leave the archive list as it was, so the range is
+      // never missing from both.
+      if ((await onSaved()) !== true) {
+        setOutcome({ tone: "error", text: t("appt.blackoutChangeNotShown"), besideBlockDates: true, rereadFor: restore ? "restore" : "archive" });
+        return;
+      }
+      setArchiveRevision((value) => value + 1);
+      setOutcome({ tone: "status", text: t(restore ? "appt.blackoutRestored" : "appt.blackoutArchived"), besideBlockDates: true });
+    } catch (error) {
+      const reason = blackoutArchiveErrorKey(error, restore);
+      setOutcome({ tone: "error", text: t(reason), besideBlockDates: true });
     } finally {
       setBusy(false);
     }
+  }
+
+  // Try again after a saved change the desk could not show: read the desk
+  // again here (reopening Availability does not), and only once it answers
+  // refresh the archive and confirm the change.
+  function rereadAfterChange(rereadFor) {
+    return runBusyWrite(busyWriteRef, "availability", async () => {
+      if (busy) return;
+      setBusy(true);
+      setRereading(true);
+      try {
+        if ((await onSaved()) !== true) return;
+        setArchiveRevision((value) => value + 1);
+        setOutcome({ tone: "status", text: t(rereadFor === "restore" ? "appt.blackoutRestored" : "appt.blackoutArchived"), besideBlockDates: true });
+      } finally {
+        setRereading(false);
+        setBusy(false);
+      }
+    });
   }
 
   function toggleConnection(provider, connected) {
@@ -669,7 +1036,7 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
     setBusy(true);
     setOutcome(null);
     try {
-      let startFailed = false;
+      let startFailure = null;
       if (connected) await api.removeConnection(provider);
       else {
         await api.requestConnection(provider);
@@ -687,9 +1054,9 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
             // A configured provider whose start resolves activation_unset (for
             // example no redirect URI on this host) still recorded the supported
             // pending request; only other no-URL results are start failures.
-            startFailed = started?.error !== "activation_unset";
+            if (started?.error !== "activation_unset") startFailure = practiceOr(started, "appt.oauthStartFailed");
           } else if (!isApprovedAuthorizationUrl(started.authorizationUrl)) {
-            startFailed = true;
+            startFailure = "appt.oauthStartFailed";
           } else {
             const assign = api.assignOAuthUrl || ((url) => window.location.assign(url));
             assign(started.authorizationUrl);
@@ -699,11 +1066,11 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
       await onSaved();
       setOutcome(connected
         ? { tone: "status", text: t("appt.connectionRemoved") }
-        : startFailed
-          ? { tone: "error", text: t("appt.oauthStartFailed") }
+        : startFailure
+          ? { tone: "error", text: t(startFailure) }
           : { tone: "status", text: t("appt.connectionRequested") });
-    } catch {
-      setOutcome({ tone: "error", text: t("appt.availabilitySaveFailed") });
+    } catch (error) {
+      setOutcome({ tone: "error", text: t(practiceOr(error, "appt.availabilitySaveFailed")) });
     } finally {
       setBusy(false);
     }
@@ -722,26 +1089,34 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
         throw new Error("reconnect unavailable");
       }
       const started = await api.startOAuth(provider);
+      if (sharedDemoPracticeRefusalKey(started)) throw Object.assign(new Error("practice only"), { code: started.code, hint: started.hint });
+      if (started?.error === "calendar_unavailable") throw Object.assign(new Error("calendar unavailable"), { code: started.error });
       if (!isApprovedAuthorizationUrl(started?.authorizationUrl)) {
         throw new Error("reconnect unavailable");
       }
       const assign = api.assignOAuthUrl || ((url) => window.location.assign(url));
       assign(started.authorizationUrl);
     } catch (error) {
-      setOutcome({ tone: "error", text: t(error?.name === "TimeoutError" ? "appt.oauthStartFailed" : "appt.reconnectUnavailable") });
+      setOutcome({ tone: "error", text: t(practiceOr(error, error?.name === "TimeoutError" || error?.code === "calendar_unavailable" ? "appt.oauthStartFailed" : "appt.reconnectUnavailable")) });
     } finally {
       setBusy(false);
     }
   }
 
   const connectionFor = (provider) => (desk.connections || []).find((row) => row.provider === provider) || null;
+  const outcomeMessage = outcome && (
+    <p ref={outcomeRef} tabIndex={-1} className="mappt-alert" role={outcome.tone === "error" ? "alert" : "status"}>
+      {outcome.text}
+      {outcome.rereadFor && <> <BusyButton type="button" className="cwk-btn cwk-btn--ghost" pending={busy}
+        onClick={() => rereadAfterChange(outcome.rereadFor)}>{t(rereading ? "appt.blackoutChangeRetrying" : "appt.blackoutChangeRetry")}</BusyButton></>}
+    </p>
+  );
 
   return (
-    <Dialog eyebrow={t("appt.deskTitle")} title={t("appt.editAvailability")} onClose={onClose} wide returnFocusRef={returnFocusRef}>
-      {outcome && (
-        <p ref={outcomeRef} tabIndex={-1} className="mappt-alert" role={outcome.tone === "error" ? "alert" : "status"}>{outcome.text}</p>
-      )}
-      <form className="cwk-form" onSubmit={saveSettings}>
+    <Dialog eyebrow={t("appt.deskTitle")} title={t("appt.editAvailability")} onClose={onClose} wide returnFocusRef={returnFocusRef} leave={kept.leave}>
+      {!outcome?.besideBlockDates && outcomeMessage}
+      <KeptClashes className="mappt-alert" kept={kept} label={fieldLabel} show={fieldValue} />
+      <form ref={kept.formRef} className="cwk-form" onSubmit={saveSettings}>
         <label className="cwk-form__label mappt-toggle">
           <input type="checkbox" name="accepting" defaultChecked={schedule.accepting} />
           {t("appt.acceptingLabel")}
@@ -750,10 +1125,20 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
           {/* REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030:
               picked from a list, not typed. A zone saved earlier that is not
               on the list stays selectable so a save never changes it. */}
-          <select name="timezone" defaultValue={schedule.timezone || "America/New_York"}>
-            {schedule.timezone && !BOOKING_TIME_ZONES.some(([zone]) => zone === schedule.timezone) && <option value={schedule.timezone}>{schedule.timezone}</option>}
-            {BOOKING_TIME_ZONES.map(([zone, labelKey]) => <option key={zone} value={zone}>{t(labelKey)}</option>)}
-          </select>
+          <AvailabilityZone key={emptyZoneChoice ? "group-zone" : "shown-zone"} fieldRef={zoneField} released={zonesReleased}
+            typeExample={zonesReleased && !scheduleZones.length ? t("settings.timezoneTypeExample") : null}
+            defaultValue={scheduleZone} onChange={() => setZoneTouched(true)}>
+            {emptyZoneChoice && <option value="">{groupZoneKnown
+              ? t("appt.timezoneYourGroupNamed", { zone: zonePlaceLabel(homeZone, lang) })
+              : t("appt.timezoneYourGroup")}</option>}
+            {zonesReleased
+              ? scheduleZones.map((zone) => <option key={zone} value={zone}>{zonePlaceLabel(zone, lang)}</option>)
+              : <>
+                {schedule.timezone && !BOOKING_TIME_ZONES.some(([zone]) => zone === schedule.timezone) &&
+                  <option value={schedule.timezone}>{zonePlaceLabel(schedule.timezone, lang)}</option>}
+                {BOOKING_TIME_ZONES.map(([zone, label]) => <option key={zone} value={zone}>{t(label)}</option>)}
+              </>}
+          </AvailabilityZone>
         </label>
         {api.setScheduleDetails && <ScheduleDetailsFields details={details} onRetry={() => setDetailsAttempt((value) => value + 1)} />}
         <label className="cwk-form__label">{t("appt.minNoticeLabel")}
@@ -846,10 +1231,7 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
         <h3 className="mappt-steplabel">{t("appt.blackoutTitle")}</h3>
         <p className="cwk-panel__note">{t("appt.blackoutSub")}</p>
         {(desk.blackouts || []).map((row) => {
-          const range = t("appt.blackoutRange", {
-            start: blackoutDateLabel(row.startDate, lang),
-            end: blackoutDateLabel(row.endDate, lang),
-          });
+          const range = blackoutRangeLabel(row, lang, t);
           return (
             <div className="mappt-windowrow" key={row.id}>
               <span className="cwk-time">{range}</span>
@@ -857,10 +1239,10 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
                 type="button"
                 className="cwk-btn cwk-btn--ghost"
                 pending={busy}
-                aria-label={t("appt.removeBlackoutNamed", { range })}
-                onClick={() => removeBlackout(row.id)}
+                aria-label={t("appt.archiveBlackoutNamed", { range })}
+                onClick={() => changeBlackout(row.id)}
               >
-                {t("appt.removeBlackout")}
+                {t("appt.archiveBlackout")}
               </BusyButton>
             </div>
           );
@@ -869,18 +1251,38 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
           <input type="date" value={blackoutStart} aria-label={t("appt.blackoutStart")} onChange={(event) => setBlackoutStart(event.target.value)} />
           <span aria-hidden="true">→</span>
           <input type="date" value={blackoutEnd} aria-label={t("appt.blackoutEnd")} onChange={(event) => setBlackoutEnd(event.target.value)} />
-          <BusyButton type="button" className="cwk-btn cwk-btn--soft" pending={busy} disabled={!blackoutStart || !blackoutEnd} onClick={addBlackout}>
+          <BusyButton type="button" className="cwk-btn cwk-btn--soft" pending={busy} disabled={Boolean(blackoutProblem)}
+            disabledReason={blackoutProblem && t(blackoutProblem)} onClick={addBlackout}>
             {t("appt.addBlackout")}
           </BusyButton>
         </div>
+        {api.loadArchivedBlackouts && <button type="button" className="cwk-btn cwk-btn--ghost" aria-expanded={archiveOpen}
+          onClick={() => setArchiveOpen((value) => !value)}>{t("appt.blackoutArchive")}</button>}
+        {archiveOpen && <ArchivedBlackouts key={archiveRevision} api={api} busy={busy} onRestore={(id) => changeBlackout(id, true)} />}
+        {outcome?.besideBlockDates && outcomeMessage}
 
         <h3 className="mappt-steplabel">{t("appt.connectionsTitle")}</h3>
         {/* Honest state: 'pending' records the ask; free-busy sync activates
             only after the org provisions the provider OAuth app. */}
         <p className="cwk-panel__note">{t("appt.connectionsSub")}</p>
+        {typeof api.loadOAuthStatus === "function" && oauthStatus === false ? (
+          <div>
+            <p className="cwk-panel__note" role="alert">{t("appt.calendarProviderReadFailed")}</p>
+            <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => {
+              setOauthStatus(null);
+              void oauthStatusReadRef.current?.();
+            }}>{t("app.tryAgain")}</button>
+          </div>
+        ) : null}
+        {importStatus === false ? (
+          <div>
+            <p className="cwk-panel__note" role="alert">{t("appt.calendarImportReadFailed")}</p>
+            <button type="button" className="cwk-btn cwk-btn--ghost" onClick={() => setImportAttempt((attempt) => attempt + 1)}>{t("app.tryAgain")}</button>
+          </div>
+        ) : null}
         {["google", "microsoft"].map((provider) => {
           const row = connectionFor(provider);
-          const imported = importStatus.find((item) => item.provider === provider);
+          const imported = Array.isArray(importStatus) && importStatus.find((item) => item.provider === provider);
           const scopeUpgradeRequired = imported?.scopeUpgradeRequired === true;
           const providerOAuthConfigured = oauthStatus?.providers?.[provider]?.configured === true;
           return (
@@ -889,12 +1291,12 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
               <span className={`cwk-chip ${row?.status === "active" ? "cwk-chip--live" : "cwk-chip--rest"}`}>
                 {row ? t(`appt.connection.${row.status}`) : t("appt.connection.none")}
               </span>
-              <span id={`${providerAvailabilityId}-${provider}`} className="cwk-note">
+              {oauthStatus && <span id={`${providerAvailabilityId}-${provider}`} className="cwk-note">
                 {t(providerOAuthConfigured ? "appt.oauthProviderConfigured" : "appt.oauthProviderUnavailable", {
                   provider: t(`appt.provider.${provider}`),
                 })}
-              </span>
-              {row?.status === "active" && (
+              </span>}
+              {row?.status === "active" && Array.isArray(importStatus) && (
                 <span className="cwk-note">
                   {scopeUpgradeRequired
                     ? t("appt.importReconnectRequired", {
@@ -902,20 +1304,21 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
                     })
                     : imported?.importStatus === "error"
                     ? t("appt.importFailed", {
-                      date: whenLabel(imported.lastImportErrorAt, lang),
+                      date: whenLabel(imported.lastImportErrorAt, lang, personTimeZone),
                     })
                     : imported?.importStatus === "capacity_exceeded"
                     ? t("appt.importCapacityExceeded")
                     : imported?.lastImportedAt
                     ? t("appt.importSummary", {
                       count: imported.eventCount || 0,
-                      date: whenLabel(imported.lastImportedAt, lang),
+                      date: whenLabel(imported.lastImportedAt, lang, personTimeZone),
                     })
                     : t("appt.importPending")}
                 </span>
               )}
               {((row?.status === "active" && scopeUpgradeRequired)
                 || (row?.status === "pending" && providerOAuthConfigured)) && (
+                // blocked-control: the availability note beside the connection says the chapter must set up this calendar first
                 <BusyButton
                   type="button"
                   className="cwk-btn cwk-btn--soft"
@@ -928,7 +1331,7 @@ function AvailabilityEditor({ desk, api, onNotice, onSaved, onScheduleCommitted 
               <BusyButton
                 type="button"
                 className="cwk-btn cwk-btn--ghost"
-                aria-describedby={!row && !providerOAuthConfigured ? `${providerAvailabilityId}-${provider}` : undefined}
+                aria-describedby={oauthStatus && !row && !providerOAuthConfigured ? `${providerAvailabilityId}-${provider}` : undefined}
                 pending={busy}
                 onClick={() => toggleConnection(provider, Boolean(row))}
               >
@@ -972,9 +1375,23 @@ function ScheduleDetailsFields({ details, onRetry }) {
 function BookingNote({ api, appointmentId, memberName }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
-  const [note, setNote] = useState("");
+  // The steward's own words, null until they differ from the stored note.
+  const [typed, setTyped] = useState(null);
+  const [against, setAgainst] = useState(null);
   const [saved, setSaved] = useState(null);
-  const [state, setState] = useState("idle");
+  const [status, setState] = useState("idle");
+  const note = typed ?? saved ?? "";
+  const kept = useKeptForm(`appointments.note:${appointmentId}`, {
+    read: () => (typed === null ? null : { note: typed, against }),
+    // The note comes back open, and beside it what is stored now is read.
+    restore: (value) => { setTyped(value.note); setAgainst(value.against); setOpen(true); void load(); },
+    label: () => t("steward.leave.bookingNote", { name: memberName || "" }).trim(),
+    reset: () => { setTyped(null); setOpen(false); },
+  });
+  // Saved after its page was left: opening the note reads what is stored now.
+  useKeptAgain(`appointments.note:${appointmentId}`, ({ done }) => { if (done) { setSaved(null); setOpen(false); } });
+  const state = kept.saving && status !== "loadFailed" ? "saving" : status;
+  const changedSince = typed !== null && saved !== null && against !== saved;
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
@@ -987,11 +1404,11 @@ function BookingNote({ api, appointmentId, memberName }) {
     try {
       const notes = await api.loadNotes([appointmentId]);
       const current = notes.get(appointmentId) || "";
-      setNote(current); setSaved(current); setLoaded(true); setState("idle");
+      setSaved(current); setLoaded(true); setState("idle");
     } catch { setState("loadFailed"); }
   }
   async function toggle() {
-    if (open) { setOpen(false); return; }
+    if (open) { kept.leave(() => { setTyped(null); setOpen(false); }); return; }
     setOpen(true);
     await load();
   }
@@ -1002,17 +1419,27 @@ function BookingNote({ api, appointmentId, memberName }) {
   async function saveNow() {
     if (!loaded) return;
     setState("saving");
-    try { await api.setNote(appointmentId, note); setSaved(note.trim()); setState("saved"); }
-    catch { setState("saveFailed"); }
+    try {
+      await kept.save(() => api.setNote(appointmentId, note));
+      kept.forget((value) => value.note === note);
+      setSaved(note.trim()); setTyped(null); setState("saved");
+    }
+    catch (error) { setState(sharedDemoPracticeRefusalKey(error) ? "practice" : "saveFailed"); }
   }
   return <div className="cwk-booking-note">
-    <button type="button" className="cwk-btn cwk-btn--ghost" aria-expanded={open} aria-label={t("appt.noteToggleNamed", { name: memberName || "" })} onClick={toggle}>{t(saved ? "appt.noteEdit" : "appt.noteAdd")}</button>
+    <button type="button" className="cwk-btn cwk-btn--ghost" aria-expanded={open} aria-label={t("appt.noteToggleNamed", { action: t(saved ? "appt.noteEdit" : "appt.noteAdd"), name: memberName || "" })} onClick={toggle}>{t(saved ? "appt.noteEdit" : "appt.noteAdd")}</button>
     {open && <>
-      <label className="cwk-form__label">{t("appt.noteLabel")}<textarea value={note} maxLength="2000" rows="3" disabled={!loaded || state === "loading"} onChange={(event) => { setNote(event.target.value); if (state === "saved") setState("idle"); }} /></label>
+      <label className="cwk-form__label">{t("appt.noteLabel")}<textarea value={note} maxLength="2000" rows="3" disabled={!loaded || state === "loading"} onChange={(event) => {
+        const { value } = event.target;
+        if (typed === null) setAgainst(saved);
+        setTyped(value === saved ? null : value);
+        if (state === "saved") setState("idle");
+      }} readOnly={state === "saving"} /></label>
+      {changedSince && <p className="cwk-note" role="status">{t("steward.leave.bookingNoteChanged", { text: saved || t("steward.valueDash") })}</p>}
       <p className="cwk-note">{t("appt.notePrivate")}</p>
-      <BusyButton type="button" className="cwk-btn cwk-btn--soft" pending={state === "saving"} disabled={!loaded || state === "loading"} onClick={save}>{t("appt.noteSave")}</BusyButton>
-      {state === "saved" && <p className="cwk-note" role="status">{t("appt.noteSaved")}</p>}
-      {(state === "loadFailed" || state === "saveFailed") && <p className="cwk-note" role="alert">{t(state === "loadFailed" ? "appt.noteLoadFailed" : "appt.noteSaveFailed")}</p>}
+      <BusyButton type="button" className="cwk-btn cwk-btn--soft" pending={state === "saving"} disabled={!loaded || state === "loading"} disabledReason={state === "loadFailed" ? null : t("appt.noteLoading")} onClick={save}>{t("appt.noteSave")}</BusyButton>
+      {state === "saved" && <SpokenMessage className="cwk-note">{t("appt.noteSaved")}</SpokenMessage>}
+      {(state === "loadFailed" || state === "saveFailed" || state === "practice") && <p className="cwk-note" role="alert">{t(state === "loadFailed" ? "appt.noteLoadFailed" : state === "practice" ? "rpcError.sharedDemoPracticeOnly" : "appt.noteSaveFailed")}</p>}
       {state === "loadFailed" && <button type="button" className="cwk-btn cwk-btn--ghost" onClick={load}>{t("appt.detailsRetry")}</button>}
     </>}
   </div>;

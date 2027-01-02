@@ -1,0 +1,18 @@
+.conversation-item-sheet { display: grid; gap: 1rem; color: var(--foreground); min-width: 0; }
+.conversation-item-sheet form, .conversation-item-sheet label { display: grid; gap: .6rem; }
+.conversation-item-sheet form { gap: 1rem; }
+.conversation-item-sheet :is(input, textarea, select) { width: 100%; min-width: 0; min-height: 48px; color: var(--foreground); background: var(--input); border: 1px solid var(--border); border-radius: var(--sg-corner-control); padding: .65rem; font: inherit; }
+/* Keep the shared corner when a workspace theme styles native fields. */
+.sg-app[data-workspace-theme] .conversation-item-sheet :is(input, textarea, select) { border-radius: var(--sg-corner-control); }
+.conversation-item-sheet textarea { min-height: 7rem; resize: vertical; }
+.conversation-item-sheet :is(button, a), .conversation-item-attach > button { min-height: 48px; white-space: normal; }
+.conversation-item-card { display: grid; gap: .5rem; background: var(--secondary); color: var(--secondary-foreground); border: 0; border-radius: var(--sg-radius-card, 16px); padding: 1rem; margin-block: .7rem; min-width: 0; overflow-wrap: anywhere; }
+.conversation-item-card > strong { font-weight: 700; }
+.conversation-item-card__row, .conversation-item-kinds { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.conversation-item-card__row button { min-height: 48px; white-space: normal; }
+.conversation-item-kinds [aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+.conversation-item-results { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.conversation-item-results button { display: grid; text-align: start; width: 100%; gap: .3rem; padding: .7rem; color: var(--card-foreground); background: var(--card); border: 1px solid var(--border); border-radius: var(--sg-corner-control); overflow-wrap: anywhere; }
+.conversation-item-sheet :focus-visible, .conversation-item-attach :focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.conversation-item-attach { min-width: 0; }
+.outline-pill.conversation-item-share { min-height: 48px; max-width: 100%; white-space: normal; }

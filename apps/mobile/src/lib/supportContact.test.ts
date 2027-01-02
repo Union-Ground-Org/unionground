@@ -11,8 +11,12 @@ import {
   supportEmail,
   supportEmailUrl,
   supportLinkCopy,
-  supportMfaBody,
+  supportMfaText,
   supportSignInBody,
+  splitAroundSupportAddress,
+  supportSignInParts,
+  supportSignInText,
+  type SupportLanguage,
 } from './supportContact';
 
 function read(relative: string): string {
@@ -67,9 +71,24 @@ describe.skipIf(supportEmail === null)('support contact', () => {
   });
 
   it('names the address in every screen body so a phone with no mail app still shows it', () => {
-    for (const body of [supportAccountBody, supportSignInBody, supportMfaBody]) {
+    for (const body of [supportAccountBody, supportSignInBody, supportMfaText('en'), supportMfaText('es')]) {
       expect(body).toContain(supportEmail);
     }
+  });
+
+  it('splits the sign-in sentence around the address in both languages, so the address can be a link (audit g6-050)', () => {
+    const languages: SupportLanguage[] = ['en', 'es'];
+    for (const language of languages) {
+      const parts = supportSignInParts(language);
+      expect(parts.address).toBe(supportEmail);
+      expect(parts.before + parts.address + parts.after).toBe(supportSignInText(language));
+      expect(parts.before.length).toBeGreaterThan(0);
+      expect(parts.after).toBe('.');
+    }
+  });
+
+  it('keeps a sentence whole, with no link, when a copy edit drops the address (ledger 1274)', () => {
+    expect(splitAroundSupportAddress('Trouble signing in? Ask the committee.')).toEqual({ before: 'Trouble signing in? Ask the committee.', address: '', after: '' });
   });
 });
 
@@ -79,8 +98,7 @@ describe.skipIf(supportEmail !== null)('support contact with no published mailbo
     await expect(openSupportEmail(vi.fn())).rejects.toThrow('No support mailbox is published.');
     expect(supportAccountBody).toBe('No support mailbox is published yet. Campaign questions go to the committee in Messages.');
     expect(supportSignInBody).toBe('Trouble signing in or with an invitation? Ask the person who invited you.');
-    expect(supportMfaBody).toBe('Cannot reach them? Ask the person who invited you.');
-    for (const body of [supportAccountBody, supportSignInBody, supportMfaBody]) expect(body).not.toContain('@');
+    for (const body of [supportAccountBody, supportSignInBody]) expect(body).not.toContain('@');
   });
 });
 
@@ -103,7 +121,7 @@ describe('SupportLink control', () => {
 describe('Help and support placement', () => {
   it('sits at the top of the Account privacy block, above the privacy-policy link', () => {
     const helpRow = accountScreen.indexOf('<SupportLink language={language} description={catalogLabel(supportAccountBody)} />');
-    const privacyLink = accountScreen.indexOf('accessibilityLabel={privacyPolicyLinkLabel}');
+    const privacyLink = accountScreen.indexOf('accessibilityLabel={t(privacyPolicyLinkLabel)}');
     const deletion = accountScreen.indexOf('<NativeAccountDeletion />');
     expect(helpRow).toBeGreaterThan(-1);
     expect(privacyLink).toBeGreaterThan(helpRow);
@@ -115,17 +133,21 @@ describe('Help and support placement', () => {
   it.skipIf(supportEmail === null)('is offered on sign-in and on the MFA screen', () => {
     // On sign-in the link sits in the footer's second row of links, beside
     // public downloads, and its sentence opens the footer's fine print (build
-    // c proof, Nov 6, 2026; two centred rows,, Nov 7, 2026).
-    expect(signInScreen).toContain('<SupportLink variant="footer" maxFontSizeMultiplier={FORM_TEXT_CAP} />');
-    expect(signInScreen).toContain('<Text allowFontScaling={false} lineBreakStrategyIOS="standard" style={finePrintStyle}>{supportSignInBody}</Text>');
-    expect(mfaScreen).toContain('<SupportLink description={supportMfaBody} />');
+    // c proof, Nov 6, 2026; two centred rows, lane L204, Nov 7, 2026).
+    expect(signInScreen).toContain('<SupportLink language={signInLanguage} variant="footer" maxFontSizeMultiplier={FORM_TEXT_CAP} onFailure={setSupportFailure} />');
+    expect(signInScreen).toContain('<Text allowFontScaling={false} lineBreakStrategyIOS="standard" textBreakStrategy="simple" style={finePrintStyle}>{supportParts.before}{supportParts.address ? <Text accessibilityRole="link" accessibilityHint={supportLinkCopy[signInLanguage].hint} onPress={() => { void openSupportFromFinePrint(); }} style={[styles.finePrintLink, { color: theme.primary }]}>{supportParts.address}</Text> : null}{supportParts.after}</Text>');
+    // Ledger 1274: one email for a double tap. The refusal is spoken by the
+    // Notice that shows it (it announces when it mounts), not a second time.
+    expect(signInScreen).toContain('if (supportOpening.current) return;');
+    expect(signInScreen).not.toContain('queueAccessibilityAnnouncement(message)');
+    expect(mfaScreen).toContain('<SupportLink language={language} description={supportMfaText(language)} />');
   });
 
   it('tells a worker with no authenticator or saved code who resets two-step, in plain words', () => {
-    expect(mfaScreen).toContain('Your campaign administrator can reset your two-step sign-in. Ask them directly.');
+    expect(mfaScreen).toContain('Your campaign Admin can reset your two-step sign-in. Ask them directly.');
     expect(mfaScreen).not.toMatch(/local office|reset the factor/i);
-    expect(supportMfaBody).not.toMatch(/local office|factor/i);
-    expect(supportMfaBody).toContain(supportEmail === null ? 'Ask the person who invited you.' : 'put you in touch');
+    expect(supportMfaText('en')).not.toMatch(/local office|factor/i);
+    expect(supportMfaText('en')).toContain(supportEmail === null ? 'Ask the person who invited you.' : 'put you in touch');
   });
 
   it('follows the account-deletion indeterminate notice that used to say "contact support"', () => {

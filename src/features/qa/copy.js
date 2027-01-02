@@ -26,6 +26,15 @@ export function qaStatusLabel(lang, status) {
   return status;
 }
 
+// The status of one question. The filter above names a set of questions, and
+// in Spanish the two differ ("Abiertas" for the filter, "Abierta" on a question).
+export function qaQuestionStatusLabel(lang, status) {
+  if (status === "open") return qaText(lang, "questionOpen");
+  if (status === "replied") return qaText(lang, "questionReplied");
+  if (status === "accepted") return qaText(lang, "questionAccepted");
+  return status;
+}
+
 // fallbackKey: a write passes "writeUnconfirmed", so a failure with no known
 // cause (a lost reply among them) never reads as questions failing to load
 // (#9462, M2-17).
@@ -38,6 +47,8 @@ export function qaFailureText(lang, failure, translate = null, fallbackKey = "un
   // hides the one action that clears the gate
   // (UX-UG-QA-SIGNED-OUT-AND-REVOKED-GATES-READ-AS-AN-OUTAGE-20260920).
   if (failure?.code === "unauthenticated") return text("signInRequired");
+  // The website passes its translator, which has the shared demo's sentence.
+  if (failure?.code === "practice") return translate ? translate("rpcError.sharedDemoPracticeOnly") : text("forbidden");
   if (failure?.code === "membership_revoked") return text("membershipRevoked");
   if (failure?.code === "mfa_required") return text("mfaRequired");
   if (["organization_required", "chapter_required", "organization_scope_missing"].includes(failure?.code)) {

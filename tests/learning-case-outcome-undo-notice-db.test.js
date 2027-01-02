@@ -101,7 +101,7 @@ live("learning outcome undo corrects a sent resolution notice", () => {
     const [entry] = await entries();
     expect(await undo(entry)).toMatchObject({ status: "undone" });
     const [correction] = await expectReopened();
-    expect(correction.title).toBe(language === "es" ? "Tu caso se reabrió" : "Your case was reopened");
+    expect(correction.title).toBe(language === "es" ? "Tu asunto se reabrió" : "Your issue was reopened");
     expect(await rows("select * from public.member_case_outcomes where case_id=$1", [w.case])).toEqual([]);
     expect((await notices()).filter((n) => n.copy_key === "case.resolved")).toEqual(before);
     expect(await undo(entry)).toMatchObject({ status: "already_undone" });

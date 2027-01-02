@@ -1,0 +1,24 @@
+{
+  "key": "sha256:b60993e2877be1b62f176b3c153f64c07c1b46b1fb28a9e4512fe97a7ba5cf78",
+  "value": {
+    "schema": 1,
+    "minimum_coverage_percent": 99.29,
+    "maximum_suppressions": {
+      "tsNoCheck": 0,
+      "tsIgnore": 0,
+      "tsExpectError": 0,
+      "explicitAny": 26,
+      "asAny": 6,
+      "doubleAssertion": 14
+    },
+    "files": {
+      "scripts/android-route-proof.mjs": 72.89,
+      "src/lib/appScheme.ts": 100,
+      "src/lib/featureCatalog.ts": 97.79,
+      "src/lib/nativeDeepLinkProof.ts": 96.2,
+      "src/lib/storeDemoRuntimeConfig.test.ts": 100,
+      "src/services/homeWidgetPackaging.test.ts": 99.61,
+      "src/services/nativeQuickActionRoutes.ts": 98.86
+    }
+  }
+}

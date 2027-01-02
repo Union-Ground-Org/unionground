@@ -11,7 +11,8 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from '../../components/Text';
 
-import { Body, Button, Card, Heading } from '../../components/ui';
+import { Body, Card, Heading } from '../../components/ui';
+import { HomeAccountButton as Button } from '../HomeAccountButton';
 import { useWordFit } from '../../components/useWordFit';
 import {
   NAV_USAGE_SWITCH,
@@ -22,6 +23,7 @@ import {
   type NativeDestination,
   type NavWeight,
 } from '../../lib/navUsageShared';
+import { usePageWidth } from '../../lib/sideTabTools';
 import { useNativeUi } from '../../lib/useNativeUi';
 import { wordFitMultiplier } from '../../lib/wordFit';
 import { haptics } from '../../services/haptics';
@@ -82,16 +84,25 @@ export function MostUsedRow({ weights }: { weights: readonly NavWeight[] }) {
   const { t, catalogLabel } = useNativeUi();
   const { duesContext } = useApp();
   const { width, fontScale } = useWindowDimensions();
+  // Standards 3.5 and 4.1: the chips share the row's own width,
+  // which the fold, safe edges, side tools and page padding have already
+  // narrowed; the whole window overstated it on an open foldable. The chips are
+  // percentages of the row, so the measured width picks only one or two
+  // across and never feeds back into itself. Until the row is measured, the
+  // page's usable width stands in.
+  const pageWidth = usePageWidth(width);
+  const [rowWidth, setRowWidth] = useState(0);
   const items = mostUsedDestinations(weights, duesContext?.runsDues ?? null)
     .map((item) => ({ ...item, label: catalogLabel(item.label) }));
   if (items.length === 0) return null;
-  const twoColumnLabelWidth = (width - spacing.lg * 2) * CHIP_WIDTH_RATIO
+  const available = rowWidth || pageWidth - spacing.lg * 2;
+  const twoColumnLabelWidth = available * CHIP_WIDTH_RATIO
     - spacing.md * 2 - spacing.sm - CHIP_ICON_SIZE - StyleSheet.hairlineWidth * 2;
   const stacked = items.some(({ label }) => fontScale > (wordFitMultiplier(label, styles.chipLabel.fontSize, twoColumnLabelWidth) ?? 1));
   return (
     <View style={styles.section}>
       <Heading level={2} fitWords>{t('Most used')}</Heading>
-      <View style={styles.row}>
+      <View testID="most-used-row" style={styles.row} onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}>
         {items.map(({ key, label, href, icon }) => (
           <Pressable
             key={key}
@@ -115,8 +126,27 @@ function MostUsedLabel({ label, color }: { label: string; color: string }) {
     style={[styles.chipLabel, { color }, fit.style]}>{label}</Text>;
 }
 
-// Account: the worker-level reset. Shown only while the switch is on.
+const NAV_USAGE_RESET_COPY = {
+  en: {
+    title: 'Most used places',
+    about: 'The places you open most in the last 30 days appear first on Home. They are counted on this phone only and never sent to Union Ground.',
+    reset: 'Reset most used',
+    done: 'Reset. Home is back to its usual order on this phone.',
+    failed: 'That couldn’t be reset. Try again.',
+  },
+  es: {
+    title: 'Lugares más usados',
+    about: 'Los lugares que más abres en los últimos 30 días aparecen primero en Inicio. Solo se cuentan en este teléfono y nunca se envían a Union Ground.',
+    reset: 'Restablecer los más usados',
+    done: 'Se restableció el orden habitual de Inicio en este teléfono.',
+    failed: 'No se pudo restablecer el orden. Inténtalo de nuevo.',
+  },
+};
+
+// Account: the member-level reset. Shown only while the switch is on.
 export function NavUsageResetCard() {
+  const { language } = useNativeUi();
+  const copy = NAV_USAGE_RESET_COPY[language];
   const { mode, session } = useApp();
   const enabled = useMemberSwitch(NAV_USAGE_SWITCH, true);
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
@@ -129,11 +159,11 @@ export function NavUsageResetCard() {
   }
   return (
     <Card>
-      <Heading level={3}>Most used places</Heading>
-      <Body muted>The places you open most in the last 30 days appear first on Home. They are counted on this phone only and never sent to Union Ground.</Body>
-      <Button label="Reset most used" variant="secondary" busy={state === 'busy'} onPress={() => { void reset(); }} />
-      {state === 'done' ? <Body accessibilityRole="alert">Reset. Home is back to its usual order on this phone.</Body> : null}
-      {state === 'failed' ? <Body accessibilityRole="alert">That couldn’t be reset. Try again.</Body> : null}
+      <Heading level={3}>{copy.title}</Heading>
+      <Body muted>{copy.about}</Body>
+      <Button label={copy.reset} variant="secondary" busy={state === 'busy'} onPress={() => { void reset(); }} />
+      {state === 'done' ? <Body accessibilityRole="alert">{copy.done}</Body> : null}
+      {state === 'failed' ? <Body accessibilityRole="alert">{copy.failed}</Body> : null}
     </Card>
   );
 }
@@ -141,8 +171,11 @@ export function NavUsageResetCard() {
 const styles = StyleSheet.create({
   section: { gap: spacing.sm },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  // #15416: a percentage flexBasis drew one chip per line on iPhone; a
+  // percentage width with flexGrow (never the flex: 1 shorthand, which zeroes
+  // the basis) keeps the designed two to a row.
   chip: {
-    flexBasis: CHIP_WIDTH,
+    width: CHIP_WIDTH,
     flexGrow: 1,
     minHeight: minimumTouchTarget,
     flexDirection: 'row',
@@ -153,6 +186,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  stackedChip: { flexBasis: '100%' },
+  stackedChip: { width: '100%' },
   chipLabel: { flex: 1, fontSize: 14, lineHeight: 18, ...typeface.controlStrong },
 });

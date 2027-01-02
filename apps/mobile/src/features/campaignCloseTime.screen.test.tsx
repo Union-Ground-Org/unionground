@@ -3,31 +3,38 @@ import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { act, createElement as h } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';
-import { deviceZonedDateTime } from '../lib/evidenceTimestamp';
 
-// The phone Campaigns list printed a close time with no
-// zone ("Closes 10/23/2026, 8:00:00 PM"), while the chapter notices name the
-// zone ("Aug 5, 12:00 PM EDT"). The list now uses the notices' formatter.
-const CLOSES_AT = '2026-10-24T00:00:00+00:00';
+// Demo walk R44: an older ballot needs the year as well as the phone zone.
+const CLOSES_AT = '2025-07-24T04:30:00+00:00';
+const DEVICE_ZONE = 'America/Los_Angeles';
+const GROUP_ZONE = 'America/New_York';
 
 const backend = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
+  language: 'en' as 'en' | 'es',
 }));
 
 // The survey card, the unit editors (#9240 pull request D), the campaign draft and Be heard (pull request C) import the shared draft hook, whose attempt keys come from expo-crypto.
+// CaseRowOpens (#12816) draws a chevron; the icon set does not load under Node.
+vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'attempt-key' }));
+// #13433: Be heard draws the chapter desk's Pareto chart (react-native-svg).
+vi.mock('react-native-svg', () => ({ default: () => null, Line: () => null, Polyline: () => null, Rect: () => null, Text: () => null }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 vi.mock('../components/ui', () => import('../testing/uiStandIn'));
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: vi.fn() }), useIsFocused: () => true, useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => new Proxy({}, { get: () => '#123456' }) }));
 vi.mock('../services/haptics', () => ({ haptics: { success: vi.fn(async () => undefined), select: vi.fn() } }));
 vi.mock('../lib/announce', () => ({ useAccessibilityAnnouncementQueue: () => vi.fn() }));
-vi.mock('../lib/hatFunctions', () => ({ STAFF_HAT_FUNCTIONS: { steward: [] } }));
+vi.mock('../lib/hatFunctions', async (importOriginal) => ({
+  ...(await importOriginal() as typeof import('../lib/hatFunctions')),
+  STAFF_HAT_FUNCTIONS: { steward: [] },
+}));
 vi.mock('../state/AppProvider', () => ({
   useApp: () => ({
-    mode: 'authenticated', memberLanguage: 'en', session: { user: { id: 'president-fixture' } },
-    dashboard: { member: { id: 'president-fixture', chapterID: 'chapter-fixture', language: 'en' } },
-    authorizedRoles: ['vp'], chapterRoles: ['vp'], organizationRoles: [],
+    mode: 'authenticated', memberLanguage: backend.language, session: { user: { id: 'steward-fixture' } },
+    dashboard: { member: { id: 'steward-fixture', chapterID: 'chapter-fixture', language: backend.language } },
+    authorizedRoles: ['steward'], chapterRoles: ['steward'], organizationRoles: [],
   }),
 }));
 vi.mock('../services/supabase', () => ({ captureSessionWriter: (session: { user?: { id?: string } } | null) => stubSessionWriter(() => ({
@@ -54,20 +61,43 @@ function row(id: string, state: 'draft' | 'open' | 'closed') {
 }
 
 let view: Rendered | null = null;
-afterEach(async () => { await view?.unmount(); view = null; setPlatform('ios'); });
+afterEach(async () => { await view?.unmount(); view = null; setPlatform('ios'); vi.unstubAllEnvs(); });
 
-describe.each<'ios' | 'android'>(['ios', 'android'])('the Campaigns list close time on %s (ledger 526)', (os) => {
-  it('names the zone, as the campaign notices do', async () => {
+describe.each<'ios' | 'android'>(['ios', 'android'])('the Campaigns list close time on %s', (os) => {
+  it.each<{ language: 'en' | 'es'; closed: string; closes: string }>([
+    { language: 'en', closed: 'Closed', closes: 'Closes' },
+    { language: 'es', closed: 'Cerró el', closes: 'Cierra el' },
+  ])('shows the year, date and group clock in $language away from the group', async ({ language, closed, closes }) => {
+    vi.stubEnv('TZ', DEVICE_ZONE);
     setPlatform(os);
+    backend.language = language;
     backend.rows = [row('d1', 'draft'), row('o1', 'open'), row('c1', 'closed')];
     view = await render(h(LiveCampaignsScreen));
     for (let round = 0; round < 6; round += 1) await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    const text = view.container.textContent ?? '';
-    const zoned = deviceZonedDateTime(CLOSES_AT);
-    expect(zoned).toMatch(/[A-Z]{2,5}|GMT[+-]\d+/);
-    expect(text).toContain(`Closes ${zoned}`);
-    expect(text).toContain(`Closed ${zoned}`);
-    // Not the old zone-less form with seconds ("10/23/2026, 8:00:00 PM").
-    expect(text).not.toMatch(/\d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d{2}:\d{2}/);
+    // The shared formatter spells the Spanish meridiem with a space.
+    const text = (view.container.textContent ?? '').replace(/a\.\s*m\./gu, 'a.m.');
+    const clock = new Intl.DateTimeFormat(language === 'es' ? 'es-US' : 'en-US', {
+      timeZone: GROUP_ZONE, year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    }).format(new Date(CLOSES_AT)).replace(/[\u202F\u00A0]/g, ' ').replace(/a\.\s*m\./gu, 'a.m.');
+    const expected = `${clock} EDT`;
+    expect(text).toContain(`${closed} ${expected}`);
+    if (language === 'en') expect(text).toContain('Closed Jul 24, 2025, 12:30 AM EDT');
+    expect(text).toContain(`${closes} ${expected}`);
   });
 });
+
+// REQ-UNIONGROUND-LANGUAGES-ARE-A-PAIR-NOT-A-LIST-20261122, tooling ledger
+// 1069 (#12423): the list names each campaign through the
+// shared rule; a Spanish title of only spaces shows the English one.
+describe('the Campaigns list titles in the reader\'s language', () => {
+  it('shows the Spanish title, and the English one where the Spanish is only spaces', async () => {
+    backend.language = 'es';
+    backend.rows = [{ ...row('o1', 'open'), titleEs: 'Votación o1' }, { ...row('o2', 'open'), titleEs: '   ' }];
+    view = await render(h(LiveCampaignsScreen));
+    for (let round = 0; round < 6; round += 1) await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('Votación o1');
+    expect(text).toContain('Vote o2');
+  });
+});
+

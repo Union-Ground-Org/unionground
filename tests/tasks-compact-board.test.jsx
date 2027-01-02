@@ -42,7 +42,7 @@ describe("phone board (no matchMedia stub)", () => {
     // only other members' work here, but its column and composer must stay).
     const columns = [...document.querySelectorAll(".kan-col")];
     expect(columns.map((col) => col.dataset.workstream)).toEqual([
-      "Bargaining", "Chapter", "Communications", "Issues", "Organizing", "Safety",
+      "Bargaining", "Campaign", "Communications", "Issues", "Organizing", "Safety",
     ]);
     // Two statuses visible AT ONCE — the strip could only ever show one.
     expect(screen.getByText("Prepare August campaign meeting")).toBeInTheDocument();

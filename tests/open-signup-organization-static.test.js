@@ -10,6 +10,7 @@ import { foreignKeyRelevance, helperFirst, parseFunctions } from "../scripts/acc
 import { PROOF_FILES } from "../scripts/run-required-db-proofs.mjs";
 import { findMigrationName, loadMigrationSql, migrationFiles, stripComments } from "./helpers/migration.js";
 import { beforeSameRefusals, SAME_REFUSALS_MIGRATION } from "./helpers/refusals-same-for-other-organizations.js";
+import { PRIVATE_KEY_MIGRATION } from "./helpers/private-key-predecessor.js";
 
 const SHELL = "_self_serve_organization_shell.sql";
 const COLUMN = "_self_serve_organization_shell_column.sql";
@@ -81,6 +82,7 @@ describe("self-serve organization shell migration (static)", () => {
 
   it("leaves bootstrap_first_organization and three of the tenant-check routines alone", () => {
     const names = functions.map((fn) => fn.name);
+    const isolationNames = parseFunctions(loadMigrationSql(PRIVATE_KEY_MIGRATION), PRIVATE_KEY_MIGRATION).map(fn => fn.name);
     for (const untouched of [
       "public.bootstrap_first_organization",
       "private.handle_new_member",
@@ -88,12 +90,20 @@ describe("self-serve organization shell migration (static)", () => {
       "public.begin_member_password_reissue",
     ]) {
       expect(names, untouched).not.toContain(untouched);
+      expect(isolationNames, untouched).not.toContain(untouched);
     }
     // The intake-cap delivery deliberately replaces this routine while keeping
-    // bootstrap and member/invitation provisioning untouched; #9164 restates it
-    // with only its phone-number check changed.
-    const later = migrationFiles().filter((file) => file.name > name && !file.name.endsWith('_public_signup_intake_caps_final.sql')
-      && !file.name.endsWith('_organization_name_phone_rule_dates_and_years.sql'));
+    // bootstrap and member/invitation provisioning untouched. The phone-rule
+    // test pins the exact edits by #9164 and #9513.
+    const allowedReplacements = new Set([
+      "20261017024400_public_signup_intake_caps_final.sql",
+      "20261118200200_organization_name_phone_rule_dates_and_years.sql",
+      "20261202143041_international_document_contribution_and_day_first_names.sql",
+      PRIVATE_KEY_MIGRATION,
+      // LEDGER-1620 adds only the organization_role_granted event after its admin grant.
+      "20261211091500_role_grant_audit_records_change.sql",
+    ]);
+    const later = migrationFiles().filter((file) => file.name > name && !allowedReplacements.has(file.name));
     for (const file of later) {
       expect(stripComments(file.sql)).not.toMatch(/function\s+public\.create_my_organization\s*\(/i);
     }
@@ -221,6 +231,17 @@ describe("self-serve organization shell migration (static)", () => {
             .find((entry) => entry.name === fn);
           const successor = parseFunctions(file.sql, file.name).find((entry) => entry.name === fn);
           expect(successor.source.replaceAll("private.member_has_chapter_staff_grant(", "private.member_has_chapter_role("))
+            .toBe(predecessor.source);
+          continue;
+        }
+        if (file.name === "20261218227000_chapter_handshake_direct_request_admin_only.sql"
+            && fn === "public.request_chapter_connection_handshake") {
+          // #14816: this reviewed re-emission narrows only the allowed hats to
+          // the admin hat; the signup boundary and every statement survive.
+          const predecessor = parseFunctions(loadMigrationSql("20261109060229_unit_stewards_join_chapter_collaboration"))
+            .find((entry) => entry.name === fn);
+          const successor = parseFunctions(file.sql, file.name).find((entry) => entry.name === fn);
+          expect(successor.source.replace("    array['admin']);", "    array['steward','coordinator','advisor','admin','vp']);"))
             .toBe(predecessor.source);
           continue;
         }

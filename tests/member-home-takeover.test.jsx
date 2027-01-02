@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { HomeTakeover } from "../src/features/memberHome/HomeTakeover.jsx";
+import FernHome from "../src/features/memberHome/FernHome.jsx";
+import { useState } from "react";
 import {
   HOME_TAKEOVER_PREVIEW_CHARS,
   HOME_TAKEOVER_RPC,
@@ -13,8 +15,16 @@ import {
   normalizeHomeTakeover,
 } from "../src/features/memberHome/takeover.js";
 import { catalogue } from "../src/lib/i18n.js";
+import { homeTakeoverCatalogue } from "../src/lib/i18n/homeTakeover.js";
 
 const SWITCH = "features.home.unread_message_takeover";
+
+it("keeps the unread-update failure in both the feature and app catalogues", () => {
+  for (const lang of ["en", "es"]) {
+    expect(homeTakeoverCatalogue[lang]["homeTakeover.loadFailed"]).toBeTruthy();
+    expect(homeTakeoverCatalogue[lang]["homeTakeover.loadFailed"]).toBe(catalogue[lang]["homeTakeover.loadFailed"]);
+  }
+});
 
 function snapshot(overrides = {}) {
   return {
@@ -25,7 +35,7 @@ function snapshot(overrides = {}) {
         unread: 1,
         messages: [
           { id: "old", sender_kind: "steward", sender_name: "Dana Whitfield", body: "Earlier note", created_at: "2026-09-01T10:00:00Z", read_at: null },
-          { id: "mine", sender_kind: "member", sender_name: "Member", body: "My reply", created_at: "2026-09-03T10:00:00Z", read_at: null },
+          { id: "mine", sender_kind: "member", sender_name: "Worker", body: "My reply", created_at: "2026-09-03T10:00:00Z", read_at: null },
           { id: "newest", sender_kind: "steward", sender_name: "Dana Whitfield", body: "Your Step 2 meeting is Thursday.", created_at: "2026-09-02T10:00:00Z", read_at: null },
         ],
       },
@@ -39,8 +49,8 @@ function snapshot(overrides = {}) {
       },
     ],
     broadcasts: [
-      { id: "b-old", title: "Old notice", body: "Old", publishedAt: "2026-08-01T10:00:00Z", unread: true, sender: "Chapter office", audience: "chapter" },
-      { id: "b-new", title: "Contract vote opens", body: "Vote by Friday.", publishedAt: "2026-09-04T10:00:00Z", unread: true, sender: "Chapter office", audience: "chapter" },
+      { id: "b-old", title: "Old notice", body: "Old", publishedAt: "2026-08-01T10:00:00Z", unread: true, sender: "Campaign office", audience: "chapter" },
+      { id: "b-new", title: "Contract vote opens", body: "Vote by Friday.", publishedAt: "2026-09-04T10:00:00Z", unread: true, sender: "Campaign office", audience: "chapter" },
       { id: "b-read", title: "Read notice", body: "Read", publishedAt: "2026-09-08T10:00:00Z", unread: false },
       { id: "b-future", title: "Scheduled", body: "Later", publishedAt: "2999-01-01T00:00:00Z", unread: true },
     ],
@@ -48,8 +58,8 @@ function snapshot(overrides = {}) {
   };
 }
 
-function renderTakeover(props) {
-  return render(<LanguageProvider><HomeTakeover {...props} /></LanguageProvider>);
+function renderTakeover(props, lang) {
+  return render(<LanguageProvider lang={lang}><HomeTakeover {...props} /></LanguageProvider>);
 }
 
 describe("home takeover model", () => {
@@ -116,6 +126,21 @@ describe("home takeover model", () => {
 });
 
 describe("HomeTakeover", () => {
+  it.each([
+    ["en", "Sep 1, 2026, 9:15 PM EDT", "Feb 2, 2026, 11:30 PM EST"],
+    ["es", "1 sept 2026, 9:15 p. m. EDT", "2 feb 2026, 11:30 p. m. EST"],
+  ])("shows the message and announcement times in %s with their zone and no seconds", (lang, messageTime, announcementTime) => {
+    const data = snapshot({ broadcasts: [
+      { id: "b-1", title: "Contract vote opens", publishedAt: "2026-02-03T04:30:40Z", unread: true },
+    ] });
+    const newest = data.conversations[0].messages.find(({ id }) => id === "newest");
+    newest.created_at = "2026-09-02T01:15:59Z";
+    renderTakeover({ data, transport: { preview: true } }, lang);
+    const [message, announcement] = screen.getAllByRole("article");
+    expect(within(message).getByText(messageTime)).toBeVisible();
+    expect(within(announcement).getByText(announcementTime)).toBeVisible();
+  });
+
   it("shows the steward message first and the broadcast second in a preview session", () => {
     renderTakeover({ data: snapshot(), transport: { preview: true } });
     const region = screen.getByRole("region", { name: "Unread updates" });
@@ -160,10 +185,14 @@ describe("HomeTakeover", () => {
 
   it("leaves Home usable when the captured session's takeover read rejects", async () => {
     const rpc = vi.fn().mockRejectedValue(new Error("offline"));
-    const { container } = renderTakeover({ data: snapshot(), transport: { createSessionClient: () => ({ rpc }), session: { access_token: "t" } } });
-    await act(async () => {});
+    const transport = { createSessionClient: () => ({ rpc }), session: { access_token: "t" } };
+    render(<LanguageProvider lang="en">
+      <HomeTakeover data={snapshot()} transport={transport} />
+      <a href="/messages">Open inbox</a>
+    </LanguageProvider>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load unread updates.");
     expect(rpc).toHaveBeenCalledWith(HOME_TAKEOVER_RPC);
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByRole("link", { name: "Open inbox" })).toHaveAttribute("href", "/messages");
   });
 
   it("keeps the card and says so when marking read fails", async () => {
@@ -193,11 +222,53 @@ describe("HomeTakeover", () => {
     expect(screen.queryByRole("heading", { name: "Contract vote opens" })).toBeNull();
   });
 
+  // #11607: the server stamps a published notice's sender as "Union officers"
+  // or "Chapter steward"; a sender a person wrote stays as written.
+  it.each([
+    ["Union officers", "Union officers", "Dirigentes del sindicato"],
+    ["Chapter steward", "Chapter steward", "Miembro del comité de la campaña"],
+    ["Bargaining Team", "Bargaining Team", "Bargaining Team"],
+  ])("names the live announcement sender %s in the language on screen", async (sender, english, spanish) => {
+    const labelOverrides = { "term.chapter": "shop" };
+    const rpc = vi.fn(async () => ({
+      data: {
+        enabled: true,
+        message: null,
+        broadcast: { id: "live-b", title: "Contract vote opens", body: "Vote by Friday.", sender, publishedAt: "2026-09-10T10:00:00Z", audience: "chapter" },
+      },
+      error: null,
+    }));
+    const transport = { createSessionClient: () => ({ rpc }), session: { access_token: "t" } };
+    const data = snapshot();
+    const { container, rerender } = render(<LanguageProvider lang="en" labelOverrides={labelOverrides}><HomeTakeover data={data} transport={transport} /></LanguageProvider>);
+    await screen.findByRole("heading", { name: "Contract vote opens" });
+    expect(container.querySelector(".home-takeover__byline")).toHaveTextContent(english);
+
+    rerender(<LanguageProvider lang="es" labelOverrides={labelOverrides}><HomeTakeover data={data} transport={transport} /></LanguageProvider>);
+    await waitFor(() => expect(container.querySelector(".home-takeover__byline")).toHaveTextContent(spanish));
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("renders nothing when the live read is refused", async () => {
     const rpc = vi.fn(async () => ({ data: null, error: { code: "42501" } }));
     const { container } = renderTakeover({ data: snapshot(), transport: { createSessionClient: () => ({ rpc }), session: { access_token: "t" } } });
     await waitFor(() => expect(rpc).toHaveBeenCalled());
     expect(container.firstChild).toBeNull();
+  });
+
+  it.each([
+    ["en", "We couldn't load unread updates.", "Try again"],
+    ["es", "No se pudieron cargar las novedades sin leer.", "Reintentar"],
+  ])("announces a failed live read and retries (%s)", async (lang, message, retry) => {
+    const rpc = vi.fn().mockResolvedValueOnce({ data: null, error: { code: "503" } })
+      .mockResolvedValue({ data: { enabled: true, message: null, broadcast: null }, error: null });
+    const transport = { createSessionClient: () => ({ rpc }), session: { access_token: "t" } };
+    renderTakeover({ data: snapshot(), transport }, lang);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    fireEvent.click(screen.getByRole("button", { name: retry }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
 
   it("does not call the server when the member configuration has the switch off", async () => {
@@ -220,3 +291,125 @@ describe("HomeTakeover", () => {
   });
 });
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+
+// Record #12882: Home's lead
+// reports the announcement it shows, and the Fern Announcement card shows the
+// newest announcement the lead is not showing, wired as TodayView wires them.
+describe("the lead and the Fern Announcement card together", () => {
+  function LeadAndCard({ data, transport }) {
+    const [lead, setLead] = useState(null);
+    return <>
+      <HomeTakeover data={data} transport={transport} onShownBroadcastChange={setLead} />
+      <FernHome data={data} leadBroadcastId={lead} />
+    </>;
+  }
+  const row = (id, title, publishedAt, unread) => ({ id, title, body: title, publishedAt, unread, sender: "Campaign office", audience: "chapter" });
+  const newest = row("b-newest", "Contract vote opens", "2026-09-04T10:00:00Z", true);
+  const second = row("b-second", "Parking update", "2026-09-01T10:00:00Z", true);
+  const data = (broadcasts, on = true) => ({ member: {}, conversations: [], broadcasts,
+    organizationConfiguration: { switches: { [SWITCH]: on } } });
+  const leadTitles = () => screen.queryAllByRole("article").map((card) => card.querySelector("h3, h2")?.textContent);
+  const card = () => screen.queryByRole("region", { name: "Announcement" });
+  const renderBoth = (props) => render(<LanguageProvider lang="en"><LeadAndCard {...props} /></LanguageProvider>);
+
+  it("shows the second newest on the card while the lead shows the newest unread", async () => {
+    renderBoth({ data: data([newest, second]), transport: { preview: true } });
+    await waitFor(() => expect(within(card()).getByText(second.title)).toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: newest.title })).toBeInTheDocument();
+    expect(within(card()).queryByText(newest.title)).toBeNull();
+  });
+
+  it("shows the newest on the card when it is read and the lead shows the second newest", async () => {
+    renderBoth({ data: data([{ ...newest, unread: false }, second]), transport: { preview: true } });
+    await waitFor(() => expect(within(card()).getByText(newest.title)).toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: second.title })).toBeInTheDocument();
+    expect(within(card()).queryByText(second.title)).toBeNull();
+  });
+
+  it("shows a single read announcement on the card, since the lead shows none", async () => {
+    renderBoth({ data: data([{ ...newest, unread: false }]), transport: { preview: true } });
+    expect(await within(card()).findByText(newest.title)).toBeInTheDocument();
+    expect(leadTitles()).not.toContain(newest.title);
+  });
+
+  it("shows the newest on the card when the lead is switched off", () => {
+    renderBoth({ data: data([newest, second], false), transport: { preview: true } });
+    expect(within(card()).getByText(newest.title)).toBeInTheDocument();
+  });
+
+  it("shows the newest on the card when the lead's read failed", async () => {
+    const rpc = vi.fn().mockRejectedValue(new Error("offline"));
+    renderBoth({ data: data([newest, second]), transport: { createSessionClient: () => ({ rpc }), session: { access_token: "t" } } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load unread updates.");
+    expect(within(card()).getByText(newest.title)).toBeInTheDocument();
+  });
+});
+
+// Ledger 1574: while the lead's live read is pending, it reports the
+// announcement the snapshot predicts, so the card does not start on the
+// newest and swap when the read lands.
+describe("the Announcement card while the lead's live read is pending", () => {
+  function LeadAndCard({ data, transport }) {
+    const [lead, setLead] = useState(null);
+    return <>
+      <HomeTakeover data={data} transport={transport} onShownBroadcastChange={setLead} />
+      <FernHome data={data} leadBroadcastId={lead} />
+    </>;
+  }
+  const row = (id, title, publishedAt, unread) => ({ id, title, body: title, publishedAt, unread, sender: "Campaign office", audience: "chapter" });
+  const newest = row("b-newest", "Contract vote opens", "2026-09-04T10:00:00Z", true);
+  const second = row("b-second", "Parking update", "2026-09-01T10:00:00Z", true);
+  const data = { member: {}, conversations: [], broadcasts: [newest, second], organizationConfiguration: { switches: { [SWITCH]: true } } };
+  const serverBroadcast = (item) => ({ id: item.id, title: item.title, body: item.body, sender: item.sender, publishedAt: item.publishedAt, audience: item.audience });
+  const card = () => screen.getByRole("region", { name: "Announcement" });
+  const live = (rpc) => ({ createSessionClient: () => ({ rpc }), session: { access_token: "t" } });
+
+  it("starts the card on the second newest before the read lands, and keeps it when the read agrees", async () => {
+    let answer;
+    const rpc = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    render(<LanguageProvider lang="en"><LeadAndCard data={data} transport={live(rpc)} /></LanguageProvider>);
+    // Pending: nothing in the lead yet, and the card already skips the newest unread.
+    expect(within(card()).getByText(second.title)).toBeInTheDocument();
+    expect(within(card()).queryByText(newest.title)).toBeNull();
+    await waitFor(() => expect(rpc).toHaveBeenCalledOnce());
+    await act(async () => { answer({ data: { enabled: true, message: null, broadcast: serverBroadcast(newest) }, error: null }); });
+    expect(screen.getByRole("heading", { name: newest.title })).toBeInTheDocument();
+    expect(within(card()).getByText(second.title)).toBeInTheDocument();
+    expect(within(card()).queryByText(newest.title)).toBeNull();
+  });
+
+  it("moves the card when the read answers with a different announcement than predicted", async () => {
+    let answer;
+    const rpc = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    render(<LanguageProvider lang="en"><LeadAndCard data={data} transport={live(rpc)} /></LanguageProvider>);
+    expect(within(card()).getByText(second.title)).toBeInTheDocument();
+    await waitFor(() => expect(rpc).toHaveBeenCalledOnce());
+    await act(async () => { answer({ data: { enabled: true, message: null, broadcast: serverBroadcast(second) }, error: null }); });
+    expect(screen.getByRole("heading", { name: second.title })).toBeInTheDocument();
+    expect(within(card()).getByText(newest.title)).toBeInTheDocument();
+    expect(within(card()).queryByText(second.title)).toBeNull();
+  });
+
+  // Ledger 1574 follow-up (#13823): the lead draws what it
+  // reports while the read is pending, so the only announcement, or the
+  // newest of two, is never shown nowhere, even when the read stalls.
+  it.each([
+    ["the only announcement", [{ ...newest, body: "Polls open at 7." }]],
+    ["the newest of two", [{ ...newest, body: "Polls open at 7." }, { ...second, body: "Lot B is closed." }]],
+  ])("shows %s exactly once while the read is pending", async (_name, broadcasts) => {
+    const rpc = vi.fn(() => new Promise(() => {}));
+    render(<LanguageProvider lang="en"><LeadAndCard data={{ ...data, broadcasts }} transport={live(rpc)} /></LanguageProvider>);
+    await waitFor(() => expect(rpc).toHaveBeenCalledOnce());
+    for (const item of broadcasts) expect(screen.getAllByText(item.title)).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: newest.title })).toBeInTheDocument();
+  });
+
+  it("shows the newest on the card when the read answers with nothing to lead with", async () => {
+    let answer;
+    const rpc = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    render(<LanguageProvider lang="en"><LeadAndCard data={data} transport={live(rpc)} /></LanguageProvider>);
+    await waitFor(() => expect(rpc).toHaveBeenCalledOnce());
+    await act(async () => { answer({ data: { enabled: true, message: null, broadcast: null }, error: null }); });
+    expect(within(card()).getByText(newest.title)).toBeInTheDocument();
+  });
+});

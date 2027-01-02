@@ -203,12 +203,13 @@ describe('flow 66 using the installed device test hook', () => {
     await share.uploadPendingSharedAttachment(target, tokenB);
     expect(mocks.upload).toHaveBeenCalledTimes(2);
     expect(mocks.upload.mock.calls.map((call: unknown[]) => call[2])).toEqual([
-      { fileID: uploadA, writer: expect.objectContaining({ userId: userA }) }, { fileID: uploadB, writer: expect.objectContaining({ userId: userB }) },
+      { newFileID: uploadA, writer: expect.objectContaining({ userId: userA }), onRequest: expect.any(Function) },
+      { newFileID: uploadB, writer: expect.objectContaining({ userId: userB }), onRequest: expect.any(Function) },
     ]);
     expect(mocks.files.size).toBe(0);
     signIn(userA, 'fictional-renewed-access-token');
     await share.preparePendingSharedAttachmentUploadForSessionEstablishment(userA);
-    expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith(target, uploadA, { writer: expect.objectContaining({ userId: userA }) });
+    expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith(target, uploadA, { writer: expect.objectContaining({ userId: userA }), onRequest: expect.any(Function) });
     expect(mocks.storage.size).toBe(0);
     expect(control.status()).toMatchObject({ phase: 'released', sessionLoss: 'complete' });
     control.reset(run);

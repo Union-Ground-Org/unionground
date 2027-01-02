@@ -8,14 +8,19 @@ import { createMemberSessionLoader } from "../src/lib/memberSessionLoader.js";
 // must not undo a committed read when the browser clock is behind.
 afterEach(() => vi.useRealTimers());
 
-it.each(["before", "after"])("keeps a security notice read when its INSERT arrives %s the read snapshot", async (arrival) => {
+it.each([
+  ["before", "all"], ["after", "all"], ["after", "one"],
+])("keeps a security notice read when its INSERT arrives %s the snapshot (mark %s)", async (arrival, scope) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-06T22:55:00-04:00"));
   const inserted = {
     id: "mfa", user_id: "member", title: "Two-step sign-in was turned on",
     created_at: "2026-10-06T23:00:00-04:00", read_at: null,
   };
-  const rows = [inserted, { ...inserted, id: "foreign", user_id: "another-member" }];
+  const other = { ...inserted, id: "other", created_at: "2026-10-06T22:00:00-04:00" };
+  const onlyOne = scope === "one";
+  const options = onlyOne ? { notificationId: inserted.id } : undefined;
+  const rows = [inserted, { ...inserted, id: "foreign", user_id: "another-member" }, ...(onlyOne ? [other] : [])];
   let held = false;
   let resolveRead;
   let readStarted;
@@ -54,14 +59,15 @@ it.each(["before", "after"])("keeps a security notice read when its INSERT arriv
   const loader = createMemberSessionLoader(client, { id: "member" });
   try {
     // The before case covers an INSERT buffered before the first snapshot.
-    if (arrival === "after") expect((await loader.loadShell()).member.notificationCount).toBe(1);
-    await markNotificationsRead(client, "member");
+    if (arrival === "after") expect((await loader.loadShell()).member.notificationCount).toBe(onlyOne ? 2 : 1);
+    await markNotificationsRead(client, "member", options);
     const readAt = rows[0].read_at;
     expect(Date.parse(readAt)).toBeLessThan(Date.parse(inserted.created_at));
     expect(rows[1].read_at).toBeNull();
+    if (onlyOne) expect(other.read_at).toBeNull();
     // A retry touches only unread rows; the original read timestamp survives.
     vi.setSystemTime(new Date(Date.parse(readAt) + 60_000));
-    await markNotificationsRead(client, "member");
+    await markNotificationsRead(client, "member", options);
     expect(rows[0].read_at).toBe(readAt);
     held = true;
     const refresh = loader.reconcileRealtime();
@@ -70,12 +76,15 @@ it.each(["before", "after"])("keeps a security notice read when its INSERT arriv
     if (arrival === "before") expect(loader.noteLive("table:member_notifications", delayedInsert)).toBe(true);
     held = false;
     resolveRead();
-    expect((await refresh).notifications).toEqual([expect.objectContaining({ id: "mfa", read_at: readAt })]);
+    expect((await refresh).notifications).toEqual([
+      expect.objectContaining({ id: "mfa", read_at: readAt }),
+      ...(onlyOne ? [expect.objectContaining({ id: other.id, read_at: null })] : []),
+    ]);
     expect(loader.noteLive("table:member_notifications", delayedInsert)).toBe(false);
     const reloaded = await loader.loadShell();
-    expect(reloaded.notifications).toHaveLength(1);
+    expect(reloaded.notifications).toHaveLength(onlyOne ? 2 : 1);
     expect(reloaded.notifications[0].read_at).toBe(readAt);
-    expect(reloaded.member.notificationCount).toBe(0);
+    expect(reloaded.member.notificationCount).toBe(onlyOne ? 1 : 0);
   } finally {
     loader.dispose();
   }

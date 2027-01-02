@@ -105,6 +105,18 @@ describe("web Home card with an open survey or an unread notice", () => {
     expect(whatMattersInputs(data({ planItems: undefined }), NOW)).toMatchObject({ surveys: [], notices: [] });
   });
 
+  it("offers an open survey with its closing date instead of caught up", () => {
+    const onVote = vi.fn();
+    const item = { ...pulse, closesAt: at(4) };
+    card({ data: data({ planItems: [item] }), onVote });
+    expect(screen.queryByText("You're caught up")).toBeNull();
+    expect(screen.queryByText("Nothing needs your attention right now.")).toBeNull();
+    expect(screen.getByText("Seasonal check-in")).toBeTruthy();
+    expect(screen.getByText(/^Closes /)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Answer the survey" }));
+    expect(onVote).toHaveBeenCalledWith(item);
+  });
+
 
   it("offers no dead survey control without a survey handler", () => {
     card({ data: data({ planItems: [pulse] }) });
@@ -117,7 +129,7 @@ describe("web Home card with an open survey or an unread notice", () => {
     const onOpenNotices = vi.fn();
     card({ data: data({ broadcasts: [broadcast] }), onOpenNotices });
     expect(screen.queryByText("You're caught up")).toBeNull();
-    expect(screen.getByText("You have an unread notice")).toBeTruthy();
+    expect(screen.getByText("You have an unread notice among your latest fifty")).toBeTruthy();
     expect(screen.getByText("Crew meeting moved")).toBeTruthy();
     expect(screen.getByRole("region", { name: "What matters for you now" }).getAttribute("data-kind")).toBe("unread_notice");
     fireEvent.click(screen.getByRole("button", { name: "Open notices" }));
@@ -125,6 +137,17 @@ describe("web Home card with an open survey or an unread notice", () => {
     // UX-UG-NOTICE-OPENS-MESSAGES-UNSELECTED-AND-READ-UNCLEAR-20261111:
     // the action names the notice to open, so Messages selects it.
     expect(onOpenNotices).toHaveBeenCalledWith("n1");
+  });
+
+  it("counts several unread notices in English and Spanish, with no dead control", () => {
+    const two = [broadcast, { id: "n2", title: "Older", unread: true }];
+    const { unmount } = card({ data: data({ broadcasts: two }) });
+    expect(screen.getByText("You have 2 unread notices among your latest fifty")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    unmount();
+    card({ data: data({ broadcasts: two }), onOpenNotices: vi.fn() }, "es");
+    expect(screen.getByText("Tienes 2 avisos sin leer entre tus cincuenta avisos más recientes")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Abrir avisos" })).toBeTruthy();
   });
 
 

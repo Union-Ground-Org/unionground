@@ -4,17 +4,55 @@ import { createMemoryPayCatalog } from "../src/features/pay/index.js";
 import * as pay from "../src/features/pay/index.js";
 import { catalogue, t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { OrganizationCurrencyProvider } from "../src/lib/organizationCurrency.js";
 import { buildPayActor } from "../src/lib/mi1PayWiring.js";
 import { PayToolsView } from "../src/views/PayToolsView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const ORG = "11111111-1111-4111-8111-111111111111";
+const comparisonCatalog = createMemoryPayCatalog([
+  { kind: "grade", organizationId: ORG, grade: "A", title: "Grade A", stepCount: 1 },
+  { kind: "step", organizationId: ORG, grade: "A", stepNumber: 1, effectiveOn: "2026-07-01", hourlyRateCents: 2500 },
+]);
+const comparisonApi = { loadCatalog: async () => ({ ok: true, catalog: comparisonCatalog }) };
 
 function wrap(node, lang = "en") {
   return render(<LanguageProvider lang={lang}>{node}</LanguageProvider>);
 }
 
 describe("MI1 pay web surface", () => {
+  it.each([
+    ["en", false],
+    ["es", true],
+  ])("shows the same empty scale on both tabs and only offers publishing to staff (%s, admin %s)", async (lang, admin) => {
+    const actor = buildPayActor({
+      userId: "user-a", organizationId: ORG, membershipStatus: "active",
+      roles: admin ? ["admin"] : [], organizationRoles: admin ? ["admin"] : [], mfaSatisfied: admin,
+    });
+    const api = {
+      loadCatalog: vi.fn(async () => ({ ok: true, catalog: createMemoryPayCatalog() })),
+      upsertGrade: vi.fn(),
+      upsertStep: vi.fn(),
+    };
+    wrap(<PayToolsView actor={actor} api={api} />, lang);
+    const label = (key) => t(lang, `pay.${key}`);
+    const message = label("catalogEmpty");
+    fireEvent.click(screen.getByRole("button", { name: label("tablesTab") }));
+    expect(await screen.findByText(message)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: label("compareTab") }));
+    expect(screen.queryByRole("button", { name: label("compare") })).not.toBeInTheDocument();
+    expect(screen.getByText(message)).toBeVisible();
+    const publisherLink = screen.queryByRole("button", { name: label("publisherTitle") });
+    if (admin) {
+      fireEvent.click(publisherLink);
+      expect(screen.getByRole("heading", { name: label("publisherTitle") })).toBeVisible();
+    } else {
+      expect(publisherLink).not.toBeInTheDocument();
+    }
+  });
   it.each([
     ["en", "Enter hours and either a direct rate or a published grade and step."],
     ["es", "Ingresa las horas y una tarifa por hora, o un grado y escalón publicados."],
@@ -30,20 +68,37 @@ describe("MI1 pay web surface", () => {
   });
 
   it.each([
-    ["en", "Enter an hourly rate, or enter a published grade and step."],
-    ["es", "Ingresa una tarifa por hora, o un grado y escalón publicados."],
-  ])("explains the missing calculator rate beside the field (%s)", (lang, message) => {
-    wrap(<PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} />, lang);
+    ["en", "Enter an hourly rate, or enter a published grade and step.", "$1,005.20"],
+    ["es", "Ingresa una tarifa por hora, o un grado y escalón publicados.", "1.005,20 US$"],
+  ])("explains a missing rate and displays the corrected estimate in the reader's language (%s)", (lang, message, total) => {
+    const actor = buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" });
+    const view = wrap(<PayToolsView actor={actor} />, lang);
     const rate = screen.getByLabelText(t(lang, "pay.hourlyRate"));
     fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.calculate") }));
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     expect(rate).toHaveAttribute("aria-invalid", "true");
-    expect(rate).toHaveAccessibleDescription(message);
+    expect(rate).toHaveAccessibleDescription(`${message} ${t(lang, "pay.hourlyRateHint")}`);
     expect(screen.getByLabelText(t(lang, "pay.regularHours"))).not.toHaveAttribute("aria-invalid", "true");
-    fireEvent.change(rate, { target: { value: "25" } });
+    fireEvent.change(rate, { target: { value: "25.13" } });
     expect(rate).not.toHaveAttribute("aria-invalid", "true");
     fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.calculate") }));
-    expect(screen.getByRole("status")).toHaveTextContent("$1000.00");
+    expect(screen.getByText(new RegExp(`^${t(lang, "pay.grossOwed")}:`))).toHaveTextContent(total);
+
+    const otherLang = lang === "en" ? "es" : "en";
+    view.rerender(<LanguageProvider lang={otherLang}><PayToolsView actor={actor} /></LanguageProvider>);
+    expect(screen.getByText(new RegExp(`^${t(otherLang, "pay.grossOwed")}:`)))
+      .toHaveTextContent(lang === "en" ? "1.005,20 US$" : "$1,005.20");
+  });
+
+  it.each([
+    ["es", "EUR", "1.005,20 €"],
+    ["en", "JPY", "¥1,005"],
+  ])("groups pay in the organization's currency (%s, %s)", (lang, currency, total) => {
+    const actor = buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" });
+    wrap(<OrganizationCurrencyProvider value={currency}><PayToolsView actor={actor} /></OrganizationCurrencyProvider>, lang);
+    fireEvent.change(screen.getByLabelText(t(lang, "pay.hourlyRate")), { target: { value: "25.13" } });
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.calculate") }));
+    expect(screen.getByText(new RegExp(`^${t(lang, "pay.grossOwed")}:`))).toHaveTextContent(total);
   });
 
   it.each([
@@ -84,13 +139,27 @@ describe("MI1 pay web surface", () => {
     expect(input).toHaveValue("1000000.01");
   });
 
+  // #11327: a currency without a minor unit says a whole amount is needed.
+  it.each([
+    ["en", "Enter a whole amount already paid in JPY, from 0 to 1,000,000."],
+    ["es", "Ingresa un monto entero ya pagado en JPY, entre 0 y 1.000.000."],
+  ])("asks for a whole yen amount paid (%s)", (lang, message) => {
+    wrap(<OrganizationCurrencyProvider value="JPY"><PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} /></OrganizationCurrencyProvider>, lang);
+    const input = screen.getByLabelText(t(lang, "pay.amountPaid"));
+    fireEvent.change(screen.getByLabelText(t(lang, "pay.hourlyRate")), { target: { value: "1000" } });
+    fireEvent.change(input, { target: { value: "0.999" } });
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.calculate") }));
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(message);
+  });
+
   it.each([
     ["en", "Enter a calculation date."],
     ["es", "Ingresa una fecha de cálculo."],
-  ])("marks only the missing side’s date in Compare (%s)", (lang, message) => {
-    wrap(<PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} />, lang);
+  ])("marks only the missing side’s date in Compare (%s)", async (lang, message) => {
+    wrap(<PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} api={comparisonApi} />, lang);
     fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.compareTab") }));
-    const left = screen.getByLabelText(t(lang, "pay.leftDate"));
+    const left = await screen.findByLabelText(t(lang, "pay.leftDate"));
     const right = screen.getByLabelText(t(lang, "pay.rightDate"));
     fireEvent.change(right, { target: { value: "2026-07-01" } });
     fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.compare") }));
@@ -103,10 +172,10 @@ describe("MI1 pay web surface", () => {
   it.each([
     ["Calculator", "Calculate", "Regular hours", "Night hours"],
     ["Compare rates", "Compare", "From date", "To date"],
-  ])("focuses the first invalid input on every rejected %s submit", (tab, action, first, second) => {
-    wrap(<PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} />);
+  ])("focuses the first invalid input on every rejected %s submit", async (tab, action, first, second) => {
+    wrap(<PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} api={tab === "Calculator" ? null : comparisonApi} />);
     fireEvent.click(screen.getByRole("button", { name: tab }));
-    const firstField = screen.getByLabelText(first);
+    const firstField = await screen.findByLabelText(first);
     const secondField = screen.getByLabelText(second);
     if (tab === "Calculator") {
       fireEvent.change(firstField, { target: { value: "-1" } });
@@ -157,7 +226,7 @@ describe("MI1 pay web surface", () => {
     fireEvent.change(step, { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Calculation date"), { target: { value: "2026-07-01" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
-    expect(screen.getByRole("status")).toHaveTextContent("No published rate matches those inputs for the selected organization.");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("No published rate matches those inputs for the selected organization.");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -170,7 +239,7 @@ describe("MI1 pay web surface", () => {
     fireEvent.change(hours, { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
     expect(multiplier).toHaveValue("11");
-    expect(multiplier).toHaveAccessibleDescription("Enter a contract multiplier from 0 to 10.");
+    expect(multiplier).toHaveAccessibleDescription("Enter a contract multiplier from 0 to 10. Enter the contract rule if used.");
     expect(hours).not.toHaveAttribute("aria-invalid", "true");
   });
 
@@ -194,7 +263,7 @@ describe("MI1 pay web surface", () => {
     fireEvent.change(screen.getByLabelText("Unpaid pay periods"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Unpaid pay periods"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
-    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1000.00");
+    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1,000.00");
     expect(screen.getByText(/Back pay:/)).toHaveTextContent("$200.00");
     expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
     fireEvent.click(screen.getByRole("button", { name: "Pay-scale tables" }));
@@ -217,11 +286,11 @@ describe("MI1 pay web surface", () => {
     fireEvent.change(screen.getByLabelText("Unpaid pay periods"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
 
-    expect(screen.getByText(/Regular: 40 h × \$25\.00 =/)).toHaveTextContent("$1000.00");
+    expect(screen.getByText(/Regular: 40 h × \$25\.00 =/)).toHaveTextContent("$1,000.00");
     expect(screen.getByText(/Overtime: 2 h × \$37\.50 =/)).toHaveTextContent("$75.00");
-    expect(screen.getByText(/Current annual pay:/)).toHaveTextContent("$50000.00");
-    expect(screen.getByText(/New annual pay:/)).toHaveTextContent("$52500.00");
-    expect(screen.getByText(/Annual raise difference:/)).toHaveTextContent("$2500.00");
+    expect(screen.getByText(/Current annual pay:/)).toHaveTextContent("$50,000.00");
+    expect(screen.getByText(/New annual pay:/)).toHaveTextContent("$52,500.00");
+    expect(screen.getByText(/Annual raise difference:/)).toHaveTextContent("$2,500.00");
     expect(screen.getByText(/Per-paycheck difference:/)).toHaveTextContent("$100.00");
     expect(screen.getByText(/Raise retroactive pay:/)).toHaveTextContent("$200.00");
   });
@@ -281,7 +350,7 @@ describe("MI1 pay web surface", () => {
     await waitFor(() => expect(api.loadCatalog).toHaveBeenCalledTimes(1));
     fireEvent.change(screen.getByLabelText("Hourly rate"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
-    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1000.00");
+    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1,000.00");
 
     view.rerender(
       <LanguageProvider lang="en">
@@ -289,7 +358,7 @@ describe("MI1 pay web surface", () => {
       </LanguageProvider>,
     );
 
-    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1000.00");
+    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1,000.00");
     expect(client.rpc).toHaveBeenCalledTimes(1);
     expect(api.loadCatalog).toHaveBeenCalledTimes(1);
   });
@@ -317,10 +386,10 @@ describe("MI1 pay web surface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pay-scale tables" }));
     expect(await screen.findByText("$30.00")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Effective date" })).toBeInTheDocument();
-    expect(screen.getByText("2026-08-25")).toBeInTheDocument();
+    expect(screen.getByText("Aug 25, 2026")).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Annual" })).not.toBeInTheDocument();
     expect(screen.queryByText("Not set")).not.toBeInTheDocument();
-    expect(screen.queryByText("$62610.00")).not.toBeInTheDocument();
+    expect(screen.queryByText("$62,610.00")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Calculator" }));
     fireEvent.change(screen.getByLabelText("Hourly rate"), { target: { value: "not-a-rate" } });
@@ -348,7 +417,7 @@ describe("MI1 pay web surface", () => {
         api={{ loadCatalog: async () => ({ ok: true, catalog }) }} />);
       fireEvent.click(screen.getByRole("button", { name: "Pay-scale tables" }));
       expect(await screen.findByRole("columnheader", { name: "Annual" })).toBeVisible();
-      expect(screen.getByText("$64000.00")).toBeVisible();
+      expect(screen.getByText("$64,000.00")).toBeVisible();
     } finally { toolsSpy.mockRestore(); }
   });
 
@@ -407,6 +476,7 @@ describe("MI1 pay web surface", () => {
       stepNumber: 1,
       effectiveOn: "2026-08-25",
       hourlyRate: 30.5,
+      currency: "USD",
     }));
     expect(await screen.findByText("Rate published for the selected organization.")).toBeInTheDocument();
     expect(api.loadCatalog).toHaveBeenCalledTimes(3);
@@ -544,7 +614,7 @@ describe("MI1 pay web surface", () => {
       actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })}
       api={{ loadCatalog }}
     />);
-    fireEvent.click(screen.getByRole("button", { name: "Pay-scale tables" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compare rates" }));
     expect(screen.getByText("Loading pay tools.")).toBeInTheDocument();
     resolveCatalog({ ok: false, reason: "catalog_unavailable" });
     expect(await screen.findByText(/catalog could not be reached/i)).toBeInTheDocument();
@@ -560,7 +630,26 @@ describe("MI1 pay web surface", () => {
     expect(loadCatalog).toHaveBeenCalledTimes(2);
   });
 
-  it("compares two published grade, step, and date selections end to end", async () => {
+  it.each([["en", "Jul 1, 2027"], ["es", "1 jul 2027"]])("shows a published table's effective date as a calendar day (%s)", async (lang, effectiveDate) => {
+    const catalog = createMemoryPayCatalog([
+      { kind: "grade", organizationId: ORG, grade: "A", title: "Grade A", stepCount: 1 },
+      { kind: "step", organizationId: ORG, grade: "A", effectiveOn: "2027-07-01", stepNumber: 1, hourlyRateCents: 2500 },
+    ]);
+    const api = { loadCatalog: async () => ({ ok: true, catalog }) };
+    wrap(<PayToolsView
+      actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })}
+      api={api}
+    />, lang);
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "pay.tablesTab") }));
+    const table = await screen.findByRole("table");
+    expect(table).toHaveTextContent(effectiveDate);
+    expect(table).not.toHaveTextContent("2027-07-01");
+  });
+
+  it.each([
+    ["en", "Jan 1, 2025", "Jan 1, 2026"],
+    ["es", "1 ene 2025", "1 ene 2026"],
+  ])("compares two published selections and shows their effective dates (%s)", async (lang, leftEffectiveDate, rightEffectiveDate) => {
     const otherOrganization = "22222222-2222-4222-8222-222222222222";
     const catalog = createMemoryPayCatalog([
       { kind: "grade", organizationId: ORG, grade: "A", title: "Grade A", stepCount: 2 },
@@ -571,31 +660,40 @@ describe("MI1 pay web surface", () => {
     const view = wrap(<PayToolsView
       actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })}
       api={api}
-    />);
+    />, lang);
 
-    fireEvent.click(screen.getByRole("button", { name: "Pay-scale tables" }));
-    expect(await screen.findByText("$25.00")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Compare rates" }));
-    fireEvent.change(screen.getByLabelText("From grade"), { target: { value: "A" } });
-    fireEvent.change(screen.getByLabelText("From step"), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText("To grade"), { target: { value: "A" } });
-    fireEvent.change(screen.getByLabelText("To step"), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText("Annual hours"), { target: { value: "2000" } });
-    fireEvent.change(screen.getByLabelText("Paychecks per year"), { target: { value: "25" } });
-    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
-    expect(screen.getByLabelText("From date")).toHaveAccessibleDescription("Enter a calculation date.");
-    expect(screen.getByLabelText("To date")).toHaveAccessibleDescription("Enter a calculation date.");
+    const label = (key) => t(lang, `pay.${key}`);
+    fireEvent.click(screen.getByRole("button", { name: label("tablesTab") }));
+    expect(await screen.findByText(lang === "en" ? "$25.00" : "25,00 US$")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: label("compareTab") }));
+    fireEvent.change(screen.getByLabelText(label("leftGrade")), { target: { value: "A" } });
+    fireEvent.change(screen.getByLabelText(label("leftStep")), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText(label("rightGrade")), { target: { value: "A" } });
+    fireEvent.change(screen.getByLabelText(label("rightStep")), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(label("hoursPerYear")), { target: { value: "2000" } });
+    fireEvent.change(screen.getByLabelText(label("checksPerYear")), { target: { value: "25" } });
+    const submit = screen.getByRole("button", { name: label("compare") });
+    fireEvent.click(submit);
+    const leftDate = screen.getByLabelText(label("leftDate"));
+    const rightDate = screen.getByLabelText(label("rightDate"));
+    expect(leftDate).toHaveAccessibleDescription(label("inputDate"));
+    expect(rightDate).toHaveAccessibleDescription(label("inputDate"));
 
-    fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2025-12-31" } });
-    fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2026-12-31" } });
-    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    fireEvent.change(leftDate, { target: { value: "2025-12-31" } });
+    fireEvent.change(rightDate, { target: { value: "2026-12-31" } });
+    fireEvent.click(submit);
 
-    expect(await screen.findByText(/Hourly difference:/)).toHaveTextContent("$5.00");
-    expect(screen.getByText(/Annual difference:/)).toHaveTextContent("$10000.00");
-    expect(screen.getByText(/Per-paycheck difference:/)).toHaveTextContent("$400.00");
+    const resultLine = (key) => new RegExp(`^${label(key)}:`);
+    expect(await screen.findByText(resultLine("hourlyDelta"))).toHaveTextContent(lang === "en" ? "$5.00" : "5,00 US$");
+    expect(screen.getByText(resultLine("annualDelta"))).toHaveTextContent(lang === "en" ? "$10,000.00" : "10.000,00 US$");
+    expect(screen.getByText(resultLine("perCheckDelta"))).toHaveTextContent(lang === "en" ? "$400.00" : "400,00 US$");
+    expect(screen.getByText(resultLine("comparisonFrom"))).toHaveTextContent(leftEffectiveDate);
+    expect(screen.getByText(resultLine("comparisonTo"))).toHaveTextContent(rightEffectiveDate);
+    expect(leftDate).toHaveValue("2025-12-31");
+    expect(rightDate).toHaveValue("2026-12-31");
 
     view.rerender(
-      <LanguageProvider lang="en">
+      <LanguageProvider lang={lang}>
         <PayToolsView
           actor={buildPayActor({ userId: "user-a", organizationId: otherOrganization, membershipStatus: "active" })}
           api={api}
@@ -603,7 +701,7 @@ describe("MI1 pay web surface", () => {
       </LanguageProvider>,
     );
     await waitFor(() => {
-      expect(screen.queryByText(/Hourly difference:/)).not.toBeInTheDocument();
+      expect(screen.queryByText(resultLine("hourlyDelta"))).not.toBeInTheDocument();
     });
   });
 
@@ -618,7 +716,7 @@ describe("MI1 pay web surface", () => {
     fireEvent.change(screen.getByLabelText("Hourly rate"), { target: { value: "25" } });
     fireEvent.change(screen.getByLabelText("Regular hours"), { target: { value: "40" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
-    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1000.00");
+    expect(screen.getByText(/Gross owed:/)).toHaveTextContent("$1,000.00");
 
     view.rerender(
       <LanguageProvider lang="en">
@@ -676,6 +774,21 @@ describe("MI1 pay web surface", () => {
     expect(screen.getByText(/no published rate matches/i)).toBeInTheDocument();
   });
 
+  // UX-UG-AUDIT-WEB-CONTENT-CUT-OFF-MORE-PAGES-20261208 (U09-3, U08-98):
+  // a sentence used as a placeholder was cut mid-word in a narrow field, so the
+  // guidance is helper text under the field, read with it, and no field has a
+  // placeholder.
+  it("gives pay fields their guidance as helper text, never a cut placeholder", () => {
+    const view = wrap(<PayToolsView actor={buildPayActor({ userId: "user-a", organizationId: ORG, membershipStatus: "active" })} />);
+    const rate = screen.getByLabelText("Hourly rate");
+    expect(rate).toHaveAccessibleDescription("Enter a rate, or use grade and step.");
+    fireEvent.change(screen.getByLabelText("Overtime hours"), { target: { value: "2" } });
+    expect(screen.getByLabelText("Overtime multiplier")).toHaveAccessibleDescription("Enter the contract rule if used.");
+    fireEvent.change(screen.getByLabelText("Raise percent"), { target: { value: "3" } });
+    expect(screen.getByLabelText("Annual hours")).toHaveAccessibleDescription("Enter the contract rule if used.");
+    expect(view.container.querySelectorAll("input[placeholder]")).toHaveLength(0);
+  });
+
   it("shows an honest unset state until each used contract rule is entered", () => {
     wrap(<PayToolsView actor={buildPayActor({
       userId: "user-a",
@@ -685,11 +798,11 @@ describe("MI1 pay web surface", () => {
     fireEvent.change(screen.getByLabelText("Hourly rate"), { target: { value: "25" } });
     fireEvent.change(screen.getByLabelText("Overtime hours"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
-    expect(screen.getByLabelText("Overtime multiplier")).toHaveAccessibleDescription("Enter the value from your contract for this estimate.");
+    expect(screen.getByLabelText("Overtime multiplier")).toHaveAccessibleDescription("Enter the value from your contract for this estimate. Enter the contract rule if used.");
 
     fireEvent.change(screen.getByLabelText("Overtime multiplier"), { target: { value: "1.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
-    expect(screen.getByText("$1075.00")).toBeInTheDocument();
+    expect(screen.getByText("$1,075.00")).toBeInTheDocument();
   });
 });
 

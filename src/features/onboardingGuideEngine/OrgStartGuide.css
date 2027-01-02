@@ -13,7 +13,7 @@
   border-radius: var(--sg-radius-sm, 8px);
   overflow-wrap: anywhere;
 }
-.org-start p { margin: 0; }
+.org-start :is(p, div:where([data-spoken])) { margin: 0; }
 .org-start__summary { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .org-start__words { display: grid; gap: 4px; flex: 1 1 220px; min-width: 0; }
 .org-start__ring {

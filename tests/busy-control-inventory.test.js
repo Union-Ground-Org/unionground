@@ -263,7 +263,7 @@ it("says unknown for a spread the inventory cannot resolve to an object literal"
   ]);
 });
 
-// #8969 review P3: a computed key is read when the file fixes it, and is
+// #8969: a computed key is read when the file fixes it, and is
 // unknown otherwise; a nested spread that cannot be resolved is unknown too.
 it("reads statically known computed keys and leaves other computed keys unknown", () => {
   const source = `const name = pickKey(); const local = { ["disabled"]: true }; const literal = { [\`disabled\`]: true };

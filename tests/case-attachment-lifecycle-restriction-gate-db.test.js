@@ -21,16 +21,27 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { releaseLearningPeriodHold } from "./helpers/learningPeriodHold.js";
 import { findMigrationName, fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 const sql = stripComments(loadMigrationSql("case_attachment_lifecycle_restriction_gate"));
 const squash = (text) => text.replace(/\s+/g, " ").trim();
 const flat = squash(sql);
+const d1 = stripComments(loadMigrationSql("assigned_steward_case_files"));
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 const helperBody = stripComments(fnBody(sql, "private.member_case_visible_to_caller"));
 
 describe("case attachment lifecycle restriction-gate migration", () => {
+  it("keeps D1 on the two-phase path and leaves the existing read and delete policies alone", () => {
+    expect(d1).not.toMatch(/\b(?:register_member_case_file|can_read_member_case_object|can_delete_member_case_object)\b/i);
+    expect(d1).not.toMatch(/(?:create|drop|alter) policy/i);
+    for (const name of ["request_member_case_file_removal", "list_archived_member_case_files", "restore_member_case_file"]) {
+      expect(fnBody(d1, `public.${name}`)).toContain("f.uploaded_by = caller and public.can_write_assigned_steward_case_files(f.case_id)");
+    }
+    expect(d1).toContain("from public, anon, authenticated, service_role;");
+  });
   it("sorts after the pg_net tick request-id migration it was written against and after both sibling restriction gates, and takes a bounded lock", () => {
     const name = findMigrationName("case_attachment_lifecycle_restriction_gate");
     expect(name > "20260915180000_pg_net_tick_request_id_idempotency.sql").toBe(true);
@@ -133,16 +144,21 @@ describe("case attachment lifecycle restriction-gate migration", () => {
     ]));
 
     const bySig = new Map(contract.functions.map((entry) => [entry.sig, entry]));
-    expect(bySig.get("public.begin_member_case_file_upload(p_file_id uuid, p_case_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint)")
+    for (const verb of ["begin", "confirm"]) {
+      const wrappers = contract.functions.filter((entry) => entry.sig.startsWith(`public.${verb}_member_case_file_upload(`));
+      expect(wrappers).toHaveLength(2);
+      for (const wrapper of wrappers) {
+        expect(wrapper.exec).toBe("authenticated");
+        expect(wrapper.bodyContains).toContain(`private.${verb}_member_case_file_upload_implementation(`);
+      }
+    }
+    expect(bySig.get("private.begin_member_case_file_upload_implementation(p_file_id uuid, p_case_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint, p_expected_chapter_id text, p_scoped boolean)")
       .bodyContains).toEqual(expect.arrayContaining([
       "private.member_case_visible_to_caller(c.id)",
       "c.user_id = caller",
     ]));
-    expect(bySig.get("public.register_member_case_file(p_case_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint)")
-      .bodyContains).toEqual(expect.arrayContaining([
-      "private.member_case_visible_to_caller(c.id)",
-      "c.user_id = caller",
-    ]));
+    // The one-step register_member_case_file was dropped by #12749.
+    expect(bySig.has("public.register_member_case_file(p_case_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint)")).toBe(false);
     // The already-gated upload target keeps its existing conjunct pinned and
     // gains no second predicate.
     const target = bySig.get("public.sensitive_case_upload_target(p_file_id uuid)");
@@ -151,7 +167,7 @@ describe("case attachment lifecycle restriction-gate migration", () => {
       "uploaded_by = (select auth.uid())",
     ]));
     expect(target.bodyContains).not.toContain("private.member_case_visible_to_caller(f.case_id)");
-    expect(bySig.get("public.confirm_member_case_file_upload(p_file_id uuid)")
+    expect(bySig.get("private.confirm_member_case_file_upload_implementation(p_file_id uuid, p_expected_chapter_id text, p_scoped boolean)")
       .bodyContains).toEqual(expect.arrayContaining([
       "private.member_case_visible_to_caller(c.id)",
       "f.uploaded_by = caller",
@@ -177,7 +193,7 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     "owner", "coordinator", "grantedCoordinator", "ownCoordinator", "advisor", "steward",
     "ownerSession", "coordinatorSession", "grantedCoordinatorSession", "ownCoordinatorSession",
     "advisorSession", "stewardSession",
-    "org", "openCase", "restrictedCase",
+    "org", "openCase", "restrictedCase", "unassignedCase",
     "restrictedConfirmed", "restrictedConfirmedForOwnCoordinator", "restrictedPending", "openConfirmed",
   ].map((key) => [key, randomUUID()]));
   const chapter = `case-attach-gate-${id.org}`;
@@ -217,9 +233,12 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     [caseId],
   )).then((result) => result.rows[0].n);
 
+  // #12411 (20261206094920): an accepted removal archives the file; it is
+  // counted as requested and attributed to whoever archived it.
   const fileRow = (fileId) => asOwner(() => client.query(
-    `select removal_requested_at is not null as requested,
-            removal_requested_by, removal_id, confirmed_at is not null as confirmed
+    `select (removal_requested_at is not null or archived_at is not null) as requested,
+            coalesce(removal_requested_by, archived_by) as removal_requested_by,
+            removal_id, confirmed_at is not null as confirmed
        from public.member_case_files where id = $1`,
     [fileId],
   )).then((result) => result.rows[0] ?? null);
@@ -255,6 +274,7 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     }
     await client.query("insert into public.organizations(id,slug,name,created_by) values($1,$2,$2,$3)", [id.org, `case-attach-gate-${id.org}`, id.owner]);
     await client.query("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values($1,$1,$1,$2,false,9903)", [chapter, id.org]);
+    await client.query(OPEN_STEWARD_READING_SQL, [[id.org]]);
     await client.query("insert into public.org_security_policy(id,organization_id,require_staff_mfa) values(true,$1,true)", [id.org]);
     for (const [user] of people) {
       await client.query("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')", [id.org, user]);
@@ -276,13 +296,14 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     for (const [caseId, reference, restricted] of [
       [id.openCase, "CASE-ATTACH-OPEN", false],
       [id.restrictedCase, "CASE-ATTACH-RESTRICTED", true],
+      [id.unassignedCase, "CASE-ATTACH-UNASSIGNED", false],
     ]) {
       await client.query(
         `insert into public.member_cases(
            id,user_id,reference,title,case_type,organization_id,chapter_id,steward_user_id,
            coordinator_user_id,is_restricted,restriction_reason,restricted_at,restricted_by)
          values($1,$2,$3,$3,'other',$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [caseId, id.owner, reference, id.org, chapter, id.steward,
+        [caseId, id.owner, reference, id.org, chapter, caseId === id.unassignedCase ? null : id.steward,
           restricted ? id.ownCoordinator : null,
           restricted, restricted ? "sensitive investigation" : null,
           restricted ? new Date() : null, restricted ? id.owner : null],
@@ -322,7 +343,7 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
       [randomUUID(), id.restrictedCase, id.org, chapter, id.grantedCoordinator, id.owner],
     );
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -333,6 +354,21 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     if (!client) return;
     await client.query("rollback").catch(() => {});
     await client.end();
+  });
+
+  it("keeps a scoped reservation pending after chapter drift and never issues a path on a stale begin", async () => {
+    await act(id.owner, id.ownerSession);
+    const file = randomUUID();
+    const begin = "select public.begin_member_case_file_upload($1,$2,'memo.txt','text/plain',9,$3)";
+    const confirm = "select public.confirm_member_case_file_upload($1,$2)";
+    const stale = chapter + "-different";
+    expect(await attempt(begin, [file, id.openCase, stale])).toMatchObject({ ok: false, code: "PT409" });
+    expect(await fileRow(file)).toBeNull();
+    expect(await attempt(begin, [file, id.openCase, chapter])).toMatchObject({ ok: true });
+    expect(await attempt(confirm, [file, stale])).toMatchObject({ ok: false, code: "PT409" });
+    expect(await fileRow(file)).toMatchObject({ confirmed: false, requested: false });
+    expect(await attempt(confirm, [file, chapter])).toMatchObject({ ok: false, code: "22023", message: "uploaded file was not found" });
+    expect(await attempt("select public.abort_member_case_file_upload($1)", [file])).toMatchObject({ ok: true });
   });
 
   it("refuses the grant-less coordinator on begin, upload-target, confirm, request-removal and remove, with no row and no tombstone", async () => {
@@ -443,14 +479,22 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     expect(after.removal_requested_by).toBe(id.grantedCoordinator);
   });
 
-  it("keeps the case's own coordinator and an advisor holding the coordinator hat, both grant-less", async () => {
-    // Acceptance: the case's own coordinator_user_id and an organization
-    // advisor/admin/vp keep exactly their current authority without a
-    // casework_access_grants row. Both clear the visibility helper on their
-    // own branch of the member_cases SELECT policy.
+  it("keeps the case's own coordinator, grant-less, and refuses an advisor holding the coordinator hat (#14655)", async () => {
+    // Acceptance: the case's own coordinator_user_id keeps exactly its current
+    // authority without a casework_access_grants row. Since #14655
+    // an organization Advisor gets restricted cases as counts only, so
+    // the Advisor hat no longer clears the restriction, even beside a
+    // Coordinator hat.
+    await act(id.advisor, id.advisorSession);
+    expect(await readable(id.restrictedCase)).toBe(false);
+    const refusedId = randomUUID();
+    const refused = await attempt(
+      "select public.begin_member_case_file_upload($1,$2,'hat.txt','text/plain',9)",
+      [refusedId, id.restrictedCase],
+    );
+    expect(refused.ok).toBe(false);
     for (const [actor, session] of [
       [id.ownCoordinator, id.ownCoordinatorSession],
-      [id.advisor, id.advisorSession],
     ]) {
       await act(actor, session);
       expect(await readable(id.restrictedCase)).toBe(true);
@@ -493,19 +537,162 @@ live("a restricted case's attachment lifecycle follows the case row", () => {
     expect(abort.ok, abort.message).toBe(true);
   });
 
-  it("leaves the assigned steward's caseload intact and does not grant attachment writes", async () => {
+  it("lets the assigned steward manage and undo only their own files while assigned", async () => {
+    await asOwner(async () => {
+      await releaseLearningPeriodHold(client);
+      await client.query(
+        "insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'admin',$2)",
+        [id.org, id.advisor],
+      );
+    });
+    await act(id.advisor, id.advisorSession);
+    const start = await attempt("select public.start_organization_learning_period()");
+    expect(start.ok, start.message).toBe(true);
+
     await act(id.steward, id.stewardSession);
+    const { rows: [grants] } = await client.query(
+      `select has_function_privilege('service_role', 'public.can_write_assigned_steward_case_files(uuid)', 'execute') capability,
+              has_function_privilege('service_role', 'public.begin_member_case_file_upload(uuid,uuid,text,text,bigint)', 'execute') upload,
+              has_function_privilege('service_role', 'public.request_member_case_file_removal(uuid,uuid)', 'execute') archive,
+              has_function_privilege('authenticated', 'private.learning_undo_case_file(text,jsonb)', 'execute') undo_handler`,
+    );
+    expect(grants).toEqual({ capability: false, upload: false, archive: false, undo_handler: false });
     expect(await readable(id.restrictedCase)).toBe(true);
-    expect(await readable(id.openCase)).toBe(true);
+    expect(await readable(id.unassignedCase)).toBe(true);
+    const canWrite = (caseId) => client.query("select public.can_write_assigned_steward_case_files($1) allowed", [caseId])
+      .then(({ rows }) => rows[0].allowed);
+    expect(await canWrite(id.restrictedCase)).toBe(true);
+    expect(await canWrite(id.unassignedCase)).toBe(false);
+    expect(await attempt("select public.begin_member_case_file_upload($1,$2,'unassigned.txt','text/plain',9)",
+      [randomUUID(), id.unassignedCase])).toMatchObject({ ok: false, code: "22023" });
+
+    const fileId = randomUUID();
     const begin = await attempt(
-      "select public.begin_member_case_file_upload($1,$2,'steward.txt','text/plain',9)",
-      [randomUUID(), id.restrictedCase],
+      "select public.begin_member_case_file_upload($1,$2,'steward.txt','text/plain',9) value",
+      [fileId, id.restrictedCase],
     );
-    expect(begin).toMatchObject({ ok: false, code: "22023" });
-    const request = await attempt(
-      "select public.request_member_case_file_removal($1,$2)",
-      [id.restrictedConfirmed, randomUUID()],
-    );
-    expect(request).toMatchObject({ ok: false, code: "22023" });
+    expect(begin.ok, begin.message).toBe(true);
+    const pending = begin.rows[0].value;
+    expect(pending.uploadedBy).toBe(id.steward);
+    expect(pending.confirmedAt).toBeNull();
+    expect(await attempt("select public.sensitive_case_upload_target($1)", [fileId])).toMatchObject({ ok: true });
+    expect(await attempt("select public.confirm_member_case_file_upload($1)", [fileId]))
+      .toMatchObject({ ok: false, message: "uploaded file was not found" });
+
+    const insertObject = `insert into storage.objects(bucket_id,name,owner,version,metadata)
+      values('case-files',$1,$2,'d1-proof','{"mimetype":"text/plain","size":9}'::jsonb)`;
+    expect(await attempt("select private.can_write_member_case_object('case-files',$1) allowed", [pending.objectName]))
+      .toMatchObject({ ok: true, rows: [{ allowed: true }] });
+    // The restrictive encryption policy still forbids direct client uploads.
+    // The encrypted endpoint saves the object through its service client.
+    expect(await attempt(insertObject, [pending.objectName, id.steward])).toMatchObject({ ok: false, code: "42501" });
+    await asOwner(() => client.query(insertObject, [pending.objectName, id.steward]));
+    const scan = await attempt("select public.authorize_private_upload_inspection('case',$1) value", [fileId]);
+    expect(scan.ok, scan.message).toBe(true);
+    await asOwner(async () => {
+      await client.query("select set_config('request.jwt.claims', '{\"role\":\"service_role\"}', true)");
+      await client.query("set local role service_role");
+      const result = await client.query(
+        "select public.finish_private_upload_inspection($1,'clean',$2,'ClamAV 1.5.4',28113,now(),clock_timestamp()) value",
+        [scan.rows[0].value.attemptId, "b".repeat(64)],
+      );
+      expect(result.rows[0].value.status).toBe("clean");
+    });
+    await act(id.steward, id.stewardSession);
+    const confirmed = await attempt("select public.confirm_member_case_file_upload($1)", [fileId]);
+    expect(confirmed.ok, confirmed.message).toBe(true);
+    expect((await fileRow(fileId)).confirmed).toBe(true);
+
+    const undo = (entryId) => attempt("select public.undo_my_learning_action($1, 1) value", [entryId]);
+    const ownEntry = (kind) => asOwner(async () => {
+      const { rows } = await client.query(
+        `select id from private.learning_action_journal
+         where actor_user_id = $1 and action_kind = $2
+           and target_table = 'public.member_case_files' and target_id = $3 and state = 'active'`,
+        [id.steward, kind, fileId],
+      );
+      expect(rows).toHaveLength(1);
+      return rows[0].id;
+    });
+    const undone = { ok: true, rows: [{ value: { status: "undone", undoneCount: 1 } }] };
+    expect(await undo(await ownEntry("case_file_upload"))).toMatchObject(undone);
+    expect(await fileRow(fileId)).toMatchObject({ requested: true, removal_requested_by: id.steward });
+    expect(await attempt("select public.restore_member_case_file($1)", [fileId])).toMatchObject({ ok: true });
+    expect(await undo(await ownEntry("case_file_restore"))).toMatchObject(undone);
+    expect(await fileRow(fileId)).toMatchObject({ requested: true, removal_requested_by: id.steward });
+
+    // A caller-owned restore entry still cannot authorize changes to another
+    // person's upload. Seed it directly to exercise the handler's own check.
+    for (const uploader of [id.owner, id.ownCoordinator]) {
+      const foreignFile = randomUUID();
+      const entryId = await asOwner(async () => {
+        await client.query(
+          `insert into public.member_case_files(
+             id,case_id,user_id,bucket_id,object_name,filename,mime_type,size_bytes,uploaded_by,confirmed_at)
+           values($1,$2,$3,'case-files',$4,'foreign.txt','text/plain',9,$5,now())`,
+          [foreignFile, id.restrictedCase, id.owner, `${id.restrictedCase}/${foreignFile}.txt`, uploader],
+        );
+        const { rows } = await client.query(
+          `select private.learning_journal_append('case_file_restore', 'public.member_case_files', $1::text, null,
+             private.learning_fingerprint(private.learning_case_file_state($1::uuid)), null, '{}'::jsonb) id`,
+          [foreignFile],
+        );
+        expect(rows[0].id).toBeTruthy();
+        return rows[0].id;
+      });
+      expect(await undo(entryId)).toMatchObject({ ok: false, code: "42501" });
+      expect(await fileRow(foreignFile)).toMatchObject({ requested: false });
+    }
+
+    const setOwnerMembership = (status) => asOwner(() => attempt(
+      `update public.member_chapter_memberships
+       set status=$1, revoked_at=case when $1='revoked' then now() end
+       where user_id=$2 and chapter_id=$3`,
+      [status, id.owner, chapter],
+    ));
+    expect(await setOwnerMembership("revoked")).toMatchObject({ ok: true, rowCount: 1 });
+    expect(await readable(id.restrictedCase)).toBe(true);
+    expect(await canWrite(id.restrictedCase)).toBe(true);
+    const retainedUpload = randomUUID();
+    expect(await attempt("select public.begin_member_case_file_upload($1,$2,'retained.txt','text/plain',9)",
+      [retainedUpload, id.restrictedCase])).toMatchObject({ ok: true });
+    expect(await attempt("select public.abort_member_case_file_upload($1)", [retainedUpload])).toMatchObject({ ok: true });
+    expect(await attempt("select public.restore_member_case_file($1)", [fileId])).toMatchObject({ ok: true });
+    const restored = await ownEntry("case_file_restore");
+    expect(await setOwnerMembership("active")).toMatchObject({ ok: true, rowCount: 1 });
+    const setAssignment = (steward) => asOwner(() => attempt(
+      "update public.member_cases set steward_user_id=$1 where id=$2", [steward, id.restrictedCase],
+    ));
+    expect(await setAssignment(null)).toMatchObject({ ok: true, rowCount: 1 });
+    expect(await canWrite(id.restrictedCase)).toBe(false);
+    expect(await undo(restored)).toMatchObject({ ok: false, code: "42501" });
+    expect(await fileRow(fileId)).toMatchObject({ requested: false });
+    expect(await setAssignment(id.steward)).toMatchObject({ ok: true, rowCount: 1 });
+
+    // The member's previously archived file is restorable but not by the steward.
+    await asOwner(() => client.query(insertObject, [`${id.restrictedCase}/restricted.txt`, id.owner]));
+    const archivedIds = async () => (await client.query("select public.list_archived_member_case_files($1) page",
+      [id.restrictedCase])).rows[0].page.files.map((file) => file.id);
+    expect(await attempt("select public.restore_member_case_file($1)", [id.restrictedConfirmed]))
+      .toMatchObject({ ok: false, code: "22023" });
+    expect(await attempt("select public.request_member_case_file_removal($1,$2)", [id.restrictedConfirmed, randomUUID()]))
+      .toMatchObject({ ok: false, code: "22023" });
+    const archiveFile = () => attempt("select public.request_member_case_file_removal($1,$2) value", [fileId, randomUUID()]);
+    expect(await archiveFile()).toMatchObject({ ok: true, rows: [{ value: { archived: true } }] });
+    expect(await archivedIds()).toEqual([fileId]);
+    expect(await attempt("select public.restore_member_case_file($1)", [fileId])).toMatchObject({ ok: true });
+    expect(await archivedIds()).toEqual([]);
+
+    const unusedId = randomUUID();
+    expect(await attempt("select public.begin_member_case_file_upload($1,$2,'aborted.txt','text/plain',9)",
+      [unusedId, id.restrictedCase])).toMatchObject({ ok: true });
+    expect(await attempt("select public.abort_member_case_file_upload($1) value", [unusedId]))
+      .toMatchObject({ ok: true, rows: [{ value: { deleted: true } }] });
+
+    await act(id.owner, id.ownerSession);
+    expect(await archiveFile()).toMatchObject({ ok: true, rows: [{ value: { archived: true } }] });
+    expect(await archivedIds()).toContain(fileId);
+    await act(id.ownCoordinator, id.ownCoordinatorSession);
+    expect(await attempt("select public.restore_member_case_file($1)", [fileId])).toMatchObject({ ok: true });
   });
 });

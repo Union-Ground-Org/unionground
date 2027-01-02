@@ -133,7 +133,7 @@ describe("answer offers", () => {
     const taskForm = screen.getByRole("form", { name: en("compass.actions.taskLegend") });
     expect(within(taskForm).getByLabelText(en("compass.actions.titleField"))).toHaveValue("");
     expect(within(taskForm).getByLabelText(en("compass.actions.descriptionField"))).toHaveValue("");
-    expect(within(taskForm).getByRole("button", { name: en("compass.actions.taskConfirm") })).toBeDisabled();
+    expect(within(taskForm).getByRole("button", { name: en("compass.actions.taskConfirm") })).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(within(taskForm).getByLabelText(en("compass.actions.titleField")), { target: { value: "Person-written task" } });
     fireEvent.change(within(taskForm).getByLabelText(en("compass.actions.descriptionField")), { target: { value: "Person-written details" } });
     expect(createTask).not.toHaveBeenCalled();
@@ -188,6 +188,7 @@ describe("Compass panel offers and nudges", () => {
   it("shows nudges that only fill the composer", () => {
     const onSend = vi.fn();
     render(wrap(<Assistant threads={[]} onClose={vi.fn()} onSend={onSend} nudges={[{ id: "retaliation-flag", urgent: true, label: en("compass.nudge.retaliationFlag"), prompt: en("compass.nudge.prompt.retaliationFlag") }]} />));
+    fireEvent.click(screen.getByRole("button", { name: "Open the full Guide page" }));
     const group = screen.getByRole("group", { name: en("compass.nudge.groupLabel") });
     fireEvent.click(within(group).getByRole("button", { name: en("compass.nudge.retaliationFlag") }));
     expect(screen.getByRole("textbox", { name: en("compass.askAria") })).toHaveValue(en("compass.nudge.prompt.retaliationFlag"));

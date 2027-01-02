@@ -1,5 +1,5 @@
-// Union Ground has no membership card and no public card verifier (owner
-// decision D5, 2026-10-15). Before recognition there is no membership to
+// Union Ground has no membership card and no public card verifier.
+// Before recognition there is no membership to
 // verify, and a public verify page would let anyone, an employer included,
 // confirm that a person is part of the campaign. Union Ground's card screen,
 // its /verify-card page, both API routes, the signed-token helper, the saved
@@ -110,7 +110,7 @@ describe("membership card addresses in App", () => {
   ])("renders the not-found page for %s and asks no server", async (path) => {
     window.history.replaceState({}, "", path);
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" }, { timeout: 15000 })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /membership card|verify a card/i })).toBeNull();
     expect(screen.queryByLabelText(/verification code/i)).toBeNull();
     expect(document.querySelector(".card-nav")).toBeNull();

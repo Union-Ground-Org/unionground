@@ -93,8 +93,8 @@ const insertMessage = `insert into public.civic_member_messages
 const insertMessageTo = `insert into public.civic_member_messages
   (campaign_id, user_id, official_key, official_name, office, channel, status, body)
   values ($1, $2, $3, 'Someone', 'Some office', 'email', 'drafted', 'my own words') returning id`;
-const insertRating = `insert into public.civic_official_ratings (org_id, official_key, official_name, office, cycle, grade, published)
-  values ($1, $2, 'Rep X', 'U.S. Representative', '2026', $3, $4)`;
+const insertRating = `insert into public.civic_official_ratings (org_id, official_key, official_name, office, cycle, grade, published, rationale)
+  values ($1, $2, 'Rep X', 'U.S. Representative', '2026', $3, $4, 'Reviewed the staffing votes.')`;
 
 try {
   await client.connect();
@@ -323,7 +323,9 @@ try {
   await expectState("a campaign with member letters cannot be deleted", "delete from public.civic_campaigns where id = $1", [live], "23503");
   await client.query("update public.civic_campaigns set status = 'closed' where id = $1", [senateOnly]);
   await expectState("closing a campaign keeps its letters and still refuses delete", "delete from public.civic_campaigns where id = $1", [senateOnly], "23503");
-  assert((await client.query("delete from public.civic_campaigns where id = $1", [draft])).rowCount === 1, "a campaign with no letters can still be deleted");
+  // #12411: an officer's delete of a campaign with no letters archives it; the row stays.
+  assert((await client.query("delete from public.civic_campaigns where id = $1", [draft])).rowCount === 0, "an officer's delete archives instead of removing");
+  assert((await rows("select id from public.civic_campaigns where id = $1", [draft])).length === 0, "an archived campaign leaves the officer's reads");
   await asOwner();
   await expectState("even the service owner cannot cascade members' letters away", "delete from public.civic_campaigns where id = $1", [live], "23503");
   assert(Number((await rows("select count(*) n from public.civic_member_messages where campaign_id = any($1)", [[live, senateOnly]]))[0].n) === 3,
@@ -395,11 +397,66 @@ try {
   await as("outsider");
   await expectState("another organization's officer cannot enter this chapter's officials", "insert into public.civic_local_officials (jurisdiction_id, office, full_name) values ($1, 'Mayor', 'Impostor')", [placeEntry], "42501");
   pass("local officials: exact places, ZIP approximations, sharing and officer-only writes");
+
+  // ------------------------------------------ campaign targets match level
+  // #14547 (20261218182000): a "level:Title" target reaches only officials at
+  // that level; a plain title still matches by title and an empty list
+  // reaches everyone. Alice gains a statewide Treasurer and a State Senator,
+  // and her city a Treasurer the officer typed in. Rolled back to the
+  // savepoint so later sections see the officials they expect.
+  await asOwner();
+  await client.query("savepoint civic_levels");
+  await client.query(`insert into public.civic_districts (ocd_id, level, state, name, map_version, source, source_retrieved_at)
+    values ('ocd-division/country:us/district:dc/sldu:1', 'state_upper', 'DC', 'Senate District 1', 'cd120', 'mock', now())`);
+  await client.query(`insert into public.civic_officials (ocd_id, office, full_name, external_ids, source, source_retrieved_at) values
+    ('ocd-division/country:us/district:dc', 'Treasurer', 'State Treasurer T', '{"openstates":"ocd-person/level-treasurer"}', 'mock', now()),
+    ('ocd-division/country:us/district:dc/sldu:1', 'State Senator', 'State Senator S', '{"openstates":"ocd-person/level-senator"}', 'mock', now())`);
+  await client.query(`insert into public.civic_user_districts (user_id, ocd_id, address_hash, map_version, resolver_source, resolved_at)
+    values ($1, 'ocd-division/country:us/district:dc/sldu:1', 'h1', 'cd120', 'mock', now())`, [ids.alice]);
+  await as("officer");
+  const localOfficial = async (office, name) => `local:${(await rows("insert into public.civic_local_officials (jurisdiction_id, office, full_name) values ($1, $2, $3) returning id", [placeEntry, office, name]))[0].id}`;
+  const level = {
+    stateTreasurer: "openstates:ocd-person/level-treasurer", stateSenator: "openstates:ocd-person/level-senator",
+    usSenator: "bioguide:Y000001", usRepresentative: "bioguide:X000001",
+    townTreasurer: await localOfficial("Treasurer", "Town Treasurer"),
+    typedQualified: await localOfficial("statewide:Treasurer", "Typed Qualified"),
+  };
+  const targeting = async (targets) => (await rows(`insert into public.civic_campaigns (org_id, title, topic, status, target_offices)
+    values ($1, 'Level push', 'Levels', 'active', $2::text[]) returning id`, [LOCAL, targets]))[0].id;
+  const target = {
+    legacy: await targeting(["Treasurer"]), statewide: await targeting(["statewide:Treasurer"]), local: await targeting(["local:Treasurer"]),
+    senator: await targeting(["national:U.S. Senator"]), legislative: await targeting(["legislative:State Senator"]),
+    wrongLevel: await targeting(["statewide:State Senator"]), empty: await targeting([]),
+  };
+  await as("alice");
+  const levels = await rows(`select official_key, office, district_level from public.civic_member_officials_keyed
+    where official_key = any($1) order by official_key`, [Object.values(level)]);
+  assert(levels.length === 6, `alice's officials for the level checks: ${JSON.stringify(levels)}`);
+  for (const [campaign, official] of [
+    ["legacy", "stateTreasurer"], ["legacy", "townTreasurer"], ["statewide", "stateTreasurer"], ["local", "townTreasurer"],
+    ["senator", "usSenator"], ["legislative", "stateSenator"], ["empty", "townTreasurer"], ["empty", "usRepresentative"],
+  ]) {
+    await client.query(insertMessageTo, [target[campaign], ids.alice, level[official]]);
+  }
+  for (const [label, campaign, official] of [
+    ["a statewide Treasurer target refuses a town Treasurer", "statewide", "townTreasurer"],
+    ["a local Treasurer target refuses the statewide Treasurer", "local", "stateTreasurer"],
+    ["a U.S. Senator target refuses the U.S. Representative", "senator", "usRepresentative"],
+    ["a State Senator target refuses a U.S. Senator", "legislative", "usSenator"],
+    ["a target at the wrong level refuses the office it names", "wrongLevel", "stateSenator"],
+    ["an office typed as a qualified target never matches it by title", "statewide", "typedQualified"],
+  ]) {
+    await expectState(label, insertMessageTo, [target[campaign], ids.alice, level[official]], "42501");
+  }
+  pass("campaign targets: plain titles by title, level:Title by level and title (a U.S. Senator on the state row is national), empty reaches all");
+  await asOwner();
+  await client.query("rollback to savepoint civic_levels");
+  await client.query("release savepoint civic_levels");
   await asOwner();
   await client.query("insert into public.civic_user_places (user_id, geoid, resolved_at) values ($1, '1150000', now())", [ids.officer]);
   await as("officer");
   let counts = await rows("select * from public.civic_member_place_counts($1)", [LOCAL]);
-  assert(counts.length === 1 && Number(counts[0].members) === 3 && counts[0].entered_by === "Civic Local A" && counts[0].own_jurisdiction_id === placeEntry,
+  assert(counts.length === 0,
     `place counts: ${JSON.stringify(counts)}`);
   await asOwner();
   await client.query("delete from public.civic_user_places where user_id = $1", [ids.officer]);

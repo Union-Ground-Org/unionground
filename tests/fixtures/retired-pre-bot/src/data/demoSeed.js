@@ -168,15 +168,15 @@ function buildChapters(profile, random) {
     orderIndex: index + 1,
     memberCount: memberCounts[index],
     stewardCount: stewardCounts[index],
-    // Organizers count as staff like every other staff hat (owner decision
-    // D2, October 15, 2026): one or two per campaign, derived from the index
+    // Organizers count as staff like every other staff hat:
+    // one or two per campaign, derived from the index
     // so the seeded random sequence is unchanged.
     staffCount: stewardCounts[index] + (1 + (index % 2)) + 3 + (index === 0 ? 1 : 0),
     roleCounts: { steward: stewardCounts[index], organizer: 1 + (index % 2), coordinator: 1, advisor: 1, admin: 1, vp: index === 0 ? 1 : 0 },
   }));
 }
 
-function buildRoster(chapters, random) {
+function buildRoster(chapters, random, seedYear) {
   const roster = [];
   let serial = 0;
   for (const chapter of chapters) {
@@ -189,7 +189,7 @@ function buildRoster(chapters, random) {
         initials: initialsOf(fullName),
         // Long-tenured tail plus a steady stream of recent hires: a real
         // local's seniority curve, and it feeds the 4-year growth trend.
-        memberSince: random.chance(0.55) ? random.int(2022, 2026) : random.int(1998, 2021),
+        memberSince: random.chance(0.55) ? random.int(seedYear - 4, seedYear) : random.int(seedYear - 28, seedYear - 5),
         chapterId: chapter.id,
         chapterName: chapter.name,
         roles: index < chapter.stewardCount ? ["steward"] : [],
@@ -226,7 +226,7 @@ function buildChapterLandings(chapters, profile, random, iso) {
         title,
         body,
         occurredAt,
-        dateLabel: `${monthDayLabel(occurredAt)}${new Date(occurredAt).getUTCFullYear() === 2026 ? "" : `, ${new Date(occurredAt).getUTCFullYear()}`}`,
+        dateLabel: `${monthDayLabel(occurredAt)}${new Date(occurredAt).getUTCFullYear() === new Date(profile.anchorDate).getUTCFullYear() ? "" : `, ${new Date(occurredAt).getUTCFullYear()}`}`,
         kind: ["broadcast", "meeting", "appointment", "safety", "campaign", "orientation"][(chapterIndex + index) % 6],
       };
     });
@@ -273,7 +273,7 @@ export function seedDemoData(core, profileOverrides = {}) {
 
   const data = structuredClone(core);
   const chapters = buildChapters(profile, random);
-  const roster = buildRoster(chapters, random);
+  const roster = buildRoster(chapters, random, anchorYear);
   const chapterLandings = buildChapterLandings(chapters, profile, random, iso);
   const home = chapters[0];
   const homeRoster = roster.filter((person) => person.chapterId === home.id);
@@ -389,7 +389,7 @@ export function seedDemoData(core, profileOverrides = {}) {
   // --- Direct messages: a deep, active steward inbox for the demo member. ---
   // Each seeded thread follows an authored storyline — a real workplace issue
   // with an opening, evidence-gathering, a filing, and an outcome — instead of
-  // random one-line pairs (owner feedback 2026-08-25: "messages should be much
+  // random one-line pairs ("messages should be much
   // more involved"). The openers/replies below survive as short-form fragments
   // for the surfaces that only show one line (forms inbox, intake, hub posts).
   const memberOpeners = [
@@ -589,9 +589,12 @@ export function seedDemoData(core, profileOverrides = {}) {
     });
   }
 
-  // --- The member's own case history: one active core case + settled years. ---
-  // Union Ground issues cite no contract article and move through no
-  // grievance step, so a seeded issue carries a type and a title only.
+  // --- The member's own case history: one active core case + settled years. #13254:
+  // a demo person is the grievant on
+  // at most six grievances, every status counted. Every draw below still runs,
+  // so the seeded stream (and every list built after it) is unchanged; only
+  // the cases past the sixth are left out.
+  const memberCaseCap = 6;
   const caseKinds = [
     ["Scheduling", "Schedule change raised as a group"],
     ["Overtime", "Mandatory overtime petition"],
@@ -604,6 +607,8 @@ export function seedDemoData(core, profileOverrides = {}) {
     const closedDays = random.int(120, historyDays);
     const deadlineValue = iso(closedDays).slice(0, 10);
     const year = Number(deadlineValue.slice(0, 4));
+    const reference = `GR-${year}-${random.int(100, 980)}`;
+    if (data.cases.length >= memberCaseCap) continue;
     data.cases.push({
       id: `seed-case-${index + 1}`,
       reference: `ISS-${year}-${random.int(100, 980)}`,
@@ -769,7 +774,7 @@ export function seedDemoData(core, profileOverrides = {}) {
   }
 
   // --- Tasks: a board with four years of throughput, not eight cards. ---
-  const workstreams = ["Chapter", "Communications", "Organizing", "Issues", "Bargaining", "Safety"];
+  const workstreams = ["Campaign", "Communications", "Organizing", "Issues", "Bargaining", "Safety"];
   const taskTitles = [
     "Prepare campaign meeting", "Publish weekly briefing", "Phone-bank unreached coworkers", "Audit committee coverage map",
     "Draft issue survey", "Update rights one-pagers", "Schedule issue clinic", "Verify meeting check-in codes",
@@ -809,7 +814,10 @@ export function seedDemoData(core, profileOverrides = {}) {
     const [type, title] = random.pick(caseKinds);
     const resolved = random.chance(0.78);
     const openedDays = random.int(10, historyDays);
-    const deadlineIso = iso(resolved ? openedDays - random.int(15, 60) : -random.int(2, 40));
+    // The same draw as before, so nothing after it changes; its lower half falls
+    // within the week, enough issues for the desk to print the count.
+    const dueIn = random.int(...(resolved ? [15, 60] : [2, 40]));
+    const deadlineIso = iso(resolved ? openedDays - dueIn : -(dueIn <= 17 ? 1 + (dueIn % 6) : dueIn));
     coord.cases.push({
       id: `seed-cc-${index + 1}`, reference: `ISS-${3000 + index}`, title, caseType: type,
       status: resolved ? "resolved" : "active",
@@ -822,6 +830,12 @@ export function seedDemoData(core, profileOverrides = {}) {
         createdAt: monthDayLabel(iso(openedDays - 5)), createdAtValue: iso(openedDays - 5, 15),
       }] : [],
     });
+  }
+  // A date counts as late or due only on a known clock, so the demo names one.
+  for (const item of coord.cases) {
+    item.timeZone ??= "America/New_York";
+    // The overdue and due-soon counts read only a stored zone.
+    item.deadlineTimeZone ??= item.timeZone;
   }
   const openCoordCases = coord.cases.filter((item) => item.status === "active");
   coord.kpis = {
@@ -892,7 +906,7 @@ export function seedDemoData(core, profileOverrides = {}) {
       id: `seed-audit-${index + 1}`, action, actorName: "Alex Rivera",
       targetName: action.includes("role") ? target.fullName : null,
       detail: action.includes("role") ? { role: "steward" } : { note: "campaign operations" },
-      createdLabel: monthDayLabel(iso(random.int(2, historyDays))),
+      ...((at) => ({ createdAt: at, createdLabel: monthDayLabel(at) }))(iso(random.int(2, historyDays), 15)),
     });
   }
   for (let index = 0; index < 12; index += 1) {
@@ -1009,7 +1023,7 @@ export function seedDemoData(core, profileOverrides = {}) {
   }
   for (let index = 0; index < 12; index += 1) {
     data.product.records.push({
-      id: `seed-record-${index + 1}`, record_type: random.pick(["decision", "meeting", "correspondence"]),
+      id: `seed-record-${index + 1}`, record_type: random.pick(["decision", "minutes", "milestone"]),
       title: `${random.pick(broadcastTopics)} record`,
       body: "Campaign record generated for the busy-campaign tour: what was decided and who follows up.",
       occurred_at: iso(random.int(5, historyDays), 17),

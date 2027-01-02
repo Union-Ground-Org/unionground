@@ -18,16 +18,18 @@ describe("Compass staff figures toggle", () => {
 
   it("pre-selects for a figure suggestion and sends the staff mode", async () => {
     const onSend = vi.fn().mockResolvedValue(null);
-    renderAssistant({ staffDataAvailable: true, suggestions: ["What's our grievance win rate?", "Walk me through the non-selection grievance process"], onSend });
+    renderAssistant({ staffDataAvailable: true, suggestions: ["How many issues are open and how many are resolved?", "Walk me through the steps to file for a union election"], onSend });
     const toggle = screen.getByRole("button", { name: t("en", "compass.numbers.toggle") });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Walk me through the non-selection grievance process" }));
+    // #14107 (1A): suggestions show only on the full page.
+    fireEvent.click(screen.getByRole("button", { name: t("en", "compass.fullPage") }));
+    fireEvent.click(screen.getByRole("button", { name: "Walk me through the steps to file for a union election" }));
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "What's our grievance win rate?" }));
+    fireEvent.click(screen.getByRole("button", { name: "How many issues are open and how many are resolved?" }));
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(t("en", "compass.numbers.note"))).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: t("en", "guide.send") }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("What's our grievance win rate?", null, [], { mode: "staff_data" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("How many issues are open and how many are resolved?", null, [], { mode: "staff_data" }));
   });
 
   it("sends an ordinary question when the toggle is off and explains a refusal in figures mode", async () => {
@@ -44,8 +46,9 @@ describe("Compass staff figures toggle", () => {
 describe("Compass keeps Send focused while a question is answered (record 8435)", () => {
   it("keeps Send focused while the answer is requested, and asks once", async () => {
     const onSend = vi.fn(async () => null);
-    renderAssistant({ suggestions: ["Walk me through the non-selection grievance process"], onSend });
-    fireEvent.click(screen.getByRole("button", { name: "Walk me through the non-selection grievance process" }));
+    renderAssistant({ suggestions: ["Walk me through the steps to file for a union election"], onSend });
+    fireEvent.click(screen.getByRole("button", { name: t("en", "compass.fullPage") }));
+    fireEvent.click(screen.getByRole("button", { name: "Walk me through the steps to file for a union election" }));
     await expectHeldWriteFocus(onSend, screen.getByRole("button", { name: t("en", "guide.send") }));
     expect(onSend).toHaveBeenCalledTimes(1);
   });

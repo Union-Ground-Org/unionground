@@ -239,7 +239,7 @@ live("recovery code use leaves an audit row and a notice, on a disposable databa
     expect((await trail(stale.user)).mail).toEqual([{ notice: "recovery_code_used", attempts: 0, waiting: true }]);
   }));
 
-  // #9076 round 1, r1s4/r2s2: every try sends what was stored at queueing.
+  // #9076: every try sends what was stored at queueing.
   it("returns the address and language stored when the row was queued, not the account's current ones", () => inTransaction(async () => {
     const { user, token } = await claimedCode("es");
     expect(await finalize(user, token)).toBe(true);
@@ -252,7 +252,7 @@ live("recovery code use leaves an audit row and a notice, on a disposable databa
     expect(await claimMail(user)).toEqual([expect.objectContaining({ id: row.id, attempt: 2, email: `${user}@recovery.invalid`, lang: "es" })]);
   }));
 
-  // #9076 final, r3s2/r4s1: the complete provider request is stored once and
+  // #9076: the complete provider request is stored once and
   // every try gets the stored one back, even if the sender rebuilt it.
   it("stores the provider request once, only to the stored address, and returns it on every try", () => inTransaction(async () => {
     const { user, token } = await claimedCode("en");
@@ -272,7 +272,7 @@ live("recovery code use leaves an audit row and a notice, on a disposable databa
     expect(await prepareMail(retry.id, 2, { ...first, from: "Other <notices@example.invalid>", text: "t 200 Other Avenue" })).toEqual(first);
   }));
 
-  // #9076 round 1, r1s2: rows that keep failing never hold back a newer one.
+  // #9076: rows that keep failing never hold back a newer one.
   it("claims soonest-due first, so a failing older row backs off behind a newer one", () => inTransaction(async () => {
     const older = await claimedCode("en");
     const newer = await claimedCode("en");
@@ -285,7 +285,7 @@ live("recovery code use leaves an audit row and a notice, on a disposable databa
     expect(swept.map((row) => row.email)).toEqual([`${newer.user}@recovery.invalid`]);
   }));
 
-  // #9076 round 1, r1s3/r2s4: the purge-only call claims nothing.
+  // #9076: the purge-only call claims nothing.
   it("purges old rows and claims nothing on the zero-limit sweep call", () => inTransaction(async () => {
     const old = await claimedCode("en");
     const fresh = await claimedCode("en");

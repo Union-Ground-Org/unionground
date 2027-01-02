@@ -107,8 +107,26 @@ describe("web channel poll", () => {
   });
 
   it.each([
+    ["en", "That poll or choice is unavailable. Reopen this thread before voting again."],
+    ["es", "Esa encuesta o esa opción no está disponible. Vuelve a abrir el hilo antes de votar de nuevo."],
+  ])("explains an unavailable poll or choice in %s", async (lang, expected) => {
+    const client = { rpc: vi.fn().mockResolvedValue({ data: null, error: { code: "22023", message: "poll unavailable" } }) };
+    renderThread({ loadThreadPolls: vi.fn().mockResolvedValue([openPoll]), voteChannelPoll: (id, option) => castChannelPollVote(client, id, option) }, lang);
+    const poll = await screen.findByRole("region", { name: t(lang, "channelPoll.aria", { question: openPoll.question }) });
+    const option = within(poll).getByRole("button", { name: /^Option A/ });
+    const tally = option.textContent;
+    fireEvent.click(option);
+    expect(await within(poll).findByRole("alert")).toHaveTextContent(expected);
+    expect(client.rpc).toHaveBeenCalledExactlyOnceWith("cast_channel_poll_vote", { p_poll_id: "poll-1", p_option_id: "opt-a" });
+    expect(option).toHaveAttribute("aria-pressed", "false");
+    expect(option).toHaveTextContent(tally);
+    expect(poll).not.toHaveTextContent(t(lang, "channelPoll.closed"));
+  });
+
+  it.each([
     [{ code: "22023", message: "option does not belong to poll" }, "inbox.actionNotConfirmed"],
     [{ code: "42501", message: "poll closed" }, "inbox.actionNotConfirmed"],
+    [{ code: "42501", message: "poll unavailable" }, "inbox.actionNotConfirmed"],
     [{ message: "TypeError: Failed to fetch" }, "offline.unconfirmed"],
   ])("keeps the controls for a different vote error: $error", async (error, key) => {
     const client = { rpc: vi.fn().mockResolvedValue({ data: null, error }) };

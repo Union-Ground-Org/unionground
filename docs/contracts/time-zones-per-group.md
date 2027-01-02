@@ -19,13 +19,17 @@ Eastern time must not be the default for anyone outside the Eastern time zone.
   number of hours, so each country's own daylight rules apply, including the
   countries that have none and the weeks when two countries have changed on
   different dates.
-- Three levels carry a zone: the organization, the chapter, and the unit or
-  worksite. A unit with no zone of its own takes its chapter's. A level above
-  the organization (a national union above a local, an agency above a
-  department) is a box on the organization chart and carries none.
+- Every group in the organization's stored group tree can carry a zone, at
+  any depth (#9491). A group without its own zone takes the nearest ancestor
+  that has one, ending at the organization's zone. Chapters and units or
+  worksites retain their canonical stored zones; the tree does not copy them.
+  A public catalog or organization-chart box is not an access group merely
+  because it is drawn there.
 - A person has no zone of their own, and the phone or browser is never read to
   decide one. A person takes the zone of the lowest-level group they belong
-  to: unit or worksite, then chapter, then organization. For a person in more
+  to, including descendants below a unit or worksite. Ancestor placements do
+  not outweigh their own descendants. Incomparable placements retain the
+  chapter fallback. For a person in more
   than one group, the chapter they have open decides what they see, and their
   home chapter decides when their notices arrive.
 - Everything uses the clock of the group it belongs to:
@@ -62,11 +66,20 @@ Eastern time must not be the default for anyone outside the Eastern time zone.
   out the schedules: a clock time that comes twice means the second one
   (standard time), and one that is skipped moves forward by the length of the
   skip (2:30 AM becomes 3:30 AM). A day begins at the first instant that has
-  its date, which is not always midnight. JavaScript follows the same rule;
-  `zonedDateTimeInputToIso` in `src/lib/localDateTime.js` does not yet (it
-  takes the first of a repeated time in the Americas and the second in Europe
-  and Australia) and is brought into line by the part that owns schedules. A
-  form may still refuse a skipped time a person typed.
+  its date, which is not always midnight. JavaScript follows the same rule:
+  since part 5, `zonedDateTimeInputToIso` in `src/lib/localDateTime.js`
+  takes the second of a repeated time in every region (before, it took the
+  first in the Americas). The platform announcement publisher keeps the
+  first occurrence for newly entered operator expiries. A form may still
+  refuse a skipped time a person typed, and that function does.
+  The personal Hours log is the other exception (record #13641): on the website and both
+  phones, a corrected time that comes twice in the admin organization's zone
+  is not given either occurrence. The form shows both, with their zone
+  labels and the durations they give, and saves nothing until the person
+  chooses; a time left as it was keeps its stored moment exactly, and an end
+  at or before its start is refused. A phone's system picker is read only
+  for the clock time it shows, never for the occurrence it took. Steward
+  release time keeps the rule above.
 - No scheduled job that means a local time of day fires at one fixed hour for
   every organization.
 - Every zone picker offers the full world list.
@@ -77,6 +90,27 @@ Eastern time must not be the default for anyone outside the Eastern time zone.
 - Reports that hide small groups keep the periods they have published. New
   boundaries start at a clean cut and an old period is never published again
   under new bounds.
+  Published figures (Pulse casework, history, saved charts and the weekly
+  meeting snapshots, chapter standing, chapter connections, union statistics,
+  the usage digest, the weekly issue digest and the quarterly survey gate)
+  read their weeks, months and quarters from
+  `private.report_day` and `private.report_day_start`. A change of a group's
+  clock is written ahead in `private.report_clock_changes` by the daily
+  snapshot job and takes effect on the Monday after the running week ends on
+  the clock in force; the hours between the two midnights belong to the first
+  new day. With no row, a group's reports stay on New York's calendar, and no
+  row is written while the switch is held.
+  For chapter workload reports (December 12, 2026, choices 1A and 2A),
+  keep the exact start, exclusive end and result, including suppression.
+  When the chapter's own or inherited clock changes, bridge from the
+  previous end to the end of the next numbered period on the new clock.
+  Show just that dated contributor band on web and phone if it meets the
+  floor of 25 distinct people and any stricter rule. Never compare or
+  forecast with the adjustment. Then resume normal local periods. If
+  old session weeks cannot be verified, keep verified reports, mark
+  uncertain history unavailable and restart only beyond every possible
+  old week. Hold when that is not provable. Forecast only with at least
+  two eligible new weeks. Do not change any log.
 
 ### How it is delivered
 
@@ -89,6 +123,9 @@ Eastern time must not be the default for anyone outside the Eastern time zone.
   Chatham, against every notice and reminder type, at both daylight changes of
   each zone, with duplicate workers, missed runs and retries, on the database
   and the phone engine as well as Node.
+  The grid is `tests/ten-zone-grid.test.jsx`, with its instants written by
+  hand in `tests/helpers/tenZoneGrid.js`. Each part adds the rows of what it
+  delivers; a surface with no row there is not proven.
 - `src/lib/zoneTime.js` is the one time-zone module for web and native. Its
   functions take the zone as an argument; `groupTimeZone(group)` answers a
   group's zone as the server delivered it, and `America/New_York` until one is
@@ -120,6 +157,19 @@ Eastern time must not be the default for anyone outside the Eastern time zone.
   confirmed, and each chapter and unit with its own zone and the zone it
   works on. While the switch is held the setter refuses everyone and the read
   answers only `{released: false}`.
+- #9491 extends this to custom groups through
+  `private.organization_group_time_zone(organization, group)`, walking the
+  same stored parent chain as access. Only custom nodes store an override on
+  `private.organization_groups.time_zone`; linked nodes read the original
+  organization, chapter or unit columns. The organization admin's group-tree
+  editor uses `get_organization_group_time_zone` and
+  `set_organization_group_time_zone`, with an explicitly selected admin hat,
+  expected organization, current grant, MFA and unrestricted session. A save
+  checks the previously read own zone; a conflicting intervening change is
+  refused and an identical retry neither rewrites nor audits twice. The
+  existing setters and audit remain canonical for linked groups. The existing
+  #9446 hold still hides every choice and refuses every write; no release is
+  authorized by this extension. Stored deadline zones are not rewritten.
 - A deadline keeps the zone it was set in. `public.member_cases.time_zone` is
   the zone a case's dates are counted in, written when the case is created
   and whenever its deadline is set or changed; `public.casework_deadlines.time_zone`
@@ -132,8 +182,17 @@ Eastern time must not be the default for anyone outside the Eastern time zone.
   due day, the boards, queues and automations) counts each deadline on its
   own stored zone, never one deadline's date
   against another zone's today. An undo that puts a deadline back puts back
-  the zone it was set in. A write made with triggers switched off takes New
-  York's zone; that default goes before the switch is released.
+  the zone it was set in. A case, a step deadline, a retaliation flag or a
+  dues obligation written with no zone, by a loader with triggers set aside
+  too, takes its group's (a flag its case's): the column's default is an
+  empty marker, and a trigger that fires in every replication mode replaces
+  only that marker.
+- A personal reminder keeps the clock time it was set for and which repeat it
+  is, so a skipped hour or a short month changes one repeat and not the ones
+  after it. A pending reminder follows its owner's group clock when that
+  changes, unless the move would carry it past the present moment: then it
+  keeps its instant once and later repeats use the new clock. When a person
+  leaves their home group, their reminders keep the instants they had.
 - New code never names a zone. It calls the zone functions with
   `groupTimeZone(group)` for the group the item belongs to. A line that must
   stay on a fixed zone says why at its end: `fixed-zone: <reason>`,

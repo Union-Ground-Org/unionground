@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createMemberSessionLoader, memberResourcesForRoute } from "../src/lib/memberSessionLoader.js";
+import { createMemberSessionLoader, memberResourcesForRoute, notificationRefreshResources, ENGAGEMENT_SNAPSHOT_MAX_AGE_MS } from "../src/lib/memberSessionLoader.js";
 import { captureSanitizedDiagnostic } from "../src/lib/observability.js";
+import { loadMigrationSql } from "./helpers/migration.js";
+import { chapterTaskFromRow } from "../src/lib/memberApi.js";
+import { confirmedTaskProjection } from "../src/lib/boardSync.js";
 
 vi.mock("../src/lib/observability.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -9,6 +12,25 @@ vi.mock("../src/lib/observability.js", async (importOriginal) => {
     captureSanitizedDiagnostic: vi.fn(() => true),
   };
 });
+
+async function cachedActiveCase() {
+  const h = harness();
+  h.rows.member_cases = [{ id: "case-c", user_id: "member", reference: "GR-C", title: "Issue C", status: "active", updated_at: "2026-11-06T20:00:00Z" }];
+  await h.loader.loadRoute("issues");
+  h.rows.member_cases = [{ ...h.rows.member_cases[0], status: "resolved", updated_at: "2026-11-06T21:00:00Z" }];
+  const reads = () => h.operations.filter((resource) => resource === "member_cases").length;
+  const before = reads();
+  await h.loader.loadRoute("issues");
+  // The cache really is stale until something invalidates it.
+  expect(reads()).toBe(before);
+  return { h, reads, before };
+}
+
+const resolvedNotice = { id: "case-resolved", title: "Your issue was resolved", kind: "issues", copy_key: "case.resolved" };
+
+const closingNotices = [...new Set([...loadMigrationSql("closing_a_case_tells_both_and_a_missing_deadline_is_listed").matchAll(/^\s*\('(case\.[a-z._]+)', 'en',/gmu)].map(([, key]) => key))];
+
+const reopenedNotice = { id: "case-reopened", title: "Your issue was reopened", kind: "issues", copy_key: "case.reopened" };
 
 // Three tests below install fake timers. Restoring them as a trailing statement
 // leaks the fake clock into the rest of the worker whenever an assertion throws
@@ -19,7 +41,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function harness() {
+function harness({ now, holdTables = ["member_notifications", "chapter_task_messages"] } = {}) {
   let hold = false;
   let failedResource = null;
   const operations = [];
@@ -34,7 +56,7 @@ function harness() {
     operations.push(resource);
     if (resource === failedResource) return Promise.resolve({ data: null, error: { message: "offline" } });
     const data = structuredClone(rows[resource] ?? []);
-    if (!hold || !["member_notifications", "chapter_task_messages"].includes(resource)) return Promise.resolve({ data, error: null });
+    if (!hold || !holdTables.includes(resource)) return Promise.resolve({ data, error: null });
     return new Promise(resolve => pending.push({ resource, resolve }));
   };
   const client = {
@@ -53,7 +75,7 @@ function harness() {
     },
     rpc: async name => { operations.push(name); return { data: rpcData[name] ?? null, error: null }; },
   };
-  const loader = createMemberSessionLoader(client, { id: "member" });
+  const loader = createMemberSessionLoader(client, { id: "member" }, now ? { now } : undefined);
   return { loader, pending, rows, rpcData, operations, queries, fail(resource) { failedResource = resource; }, hold() { hold = true; } };
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -169,7 +191,8 @@ it("records a sanitized diagnostic instead of the driver message", async () => {
 
 it("issues the shell notification and conversation reads scoped to the signed-in member", async () => {
   const h = harness();
-  h.rows.member_conversations = [{ id: "conv", title: "Steward" }];
+  h.rows.member_conversation_summaries = [{ conversation_id: "conv", unread_count: 0 }];
+  h.rows.member_conversations = [{ id: "conv", user_id: "member", updated_at: "2026-09-06T00:00:00Z", title: "Steward" }];
   await h.loader.loadRoute("messages");
   // Pin the whole chain, not just the table name: RLS also scopes these reads,
   // but steward and coordinator accounts hold permissive cross-member policies
@@ -185,8 +208,8 @@ it("issues the shell notification and conversation reads scoped to the signed-in
   expect(h.queries.member_conversations).toEqual([[
     ["select", ["*"]],
     ["eq", ["user_id", "member"]],
-    ["order", ["updated_at", { ascending: false }]],
-    ["limit", [100]],
+    ["order", ["id", { ascending: true }]],
+    ["limit", [501]],
   ]]);
 });
 
@@ -218,7 +241,8 @@ it("retains task conversations on Messages for an authorized staff identity", as
 
 it.each(["messages", "search", "hub", "tasks", "steward", "coordinator"])("%s loads and refreshes the shared server unread sources", async route => {
   const h = harness();
-  h.rows.member_conversations = [{ id: "conv", title: "Steward" }];
+  h.rows.member_conversation_summaries = [{ conversation_id: "conv", unread_count: 0 }];
+  h.rows.member_conversations = [{ id: "conv", user_id: "member", updated_at: "2026-09-06T00:00:00Z", title: "Steward" }];
   h.rows.member_conversation_summaries = [{ conversation_id: "conv", unread_count: 7 }];
   h.rows.chapter_spaces = [{ id: "space", name: "General" }];
   h.rows.chapter_threads = [{ id: "thread", space_id: "space", title: "Discussion" }];
@@ -234,6 +258,28 @@ it.each(["messages", "search", "hub", "tasks", "steward", "coordinator"])("%s lo
   const fresh = await h.loader.loadRoute(route, { force: true });
   expect(fresh.conversations[0].unread).toBe(0);
   expect(fresh.product.spaces[0].threads[0].unreadCount).toBe(0);
+});
+
+it("requests the Coordinator's unread summaries while an independent chapter read is still pending", async () => {
+  const h = harness({ holdTables: ["chapter_documents"] });
+  h.rows.member_conversations = [{ id: "own-conversation", user_id: "member", updated_at: "2026-09-06T00:00:00Z", title: "Steward" }];
+  h.rows.member_conversation_summaries = [{ conversation_id: "own-conversation", unread_count: 7 }];
+  h.hold();
+  const projection = h.loader.loadRoute("coordinator").finally(() => h.loader.dispose());
+  try {
+    await vi.waitFor(() => expect(h.pending.map(({ resource }) => resource)).toContain("chapter_documents"));
+    await vi.waitFor(() => expect(h.operations).toContain("member_conversation_summaries"));
+    expect(h.loader.stateForRoute("coordinator").status).toBe("loading");
+    expect(h.queries.member_conversation_summaries).toEqual([[
+      ["select", ["conversation_id,latest_message,unread_count"]],
+      ["in", ["conversation_id", ["own-conversation"]]],
+      ["limit", [1]],
+    ]]);
+  } finally {
+    for (const { resolve } of h.pending) resolve({ data: [], error: null });
+    await projection;
+  }
+  expect((await projection).conversations[0].unread).toBe(7);
 });
 
 it("newer reconciliation epoch wins over an older completion and failure", async () => {
@@ -309,6 +355,25 @@ it("does not let a delayed duplicate INSERT revert an authoritative notification
   expect((await gap).notifications).toEqual([authoritative]);
   expect(h.loader.noteLive("table:member_notifications", { ...authoritative, read_at: null })).toBe(false);
   expect((await h.loader.loadShell()).notifications).toEqual([authoritative]);
+});
+
+// #8211: a confirmed task write is replayed on every
+// projection while the chapter_tasks read keeps failing; each replay keeps the
+// co-assignees the projection's assignments name.
+it("a confirmed task write keeps its co-assignees through a failed task read and the next projection", async () => {
+  const h = harness();
+  h.rows.member_roles = [{ role: "steward" }];
+  const task = { id: "task", chapter_id: "wor", title: "Planning", status: "to_do", task_type: "general", assignee_id: "a", updated_at: "2026-11-11T12:00:00Z" };
+  h.rows.chapter_tasks = [task];
+  h.rows.chapter_task_assignments = [{ id: "x1", task_id: "task", assignee_id: "a", position: 0 }, { id: "x2", task_id: "task", assignee_id: "b", position: 1 }];
+  expect((await h.loader.loadRoute("tasks")).tasks[0].assigneeIds).toEqual(["a", "b"]);
+  const receipt = chapterTaskFromRow({ ...task, task_type: "meeting_event", updated_at: "2026-11-11T12:05:00Z" });
+  h.loader.confirmProjection("task-task", ["table:chapter_tasks"], current => confirmedTaskProjection(current, [receipt]));
+  h.fail("chapter_tasks");
+  for (const replay of [1, 2]) {
+    const projection = await h.loader.loadRoute("tasks", { force: true });
+    expect(projection.tasks, `projection ${replay}`).toEqual([expect.objectContaining({ id: "task", taskType: "meeting_event", assigneeIds: ["a", "b"] })]);
+  }
 });
 
 it("board live updates and deletes survive subsequent projections through the registry", async () => {
@@ -507,5 +572,139 @@ it("invalidates ballot tallies when a votes notification arrives live", async ()
     kind: "cases",
   });
   expect(h.loader.inspect().get("rpc:get_ballot_tally")?.epoch).toBe(afterVotes);
+  h.loader.dispose();
+});
+
+it("re-reads channel staff reminders when a notice opens the cached Messages route", async () => {
+  const h = harness();
+  const resource = "list_channel_here_reminders";
+  const reads = () => h.operations.filter((name) => name === resource).length;
+  const initial = await h.loader.loadRoute("messages");
+  expect(initial.channelReminders).toEqual([]);
+  h.rpcData[resource] = [{ id: "r1", spaceId: "public-space", note: "Bring the notes", deliveredAt: "2026-11-06T20:00:00Z" }];
+  const before = reads();
+  await h.loader.loadRoute("messages");
+  expect(reads()).toBe(before);
+
+  h.loader.invalidateResources(notificationRefreshResources({ kind: "messages", copy_key: "reminder.here" }));
+  const updated = await h.loader.loadRoute("messages");
+  expect(reads()).toBe(before + 1);
+  expect(updated.channelReminders).toEqual([expect.objectContaining({ id: "r1", note: "Bring the notes" })]);
+  h.loader.dispose();
+});
+
+it("re-reads the cached case projection when a case.resolved notice arrives live", async () => {
+  const { h, reads, before } = await cachedActiveCase();
+  expect(h.loader.noteLive("table:member_notifications", resolvedNotice)).toBe(true);
+  await h.loader.loadRoute("issues");
+  expect(reads()).toBe(before + 1);
+  h.loader.dispose();
+});
+
+it("reads the member's case again for every closing or reopening notice they get, and for none of the Steward's", () => {
+  expect(closingNotices).toHaveLength(9);
+  for (const key of closingNotices) {
+    expect(notificationRefreshResources({ kind: "cases", copy_key: key }), key).toEqual(key.startsWith("case.member.") ? notificationRefreshResources(resolvedNotice) : []);
+  }
+});
+
+it.each([
+  ["arrives live", (h, notice) => expect(h.loader.noteLive("table:member_notifications", notice)).toBe(true)],
+  ["is opened", (h, notice) => h.loader.invalidateResources(notificationRefreshResources(notice))],
+])("re-reads the cached case projection when a closing notice %s", async (_label, act) => {
+  const { h, reads, before } = await cachedActiveCase();
+  act(h, { id: "case-closed", title: "Your issue was closed", kind: "cases", copy_key: "case.member.closed" });
+  await h.loader.loadRoute("cases");
+  expect(reads()).toBe(before + 1);
+  h.loader.dispose();
+});
+
+it("refreshes case resources only for notices about the member's own case", async () => {
+  expect(notificationRefreshResources(resolvedNotice)).toEqual(expect.arrayContaining(["table:member_cases", "table:member_case_updates"]));
+  expect(notificationRefreshResources(reopenedNotice)).toEqual(notificationRefreshResources(resolvedNotice));
+  // #15811: a case that staff opened for the member is not in the cached list.
+  // #15867: neither is a note or a step that staff added since.
+  for (const what of ["opened", "note", "step", "changes"]) {
+    expect(notificationRefreshResources({ kind: "cases", copy_key: `case.member.${what}` })).toEqual(notificationRefreshResources(resolvedNotice));
+  }
+  for (const row of [{ kind: "cases", copy_key: "case.note.mention" }, { kind: "cases", copy_key: "case.steward.assigned" }, { kind: "votes" }, { copy_key: "institutional.minutes.published" }, null]) {
+    expect(notificationRefreshResources(row)).toEqual([]);
+  }
+  const { h, reads, before } = await cachedActiveCase();
+  h.loader.noteLive("table:member_notifications", { id: "mention", title: "Mentioned", kind: "cases", copy_key: "case.note.mention" });
+  await h.loader.loadRoute("cases");
+  expect(reads()).toBe(before);
+  h.loader.dispose();
+});
+
+// BUG-UG-OWN-POSTS-COUNT-AS-UNREAD-20261111: a member reads a thread,
+// then posts into it; their own reply, newer than the read cursor, is not
+// unread for them, and someone else's later post still is.
+it.each(["messages", "hub"])("%s never counts the member's own thread posts as unread", async route => {
+  const h = harness();
+  h.rows.chapter_spaces = [{ id: "space", name: "General" }];
+  h.rows.chapter_threads = [{ id: "thread", space_id: "space", title: "Discussion" }];
+  h.rows.chapter_thread_posts = [{ id: "peer-post", thread_id: "thread", body: "Question", author_id: "peer", created_at: "2026-09-07T11:30:00Z" }];
+  h.rows.chapter_space_reads = [{ space_id: "space", last_read_at: "2026-09-07T12:00:00Z" }];
+  const read = await h.loader.loadRoute(route);
+  expect(read.product.spaces[0].threads[0].unreadCount).toBe(0);
+  h.rows.chapter_thread_posts.unshift({ id: "own-reply", thread_id: "thread", body: "My reply", author_id: "member", created_at: "2026-09-07T12:05:00Z" });
+  const afterReply = await h.loader.loadRoute(route, { force: true });
+  expect(afterReply.product.spaces[0].threads[0].unreadCount).toBe(0);
+  h.rows.chapter_thread_posts.unshift({ id: "peer-later", thread_id: "thread", body: "Thanks", author_id: "peer", created_at: "2026-09-07T12:10:00Z" });
+  const afterPeer = await h.loader.loadRoute(route, { force: true });
+  expect(afterPeer.product.spaces[0].threads[0].unreadCount).toBe(1);
+});
+
+// BUG-UG-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111 (#8260):
+// Home keeps a cached engagement snapshot; the invalidation a
+// Voice write triggers makes the next Home load read it again.
+it("re-reads the engagement snapshot for Home after a Voice write invalidates it", async () => {
+  const h = harness();
+  const survey = { id: "org-survey", title: "Check-in", closesAt: null, session: null };
+  h.rpcData.get_member_engagement_snapshot = { surveys: [survey] };
+  const before = await h.loader.loadRoute("today");
+  expect(before.organizationSurveys).toEqual([{ id: "org-survey", title: "Check-in", closesAt: null, answered: false, cadence: null, periodKey: null, questionCount: null }]);
+  h.rpcData.get_member_engagement_snapshot = { surveys: [{ ...survey, session: { id: "s", status: "submitted" } }] };
+  expect((await h.loader.loadRoute("today")).organizationSurveys[0].answered).toBe(false);
+  h.loader.invalidateResources(["rpc:get_member_engagement_snapshot"]);
+  expect((await h.loader.loadRoute("today")).organizationSurveys[0].answered).toBe(true);
+});
+
+// #8260: a survey that opens on schedule after Home cached an
+// empty snapshot appears on a later Home visit once the cached copy is older
+// than its bound, without any write invalidating it.
+it("re-reads a cached engagement snapshot on a route visit once it is older than its bound", async () => {
+  let clock = Date.UTC(2026, 10, 11, 15, 0, 0);
+  const h = harness({ now: () => clock });
+  h.rpcData.get_member_engagement_snapshot = { surveys: [] };
+  expect((await h.loader.loadRoute("today")).organizationSurveys).toEqual([]);
+  h.rpcData.get_member_engagement_snapshot = { surveys: [{ id: "scheduled", title: "Opens at three", closesAt: null, session: null }] };
+  clock += ENGAGEMENT_SNAPSHOT_MAX_AGE_MS - 1000;
+  expect((await h.loader.loadRoute("today")).organizationSurveys).toEqual([]);
+  clock += 2000;
+  expect((await h.loader.loadRoute("today")).organizationSurveys.map((survey) => survey.id)).toEqual(["scheduled"]);
+  const reads = h.operations.filter((operation) => operation === "get_member_engagement_snapshot").length;
+  clock += 1000;
+  await h.loader.loadRoute("today");
+  expect(h.operations.filter((operation) => operation === "get_member_engagement_snapshot")).toHaveLength(reads);
+});
+
+it("re-reads the cached case projection when the member opens a case.resolved notice that did not arrive live", async () => {
+  const { h, reads, before } = await cachedActiveCase();
+  h.loader.invalidateResources(notificationRefreshResources(resolvedNotice));
+  await h.loader.loadRoute("issues");
+  expect(reads()).toBe(before + 1);
+  h.loader.dispose();
+});
+
+it.each([
+  ["arrives live", (h) => expect(h.loader.noteLive("table:member_notifications", reopenedNotice)).toBe(true)],
+  ["is opened", (h) => h.loader.invalidateResources(notificationRefreshResources(reopenedNotice))],
+])("re-reads the cached case projection when a case.reopened notice %s", async (_label, act) => {
+  const { h, reads, before } = await cachedActiveCase();
+  act(h);
+  await h.loader.loadRoute("issues");
+  expect(reads()).toBe(before + 1);
   h.loader.dispose();
 });

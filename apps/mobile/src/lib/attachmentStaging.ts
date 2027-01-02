@@ -33,31 +33,34 @@ type StagedFormat = {
   mimeType: string;
   /** What the member sees in the staged summary. */
   label: string;
+  /** Spanish equivalent for the staged summary. */
+  spanishLabel: string;
   /** What the member sees in the pre-picker format list. */
   extensions: string;
 };
 
 /**
  * One row per uploadable type. HEIC/HEIF are deliberately absent: they are
- * converted to JPG on this device before anything is validated, so they are
- * named in the notice below as an input the picker accepts rather than as a
- * format that can be uploaded.
+ * converted to JPG on this device before anything is validated, so the notice
+ * below names them as photos that become JPG rather than as an upload format.
  */
 const STAGED_FORMATS: readonly StagedFormat[] = Object.freeze([
-  { mimeType: 'application/pdf', label: 'PDF document', extensions: 'PDF' },
-  { mimeType: 'image/jpeg', label: 'JPG image', extensions: 'JPG/JPEG' },
-  { mimeType: 'image/png', label: 'PNG image', extensions: 'PNG' },
-  { mimeType: 'image/webp', label: 'WebP image', extensions: 'WebP' },
-  { mimeType: 'text/plain', label: 'Text file', extensions: 'TXT' },
-  { mimeType: 'text/csv', label: 'CSV file', extensions: 'CSV' },
+  { mimeType: 'application/pdf', label: 'PDF document', spanishLabel: 'Documento PDF', extensions: 'PDF' },
+  { mimeType: 'image/jpeg', label: 'JPG image', spanishLabel: 'Imagen JPG', extensions: 'JPG/JPEG' },
+  { mimeType: 'image/png', label: 'PNG image', spanishLabel: 'Imagen PNG', extensions: 'PNG' },
+  { mimeType: 'image/webp', label: 'WebP image', spanishLabel: 'Imagen WebP', extensions: 'WebP' },
+  { mimeType: 'text/plain', label: 'Text file', spanishLabel: 'Archivo de texto', extensions: 'TXT' },
+  { mimeType: 'text/csv', label: 'CSV file', spanishLabel: 'Archivo CSV', extensions: 'CSV' },
   {
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     label: 'Word document',
+    spanishLabel: 'Documento de Word',
     extensions: 'DOCX',
   },
   {
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     label: 'Excel workbook',
+    spanishLabel: 'Libro de Excel',
     extensions: 'XLSX',
   },
 ]);
@@ -70,12 +73,12 @@ export const STAGED_FORMAT_EXTENSIONS: readonly string[] =
 export const STAGED_FORMAT_MIME_TYPES: readonly string[] =
   Object.freeze(STAGED_FORMATS.map((format) => format.mimeType));
 
+// #12812 (ios-steward-250, ios-advisor-378, ios-admin-126): the notice said
+// "10 MiB (10,485,760 bytes)" and spelled out the conversion pipeline. People
+// read megabytes; 10 MB is under the 10 MiB ceiling, so no file the notice
+// allows is ever refused for its size.
 function ceilingLabel(): string {
-  return `${ATTACHMENT_UPLOAD_CEILING_BYTES / (1024 * 1024)} MiB`;
-}
-
-function groupedCeiling(): string {
-  return ATTACHMENT_UPLOAD_CEILING_BYTES.toLocaleString('en-US');
+  return `${Math.floor(ATTACHMENT_UPLOAD_CEILING_BYTES / 1_000_000)} MB`;
 }
 
 /**
@@ -85,7 +88,7 @@ function groupedCeiling(): string {
  */
 export const ATTACHMENT_LIMIT_NOTICE = `Attach a ${STAGED_FORMAT_EXTENSIONS.slice(0, -1).join(', ')} or ${
   STAGED_FORMAT_EXTENSIONS[STAGED_FORMAT_EXTENSIONS.length - 1] ?? ''
-} file up to ${ceilingLabel()} (${groupedCeiling()} bytes). HEIC and HEIF photos are converted to JPG on this device before the file is checked. Every file must pass a safety check; a supported format can still be rejected.`;
+} file up to ${ceilingLabel()}. HEIC and HEIF photos become JPG first, and every file gets a safety check.`;
 
 /** What the staged card can actually render for a given type. */
 export type StagedPreviewKind = 'image' | 'text' | 'document';
@@ -100,16 +103,20 @@ export function stagedPreviewKind(mimeType: string): StagedPreviewKind {
   return 'document';
 }
 
-export function stagedFormatLabel(mimeType: string): string {
+export function stagedFormatLabel(mimeType: string, language: 'en' | 'es' = 'en'): string {
   const normalized = mimeType.trim().toLowerCase();
-  return STAGED_FORMATS.find((format) => format.mimeType === normalized)?.label ?? 'File';
+  const format = STAGED_FORMATS.find((entry) => entry.mimeType === normalized);
+  if (language === 'es') return format?.spanishLabel ?? 'Archivo';
+  return format?.label ?? 'File';
 }
 
+// #12812: the card's notice says MB, so file sizes on the
+// same card are decimal KB and MB too, never KiB or MiB beside it.
 export function formatAttachmentBytes(size: number): string {
   if (!Number.isFinite(size) || size < 0) return '0 B';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${Math.ceil(size / 1024)} KiB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MiB`;
+  if (size < 1000) return `${size} B`;
+  if (size < 1_000_000) return `${Math.ceil(size / 1000)} KB`;
+  return `${(size / 1_000_000).toFixed(1)} MB`;
 }
 
 /**
@@ -117,8 +124,8 @@ export function formatAttachmentBytes(size: number): string {
  * how big it is. A document that cannot be rendered says so through this
  * summary instead of through an empty frame.
  */
-export function stagedSummary(mimeType: string, sizeBytes: number): string {
-  return `${stagedFormatLabel(mimeType)} · ${formatAttachmentBytes(sizeBytes)}`;
+export function stagedSummary(mimeType: string, sizeBytes: number, language: 'en' | 'es' = 'en'): string {
+  return `${stagedFormatLabel(mimeType, language)} · ${formatAttachmentBytes(sizeBytes)}`;
 }
 
 export const STAGED_DOCUMENT_PREVIEW_NOTE =

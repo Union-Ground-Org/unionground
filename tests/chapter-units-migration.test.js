@@ -54,7 +54,7 @@ describe("chapter units and local profile migration", () => {
     }
   });
 
-  it("names a unit only on the inviter's own pending invitation, inside its chapter", () => {
+  it("names a unit only on the inviter's own pending invitation, inside its campaign", () => {
     const text = body("public.set_member_invitation_unit(");
     expect(text).toContain("i.invited_by = (select auth.uid()) and i.status = 'pending'");
     expect(text).toContain("private.member_invitation_chapter_administrable(invitation.chapter_id)");

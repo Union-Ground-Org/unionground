@@ -1,8 +1,8 @@
 import { whatMattersNowCatalogueSpanish } from "./locales/es/namespaces/whatMattersNow.js";
-// Member Home "What matters for you now" (REQ-UG-MEMBER-WHAT-MATTERS-NOW-20261001),
+// Member Home "What matters for you now",
 // split out of the src/lib/i18n.js barrel like getApp.js. This file is the ONLY
 // declaration of every `whatMatters.` key and of this record's `settings.def.`
-// keys; the barrel spreads it back into `catalogue`, so `t()` is unchanged.
+// keys; the barrel spreads it back into `catalogue`, so `t` is unchanged.
 export const whatMattersNowCatalogue = {
   en: {
     "whatMatters.title": "What matters for you now",
@@ -16,8 +16,7 @@ export const whatMattersNowCatalogue = {
     "whatMatters.daysOverdue": "is {count} days overdue",
     "whatMatters.daysOverdueOne": "is 1 day overdue",
     "whatMatters.deadlineOn": "Follow up {date}",
-    // BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110:
-    // an open step deadline that comes before the case's own deadline. The line
+    // An open step deadline that comes before the case's own deadline. The line
     // carries the same caseSignals.deadline.* phrase staff read.
     "whatMatters.reasonStep": "Step deadline coming up",
     "whatMatters.reasonStepPassed": "Step deadline passed",
@@ -25,32 +24,17 @@ export const whatMattersNowCatalogue = {
     "whatMatters.stepDeadlineOn": "{label} deadline {date}",
     "whatMatters.reasonUlpApproaching": "ULP filing deadline approaching",
     "whatMatters.reasonUlpClose": "ULP filing deadline is close",
-    "whatMatters.reasonUlpPassed": "ULP filing deadline passed",
-    "whatMatters.lineUlp": "Your unfair labor practice charge must be filed within {count} days. Your steward needs to act before the window closes.",
-    "whatMatters.lineUlpOne": "Your unfair labor practice charge must be filed within 1 day. Your steward needs to act before the window closes.",
-    "whatMatters.lineUlpToday": "Your unfair labor practice charge is due today. Contact your committee member right away.",
-    "whatMatters.lineUlpPassed": "Your unfair labor practice filing deadline has passed. Contact your steward right away.",
-    "whatMatters.ulpDeadlineOn": "ULP deadline {date}",
-    "whatMatters.reasonUlpEarliestPassed": "Earliest ULP filing date passed",
-    "whatMatters.lineUlpEarliest": "Counted from the incident date, your unfair labor practice charge may be due in as few as {count} days. Talk to your steward now.",
-    "whatMatters.lineUlpEarliestOne": "Counted from the incident date, your unfair labor practice charge may be due in as few as 1 day. Talk to your steward now.",
-    "whatMatters.lineUlpEarliestToday": "Counted from the incident date, your unfair labor practice charge may be due today. Talk to your committee member now.",
-    "whatMatters.lineUlpEarliestPassed": "The earliest date for your unfair labor practice charge has passed. You may still have time. Talk to your steward right away.",
-    "whatMatters.ulpEarliestOn": "Earliest ULP date {date}",
-    // BUG-UG-CASEWORK-SAFETY-RETALIATION-30-DAY-DEADLINE-20261022
-    "whatMatters.reasonSafetyApproaching": "Safety complaint deadline approaching",
-    "whatMatters.reasonSafetyClose": "Safety complaint deadline is close",
-    "whatMatters.reasonSafetyPassed": "Safety complaint deadline passed",
-    "whatMatters.lineSafety": "A complaint about retaliation for raising a safety or health concern must be filed within {count} days. An issue does not pause this deadline. Talk to your committee member now.",
-    "whatMatters.lineSafetyOne": "A complaint about retaliation for raising a safety or health concern must be filed within 1 day. An issue does not pause this deadline. Talk to your committee member now.",
-    "whatMatters.lineSafetyToday": "A complaint about retaliation for raising a safety or health concern is due today. An issue does not pause this deadline. Contact your committee member right away.",
-    "whatMatters.lineSafetyPassed": "The 30-day deadline for a complaint about retaliation for raising a safety or health concern has passed. Contact your committee member right away.",
-    "whatMatters.safetyDeadlineOn": "{route} deadline {date}",
+    "whatMatters.reasonUlpPassed": "Check your ULP filing date now",
+    "whatMatters.lineUlp": "Your unfair labor practice charge may be due in {count} days, or earlier. This is an estimate. Confirm the date with your committee member today.",
+    "whatMatters.lineUlpOne": "Your unfair labor practice charge may be due in 1 day, or earlier. This is an estimate. Confirm the date with your committee member today.",
+    "whatMatters.lineUlpToday": "Your unfair labor practice charge may be due today, or earlier. This is an estimate. Contact your committee member right away.",
+    "whatMatters.lineUlpPassed": "The deadline for your unfair labor practice charge may already have passed. This is an estimate. Contact your committee member right away.",
+    "whatMatters.ulpDeadlineOn": "Estimated ULP date {date}",
+    "whatMatters.lineUlpEarliestPassed": "The deadline for your unfair labor practice charge may already have passed. This is an estimate. You may still have time. Talk to your committee member right away.",
     "whatMatters.safetyRoute.osha_11c": "OSHA 11(c)",
     "whatMatters.safetyRoute.ma_dls": "Massachusetts DLS",
-    "whatMatters.safetyRoute.unknown": "OSHA or DLS",
     "whatMatters.reasonCase": "Issue in progress",
-    "whatMatters.lineCase": "{case} is in progress and nothing is due in the next three days.",
+    "whatMatters.lineCase": "{case} is in progress. No issue deadline in the next three days.",
     "whatMatters.reasonRetaliation": "Possible retaliation flagged",
     "whatMatters.lineRetaliation": "A possible retaliation pattern was flagged on your issue. Talk it through with a committee member.",
     "whatMatters.reasonTask": "A task assigned to you is due soon",
@@ -64,13 +48,14 @@ export const whatMattersNowCatalogue = {
     "whatMatters.reasonRsvp": "Coming up this week",
     "whatMatters.reasonSurvey": "A survey is waiting for your answer",
     "whatMatters.actionSurvey": "Answer the survey",
-    "whatMatters.reasonNoticeOne": "You have an unread notice",
-    "whatMatters.reasonNotice": "You have {count} unread notices",
+    "whatMatters.reasonNoticeOne": "You have an unread notice among your latest fifty",
+    "whatMatters.reasonNotice": "You have {count} unread notices among your latest fifty",
     "whatMatters.actionNotice": "Open notices",
     "whatMatters.reasonStewardQueue": "Committee work is waiting",
-    "whatMatters.lineStewardQueue": "{count} committee requests and forms are waiting on your Committee desk. Your own items are done.",
-    "whatMatters.lineStewardQueueOne": "1 committee request or form is waiting on your Committee desk. Your own items are done.",
+    "whatMatters.lineStewardQueue": "{count} Committee member requests and forms are waiting on your Committee desk. Your own items are done.",
+    "whatMatters.lineStewardQueueOne": "1 committee member request or form is waiting on your Committee desk. Your own items are done.",
     "whatMatters.actionStewardQueue": "Open the Committee desk",
+    "whatMatters.stewardQueueLoadFailed": "Committee requests and forms could not be loaded.",
     "whatMatters.reasonCaughtUp": "You're caught up",
     "whatMatters.lineCaughtUp": "Nothing needs your attention right now.",
     "whatMatters.setupStatus": "Organization setup",

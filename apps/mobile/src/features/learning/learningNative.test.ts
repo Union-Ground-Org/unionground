@@ -84,15 +84,11 @@ describe('native learning surfaces', () => {
     expect(between(home, 'function AuthenticatedHome()', 'function Metric(').match(/<LearningHomeCard\b/g)).toHaveLength(1);
   });
 
-  it('adds the library and manager to both rights screens while keeping their lessons', () => {
-    const preview = between(read('src/features/FeatureScreen.tsx'), 'function RightsFeature(', 'function EventsFeature(');
+  it('adds the library and manager to the rights screen while keeping its lessons', () => {
     const live = between(read('src/features/LiveLivedInScreens.tsx'), 'function LiveRightsScreen(', 'function LiveChapterScreen(');
-    for (const screen of [preview, live]) {
-      expect(screen).toContain('<LearningLibrarySection onManage={() => setManagingLearning(true)} />');
-      expect(screen).toContain('return <LearningContentManager onClose={() => setManagingLearning(false)} />;');
-    }
-    expect(preview).toContain('lessons.map((item, index) => (');
-    expect(live).toContain('data.lessons.map((lesson) =>');
+    expect(live).toContain('<LearningLibrarySection onManage={() => setManagingLearning(true)} />');
+    expect(live).toContain('return <LearningContentManager onClose={() => setManagingLearning(false)} />;');
+    expect(live).toContain('lessons.filter((lesson) => rightsLessonMatches(lesson, guideQuery)).map((lesson, index) =>');
   });
 
   it('reads live content only through the captured-session client, and PREVIEW only through its fictional source', () => {
@@ -169,8 +165,9 @@ describe('Account administration entrance', () => {
     const row = between(screen, '<SettingRow icon="library-outline"', '</SettingRow>');
     expect(row).toContain('accessibilityRole="button"');
     expect(row).toContain('accessibilityLabel={learningCopy.accountEntryLabel}');
-    expect(row).toContain('styles.smallButton');
-    expect(account).toMatch(/smallButton: \{ minHeight: minimumTouchTarget/);
+    expect(row).toContain('style={secondaryActionStyle}');
+    expect(account).toMatch(/smallButton: \{ minHeight: button\.minHeight/);
+    expect(read('src/theme/buttonSystem.ts')).toContain('minHeight: 48,');
   });
 
   it('spends exactly one policy-only read on the entrance', () => {

@@ -16,17 +16,28 @@ const fixture = vi.hoisted(() => ({
   announce: vi.fn(),
 }));
 
+// Record #13572: Messages now draws the Catch up tile; this suite's stand-in has no press primitive, so the row is stood in.
+vi.mock('../components/MessagesTileRow', () => ({ MessagesTileRow: () => null }));
+// #13574: the Threads tile reads the server; tiles are not under test here.
+vi.mock('./useThreadsTile', () => ({ useThreadsTile: () => null }));
 vi.mock('expo-secure-store', () => ({
   getItemAsync: vi.fn(async (key: string) => fixture.values.get(key) ?? null),
   setItemAsync: vi.fn(async (key: string, value: string) => { fixture.values.set(key, value); }),
+  deleteItemAsync: vi.fn(async (key: string) => { fixture.values.delete(key); }),
 }));
 vi.mock('../features/guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null, NativeCoachMark: () => null, NativeOrgStartGuide: () => null }));
 vi.mock('expo-router', () => ({ useNavigation: () => ({ setParams: vi.fn() }), useIsFocused: () => true, useRouter: () => ({ push: vi.fn() }), Redirect: () => null, useLocalSearchParams: () => ({}) }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
-vi.mock('../components/MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
 vi.mock('../components/RowHighlight', () => ({ HighlightList: () => null, HighlightRow: () => null }));
 vi.mock('../components/SupportLink', () => ({ SupportLink: () => null }));
 vi.mock('../components/TaskDiscussionsSection', () => ({ TaskDiscussionsSection: () => null }));
+// #13639: the layout is chosen in the Display sheet; this harness draws no
+// sheet, only a control that makes the sheet's choice.
+vi.mock('../components/DisplaySheet', async () => {
+  const { createElement } = await import('react');
+  return { DisplaySheet: ({ value, onChange }: { value: { view: string }; onChange: (next: { view: string }) => Promise<void> }) =>
+    createElement('button', { 'data-testid': 'choose-other-layout', 'data-view': value.view, onClick: () => { void onChange({ ...value, view: value.view === 'sections' ? 'newest' : 'sections' }).catch(() => undefined); } }) };
+});
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), initialWindowMetrics: null })); // the Messages organize sheet pads the window's safe area (#9608)
 vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabContentInset: () => 0 }));
 // Public Messages is a pushed screen inside the pinned header, whose frosted
@@ -34,10 +45,17 @@ vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabConten
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: ({ children }: { children: unknown }) => children }));
 vi.mock('../services/haptics', () => ({ haptics: {} }));
 vi.mock('../features/useTaskDiscussions', () => ({ useTaskDiscussions: () => ({ items: fixture.items, failed: false }) }));
-vi.mock('../services/supabase', () => ({ startMemberConversation: vi.fn() }));
+vi.mock('../services/supabase', () => ({ startMemberConversation: vi.fn(), captureSessionWriter: vi.fn() }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({}) }));
-vi.mock('../state/AppProvider', () => ({ useApp: () => ({ dashboard: { conversations: [] }, mode: 'authenticated',
-  session: { user: { id: 'fixture-member' } }, authorizedRoles: [], refreshing: false, refresh: vi.fn() }) }));
+vi.mock('../state/AppProvider', () => ({
+  useApp: () => {
+    const member = { id: 'fixture-member' };
+    return {
+      dashboard: { member, conversations: [] }, mode: 'authenticated',
+      session: { user: member }, authorizedRoles: [], refreshing: false, refresh: vi.fn(),
+    };
+  },
+}));
 vi.mock('../data/useChannels', () => {
   const store = { channels: () => [], status: () => 'ready', loadFault: () => null,
     subscribe: () => () => undefined, getVersion: () => 0 };
@@ -55,13 +73,14 @@ vi.mock('../components/ui', async () => {
 vi.mock('react-native', async () => {
   const { createElement } = await import('react');
   const element = ({ children }: PropsWithChildren) => createElement('div', null, children);
-  return { AccessibilityInfo: { announceForAccessibility: (message: string) => fixture.announce(message) }, Platform: { OS: 'ios' },
+  return { useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }), AccessibilityInfo: { announceForAccessibility: (message: string) => fixture.announce(message) }, Platform: { OS: 'ios' },
     StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
     Pressable: element, ScrollView: element, Text: element, View: element, TextInput: () => null };
 });
 
 import MessagesScreen from '../../app/messages';
 
+const layoutKey = `org.unionground.app.messaging-workflow-v1.${Array.from('fixture-member', char => char.codePointAt(0)!.toString(16)).join('-')}`;
 const onboardingKey = `org.unionground.app.messaging-workflow-onboarded-v1.${Array.from('fixture-member', char => char.codePointAt(0)!.toString(16)).join('-')}`;
 const discussion = { taskID: 'fixture-task', title: 'Final discussion', reference: 'CHAPTER-1', latestAt: '2026-11-17T17:00:00.000Z', latestPreview: 'A task message', latestFromYou: false };
 
@@ -96,6 +115,29 @@ describe('mounted Messages result count announcement on iOS', () => {
     await wait(450);
     expect(container.textContent).toContain('1 result');
     expect(fixture.announce).toHaveBeenCalledExactlyOnceWith('1 result');
+  });
+
+  // #13639 (tooling ledger 1447): a layout change in the Display sheet changes
+  // what the count counts, so it is read out again.
+  it('announces the count again after a layout change', async () => {
+    fixture.items = [discussion];
+    await mount();
+    await wait(1_000);
+    expect(fixture.announce).not.toHaveBeenCalled();
+    await act(async () => { (container.querySelector('[data-testid="choose-other-layout"]') as HTMLButtonElement).click(); });
+    await wait(450);
+    expect(fixture.announce).toHaveBeenCalledExactlyOnceWith('1 result');
+  });
+
+  // Ledger 1461 (a): the kept layout loads after the screen mounts; that is
+  // not the person's action, so nothing is read out.
+  it('says nothing when the kept layout loads after the screen mounts', async () => {
+    fixture.values.set(layoutKey, 'newest');
+    fixture.items = [discussion];
+    await mount();
+    await wait(1_000);
+    expect(container.querySelector('[data-testid="choose-other-layout"]')?.getAttribute('data-view')).toBe('newest');
+    expect(fixture.announce).not.toHaveBeenCalled();
   });
 
   it('says nothing when a background refresh changes the count', async () => {

@@ -74,7 +74,10 @@ describe('configured workload gate regressions',()=>{
   it('keeps unknown collective tiles unavailable instead of displaying zero',()=>{
     const view=mount(<WorkloadView data={{workload:{configuration:configuration(),entries:[],stats:{enoughData:true,categories:[],tiles:{pctFullTime:null,pctPartTime:null,avgOtHours:null}}}}}/>);
     fireEvent.click(screen.getByRole('button',{name:'Stats'}));
-    expect([...view.container.querySelectorAll('.mwl-tile__val')].map(node=>node.textContent)).toEqual(['—','—','—']);
+    // #12758 area 2 (choice 3, option A as held): the Fern statistics leave an
+    // unpublished tile out rather than draw it; never a zero either way.
+    expect(view.container.querySelectorAll('.mwl-tile__val')).toHaveLength(0);
+    expect(view.container.textContent).not.toMatch(/\b0(\.0)?\s*(%|h)/);
   });
   it('allows an unchecked required boolean through native validity and submits false',async()=>{
     const save=vi.fn().mockResolvedValue({id:'saved'});const view=mount(<WorkloadConfiguredEntry configuration={configuration()} onSave={save}/>);

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { DemoChannel } from '../data/demoChannels';
 import { nativeInboxUnreadItemCount } from '../lib/messageInbox';
 import type { MemberCase, MemberDashboard } from './member';
-import { dashboardMetrics, initialsForName, messagesWorkWidgetModel, nextActiveCase, reportsUnreadMessagesCard } from './member';
+import { dashboardMetrics, initialsForName, nextActiveCase, reportsUnreadMessagesCard } from './member';
 
 const base: MemberCase = {
   id: '1', reference: 'UB-1', title: 'One', deadline: null,
@@ -47,6 +47,25 @@ describe('mobile worker dashboard policy', () => {
     expect(dashboardMetrics(dashboard)).toMatchObject({ unreadNotifications: 1, unreadMessages: 2 });
   });
 
+  it('uses exact totals with capped rows and reflects a local mark-read', () => {
+    const dashboard = {
+      member: { id: 'member', firstName: 'Sam', fullName: 'Sam Okafor', initials: 'SO', roleLine: 'Worker', memberSince: 2022, chapterID: null, language: 'en' },
+      notifications: [{ id: 'n1', title: 'One', body: 'One', kind: 'general', readAt: null, createdAt: '2026-08-18T12:00:00Z' }],
+      cases: [base],
+      conversations: [],
+      weeklyActions: [],
+      unreadNotificationsBeyondList: 200,
+      openCasesBeyondList: 200,
+    } satisfies MemberDashboard;
+    expect(dashboardMetrics(dashboard)).toMatchObject({ unreadNotifications: 201, openCases: 201 });
+
+    const updated = {
+      ...dashboard,
+      notifications: dashboard.notifications.map((item) => ({ ...item, readAt: '2026-08-18T12:01:00Z' })),
+    };
+    expect(dashboardMetrics(updated)).toMatchObject({ unreadNotifications: 200, openCases: 201 });
+  });
+
   // BUG-UG-MOBILE-HOME-MESSAGES-METRIC-COUNTS-CONVERSATIONS-ONLY-20260915:
   // the Home Messages metric and the Messages tab badge describe one inbox, so
   // they may not be two different derivations of it.
@@ -79,10 +98,10 @@ describe('mobile worker dashboard policy', () => {
   });
 
   // BUG-UG-MOBILE-WORK-WIDGET-UNREAD-DISAGREES-WITH-HOME-METRIC-20260918:
-  // Home, the Work Messages widget, and the reports card must not publish the
-  // direct-thread sum under a label that does not say so. They may share the
-  // inbox item count, or label a conversation-only figure explicitly.
-  it('keeps the Work widget and reports card on the Home Messages inbox quantity', () => {
+  // Home and the reports card must not publish the direct-thread sum under a
+  // label that does not say so. They may share the inbox item count, or label
+  // a conversation-only figure explicitly.
+  it('keeps the reports card on the Home Messages inbox quantity', () => {
     const dashboard = {
       member: { id: 'member', firstName: 'Sam', fullName: 'Sam Okafor', initials: 'SO', roleLine: 'Worker', memberSince: 2022, chapterID: null, language: 'en' },
       notifications: [],
@@ -103,18 +122,6 @@ describe('mobile worker dashboard policy', () => {
     expect(home).toBe(2);
     expect(directSum).toBe(5);
     expect(home).not.toBe(directSum);
-
-    const widget = messagesWorkWidgetModel(dashboard, channels);
-    expect(widget.quantity).toBe(home);
-    expect(widget.badge).toBe(`${home} unread`);
-    expect(widget.badge).not.toBe(`${directSum} unread`);
-    expect(widget.rows.some((row) => row.href === '/channel/chapter')).toBe(true);
-    expect(widget.rows.some((row) => row.href.startsWith('/conversation/'))).toBe(true);
-
-    const reports = reportsUnreadMessagesCard(dashboard, channels);
-    expect(reports.value).toBe(String(home));
-    expect(reports.value).not.toBe(String(directSum));
-    expect(reports.label.toLowerCase()).not.toMatch(/direct|conversation-only|thread-only/);
   });
 
   it('derives compact initials without retaining extra name parts', () => {
@@ -124,31 +131,3 @@ describe('mobile worker dashboard policy', () => {
 });
 
 
-describe('K7 Messages work-widget thread labels', () => {
-  const dashboard: MemberDashboard = { member: { id: 'sam', firstName: 'Sam', fullName: 'Sam Okafor', initials: 'SO', roleLine: 'Worker', memberSince: 2022, chapterID: null, language: 'en' }, cases: [], conversations: [], notifications: [], weeklyActions: [] };
-  it.each(['The October Ledger is out', '  Which staffing topic?  ', '#21 — Chapter news'])('preserves the actual title %s without a decorative channel prefix or repeated preview', (name) => {
-    const rows = messagesWorkWidgetModel(dashboard, [{ id: 'thread', name, topic: name, unread: 1, messages: [
-      { id: 'post', author: 'Sam', initials: 'SO', time: '9 AM', body: name.trim() },
-    ] }]).rows;
-    expect(rows[0]?.primary).toBe(name);
-    expect(rows[0]?.secondary).toBeUndefined();
-    expect(rows[0]?.href).toBe('/channel/thread');
-  });
-  it('retains destination kinds when a private conversation and channel share their title and preview', () => {
-    const title = 'Campaign committee member';
-    const preview = 'Meeting tomorrow';
-    const rows = messagesWorkWidgetModel({ ...dashboard, conversations: [{
-      id: 'direct', title, initials: 'CS', unreadCount: 0, latestMessage: preview,
-      createdAt: '2026-11-20T16:00:00Z', updatedAt: '2026-11-20T16:00:00Z',
-    }] }, [{ id: 'channel', name: title, topic: preview, unread: 0, messages: [] }]).rows;
-    expect(rows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ primary: title, secondary: preview, kind: 'direct', href: '/conversation/direct' }),
-      expect.objectContaining({ primary: title, secondary: preview, kind: 'channel', href: '/channel/channel' }),
-    ]));
-  });
-  it('retains a distinct message preview and member-written punctuation', () => {
-    const [row] = messagesWorkWidgetModel(dashboard, [{ id: 'thread', name: '#21 — Chapter news', topic: 'A new date', unread: 1, messages: [] }]).rows;
-    expect(row?.primary).toBe('#21 — Chapter news');
-    expect(row?.secondary).toBe('A new date');
-  });
-});

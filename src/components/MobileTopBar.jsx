@@ -34,7 +34,7 @@ export function MobileTopBar({
   notifCount = null, // unread count for the bell's accessible name (dot is visual-only)
   initials = null, // avatar initials; avatar renders only when set
   onProfile = null, // avatar tap; without it the avatar is decorative
-  hatOnly = false, // member chrome (owner feedback, 2026-08-05): the hat switcher as a standalone pill, nothing else
+  hatOnly = false, // member chrome: the hat switcher as a standalone pill, nothing else
 }) {
   const { t } = useLang();
   const organizationName = useOrganizationName();
@@ -76,7 +76,7 @@ export function MobileTopBar({
           leads the org line as the organization's own mark. */}
       <div className="mobile-top__role">{orgLineText}</div>
       {/* Phones get the same complete hat selection the desktop rail offers:
-          a native select renders as the OS picker sheet, so all six demo hats
+          a native select renders as the OS picker sheet, so all seven demo hats
           (or every role the account holds) stay reachable without the 1024px
           rail. Accounts with nothing to switch into render no control. */}
       {hatSelect ?? (onHatToggle && (

@@ -93,14 +93,14 @@ describe("chapter lifecycle admin — organization search selection reconcile", 
     const second = await screen.findByRole("radio", { name: /Tamarack Local 1199/ });
     expect(screen.getByRole("radio", { name: /Tamarack Local 100/ })).toBeInTheDocument();
     const request = screen.getByRole("button", { name: "Request binding review" });
-    expect(request).toBeDisabled();
+    expect(request).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(second);
-    expect(request).toBeEnabled();
+    expect(request).not.toHaveAttribute("aria-disabled");
 
     await submitSearch("none", "Find the real union organization");
     expect(await screen.findByText("No organizations matched this search.")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(request).toBeDisabled();
+    expect(request).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(request);
     expect(api.requestChapterBinding).not.toHaveBeenCalled();
 
@@ -108,12 +108,12 @@ describe("chapter lifecycle admin — organization search selection reconcile", 
     expect(await screen.findByRole("radio", { name: /AFT Local 123/ })).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /Tamarack Local 1199/ })).toBeNull();
     expect(screen.queryByText("No organizations matched this search.")).toBeNull();
-    expect(request).toBeDisabled();
+    expect(request).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(request);
     expect(api.requestChapterBinding).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("radio", { name: /AFT Local 123/ }));
-    expect(request).toBeEnabled();
+    expect(request).not.toHaveAttribute("aria-disabled");
     expect(api.requestChapterBinding).not.toHaveBeenCalled();
   });
 
@@ -128,12 +128,12 @@ describe("chapter lifecycle admin — organization search selection reconcile", 
     await submitSearch("Tamarack", "Buscar la organización sindical real");
     fireEvent.click(await screen.findByRole("radio", { name: /Tamarack Local 1199/ }));
     const request = screen.getByRole("button", { name: "Solicitar revisión del vínculo" });
-    expect(request).toBeEnabled();
+    expect(request).not.toHaveAttribute("aria-disabled");
 
     await submitSearch("nada", "Buscar la organización sindical real");
     expect(await screen.findByText("Ninguna organización coincidió con esta búsqueda.")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(request).toBeDisabled();
+    expect(request).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(request);
     expect(api.requestChapterBinding).not.toHaveBeenCalled();
   });

@@ -188,6 +188,24 @@ describe("requestPrivateFileInspection", () => {
     }
   });
 
+  it.each(["step-up-required", "untrusted-origin", "not-authorized", "unexpected", null])(
+    "keeps the existing 403 code and recognizes only the endpoint's refusal reason (%s)",
+    async (refusal) => {
+      fetchMock.mockResolvedValue(reply(403, { payload: refusal ? { error: refusal } : null }));
+      const inspection = requestPrivateFileInspection(client, "knowledge", FILE);
+      await expect(inspection).rejects.toMatchObject({ code: "not-authorized", retryable: false });
+      await expect(inspection).rejects.toHaveProperty("refusalCode",
+        refusal === "unexpected" ? undefined : refusal || undefined);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("uses the 401 session guidance even when the endpoint reports no bearer", async () => {
+    fetchMock.mockResolvedValue(reply(401, { payload: { error: "not-authorized" } }));
+    await expect(requestPrivateFileInspection(client, "knowledge", FILE))
+      .rejects.toMatchObject({ code: "reauth-required", refusalCode: undefined });
+  });
+
   it("fails closed on a 2xx that does not name this file as clean", async () => {
     for (const payload of [
       { fileId: FILE, status: "pending" },

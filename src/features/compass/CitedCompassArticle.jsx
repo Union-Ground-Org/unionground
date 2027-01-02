@@ -1,8 +1,9 @@
 import { useId } from "react";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { fieldInLanguage } from "../../lib/bilingualContent.js";
 
 function localized(article, field, lang) {
-  return (lang === "es" && article[`${field}_es`]) || article[field] || "";
+  return fieldInLanguage(article, field, lang) || "";
 }
 
 // The record a Compass citation opened. Title and body are the article the

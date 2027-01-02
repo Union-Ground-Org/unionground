@@ -17,6 +17,8 @@ import { findMigrationName, loadMigrationSql, stripComments } from "./helpers/mi
 const MIGRATION = "public_page_section_switches";
 const SECTIONS = ["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d"];
 const KEYS = SECTIONS.map((section) => `features.public_pages.${section}`);
+const PHONE_KEYS = ["features.public_pages.phone_widgets_and_shortcuts", "features.public_pages.phone_offline_and_low_data"];
+const PHONE_MIGRATION = "supabase/migrations/20261208035200_hold_phone_widgets_shortcuts_offline_low_data.sql";
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 const sql = stripComments(loadMigrationSql(MIGRATION));
 const fn = sql.slice(sql.indexOf("create function public.get_public_section_release_state()"), sql.indexOf("$function$;") + 11);
@@ -51,6 +53,17 @@ describe("public page section switches migration (static)", () => {
     expect(sql).toContain("grant execute on function public.get_public_section_release_state() to anon, authenticated;");
     expect(contract.functions.find((row) => row.sig === "public.get_public_section_release_state()")).toMatchObject({ exec: "anon,authenticated", secdef: true });
     expect(contract.mfaCoverage.exempt).toHaveProperty("get_public_section_release_state");
+  });
+
+  it("creates the two phone feature switches held, platform-only, in one atomic migration that changes no function (#12991)", () => {
+    const phone = readFileSync(PHONE_MIGRATION, "utf8");
+    expect(phone).toMatch(/^begin;$/m);
+    expect(phone).toMatch(/^commit;$/m);
+    expect(phone).not.toMatch(/create (or replace )?function|^\s*update /im);
+    for (const key of PHONE_KEYS) {
+      expect(phone).toMatch(new RegExp(`\\('${key.replaceAll(".", "\\.")}', 'boolean',[\\s\\S]*?'true', null, null, null, \\d+, 'general', false, false, 'infinity'\\)`));
+    }
+    expect(phone).toContain("raise exception 'a phone feature switch reads released at creation'");
   });
 
   it("refuses to finish unless all four sections are held and none reads released", () => {
@@ -117,6 +130,26 @@ live("public page section release state on an owned disposable database", () => 
   it("names no section on Main, for anon and authenticated", async () => {
     expect(await state("anon")).toEqual({ code: "", data: { released: [] } });
     expect(await state("authenticated")).toEqual({ code: "", data: { released: [] } });
+  });
+
+  // REQ-UG-HOLD-PHONE-WIDGETS-SHORTCUTS-OFFLINE-AND-LOW-DATA-20261207
+  // (#12991): the phone apps read their two held features through this same
+  // signed-out read, before anyone signs in.
+  it("installs the two phone feature switches held with no date, and names each only once released", async () => {
+    const rows = (await db.query(
+      `select key, value_kind, default_value, organization_editable, member_visible, release_at::text as release_at
+       from public.platform_setting_definitions where key = any($1::text[]) order by key`,
+      [PHONE_KEYS],
+    )).rows;
+    expect(rows).toEqual([...PHONE_KEYS].sort().map((key) => ({
+      key, value_kind: "boolean", default_value: true, organization_editable: false, member_visible: false, release_at: "infinity",
+    })));
+    await inCase("phone_case", async () => {
+      await hold("features.public_pages.phone_offline_and_low_data", "2000-01-01 09:00 America/New_York");
+      expect((await state()).data).toEqual({ released: ["phone_offline_and_low_data"] });
+      await hold("features.public_pages.phone_widgets_and_shortcuts", null);
+      expect((await state("authenticated")).data).toEqual({ released: ["phone_offline_and_low_data", "phone_widgets_and_shortcuts"] });
+    });
   });
 
   it("is callable by anon and authenticated only", async () => {

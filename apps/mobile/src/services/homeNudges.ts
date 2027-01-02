@@ -8,11 +8,14 @@ import type { Session } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 
 import { GUIDE_RPC, NUDGES_RPC, normalizeHomeNudges, type HomeNudgeHistory, type HomeNudgeKind, type HomeNudgeServer } from '../lib/nudgesShared';
+import { withReadDeadline } from '../lib/readDeadline';
+import { isAuthoritativeReadRefusal } from '../lib/readRefusal';
 import { createCapturedSessionRpcClient } from './supabase';
 
 export type HomeNudgeRpcClient = {
   rpc(name: string): PromiseLike<{ data: unknown; error: unknown }>;
 };
+export type HomeNudgeRead = HomeNudgeServer & { starterFailed?: boolean };
 
 const ACCOUNT = /^[A-Za-z0-9-]{1,64}$/;
 const shownThisRun = new Set<string>();
@@ -20,13 +23,16 @@ const shownThisRun = new Set<string>();
 export async function loadHomeNudges(
   session: Session,
   client: HomeNudgeRpcClient = createCapturedSessionRpcClient(session),
-): Promise<HomeNudgeServer> {
-  // The guide read is optional: if it fails, the starting-list card stays off.
-  const guide: Promise<unknown> = Promise.resolve(client.rpc(GUIDE_RPC))
-    .then((response) => (response.error ? null : response.data ?? null), () => null);
-  const [{ data, error }, guidePayload] = await Promise.all([client.rpc(NUDGES_RPC), guide]);
-  if (error) throw new Error('Home suggestions are unavailable.');
-  return normalizeHomeNudges(data, guidePayload);
+): Promise<HomeNudgeRead> {
+  const read = (name: string) => withReadDeadline(Promise.resolve().then(() => client.rpc(name)));
+  const guide = read(GUIDE_RPC).then((result) => {
+    if (result.error) throw result.error;
+    return { data: result.data, failed: false };
+  }).catch((error: unknown) => ({ data: null, failed: !isAuthoritativeReadRefusal(error) }));
+  const [{ data, error }, guideRead] = await Promise.all([read(NUDGES_RPC), guide]);
+  if (error) throw Object.assign(new Error('Home suggestions are unavailable.'), { cause: error });
+  const server = normalizeHomeNudges(data, guideRead.data);
+  return guideRead.failed ? { ...server, starterFailed: true } : server;
 }
 
 function historyKey(userID: string): string | null {

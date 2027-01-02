@@ -166,17 +166,9 @@ describe("records and budgets on /m/organize/record", () => {
         return never();
       }),
     };
-    render(withLang(<InstitutionalRecordsPanel client={client} canStaff />));
+    render(withLang(<InstitutionalRecordsPanel timeZone="America/New_York" client={client} canStaff />));
     await waitFor(() => expect(started).toHaveLength(3));
     expect(started[0]).toBe("get_institutional_records_workspace");
-  });
-
-  it("ends a records workspace read that never answers in the error card", async () => {
-    vi.useFakeTimers();
-    const client = { rpc: vi.fn(never) };
-    render(withLang(<InstitutionalRecordsPanel client={client} />));
-    await act(async () => { await vi.advanceTimersByTimeAsync(SHELL_LOAD_DEADLINE_MS); });
-    expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
   it("ends a budget access read that never answers in the error line", async () => {

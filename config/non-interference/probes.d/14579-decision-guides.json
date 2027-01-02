@@ -1,0 +1,26 @@
+{
+  "note": "#14579: exercise guide reads through existing notice audiences and write retries through existing scoped publication, without waivers.",
+  "functions": {
+    "get_member_notice_decision_guides(p_notice_ids text[])": {
+      "reason": "Read the guide attached to the named own or neighbour notice. The target is an actual broadcast, including in an isolated unit.",
+      "arguments": {
+        "p_notice_ids": "@b32__notice"
+      }
+    },
+    "publish_notice_with_decision_guide(p_title text, p_body text, p_locale text, p_audience_scope text, p_chapter text, p_unit uuid, p_committee uuid, p_group uuid, p_decision_guide jsonb, p_idempotency_key uuid)": {
+      "reason": "A permitted steward retries an existing unit publication; another unit or chapter has a separate attempt key and must refuse without publishing.",
+      "arguments": {
+        "p_title": "Fictional decision guide notice",
+        "p_body": "Review the two meeting options.",
+        "p_locale": "en",
+        "p_audience_scope": "chapter",
+        "p_chapter": "$chapterId",
+        "p_unit": "@decisionGuideUnit",
+        "p_committee": null,
+        "p_group": null,
+        "p_decision_guide": "{\"version\":1,\"title\":\"Choose a meeting time\",\"start\":\"Read the meeting options\",\"finish\":\"Bring your preference\",\"steps\":[{\"type\":\"action\",\"label\":\"Check your shift\"}]}",
+        "p_idempotency_key": "@decisionGuideKey"
+      }
+    }
+  }
+}

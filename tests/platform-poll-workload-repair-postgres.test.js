@@ -6,8 +6,8 @@ import { fnBody, loadMigrationSql } from "./helpers/migration.js";
 
 const boundary = loadMigrationSql("20261028080000_");
 const polls = loadMigrationSql("20260820150000_");
-// #6809 and #7180 change the workload cohort predicate. Exercise and digest the same
-// installed generation as the database contract, preserving its SQL comments.
+// Exercise the historical #6809/#7180 cohort predicate in the minimal fixture.
+// Install the calendar reader in a savepoint for the current contract digest.
 const workloadConfiguration = loadMigrationSql("20261106215000_");
 const member = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -75,7 +75,10 @@ describe("platform poll participation and legacy workload compatibility", () => 
   it("pins the installed workload definition in the database contract", async () => {
     const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
     const entry = contract.functions.find(entry => entry.sig === "public.get_workload_stats()");
+    await db.query("savepoint calendar_pin; set local check_function_bodies = off");
+    await db.query(fnBody(loadMigrationSql("quarterly_workload_and_dues_preview_reads_shared_case_graph_admission"), "public.get_workload_stats"));
     expect((await db.query("select md5(pg_get_functiondef('public.get_workload_stats()'::regprocedure)) digest")).rows[0].digest).toBe(entry.bodyMd5);
+    await db.query("rollback to savepoint calendar_pin");
   });
 
   it("commits platform cast, change and clear while withholding every aggregate", async () => {

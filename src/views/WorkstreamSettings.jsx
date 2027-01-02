@@ -3,6 +3,7 @@ import { Pencil, X } from "lucide-react";
 import { useDetailSurfaceClose } from "../lib/useDetailSurface.js";
 import { useModalIsolation } from "../lib/useModalIsolation.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { countKey } from "../lib/i18n.js";
 import { isConflictRefusalCode } from "../lib/memberApiError.js";
 import { BusyButton, BusyInput } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
@@ -41,12 +42,15 @@ function isEmbeddedCompanion() {
   }
 }
 
-export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, onPreviewMerge, onMerge }) {
+export function WorkstreamSettings({
+  t, workstreams, tasks, onClose, onRename, onPreviewMerge, onMerge, onArchive, onListArchive, onRestore,
+}) {
   const backdropRef = useRef(null);
   const headingRef = useRef(null);
   const lastRestoreRef = useRef(null);
   const renameTriggerRefs = useRef(new Map());
-  const removeTriggerRefs = useRef(new Map());
+  const archiveTriggerRefs = useRef(new Map());
+  const archiveHeadingRef = useRef(null);
   const [editingId, setEditingId] = useDeviceParityState("tasks.workstreams.editingId", null);
   const [editName, setEditName] = useDeviceParityState("tasks.workstreams.editName", "");
   const [busy, setBusy] = useState(false);
@@ -56,10 +60,11 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
   const [error, setError] = useState("");
   const [offer, setOffer] = useDeviceParityState("tasks.workstreams.offer", null); // { source, target, preview }
   const [merge, setMerge] = useDeviceParityState("tasks.workstreams.merge", null); // { source, target, preview, stale }
-  const [removing, setRemoving] = useDeviceParityState("tasks.workstreams.removing", null); // entity with 0 tasks
+  const [archiving, setArchiving] = useDeviceParityState("tasks.workstreams.archiving", null);
+  const [archivePage, setArchivePage] = useState(null);
   const { mounted, phase, closing, onTransitionEnd, requestClose } = useDetailSurfaceClose(onClose, { blocked: busy });
   useModalIsolation(backdropRef, { active: mounted });
-  const viewKey = merge ? "merge" : removing ? "removing" : editingId ? "rename" : "list";
+  const viewKey = archivePage ? "archive" : merge ? "merge" : archiving ? "archiving" : editingId ? "rename" : "list";
 
   useEffect(() => {
     function closeOnEscape(event) {
@@ -79,13 +84,14 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
   // unmounts the control that held it. Leave merge/remove keep buttons and
   // the rename input to their existing autoFocus.
   useLayoutEffect(() => {
+    if (viewKey === "archive" && !closing && !isEmbeddedCompanion()) archiveHeadingRef.current?.focus();
     if (viewKey !== "list" || closing) return;
     const restore = lastRestoreRef.current;
     lastRestoreRef.current = null;
     if (isEmbeddedCompanion()) return;
     const trigger = restore
-      ? (restore.kind === "remove"
-        ? removeTriggerRefs.current.get(restore.id)
+      ? (restore.kind === "archive"
+        ? archiveTriggerRefs.current.get(restore.id)
         : renameTriggerRefs.current.get(restore.id))
       : null;
     const target = trigger?.isConnected ? trigger : headingRef.current;
@@ -128,11 +134,19 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
         if (target?.id && onPreviewMerge) {
           try {
             const preview = await onPreviewMerge(entry.id, target.id);
-            setOffer({ source: entry, target, preview });
+            if (preview.movingTasks > 0) {
+              setOffer({ source: entry, target, preview });
+            } else {
+              setError(t("tasks.workstreamExists", { name: clean }));
+            }
           } catch {
             // The rename is over; what failed is the merge we offered instead.
             setError(t("tasks.errorMerge"));
           }
+        } else if (!target) {
+          // Archived workstreams keep their names: no active
+          // workstream holds this one, so an archived one does.
+          setError(t("tasks.workstreamArchivedName", { name: clean }));
         } else {
           setError(t("tasks.workstreamExists", { name: clean }));
         }
@@ -153,6 +167,11 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
     setError("");
     try {
       const preview = await onPreviewMerge(source.id, target.id);
+      if (preview.movingTasks === 0) {
+        setOffer(null);
+        setError(t("tasks.workstreamArchiveInstead"));
+        return;
+      }
       lastRestoreRef.current = { id: source.id, kind: "rename" };
       setOffer(null);
       setMerge({ source, target, preview, stale: false });
@@ -198,29 +217,59 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
     }
   }
 
-  function confirmRemove() {
-    return runBusyWrite(busyWriteRef, "workstream", () => confirmRemoveNow());
+  function confirmArchive() {
+    return runBusyWrite(busyWriteRef, "workstream", confirmArchiveNow);
   }
 
-  async function confirmRemoveNow() {
-    // "Remove" for an empty workstream is the merge that moves nothing: the
-    // server has no separate delete path, which keeps every removal previewed
-    // and counted the same way.
-    const target = workstreams.find((item) => item.id && item.id !== removing.id);
-    if (!target) { setRemoving(null); return; }
+  async function confirmArchiveNow() {
+    if (!archiving) return;
     setBusy(true);
     setError("");
     try {
-      await onMerge(removing.id, target.id, 0);
+      await onArchive(archiving.id);
       lastRestoreRef.current = null;
-      setRemoving(null);
-    } catch {
-      setRemoving(null);
-      // The RPC is a merge, but the steward asked for a removal: say so.
-      setError(t("tasks.errorRemove"));
+      setArchiving(null);
+    } catch (cause) {
+      setArchiving(null);
+      setError(t(isConflictRefusalCode(cause?.code) ? "tasks.workstreamArchiveNotEmpty" : "tasks.workstreamArchiveError"));
     } finally {
       setBusy(false);
     }
+  }
+
+  function loadArchive(after = null) {
+    return runBusyWrite(busyWriteRef, "workstream", async () => {
+      setBusy(true);
+      setError("");
+      try {
+        const page = await onListArchive(after);
+        setArchivePage((previous) => ({
+          ...page,
+          cursor: page.rows.at(-1) || after,
+          rows: after ? [...(previous?.rows || []), ...page.rows] : page.rows,
+        }));
+      } catch {
+        setError(t("tasks.workstreamArchiveLoadError"));
+      } finally {
+        setBusy(false);
+      }
+    });
+  }
+
+  function restore(entry) {
+    return runBusyWrite(busyWriteRef, "workstream", async () => {
+      setBusy(true);
+      setError("");
+      try {
+        await onRestore(entry.id);
+        if (!isEmbeddedCompanion()) archiveHeadingRef.current?.focus();
+        setArchivePage((previous) => ({ ...previous, rows: previous.rows.filter((row) => row.id !== entry.id) }));
+      } catch {
+        setError(t("tasks.workstreamRestoreError"));
+      } finally {
+        setBusy(false);
+      }
+    });
   }
 
   if (!mounted) return null;
@@ -246,7 +295,24 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
         </header>
 
         {error && <p className="tasks-error" role="alert">{error}</p>}
-        {merge ? (
+        {archivePage ? (
+          <div className="workstream-list">
+            <h3 ref={archiveHeadingRef} tabIndex={-1}>{t("tasks.workstreamArchiveList")}</h3>
+            {!archivePage.rows.length && !archivePage.hasMore && <p>{t("tasks.workstreamArchiveEmpty")}</p>}
+            {archivePage.rows.map((entry) => (
+              <div className="tasks-breakdown__row workstream-row" key={entry.id}>
+                <span><strong>{entry.name}</strong></span>
+                <span className="workstream-row__actions">
+                  <BusyButton type="button" pending={busy} onClick={() => restore(entry)} aria-label={t("tasks.workstreamRestoreAction", { name: entry.name })}>
+                    {t("tasks.restore")}
+                  </BusyButton>
+                </span>
+              </div>
+            ))}
+            {archivePage.hasMore && <BusyButton type="button" pending={busy} onClick={() => loadArchive(archivePage.cursor)}>{t("tasks.workstreamArchiveMore")}</BusyButton>}
+            <BusyButton type="button" pending={busy} onClick={() => { setError(""); setArchivePage(null); }}>{t("tasks.workstreamActiveList")}</BusyButton>
+          </div>
+        ) : merge ? (
           <div className="workstream-merge">
             <h3>{t("tasks.mergeTitle", { source: merge.source.name, target: merge.target.name })}</h3>
             {merge.stale && <p className="workstream-offer" role="alert">{t("tasks.mergeStale")}</p>}
@@ -261,14 +327,13 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
               <BusyButton type="button" className="task-editor__delete" pending={busy} onClick={confirmMerge}>{t("tasks.mergeConfirm", { target: merge.target.name })}</BusyButton>
             </footer>
           </div>
-        ) : removing ? (
+        ) : archiving ? (
           <div className="workstream-merge">
-            <h3>{t("tasks.deleteTitle", { title: removing.name })}</h3>
-            <p>{t("tasks.workstreamRemoveBody", { name: removing.name })}</p>
-            <p><strong>{t("tasks.mergeNoUndo")}</strong></p>
+            <h3>{t("tasks.workstreamArchiveAction", { name: archiving.name })}</h3>
+            <p>{t("tasks.workstreamArchiveBody", { name: archiving.name })}</p>
             <footer>
-              <BusyButton type="button" className="task-confirm__keep" autoFocus pending={busy} onClick={() => { setError(""); setRemoving(null); }}>{t("tasks.mergeKeep")}</BusyButton>
-              <BusyButton type="button" className="task-editor__delete" pending={busy} onClick={confirmRemove}>{t("tasks.workstreamRemove")}</BusyButton>
+              <BusyButton type="button" className="task-confirm__keep" autoFocus pending={busy} onClick={() => { setError(""); setArchiving(null); }}>{t("tasks.cancel")}</BusyButton>
+              <BusyButton type="button" className="task-editor__save" pending={busy} onClick={confirmArchive}>{t("tasks.workstreamArchive")}</BusyButton>
             </footer>
           </div>
         ) : (
@@ -297,11 +362,11 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
                         pending={busy}
                       />
                       <BusyButton type="button" className="task-confirm__keep" pending={busy} onClick={() => { setEditingId(null); setError(""); }}>{t("tasks.cancel")}</BusyButton>
-                      <BusyButton type="button" className="task-editor__save" pending={busy} disabled={!editName.trim()} onClick={() => saveRename(entry)}>{t("tasks.workstreamSave")}</BusyButton>
+                      <BusyButton type="button" className="task-editor__save" pending={busy} disabled={!editName.trim()} disabledReason={t("tasks.workstreamNeedsName")} onClick={() => saveRename(entry)}>{t("tasks.workstreamSave")}</BusyButton>
                     </span>
                   ) : (
                     <>
-                      <span><strong>{entry.name}</strong><small>{t("tasks.workstreamCount", { count: counts.total })}</small></span>
+                      <span><strong>{entry.name}</strong><small>{t(countKey("tasks.workstreamCount", counts.total), { count: counts.total })}</small></span>
                       <span className="workstream-row__actions">
                         {entry.id && onRename && (
                           <BusyButton
@@ -317,21 +382,24 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
                             <Pencil size={14} />
                           </BusyButton>
                         )}
-                        {entry.id && onMerge && counts.total === 0 && !lastOne && (
+                        {entry.id && onArchive && entry.name !== "General" && counts.total === 0 && !lastOne && (
                           <BusyButton
                             type="button"
                             ref={(node) => {
-                              if (node) removeTriggerRefs.current.set(entry.id, node);
-                              else removeTriggerRefs.current.delete(entry.id);
+                              if (node) archiveTriggerRefs.current.set(entry.id, node);
+                              else archiveTriggerRefs.current.delete(entry.id);
                             }}
                             pending={busy}
                             onClick={() => {
-                              lastRestoreRef.current = { id: entry.id, kind: "remove" };
+                              lastRestoreRef.current = { id: entry.id, kind: "archive" };
                               setError("");
-                              setRemoving(entry);
+                              setArchiving(entry);
                             }}
-                            aria-label={t("tasks.workstreamRemoveAction", { name: entry.name })}
-                          >{t("tasks.workstreamRemove")}</BusyButton>
+                            aria-label={t("tasks.workstreamArchiveAction", { name: entry.name })}
+                          >{t("tasks.workstreamArchive")}</BusyButton>
+                        )}
+                        {entry.name === "General" && onArchive && counts.total === 0 && !lastOne && (
+                          <small>{t("tasks.workstreamArchiveDefault")}</small>
                         )}
                       </span>
                     </>
@@ -342,6 +410,7 @@ export function WorkstreamSettings({ t, workstreams, tasks, onClose, onRename, o
             {/* The one guard rename cannot express: the task trigger requires
                 every card to name a workstream, so the last one stays. */}
             {lastOne && <p className="tasks-report__note">{t("tasks.mergeLast")}</p>}
+            {onListArchive && onRestore && <BusyButton type="button" pending={busy} onClick={() => loadArchive()}>{t("tasks.workstreamArchiveList")}</BusyButton>}
           </div>
         )}
       </section>

@@ -38,7 +38,7 @@ export function AutomationWorkspaceLink({ id = "admin-automation-control" }) {
     </header>
     <div className="xus-cardbody">
       <p className="xus-note">{page ? t("admin.automation.subpageHelp", { page }) : t("admin.automation.workspaceHelp")}</p>
-      <a className="xus-btn xus-btn--go" href={workspaceHref(subpage ? `/m/automations/${subpage.tab}` : "/m/automations")}>{page ? t("admin.automation.openSubpage", { page }) : t("admin.automation.openWorkspace")}</a>
+      <a className="xus-btn xus-btn--go xus-btn--wrap" href={workspaceHref(subpage ? `/m/automations/${subpage.tab}` : "/m/automations")}>{page ? t("admin.automation.openSubpage", { page }) : t("admin.automation.openWorkspace")}</a>
     </div>
   </article>;
 }

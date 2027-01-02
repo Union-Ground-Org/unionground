@@ -51,6 +51,7 @@ export const keywordListProblem: (keywords: readonly string[], budget?: { elsewh
 export const segmentChannelText: (text: string, options?: { keywords?: readonly string[]; here?: boolean }) => HighlightSegment[] = shared.segmentChannelText;
 export const appendMentionText: (draft: string, person: { name: string }) => string = shared.appendMentionText;
 export const mentionIdsForBody: (body: string, picked: readonly { id: string; name: string }[]) => string[] = shared.mentionIdsForBody;
+export const nameOnlyMentionsInDraft: <T extends { id: string; name: string; nameOnly?: boolean }>(body: string, picked: readonly T[]) => T[] = shared.nameOnlyMentionsInDraft as <T extends { id: string; name: string; nameOnly?: boolean }>(body: string, picked: readonly T[]) => T[];
 export const isChannelControlDisabled: (error: unknown) => boolean = shared.isChannelControlDisabled;
 export const isKeywordLimitError: (error: unknown) => boolean = shared.isKeywordLimitError;
 export const orderThreadsForChannel: <T extends { pinned_at?: string | null }>(threads: readonly T[], pinningOn?: boolean) => T[] = shared.orderThreadsForChannel;

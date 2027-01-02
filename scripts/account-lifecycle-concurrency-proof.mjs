@@ -87,6 +87,16 @@ export async function proveConcurrentGrantRevocation(client, databaseUrl, { midG
         [staff,'casework_withdraw_retaliation_report',withdrawalArguments,withdrawalEnvelopes])).rows[0].id;
     }
     let handoff; let survey;
+    if (graphRace === 'handoff') {
+      // #15783: only a Steward who may take the member can accept, so the
+      // receiver holds that role in the chapter, with the unit it needs.
+      const unit = '50900905-0000-4000-8000-000000000011';
+      await client.query("insert into private.chapter_units(id,organization_id,chapter_id,name) values ($1,$2,$3,'Disposable race unit')",[unit,org,chapter]);
+      await client.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values ($1,$2,$3)",[unit,chapter,staff]);
+      await client.query("insert into public.member_roles(user_id,role,chapter_id) values ($1,'steward',$2)",[staff,chapter]);
+      await client.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'steward',$2)",[staff,chapter]);
+      await client.query("insert into private.chapter_role_scopes(user_id,chapter_id,role,unit_id) values ($1,$2,'steward',$3)",[staff,chapter,unit]);
+    }
     if (graphRace === 'handoff') handoff = (await client.query(`insert into public.member_handoffs
       (organization_id,chapter_id,member_user_id,to_steward_id,initiated_by,idempotency_key)
       values ($1,$2,$3,$4,$5,extensions.gen_random_uuid()) returning id`,[org,chapter,owner,staff,actor])).rows[0].id;
@@ -255,6 +265,9 @@ export async function proveConcurrentGrantRevocation(client, databaseUrl, { midG
     for (const { table_name: table } of tables) {
       // Names originate solely from the installed catalog, quote identifiers.
       await client.query(`delete from public."${table.replaceAll('"','""')}" where organization_id=$1`,[org]);
+    }
+    for (const table of ['private.chapter_role_scopes','private.chapter_unit_members','private.chapter_units','public.member_role_chapters','public.member_roles']) {
+      await client.query(`delete from ${table} where chapter_id=$1`,[chapter]);
     }
     await client.query('delete from public.member_chapter_memberships where chapter_id=$1',[chapter]);
     await client.query('delete from public.member_profiles where id=any($1::uuid[])',[[owner,staff,actor]]);

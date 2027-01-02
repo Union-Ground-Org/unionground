@@ -4,7 +4,11 @@ import { MESSAGE_REMINDER_MAX_AHEAD_MS, MESSAGE_REMINDER_MIN_LEAD_MS, messageRem
 import { dateTimeFormat } from "../lib/i18n.js";
 import { registerEscapeLayer } from "../lib/escapeLayers.js";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { localDateTimeInputValue } from "../lib/localDateTime.js";
+import { typedTimeReason, unresolvedTime } from "./GroupTimeInput.jsx";
+import { usePersonEntryZone, zonePlaceLabel } from "../lib/groupTimeZones.js";
+import { typedTimeText } from "../lib/i18n/typedTime.js";
+import { zonedDateTimeInputToIso, zonedDateTimeInputValue } from "../lib/localDateTime.js";
+import { addDays } from "../lib/zoneTime.js";
 import "./ReminderTimePicker.css";
 
 const PROBLEM_KEYS = Object.freeze({
@@ -14,17 +18,18 @@ const PROBLEM_KEYS = Object.freeze({
   far: "inbox.remindPicker.errorFar",
 });
 
-// The summary spells the chosen instant out with its zone abbreviation, so a
-// wall-clock time that a daylight-saving jump moved (02:30 on the spring-forward
-// night resolves to 03:30) or one that names the wrong zone is visible before
-// Confirm rather than after the reminder fires.
+// A reminder is the person's own, so its time is typed, bounded and spelled out
+// on their home group's clock, never the browser's. The summary names
+// the zone before Confirm. An hour that clock skips is refused, not moved.
 const SUMMARY_FORMAT = Object.freeze({
   weekday: "long", year: "numeric", month: "long", day: "numeric",
   hour: "numeric", minute: "2-digit", timeZoneName: "short",
 });
 
+// `value` is an instant, or the typed text while no clock could read it.
 function readChoice(value) {
   if (!value) return { problem: "empty", at: null };
+  if (unresolvedTime(value)) return { problem: "unread", at: null };
   const at = new Date(value);
   const problem = messageReminderProblem(at.getTime());
   return problem ? { problem, at: null } : { problem: null, at };
@@ -45,13 +50,12 @@ export function ReminderTimePicker({ busy = false, onConfirm, onCancel, title })
   const [unfinished, setUnfinished] = useState(false);
   // Fixed for the life of the picker so the native control's own min/max do not
   // creep while it is open; Confirm still re-reads the clock.
-  const [bounds] = useState(() => {
-    const now = Date.now();
-    return {
-      min: localDateTimeInputValue(now + MESSAGE_REMINDER_MIN_LEAD_MS),
-      max: localDateTimeInputValue(now + MESSAGE_REMINDER_MAX_AHEAD_MS),
-    };
-  });
+  const [openedAt] = useState(() => Date.now());
+  const zone = usePersonEntryZone();
+  const bounds = {
+    min: zonedDateTimeInputValue(openedAt + MESSAGE_REMINDER_MIN_LEAD_MS, zone),
+    max: zonedDateTimeInputValue(openedAt + MESSAGE_REMINDER_MAX_AHEAD_MS, zone),
+  };
 
   // The Escape stack lets this picker outrank a Dialog it sits inside: one press
   // dismisses the picker, the next one closes the dialog. It declines while a
@@ -70,7 +74,13 @@ export function ReminderTimePicker({ busy = false, onConfirm, onCancel, title })
   // An empty field is a fault only once the member tried to confirm; a chosen
   // value that is already wrong is reported as soon as it is entered.
   const problem = unfinished ? "invalid" : (choice.problem && (attempted || value) ? choice.problem : null);
-  const zone = dateTimeFormat(lang).resolvedOptions().timeZone || "UTC";
+  const text = !value || unresolvedTime(value) ? value : zonedDateTimeInputValue(value, zone);
+  const noClock = !zone && (attempted || Boolean(value));
+  // Why the typed text is not a time yet: no clock, an hour the clock skips, or
+  // a clock that arrived after it was typed and has to be looked at first.
+  const problemText = noClock ? typedTimeText(lang, "unavailable")
+    : problem === "unread" ? typedTimeReason(t, lang, zone, value)
+      : problem ? t(PROBLEM_KEYS[problem]) : null;
 
   function confirm() {
     if (busy) return;
@@ -82,7 +92,7 @@ export function ReminderTimePicker({ busy = false, onConfirm, onCancel, title })
     // The clock is read again here, not taken from the last render: a picker
     // left open past its minimum lead must not confirm a time that has gone by.
     const latest = readChoice(value);
-    if (latest.problem) {
+    if (!zone || latest.problem) {
       setAttempted(true);
       inputRef.current?.focus();
       return;
@@ -91,17 +101,17 @@ export function ReminderTimePicker({ busy = false, onConfirm, onCancel, title })
   }
 
   function chooseTomorrow() {
-    // setDate keeps the wall-clock time across a daylight-saving change, where
-    // adding 24 hours would drift by an hour.
-    const next = new Date();
-    next.setDate(next.getDate() + 1);
-    next.setSeconds(0, 0);
-    setValue(localDateTimeInputValue(next));
+    if (!zone) { setAttempted(true); return; }
+    // The same clock time on the next day: adding 24 hours would drift by an
+    // hour across a daylight-saving change.
+    const [day, time] = zonedDateTimeInputValue(Date.now(), zone).split("T");
+    const next = `${addDays(day, 1)}T${time}`;
+    setValue(zonedDateTimeInputToIso(next, zone) ?? next);
     setUnfinished(false);
     setAttempted(false);
   }
 
-  const describedBy = [`${uid}-zone`, choice.at ? `${uid}-summary` : null, problem ? `${uid}-error` : null].filter(Boolean).join(" ");
+  const describedBy = [`${uid}-zone`, choice.at && zone ? `${uid}-summary` : null, problemText ? `${uid}-error` : null].filter(Boolean).join(" ");
 
   return (
     <div className="reminder-picker" role="group" aria-labelledby={`${uid}-title`}>
@@ -113,13 +123,13 @@ export function ReminderTimePicker({ busy = false, onConfirm, onCancel, title })
           id={`${uid}-when`}
           className="reminder-picker__input"
           type="datetime-local"
-          value={value}
+          value={text}
           min={bounds.min}
           max={bounds.max}
           pending={busy}
-          aria-invalid={problem ? "true" : undefined}
+          aria-invalid={problemText ? "true" : undefined}
           aria-describedby={describedBy}
-          onChange={(event) => { setValue(event.target.value); setUnfinished(false); }}
+          onChange={(event) => { setValue(zonedDateTimeInputToIso(event.target.value, zone) ?? event.target.value); setUnfinished(false); }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
@@ -127,9 +137,9 @@ export function ReminderTimePicker({ busy = false, onConfirm, onCancel, title })
           }}
         />
       </label>
-      <p id={`${uid}-zone`} className="reminder-picker__zone">{t("inbox.remindPicker.timeZone", { zone })}</p>
-      {choice.at && <p id={`${uid}-summary`} className="reminder-picker__summary">{t("inbox.remindPicker.summary", { when: dateTimeFormat(lang, SUMMARY_FORMAT).format(choice.at) })}</p>}
-      {problem && <p id={`${uid}-error`} className="reminder-picker__error" role="alert">{t(PROBLEM_KEYS[problem])}</p>}
+      <p id={`${uid}-zone`} className="reminder-picker__zone">{t("inbox.remindPicker.timeZone", { zone: zone ? zonePlaceLabel(zone, lang) : "—" })}</p>
+      {choice.at && zone && <p id={`${uid}-summary`} className="reminder-picker__summary">{t("inbox.remindPicker.summary", { when: dateTimeFormat(lang, { ...SUMMARY_FORMAT, timeZone: zone }).format(choice.at) })}</p>}
+      {problemText && <p id={`${uid}-error`} className="reminder-picker__error" role="alert">{problemText}</p>}
       <div className="reminder-picker__actions">
         <BusyButton type="button" className="reminder-picker__chip" pending={busy} onClick={chooseTomorrow}>{t("inbox.remindPicker.tomorrow")}</BusyButton>
         <BusyButton type="button" className="reminder-picker__confirm" pending={busy} onClick={confirm}>{busy ? t("inbox.remindPicker.confirming") : t("inbox.remindPicker.confirm")}</BusyButton>

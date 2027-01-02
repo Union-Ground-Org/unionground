@@ -15,6 +15,15 @@ export const STATUS_IDS = ["backlog", "to_do", "in_progress", "needs_review", "d
 
 // Standard Task ships first. The remaining values reserve the shared task
 // vocabulary without exposing the deferred template picker during quick create.
+// A stored task status in words. The label is looked up first, so a
+// newly translated status needs no second list; one with no label reads
+// "Status unavailable" instead of printing its translation key.
+export function taskStatusLabel(t, status) {
+  const key = `tasks.status.${status}`;
+  const label = t(key);
+  return label === key ? t("tasks.statusUnavailable") : label;
+}
+
 export const TASK_TYPE_IDS = [
   "general",
   "meeting_event",

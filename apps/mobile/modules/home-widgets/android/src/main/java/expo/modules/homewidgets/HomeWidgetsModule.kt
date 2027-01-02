@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.RemoteViews
 import expo.modules.kotlin.modules.Module
@@ -60,6 +61,11 @@ private object WidgetCounts {
     } catch (_: Exception) { target.delete(); null }
   }
 
+  // The app's own link scheme, which app.plugin.js writes into the manifest.
+  private fun linkScheme(context: Context): String = context.packageManager
+    .getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+    .metaData?.getString("expo.modules.homewidgets.LINK_SCHEME").orEmpty()
+
   @Synchronized fun render(context: Context) {
     renderKind(context, TodayWidgetProvider::class.java, true)
     renderKind(context, UnreadWidgetProvider::class.java, false)
@@ -78,7 +84,7 @@ private object WidgetCounts {
         else if (today) "Due today" else "Unread inbox items")
       views.setTextViewText(R.id.ug_widget_updated, if (counts == null) "Open the app to share or refresh"
         else "Updated " + SimpleDateFormat("h:mm a", Locale.US).format(Date(counts.getLong("updatedAt"))))
-      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(if (today) "unionground://os-quick-action/work" else "unionground://os-quick-action/messages"))
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(linkScheme(context) + if (today) "://os-quick-action/work" else "://os-quick-action/messages"))
       intent.component = ComponentName(context.packageName, "${context.packageName}.MainActivity")
       intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
       views.setOnClickPendingIntent(R.id.ug_widget_root, PendingIntent.getActivity(context, if (today) 65031 else 65032,

@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CaseworkHubPanel } from "../src/components/CaseworkHubPanel.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-async function mountDraft(existing = false) {
+async function mountDraft(existing = false, lang = "en", reactStrictMode = false) {
   vi.useFakeTimers();
   const requests = [];
   const onNotice = vi.fn();
@@ -15,10 +16,13 @@ async function mountDraft(existing = false) {
     saveIntakeDraft: vi.fn((fields) => new Promise((resolve, reject) => requests.push({ fields, resolve, reject }))),
   };
   let view;
-  await act(async () => { view = render(<CaseworkHubPanel chapterId="chapter-fixture" api={api} onNotice={onNotice} />); });
-  const panel = within(screen.getByRole("heading", { name: "Intake draft autosave" }).closest("article"));
+  await act(async () => {
+    view = render(<LanguageProvider lang={lang}><CaseworkHubPanel chapterId="chapter-fixture" api={api} onNotice={onNotice} /></LanguageProvider>, { reactStrictMode });
+  });
+  const titleLabel = lang === "es" ? "Título del borrador" : "Draft title";
+  const panel = within(screen.getByLabelText(titleLabel).closest("article"));
   const edit = async (title) => {
-    fireEvent.change(panel.getByLabelText("Draft title"), { target: { value: title } });
+    fireEvent.change(panel.getByLabelText(titleLabel), { target: { value: title } });
     await act(async () => vi.advanceTimersByTimeAsync(700));
   };
   const complete = async (index, revision) => act(async () => requests[index].resolve({
@@ -26,6 +30,32 @@ async function mountDraft(existing = false) {
   }));
   return { ...view, api, requests, onNotice, panel, edit, complete };
 }
+
+it("does not save an untouched intake draft when React replays mount effects", async () => {
+  const draft = await mountDraft(true, "en", true);
+  await act(async () => vi.advanceTimersByTimeAsync(700));
+  expect(draft.panel.getByLabelText("Draft title")).toHaveValue("Existing");
+  expect(draft.api.saveIntakeDraft).not.toHaveBeenCalled();
+  await draft.edit("Intentional edit");
+  expect(draft.api.saveIntakeDraft).toHaveBeenCalledExactlyOnceWith({
+    id: "draft-existing", revision: 4, chapterId: "chapter-fixture", caseId: null,
+    payload: { title: "Intentional edit", notes: "Notes" },
+  });
+  await draft.complete(0, 5);
+});
+
+it("saves a return to the original intake text after a different edit starts saving", async () => {
+  const draft = await mountDraft(true);
+  await draft.edit("An edit in flight");
+  await draft.edit("Existing");
+  expect(draft.api.saveIntakeDraft).toHaveBeenCalledTimes(1);
+  await draft.complete(0, 5);
+  expect(draft.api.saveIntakeDraft).toHaveBeenLastCalledWith({
+    id: "draft-existing", revision: 5, chapterId: "chapter-fixture", caseId: null,
+    payload: { title: "Existing", notes: "Notes" },
+  });
+  await draft.complete(1, 6);
+});
 
 it.each([false, true])("serializes overlapping intake saves using the confirmed identity and revision (existing=%s)", async (existing) => {
   const draft = await mountDraft(existing);
@@ -71,7 +101,7 @@ it("keeps local edits and reports a failed save without retrying in a loop", asy
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   // BUG-UG-CASEWORK-PANELS-RAW-DRIVER-ERROR-TEXT-20260920: the raw server
   // sentence stays off the notice; the member reads catalogue copy instead.
-  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("The draft was not saved because it changed or is no longer available. Check the saved draft before trying again.");
   expect(draft.panel.getByLabelText("Draft title")).toHaveValue("Still visible locally");
   expect(draft.panel.queryByText(/^Saving/)).toBeNull();
   expect(draft.requests).toHaveLength(1);
@@ -80,6 +110,58 @@ it("keeps local edits and reports a failed save without retrying in a loop", asy
   expect(draft.requests[1].fields).toMatchObject({ id: "draft-existing", revision: 4 });
   await draft.complete(1, 5);
   expect(draft.panel.getByText(/^Saved/)).toBeInTheDocument();
+});
+
+it.each([
+  ["en", "Retry draft save", "Draft title", "The draft was not saved because the service was busy. Your text is still here.", /^Saved/],
+  ["es", "Volver a guardar el borrador", "Título del borrador", "El borrador no se guardó porque el servicio estaba ocupado. Tu texto sigue aquí.", /^Guardado/],
+])("offers a retry after a confirmed database cancellation in %s", async (lang, retryLabel, titleLabel, message, saved) => {
+  const draft = await mountDraft(false, lang);
+  await draft.edit("First version");
+  const failure = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+  await act(async () => draft.requests[0].reject(failure));
+  expect(draft.panel.getByRole("status")).toHaveTextContent(message);
+
+  const field = draft.panel.getByLabelText(titleLabel);
+  fireEvent.change(field, { target: { value: "Latest version" } });
+  const retry = draft.panel.getByRole("button", { name: retryLabel });
+  fireEvent.click(retry);
+  fireEvent.click(retry);
+  expect(draft.requests).toHaveLength(2);
+  expect(draft.requests[1].fields).toMatchObject({ id: null, revision: 0, payload: { title: "Latest version" } });
+  await draft.complete(1, 1);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(field).toHaveValue("Latest version");
+  expect(draft.panel.getByRole("status")).toHaveTextContent(saved);
+  expect(draft.requests).toHaveLength(2);
+});
+
+it("distinguishes a lost reply on a new draft from a safe retry", async () => {
+  const draft = await mountDraft();
+  await draft.edit("Keep this text");
+  await act(async () => draft.requests[0].reject(new Error("Failed to fetch")));
+  expect(draft.panel.getByRole("status")).toHaveTextContent("We could not confirm that your draft was saved. Your text is still here. Check your saved drafts before trying again.");
+  expect(draft.panel.queryByRole("button", { name: "Retry draft save" })).toBeNull();
+  expect(draft.panel.getByLabelText("Draft title")).toHaveValue("Keep this text");
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(draft.requests).toHaveLength(1);
+});
+
+it.each([
+  ["P0002", "case not found", "The draft was not saved because a related record is no longer available to you."],
+  ["22023", "invalid draft payload", "The draft was not saved because its details were rejected."],
+  ["42501", "permission denied", "Your current access does not allow saving this draft."],
+  ["42501", "authentication required", "Sign in again to save this draft."],
+  ["42501", "mfa required", "Sign in with two-step verification to save this draft."],
+  ["PGRST301", "JWT expired", "Sign in again to save this draft."],
+  ["PGRST302", "Anonymous access is disabled", "Sign in again to save this draft."],
+  ["PGRST303", "JWT claims could not be validated", "Sign in again to save this draft."],
+])("names a confirmed draft refusal (%s, %s)", async (code, errorText, message) => {
+  const draft = await mountDraft();
+  await draft.edit("Retained draft");
+  await act(async () => draft.requests[0].reject(Object.assign(new Error(`Save intake draft: ${errorText}`), { code })));
+  expect(draft.panel.getByRole("status")).toHaveTextContent(message);
+  expect(draft.panel.queryByRole("button", { name: "Retry draft save" })).toBeNull();
 });
 
 // Lane T's deferred-save reproduction: type later notes, leave, then confirm
@@ -125,7 +207,7 @@ it("reports a failed final navigation save without retrying it", async () => {
   await act(async () => draft.requests[1].reject(new Error("Uncertain transport failure")));
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(draft.requests).toHaveLength(2);
-  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("We could not confirm that your draft was saved.");
 });
 
 it("keeps a retired save bound to its original chapter and API after another hub mounts", async () => {
@@ -153,7 +235,7 @@ it("still reports an in-flight write failure after the panel unmounts", async ()
   await draft.edit("Pending write");
   draft.unmount();
   await act(async () => draft.requests[0].reject(new Error("Save intake draft: draft changed")));
-  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("We could not confirm that your draft was saved.");
   expect(draft.requests).toHaveLength(1);
 });
 
@@ -185,7 +267,7 @@ it.each([false, true])("does not retry a failed save on unmount without another 
   });
   const failure = Object.assign(new Error("Save intake draft: draft changed"), { code: "40001" });
   await act(async () => draft.requests[0].reject(failure));
-  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("The draft was not saved because it changed or is no longer available. Check the saved draft before trying again.");
   draft.unmount();
   expect(draft.requests).toHaveLength(1);
 });
@@ -215,6 +297,6 @@ it("does not start a second save when unmounting during an in-flight write after
   await act(async () => vi.advanceTimersByTimeAsync(400));
   draft.unmount();
   await act(async () => draft.requests[0].reject(new Error("Save intake draft: draft changed")));
-  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("That casework action could not be saved.");
+  expect(draft.onNotice).toHaveBeenCalledExactlyOnceWith("We could not confirm that your draft was saved.");
   expect(draft.requests).toHaveLength(1);
 });

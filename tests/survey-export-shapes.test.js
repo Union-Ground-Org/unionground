@@ -54,7 +54,8 @@ describe("survey export shapes", () => {
     expect(summary.slice(8)).toEqual([
       ["Open text", 0, "", ""],
       ["Pick", 3, "a", 2],
-      ["", "", "b; c", 0],
+      // #13433: a bucket with no count is withheld, never written as 0.
+      ["", "", "b; c", "engagement.optionWithheld"],
     ]);
   });
 
@@ -70,7 +71,8 @@ describe("survey export shapes", () => {
     const [, first, second] = surveyExportCsv(payload, t).split(/\n(?=")/);
     expect(first).toBe('"r1","2026-10-01","","x; y","{""score"":4}","7","\'=SUM(A1)","say ""hi""\nbye"');
     expect(second).toBe('"r2","2026-10-02","","","","","",""');
-    for (const lead of ["+1", "-1", "@x", "\tx"]) {
+    // #15201: also after leading spaces, by the shared guard in src/lib/csvEscape.js.
+    for (const lead of ["+1", "-1", "@x", "\tx", "  =HYPERLINK(1)", " @x", " +1"]) {
       const csv = surveyExportCsv({ questions: [{ id: "q", label: "q" }], responses: [{ responseId: "r", submittedAt: "s", answers: { q: lead } }] }, t);
       expect(csv.split("\n").at(-1)).toContain(`"'${lead}"`);
     }

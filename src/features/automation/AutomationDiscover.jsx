@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useKeptDraft } from "../../lib/keptDrafts.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { requestAutomationDraft } from "../../lib/automationCompassApi.js";
 import { AUTOMATION_TRIGGER_METADATA } from "./capabilities.js";
@@ -6,6 +7,7 @@ import { automationDraftFromProposal } from "./proposals.js";
 import { automationAuthoringBlock } from "./authoringBlock.js";
 import "../../lib/i18n/features/automationAvailabilityStrings.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const EMPTY_DRAFT = {
   schemaVersion: 2, name: "", triggerKind: "overdue_task", thresholdDays: "1",
@@ -14,6 +16,16 @@ const EMPTY_DRAFT = {
 };
 const MIN_INTENT_LENGTH = 3;
 const MAX_INTENT_LENGTH = 500;
+const COMPASS_REFUSAL_KEYS = {
+  session_required: "automation.discover.compassSignIn",
+  unauthorized: "automation.discover.staffAndMfaRequired",
+  mfa_required: "admin.automation.unavailableMfa",
+  gateway_unavailable: "automation.discover.compassUnreachable",
+  role_rate_limit: "inbox.compassBriefFailure.roleLimit",
+  shared_rate_limit: "inbox.compassBriefFailure.sharedLimit",
+  rate_limited: "automation.discover.compassRateLimited",
+  governance_unavailable: "automation.discover.compassPaused",
+};
 
 // controlPlane.js admits only these two scope tokens. The match sentence
 // interpolates a catalogue noun so Spanish does not keep the English token.
@@ -46,7 +58,8 @@ export function AutomationDiscover({
   onRetry,
 }) {
   const { lang, t } = useLang();
-  const [intent, setIntent] = useState("");
+  // A menu press keeps the description (src/lib/keptDrafts.jsx).
+  const [intent, setIntent, intentUsed] = useKeptDraft("automation.intent", "", { label: () => t("leave.automation"), isEmpty: (value) => !value.trim() });
   const [intentRefused, setIntentRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -100,9 +113,10 @@ export function AutomationDiscover({
     if (request.current !== controller || controller.signal.aborted) return;
     request.current = null; setBusy(false);
     if (!result?.ok || !automationDraftFromProposal(result.proposal)) {
-      setError(result?.reason === "governance_unavailable"
-        ? t("automation.discover.compassPaused")
-        : t("automation.discover.compassFailed"));
+      const reason = result?.reason;
+      setError(t(Object.hasOwn(COMPASS_REFUSAL_KEYS, reason)
+        ? COMPASS_REFUSAL_KEYS[reason]
+        : "automation.discover.compassFailed"));
       return;
     }
     setProposal(result.proposal);
@@ -143,7 +157,7 @@ export function AutomationDiscover({
       <h2 id="automation-discover-title">{t("automation.discover.heroTitle")}</h2>
       <p>{t("automation.discover.heroBody")}</p>
       <div className="xus-btnrow">
-        {!authoringMissing && <button className="xus-btn xus-btn--go" type="button" disabled={Boolean(authoringReason)} aria-describedby={authoringReason ? authoringDescriptionId : undefined} onClick={() => onStartDraft({ ...EMPTY_DRAFT })}>{t("automation.create.draft")}</button>}
+        {!authoringMissing && /* blocked-control: the paused-drafting line under this row, or the setup status above when the workspace is not ready, names why */ <button className="xus-btn xus-btn--go" type="button" disabled={Boolean(authoringReason)} aria-describedby={authoringReason ? authoringDescriptionId : undefined} onClick={() => onStartDraft({ ...EMPTY_DRAFT })}>{t("automation.create.draft")}</button>}
         <button className="xus-btn" type="button" onClick={onOpenRecipes}>{t("automation.browse.recipes")}</button>
       </div>
       {authoringReason && !blockedReasonId && <p id="automation-authoring-disabled" className="automation-pages__disabled-reason" role="status">{authoringReason}</p>}
@@ -170,18 +184,18 @@ export function AutomationDiscover({
           aria-describedby={authoringReason ? authoringDescriptionId : undefined}>{busy ? t("automation.drafting") : t("automation.ask.compass")}</BusyButton>
       </form>
       {error && <p className="automation-pages__error" role="alert">{error}</p>}
-      {proposal && <div className="automation-pages__summary" aria-live="polite"><h4>{proposal.proposal.name}</h4><p>{proposal.explanation}</p>{proposal.assumptions.length > 0 && <><strong>{t("automation.assumptions")}</strong><ul>{proposal.assumptions.map((item) => <li key={item}>{item}</li>)}</ul></>}{proposal.warnings.length > 0 && <><strong>{t("automation.safety.notes")}</strong><ul>{proposal.warnings.map((item) => <li key={item}>{item}</li>)}</ul></>}<button className="xus-btn xus-btn--go" type="button" onClick={() => onStartDraft(automationDraftFromProposal(proposal))}>{t("automation.use.draft")}</button></div>}
+      {proposal && <div className="automation-pages__summary" aria-live="polite"><h4>{proposal.proposal.name}</h4><p>{proposal.explanation}</p>{proposal.assumptions.length > 0 && <><strong>{t("automation.assumptions")}</strong><ul>{proposal.assumptions.map((item) => <li key={item}>{item}</li>)}</ul></>}{proposal.warnings.length > 0 && <><strong>{t("automation.safety.notes")}</strong><ul>{proposal.warnings.map((item) => <li key={item}>{item}</li>)}</ul></>}<button className="xus-btn xus-btn--go" type="button" onClick={() => { intentUsed(intent); onStartDraft(automationDraftFromProposal(proposal)); }}>{t("automation.use.draft")}</button></div>}
     </section>}
 
     <section aria-labelledby="automation-opportunities-title">
       <h3 id="automation-opportunities-title">{t("automation.opportunities.your.scope")}</h3>
       {opportunitiesState === "loading" && <p role="status">{t("automation.checking.bounded.counts")}</p>}
-      {opportunitiesState === "unavailable" && <div><p role="status" aria-describedby={authoringReason ? authoringDescriptionId : undefined}>{authoringReason ? t("automationAvailability.opportunitiesPaused") : t("automation.discover.opportunityUnavailable")}</p>{workspaceState === "ready" && !authoringReason && onRetry && <button className="xus-btn" type="button" onClick={onRetry}>{t("automation.try.again")}</button>}</div>}
+      {opportunitiesState === "unavailable" && <div><SpokenMessage aria-describedby={authoringReason ? authoringDescriptionId : undefined}>{authoringReason ? t("automationAvailability.opportunitiesPaused") : t("automation.discover.opportunityUnavailable")}</SpokenMessage>{workspaceState === "ready" && !authoringReason && onRetry && <button className="xus-btn" type="button" onClick={onRetry}>{t("automation.try.again")}</button>}</div>}
       {opportunitiesState === "ready" && opportunities.length === 0 && <p>{t("automation.discover.noOpportunities")}</p>}
       {opportunities.length > 0 && <ul className="automation-discover__opportunities">{opportunities.map((row) => {
         const title = AUTOMATION_TRIGGER_METADATA.find((item) => item.id === row.triggerKind)?.label?.[lang] || row.triggerKind;
         const statusId = `automation-opportunity-${row.triggerKind}-${row.thresholdDays}-${row.scope}`;
-        return <li key={`${row.triggerKind}:${row.thresholdDays}:${row.scope}`}><h4>{title}</h4><p>{t("automation.opportunity.match", { count: row.candidateCount, scope: opportunityScopeLabel(t, row.scope) })}</p><p id={statusId}>{row.covered ? t("automation.discover.alreadyCovered") : authoringReason || t("automation.yet.covered")}</p>{!authoringMissing && <button className="xus-btn" type="button" disabled={Boolean(authoringReason) || row.covered} aria-describedby={Boolean(authoringReason) || row.covered ? statusId : undefined} onClick={() => void startOpportunityDraft(row, title)}>{t("automation.draft")}</button>}</li>;
+        return <li key={`${row.triggerKind}:${row.thresholdDays}:${row.scope}`}><h4>{title}</h4><p>{t("automation.opportunity.match", { count: row.candidateCount, scope: opportunityScopeLabel(t, row.scope) })}</p><p id={statusId}>{row.covered ? t("automation.discover.alreadyCovered") : authoringReason || t("automation.yet.covered")}</p>{!authoringMissing && /* blocked-control: the opportunity's status line just above says it is covered or why drafting is paused */ <button className="xus-btn" type="button" disabled={Boolean(authoringReason) || row.covered} aria-describedby={Boolean(authoringReason) || row.covered ? statusId : undefined} onClick={() => void startOpportunityDraft(row, title)}>{t("automation.draft")}</button>}</li>;
       })}</ul>}
     </section>
   </section>;

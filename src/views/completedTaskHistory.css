@@ -1,0 +1,9 @@
+.tasks-history { padding: 12px; }
+.tasks-history :is(button, a) { min-height: 48px; max-width: 100%; white-space: normal; }
+.tasks-history__body { display: grid; gap: 8px; margin-top: 12px; }
+.tasks-history__body > p, .tasks-history__body ul { margin: 0; }
+.tasks-history__body ul { padding-inline-start: 22px; }
+.tasks-history__body li { padding-block: 4px; border-block-end: 1px solid var(--kan-line-soft); }
+.tasks-history__body a { display: flex; align-items: center; color: var(--kan-ink); overflow-wrap: anywhere; }
+.tasks-history__body time { color: var(--kan-muted); }
+.tasks-history__pager { display: flex; flex-wrap: wrap; gap: 8px; }

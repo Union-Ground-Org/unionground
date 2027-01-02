@@ -87,12 +87,12 @@ describe("welcome campaign message field", () => {
     fireEvent.change(screen.getByLabelText("Campaign name"), { target: { value: "Pilot welcome" } });
     fireEvent.change(screen.getByLabelText("Welcome message (optional)"), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Create campaign" }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalled());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the values in the form before saving.");
     expect(onNotice).not.toHaveBeenCalledWith("Welcome campaign saved.");
     expect(screen.getByLabelText("Welcome message (optional)")).toHaveValue("Hello");
   });
 
-  // Codex review on #6640: a retry after a failed message save must not make
+  // #6640: a retry after a failed message save must not make
   // a second campaign; it saves only the message on the campaign already made.
   it("retries only the message on the campaign already created, then clears the form", async () => {
     let failStep = true;

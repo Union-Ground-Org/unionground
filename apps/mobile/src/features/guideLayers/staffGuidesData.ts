@@ -21,7 +21,7 @@ export const NATIVE_STAFF_FEATURE_NAMES: Record<string, string> = {
   units: 'Units',
   leadership: 'Leadership',
   messages: 'Messages',
-  settings: 'Account',
+  settings: 'Settings',
 };
 
 async function call(response: { data: unknown; error: unknown }): Promise<unknown> {

@@ -35,8 +35,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("public page section release route", () => {
-  it("knows the same four sections as the web pages", () => {
-    expect(PUBLIC_SECTIONS).toEqual(["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d"]);
+  it("knows the same five sections as the web pages", () => {
+    expect(PUBLIC_SECTIONS).toEqual(["sign_in_design_2", "sign_in_design_3", "sign_in_design_4", "unions_map_3d", "catalog_fillable_forms_public"]);
     expect(WEB_SECTIONS).toEqual(PUBLIC_SECTIONS);
   });
 

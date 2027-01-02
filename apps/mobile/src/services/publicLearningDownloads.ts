@@ -1,11 +1,13 @@
 import { PUBLIC_LEARNING_GUIDES, readablePublicDownload, type PublicLearningGuide, type PublicLearningLibrary, type PublicLearningDownload } from '../lib/publicLearning';
 import { PUBLIC_SITE_ORIGIN } from '../lib/publicSite';
+import { inStoreDemoSpace } from '../lib/deviceStoreSpace';
 import { loadFileSystem } from './optionalFileSystem';
 
 // Public bytes only. This directory never receives a user ID, draft, server
 // record, access token or attachment. Cold offline reads need no saved role.
-const directoryName = 'public-learning-v1/';
-
+// The store demo keeps its own sibling directory (#11124): turning downloads
+// off or signing the demo persona out deletes only that one, never a member's.
+const directoryName = () => (inStoreDemoSpace() ? 'store-demo-public-learning-v1/' : 'public-learning-v1/');
 let generation = 0;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -18,16 +20,25 @@ function serial<T>(action: () => Promise<T>): Promise<T> {
 function storage() {
   const fs = loadFileSystem();
   if (!fs?.documentDirectory) throw new Error('Downloads are unavailable in this build.');
-  return { fs, root: `${fs.documentDirectory}${directoryName}` };
+  return { fs, root: `${fs.documentDirectory}${directoryName()}` };
 }
 
+// The reviewed wording changes a saved guide is carried across: each names the
+// guide, the revision it now has and the saved revision it replaces.
+const SAVED_GUIDE_UPGRADES: readonly { id: string; to: string; from: { revision: string; reviewedAt: string } }[] = [
+  { id: 'getting-started', to: '3', from: { revision: '2', reviewedAt: '2026-10-13' } },
+  { id: 'data-and-offline', to: '3', from: { revision: '2', reviewedAt: '2026-10-13' } },
+];
+
 function upgradedSavedGuide(value: unknown, guide: PublicLearningGuide, now: number): (PublicLearningGuide & { downloadedAt: number }) | null {
-  // This release changes the public guide's wording only. Preserve an existing
-  // save by replacing its bytes with the reviewed bundle, never with disk text.
-  if (guide.id !== 'data-and-offline' || guide.revision !== '3' || !value || typeof value !== 'object') return null;
+  // A release that changes a public guide's wording only. Preserve an existing
+  // save by replacing its bytes with the reviewed bundle, never with disk text;
+  // the save keeps its download time, so it still expires when it would have.
+  const upgrade = SAVED_GUIDE_UPGRADES.find((entry) => entry.id === guide.id && entry.to === guide.revision);
+  if (!upgrade || !value || typeof value !== 'object') return null;
   const row = value as Record<string, unknown>;
   if (Object.keys(row).sort().join(',') !== 'body,downloadedAt,id,reviewedAt,revision,title'
-    || row.id !== guide.id || row.revision !== '2' || row.reviewedAt !== '2026-10-13'
+    || row.id !== guide.id || row.revision !== upgrade.from.revision || row.reviewedAt !== upgrade.from.reviewedAt
     || row.title !== guide.title || typeof row.body !== 'string') return null;
   const download = readablePublicDownload({ ...row, ...guide }, now);
   return download ? { ...guide, downloadedAt: download.downloadedAt } : null;

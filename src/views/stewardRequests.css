@@ -16,3 +16,9 @@
 @media (hover: hover) {
   .cwk-request:has(.cwk-request__open:hover) { background: var(--canvas); }
 }
+
+/* The sort
+   control is a quiet text action with a sort icon at the row's end, not a fourth
+   filter chip; the pressed filter is the filled one. */
+.cwk-toolbar > .cwk-btn.cwk-toolbar__sort { gap: 6px; border-color: transparent; background: transparent; box-shadow: none; color: var(--ink); font-weight: 600; }
+.cwk-toolbar > .cwk-btn.cwk-toolbar__sort:hover { text-decoration: underline; }

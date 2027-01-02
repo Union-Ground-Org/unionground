@@ -4,6 +4,7 @@ import pg from "pg";
 import { createHash } from "node:crypto";
 import { loadMigrationSql, fnBody } from "./helpers/migration.js";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { dropScratchDatabase, SCRATCH_DROP_HOOK_MS } from "./helpers/scratch-database.js";
 import { SAMPLE_KB_ARTICLES } from "./helpers/compass-kb-fixture-articles.mjs";
 import { buildGuideMessages, minimizeCompassEmbeddingSource } from "../api/_lib/compassPrompts.js";
 import { backfillEmbeddings } from "../scripts/backfill-member-kb-embeddings.mjs";
@@ -71,8 +72,9 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("Compass ingestion classification 
   }, 30000);
   afterAll(async () => {
     if (client) await client.end();
-    if (admin) { if (database) await admin.query(`drop database if exists ${database} with (force)`); await admin.end(); }
-  }, 30_000);
+    // Ledger 1151: the drop may finish in the background on a loaded runner.
+    await dropScratchDatabase(admin, database);
+  }, SCRATCH_DROP_HOOK_MS);
   async function classify(body, title = "Article 12", rule = "published-document", provenance = null) {
     return (await client.query("select private.classify_compass_document($1,'Contract · Article 12',$2,$3,$4) as c", [title, body, rule, provenance])).rows[0].c;
   }

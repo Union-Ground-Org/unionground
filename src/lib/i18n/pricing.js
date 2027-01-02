@@ -1,7 +1,7 @@
 import { pricingCatalogueSpanish } from "./locales/es/namespaces/pricing.js";
-// The public /pricing page, REQ-UG-PUBLIC-PRICING-PAGE-FREE-NO-COST-20261104.
+// The public /pricing page,.
 // This file is the ONLY declaration of every `pricing.` key; the barrel spreads
-// it back into `catalogue`, so `t()` is unchanged for every web importer.
+// it back into `catalogue`, so `t` is unchanged for every web importer.
 //
 // The page says
 // Union Ground is free. Copy rules: no prices, plans, tiers, comparisons or

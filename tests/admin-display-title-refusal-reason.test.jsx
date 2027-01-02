@@ -25,7 +25,7 @@ async function failSave(error, lang = "en", person = shanice) {
 
 describe("a refused display title says why", () => {
   it.each([
-    [refusal("42501", "admin role required"), "Only a current admin of Fleet Maintenance Chapter can set it, and an account with two-step sign-in must be signed in with its code. Refresh the directory to check your access, or sign in again."],
+    [refusal("42501", "admin role required"), "Only a current Admin of Fleet Maintenance Chapter can set it, and an account with two-step sign-in must be signed in with its code. Refresh the directory to check your access, or sign in again."],
     [refusal("22023", "membership not found"), "Shanice Odum is no longer an active participant in Fleet Maintenance Chapter. Refresh the directory."],
     [refusal("22023", "invalid display title"), "Use 1 to 60 characters on one line."],
     [refusal("22023", "unit is not a sourced chapter unit"), "Nothing changed, and trying again will not help. Report it with the time it happened."],
@@ -39,6 +39,6 @@ describe("a refused display title says why", () => {
 
   it("explains in Spanish and names the campaign even when the row has no chapter name", async () => {
     const alert = await failSave(refusal("42501", "admin role required"), "es", { ...shanice, chapterName: null });
-    expect(alert).toHaveTextContent("No se pudo guardar el cargo. Solo un administrador actual de esta campaña puede asignarlo, y una cuenta con verificación en dos pasos debe iniciar sesión con su código.");
+    expect(alert).toHaveTextContent("No se pudo guardar el cargo. Solo quien es Administrador/a de esta campaña ahora puede asignarlo, y una cuenta con verificación en dos pasos debe iniciar sesión con su código.");
   });
 });

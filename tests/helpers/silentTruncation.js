@@ -3,12 +3,12 @@ import { POSTGREST_MAX_ROWS } from "../../src/lib/boundedPage.js";
 
 // What PostgREST answers for a read with `limit`: never more than max_rows
 // (supabase/config.toml), cut with no error. A fake client that ignores this
-// lets a probe row past the ceiling look as if it arrived (#8144, Grok G7).
+// lets a probe row past the ceiling look as if it arrived (#8144).
 export function postgrestPage(rows, limit = Infinity) {
   return rows.slice(0, Math.min(limit, POSTGREST_MAX_ROWS));
 }
 
-// SILENT-TRUNCATION test kit (owner decision, Nov 10, 2026). Runs a capped list
+// SILENT-TRUNCATION test kit. Runs a capped list
 // read against sources one short of the cap, at the cap, one past it and well
 // past it, and fails when the read stops at the cap without saying more exists.
 //

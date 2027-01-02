@@ -21,7 +21,7 @@ vi.mock("../src/features/unionCatalog/featuredUnions.js", async (importOriginal)
 const key = "olms-900000001";
 const org = "a1b2c3d4-0000-4000-8000-000000000001";
 const profile = { found: true, organization: { key, name: "Example Workers Local 1" },
-  subunits: [{ key: "existing-chapter", name: "Existing unrelated chapter", kind: "chapter" }] };
+  subunits: [{ key: "existing-chapter", name: "Existing unrelated campaign", kind: "chapter" }] };
 function setup({ parent = null, save, search = unionSetupHref(key).split("?")[1], profileRead = async () => profile,
   statusRead = async () => ({ available: true, releaseLabel: "fixture-1", dataAsOf: "2026-10-16" }) } = {}) {
   window.history.replaceState({}, "", `/m/admin/setup-review?${search}`);
@@ -49,7 +49,7 @@ describe("directory selection becomes a chapter build in the selected place", ()
     expect(api.importOrganizationStructure).not.toHaveBeenCalled();
   });
 
-  it.each(["", "My chapter"])("imports an empty-structure record as one named chapter while retaining own edits: %s", async (ownName) => {
+  it.each(["", "My campaign"])("imports an empty-structure record as one named chapter while retaining own edits: %s", async (ownName) => {
     const { api } = setup({ profileRead: async () => ({ ...profile, subunits: [] }) });
     if (ownName) fireEvent.change(screen.getByLabelText("Name"), { target: { value: ownName } });
     fireEvent.click(await screen.findByRole("button", { name: "Import public details into draft" }));
@@ -64,13 +64,27 @@ describe("directory selection becomes a chapter build in the selected place", ()
       statusRead: async () => ({ available: true, releaseLabel, dataAsOf: "2026-10-16" }),
       profileRead: async () => { releaseLabel = "fixture-2"; return profile; } });
     fireEvent.click(await screen.findByRole("button", { name: "Import public details into draft" }));
-    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding members" } });
+    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding workers" } });
     fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Create 1" })).toBeEnabled());
     expect(api.importOrganizationStructure.mock.calls[0][1].sources[0].sourceLabel).toContain("fixture-1");
     fireEvent.click(screen.getByRole("button", { name: "Create 1" }));
     await screen.findByRole("alert");
     expect(api.importOrganizationStructure).toHaveBeenCalledTimes(1);
+  });
+
+  it("says Create was not sent when the final catalog check is unavailable", async () => {
+    const { api, catalog } = setup({ parent: { parentCatalogKey: key, parentActive: true } });
+    fireEvent.click(await screen.findByRole("button", { name: "Import public details into draft" }));
+    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding workers" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
+    const create = screen.getByRole("button", { name: "Create 1" });
+    await waitFor(() => expect(create).toBeEnabled());
+    catalog.rpc.mockRejectedValueOnce(new Error("Final catalog status unavailable"));
+    fireEvent.click(create);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The final check did not finish, so Create was not sent.");
+    expect(api.importOrganizationStructure.mock.calls.map(([, , dryRun]) => dryRun)).toEqual([true]);
+    expect(screen.getByDisplayValue("Existing unrelated campaign")).toBeInTheDocument();
   });
 
   it("shows the imported public-record cap in chapter-build mode", async () => {
@@ -88,7 +102,7 @@ describe("directory selection becomes a chapter build in the selected place", ()
   it("offers a draft-only import of the selected record in chapter-build mode", async () => {
     const { api } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "Import public details into draft" }));
-    expect(screen.getByDisplayValue("Existing unrelated chapter")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Existing unrelated campaign")).toBeInTheDocument();
     expect(api.importOrganizationStructure).not.toHaveBeenCalled();
     expect(api.setOrganizationCatalogPlacement).not.toHaveBeenCalled();
   });
@@ -112,13 +126,13 @@ describe("directory selection becomes a chapter build in the selected place", ()
     const { api } = setup({ parent: { parentCatalogKey: key, parentActive: true } });
     fireEvent.change(await screen.findByLabelText("Public details to import"), { target: { value: "existing-chapter" } });
     fireEvent.click(screen.getByRole("button", { name: "Import public details into draft" }));
-    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding members" } });
+    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding workers" } });
     fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Create 1" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Create 1" }));
     await waitFor(() => expect(api.importOrganizationStructure).toHaveBeenCalledTimes(2));
     const draft = api.importOrganizationStructure.mock.calls[0][1];
-    expect(draft.chapters.map((row) => row.name)).toEqual(["Existing unrelated chapter"]);
+    expect(draft.chapters.map((row) => row.name)).toEqual(["Existing unrelated campaign"]);
     expect(draft.sources[0].sourceLabel).toContain(key);
     expect(api.importOrganizationStructure.mock.calls[1][1]).toEqual(draft);
     expect(api.setOrganizationCatalogPlacement).not.toHaveBeenCalled();
@@ -134,7 +148,7 @@ describe("directory selection becomes a chapter build in the selected place", ()
     await screen.findByDisplayValue("Example Local 2");
     expect(catalog.rpc).toHaveBeenCalledWith("get_union_catalog_profile", { p_key: childKey });
     expect(screen.getAllByLabelText("Name")).toHaveLength(1);
-    expect(screen.queryByDisplayValue("Existing unrelated chapter")).toBeNull();
+    expect(screen.queryByDisplayValue("Existing unrelated campaign")).toBeNull();
     expect(api.importOrganizationStructure).not.toHaveBeenCalled();
     expect(api.setOrganizationCatalogPlacement).not.toHaveBeenCalled();
   });
@@ -147,7 +161,7 @@ describe("directory selection becomes a chapter build in the selected place", ()
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Keep this draft" } });
     fireEvent.change(await screen.findByLabelText("Public details to import"), { target: { value: `child:${childKey}` } });
     fireEvent.click(screen.getByRole("button", { name: "Import public details into draft" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Nothing was created.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load details for that public record. Choose the record again.");
     expect(screen.getByLabelText("Name")).toHaveValue("Keep this draft");
     expect(api.importOrganizationStructure).not.toHaveBeenCalled();
     expect(api.setOrganizationCatalogPlacement).not.toHaveBeenCalled();
@@ -156,10 +170,10 @@ describe("directory selection becomes a chapter build in the selected place", ()
   it("can leave a selected parent and continue the same draft from scratch", async () => {
     const { api } = setup();
     await screen.findByRole("button", { name: "Import public details into draft" });
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My draft chapter" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My draft campaign" } });
     fireEvent.click(screen.getByRole("button", { name: "Build from scratch" }));
     expect(screen.getByRole("radio", { name: "Build my own" })).toBeChecked();
-    expect(screen.getByLabelText("Name")).toHaveValue("My draft chapter");
+    expect(screen.getByLabelText("Name")).toHaveValue("My draft campaign");
     expect(screen.queryByRole("region", { name: "Your place in the union structure" })).toBeNull();
     expect(api.importOrganizationStructure).not.toHaveBeenCalled();
     expect(api.setOrganizationCatalogPlacement).not.toHaveBeenCalled();
@@ -168,12 +182,12 @@ describe("directory selection becomes a chapter build in the selected place", ()
   it.each([false, true])("returns from security with only the active public parent (discarded: %s)", async (discarded) => {
     const { api, props, unmount } = setup({ parent: { parentCatalogKey: key, parentActive: true } });
     await screen.findByText(/Placement confirmed/);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My draft chapter" } });
-    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding members" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My draft campaign" } });
+    fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "Authorized by the founding workers" } });
     if (discarded) fireEvent.click(screen.getByRole("button", { name: "Build from scratch" }));
     api.importOrganizationStructure.mockRejectedValue({ code: "42501", message: "mfa required" });
     fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
-    await screen.findByText(/Your admin role needs two-step sign-in/);
+    await screen.findByText(/Your admin role needs two-step sign-in\./);
     const securityLink = screen.getByRole("link", { name: "Open Settings" });
     expect(securityLink).not.toHaveAttribute("target");
     // Follow the real security-return parser, then remount as a plain browser
@@ -218,8 +232,8 @@ describe("directory selection becomes a chapter build in the selected place", ()
     const { api } = setup();
     await screen.findByRole("button", { name: "Use this place" });
     expect(screen.getAllByLabelText("Name")).toHaveLength(1);
-    expect(screen.queryByDisplayValue("Existing unrelated chapter")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Our new chapter" } });
+    expect(screen.queryByDisplayValue("Existing unrelated campaign")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Our new campaign" } });
     fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "The members elected me president" } });
     expect(screen.getByRole("button", { name: "Check 1 items" })).toBeDisabled();
     expect(api.setOrganizationCatalogPlacement).not.toHaveBeenCalled();
@@ -236,14 +250,14 @@ describe("directory selection becomes a chapter build in the selected place", ()
     const dry = api.importOrganizationStructure.mock.calls[0];
     const commit = api.importOrganizationStructure.mock.calls[1];
     expect(dry[2]).toBe(true); expect(commit[2]).toBe(false); expect(commit[1]).toEqual(dry[1]);
-    expect(commit[1].chapters.map((row) => row.name)).toEqual(["Our new chapter"]);
-    expect(JSON.stringify(commit[1])).not.toContain("Existing unrelated chapter");
+    expect(commit[1].chapters.map((row) => row.name)).toEqual(["Our new campaign"]);
+    expect(JSON.stringify(commit[1])).not.toContain("Existing unrelated campaign");
   });
 
   it("refuses creation if another session changes the parent after the draft check", async () => {
     const { api } = setup({ parent: { parentCatalogKey: key, parentActive: true } });
     await screen.findByText(/Placement confirmed/);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Our new chapter" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Our new campaign" } });
     fireEvent.change(screen.getByLabelText("Authority"), { target: { value: "The members elected me president" } });
     fireEvent.click(screen.getByRole("button", { name: "Check 1 items" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Create 1" })).toBeEnabled());
@@ -254,7 +268,7 @@ describe("directory selection becomes a chapter build in the selected place", ()
     expect(screen.getByRole("button", { name: "Create 1" })).toBeDisabled();
     fireEvent.click(await screen.findByRole("button", { name: "Use this place" }));
     await screen.findByText(/Placement confirmed/);
-    expect(screen.getByLabelText("Name")).toHaveValue("Our new chapter");
+    expect(screen.getByLabelText("Name")).toHaveValue("Our new campaign");
     expect(screen.getByRole("button", { name: "Check 1 items" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Create 1" })).toBeDisabled();
   });
@@ -283,6 +297,17 @@ describe("directory selection becomes a chapter build in the selected place", ()
 });
 
 describe("shared union navigation", () => {
+  it.each([
+    ["en", "Set up your organization"],
+    ["es", "Configura tu organización"],
+  ])("gives the demo setup page its title and no link to itself (%s)", (lang, title) => {
+    window.history.replaceState({}, "", "/m/admin/setup-review");
+    render(<LanguageProvider lang={lang}><SetupReviewPage demo /></LanguageProvider>);
+    expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    // The union network links stay out of this page here: it is one of Admin's own pages.
+    expect(screen.queryByRole("link", { name: title })).toBeNull();
+  });
+
   it("uses the current workspace for staff handoffs without offering an admin switch", () => {
     window.history.replaceState({}, "", "/m/organize/partners");
     const navigate = vi.fn();
@@ -290,9 +315,9 @@ describe("shared union navigation", () => {
       <UnionNetworkNav current="handshakes" staff />
     </WorkspacePages></LanguageProvider>);
     const nav = within(screen.getByRole("navigation", { name: "Union network" }));
-    expect(nav.queryByRole("link", { name: "Build your chapter" })).toBeNull();
+    expect(nav.queryByRole("link", { name: "Set up your organization" })).toBeNull();
     expect(nav.getByRole("link", { name: "Handshakes" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(nav.getByRole("link", { name: "Chapter connections" }));
+    fireEvent.click(nav.getByRole("link", { name: "Campaign connections" }));
     expect(navigate).toHaveBeenCalledWith("hub", "/m/organize/connections", null, { replace: false });
     fireEvent.click(nav.getByRole("link", { name: "Shared library" }), { ctrlKey: true });
     expect(navigate).toHaveBeenCalledTimes(1);
@@ -303,15 +328,23 @@ describe("shared union navigation", () => {
 });
 
 describe("ranked connection enters the existing handshake workflow", () => {
-  function connections({ canRequest = true, eligible = true, request, provenance = "verified" } = {}) {
+  function connections({ canRequest = true, eligible = true, request, provenance = "verified", hat = "admin" } = {}) {
     const fixture = createConnectionPreview();
-    const actor = { userId: "actor", organizationId: "own", chapterId: fixture.workspace.chapterId, selectedHat: "admin" };
+    const actor = { userId: "actor", organizationId: "own", chapterId: fixture.workspace.chapterId, selectedHat: hat };
     const adapter = { workspace: vi.fn().mockResolvedValue({ ...fixture.workspace, organizationId: "own", canRequestHandshake: canRequest }),
       profiles: vi.fn().mockResolvedValue({ profiles: [{ ...fixture.profiles[0], handshake: { eligible, partnerOrgId: "olms-900000001" }, localKey: key, identityProvenance: { localKey: provenance } }] }),
       requestHandshake: request || vi.fn().mockResolvedValue({ id: "request" }) };
     render(<LanguageProvider lang="en"><ConnectionSuggestions actor={actor} adapter={adapter} /></LanguageProvider>);
     return { adapter, fixture };
   }
+  // #14888: the workspace reports the Admin grant the person holds, but the
+  // request admits only the admin hat (#14886), so another worn hat is not offered it.
+  it.each(["steward", "vp", "coordinator"])("offers no handshake request to an Admin wearing the %s hat", async (hat) => {
+    connections({ hat });
+    const card = (await screen.findByRole("heading", { name: "Harbor Care Campaign" })).closest("article");
+    expect(within(card).queryByRole("button", { name: "Request a handshake" })).toBeNull();
+    expect(within(card).queryByRole("link")).toBeNull();
+  });
   it.each(["verified", "declared", null, "unrecognized"])("keeps matching signals without presenting a public union profile link: %s", async (provenance) => {
     connections({ provenance });
     const card = (await screen.findByRole("heading", { name: "Harbor Care Campaign" })).closest("article");

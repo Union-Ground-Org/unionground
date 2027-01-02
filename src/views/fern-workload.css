@@ -1,0 +1,227 @@
+.sg-app[data-fern-layout] .fern-workload {
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  min-width: 0;
+  margin-inline: auto;
+  padding: 8px var(--fern-shell-gap) 24px;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-head {
+  gap: 12px 16px;
+  padding: clamp(16px, 3vw, 28px);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-title {
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(26px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-head .icon-button {
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-workload .fern-workload-figure {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-workload .fern-workload-figure dt {
+  font-size: 12px;
+  font-weight: 700;
+}
+.sg-app[data-fern-layout] .fern-workload .fern-workload-figure dd {
+  margin: 0;
+  font: 800 clamp(20px, 2.5vw, 30px)/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-app[data-fern-layout] .fern-workload .mwl-tabs {
+  width: auto;
+  margin: 14px 0;
+  padding: 8px;
+  gap: 8px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-tab {
+  justify-content: center;
+  flex: 1 0 auto;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--sg-light-line-strong);
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  text-align: center;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-tab:hover {
+  background: var(--sg-light-brand-tint);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-tab:is([aria-pressed="true"], [aria-current="page"]) {
+  border-color: var(--sg-light-brand-deep);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] .fern-workload .mwl-body {
+  min-width: 0;
+  padding: 0 0 12px;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-grid,
+.sg-app[data-fern-layout] .fern-workload .mwl-statsgrid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-statsgrid > :only-child {
+  grid-column: 1 / -1;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-statsgrid:empty {
+  display: none;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-card {
+  min-width: 0;
+  border-color: var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-card--flush { overflow: visible; }
+.sg-app[data-fern-layout] .fern-workload .mwl-card--warn {
+  background: var(--sg-light-fill);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-card--logged {
+  background: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-logged__title { color: var(--sg-light-on-primary); }
+.sg-app[data-fern-layout] .fern-workload .mwl-logged__body { color: var(--sg-light-brand-tint-2); }
+.sg-app[data-fern-layout] .fern-workload .mwl-cardtitle { font-size: 16px; }
+.sg-app[data-fern-layout] .fern-workload .mwl-warn__copy { min-width: 0; }
+.sg-app[data-fern-layout] .fern-workload .mwl-catrow,
+.sg-app[data-fern-layout] .fern-workload .mwl-cmprow { flex-wrap: wrap; }
+.sg-app[data-fern-layout] .fern-workload .mwl-catrow__copy { flex-basis: 8rem; }
+.sg-app[data-fern-layout] .fern-workload .mwl-cmprow__label { flex-basis: 8rem; }
+.sg-app[data-fern-layout] .fern-workload .mwl-cmprow__delta { width: auto; margin-inline-start: auto; }
+.sg-app[data-fern-layout] .fern-workload .mwl-step { max-width: 100%; }
+.sg-app[data-fern-layout] .fern-workload .mwl-stepbtn { width: 48px; height: 48px; }
+.sg-app[data-fern-layout] .fern-workload .mwl-eyebrow,
+.sg-app[data-fern-layout] .fern-workload .mwl-trend {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-trend { white-space: normal; }
+
+/* Entries in a row share the row's height, so a short note
+   leaves no hole under its card. The reminders card takes the
+   tab row's width like the other Workload tabs. */
+.sg-app[data-fern-layout] .fern-workload .mwl-histlist {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: stretch;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-reminder { max-width: none; }
+.sg-app[data-fern-layout] .fern-workload .mwl-histrow {
+  gap: 8px;
+  padding: clamp(14px, 2vw, 22px);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-histcount { font-size: 14px; }
+.sg-app[data-fern-layout] .fern-workload .mwl-body.xus-form {
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-statshead {
+  padding: 14px 16px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-period { text-align: start; }
+.sg-app[data-fern-layout] .fern-workload .mwl-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-tiles > :last-child { grid-column: auto; }
+.sg-app[data-fern-layout] .fern-workload .mwl-tile {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-tile__val { color: var(--sg-light-brand-deep); }
+.sg-app[data-fern-layout] .fern-workload .mwl-bar {
+  display: grid;
+  gap: 6px 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-bar__label { width: auto; }
+.sg-app[data-fern-layout] .fern-workload .mwl-bar__val { grid-column: 2; grid-row: 1; width: auto; }
+.sg-app[data-fern-layout] .fern-workload .mwl-bar__rail { grid-column: 1 / -1; background: var(--sg-light-fill-2); }
+.sg-app[data-fern-layout] .fern-workload .mwl-bar__fill { background: var(--sg-light-brand); }
+.sg-app[data-fern-layout] .fern-workload .mwl-reminder { max-width: 48rem; }
+
+.sg-app[data-fern-layout] .fern-workload :is(button, select, input:not([type="checkbox"]), textarea) {
+  min-height: 48px;
+  max-width: 100%;
+}
+.sg-app[data-fern-layout] .fern-workload .workload-configured-field .xus-field:has(input[type="checkbox"]) {
+  align-content: center;
+  min-block-size: 48px;
+}
+.sg-app[data-fern-layout] .fern-workload :is(.mwl-btn, .mwl-chip) { white-space: normal; }
+.sg-app[data-fern-layout] .fern-workload :is(.mwl-btn--ghost, .mwl-stepbtn, .mwl-notefield, .xus-input) {
+  border-color: var(--sg-light-line-strong);
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-worked__field { flex: 1 1 10rem; min-width: 0; }
+.sg-app[data-fern-layout] .fern-workload .mwl-worked__field input,
+.sg-app[data-fern-layout] .fern-workload .mwl-reminder__grid select { border-color: var(--sg-light-line-strong); }
+.sg-app[data-fern-layout] .fern-workload .mwl-error {
+  padding: 8px 12px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+.sg-app[data-fern-layout] .fern-workload :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] .fern-workload .mwl-head .icon-button:focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+
+@container (min-width: 820px) {
+  .sg-app[data-fern-layout] .fern-workload .mwl-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, .44fr);
+  }
+  .sg-app[data-fern-layout] .fern-workload .mwl-statsgrid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+/* On a wide page the side column (Where this goes and its
+   notes) stays in view beside the long form instead of ending 1,200px above it. */
+@container (min-width: 820px) {
+  .sg-app[data-fern-layout] .fern-workload .mwl-grid > .mwl-col:nth-child(2) { position: sticky; top: var(--sg-space-s16); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .fern-workload .mwl-head,
+  .sg-app[data-fern-layout] .fern-workload .mwl-tabs { animation: fern-workload-rise 220ms ease-out backwards; }
+  .sg-app[data-fern-layout] .fern-workload .mwl-tabs { animation-delay: 35ms; }
+}
+@keyframes fern-workload-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* In every look, check rows that follow each other
+   stack at their 44px target height, so the form keeps one field rhythm
+   instead of a wider step between checkboxes than between chip groups. */
+.mwl-form .mwl-checkline + .mwl-checkline { margin-top: 0; }

@@ -35,7 +35,7 @@ async function registry({ outage = [] } = {}) {
       if (req.url.includes("/security/advisories/bulk")) {
         seen.bulk += 1;
         if (outage.includes(seen.bulk)) return json(res, 503, { error: "Service Unavailable" });
-        let names = [];
+        let names;
         // npm gzips the bulk request body.
         const raw = Buffer.concat(chunks);
         try { names = Object.keys(JSON.parse(req.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw)); } catch { names = []; }

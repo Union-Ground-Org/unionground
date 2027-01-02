@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { chromium, expect as browserExpect } from "@playwright/test";
+import { chromium } from "@playwright/test";
+import { expect as browserExpect } from "./helpers/browser-expect.js";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { mkdtemp, rm, mkdir } from "node:fs/promises";
@@ -45,7 +46,7 @@ describe("two-step and session controls in Chromium", () => {
       await page.getByRole("button", { name: "Verify", exact: true }).click();
       await browserExpect(page.getByText("Two-step verified", { exact: true })).toBeVisible();
       await browserExpect(page.getByText(/keep them in your password manager/)).toBeVisible();
-      await page.getByRole("button", { name: "Sign out Apple mobile device · Safari" }).click();
+      await page.getByRole("button", { name: "Sign out device: Apple mobile device · Safari" }).click();
       await page.getByRole("button", { name: "Confirm device sign-out" }).click();
       await browserExpect(page.getByText("Apple mobile device · Safari", { exact: true })).toHaveCount(0);
       await browserExpect(page.getByText("Linux computer · Chrome", { exact: true })).toBeVisible();

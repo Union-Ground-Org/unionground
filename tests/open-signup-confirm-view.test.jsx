@@ -1,9 +1,10 @@
 import axe from "axe-core";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { t } from "../src/lib/i18n.js";
+import { applyPageMetadata, usePageMetadata } from "../src/lib/pageMetadata.js";
 import { SIGNUP_PASSWORD_MAX, SIGNUP_PASSWORD_MIN } from "../src/lib/openSignup.js";
 import { OpenSignupConfirmView } from "../src/views/OpenSignupConfirmView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
@@ -32,6 +33,62 @@ function renderConfirm({ lang = "en", fetcher, readToken = () => TOKEN, supabase
   );
   return { ...view, supabase, onSignedIn };
 }
+
+function PageWithMetadata({ children }) {
+  usePageMetadata("/signup/confirm");
+  return children;
+}
+
+describe.each(["en", "es"])("/signup/confirm document title (%s)", (lang) => {
+  function confirmation(available, readToken) {
+    return (
+      <PageWithMetadata>
+        <LanguageProvider lang={lang}>
+          <OpenSignupConfirmView available={available} client={client()} readToken={readToken} />
+        </LanguageProvider>
+      </PageWithMetadata>
+    );
+  }
+
+  it("follows the heading from checking to closed signup", async () => {
+    window.history.replaceState({}, "", "/signup/confirm");
+    const readToken = vi.fn(() => null);
+    const { rerender } = render(confirmation(null, readToken));
+    expect(document.title).toBe(`${t(lang, "signup.confirmTitle")} | Union Ground`);
+    rerender(confirmation(false, readToken));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(t(lang, "signup.unavailableTitle"));
+    await waitFor(() => expect(document.title).toBe(`${t(lang, "signup.unavailableTitle")} | Union Ground`));
+  });
+
+  it("keeps the invalid-link heading in the tab when public metadata refreshes", async () => {
+    window.history.replaceState({}, "", "/signup/confirm");
+    render(confirmation(true, () => null));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(t(lang, "signup.linkInvalidTitle"));
+    applyPageMetadata("/signup/confirm");
+    expect(document.title).toBe(`${t(lang, "signup.linkInvalidTitle")} | Union Ground`);
+    expect(document.head.querySelector('meta[name="robots"]').content).toContain("noindex");
+  });
+});
+
+it("follows the heading through a language switch and leaves the next route's title alone", async () => {
+  window.history.replaceState({}, "", "/signup/confirm");
+  const readToken = vi.fn(() => null);
+  const confirm = (lang) => (
+    <PageWithMetadata>
+      <LanguageProvider lang={lang}>
+        <OpenSignupConfirmView available={false} client={client()} readToken={readToken} />
+      </LanguageProvider>
+    </PageWithMetadata>
+  );
+  const { rerender } = render(confirm("en"));
+  rerender(confirm("es"));
+  await waitFor(() => expect(document.title).toBe(`${t("es", "signup.unavailableTitle")} | Union Ground`));
+  window.history.replaceState({}, "", "/privacy");
+  applyPageMetadata("/privacy");
+  rerender(<PageWithMetadata><p>Loading the next page</p></PageWithMetadata>);
+  await act(async () => {});
+  expect(document.title).toBe("Privacidad | Union Ground");
+});
 
 function enterPasswords(container, first = PASSWORD, second = first) {
   fireEvent.change(container.querySelector('input[name="password"]'), { target: { value: first } });

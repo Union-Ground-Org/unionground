@@ -1,3 +1,4 @@
+import { attemptIn, expectedTries, isUnknownCall, refusalAsStop } from "../../lib/expectedSave.js";
 import { MEMBER_OPERATIONS_RPCS } from "./contract.js";
 import {
   canManageMemberOperations,
@@ -15,8 +16,13 @@ function requireClient(client) {
   return client;
 }
 
-async function rpc(client, name, args) {
-  const result = await requireClient(client).rpc(name, args);
+async function rpc(client, name, args, expected = null) {
+  let result;
+  for (const fields of expectedTries(args, expected)) {
+    result = await requireClient(client).rpc(name, fields);
+    if (!isUnknownCall(result)) break;
+  }
+  refusalAsStop(result);
   if (result?.error) throw result.error;
   return result?.data ?? null;
 }
@@ -36,9 +42,12 @@ function unavailable(error) {
 }
 
 export function createMemberOperationsAdapter(client, { randomUUID: uuid = randomUUID } = {}) {
-  const mutate = (name, args = {}) => rpc(client, name, { ...args, p_idempotency_key: uuid() });
+  // A save of an item that is already there is named by its key (`seen.save`), so
+  // the server finds its receipt when the answer was lost.
+  const mutate = (name, args = {}, idempotencyKey = uuid(), expected = null) => rpc(client, name, { ...args, p_idempotency_key: idempotencyKey }, expected);
   return {
     requestedRpcs: MEMBER_OPERATIONS_RPCS,
+    newImportKey: uuid,
     async load(actor) {
       if (!canManageMemberOperations(actor)) {
         // An otherwise authorized Admin awaiting MFA already wears the right
@@ -50,6 +59,14 @@ export function createMemberOperationsAdapter(client, { randomUUID: uuid = rando
       } catch (error) {
         return { state: unavailable(error) };
       }
+    },
+    // The stored welcome campaigns, for the check just before a change.
+    // A read that fails throws, so the change is never made on an older copy.
+    async readWelcomeCampaigns(actor) {
+      requireAdmin(actor);
+      const workspace = normalizeMemberOperationsWorkspace(await rpc(client, MEMBER_OPERATIONS_RPCS.workspace), actor);
+      if (workspace.state !== "ready") throw new Error("member operations unavailable");
+      return workspace.campaigns;
     },
     async listDirectory(actor, input = {}) {
       requireAdmin(actor);
@@ -82,7 +99,7 @@ export function createMemberOperationsAdapter(client, { randomUUID: uuid = rando
       requireAdmin(actor);
       return mutate(MEMBER_OPERATIONS_RPCS.saveWelcomeCampaign, {
         p_campaign_id: input.campaignId || null, p_name: input.name, p_state: input.state || "draft",
-      });
+      }, input.seen?.save, input.seen && { name: input.seen.name, state: input.seen.state, ...attemptIn(input.seen) });
     },
     async listWelcomeEnrollments(actor, input) {
       requireAdmin(actor);
@@ -99,6 +116,9 @@ export function createMemberOperationsAdapter(client, { randomUUID: uuid = rando
         p_campaign_id: input.campaignId, p_step_id: input.stepId || null, p_position: Number(input.position || 0),
         p_delay_days: Number(input.delayDays || 0), p_locale: input.locale || "en", p_subject: input.subject,
         p_body: input.body, p_active: input.active !== false,
+      }, input.seen?.save, input.seen && {
+        position: Number(input.seen.position), delay_days: Number(input.seen.delayDays), locale: input.seen.locale,
+        subject: input.seen.subject, body: input.seen.body, active: input.seen.active, ...attemptIn(input.seen),
       });
     },
     async enrollWelcome(actor, input) {
@@ -107,7 +127,7 @@ export function createMemberOperationsAdapter(client, { randomUUID: uuid = rando
     },
     async transitionWelcome(actor, input) {
       requireAdmin(actor);
-      return mutate(MEMBER_OPERATIONS_RPCS.transitionWelcome, { p_enrollment_id: input.enrollmentId, p_state: input.state });
+      return mutate(MEMBER_OPERATIONS_RPCS.transitionWelcome, { p_enrollment_id: input.enrollmentId, p_state: input.state }, input.seen?.save, input.seen && { state: input.seen.state, ...attemptIn(input.seen) });
     },
     async queueWelcome(actor) {
       requireAdmin(actor);
@@ -117,7 +137,13 @@ export function createMemberOperationsAdapter(client, { randomUUID: uuid = rando
       requireAdmin(actor);
       return mutate(MEMBER_OPERATIONS_RPCS.stageImport, {
         p_kind: input.kind, p_filename: input.filename, p_mapping: input.mapping || {}, p_rows: input.rows || [],
-      });
+      }, input.idempotencyKey || undefined);
+    },
+    // Which batch, if any, the server kept for one stage key: an id
+    // with its state ('missing' when that batch no longer exists), or null.
+    async findImportBatch(actor, idempotencyKey) {
+      requireAdmin(actor);
+      return rpc(client, MEMBER_OPERATIONS_RPCS.findImportBatch, { p_idempotency_key: idempotencyKey });
     },
     async listImports(actor, input = {}) {
       requireAdmin(actor);
@@ -135,9 +161,22 @@ export function createMemberOperationsAdapter(client, { randomUUID: uuid = rando
       requireAdmin(actor);
       return mutate(MEMBER_OPERATIONS_RPCS.commitImport, { p_batch_id: batchId });
     },
-    async discardImport(actor, batchId) {
+    async archiveImport(actor, batchId) {
       requireAdmin(actor);
-      return mutate(MEMBER_OPERATIONS_RPCS.discardImport, { p_batch_id: batchId });
+      return mutate(MEMBER_OPERATIONS_RPCS.archiveImport, { p_batch_id: batchId });
+    },
+    async listArchivedImports(actor, cursor) {
+      requireAdmin(actor);
+      return rpc(client, MEMBER_OPERATIONS_RPCS.archivedImports, {
+        p_before_archived_at: cursor?.archivedAt ?? null,
+        p_before_id: cursor?.id ?? null,
+      });
+    },
+    async restoreImport(actor, batch) {
+      requireAdmin(actor);
+      return mutate(MEMBER_OPERATIONS_RPCS.restoreImport, {
+        p_batch_id: batch.id, p_expected_archived_at: batch.archivedAt,
+      });
     },
   };
 }

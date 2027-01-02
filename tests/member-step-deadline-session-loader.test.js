@@ -1,9 +1,9 @@
-// BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110
-// (#7979), gate round 1 finding r1s1: the web app reads the member snapshot
+// BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110, #7979:
+// the web app reads the member snapshot
 // through the session loader, which serves only the resources a route's plan
 // registers and substitutes an empty list for any other read. Home and My
 // cases must really send the open step deadline read, scoped to the member's
-// own active cases, and page it past one capped response (finding r1s2).
+// own active cases, and page it past one capped response.
 import { afterEach, expect, it, vi } from "vitest";
 import { createMemberSessionLoader } from "../src/lib/memberSessionLoader.js";
 import { STEP_DEADLINE_PAGE, readOpenStepDeadlines } from "../src/lib/memberApi.js";
@@ -102,8 +102,8 @@ it("fails the whole read when a later page fails, so no case is ranked on a part
   expect(await readOpenStepDeadlines(failing, [])).toEqual({ data: [], error: null });
 });
 
-// REQ-UG-TIME-ZONES-PER-GROUP-20261122 (#9446), final of #9617
-// (stage 568B): this build may be live before the time_zone migration
+// REQ-UG-TIME-ZONES-PER-GROUP-20261122, #9446, #9617:
+// this build may be live before the time_zone migration
 // applies. A database without the column answers 42703 or PGRST204 naming it,
 // and the case and step reads run again without it instead of failing.
 it.each([["42703", 'column casework_deadlines.time_zone does not exist'], ["PGRST204", "Could not find the 'time_zone' column of 'member_cases' in the schema cache"]])(
@@ -131,13 +131,13 @@ it.each([["42703", 'column casework_deadlines.time_zone does not exist'], ["PGRS
     expect(steps.at(-1)).toBe("case_id,id,label,due_at,status");
     const cases = fake.queries.filter((query) => query.table === "member_cases").map(({ calls }) => calls.find(([method]) => method === "select")[1][0]);
     expect(cases.at(-1)).not.toMatch(/time_zone/);
-    // The recovered reads are not a reload failure: each failed probe is withdrawn (#9617 stage 580, r5s2/r6s2).
+    // The recovered reads are not a reload failure: each failed probe is withdrawn (#9617).
     expect(loader.stateForRoute("cases").refreshError).toBe("");
     expect(loader.failuresForResources(["table:casework_deadlines", "table:member_cases"])).toEqual([]);
     loader.dispose();
   });
 
-// #9617 stage 580 (r5s1/r6s1): a case's own deadline is overdue once its day
+// #9617: a case's own deadline is overdue once its day
 // has passed in the zone it was set in, as Home and the database count it, and
 // New York's for a row without one; never the browser's zone.
 it.each([["Pacific/Kiritimati", true], ["America/New_York", false], [undefined, false]])(
@@ -158,7 +158,7 @@ it.each([["Pacific/Kiritimati", true], ["America/New_York", false], [undefined, 
     }
   });
 
-// #9678 round 1 (r1s1/r2s1), the same class on the step read: a refresh that
+// #9678, the same class on the step read: a refresh that
 // kept earlier rows hands back those rows with the failure in refreshFailure.
 // That missing column is recovered too, and its probe withdrawn.
 it("recovers a refresh failure kept beside earlier rows, withdrawing its probe", async () => {

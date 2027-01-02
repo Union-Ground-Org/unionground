@@ -1,119 +1,173 @@
 // @vitest-environment node
-//
-// #9485 part A: unit tests on synthetic input for the reporting tool behind
-// rule (a) of docs/contracts/visible-control-honesty.md. Nothing here reads
-// the product tree; enforcement is #9485 part B.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { BASELINE_PATH, baselineGrowth, baselineOf, checkBlockedControls, feedbackFindings, mainBaseline, readBaseline, writeBaseline } from "../scripts/lib/blocked-control-baseline.mjs";
+import { CONTRACT_PATH, blockedWithoutReason, git, listBlockedControls, scanBlockedControls } from "../scripts/lib/blocked-control-scan.mjs";
 
-import {
-  CONTRACT_PATH, SURFACES, attributeValue, blockedWithoutReason, busyOnly, listBlockedControls, scanBlockedControls,
-} from "../scripts/lib/blocked-control-scan.mjs";
+const root = resolve(import.meta.dirname, "..");
+const jsx = (...children) => `export const view = <>\n${children.join("\n")}\n</>;`;
+const findings = (...children) => blockedWithoutReason(jsx(...children)).map(({ line, gate }) => [line, gate]);
 
-const scan = (lines) => blockedWithoutReason(lines.join("\n")).map(({ line, gate }) => `${line} ${gate}`);
-
-describe("the blocked-control scan", () => {
-  it("finds a planted blocked button with no reason, with its line and gate", () => {
-    expect(scan([
-      "return <form>",
-      "  <BusyButton type=\"submit\" pending={busy} disabled={!name.trim()}>Save</BusyButton>",
-      "  <button type=\"button\" disabled>Coming soon</button>",
-      "  <Button disabled={busy || name.length < 3}>Send</Button>",
-      "</form>;",
-    ])).toEqual(["2 !name.trim()", "3 ", "4 busy || name.length < 3"]);
+describe("disabled controls that need a reason", () => {
+  it("names planted blocked buttons by file and line", () => {
+    const path = "src/views/Fixture.jsx";
+    const found = blockedWithoutReason(jsx(
+      '<BusyButton pending={busy} disabled={!name.trim()}>Save</BusyButton>',
+      '<button {...{ disabled: locked }}>Go</button>',
+    ));
+    expect(feedbackFindings({ [path]: found }, {})).toEqual([
+      `${path}:2 <BusyButton> disabled={!name.trim()} needs an explanation. See ${CONTRACT_PATH} rule (a).`,
+      `${path}:3 <button> disabled={locked} needs an explanation. See ${CONTRACT_PATH} rule (a).`,
+    ]);
   });
 
-  it("passes a stated reason and the pressable pattern", () => {
-    expect(scan([
-      "<BusyButton type=\"submit\" pending={busy} disabled={!canFinish} disabledReason={block && t(block)}>Save</BusyButton>",
-      "<BusyButton type=\"submit\" pending={busy}>{t(\"auth.passwordChange\")}</BusyButton>",
-      "{outcome ? <div role=\"alert\">{t(outcome.key)}</div> : null}",
-    ])).toEqual([]);
+  it("accepts a shared reason or the pressable password form pattern from SettingsView", () => {
+    expect(findings(
+      '<Button disabled={!canFinish} disabledReason={t("Add an email address.")}>Save</Button>',
+      '<BusyButton type="submit" pending={busy}>{t("auth.passwordChange")}</BusyButton>',
+      '{outcome ? <div role="alert">{t(outcome.key)}</div> : null}',
+    )).toEqual([]);
+    expect(findings(
+      '<Button disabled disabledReason="">Soon</Button>',
+      '<Button disabled disabledReason={false}>Soon</Button>',
+      '<button disabled disabledReason="A raw HTML button does not use that prop.">Go</button>',
+    )).toEqual([[2, "true"], [3, "true"], [4, "true"]]);
   });
 
-  it("exempts busy-only and pass-through gates and nothing else", () => {
-    for (const busy of ["busy", "Boolean(busy)", "!!saving", "savingId === row.id", "busy || pending", "state === \"loading\"",
-      "historyLoading", "props.disabled", "option?.disabled", "false"]) {
-      expect(busyOnly(busy), busy).toBe(true);
+  it("exempts matching explicit busy states in any spelling", () => {
+    for (const inFlight of ["saving", "workInProgress"]) {
+      expect(findings(`<Button disabled={${inFlight}} pending={${inFlight}}>Save</Button>`,
+        `<button disabled={${inFlight}} aria-busy={${inFlight}}>Save</button>`,
+        `<Pressable accessibilityState={{busy: ${inFlight}}} disabled={${inFlight}} />`)).toEqual([]);
+      expect(findings(`<Button disabled={${inFlight} || missing} busy={${inFlight}}>Save</Button>`)).toHaveLength(1);
     }
-    for (const blocked of [true, "!ready", "busy || !valid", "!hasPendingChanges", "!saving", "locked", "phase !== \"loading\"",
-      "(a && b)", "busy && (a || b)"]) {
-      expect(busyOnly(blocked), String(blocked)).toBe(false);
-    }
+    expect(findings('<Button disabled={loading}>Save</Button>')).toHaveLength(1);
+    expect(findings('<Button disabled={false}>Save</Button>')).toEqual([]);
   });
 
-  it("raises no alarm on a loading label, a row that names why, or the shared button itself", () => {
-    expect(scan([
-      "<button disabled={loading}>{loading ? t(\"more.loading\") : t(\"more\")}</button>",
-      "<button disabled={item.disabled}>{item.title}</button>",
-      "export function BusyButton({ disabled = false, disabledReason = null, ...props }) {",
-      "  return <button {...props} disabled={nativeDisabled} />;",
-      "}",
-    ])).toEqual([]);
-    expect(scan(["<button {...rest} disabled={!ok} />"])).toEqual(["1 !ok"]);
+  it("checks native Pressable and Touchable actions and ignores non-code markup", () => {
+    const source = 'const example = "<button disabled>Example</button>";\n'
+      + 'const view = <><Pressable disabled={!ready} onPress={go} /><TouchableOpacity disabled={locked} /></>;';
+    expect(blockedWithoutReason(source, "apps/mobile/src/Fixture.tsx").map(row => row.tag))
+      .toEqual(["Pressable", "TouchableOpacity"]);
   });
 
-  it("skips comments and unclosed tags; counts markup in a string (a stated limit)", () => {
-    expect(scan(["// <button disabled>Soon</button>", "{/* <button disabled={!ok}> */}", "/*", " <button disabled>", "*/"])).toEqual([]);
-    expect(scan(["<button onClick={go}", "<Button disabled={!ok}>Go</Button>"])).toEqual(["2 !ok"]);
-    expect(scan(["<button disabled={!ok}"])).toEqual([]);
-    expect(scan(["const html = `<button disabled={locked}>Save</button>`;"])).toEqual(["1 locked"]);
+  it("reads a reasoned comment as an exemption for just the adjacent control", () => {
+    expect(findings(
+      '{/* blocked-control: the message above explains the missing address */}',
+      '<button disabled={!address}>Send</button>',
+      '<button disabled={!address}>Send another</button>',
+      '{/* blocked-control:  */}',
+      '<Button disabled>Continue</Button>',
+    )).toEqual([[4, "!address"], [6, "true"]]);
   });
 
-  it("reads a tag to its real end and only its top-level attributes", () => {
-    const source = "<BusyButton onClick={() => count > 2 && go(\"a>b\")} title=\"x > y\" disabled={count > 9}>Go</BusyButton>";
-    expect(attributeValue(source, "disabled")).toBe("count > 9");
-    expect(attributeValue(source, "disabledReason")).toBeUndefined();
-    expect(attributeValue("<button disabled>", "disabled")).toBe(true);
-    expect(attributeValue("<Button isDisabled={x} disabledLook>", "disabled")).toBeUndefined();
-    expect(attributeValue("<Button className={disabled ? \"a\" : \"b\"}>", "disabled")).toBeUndefined();
-    expect(attributeValue("<Button\n  disabled={!ok}\n>", "disabled")).toBe("!ok");
+  it("keeps the identity through formatting and renames and counts duplicate occurrences", () => {
+    const original = jsx('<Button disabled={!canSave} onClick={save}>Save</Button>');
+    const rewritten = jsx('', '<Button onClick={submit} disabled={ !ready }>  Save  </Button>');
+    const at = source => ({ "src/a.jsx": blockedWithoutReason(source) });
+    const baseline = baselineOf(at(original));
+    expect(feedbackFindings(at(rewritten), baseline)).toEqual([]);
+    expect(feedbackFindings(at(`import { Button as Action } from "./ui";\n${jsx('<Action onClick={submit} disabled={!ready}>Save</Action>')}`), baseline)).toEqual([]);
+    expect(feedbackFindings(at(jsx('<Button disabled={!ready} onClick={submit}>Submit</Button>')), baseline))
+      .toEqual([expect.stringContaining("src/a.jsx:2"), expect.stringContaining("lower the baseline")]);
+    expect(feedbackFindings(at(jsx(...Array(2).fill('<Button disabled={!canSave} onClick={save}>Save</Button>'))), baseline))
+      .toEqual([expect.stringContaining("src/a.jsx:3")]);
   });
 });
 
-describe("the tree scan and its listing", () => {
-  const root = mkdtempSync(join(tmpdir(), "blocked-control-scan-"));
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
-  const files = {
-    "src/views/Fixture.jsx": "<button disabled={!ready}>Go</button>\n<Button disabled>Soon</Button>\n",
-    "src/views/Fine.jsx": "<button disabled={saving}>Save</button>\n",
-    "src/views/Fixture.test.jsx": "<button disabled={!ready}>Go</button>\n",
-    "src/styles/site.css": "button[disabled] { opacity: 0.5; }\n",
-    "api/handler.js": "<button disabled={!ready}>Go</button>\n",
+function inRepo(run) {
+  const scratch = process.env.TMPDIR || process.env.RUNNER_TEMP || join(homedir(), ".cache", "unionground", "tests");
+  mkdirSync(scratch, { recursive: true });
+  const worktree = mkdtempSync(join(scratch, "blocked-control-guard-"));
+  const put = (path, value) => {
+    mkdirSync(dirname(join(worktree, path)), { recursive: true });
+    writeFileSync(join(worktree, path), value);
   };
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
+  const commit = () => {
+    git(worktree, ["add", "."]);
+    git(worktree, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture"]);
+  };
+  try {
+    git(worktree, ["init", "-q"]);
+    run({ worktree, put, commit });
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
   }
-  execFileSync("git", ["init", "-q", root]);
-  execFileSync("git", ["-C", root, "add", "."]);
+}
 
-  it("reads tracked source under src/ only, skipping tests, other types and other trees", () => {
-    expect(SURFACES.map(({ tree }) => tree)).toEqual(["src/"]);
-    expect(scanBlockedControls(root)).toEqual({
-      "src/views/Fixture.jsx": [{ line: 1, tag: "button", gate: "!ready" }, { line: 2, tag: "Button", gate: "" }],
-    });
+it("prevents baseline growth after Main and allows an exact same-surface file rename", () => {
+  inRepo(({ worktree, put, commit }) => {
+    const path = "src/Old.jsx";
+    const moved = "src/Moved.jsx";
+    const source = jsx("<Button disabled={!valid}>Save</Button>");
+    put(path, source);
+    put("apps/mobile/src/Fine.tsx", jsx('<Button disabledReason="Choose a file" disabled={!file} />'));
+    put("src/Hidden.test.jsx", source);
+    commit();
+    const before = scanBlockedControls(worktree);
+    expect(Object.keys(before)).toEqual([path]);
+    expect(writeBaseline(worktree, before, { WORKLIST_BASE_REF: "HEAD" })).toBe(1);
+    commit();
+    git(worktree, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(worktree, ["mv", path, moved]);
+    const scanned = scanBlockedControls(worktree);
+    expect(baselineGrowth(mainBaseline(worktree, {}), baselineOf(scanned))).toEqual([]);
+    expect(writeBaseline(worktree, scanned, {})).toBe(1);
+    put("src/Copy.jsx", source);
+    git(worktree, ["add", "src/Copy.jsx"]);
+    // Both destinations have identical bytes. Git can pick either one as the
+    // rename, and the other copy must be refused.
+    expect(() => writeBaseline(worktree, scanBlockedControls(worktree), {})).toThrow(/src\/(?:Copy|Moved)\.jsx/u);
+    expect(() => mainBaseline(worktree, { WORKLIST_BASE_REF: "bad-reference" })).toThrow(/comparison base/u);
+    expect(readBaseline(worktree)).toEqual(baselineOf(scanned));
   });
+});
 
-  it("skips a listed path that is gone", () => {
-    expect(scanBlockedControls(root, ["src/views/Gone.jsx", "src/views/Fixture.jsx"])["src/views/Fixture.jsx"]).toHaveLength(2);
-    expect(scanBlockedControls(root, ["src/views/Gone.jsx"])).toEqual({});
-  });
-
-  it("prints one line per place and a count that points at the contract", () => {
-    expect(listBlockedControls(root)).toEqual([
-      "src/views/Fixture.jsx:1 <button> disabled={!ready}",
-      "src/views/Fixture.jsx:2 <Button> disabled",
-      `2 place(s); see ${CONTRACT_PATH} rule (a)`,
+it("prints the report with paths, including mobile, from the command line", () => {
+  inRepo(({ worktree, put, commit }) => {
+    put("apps/mobile/src/Fixture.tsx", jsx("<Pressable disabled={!ready} />"));
+    commit();
+    const rows = listBlockedControls(scanBlockedControls(worktree));
+    expect(rows).toEqual([
+      "apps/mobile/src/Fixture.tsx:2 <Pressable> disabled={!ready}",
+      `1 place(s); see ${CONTRACT_PATH} rule (a)`,
     ]);
-    expect(listBlockedControls(root, [])).toEqual([`0 place(s); see ${CONTRACT_PATH} rule (a)`]);
+    expect(execFileSync(process.execPath, [join(root, "scripts/lib/blocked-control-scan.mjs"), "--list"],
+      { cwd: worktree, encoding: "utf8" })).toBe(`${rows.join("\n")}\n`);
   });
+});
 
-  it("prints the same listing from the command line", () => {
-    const script = join(import.meta.dirname, "../scripts/lib/blocked-control-scan.mjs");
-    expect(execFileSync(process.execPath, [script, "--list"], { cwd: root, encoding: "utf8" })).toBe(`${listBlockedControls(root).join("\n")}\n`);
+// Tooling ledger 988: pull-request CI skips this root test, so the conventions
+// check every lane runs before a push makes the same comparison.
+describe("the conventions check runs the blocked-control comparison", () => {
+  const planted = { "src/views/Fixture.jsx": blockedWithoutReason(jsx('<BusyButton disabled={locked}>Go</BusyButton>')) };
+  it("reports each unexplained block and a stale allowance through fail", () => {
+    const messages = [];
+    checkBlockedControls(root, (message) => messages.push(message), { scan: () => planted, baseline: () => ({ "src/views/Gone.jsx": { ["a".repeat(64)]: 1 } }) });
+    expect(messages).toEqual([
+      `blocked-control scan: src/views/Fixture.jsx:2 <BusyButton> disabled={locked} needs an explanation. See ${CONTRACT_PATH} rule (a).`,
+      "blocked-control scan: src/views/Gone.jsx: lower the baseline after fixing or removing a control. Run node scripts/lib/blocked-control-baseline.mjs --write.",
+    ]);
   });
+  it("stays silent when the baseline covers every block, and fails once when the scan cannot run", () => {
+    const quiet = [];
+    checkBlockedControls(root, (message) => quiet.push(message), { scan: () => planted, baseline: () => baselineOf(planted) });
+    expect(quiet).toEqual([]);
+    const broken = [];
+    checkBlockedControls(root, (message) => broken.push(message), { scan: () => { throw new Error("Invalid config/blocked-control-baseline.json\nmore"); } });
+    expect(broken).toEqual(["blocked-control scan: Invalid config/blocked-control-baseline.json"]);
+  });
+  it("is wired into scripts/verify-repository-conventions.mjs", () => {
+    const source = readFileSync(join(root, "scripts/verify-repository-conventions.mjs"), "utf8");
+    expect(source).toMatch(/const \{ checkBlockedControls \} = await import\("\.\/lib\/blocked-control-baseline\.mjs"\);\n {4}checkBlockedControls\(root, fail\);/u);
+    expect(source).toContain(`existsSync(join(root, "${BASELINE_PATH}"))`);
+  });
+});
+
+it("keeps the web and native feedback baseline in sync", () => {
+  expect(feedbackFindings(scanBlockedControls(root), readBaseline(root))).toEqual([]);
 });

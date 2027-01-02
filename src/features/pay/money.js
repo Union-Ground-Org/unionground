@@ -1,6 +1,8 @@
 // Integer-cent money helpers for MI1 pay tools. Domain math stays
 // deterministic and never reads the system clock.
 
+import { DEFAULT_CURRENCY, formatMoneyAmount } from "../../lib/money.js";
+
 export const MAX_CONVERTIBLE_DOLLARS = 1_000_000;
 
 export function dollarsToCents(dollars) {
@@ -14,10 +16,12 @@ export function centsToDollars(cents) {
   return cents / 100;
 }
 
-export function formatUsdFromCents(cents) {
+// Pay math works in hundredths of the organization's currency unit,
+// exact for any currency; the figure a person reads goes through the one money
+// formatter in that currency (src/lib/money.js), rounded to its minor unit.
+export function formatMoneyFromCents(cents, currency = DEFAULT_CURRENCY, locale = undefined) {
   if (!Number.isInteger(cents)) return null;
-  const sign = cents < 0 ? "-" : "";
-  return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
+  return formatMoneyAmount(cents / 100, currency, locale, { grouping: locale ? "always" : false });
 }
 
 export function multiplyCents(cents, factor) {

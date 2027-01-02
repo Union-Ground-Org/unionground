@@ -7,8 +7,11 @@ import {
   learningTransitionsFor,
   validateLearningTransition,
 } from "./model.js";
-import { formatLearningInstant, instantFromLocalInput } from "./time.js";
+import { formatLearningInstant, learningItemZone } from "./time.js";
+import { GroupClockNote, GroupInstantInput, typedTimeReason, unresolvedTime } from "../../components/GroupTimeInput.jsx";
+import { groupEntryZone, useGroupTimeZones } from "../../lib/groupTimeZones.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import { useLang } from "../../lib/LanguageContext.jsx";
 import { prepareBusyWrite } from "../../lib/busyWrite.js";
 
 // Publish now, schedule, or withdraw the SAVED item at its exact revision.
@@ -17,6 +20,12 @@ import { prepareBusyWrite } from "../../lib/busyWrite.js";
 // text on screen.
 export function LearningPublicationPanel({ api, scope, item, dirty, tr, onChanged, onReload }) {
   const lang = scope.locale;
+  const { t } = useLang();
+  // Typed on the clock of the group the item is published for, and read back on
+  // it: null while that clock is not known, so no time is saved on a guess.
+  const clock = useGroupTimeZones();
+  const zone = learningItemZone(clock?.zones, item);
+  const entryZone = item?.scope === "platform" ? zone : groupEntryZone(clock, item?.scope === "chapter" ? { chapterId: item.chapter_id } : null);
   const titleId = useId();
   const startId = useId();
   const endId = useId();
@@ -46,8 +55,8 @@ export function LearningPublicationPanel({ api, scope, item, dirty, tr, onChange
   const nowMs = Date.now();
   const state = learningPublicationState(item, nowMs);
   let stateText = tr(`state.${state}`);
-  if (state === "upcoming") stateText = tr("state.upcoming", { start: formatLearningInstant(item.starts_at, lang) });
-  if (state === "live" && item.ends_at) stateText = tr("state.liveUntil", { end: formatLearningInstant(item.ends_at, lang) });
+  if (state === "upcoming") stateText = tr("state.upcoming", { start: formatLearningInstant(item.starts_at, lang, zone) });
+  if (state === "live" && item.ends_at) stateText = tr("state.liveUntil", { end: formatLearningInstant(item.ends_at, lang, zone) });
   const offered = learningTransitionsFor(item.status);
   const working = status.kind === "working";
   // Record 8435: a publish or schedule is unavailable while a write runs
@@ -60,11 +69,13 @@ export function LearningPublicationPanel({ api, scope, item, dirty, tr, onChange
   function run(action) {
     return prepareBusyWrite(busyWriteRef, "publication", () => {
       if (dirty || working) return undefined;
-      const start = action === "schedule" ? instantFromLocalInput(startsAt) : null;
-      const end = action === "withdraw" ? null : instantFromLocalInput(endsAt);
+      const start = action === "schedule" ? startsAt || null : null;
+      const end = action === "withdraw" ? null : endsAt || null;
       const issues = [];
-      if (start === "invalid") issues.push({ field: "starts_at", code: "invalid_date" });
-      if (end === "invalid") issues.push({ field: "ends_at", code: "invalid_date" });
+      // Text no clock could read: an hour it skips, or typed before it was known.
+      const unread = (value) => value && (!entryZone || unresolvedTime(value));
+      if (unread(start)) issues.push({ field: "starts_at", code: "invalid_date" });
+      if (unread(end)) issues.push({ field: "ends_at", code: "invalid_date" });
       if (!issues.length) issues.push(...validateLearningTransition({ action, startsAt: start, endsAt: end, nowMs: Date.now() }));
       if (issues.length) {
         setStatus({ kind: "invalid", issues });
@@ -88,7 +99,8 @@ export function LearningPublicationPanel({ api, scope, item, dirty, tr, onChange
     }
   }
 
-  const issueText = (issue) => tr(`issue.${issue.code}`);
+  // A typed time that is no moment says why; any other issue has its own words.
+  const issueText = (issue) => (issue.code === "invalid_date" && typedTimeReason(t, lang, entryZone, issue.field === "starts_at" ? startsAt : endsAt)) || tr(`issue.${issue.code}`);
   return (
     <section className="lc-panel" aria-labelledby={titleId}>
       <h3 className="lc-panel__title" id={titleId}>{tr("publish.title")}</h3>
@@ -106,22 +118,22 @@ export function LearningPublicationPanel({ api, scope, item, dirty, tr, onChange
       <div className="lc-window">
         <div className="lc-field">
           <label className="lc-field__label" htmlFor={startId}>{tr("publish.startsAt")}</label>
-          <input id={startId} className="lc-input" type="datetime-local" value={startsAt} aria-invalid={fieldIssues("starts_at").length > 0 || undefined}
-            aria-describedby={fieldIssues("starts_at").length ? `${zoneId} ${startId}-error` : zoneId} onChange={(event) => setStartsAt(event.target.value)} />
+          <GroupInstantInput id={startId} className="lc-input" zone={entryZone} value={startsAt} aria-invalid={fieldIssues("starts_at").length > 0 || undefined}
+            noteId={fieldIssues("starts_at").length ? `${zoneId} ${startId}-error` : zoneId} onChange={setStartsAt} />
           {fieldIssues("starts_at").length ? <p className="lc-field__error" id={`${startId}-error`}>{fieldIssues("starts_at").map(issueText).join(" ")}</p> : null}
         </div>
         <div className="lc-field">
           <label className="lc-field__label" htmlFor={endId}>{tr("publish.endsAt")}</label>
-          <input id={endId} className="lc-input" type="datetime-local" value={endsAt} aria-invalid={fieldIssues("ends_at").length > 0 || undefined}
-            aria-describedby={fieldIssues("ends_at").length ? `${zoneId} ${endId}-error` : zoneId} onChange={(event) => setEndsAt(event.target.value)} />
+          <GroupInstantInput id={endId} className="lc-input" zone={entryZone} value={endsAt} aria-invalid={fieldIssues("ends_at").length > 0 || undefined}
+            noteId={fieldIssues("ends_at").length ? `${zoneId} ${endId}-error` : zoneId} onChange={setEndsAt} />
           {fieldIssues("ends_at").length ? <p className="lc-field__error" id={`${endId}-error`}>{fieldIssues("ends_at").map(issueText).join(" ")}</p> : null}
         </div>
       </div>
-      <p className="lc-hint" id={zoneId}>{tr("publish.timeZone", { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}</p>
+      <GroupClockNote className="lc-hint" id={zoneId} zone={entryZone} />
       <div className="lc-actions">
-        {offered.includes("publish") ? <BusyButton type="button" className="lc-button" pending={working} disabled={!publishReady} onClick={() => run("publish")}>{tr("publish.publishNow")}</BusyButton> : null}
-        {offered.includes("schedule") ? <BusyButton type="button" className="lc-button lc-button--quiet" pending={working} disabled={!publishReady} onClick={() => run("schedule")}>{tr("publish.schedule")}</BusyButton> : null}
-        {offered.includes("withdraw") ? <BusyButton type="button" className="lc-button lc-button--danger" pending={working} disabled={dirty} onClick={() => run("withdraw")}>{tr("publish.withdraw")}</BusyButton> : null}
+        {offered.includes("publish") ? /* blocked-control: saveFirst and the publication checklist above list all unmet requirements. */ <BusyButton type="button" className="lc-button" pending={working} disabled={!publishReady} onClick={() => run("publish")}>{tr("publish.publishNow")}</BusyButton> : null}
+        {offered.includes("schedule") ? /* blocked-control: saveFirst and the publication checklist above list all unmet requirements. */ <BusyButton type="button" className="lc-button lc-button--quiet" pending={working} disabled={!publishReady} onClick={() => run("schedule")}>{tr("publish.schedule")}</BusyButton> : null}
+        {offered.includes("withdraw") ? /* blocked-control: the saveFirst note above states that changes must be saved first. */ <BusyButton type="button" className="lc-button lc-button--danger" pending={working} disabled={dirty} onClick={() => run("withdraw")}>{tr("publish.withdraw")}</BusyButton> : null}
       </div>
       {working ? <p className="lc-status" role="status">{tr("publish.working")}</p> : null}
       {status.kind === "done" ? <p className="lc-status" role="status">{tr(`publish.done_${status.action}`)}</p> : null}

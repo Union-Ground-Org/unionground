@@ -7,6 +7,9 @@ import {
   normalizeQaVoteTarget,
 } from "./validation.js";
 import { isConflictRefusalCode } from "../../lib/memberApiError.js";
+import { isConfirmedRefusal } from "../../lib/outbox.js";
+import { sharedDemoPracticeRefusalKey } from "../../lib/rpcErrorText.js";
+import { normalizeQaRemovalReason } from "./removal.js";
 
 const UNSET_MESSAGE = "Q&A is unavailable because this backend does not provide the required functions.";
 
@@ -22,6 +25,13 @@ function mapRpcError(error, fallback = "unavailable") {
   const message = typeof error?.message === "string" ? error.message : "";
   if (/mfa required/i.test(message)) {
     return qaFailure("mfa_required", "Complete two-step verification to use questions.");
+  }
+  // The shared demo keeps no question or reply.
+  if (sharedDemoPracticeRefusalKey(error)) return qaFailure("practice", "Practice only. The demo did not keep this.");
+  // A reply restore refused by the role or membership recheck. It
+  // concerns that one reply, not the session, so a list keeps its rows.
+  if (code === "42501" && message === "reply restore not authorized") {
+    return qaFailure("restore_forbidden", "This reply can no longer be restored by you.");
   }
   if (code === "42501") {
     return qaFailure("forbidden", "Q&A authorization could not be verified.");
@@ -57,15 +67,23 @@ function mapRpcError(error, fallback = "unavailable") {
   return qaFailure(fallback, "Q&A is unavailable.");
 }
 
+// The code above can come from a message alone, a gateway's included. Only the
+// database's own refusal proves that a save changed nothing; any other failure
+// says so with `unconfirmed`.
+function failed(error) {
+  const failure = mapRpcError(error);
+  return isConfirmedRefusal(error) ? failure : { ...failure, unconfirmed: true };
+}
+
 export function createQaRpcAdapter(client) {
   async function call(name, args) {
     if (!client?.rpc) return qaFailure("unavailable", UNSET_MESSAGE);
     try {
       const result = await client.rpc(name, args);
-      if (result?.error) return mapRpcError(result.error);
+      if (result?.error) return failed({ ...result.error, message: result.error.message, status: result.status });
       return qaOk(result.data);
     } catch (error) {
-      return mapRpcError(error);
+      return failed(error);
     }
   }
 
@@ -148,8 +166,42 @@ export function createQaRpcAdapter(client) {
         p_body: normalizedBody.value,
       });
     },
+    async listArchivedQuestions({ before = null, id = null } = {}) {
+      const result = await call(QA_RPC.listArchivedQuestions, { p_before: before, p_before_id: id });
+      if (!result.ok) return result;
+      const { questions, nextCursor } = result.value ?? {};
+      if (!Array.isArray(questions) || questions.length > 50
+          || !questions.every((row) => typeof row?.id === "string" && typeof row?.title === "string")
+          || (nextCursor !== null && (typeof nextCursor?.before !== "string"
+            || typeof nextCursor?.id !== "string" || questions.at(-1)?.id !== nextCursor.id
+            || (nextCursor.before === before && nextCursor.id === id)))) {
+        return qaFailure("unavailable", "The question archive could not be loaded.");
+      }
+      return qaOk({ questions, nextCursor });
+    },
+    async setQuestionArchived({ questionId, archived }) {
+      const result = await call(QA_RPC.setQuestionArchived, {
+        p_question_id: questionId,
+        p_archived: archived,
+      });
+      if (!result.ok) return result;
+      if (result.value?.id !== questionId || result.value?.archived !== archived) {
+        return qaFailure("unavailable", "The question archive change could not be confirmed.");
+      }
+      return result;
+    },
     deleteQuestion({ questionId }) {
       return call(QA_RPC.deleteQuestion, { p_question_id: questionId });
+    },
+    removeQuestion({ questionId, reason }) {
+      const normalized = normalizeQaRemovalReason(reason);
+      if (!normalized.ok) return normalized;
+      return call(QA_RPC.removeQuestion, { p_question_id: questionId, p_reason: normalized.value });
+    },
+    removeReply({ replyId, reason }) {
+      const normalized = normalizeQaRemovalReason(reason);
+      if (!normalized.ok) return normalized;
+      return call(QA_RPC.removeReply, { p_reply_id: replyId, p_reason: normalized.value });
     },
     // The reply RPCs are keyed by the reply id alone. A payload may also carry
     // the parent question id for the preview store; this adapter ignores it so
@@ -161,6 +213,30 @@ export function createQaRpcAdapter(client) {
     },
     deleteReply({ replyId }) {
       return call(QA_RPC.deleteReply, { p_reply_id: replyId });
+    },
+    // The author's own archived replies, newest first, 50 a page.
+    async listArchivedReplies({ before = null, id = null } = {}) {
+      const result = await call(QA_RPC.listArchivedReplies, { p_before: before, p_before_id: id });
+      if (!result.ok) return result;
+      const { replies, nextCursor } = result.value ?? {};
+      if (!Array.isArray(replies) || replies.length > 50
+          || !replies.every((row) => typeof row?.id === "string" && typeof row?.questionId === "string"
+            && typeof row?.questionTitle === "string" && typeof row?.excerpt === "string"
+            && (row?.kind === "official" || row?.kind === "follow_up"))
+          || (nextCursor !== null && (typeof nextCursor?.before !== "string"
+            || typeof nextCursor?.id !== "string" || replies.at(-1)?.id !== nextCursor.id
+            || (nextCursor.before === before && nextCursor.id === id)))) {
+        return qaFailure("unavailable", "The reply archive could not be loaded.");
+      }
+      return qaOk({ replies, nextCursor });
+    },
+    async setReplyArchived({ replyId, archived }) {
+      const result = await call(QA_RPC.setReplyArchived, { p_reply_id: replyId, p_archived: archived });
+      if (!result.ok) return result;
+      if (result.value?.id !== replyId || result.value?.archived !== archived) {
+        return qaFailure("unavailable", "The reply archive change could not be confirmed.");
+      }
+      return result;
     },
     /** @param {{ afterCreatedAt?: string | null, afterId?: string | null, limit?: number }} [options] */
     officerQueue({ afterCreatedAt = null, afterId = null, limit = 50 } = {}) {
@@ -206,14 +282,32 @@ export function createQaStoreAdapter(store, actor) {
     async editQuestion(input) {
       return store.editQuestion(actor, input);
     },
+    async listArchivedQuestions(cursor) {
+      return store.listArchivedQuestions(actor, cursor);
+    },
+    async setQuestionArchived(input) {
+      return store.setQuestionArchived(actor, input);
+    },
     async deleteQuestion(input) {
       return store.deleteQuestion(actor, input);
+    },
+    async removeQuestion(input) {
+      return store.removeQuestion(actor, input);
+    },
+    async removeReply(input) {
+      return store.removeReply(actor, input);
     },
     async editReply(input) {
       return store.editReply(actor, input);
     },
     async deleteReply(input) {
       return store.deleteReply(actor, input);
+    },
+    async listArchivedReplies(cursor) {
+      return store.listArchivedReplies(actor, cursor);
+    },
+    async setReplyArchived(input) {
+      return store.setReplyArchived(actor, input);
     },
     async officerQueue(cursor) {
       return store.officerQueue(actor, cursor);

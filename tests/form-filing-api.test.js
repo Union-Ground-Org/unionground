@@ -10,7 +10,7 @@ const FORM_ID = "f2010001-1111-4111-8111-111111111111";
 const payload = {
   form: { id: FORM_ID, template_key: "service_request", template_version: 1, status: "approved", answers: { category: "other", description: "Proof" } },
   template: { label_en: "Service request", label_es: "Solicitud", field_schema: { steps: [{ title: { en: "Request", es: "Solicitud" }, fields: [{ key: "description", label: { en: "Description", es: "Descripción" } }] }] } },
-  filer: { id: "u1", name: "Member" },
+  filer: { id: "u1", name: "Worker" },
   filerSignature: { signedAt: "2026-08-12T12:00:00Z", signatureDigest: "sig", strokes: [[{ x: 10, y: 10 }, { x: 900, y: 900 }]] },
   cosigners: [], attachments: [],
   approval: { approvedBy: "s1", approvedAt: "2026-08-12T13:00:00Z", reviewerName: "Steward", note: null, artifactDigest: "artifact" },
@@ -94,6 +94,16 @@ describe("GET /api/form-filing", () => {
     expect((await run()).status).toBe(401);
   });
 
+  it("answers an unreachable auth gateway as an outage and reads no filing", async () => {
+    const calls = installFetch();
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).endsWith("/auth/v1/user") ? Promise.reject(new TypeError("fetch failed")) : base(url, init))));
+    const out = await run();
+    expect(out.status).toBe(503);
+    expect(JSON.parse(out.body).error).toMatch(/unavailable/);
+    expect(calls.some((call) => call.url.includes("/rpc/"))).toBe(false);
+  });
+
   it("collapses unavailable and provider authorization failures to 404", async () => {
     installFetch({ allowed: false });
     expect((await run()).status).toBe(404);
@@ -102,7 +112,7 @@ describe("GET /api/form-filing", () => {
     expect((await run()).status).toBe(404);
   });
 
-  it("authorizes with the member token, fetches payload with service role, and returns private PDF bytes", async () => {
+  it("authorizes with the worker token, fetches payload with service role, and returns private PDF bytes", async () => {
     const calls = installFetch();
     const out = await run();
     expect(out.status).toBe(200);
@@ -175,7 +185,7 @@ describe("GET /api/form-filing", () => {
     const calls = installFetch({ filingPayload: null });
     const out = await run(request({ query: { formId: FORM_ID, lang: "es" } }));
     expect(out.status).toBe(503);
-    expect(String(out.body)).not.toContain("Member");
+    expect(String(out.body)).not.toContain("Worker");
     expect(calls.filter((call) => call.url.includes("get_form_filing_payload"))).toHaveLength(1);
   });
 });

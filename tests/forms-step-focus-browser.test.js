@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Exercise FormsView in Chromium: jsdom cannot prove the native Tab order.
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { chromium, expect as browserExpect } from "@playwright/test";
+import { chromium } from "@playwright/test";
+import { expect as browserExpect } from "./helpers/browser-expect.js";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 import { mkdtemp, rm } from "node:fs/promises";

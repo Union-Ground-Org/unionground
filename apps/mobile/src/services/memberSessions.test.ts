@@ -26,7 +26,7 @@ describe('classifyMemberSessionsFailure', () => {
     // list_my_sessions raises 42501 when the JWT names a session that is no
     // longer in auth.sessions: revoked elsewhere, expired, or reset. That is
     // the one failure the member can act on, and it is not a service fault.
-    expect(classifyMemberSessionsFailure({ code: '42501', message: 'worker session required' })).toBe('denied');
+    expect(classifyMemberSessionsFailure({ code: '42501', message: 'member session required' })).toBe('denied');
   });
 
   it('reads an answered status or a PostgREST code as the service', () => {
@@ -81,7 +81,7 @@ describe('loadMemberSessions', () => {
   });
 
   it('carries the classified kind out of an errored call', async () => {
-    backend.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'worker session required' } });
+    backend.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'member session required' } });
     await expect(loadMemberSessions()).rejects.toMatchObject({ kind: 'denied' });
     backend.rpc.mockResolvedValue({ data: null, error: { status: 0, code: '', message: 'TypeError: Network request failed' } });
     await expect(loadMemberSessions()).rejects.toMatchObject({ kind: 'transport' });

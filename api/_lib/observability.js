@@ -9,8 +9,8 @@ let initialized = false;
 let posthogClient = null;
 let posthogConfigured = false;
 
-// PostHog error tracking beside Sentry (owner order, October 27, 2026; record
-// OPS-UG-POSTHOG-ERROR-TRACKING-REPLACES-SENTRY-20261027). The same
+// PostHog error tracking beside Sentry (OPS-UG-POSTHOG-ERROR-TRACKING-REPLACES-SENTRY-20261027).
+// The same
 // content-free policy applies twice: before_send rebuilds the event from the
 // allowlist and the private fetch rebuilds the request body, so neither an SDK
 // default nor a caller property reaches the relay. Feature flags, remote
@@ -54,8 +54,8 @@ function captureServerFailureInPosthog() {
 // The request the private transport hands on is already the sanitized
 // envelope; this only posts it to the DSN's ingest URL and returns the rate
 // limit headers the core transport reads. The status and headers are returned
-// as soon as they arrive, so a slow or stalled body never delays the backoff
-// (gate stage 203, r2s2); the body is cancelled without waiting, which
+// as soon as they arrive, so a slow or stalled body never delays the backoff;
+// the body is cancelled without waiting, which
 // releases the connection at once.
 function makeFetchTransport(options) {
   return createTransport(options, async (request) => {

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SAMPLE_BACKEND, isSampleSupabaseProject, pinnedSampleSupabaseOrigin } from "../src/lib/sampleBackend.js";
 
-// BUG-UG-SAMPLE-ACCOUNTS-ASKED-TO-ACCEPT-TERMS-20261029. Owner ruling,
-// October 29, 2026: "NO TERMS FOR SAMPLE. SAMPLE HAS NO REAL USERS". The rule
+// BUG-UG-SAMPLE-ACCOUNTS-ASKED-TO-ACCEPT-TERMS-20261029.
+// "NO TERMS FOR SAMPLE. SAMPLE HAS NO REAL USERS". The rule
 // is about the project, so the app decides by the project its active client
 // connects to, not by which client (main or sample) is in use.
 

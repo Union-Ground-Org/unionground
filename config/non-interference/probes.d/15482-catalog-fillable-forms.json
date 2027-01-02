@@ -1,0 +1,31 @@
+{
+  "note": "#15482: catalog forms are public-record rows of the published catalog, independent of tenant state.",
+  "functions": {
+    "get_catalog_fillable_form(p_id uuid)": {
+      "reason": "#15482: the access decision for a fixed catalog form id. It depends on the platform's own form rows, holds and public period, so it must not change with the caller's organization, chapter, unit, or other tenants' records.",
+      "arguments": {
+        "p_id": "15482000-0000-4000-8000-0000000000aa"
+      }
+    },
+    "get_operator_catalog_fillable_forms(p_query text)": {
+      "reason": "#15482: the stepped-up platform operator reads the offered catalog forms; every other persona is refused without data.",
+      "arguments": {
+        "p_query": null
+      }
+    },
+    "list_catalog_fillable_forms(p_key text)": {
+      "reason": "#15482: one catalog union's fillable forms by a valid catalog key. The list must not change with the caller's organization, chapter, unit, or other tenants' records.",
+      "arguments": {
+        "p_key": "olms-15482"
+      }
+    },
+    "take_down_catalog_fillable_form(p_id uuid, p_scope text, p_reason text)": {
+      "reason": "#15482: the stepped-up platform operator takes the same fictional catalog form down for everyone in each world; every other persona is refused without changing it.",
+      "arguments": {
+        "p_id": "@b8359o__catalogForm",
+        "p_scope": "everyone",
+        "p_reason": "Fictional non-interference proof"
+      }
+    }
+  }
+}

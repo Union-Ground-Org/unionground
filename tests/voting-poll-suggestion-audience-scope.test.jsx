@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-// The Voting poll suggestion must hand Compass a draft that names the audience
+// The Voting poll suggestion must deliver a message that names the audience
 // the member actually chose
 // (UX-UG-POLL-SUGGESTION-DRAFT-CONTRADICTS-AUDIENCE-SCOPE-20260920).
 // One scope-blind sentence used to claim "for my chapter" for both chips and
 // pasted the internal scope identifier into the member-visible draft, so a
-// whole-local suggestion reached the reviewing steward labelled for the wrong
+// suggestion for the whole organization reached the reviewing steward labelled for the wrong
 // audience. Each audience now has its own catalogue sentence in both locales,
 // exactly as the sibling Be heard composer already does.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -18,9 +18,9 @@ const QUESTION = "Should chapter meetings alternate sites?";
 
 const cases = [
   { lang: "en", scope: "chapter", draft: `Poll suggestion for my campaign: ${QUESTION}` },
-  { lang: "en", scope: "local", draft: `Poll suggestion for the whole local: ${QUESTION}` },
+  { lang: "en", scope: "local", draft: `Poll suggestion for the whole organization: ${QUESTION}` },
   { lang: "es", scope: "chapter", draft: `Sugerencia de encuesta para mi campaña: ${QUESTION}` },
-  { lang: "es", scope: "local", draft: `Sugerencia de encuesta para todo el local: ${QUESTION}` },
+  { lang: "es", scope: "local", draft: `Sugerencia de encuesta para toda la organización: ${QUESTION}` },
 ];
 
 async function suggestPoll(lang, scope) {
@@ -63,11 +63,11 @@ describe("Voting poll suggestion → steward message", () => {
 
   it("sends the suggestion through the steward conversation, not Compass", () => {
     const app = readFileSync("src/App.jsx", "utf8");
-    expect(app).toContain('onSuggestPoll={(text, scope) => handlePollSuggestion(tr(scope === "local" ? "voting.suggestDraftLocal" : "voting.suggestDraftChapter", { text }))}');
+    expect(app).toContain('onSuggestPoll={(text, scope, operationKey) => handlePollSuggestion(tr(scope === "local" ? "voting.suggestDraftLocal" : "voting.suggestDraftChapter", { text }), operationKey)}');
     // The direct steward conversation is unique per member: a second
     // suggestion is a message in it, never a refused second conversation.
-    expect(app).toContain('const direct = (data.conversations || []).find((item) => item.counterpartRole === "steward" && !item.stewardUserId);');
-    expect(app).toContain("return direct ? handleSendMemberMessage(direct.id, text) : handleStartMemberConversation(text);");
+    expect(app).toContain('const direct = selectStewardConversation(data.conversations, null, { openUnionId: data.member?.organizationId ?? null, unions });');
+    expect(app).toContain("return direct ? handleSendMemberMessage(direct.id, text, false, null, operationKey) : handleStartMemberConversation(text, operationKey);");
   });
 
   it("carries an audience-specific sentence for each scope in both locales", () => {

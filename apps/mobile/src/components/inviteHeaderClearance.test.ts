@@ -53,6 +53,8 @@ vi.mock('../lib/chrome', async () => {
   };
 });
 vi.mock('../lib/reduceMotion', () => ({ useReduceMotion: () => true }));
+// Screen is called as a plain function here; no store demo Exit demo is drawn.
+vi.mock('../lib/tabRootExitBand', () => ({ useTabRootExitBand: () => false }));
 vi.mock('./PinnedHeader', () => ({ usePinnedHeaderChrome: () => null, useScreenNameAlreadySpoken: () => ({ hiddenProps: {} }) }));
 vi.mock('./NumberFlow', () => ({ NumberFlow: 'NumberFlow' }));
 vi.mock('./PressableScale', () => ({ PressableScale: 'PressableScale', usePressSpring: () => ({}) }));

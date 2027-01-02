@@ -1,6 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 
 import NetworkPolicyModule from '../../modules/network-policy/src/NetworkPolicyModule';
+import { inStoreDemoSpace } from '../lib/deviceStoreSpace';
+import { isPhoneFeatureReleased, subscribePhoneFeatureReleases } from './phoneFeatureRelease';
 import {
   DEFAULT_LOW_DATA_MODE,
   UNKNOWN_NETWORK_SIGNALS,
@@ -20,14 +22,19 @@ export { LOW_DATA_POLL_INTERVAL_MS, NORMAL_POLL_INTERVAL_MS } from '../lib/lowDa
 // Only the member's choice is persisted. A network reading is never stored:
 // it belongs to the moment it was taken, and a stale one would silently decide
 // a later session's data use.
-const modeStorageKey = 'org.unionground.app.low-data-mode-v1';
+function modeStorageKey(): string {
+  return inStoreDemoSpace()
+    ? 'org.unionground.app.store-demo.low-data-mode-v1'
+    : 'org.unionground.app.low-data-mode-v1';
+}
 const networkChangeEvent = 'onNetworkChange';
 
 type NetworkSubscription = { remove(): void };
 
 let mode: LowDataMode = DEFAULT_LOW_DATA_MODE;
 let signals: NetworkSignals = UNKNOWN_NETWORK_SIGNALS;
-let snapshot: LowDataPolicy = resolveLowDataPolicy(mode, signals);
+// Held until the release read says otherwise (#12991; see setLowDataReleased).
+let snapshot: LowDataPolicy = resolveLowDataPolicy('off', signals);
 const listeners = new Set<() => void>();
 
 // Readings are ordered, not merged. A snapshot read that resolves after a
@@ -53,8 +60,22 @@ function publish(next: LowDataPolicy): void {
   for (const listener of [...listeners]) listener();
 }
 
+// #12991: Low data is held until it is released
+// (features.public_pages.phone_offline_and_low_data). While held the policy
+// reads as the member's Off, whatever choice is stored, which is kept for the
+// release; network readings still flow, since connectivity is not Low data.
+let released = false;
+
+function followRelease(): void {
+  const next = isPhoneFeatureReleased('phone_offline_and_low_data');
+  if (released === next) return;
+  released = next;
+  recompute();
+}
+subscribePhoneFeatureReleases(followRelease);
+
 function recompute(): void {
-  publish(resolveLowDataPolicy(mode, signals));
+  publish(resolveLowDataPolicy(released ? mode : 'off', signals));
 }
 
 function applyReading(value: unknown, reading: number): void {
@@ -103,7 +124,7 @@ export async function loadLowDataMode(): Promise<LowDataMode> {
   const choicesAtStart = explicitChoices;
   let stored: string | null = null;
   try {
-    stored = await SecureStore.getItemAsync(modeStorageKey);
+    stored = await SecureStore.getItemAsync(modeStorageKey());
   } catch {
     return mode;
   }
@@ -125,7 +146,7 @@ export async function setLowDataMode(next: LowDataMode): Promise<void> {
   mode = chosen;
   recompute();
 
-  const write = pendingWrites.then(() => SecureStore.setItemAsync(modeStorageKey, chosen));
+  const write = pendingWrites.then(() => SecureStore.setItemAsync(modeStorageKey(), chosen));
   // The queue must survive one failed write so a later choice still reaches
   // storage; the caller still sees this write's own failure.
   pendingWrites = write.then(

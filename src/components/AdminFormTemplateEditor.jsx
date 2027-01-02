@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useKeptAgain, useKeptEdit } from "../lib/keptDrafts.jsx";
 import { BusyButton } from "./BusyControls.jsx";
+import { KeptClashes } from "./KeptClashes.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { FileText } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { inReaderLanguage } from "../lib/bilingualContent.js";
 import { compareTemplateRowPrecedence } from "../lib/formTemplates.js";
+import { shownTemplateVersion } from "../lib/formTemplateScope.js";
 import { AUTOFILL_KINDS } from "../lib/formAutofill.js";
 import { WorkspaceCardTitle } from "./WorkspacePages.jsx";
 import { rpcRefusalKey } from "../lib/rpcErrorText.js";
+import { failedSaveKey } from "../lib/lostReply.js";
 
 const FIELD_TYPES = ["text", "textarea", "date", "select", "radio", "checkbox", "multiselect", "number"];
 const CHOICE_TYPES = new Set(["select", "radio", "multiselect"]);
@@ -15,18 +20,12 @@ const LENGTH_TYPES = new Set(["text", "textarea"]);
 const FIELD_KEY_MAX_LENGTH = 61;
 const OPTION_VALUE_MAX_LENGTH = 60;
 
-// Spanish is optional (REQ-UG-FORM-BUILDER-SPANISH-OPTIONAL-20261006).
-// The registry still stores a non-empty Spanish string, so a blank one is saved
-// as the English text, which is what members reading Spanish would see anyway
-// (formTemplates.js pickLang falls back to English). Stored Spanish reopens
-// exactly as saved: a copy of the English is indistinguishable from a real
-// translation that happens to match ("No", "Email"), so the editor never
-// blanks it. While a Spanish box holds exactly the English text, an English
-// edit carries it along in plain sight, so a saved copy of the English never
-// goes stale behind a corrected English question (gate round 2 on PR 4070);
-// typing different Spanish ends that.
+// Spanish is optional. Keep a missing translation absent so readers
+// fall back to the current English after later edits. Existing authored Spanish
+// still reopens exactly as stored. The visible matching-English carry behavior
+// below remains for legacy copies and explicitly matching text.
 function savedSpanish(pair) {
-  return pair.es.trim() || pair.en.trim();
+  return pair.es.trim();
 }
 
 function withEnglish(pair, en) {
@@ -56,15 +55,16 @@ function emptyStep() {
   return { editorId: nextEditorId("step"), title: { en: "", es: "" }, fields: [emptyField()] };
 }
 
+// The same for the same saved version, so a kept draft can be compared with it.
 function withEditorIdentity(schema) {
   return {
     ...schema,
-    steps: schema.steps.map((step) => ({
+    steps: schema.steps.map((step, stepIndex) => ({
       ...step,
-      editorId: nextEditorId("step"),
-      fields: step.fields.map((field) => ({
+      editorId: `saved-${stepIndex}`,
+      fields: step.fields.map((field, fieldIndex) => ({
         ...field,
-        editorId: nextEditorId("field"),
+        editorId: `saved-${stepIndex}-${fieldIndex}`,
       })),
     })),
   };
@@ -155,10 +155,8 @@ function refBucket(map, key) {
   return bucket;
 }
 
-// Trim English copy before deriving the Spanish fallback, just as
-// memberApi.upsertFormTemplate trims a live save; an untrimmed English
-// label beside its trimmed Spanish copy would no longer match on reload and
-// stop following English edits (BUG-UG-DEMO-FORM-TEMPLATE-UNTRIMMED-ENGLISH-20261008).
+// Normalize authored text for live and demo saves. Blank Spanish stays blank;
+// fallback belongs to the reader and always uses the current English.
 function normalizedDraft(draft) {
   return {
     ...draft,
@@ -198,13 +196,16 @@ function normalizedDraft(draft) {
 function TemplateAddButton({ busy, count, max, helpId, description, label, ariaLabel, limitReached, onAdd }) {
   const capped = count >= max;
   return <div>
+    {/* blocked-control: the linked status below gives the count, maximum and limit reached */}
     <BusyButton type="button" className="ftm-btn" pending={busy} disabled={capped}
       aria-label={ariaLabel} aria-describedby={helpId} onClick={onAdd}>{label}</BusyButton>
     <p className="ftm-help" id={helpId} role="status">{description}{capped && ` ${limitReached}`}</p>
   </div>;
 }
 
-function TemplateForm({ draft, mode, busy, saveError, onChange, onCancel, onSubmit, t }) {
+const TEMPLATE_LABELS = { labelEn: "labelEn", labelEs: "labelEs", blurbEn: "blurbEn", blurbEs: "blurbEs", icon: "icon", points: "points", sort: "sort", active: "active", fieldSchema: "schemaTitle" };
+
+function TemplateForm({ kept, draft, mode, busy, saveError, onChange, onCancel, onSubmit, t }) {
   const limitId = useId();
   const stepCount = draft.fieldSchema.steps.length;
   const limitReached = t("admin.templates.limitReached");
@@ -333,8 +334,9 @@ function TemplateForm({ draft, mode, busy, saveError, onChange, onCancel, onSubm
           <fieldset className="ftm-step" key={step.editorId}>
             <legend>{t("admin.templates.step", { count: stepIndex + 1 })}</legend>
             <div className="ftm-order" role="group" aria-label={t("admin.templates.stepOrder", { count: stepIndex + 1 })}>
-              <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveStepUp", { count: stepIndex + 1 })} data-reorder-target={step.editorId} data-reorder-direction="up" pending={busy} disabled={stepIndex === 0} onClick={() => reorderSteps(stepIndex, -1)}>↑</BusyButton>
-              <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveStepDown", { count: stepIndex + 1 })} data-reorder-target={step.editorId} data-reorder-direction="down" pending={busy} disabled={stepIndex === draft.fieldSchema.steps.length - 1} onClick={() => reorderSteps(stepIndex, 1)}>↓</BusyButton>
+              <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveStepUp", { count: stepIndex + 1 })} data-reorder-target={step.editorId} data-reorder-direction="up" pending={busy} disabled={stepIndex === 0} disabledReason={t("admin.templates.firstStep")} onClick={() => reorderSteps(stepIndex, -1)}>↑</BusyButton>
+              <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveStepDown", { count: stepIndex + 1 })} data-reorder-target={step.editorId} data-reorder-direction="down" pending={busy} disabled={stepIndex === draft.fieldSchema.steps.length - 1} disabledReason={t("admin.templates.lastStep")} onClick={() => reorderSteps(stepIndex, 1)}>↓</BusyButton>
+              {/* blocked-control: aria-describedby links the visible minimum of one step */}
               <BusyButton type="button" className="ftm-btn ftm-btn--danger-quiet" pending={busy} disabled={stepCount === 1} aria-describedby={stepCount === 1 ? `${limitId}-steps` : undefined} onClick={() => setSteps((steps) => steps.filter((_, index) => index !== stepIndex))}>{t("admin.templates.removeStep")}</BusyButton>
             </div>
             <div className="ftm-grid">
@@ -347,8 +349,9 @@ function TemplateForm({ draft, mode, busy, saveError, onChange, onCancel, onSubm
                 <fieldset className="ftm-field-card" key={field.editorId}>
                   <legend>{t("admin.templates.field", { count: fieldIndex + 1 })}</legend>
                   <div className="ftm-order" role="group" aria-label={t("admin.templates.fieldOrder", { count: fieldIndex + 1 })}>
-                    <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveFieldUp", { count: fieldIndex + 1 })} data-reorder-target={field.editorId} data-reorder-direction="up" pending={busy} disabled={fieldIndex === 0} onClick={() => reorderFields(stepIndex, fieldIndex, -1)}>↑</BusyButton>
-                    <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveFieldDown", { count: fieldIndex + 1 })} data-reorder-target={field.editorId} data-reorder-direction="down" pending={busy} disabled={fieldIndex === step.fields.length - 1} onClick={() => reorderFields(stepIndex, fieldIndex, 1)}>↓</BusyButton>
+                    <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveFieldUp", { count: fieldIndex + 1 })} data-reorder-target={field.editorId} data-reorder-direction="up" pending={busy} disabled={fieldIndex === 0} disabledReason={t("admin.firstField")} onClick={() => reorderFields(stepIndex, fieldIndex, -1)}>↑</BusyButton>
+                    <BusyButton type="button" className="ftm-icon-btn" aria-label={t("admin.templates.moveFieldDown", { count: fieldIndex + 1 })} data-reorder-target={field.editorId} data-reorder-direction="down" pending={busy} disabled={fieldIndex === step.fields.length - 1} disabledReason={t("admin.lastField")} onClick={() => reorderFields(stepIndex, fieldIndex, 1)}>↓</BusyButton>
+                    {/* blocked-control: aria-describedby links the visible minimum of one field */}
                     <BusyButton type="button" className="ftm-btn ftm-btn--danger-quiet" pending={busy} disabled={step.fields.length === 1} aria-describedby={step.fields.length === 1 ? `${limitId}-${step.editorId}-fields` : undefined} onClick={() => updateStep(stepIndex, (current) => ({ ...current, fields: current.fields.filter((_, index) => index !== fieldIndex) }))}>{t("admin.templates.removeField")}</BusyButton>
                   </div>
                   <div className="ftm-grid ftm-grid--field">
@@ -423,6 +426,8 @@ function TemplateForm({ draft, mode, busy, saveError, onChange, onCancel, onSubm
         <div className="ftm-save-feedback" role="alert" aria-atomic="true">
           {saveError && <p className="ftm-feedback ftm-feedback--error">{saveError}</p>}
         </div>
+        <KeptClashes className="ftm-feedback ftm-feedback--error" kept={kept} label={(name) => { const key = TEMPLATE_LABELS[name.split(".")[1]]; return key ? t(`admin.templates.${key}`) : ""; }}
+          show={(name, value) => (name === "draft.fieldSchema.steps" ? value.map((step) => `${step.title.en}: ${step.fields.map((field) => field.label.en).join(", ")}`).join("\n") : value)} />
         <BusyButton type="button" className="ftm-btn ftm-btn--quiet" onClick={onCancel} pending={busy}>{t("admin.templates.cancelEditing")}</BusyButton>
       </div>
     </form>
@@ -457,15 +462,22 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
   const [rows, setRows] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [toggleResult, setToggleResult] = useState(null);
   const [saveError, setSaveError] = useState("");
   const [savedTemplate, setSavedTemplate] = useState(null);
   const [draft, setDraft] = useState(null);
   const draftRevision = useRef(0);
   const loadRequest = useRef(0);
   const [mode, setMode] = useState("create");
-  const [busy, setBusy] = useState("");
+  // A template being written stays over a menu press, and another one asks
+  // before it takes the editor (lib/keptDrafts.jsx).
+  const editedRow = draft && mode === "edit" ? registryGroups(rows || []).find(({ key }) => key === draft.key)?.latest : null;
+  const kept = useKeptEdit("form-template", { draft, mode }, (value) => { draftRevision.current += 1; setMode(value.mode); setDraft(value.draft); }, (value) => {
+    const title = inReaderLanguage(lang, value.draft?.labelEn, value.draft?.labelEs)?.trim() || value.draft?.labelEs?.trim();
+    return title ? t("leave.quoted", { text: title }) : t("leave.formTemplate");
+  }, { saved: editedRow ? { draft: draftFromRow(editedRow), mode: "edit" } : null, groups: [["draft.labelEn", "draft.labelEs"], ["draft.blurbEn", "draft.blurbEs"]] });
+  const [running, setBusy] = useState("");
+  const busy = running || (kept.saving ? "save" : "");
   // Synchronous write lock (record 8435): refuses a second activation before
   // React commits the busy state.
   const busyWriteRef = useRef(new Set());
@@ -489,6 +501,7 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
   }, [t]);
 
   useEffect(() => { load(); }, [load]);
+  useKeptAgain("form-template", () => load({ quiet: true }));
 
   // Save disables the opener until the request settles. Focus it once it is
   // enabled again, or the section if that button is no longer connected.
@@ -526,6 +539,17 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
 
   const groups = registryGroups(rows || []);
   const savedByHeader = savedTemplate && (loading || loadError || !groups.some(({ key }) => key === savedTemplate.openerKey));
+  // When a successful toggle is followed by a failed refresh, keep its receipt
+  // visible even though the list temporarily has no row to announce it from.
+  const toggleByHeader = toggleResult && (loading || loadError || !groups.some(({ key }) => key === toggleResult.templateKey));
+  const statusFeedback = (toggle) => <>
+    <div role="status" aria-atomic="true" className="ftm-save-feedback">
+      {toggle && !toggle.failed && <p className="ftm-feedback ftm-feedback--success">{t(toggle.messageKey)}</p>}
+    </div>
+    {toggle?.failed && <div className="ftm-save-feedback">
+      <p className="ftm-feedback ftm-feedback--error" role="alert">{t(toggle.messageKey)}</p>
+    </div>}
+  </>;
   const updateDraft = (update) => {
     draftRevision.current += 1;
     setSaveError("");
@@ -533,24 +557,24 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
   };
   const closeEditor = () => {
     editorReturnRef.current = editorOpenerRef.current?.element ?? null;
-    updateDraft(null);
-    setActionError("");
+    setSaveError("");
+    kept.start({ draft: null, mode });
+    setToggleResult(null);
   };
-  const beginCreate = (event) => {
-    editorOpenerRef.current = { kind: "create", key: null, element: event.currentTarget };
-    setActionError("");
-    setNotice("");
+  const open = (value, next) => { setSaveError(""); kept.start({ draft: value, mode: next }); };
+  const beginCreate = ({ currentTarget }) => kept.leave(() => openNew(currentTarget));
+  const beginEdit = (row, { currentTarget }) => kept.leave(() => openRow(row, currentTarget));
+  const openNew = (element) => {
+    editorOpenerRef.current = { kind: "create", key: null, element };
+    setToggleResult(null);
     setSavedTemplate(null);
-    setMode("create");
-    updateDraft(emptyTemplate());
+    open(emptyTemplate(), "create");
   };
-  const beginEdit = (row, event) => {
-    editorOpenerRef.current = { kind: "edit", key: row.key, element: event.currentTarget };
-    setActionError("");
-    setNotice("");
+  const openRow = (row, element) => {
+    editorOpenerRef.current = { kind: "edit", key: row.key, element };
+    setToggleResult(null);
     setSavedTemplate(null);
-    setMode("edit");
-    updateDraft(draftFromRow(row));
+    open(draftFromRow(row), "edit");
   };
 
   function save(event) {
@@ -569,12 +593,12 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
     const openerKey = editorOpenerRef.current?.key;
     setBusy("save");
     setSaveError("");
-    setActionError("");
-    setNotice("");
+    setToggleResult(null);
     try {
-      await apiRef.current.upsertFormTemplate(normalizedDraft(draft));
+      await kept.save(() => apiRef.current.upsertFormTemplate(normalizedDraft(draft)));
+      kept.forget((value) => JSON.stringify(value.form.draft) === JSON.stringify(draft));
     } catch (error) {
-      if (draftRevision.current === revision) setSaveError(t(rpcRefusalKey(error, "admin.templates.saveFailed")));
+      if (draftRevision.current === revision) setSaveError(t(failedSaveKey(error, rpcRefusalKey(error, "admin.templates.saveFailed"))));
       return;
     } finally {
       setBusy("");
@@ -594,16 +618,19 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
     if (busy) return;
     setConfirmKey("");
     setBusy(`toggle:${row.key}`);
-    setActionError("");
-    setNotice("");
+    setToggleResult(null);
     setSavedTemplate(null);
     try {
       if (row.active) await apiRef.current.deactivateFormTemplate(row.key);
       else await apiRef.current.reactivateFormTemplate(row.key);
-      setNotice(t(row.active ? "admin.templates.deactivated" : "admin.templates.reactivated"));
+      setToggleResult({
+        templateKey: row.key,
+        messageKey: row.active ? "admin.templates.deactivated" : "admin.templates.reactivated",
+        failed: false,
+      });
       await load({ quiet: true });
-    } catch {
-      setActionError(t("admin.templates.actionFailed"));
+    } catch (error) {
+      setToggleResult({ templateKey: row.key, messageKey: failedSaveKey(error, "admin.templates.actionFailed"), failed: true });
     } finally {
       setBusy("");
     }
@@ -623,11 +650,10 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
       <div role="status" aria-atomic="true" className="ftm-save-feedback">
         {savedByHeader && <p className="ftm-feedback ftm-feedback--success">{t(savedTemplate.messageKey)}</p>}
       </div>
+      {toggleByHeader && statusFeedback(toggleResult)}
       {demo && <p className="ftm-demo-note">{t("admin.templates.demo")}</p>}
-      {notice && <p className="ftm-feedback ftm-feedback--success" role="status">{notice}</p>}
-      {actionError && <p className="ftm-feedback ftm-feedback--error" role="alert">{actionError}</p>}
 
-      {draft && <TemplateForm draft={draft} mode={mode} busy={busy === "save"} saveError={saveError} onChange={updateDraft} onCancel={closeEditor} onSubmit={save} t={t} />}
+      {draft && <TemplateForm kept={kept} draft={draft} mode={mode} busy={busy === "save"} saveError={saveError} onChange={updateDraft} onCancel={() => kept.leave(closeEditor)} onSubmit={save} t={t} />}
 
       {loading && <div className="ftm-state" aria-live="polite"><span className="ftm-spinner" aria-hidden="true" />{t("admin.templates.loading")}</div>}
       {!loading && loadError && (
@@ -640,11 +666,13 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
       {!loading && !loadError && groups.length > 0 && (
         <div className="ftm-list" role="list" aria-label={t("admin.templates.listLabel")}>
           {groups.map(({ key, latest, versions }) => {
-            const title = (lang === "es" ? latest.label_es : latest.label_en) || latest.label_en || key;
-            const description = (lang === "es" ? latest.blurb_es : latest.blurb_en) || "";
+            const labelEn = typeof latest.label_en === "string" ? latest.label_en.trim() : "";
+            const labelEs = typeof latest.label_es === "string" ? latest.label_es.trim() : "";
+            const title = inReaderLanguage(lang, labelEn, labelEs) || t("admin.templates.nameUnavailable");
+            const description = inReaderLanguage(lang, latest.blurb_en, latest.blurb_es) || "";
             const toggling = busy === `toggle:${key}`;
             return (
-              <article className="ftm-card" role="listitem" key={key} aria-busy={toggling}>
+              <div className="ftm-card" role="listitem" key={key} aria-busy={toggling}>
                 <div className="ftm-card__icon" aria-hidden="true"><FileText size={20} /></div>
                 <div className="ftm-card__main">
                   <div className="ftm-card__titleline">
@@ -656,7 +684,7 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
                     {/* The step/field summary keys also print a points figure,
                         and Union Ground has no points economy, so only the
                         version line shows until points-free copy exists. */}
-                    <span>{t(versions.length === 1 ? "admin.templates.versionMetaOne" : "admin.templates.versionMeta", { version: latest.version, count: versions.length })}</span>
+                    <span>{t(versions.length === 1 ? "admin.templates.versionMetaOne" : "admin.templates.versionMeta", { version: shownTemplateVersion(latest.version), count: versions.length })}</span>
                   </p>
                   <TemplateKeyDetails summary={t("admin.templates.technicalDetails")} name={t("admin.templates.technicalDetailsAria", { title })} label={t("admin.templates.keyValue", { key })} />
                 </div>
@@ -666,10 +694,11 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
                     {savedTemplate?.openerKey === key && <p className="ftm-feedback ftm-feedback--success">{t(savedTemplate.messageKey)}</p>}
                   </div>
                   {latest.active ? (
-                    <BusyButton type="button" className="ftm-btn ftm-btn--danger-quiet" ref={refBucket(rowActionRefs.current, key)} pending={Boolean(busy)} aria-label={t("admin.templates.deactivateAria", { title })} onClick={(event) => { confirmOpenerRef.current = event.currentTarget; setConfirmKey(key); }}>{t("admin.templates.deactivate")}</BusyButton>
+                    <BusyButton type="button" className="ftm-btn ftm-btn--quiet" ref={refBucket(rowActionRefs.current, key)} pending={Boolean(busy)} aria-label={t("admin.templates.deactivateAria", { title })} onClick={(event) => { confirmOpenerRef.current = event.currentTarget; setConfirmKey(key); }}>{t("admin.templates.deactivate")}</BusyButton>
                   ) : (
                     <BusyButton type="button" className="ftm-btn ftm-btn--primary" ref={refBucket(rowActionRefs.current, key)} pending={Boolean(busy)} aria-label={t("admin.templates.reactivateAria", { title })} onClick={() => toggle(latest)}>{t(toggling ? "admin.templates.updating" : "admin.templates.reactivate")}</BusyButton>
                   )}
+                  {statusFeedback(toggleResult?.templateKey === key ? toggleResult : null)}
                 </div>
                 {confirmKey === key && (
                   <div ref={confirmSurfaceRef} className="ftm-confirm" role="group" tabIndex={-1} aria-label={t("admin.templates.deactivateConfirmAria", { title })}>
@@ -680,7 +709,7 @@ export function AdminFormTemplateEditor({ api, demo = false }) {
                     </div>
                   </div>
                 )}
-              </article>
+              </div>
             );
           })}
         </div>

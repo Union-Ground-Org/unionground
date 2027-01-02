@@ -35,7 +35,7 @@ const backend = vi.hoisted(() => {
 });
 vi.mock('../src/lib/supabase.js', async (original) => ({
   ...await original(), hasAppBackend: true, appAuthStorageUnavailable: false,
-  get appBackendKind() { return window.location.hostname === SAMPLE_HOST ? 'sample' : 'live'; },
+  get appBackendKind() { return window.location.hostname === 'unionground.invalid' ? 'sample' : 'live'; },
   createCapturedAppSessionRpcClient: () => capturedAppClientFixture(backend.client), appSupabase: backend.client,
   createCapturedAppAccountClient: async () => capturedAppAccountFixture(backend.client),
 }));
@@ -69,16 +69,16 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); clearDev
 // are not carried.
 describe('Admin security return follows the shell hat contract', () => {
   it.each([
-    { label: 'SAMPLE non-legacy Admin wearing Member', host: SAMPLE_HOST, hat: 'member', roles: ['admin'], destination: '/m/settings/security', link: false },
-    { label: 'SaaS Admin wearing Member control', host: 'unionground.net', hat: 'member', roles: ['admin'], destination: '/m/admin', link: true },
-    { label: 'SaaS Admin wearing Steward control', host: 'unionground.net', hat: 'steward', roles: ['admin', 'steward'], destination: '/m/settings/security', link: false },
-    { label: 'setup-review return cannot switch a worn Steward hat', host: 'unionground.net', hat: 'steward', roles: ['admin', 'steward'], returnTarget: setupReview, destination: '/m/settings/security', link: false },
-    { label: 'setup-review return cannot restore a lost Admin role', host: 'unionground.net', hat: 'member', roles: ['steward'], returnTarget: setupReview, destination: '/m/settings/security', link: false },
-    { label: 'SAMPLE Member cannot follow a stored Admin return', host: SAMPLE_HOST, hat: 'member', roles: ['admin'], returnTarget: setupReview, destination: '/m/settings/security', link: false },
-    { label: 'cross-origin query return is refused', host: 'unionground.net', hat: 'member', roles: ['admin'], securityReturn: 'https://other.example/m/admin/setup-review', destination: '/m/admin', link: true },
+    { label: 'SAMPLE non-legacy Admin wearing Member', host: 'unionground.invalid', hat: 'member', roles: ['admin'], destination: '/m/settings/security', link: false },
+    { label: 'SaaS Admin wearing Member control', host: 'unionground.org', hat: 'member', roles: ['admin'], destination: '/m/admin', link: true },
+    { label: 'SaaS Admin wearing Steward control', host: 'unionground.org', hat: 'steward', roles: ['admin', 'steward'], destination: '/m/settings/security', link: false },
+    { label: 'setup-review return cannot switch a worn Steward hat', host: 'unionground.org', hat: 'steward', roles: ['admin', 'steward'], returnTarget: setupReview, destination: '/m/settings/security', link: false },
+    { label: 'setup-review return cannot restore a lost Admin role', host: 'unionground.org', hat: 'member', roles: ['steward'], returnTarget: setupReview, destination: '/m/settings/security', link: false },
+    { label: 'SAMPLE Member cannot follow a stored Admin return', host: 'unionground.invalid', hat: 'member', roles: ['admin'], returnTarget: setupReview, destination: '/m/settings/security', link: false },
+    { label: 'cross-origin query return is refused', host: 'unionground.org', hat: 'member', roles: ['admin'], securityReturn: 'https://other.example/m/admin/setup-review', destination: '/m/admin', link: true },
     // REQ-UG-SIGNUP-UNION-CATALOG-PICKER-20261109: a chapter picked when
     // creating the organization keeps its local through required two-step.
-    { label: 'a chapter picked at organization creation reaches its build-a-chapter draft after MFA', host: 'unionground.net', hat: 'member', roles: ['admin'], createdPlacement: { unionKey: 'olms-900000077', scope: 'chapter' }, destination: '/m/admin/setup-review', link: true },
+    { label: 'a campaign picked at organization creation reaches its build-a-chapter draft after MFA', host: 'unionground.org', hat: 'member', roles: ['admin'], createdPlacement: { unionKey: 'olms-900000077', scope: 'chapter' }, destination: '/m/admin/setup-review', link: true },
   ])('$label', async ({ host, hat, roles, destination, link: offered, returnTarget, homeNotice, securityReturn, createdPlacement }) => {
     expect(globalThis.jsdom, 'The real JSDOM URL must be configurable').toBeTruthy();
     globalThis.jsdom.reconfigure({ url: `https://${host}/m/settings/security` });
@@ -95,7 +95,7 @@ describe('Admin security return follows the shell hat contract', () => {
     }
     if (securityReturn) globalThis.jsdom.reconfigure({ url: `https://${host}/m/settings/security?${new URLSearchParams({ setupReturnTo: securityReturn })}` });
     if (createdPlacement) globalThis.jsdom.reconfigure({ url: `https://${host}${createdOrganizationNextHref(createdPlacement)}` });
-    if (host === SAMPLE_HOST) {
+    if (host === 'unionground.invalid') {
       // The SAMPLE host adopts only a restored session whose token names the
       // same email on an accepted account (#5285, #7277). A fictional SAMPLE
       // organization admin is used: the shared demo personas never see the
@@ -115,7 +115,7 @@ describe('Admin security return follows the shell hat contract', () => {
     // Session restoration deliberately resets to Member. Apply the control's
     // worn hat through the same live device-parity store consumed by App.
     // A restored SAMPLE persona wears its own hat, so that case re-applies Member too.
-    if (hat !== 'member' || host === SAMPLE_HOST) await act(async () => applyDeviceParityState('app.selectedStaffHat', hat));
+    if (hat !== 'member' || host === 'unionground.invalid') await act(async () => applyDeviceParityState('app.selectedStaffHat', hat));
     expect(deviceParityValue('app.selectedStaffHat')).toBe(hat);
     const link = screen.queryByRole('link', { name: 'Continue to Admin setup' });
     const observedOffered = Boolean(link);

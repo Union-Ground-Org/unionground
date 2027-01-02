@@ -7,14 +7,17 @@ import { createSessionGuard } from "../src/lib/sessionGuard.js";
 
 // #7831: a failure belongs to the conversation that asked, even when search
 // or ordinary history changes the selected transcript before it settles.
-describe("Compass conversation-scoped failures", () => {
+describe("Guide conversation-scoped failures", () => {
   const threads = [
     { id: "a", title: "Conversation A", messages: [{ id: "a1", role: "assistant", body: "Saved answer A" }] },
     { id: "b", title: "Conversation B", messages: [{ id: "b-match", role: "assistant", body: "Matched answer B" }] },
   ];
   const failures = [
-    ["network", () => new TypeError("Private network detail"), "guide.errorAnswer"],
+    ["network", () => new TypeError("Private network detail"), "guide.errorAnswerRetry"],
     ["withheld", () => Object.assign(new Error("Private withheld detail"), { code: "question_withheld" }), "guide.errorQuestionWithheld"],
+    // #12562: a withheld question names the kind of detail to remove.
+    ["withheld contact", () => Object.assign(new Error("Private withheld detail"), { code: "question_withheld", reason: "contact" }), "guide.errorQuestionWithheldContact"],
+    ["withheld private", () => Object.assign(new Error("Private withheld detail"), { code: "question_withheld", reason: "private" }), "guide.errorQuestionWithheldPrivate"],
   ];
 
   function setup(lang, extra = {}) {
@@ -80,6 +83,16 @@ describe("Compass conversation-scoped failures", () => {
       expect(composer).toHaveValue("Pending question A");
       expect(composer).toHaveFocus();
       expect(composer).toBeEnabled();
+    });
+
+    // Ledger 1130: one refusal names every withheld kind.
+    it(`names every withheld kind in one alert (${lang})`, async () => {
+      const { composer, rejectA } = setup(lang);
+      await rejectA(Object.assign(new Error("Private withheld detail"), { code: "question_withheld", reason: "private", reasons: ["private", "contact"] }));
+      const details = ["private", "contact"].map((kind) => t(lang, `guide.errorQuestionWithheldDetail.${kind}`)).join("; ");
+      expect(screen.getByRole("alert")).toHaveTextContent(t(lang, "guide.errorQuestionWithheldSeveral", { details }));
+      expect(screen.getByRole("alert")).not.toHaveTextContent("Private withheld detail");
+      expect(composer).toHaveValue("Pending question A");
     });
 
     it(`honors a global pause even after search selects B (${lang})`, async () => {

@@ -1,4 +1,5 @@
 import { MemberApiError } from "./memberApi.js";
+import { currencyRpcArgs } from "./money.js";
 
 export function createChapterFinanceApi(client, scope, canAuthor = false) {
   if (!client) return null;
@@ -23,6 +24,7 @@ export function createChapterFinanceApi(client, scope, canAuthor = false) {
     submit: (request) => value(client.rpc("submit_chapter_financial_request", { ...bound,
       p_subject: request.subjectId, p_kind: request.kind,
       p_title: request.title, p_description: request.description, p_amount: Number(request.amount),
+      ...currencyRpcArgs(request.currency),
     }), "Submit financial request"),
     decide: (request, decision, note) => value(client.rpc("decide_chapter_financial_request", { ...bound,
       p_id: request.id, p_revision: request.revision, p_decision: decision, p_note: note,

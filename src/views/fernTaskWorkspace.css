@@ -1,0 +1,227 @@
+/* The work tool over the existing board and task data. Union green retains
+   its own layout; the same the workspace layout rules apply inside either signed-in shell. */
+.tasks-screen[data-fern-work] {
+  --fern-work-lane: var(--kan-card-2);
+  --fern-work-edge: inset 0 0 0 1px var(--kan-line-soft);
+  --fern-work-target: 48px;
+}
+
+@supports (background: color-mix(in srgb, currentColor, transparent)) {
+  .tasks-screen[data-fern-work] {
+    --fern-work-lane: color-mix(in srgb, var(--kan-card) 56%, var(--workspace-canvas));
+  }
+}
+
+.tasks-screen[data-fern-work] > .phead {
+  border: 0;
+  padding-block: 12px;
+  background: transparent;
+}
+
+.tasks-screen[data-fern-work] > .phead .phead__title {
+  font-size: clamp(26px, 3vw, 38px);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+
+.tasks-screen[data-fern-work] .kan-topbar {
+  border-block-end: 0;
+  background: transparent;
+}
+
+.tasks-screen[data-fern-work] :is(.kan-views, .kan-search, .kan-topbar .kan-pill) {
+  border-radius: var(--sg-corner-control);
+}
+
+.tasks-screen[data-fern-work] .kan-views {
+  background: var(--kan-card-2);
+}
+
+.tasks-screen[data-fern-work] .kan-board {
+  gap: 12px;
+  padding: 4px 8px 18px;
+  scrollbar-width: thin;
+}
+.tasks-screen[data-fern-work] .kan-board::-webkit-scrollbar { display: block; height: 8px; }
+/* Each lane ends with its last card and its foot "New
+   task", instead of every lane's background running down to the tallest
+   lane's length with that button stranded far below its cards. */
+.tasks-screen[data-fern-work] .kan-viewstage[data-view="board"] > .kan-board { align-items: flex-start; }
+
+.tasks-screen[data-fern-work] .kan-board .kan-col {
+  min-width: min(79vw, 272px);
+  flex: 1 0 clamp(min(79vw, 272px), 24%, 300px);
+  gap: 8px;
+  border: 0;
+  border-radius: var(--sg-radius-board);
+  padding: 0 12px 12px;
+  background: var(--fern-work-lane);
+  box-shadow: var(--fern-work-edge);
+}
+
+.tasks-screen[data-fern-work] .kan-board .kan-col--status {
+  min-width: min(76vw, 210px);
+  flex-basis: clamp(min(76vw, 210px), 18%, 260px);
+}
+
+.tasks-screen[data-fern-work] .kan-board .kan-ws-head {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  margin-inline: 0;
+  border: 0;
+  border-radius: var(--sg-radius-board) var(--sg-radius-board) 0 0;
+  padding: 6px 0;
+  background: var(--fern-work-lane);
+}
+
+.tasks-screen[data-fern-work] .kan-board .kan-ws-head__label { justify-content: flex-start; text-align: start; }
+.tasks-screen[data-fern-work] .kan-board .kan-ws-head__name { font-size: 15px; overflow-wrap: anywhere; white-space: normal; }
+.tasks-screen[data-fern-work] .kan-board .kan-ws-head__focus { grid-column: 4; width: var(--fern-work-target); height: var(--fern-work-target); }
+.tasks-screen[data-fern-work] .kan-board .kan-col__list { gap: 12px; }
+
+.fern-work-count {
+  grid-column: 3;
+  align-self: center;
+  min-width: 28px;
+  padding: 4px 7px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--kan-card);
+  box-shadow: var(--fern-work-edge);
+  color: var(--kan-ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: center;
+}
+
+.tasks-screen[data-fern-work] .kan-board .kan-col .kan-card {
+  border-radius: var(--sg-radius-card);
+  background: var(--kan-card);
+  color: var(--kan-ink);
+  box-shadow: var(--fern-work-edge), var(--sg-shadow-card);
+}
+.tasks-screen[data-fern-work] .kan-board :is(.kan-card__title, .kan-card__circle, .kan-donehidden, button.kan-newtask) { min-height: var(--fern-work-target); }
+.tasks-screen[data-fern-work] .kan-board .kan-card__circle { width: var(--fern-work-target); flex-basis: var(--fern-work-target); }
+.tasks-screen[data-fern-work] .kan-board button.kan-newtask { border-radius: var(--sg-radius-md); }
+.tasks-screen[data-fern-work] .kan-board button.kan-newtask:hover,
+.tasks-screen[data-fern-work] .kan-board .kan-ws-head__focus:hover { background: var(--sg-light-brand-tint); color: var(--sg-light-brand-text); }
+
+.tasks-screen[data-fern-work] .kan-modal-backdrop {
+  background: color-mix(in srgb, var(--sg-light-brand-deep) 62%, transparent);
+}
+
+.tasks-screen[data-fern-work] .kan-modal__bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tasks-screen[data-fern-work] .kan-modal__bar :is(.kan-modal__round, .kan-modal__ws),
+.tasks-screen[data-fern-work] .fern-work-actions .connected-actions__trigger {
+  background: var(--kan-card);
+  color: var(--kan-ink);
+  box-shadow: var(--fern-work-edge), var(--sg-shadow-card);
+}
+.tasks-screen[data-fern-work] .kan-modal__bar .kan-modal__round--danger { color: var(--sg-light-danger); }
+
+.tasks-screen[data-fern-work] .kan-modal__bar .kan-modal__round { width: var(--fern-work-target); height: var(--fern-work-target); }
+.tasks-screen[data-fern-work] .kan-modal :is(.kan-modal__pill, .kan-status-pill, .kan-disclosure, .kan-popover__opt, .kan-watch) { min-height: var(--fern-work-target); }
+.tasks-screen[data-fern-work] .kan-modal__card {
+  box-shadow: var(--fern-work-edge), var(--sg-shadow-card);
+}
+
+.tasks-screen[data-fern-work] .kan-modal .kan-watch {
+  display: inline-flex;
+  width: auto;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 5px;
+}
+.fern-work-watch-icon { flex: none; color: var(--kan-muted); }
+.kan-watch[aria-checked="true"] .fern-work-watch-icon { color: var(--kan-accent-text); }
+
+.tasks-screen[data-fern-work] :is(.kan-modal .kan-pri--high, [data-fern-priority="high"]) { color: var(--sg-light-danger); }
+.tasks-screen[data-fern-work] :is(.kan-modal .kan-pri--medium, [data-fern-priority="medium"]) { color: var(--kan-muted); }
+.tasks-screen[data-fern-work] :is(.kan-modal .kan-pri--low, [data-fern-priority="low"]) { color: var(--sg-light-info); }
+
+.tasks-screen[data-fern-work] .fern-work-actions .connected-actions__trigger,
+.tasks-screen[data-fern-work] .fern-work-actions .connected-actions__choices > button {
+  display: inline-flex;
+  min-height: var(--fern-work-target);
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--sg-corner-control);
+  padding-inline: 16px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tasks-screen[data-fern-work] .fern-work-actions > .connected-actions__panel {
+  border: 0;
+  border-radius: 24px;
+  padding: 18px;
+  box-shadow: var(--fern-work-edge), var(--sg-shadow-card);
+}
+
+.tasks-screen[data-fern-work] :is(.kan-modal__bar, .fern-work-actions) button[aria-expanded="true"],
+.tasks-screen[data-fern-work] :is(.kan-modal__bar, .fern-work-actions) button:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--sg-light-brand-tint);
+}
+
+.tasks-screen[data-fern-work] :is(.kan-topbar, .kan-board, .kan-focus-bar, .kan-modal)
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible,
+.tasks-screen[data-fern-work] .kan-board .kan-card:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .tasks-screen[data-fern-work] .kan-board :is(.kan-col, .kan-col--status) { flex-basis: min(79vw, 280px); }
+  .tasks-screen[data-fern-work] .kan-modal-backdrop { padding: 8px 8px 26px; }
+  .tasks-screen[data-fern-work] .kan-modal__bar { gap: 6px; }
+  .tasks-screen[data-fern-work] .kan-modal__card { padding: 14px; }
+  .tasks-screen[data-fern-work] .kan-modal__keyline { flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tasks-screen[data-fern-work] .kan-ws-head__label {
+    animation: fern-work-rise .4s cubic-bezier(.22, 1, .36, 1) backwards;
+  }
+  .tasks-screen[data-fern-work] .kan-col:nth-child(2n) .kan-ws-head__label { animation-delay: .045s; }
+  .tasks-screen[data-fern-work] .kan-col:nth-child(3n) .kan-ws-head__label { animation-delay: .09s; }
+  .tasks-screen[data-fern-work] .fern-work-actions > .connected-actions__panel {
+    animation: fern-work-rise .28s cubic-bezier(.22, 1, .36, 1) backwards;
+  }
+}
+
+@keyframes fern-work-rise {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* The Archived button is a chip at its own width, in
+   line with the view tabs, not a grey band across the column.:
+   the report totals take the soft line every other Work card uses; --kan-line
+   is near-black in the workspace layout. Both looks load this route sheet with the Work view. */
+.tasks-screen > .tasks-archive-open { align-self: flex-start; margin-inline: 10px; }
+.tasks-screen .tasks-summary__metric { box-shadow: inset 0 0 0 1px var(--kan-line-soft), var(--sg-shadow-tonal); }
+
+/* A timeline day's weekday letter keeps one line across
+   the header. The cell centred its content, so today's taller number badge
+   lifted today's letter about 4px above the others; cells now start at the
+   top and the badge hangs below the letter. */
+.sg-app--desktop .tasks-screen--desktop-work .kan-timeline__days > .kan-timeline__day { align-content: start; justify-content: center; padding-top: 4px; }
+
+/* On a wide desk a deadline row's Open task button sits after
+   the task's words instead of across a wide empty gap at the row's far end. */
+.sg-app--desktop .tasks-screen--desktop-work .tasks-deadlines-view .tasks-work-docket__rows > .tasks-work-row {
+  grid-template-columns: minmax(96px, max-content) minmax(0, 40rem) 112px;
+  justify-content: start;
+}
+
+/* The field-notes detail pane ended at the task
+   list's height, so one note sat over a tall blank area. It now ends at its
+   own notes and composer; the list keeps its own scroll. */
+.sg-app.sg-app--desktop .tasks-screen--desktop-work .tasks-field-notes__workspace { align-items: start; }
+
+/* A phone shows one column at a time: it is wide enough for its own name. */
+@media (max-width: 600px) {
+  .tasks-screen[data-fern-work] .kan-board .kan-col { width: min(86vw, 280px); min-width: min(86vw, 280px); flex-basis: min(86vw, 280px); }
+}

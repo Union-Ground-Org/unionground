@@ -56,9 +56,14 @@ describe("engagement delivery boundaries and recovery", () => {
     expect(await run(engagement, request)).toEqual({ status, body: { error } });
     expect(calls).toEqual([]);
   });
-  it.each([upstream({}, 401), new Error("offline")])("requires a current staff identity for status %#", async (auth) => {
-    const calls = network({ user: auth });
+  it("requires a current staff identity for status", async () => {
+    const calls = network({ user: upstream({}, 401) });
     expect(await run(engagement, statusRequest())).toEqual({ status: 401, body: { error: "Your session expired. Sign in again." } });
+    expect(calls.map(c => c.name)).toEqual(["user"]);
+  });
+  it("says the sign-in service could not be reached instead of ending the session", async () => {
+    const calls = network({ user: new Error("offline") });
+    expect(await run(engagement, statusRequest())).toEqual({ status: 503, body: { error: "Delivery status is unavailable right now. Try again shortly." } });
     expect(calls.map(c => c.name)).toEqual(["user"]);
   });
   it("refuses a member's status request before disclosing provider setup", async () => {

@@ -1,3 +1,4 @@
+import { guardCsvFormula } from "./csvEscape.js";
 import { WORKLOAD_CATEGORY_KEYS, workloadCategoryLayout } from "./workloadCategories.js";
 import { t as catalogueText } from "./i18n.js";
 import { canonicalWorkloadValues, visibleWorkloadFields, workloadValueProblems, workloadValuesError } from "./workloadValues.js";
@@ -181,7 +182,7 @@ export function workloadPersonalSummary(entries) {
 export function configuredWorkloadCsv(entries) {
   const cell = (value) => {
     let text = String(value ?? "");
-    if (/^[=+@\-\t\r]/u.test(text)) text = `'${text}`;
+    text = /^[\t\r]/u.test(text) ? `'${text}` : guardCsvFormula(text);
     return `"${text.replace(/"/g, '""')}"`;
   };
   const rows = [["created_at", "receipt", "configuration_version", "status", "field_key", "field_label", "type", "unit", "value", "chapter_unit_id", "chapter_unit"]];

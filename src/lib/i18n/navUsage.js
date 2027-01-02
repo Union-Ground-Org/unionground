@@ -1,8 +1,8 @@
 import { navUsageCatalogueSpanish } from "./locales/es/namespaces/navUsage.js";
-// Usage-based navigation (REQ-UG-USAGE-BASED-NAVIGATION-20261001), split
+// Usage-based navigation, split
 // out of the src/lib/i18n.js barrel like getApp.js. This file is the ONLY
 // declaration of every `navUsage.` key and of this record's `settings.def.`
-// keys; the barrel spreads it back into `catalogue`, so `t()` is unchanged.
+// keys; the barrel spreads it back into `catalogue`, so `t` is unchanged.
 export const navUsageCatalogue = {
   en: {
     "navUsage.groupTitle": "Most used",

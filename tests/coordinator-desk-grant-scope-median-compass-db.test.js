@@ -16,6 +16,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { findMigrationName, fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { installUnflooredCompass, NO_OUTCOMES as NONE, UNFLOORED_COMPASS, WITHHELD_OUTCOMES as WITHHELD } from "./helpers/unfloored-compass-staff-data.js";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
 
 const SLUG = "coordinator_desk_grant_scope_median_and_compass_outcomes";
@@ -23,6 +24,10 @@ const sql = stripComments(loadMigrationSql(SLUG));
 const squash = (text) => text.replace(/\s+/g, " ").trim();
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 const GRANT = "select g.case_id from public.casework_access_grants g where g.grantee_user_id = (select auth.uid()) and g.revoked_at is null";
+// #13932: Compass's outcome tally is withheld under the organization's floor
+// (never under 25), so a handful of fictional outcomes reads as nulls. The
+// scope proof reads the unfloored twin (tests/helpers/unfloored-compass-staff-data.js)
+// and checks that the live read withholds every outcome.
 
 describe("coordinator desk grant scope for the median tile and Compass outcomes", () => {
   it("sorts after the desk grant migration it extends, inside one bounded transaction", () => {
@@ -82,7 +87,10 @@ live("the median tile and Compass outcomes follow the coordinator desk's grant s
     const median = (await client.query("select step, transition_count from public.casework_dashboard_median_days_per_step()")).rows
       .map((row) => [row.step, Number(row.transition_count)]);
     const outcomes = (await client.query("select public.get_compass_staff_data_context(array['outcomes']) as c")).rows[0].c.data.outcomes;
-    return { median, byOutcome: outcomes.byOutcome, resolved: outcomes.resolved };
+    const twin = (await client.query(`select ${UNFLOORED_COMPASS}(array['outcomes']) as c`)).rows[0].c.data.outcomes;
+    expect(outcomes.byOutcome).toEqual(WITHHELD);
+    expect(outcomes.floor).toBe(25);
+    return { median, byOutcome: twin.byOutcome, resolved: outcomes.resolved };
   };
 
   beforeAll(async () => {
@@ -162,11 +170,13 @@ live("the median tile and Compass outcomes follow the coordinator desk's grant s
     expect(granted.rows).toHaveLength(1);
     await client.query("reset role");
 
-    //  re-final: committed data gives every steward grant its migration
+    // Committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
     await migrateLegacyStewardFixtures(client);
+    await client.query("reset role");
+    await installUnflooredCompass(client);
   }, 120000);
 
   afterAll(async () => {
@@ -178,15 +188,17 @@ live("the median tile and Compass outcomes follow the coordinator desk's grant s
   it("shows the grantee the granted case's step change and recorded outcome beside the KPI totals", async () => {
     const view = await readers(id.grantee, id.granteeSession);
     expect(view.median).toEqual([["Step 2", 1]]);
-    expect(view.resolved).toBe(1);
-    expect(view.byOutcome).toEqual({ settled: 1 });
+    // #13913: Compass reads resolved through get_coordinator_kpis, which now
+    // releases it only at the organization's floor (never under 25).
+    expect(view.resolved).toBeNull();
+    expect(view.byOutcome).toEqual({ ...NONE, settled: 1 });
   });
 
   it("shows neither to an identically placed coordinator without a grant", async () => {
     const view = await readers(id.ungranted, id.ungrantedSession);
     expect(view.median).toEqual([]);
-    expect(view.resolved).toBe(0);
-    expect(view.byOutcome).toEqual({});
+    expect(view.resolved).toBeNull();
+    expect(view.byOutcome).toEqual(NONE);
   });
 
   it("drops both once the grant is revoked", async () => {
@@ -196,7 +208,7 @@ live("the median tile and Compass outcomes follow the coordinator desk's grant s
         [id.restrictedCase, id.caseCoordinator, id.grantee]);
       const view = await readers(id.grantee, id.granteeSession);
       expect(view.median).toEqual([]);
-      expect(view.byOutcome).toEqual({});
+      expect(view.byOutcome).toEqual(NONE);
     } finally {
       await client.query("rollback to savepoint revoke_grant");
     }

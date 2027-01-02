@@ -40,7 +40,10 @@ export const MEMBER_OPERATIONS_RPCS = Object.freeze({
   stageImport: "stage_member_operations_import",
   validateImport: "validate_member_operations_import",
   commitImport: "commit_member_operations_import",
-  discardImport: "discard_member_operations_import",
+  archiveImport: "archive_member_operations_import",
+  archivedImports: "list_archived_member_operations_imports",
+  restoreImport: "restore_member_operations_import",
+  findImportBatch: "get_member_operations_import_batch_for_key",
 });
 
 export const OPERATIONAL_PROFILE_FIELDS = Object.freeze([
@@ -65,6 +68,8 @@ export const MEMBER_IMPORT_FIELDS = Object.freeze([
   "membership_class",
   "preferred_language",
   "administrative_notes",
+  "phone",
+  "phone_sharing",
 ]);
 
 export const GRIEVANCE_IMPORT_FIELDS = Object.freeze([

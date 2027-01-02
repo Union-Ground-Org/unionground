@@ -16,10 +16,13 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { StewardView } from "../src/views/StewardView.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const read = (path) => readFile(resolve("src", path), "utf8");
 const dialogCss = await read("components/Dialog.css");
 const tokensCss = await read("sg-tokens.css");
-const pageCss = (await Promise.all(["sg-tokens.css", "styles.css", "motion.css", "components/Dialog.css", "components/CaseHistoryTimeline.css", "components/SourceTaskAction.css"].map(read))).join("\n");
+const pageCss = (await Promise.all(["sg-tokens.css", "styles.css", "motion.css", "components/Dialog.css", "components/CaseHistoryTimeline.css", "components/SourceTaskAction.css", "components/caseworkWorkspace.css"].map(read))).join("\n");
 
 const caseRow = {
   id: "case-1", subjectUserId: "member-renata", memberName: "Renata Cole", memberInitials: "RC", reference: "GRV-2026-014",
@@ -52,7 +55,7 @@ const desk = {
 };
 
 // The case tools render inside the case record too, so the type floor is
-// measured with them on screen.
+// measured on each of their five tabs with every write form opened.
 const caseworkCase = {
   scope: { id: "case-1", organization_id: "org-1", chapter_id: "ch-1", step: "Step 2", status: "active", is_restricted: false },
   strength: [{ id: "score-1", score: 72, band: "strong", created_at: "2026-08-28T12:00:00Z" }],
@@ -100,7 +103,7 @@ describe("steward detail records open full size", () => {
     expect(dialog.querySelector(".thread-message")).toBeNull();
     const facts = within(dialog).getByText("Type").closest("dl");
     expect(facts).toHaveClass("detail-facts");
-    for (const [label, value] of [["Type", "Grievance"], ["Campaign lead", "Dana Ortiz"]]) {
+    for (const [label, value] of [["Type", "Issue"], ["Campaign lead", "Dana Ortiz"]]) {
       const term = within(facts).getByText(label);
       expect(term.tagName).toBe("DT");
       expect(term.nextElementSibling.tagName).toBe("DD");
@@ -218,12 +221,19 @@ describe("detail record in a browser", () => {
     const api = makeApi({ loadCaseworkCase: vi.fn().mockResolvedValue(caseworkCase), scoreCase: vi.fn(), createCaseDeadline: vi.fn(), createCaseAlert: vi.fn(), createCaseReminder: vi.fn(), setChecklistItem: vi.fn() });
     const view = renderDesk(api);
     const { dialog } = await openCase();
-    await within(dialog).findByText("File response");
+    await within(dialog).findByRole("tablist", { name: "Issue tools sections" });
     // Stage checklists are gone with the grievance procedure; the stored row
     // in the payload never renders.
     expect(within(dialog).queryByText("Filing checklist")).toBeNull();
     await waitFor(() => expect(dialog.closest(".dialog-backdrop").dataset.state).toBe("open"));
-    const result = await measure(view.container.innerHTML, width, desktop);
+    let result;
+    for (const tab of ["Signals", "Access", "Evidence", "Overview", "Steps"]) {
+      fireEvent.click(within(dialog).getByRole("tab", { name: tab }));
+      const shown = within(within(dialog).getByRole("tabpanel", { name: tab }));
+      for (const closed of shown.queryAllByRole("button", { expanded: false })) fireEvent.click(closed);
+      result = await measure(view.container.innerHTML, width, desktop);
+      expect(result.small, tab).toEqual([]);
+    }
     if (width >= 720) {
       expect(result.width).toBeGreaterThan(620);
       expect(result.height).toBeGreaterThan(760);
@@ -245,7 +255,7 @@ describe("detail record in a browser", () => {
     const dialog = await screen.findByRole("dialog", { name: "Renata Cole" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create task", exact: true }));
     const message = outcome === "created" ? "Task created" : outcome === "denied" ? "You no longer have access to create tasks from this source." : "This source could not be converted";
-    expect(await within(dialog).findByRole(outcome === "created" ? "status" : "alert")).toHaveTextContent(message);
+    expect(await (outcome === "created" ? within(dialog).findByText(SPOKEN) : within(dialog).findByRole("alert"))).toHaveTextContent(message);
     expect(onCreateTaskFromSource).toHaveBeenCalledWith("message", "m-1");
     await waitFor(() => expect(dialog.closest(".dialog-backdrop").dataset.state).toBe("open"));
     expect((await measure(view.container.innerHTML, 1440, true, theme)).small).toEqual([]);

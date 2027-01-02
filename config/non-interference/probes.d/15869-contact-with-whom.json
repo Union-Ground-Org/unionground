@@ -1,0 +1,30 @@
+{
+  "note": "#15869: a coordinator's logged contact says with whom it was, and the case save that is told which deadline the person saw. The case is the variant's own; another world's case must be refused as a missing one is.",
+  "functions": {
+    "coordinator_log_case_contact_with(p_case_id uuid, p_contact_with text, p_contact_type text, p_direction text, p_summary text, p_contacted_at timestamp with time zone, p_operation_id uuid)": {
+      "reason": "A coordinator logs a contact with the member on the variant's case, under a key nobody has used.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_contact_with": "member",
+        "p_contact_type": "phone",
+        "p_direction": "outbound",
+        "p_summary": "Fictional contact",
+        "p_contacted_at": "2026-11-20T15:00:00+00:00",
+        "p_operation_id": "15869000-0000-4000-8000-000000000001"
+      }
+    },
+    "coordinator_update_case(p_case_id uuid, p_expected_updated_at timestamp with time zone, p_expected_deadline date, p_status text, p_step text, p_deadline date, p_reason text, p_articles text)": {
+      "reason": "As the first form, for the deadline the variant's case has.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_expected_updated_at": null,
+        "p_expected_deadline": "@member_cases__deadline",
+        "p_status": "active",
+        "p_step": null,
+        "p_deadline": "-infinity",
+        "p_reason": "Fictional review of the case record",
+        "p_articles": null
+      }
+    }
+  }
+}

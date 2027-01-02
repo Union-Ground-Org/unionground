@@ -10,8 +10,8 @@ vi.mock("../src/lib/sampleBackend.js", async (original) => ({
   isForbiddenSampleBackend: (origin) => origin !== sampleOrigin,
 }));
 
-// UX-UG-RETIRED-PREVIEW-INVITATION-20261020, gate round 3 on #5285
-// : the refusal on the retired preview host must really
+// UX-UG-RETIRED-PREVIEW-INVITATION-20261020, #5285:
+// the refusal on the retired preview host must really
 // remove the refused tuple from this browser, with the installed Supabase Auth
 // SDK, the real exact-session storage adapter and the real App refusal chain.
 // Only the HTTP transport is a controlled local fake; nothing here is hosted
@@ -100,7 +100,7 @@ describe("retired-host refusal with the installed Auth SDK and the real exact-se
   it("removes an unexpired hand-set tuple from the slot so a later refresh has nothing to exchange", async () => {
     const stored = tuple({ accessToken: "hand-set-dummy-token", refreshToken: "refresh-dummy", email: persona.email, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
     const personaSession = tuple({ accessToken: jwt({ sub: USER, email: persona.email, session_id: SESSION_ID, exp: Math.floor(Date.now() / 1000) + 3600 }), refreshToken: "refresh-persona", email: persona.email, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
-    await withLocation(SAMPLE_HOST, async () => {
+    await withLocation("unionground.invalid", async () => {
       const h = await boot({ stored, refreshed: personaSession });
       // The real adapter removed the exact refused tuple.
       await waitFor(() => expect(localStorage.getItem(h.key)).toBeNull());
@@ -126,7 +126,7 @@ describe("retired-host refusal with the installed Auth SDK and the real exact-se
     const stored = tuple({ accessToken: "hand-set-dummy-token", refreshToken: "refresh-dummy", email: persona.email, expiresAt: Math.floor(Date.now() / 1000) - 60 });
     const refreshedToken = jwt({ sub: USER, email: "retained@example.com", session_id: SESSION_ID, exp: Math.floor(Date.now() / 1000) + 3600 });
     const refreshed = tuple({ accessToken: refreshedToken, refreshToken: "refresh-rotated", email: "retained@example.com", expiresAt: Math.floor(Date.now() / 1000) + 3600 });
-    await withLocation(SAMPLE_HOST, async () => {
+    await withLocation("unionground.invalid", async () => {
       const h = await boot({ stored, refreshed });
       // Boot refreshed before the App could refuse; the refreshed, lineage-
       // bearing session is what the refusal clears, by the ordinary fence.
@@ -146,7 +146,7 @@ describe("retired-host refusal with the installed Auth SDK and the real exact-se
   it("leaves a replacement session, a rotated same-lineage token and a rejecting slot to the ordinary rules", async () => {
     vi.stubEnv("VITE_SAMPLE_SUPABASE_URL", sampleOrigin);
     vi.stubEnv("VITE_SAMPLE_SUPABASE_PUBLISHABLE_KEY", "sample-publishable");
-    await withLocation(SAMPLE_HOST, async () => {
+    await withLocation("unionground.invalid", async () => {
       app = await import("../src/lib/supabase.js");
       const key = app.appAuthStorageKey;
       const refused = tuple({ accessToken: "hand-set-dummy-token", refreshToken: "refresh-dummy", email: persona.email, expiresAt: Math.floor(Date.now() / 1000) + 3600 });

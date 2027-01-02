@@ -99,7 +99,7 @@ describe("source task demo parity", () => {
   it("does not expose staff task creation while the Member hat is worn", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Messages" });
-    fireEvent.click(screen.getByRole("button", { name: /^Committee.*Write down what they asked/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Committee.*See you at the card count/ }));
     const sensitivePreview = "PRIVATE worker follow-up 7731";
     fireEvent.change(await screen.findByLabelText("Write a message…"), { target: { value: sensitivePreview } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -124,12 +124,17 @@ describe("source task affordance coverage", () => {
     expect(app).toContain("createChapterTaskFromSource(sessionDataClient, sourceKind, sourceId)");
     expect(app).toContain("demoSourceTaskOutcomesRef.current.get(requestKey)");
     expect(app).toContain("demoSourceTaskOutcomesRef.current.set(requestKey, { task, attachment })");
-    const demoHandler = app.slice(
-      app.indexOf("async function handleCreateTaskFromSource"),
-      app.indexOf("async function handleUpdateTask"),
-    );
+    // handleUpdateTask sits above this handler, so slicing to it gave an empty
+    // string and the checks below proved nothing: end at the next function.
+    const handlerStart = app.indexOf("async function handleCreateTaskFromSource");
+    const demoHandler = app.slice(handlerStart, app.indexOf("\n  async function ", handlerStart + 1));
+    expect(demoHandler).toContain("demoSourceTaskOutcomesRef.current.get(requestKey)");
     expect(demoHandler).not.toMatch(/title:\s*(source|item)\.(title|body|reference)/);
     expect(demoHandler).not.toMatch(/description:\s*(source|item)\.(title|body|reference)/);
+    // Ledger 1661: only an event follow-up carries its source's name, as the server does.
+    // Cut by code points, as PostgreSQL's left() does, so an emoji is never split.
+    expect(demoHandler).toContain('Array.from(tr("tasks.eventFollowUpTitle", { title: eventName })).slice(0, 160).join("").trim()');
+    expect(demoHandler).toContain('tr("tasks.eventFollowUpUntitled")');
   });
 });
 

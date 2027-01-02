@@ -33,7 +33,17 @@
     "chartSeries4": "#7D3FB5",
     "chartSeries5": "#C25B3A",
     "chartSeries6": "#0086A3",
-    "chartSeriesOther": "#7D7A74"
+    "chartSeriesOther": "#7D7A74",
+    "tile": "#F6F2E9",
+    "line": "#E2ECE7",
+    "statusOk": "#0E4034",
+    "statusOkSoft": "#D9E8E1",
+    "statusDue": "#8A5A00",
+    "statusDueSoft": "#F6F2E9",
+    "statusDanger": "#A63824",
+    "statusDangerSoft": "#F6F2E9",
+    "statusInfo": "#6240B5",
+    "statusInfoSoft": "#F6F2E9"
   },
   "union-ground-dark": {
     "background": "#0B1712",
@@ -65,6 +75,15 @@
     "statusDone": "#A0B3AA",
     "chartSeries1": "#199E70",
     "chartSeries2": "#3987E5",
-    "chartSeries3": "#C98500"
+    "chartSeries3": "#C98500",
+    "tile": "#0B1712",
+    "statusOk": "#38A272",
+    "statusOkSoft": "#0C2A1B",
+    "statusDue": "#F4B942",
+    "statusDueSoft": "#0B1712",
+    "statusDanger": "#F08A7C",
+    "statusDangerSoft": "#0B1712",
+    "statusInfo": "#38A272",
+    "statusInfoSoft": "#0B1712"
   }
 }

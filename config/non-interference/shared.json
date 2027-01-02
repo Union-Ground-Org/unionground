@@ -269,13 +269,138 @@
             "$[].get_admin_reward_economy.items[].label_en",
             "$[].get_admin_reward_economy.items[].label_es",
             "$[].get_admin_reward_economy.items[].min_tier",
+            "$[].get_admin_reward_economy.items[].organization_id",
             "$[].get_admin_reward_economy.items[].sort"
+          ]
+        },
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "min"
+          ],
+          "fields": [
+            "$[].get_admin_reward_economy.items[].active",
+            "$[].get_admin_reward_economy.items[].bucket",
+            "$[].get_admin_reward_economy.items[].effect_config.queue",
+            "$[].get_admin_reward_economy.items[].effect_kind",
+            "$[].get_admin_reward_economy.items[].fulfillment",
+            "$[].get_admin_reward_economy.items[].icon",
+            "$[].get_admin_reward_economy.items[].key",
+            "$[].get_admin_reward_economy.items[].label_en",
+            "$[].get_admin_reward_economy.items[].label_es",
+            "$[].get_admin_reward_economy.items[].min_tier",
+            "$[].get_admin_reward_economy.items[].organization_id",
+            "$[].get_admin_reward_economy.items[].sort",
+            "$[].get_admin_reward_economy.revisions[].actor_id",
+            "$[].get_admin_reward_economy.revisions[].created_at",
+            "$[].get_admin_reward_economy.revisions[].entity_key",
+            "$[].get_admin_reward_economy.revisions[].entity_kind",
+            "$[].get_admin_reward_economy.revisions[].id",
+            "$[].get_admin_reward_economy.revisions[].new_value.active",
+            "$[].get_admin_reward_economy.revisions[].new_value.bucket",
+            "$[].get_admin_reward_economy.revisions[].new_value.effect_config.queue",
+            "$[].get_admin_reward_economy.revisions[].new_value.effect_kind",
+            "$[].get_admin_reward_economy.revisions[].new_value.fulfillment",
+            "$[].get_admin_reward_economy.revisions[].new_value.icon",
+            "$[].get_admin_reward_economy.revisions[].new_value.key",
+            "$[].get_admin_reward_economy.revisions[].new_value.label_en",
+            "$[].get_admin_reward_economy.revisions[].new_value.label_es",
+            "$[].get_admin_reward_economy.revisions[].new_value.min_tier",
+            "$[].get_admin_reward_economy.revisions[].new_value.sort",
+            "$[].get_admin_reward_economy.revisions[].old_value",
+            "$[].get_admin_reward_economy.revisions[].old_value.active",
+            "$[].get_admin_reward_economy.revisions[].old_value.bucket",
+            "$[].get_admin_reward_economy.revisions[].old_value.effect_config.queue",
+            "$[].get_admin_reward_economy.revisions[].old_value.effect_kind",
+            "$[].get_admin_reward_economy.revisions[].old_value.fulfillment",
+            "$[].get_admin_reward_economy.revisions[].old_value.icon",
+            "$[].get_admin_reward_economy.revisions[].old_value.key",
+            "$[].get_admin_reward_economy.revisions[].old_value.label_en",
+            "$[].get_admin_reward_economy.revisions[].old_value.label_es",
+            "$[].get_admin_reward_economy.revisions[].old_value.min_tier",
+            "$[].get_admin_reward_economy.revisions[].old_value.sort",
+            "$[].get_admin_reward_economy.revisions[].organization_id"
+          ]
+        },
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "own"
+          ],
+          "fields": [
+            "$[].get_admin_reward_economy.items[].active",
+            "$[].get_admin_reward_economy.items[].bucket",
+            "$[].get_admin_reward_economy.items[].effect_config.queue",
+            "$[].get_admin_reward_economy.items[].effect_kind",
+            "$[].get_admin_reward_economy.items[].fulfillment",
+            "$[].get_admin_reward_economy.items[].icon",
+            "$[].get_admin_reward_economy.items[].key",
+            "$[].get_admin_reward_economy.items[].label_en",
+            "$[].get_admin_reward_economy.items[].label_es",
+            "$[].get_admin_reward_economy.items[].min_tier",
+            "$[].get_admin_reward_economy.items[].organization_id",
+            "$[].get_admin_reward_economy.items[].sort"
+          ]
+        },
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$.error.code",
+            "$.error.detail",
+            "$.error.hint",
+            "$.error.message",
+            "$[].get_admin_reward_economy.items[].active",
+            "$[].get_admin_reward_economy.items[].bucket",
+            "$[].get_admin_reward_economy.items[].effect_config",
+            "$[].get_admin_reward_economy.items[].effect_config.feature",
+            "$[].get_admin_reward_economy.items[].effect_config.hourly_bonus",
+            "$[].get_admin_reward_economy.items[].effect_config.permission",
+            "$[].get_admin_reward_economy.items[].effect_config.priority",
+            "$[].get_admin_reward_economy.items[].effect_config.privacy",
+            "$[].get_admin_reward_economy.items[].effect_config.queue",
+            "$[].get_admin_reward_economy.items[].effect_config.surface",
+            "$[].get_admin_reward_economy.items[].effect_config.theme",
+            "$[].get_admin_reward_economy.items[].effect_config.variant",
+            "$[].get_admin_reward_economy.items[].effect_config.weight",
+            "$[].get_admin_reward_economy.items[].effect_kind",
+            "$[].get_admin_reward_economy.items[].fulfillment",
+            "$[].get_admin_reward_economy.items[].icon",
+            "$[].get_admin_reward_economy.items[].key",
+            "$[].get_admin_reward_economy.items[].label_en",
+            "$[].get_admin_reward_economy.items[].label_es",
+            "$[].get_admin_reward_economy.items[].min_tier",
+            "$[].get_admin_reward_economy.items[].organization_id",
+            "$[].get_admin_reward_economy.items[].sort",
+            "$[].get_admin_reward_economy.organizationId",
+            "$[].get_admin_reward_economy.revisions",
+            "$[].get_admin_reward_economy.rules[].action_kind",
+            "$[].get_admin_reward_economy.rules[].label",
+            "$[].get_admin_reward_economy.rules[].organization_id",
+            "$[].get_admin_reward_economy.rules[].points",
+            "$[].get_admin_reward_economy.rules[].weekly_cap",
+            "$[].get_admin_reward_economy.tiers[].min_points",
+            "$[].get_admin_reward_economy.tiers[].name",
+            "$[].get_admin_reward_economy.tiers[].organization_id",
+            "$[].get_admin_reward_economy.tiers[].tier",
+            "$[].get_admin_reward_economy.usesPlatformDefaults"
           ]
         }
       ]
     },
     "chapter_task_report": {
-      "reason": "The chapter task report counts every task of the caller's own chapter, including tasks a steward of another unit created: chapter tasks are chapter-wide work, as the web task board loads every task, dependency and subtask link of the caller's chapter with no unit filter (src/lib/memberApi.js chapter task reads, list_chapter_task_dependencies and chapter_task_subtasks), its only filters are mine, all, owned and assigned (src/views/TasksView.jsx taskInScope), and each card is labelled with its unit (TasksView.jsx, KanbanBoard.jsx); chapter_tasks has no unit column (upstream product decision of Nov 15, 2026).",
+      "reason": "The chapter task report counts every task of the caller's own chapter, including tasks a steward of another unit created: chapter tasks are chapter-wide work, as the web task board loads every task, dependency and subtask link of the caller's chapter with no unit filter (src/lib/memberApi.js chapter task reads, list_chapter_task_dependencies and chapter_task_subtasks), its only filters are mine, all, owned and assigned (src/views/TasksView.jsx taskInScope), and each card is labelled with its unit (TasksView.jsx, KanbanBoard.jsx); chapter_tasks has no unit column. Since #8359 area C's message-task fixture assigns one of the caller chapter's tasks to its member, the report has a byPerson row per assignee; a row whose total moves differs as a whole row, so its done, name and overdue fields are named too. Those rows are the caller's own chapter's people only: the unit pair's neighbour is a unit of the same chapter, and no other chapter's task or person enters the report.",
       "pairs": [
         "unit"
       ],
@@ -289,10 +414,55 @@
             "min"
           ],
           "fields": [
+            "$[].chapter_task_report.byPerson[].done",
+            "$[].chapter_task_report.byPerson[].name",
+            "$[].chapter_task_report.byPerson[].overdue",
             "$[].chapter_task_report.byPerson[].total",
             "$[].chapter_task_report.byWorkstream[].total",
             "$[].chapter_task_report.totals.open",
             "$[].chapter_task_report.totals.total"
+          ]
+        }
+      ]
+    },
+    "create_chapter_task": {
+      "reason": "A new task of the caller's own chapter takes that chapter's next task number. Chapter tasks are chapter-wide work with no unit column (the chapter_task_report entry and the the maintainers of Nov 15, 2026, 8:25 AM ET), so the tasks a steward of the chapter's other unit created use numbers too, and the unit steward's new task is numbered after them. Only task_number moves: the task is still created in the caller's chapter, and its id is masked as not proven under #8359.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "own",
+            "neighbour"
+          ],
+          "fields": [
+            "$[].task_number"
+          ]
+        }
+      ]
+    },
+    "create_chapter_task_from_template": {
+      "reason": "A new task of the caller's own chapter takes that chapter's next task number. Chapter tasks are chapter-wide work with no unit column (the chapter_task_report entry and the the maintainers of Nov 15, 2026, 8:25 AM ET), so the tasks a steward of the chapter's other unit created use numbers too, and the unit steward's new task is numbered after them. Only task_number moves: the task is still created in the caller's chapter, and its id is masked as not proven under #8359.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "own",
+            "neighbour"
+          ],
+          "fields": [
+            "$[].create_chapter_task_from_template.task.task_number"
           ]
         }
       ]
@@ -314,6 +484,8 @@
             "neighbour"
           ],
           "fields": [
+            "$[].archived_at",
+            "$[].archived_by",
             "$[].chapter_id",
             "$[].created_at",
             "$[].created_by",
@@ -623,7 +795,7 @@
       ]
     },
     "delete_member_qa_question": {
-      "reason": "A steward limited to one unit may delete, as a chapter officer, a question another unit's member asked. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. Upstream product decision of Nov 15, 2026. Another chapter's question is never shared: its refusals are listed under #8864.",
+      "reason": "#13844: this legacy command refuses reasonless moderation of another author's visible chapter post. Only its required-reason refusal differs from a missing id. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. the maintainers of Nov 15, 2026, 10:08 AM ET, applied under the owner's window; the owner's overrule word is \"limit question moderation by unit\". Another chapter's question is never shared: its refusals are listed under #8864.",
       "pairs": [
         "unit"
       ],
@@ -638,12 +810,28 @@
           ],
           "fields": [
             "$.error.code",
-            "$.error.detail",
-            "$.error.hint",
-            "$.error.message",
-            "$[].delete_member_qa_question.deleted",
-            "$[].delete_member_qa_question.id"
-          ]
+            "$.error.message"
+          ],
+          "values": {
+            "neighbour": {
+              "base": {
+                "$.error.code": [
+                  "P0002"
+                ],
+                "$.error.message": [
+                  "not found"
+                ]
+              },
+              "withNeighbour": {
+                "$.error.code": [
+                  "22023"
+                ],
+                "$.error.message": [
+                  "a written removal reason is required"
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -699,7 +887,7 @@
       ]
     },
     "delete_member_qa_reply": {
-      "reason": "A steward limited to one unit may delete, as a chapter officer, a reply on another unit's member's question. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. Upstream product decision of Nov 15, 2026. Another chapter's question is never shared: its refusals are listed under #8864.",
+      "reason": "#13844: this legacy command refuses reasonless moderation of another author's visible chapter post. Only its required-reason refusal differs from a missing id. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. the maintainers of Nov 15, 2026, 10:08 AM ET, applied under the owner's window; the owner's overrule word is \"limit question moderation by unit\". Another chapter's question is never shared: its refusals are listed under #8864.",
       "pairs": [
         "unit"
       ],
@@ -714,27 +902,28 @@
           ],
           "fields": [
             "$.error.code",
-            "$.error.detail",
-            "$.error.hint",
-            "$.error.message",
-            "$[].delete_member_qa_reply.acceptedReplyId",
-            "$[].delete_member_qa_reply.authorDisplayName",
-            "$[].delete_member_qa_reply.authoredByMe",
-            "$[].delete_member_qa_reply.body",
-            "$[].delete_member_qa_reply.chapterId",
-            "$[].delete_member_qa_reply.createdAt",
-            "$[].delete_member_qa_reply.deletedAt",
-            "$[].delete_member_qa_reply.id",
-            "$[].delete_member_qa_reply.officialReplyCount",
-            "$[].delete_member_qa_reply.organizationId",
-            "$[].delete_member_qa_reply.replies",
-            "$[].delete_member_qa_reply.replyCount",
-            "$[].delete_member_qa_reply.status",
-            "$[].delete_member_qa_reply.title",
-            "$[].delete_member_qa_reply.updatedAt",
-            "$[].delete_member_qa_reply.upvoteCount",
-            "$[].delete_member_qa_reply.votedByMe"
-          ]
+            "$.error.message"
+          ],
+          "values": {
+            "neighbour": {
+              "base": {
+                "$.error.code": [
+                  "P0002"
+                ],
+                "$.error.message": [
+                  "not found"
+                ]
+              },
+              "withNeighbour": {
+                "$.error.code": [
+                  "22023"
+                ],
+                "$.error.message": [
+                  "a written removal reason is required"
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -858,28 +1047,6 @@
           ],
           "fields": [
             "$.error.code",
-            "$.error.message"
-          ]
-        }
-      ]
-    },
-    "reply_member_qa_official": {
-      "reason": "A steward limited to one unit may answer, as a chapter officer, another unit's member's question; with no body the reply is refused by the not-null check rather than as missing. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. Upstream product decision of Nov 15, 2026. Another chapter's question is never shared: its refusals are listed under #8864.",
-      "pairs": [
-        "unit"
-      ],
-      "differences": [
-        {
-          "pair": "unit",
-          "personas": [
-            "unitSteward"
-          ],
-          "variants": [
-            "neighbour"
-          ],
-          "fields": [
-            "$.error.code",
-            "$.error.detail",
             "$.error.message"
           ]
         }
@@ -1126,6 +1293,411 @@
             "$[].mi1_get_automation_workspace.definitions[].triggerKind",
             "$[].mi1_get_automation_workspace.definitions[].updatedAt",
             "$[].mi1_get_automation_workspace.definitions[].version"
+          ]
+        }
+      ]
+    },
+    "list_member_chapter_bid_windows": {
+      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243): the owner opened each chapter bid round's bids and results to every active member of the chapter, so a member limited to one unit sees how many bids the round has (and, under the organization's timing, every bid) across units. Another chapter and another organization stay out.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "neighbour",
+            "own"
+          ],
+          "fields": [
+            "$[].list_member_chapter_bid_windows.windows[].bidCount"
+          ]
+        }
+      ]
+    },
+    "list_member_chapter_seniority": {
+      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243): the owner opened the chapter seniority list to every active member of the chapter, so a member limited to one unit (or a unit steward reading as a member) sees the whole chapter's list, including members of another unit. Another chapter and another organization stay out.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "neighbour",
+            "own"
+          ],
+          "fields": [
+            "$[].list_member_chapter_seniority.items[].classification",
+            "$[].list_member_chapter_seniority.items[].isMe",
+            "$[].list_member_chapter_seniority.items[].key",
+            "$[].list_member_chapter_seniority.items[].name",
+            "$[].list_member_chapter_seniority.items[].place",
+            "$[].list_member_chapter_seniority.items[].seniorityDate",
+            "$[].list_member_chapter_seniority.items[].tied",
+            "$[].list_member_chapter_seniority.total"
+          ]
+        }
+      ]
+    },
+    "get_member_chapter_bid_window": {
+      "reason": "The round detail uses the chapter's member bid window list, so the count includes bids from both units of the same chapter.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "neighbour",
+            "own"
+          ],
+          "fields": [
+            "$[].get_member_chapter_bid_window.windows[].bidCount"
+          ]
+        }
+      ]
+    },
+    "list_member_chapter_bid_window_bids": {
+      "reason": "REQ-UNIONGROUND-BID-RESULTS-AND-SENIORITY-LIST-OPEN-TO-MEMBERS-20261201 (#11243) review: the members' page of one round's bids follows the round list, so a member limited to one unit sees the round's whole bid count (and, under the organization's timing, its bids) across units. Another chapter and another organization stay out.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "neighbour",
+            "own"
+          ],
+          "fields": [
+            "$[].list_member_chapter_bid_window_bids.total"
+          ]
+        }
+      ]
+    },
+    "list_cross_chapter_peers": {
+      "reason": "Cross-chapter peer contact (migration 20261110193854_cross_chapter_peer_contact.sql, its own proof tests/cross-chapter-peer-contact-db.test.js): once an organization names the roles that may use it (features.messaging.cross_chapter_peer_roles), a holder of such a role sees the holders of the same role in the organization's other chapters, so a chapter neighbour's stewards join a steward's peer list by design. #8359 batch 5 turns the setting on for stewards of the caller organization so the senders reach their bodies; another organization's stewards never appear (the org pair shows no difference).",
+      "pairs": [
+        "chapter"
+      ],
+      "differences": [
+        {
+          "pair": "chapter",
+          "personas": [
+            "steward"
+          ],
+          "variants": [
+            "min"
+          ],
+          "fields": [
+            "$[].list_cross_chapter_peers.peers[].chapters[]",
+            "$[].list_cross_chapter_peers.peers[].id",
+            "$[].list_cross_chapter_peers.peers[].levels[]",
+            "$[].list_cross_chapter_peers.peers[].name",
+            "$[].list_cross_chapter_peers.peers[].title"
+          ]
+        }
+      ]
+    },
+    "get_operator_sign_in_accounts": {
+      "reason": "#8359 platform operator: operator-only functions are run by the platformOperator persona alone; every other persona is refused them in every tenant, and the operator's platform-wide answers are expected to include another organization's data by role. The sign-in accounts page lists every account on the platform (20261205202400), so a neighbour's people join the list and the totals by design.",
+      "pairs": [
+        "org",
+        "chapter",
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "min"
+          ],
+          "fields": [
+            "$[].get_operator_sign_in_accounts.accounts[].createdAt",
+            "$[].get_operator_sign_in_accounts.accounts[].emailDomain",
+            "$[].get_operator_sign_in_accounts.accounts[].emailInitial",
+            "$[].get_operator_sign_in_accounts.accounts[].id",
+            "$[].get_operator_sign_in_accounts.accounts[].kind",
+            "$[].get_operator_sign_in_accounts.accounts[].lastSignInAt",
+            "$[].get_operator_sign_in_accounts.accounts[].marker",
+            "$[].get_operator_sign_in_accounts.accounts[].methods[]",
+            "$[].get_operator_sign_in_accounts.accounts[].you",
+            "$[].get_operator_sign_in_accounts.listed",
+            "$[].get_operator_sign_in_accounts.totals.all",
+            "$[].get_operator_sign_in_accounts.totals.people",
+            "$[].get_operator_sign_in_accounts.totals.tests"
+          ]
+        },
+        {
+          "pair": "chapter",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "min"
+          ],
+          "fields": [
+            "$[].get_operator_sign_in_accounts.accounts[].createdAt",
+            "$[].get_operator_sign_in_accounts.accounts[].emailDomain",
+            "$[].get_operator_sign_in_accounts.accounts[].emailInitial",
+            "$[].get_operator_sign_in_accounts.accounts[].id",
+            "$[].get_operator_sign_in_accounts.accounts[].kind",
+            "$[].get_operator_sign_in_accounts.accounts[].lastSignInAt",
+            "$[].get_operator_sign_in_accounts.accounts[].marker",
+            "$[].get_operator_sign_in_accounts.accounts[].methods[]",
+            "$[].get_operator_sign_in_accounts.accounts[].you",
+            "$[].get_operator_sign_in_accounts.listed",
+            "$[].get_operator_sign_in_accounts.totals.all",
+            "$[].get_operator_sign_in_accounts.totals.tests"
+          ]
+        },
+        {
+          "pair": "unit",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "min"
+          ],
+          "fields": [
+            "$[].get_operator_sign_in_accounts.accounts[].createdAt",
+            "$[].get_operator_sign_in_accounts.accounts[].emailDomain",
+            "$[].get_operator_sign_in_accounts.accounts[].emailInitial",
+            "$[].get_operator_sign_in_accounts.accounts[].id",
+            "$[].get_operator_sign_in_accounts.accounts[].kind",
+            "$[].get_operator_sign_in_accounts.accounts[].lastSignInAt",
+            "$[].get_operator_sign_in_accounts.accounts[].marker",
+            "$[].get_operator_sign_in_accounts.accounts[].methods[]",
+            "$[].get_operator_sign_in_accounts.accounts[].you",
+            "$[].get_operator_sign_in_accounts.listed",
+            "$[].get_operator_sign_in_accounts.totals.all",
+            "$[].get_operator_sign_in_accounts.totals.tests"
+          ]
+        }
+      ]
+    },
+    "list_platform_follow_status": {
+      "reason": "#8359 platform operator: operator-only functions are run by the platformOperator persona alone; every other persona is refused them in every tenant, and the operator's platform-wide answers are expected to include another organization's data by role. The platform updates publisher reads every organization's follow status for the platform, so a following neighbour organization joins the list by design.",
+      "pairs": [
+        "org"
+      ],
+      "differences": [
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "min"
+          ],
+          "fields": [
+            "$[].list_platform_follow_status.items[].name",
+            "$[].list_platform_follow_status.items[].organizationId",
+            "$[].list_platform_follow_status.items[].status"
+          ]
+        },
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "own"
+          ],
+          "fields": [
+            "$[].list_platform_follow_status.items[].name",
+            "$[].list_platform_follow_status.items[].organizationId",
+            "$[].list_platform_follow_status.items[].status"
+          ]
+        },
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$[].list_platform_follow_status.items[].name",
+            "$[].list_platform_follow_status.items[].organizationId",
+            "$[].list_platform_follow_status.items[].status"
+          ]
+        }
+      ]
+    },
+    "save_reward_item": {
+      "reason": "#8359 platform operator: operator-only functions are run by the platformOperator persona alone; every other persona is refused them in every tenant, and the operator's platform-wide answers are expected to include another organization's data by role. The platform operator may edit any organization's own reward catalog. Without the neighbour the organization is unknown and the write is refused as unavailable; with it the first write copies the platform defaults into that organization and meets the item the demo neighbour fixture seeded there directly (#11466), so it ends on a unique-key refusal. No other persona reaches it.",
+      "pairs": [
+        "org"
+      ],
+      "differences": [
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$.error.code",
+            "$.error.detail",
+            "$.error.message"
+          ]
+        }
+      ]
+    },
+    "save_reward_point_rule": {
+      "reason": "#8359 platform operator: operator-only functions are run by the platformOperator persona alone; every other persona is refused them in every tenant, and the operator's platform-wide answers are expected to include another organization's data by role. The platform operator may edit any organization's own reward catalog. Without the neighbour the organization is unknown and the write is refused as unavailable; with it the first write copies the platform defaults into that organization and meets the item the demo neighbour fixture seeded there directly (#11466), so it ends on a unique-key refusal. No other persona reaches it.",
+      "pairs": [
+        "org"
+      ],
+      "differences": [
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$.error.code",
+            "$.error.detail",
+            "$.error.message"
+          ]
+        }
+      ]
+    },
+    "save_reward_tier": {
+      "reason": "#8359 platform operator: operator-only functions are run by the platformOperator persona alone; every other persona is refused them in every tenant, and the operator's platform-wide answers are expected to include another organization's data by role. The platform operator may edit any organization's own reward catalog. Without the neighbour the organization is unknown and the write is refused as unavailable; with it the first write copies the platform defaults into that organization and meets the item the demo neighbour fixture seeded there directly (#11466), so it ends on a unique-key refusal. No other persona reaches it.",
+      "pairs": [
+        "org"
+      ],
+      "differences": [
+        {
+          "pair": "org",
+          "personas": [
+            "platformOperator"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$.error.code",
+            "$.error.detail",
+            "$.error.message"
+          ]
+        }
+      ]
+    },
+    "remove_member_qa_question": {
+      "reason": "#13844 moves the existing chapter-wide moderation permission to this written-reason command. A steward limited to one unit may delete, as a chapter officer, a question another unit's member asked. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. the maintainers of Nov 15, 2026, 10:08 AM ET, applied under the owner's window; the owner's overrule word is \"limit question moderation by unit\". Another chapter's question is never shared: its refusals are listed under #8864.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$.error.code",
+            "$.error.detail",
+            "$.error.hint",
+            "$.error.message",
+            "$[].remove_member_qa_question.deleted",
+            "$[].remove_member_qa_question.id"
+          ]
+        }
+      ]
+    },
+    "remove_member_qa_reply": {
+      "reason": "#13844 moves the existing chapter-wide moderation permission to this written-reason command. A steward limited to one unit may delete, as a chapter officer, a reply on another unit's member's question. The Q&A board is the chapter's board: a question has no unit, every member of the chapter sees the chapter's questions (private.mi1_qa_can_see), and any chapter staff grant moderates them (private.mi1_qa_is_officer), so a steward limited to one unit sees an ordinary chapter member's view of another unit's member's question and moderates chapter content. the maintainers of Nov 15, 2026, 10:08 AM ET, applied under the owner's window; the owner's overrule word is \"limit question moderation by unit\". Another chapter's question is never shared: its refusals are listed under #8864.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "neighbour"
+          ],
+          "fields": [
+            "$.error.code",
+            "$.error.detail",
+            "$.error.hint",
+            "$.error.message",
+            "$[].remove_member_qa_reply.acceptedReplyId",
+            "$[].remove_member_qa_reply.authorDisplayName",
+            "$[].remove_member_qa_reply.authoredByMe",
+            "$[].remove_member_qa_reply.body",
+            "$[].remove_member_qa_reply.chapterId",
+            "$[].remove_member_qa_reply.createdAt",
+            "$[].remove_member_qa_reply.deletedAt",
+            "$[].remove_member_qa_reply.id",
+            "$[].remove_member_qa_reply.officialReplyCount",
+            "$[].remove_member_qa_reply.organizationId",
+            "$[].remove_member_qa_reply.replies",
+            "$[].remove_member_qa_reply.replyCount",
+            "$[].remove_member_qa_reply.status",
+            "$[].remove_member_qa_reply.title",
+            "$[].remove_member_qa_reply.updatedAt",
+            "$[].remove_member_qa_reply.upvoteCount",
+            "$[].remove_member_qa_reply.votedByMe"
+          ]
+        }
+      ]
+    },
+    "list_conversation_named_items": {
+      "reason": "#13649: task search follows the existing chapter-wide task board and chapter_task_report contract. Tasks have no unit column. The unit neighbour creates tasks in the same chapter, visible to its unit steward. Only these task metadata fields differ; other chapters and organizations remain excluded.",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "min",
+            "own",
+            "neighbour"
+          ],
+          "fields": [
+            "$[].list_conversation_named_items.items[].chapterId",
+            "$[].list_conversation_named_items.items[].closedAt",
+            "$[].list_conversation_named_items.items[].dueOn",
+            "$[].list_conversation_named_items.items[].id",
+            "$[].list_conversation_named_items.items[].kind",
+            "$[].list_conversation_named_items.items[].status",
+            "$[].list_conversation_named_items.items[].timeZone",
+            "$[].list_conversation_named_items.items[].title"
           ]
         }
       ]
@@ -1377,6 +1949,7 @@
             "$.count",
             "$.rows[].active",
             "$.rows[].bucket",
+            "$.rows[].catalog_id",
             "$.rows[].effect_config.queue",
             "$.rows[].effect_kind",
             "$.rows[].fulfillment",
@@ -1385,6 +1958,7 @@
             "$.rows[].label_en",
             "$.rows[].label_es",
             "$.rows[].min_tier",
+            "$.rows[].organization_id",
             "$.rows[].sort"
           ]
         }
@@ -1435,6 +2009,7 @@
           ],
           "fields": [
             "$.count",
+            "$.rows[].archived_at",
             "$.rows[].id",
             "$.rows[].kind",
             "$.rows[].match_cities",
@@ -1469,6 +2044,7 @@
           ],
           "fields": [
             "$.count",
+            "$.rows[].archived_at",
             "$.rows[].contact_form_url",
             "$.rows[].email",
             "$.rows[].full_name",
@@ -1478,6 +2054,7 @@
             "$.rows[].office",
             "$.rows[].party",
             "$.rows[].phone",
+            "$.rows[].photo_url",
             "$.rows[].term_end",
             "$.rows[].updated_at",
             "$.rows[].website"
@@ -1546,6 +2123,8 @@
           ],
           "fields": [
             "$.count",
+            "$.rows[].archived_at",
+            "$.rows[].archived_by",
             "$.rows[].chapter_id",
             "$.rows[].created_at",
             "$.rows[].created_by",
@@ -1572,6 +2151,8 @@
           ],
           "fields": [
             "$.count",
+            "$.rows[].archived_at",
+            "$.rows[].archived_by",
             "$.rows[].chapter_id",
             "$.rows[].created_at",
             "$.rows[].created_by",
@@ -1606,6 +2187,35 @@
             "$.rows[].id",
             "$.rows[].task_id",
             "$.rows[].to_value"
+          ]
+        }
+      ]
+    },
+    "casework_management_people": {
+      "reason": "Chapter staff keep one directory of management-side people (not members) per chapter, and #7665 (20261109060229_unit_stewards_join_chapter_collaboration.sql, policy casework_management_people_staff and its comment) deliberately counts a unit-scoped steward's grant there, so a manager logged by another unit's steward of the same chapter is in the unit steward's directory by design. #8359 fixture classes log one manager per world for the addendum call; management entries themselves stay tied to their case and keep its unit scope (no difference).",
+      "pairs": [
+        "unit"
+      ],
+      "differences": [
+        {
+          "pair": "unit",
+          "personas": [
+            "unitSteward"
+          ],
+          "variants": [
+            "read"
+          ],
+          "fields": [
+            "$.count",
+            "$.rows[].chapter_id",
+            "$.rows[].created_at",
+            "$.rows[].created_by",
+            "$.rows[].display_name",
+            "$.rows[].id",
+            "$.rows[].organization_id",
+            "$.rows[].title",
+            "$.rows[].updated_at",
+            "$.rows[].workplace"
           ]
         }
       ]

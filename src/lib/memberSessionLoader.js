@@ -1,9 +1,12 @@
+import { askChannelBlocks, CHANNEL_BLOCK_READS } from "../features/messaging/channelBlockReads.js";
 import { loadMemberApp, loadMemberRealtimeGap } from "./memberApi.js";
 import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./loadDeadline.js";
+import { isWholeList, PRIVATE_CHATS } from "../features/messaging/blockRule.js";
 import { captureSanitizedDiagnostic } from "./deferredObservability.js";
 import { STAFF_TOOL_ROLES } from "./staffPlanes.js";
 import { WORKLOAD_CATEGORY_RESOURCE } from "./workloadCategories.js";
 import { WORKLOAD_CONFIGURATION_RESOURCE } from "./workloadConfiguration.js";
+import { CASE_TYPE_CATALOG_RESOURCE } from "./caseTypes.js";
 import {
   MEMBER_HOME_BOOTSTRAP_RESOURCE,
   MEMBER_HOME_BOOTSTRAP_RPC,
@@ -31,8 +34,7 @@ export const MEMBER_REQUEST_CONCURRENCY = 8;
 // is boot data for the same reason as the steward roster above.
 // 35 -> 18 on 2026-10-28 for PERF-UG-COLD-HOME-BOOTSTRAP-ONE-CALL-20261028:
 // the eighteen plain table reads of the cold Home plan arrive in one
-// get_member_home_bootstrap call (memberHomeBootstrap.js). The owner's ruling
-// of October 28, 2026 allows lowering the count when the same consumer data
+// get_member_home_bootstrap call (memberHomeBootstrap.js). The count may be lowered when the same consumer data
 // still reaches the route: the batch carries every row the replaced reads
 // carried, and a read whose query shape differs still goes to its own table.
 // 18 -> 19 on 2026-11-11 for BUG-UG-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111:
@@ -114,6 +116,8 @@ const HOME_RESOURCES = resources(
   "rpc:get_member_engagement_snapshot",
 );
 
+const CHANNEL_REMINDER_RESOURCES = resources("rpc:list_channel_here_reminders");
+
 const MESSAGE_RESOURCES = resources(
   "table:member_conversations",
   "table:member_messages",
@@ -124,6 +128,7 @@ const MESSAGE_RESOURCES = resources(
   "table:chapter_spaces",
   "table:chapter_threads",
   "table:chapter_thread_posts",
+  ...CHANNEL_BLOCK_READS,
   "table:chapter_task_messages",
   "table:chapter_documents",
   "rpc:list_member_message_reactions",
@@ -133,7 +138,7 @@ const MESSAGE_RESOURCES = resources(
   "table:member_message_resources",
   "rpc:list_member_message_activity",
   "rpc:list_reward_peer_contact",
-  "rpc:list_channel_here_reminders",
+  ...CHANNEL_REMINDER_RESOURCES,
 );
 
 const VOTING_RESOURCES = resources(
@@ -181,20 +186,40 @@ const CASE_RESOURCES = resources(
   "table:member_case_files",
   // My cases shows a case's earliest open step deadline (#7979).
   "table:casework_deadlines",
+  // The organization's case types, for intake and every type label.
+  CASE_TYPE_CATALOG_RESOURCE,
 );
 
 // #9173: a peer.message notice means the other participant wrote, so the
 // cached two-person conversations are stale.
 const PEER_MESSAGE_RESOURCES = resources("rpc:list_reward_peer_contact");
 
-// #7195: a case.resolved notice means a coordinator resolved the member's own
+// A steward or member message notice means that conversation changed,
+// so the cached member conversations are stale. Opening the notice re-reads
+// them the way a peer notice re-reads two-person threads.
+const MEMBER_CONVERSATION_NOTICE_KEYS = new Set(["steward.message", "member.message"]);
+const MEMBER_CONVERSATION_NOTICE_RESOURCES = resources(
+  "table:member_conversations",
+  "table:member_messages",
+  "table:member_conversation_summaries",
+);
+
+// A case.resolved notice means a coordinator resolved the member's own
 // case, so the cached case projection (status, and with it the resolved-only
 // outcome block) is stale. Both the live arrival and opening the notice
-// re-read the case resources (#9173: and a peer.message notice the two-person
-// conversations); every other notice refreshes nothing here.
+// re-read the case resources. A case.reopened notice (a practice resolution
+// undone) also opens Cases for its current status, and a change of
+// Steward or a first one for the name on the case, a case opened for the
+// member for the new row, and a note or a step that staff added for the cached case. Staff closed or reopened it, or wrote how it ended:.
+const CASE_STATUS_NOTICES = new Set(["case.resolved", "case.reopened", "case.steward_changed", "case.steward_first", "case.member.opened",
+  "case.member.note", "case.member.step", "case.member.changes",
+  "case.member.closed", "case.member.closed.several", "case.member.reopened", "case.member.reopened.several", "case.member.outcome"]);
+
 export function notificationRefreshResources(row) {
-  if (row?.copy_key === "case.resolved") return CASE_RESOURCES;
+  if (CASE_STATUS_NOTICES.has(row?.copy_key)) return CASE_RESOURCES;
   if (row?.copy_key === "peer.message") return PEER_MESSAGE_RESOURCES;
+  if (row?.kind === "messages" && MEMBER_CONVERSATION_NOTICE_KEYS.has(row.copy_key)) return MEMBER_CONVERSATION_NOTICE_RESOURCES;
+  if (row?.kind === "messages" && row.copy_key === "reminder.here") return CHANNEL_REMINDER_RESOURCES;
   return [];
 }
 
@@ -207,6 +232,7 @@ const NUMBERS_RESOURCES = resources(
   "rpc:get_my_report_preferences",
   "rpc:get_my_analytics_report_card",
   "rpc:get_chapter_standing",
+  CASE_TYPE_CATALOG_RESOURCE,
 );
 
 const WORKLOAD_RESOURCES = resources(
@@ -268,6 +294,9 @@ export const MEMBER_SEARCH_PROJECTION_KEYS = Object.freeze([
   "guideThreads",
   "recognitionCatalog",
   "chapterStewards",
+  // The palette names case types the organization's way.
+  "organizationCaseTypes",
+  "organizationCaseTypesUnavailable",
 ]);
 
 export const MEMBER_BOARD_RESOURCES = Object.freeze(resources(
@@ -294,19 +323,41 @@ const TASK_RESOURCES = resources(
   "rpc:list_chapter_task_template_reviewers",
 );
 
+export const INTAKE_RESOURCES = resources("table:member_intake_reports", "rpc:list_intake_report_cases");
+// The least time a report or case list read gets once it is really
+// asked, however much of the route's time the reads ahead of it took.
+const INTAKE_READ_LEAST_MS = 4_000;
 const PRODUCT_RESOURCES = resources(
   "table:chapter_spaces",
   "table:chapter_threads",
   "table:chapter_thread_posts",
-  "table:member_intake_reports",
+  ...CHANNEL_BLOCK_READS,
+  ...INTAKE_RESOURCES,
   "table:chapter_documents",
   "table:chapter_records",
   "table:chapter_handshakes",
   "table:chapter_governance_requests",
+  "rpc:list_verified_partner_chapters",
+  // step 1: kept alongside the RPC while the PGRST202/42883 fallback
+  // reads the binding table on databases without list_verified_partner_chapters.
   "table:chapter_union_org_bindings",
   "table:member_kb_articles",
   "rpc:list_intake_triage_owners",
 );
+
+// These reads populate Chapter work's template editor, Forms co-signing and
+// the chapter hub's intake queue. Loading the Coordinator desk must not wait
+// for them. Their own routes still read them; shared rail and unread data
+// stay in the desk plan.
+const COORDINATOR_OFF_ROUTE_RESOURCES = new Set(resources(
+  "table:chapter_task_template_details",
+  "rpc:list_chapter_task_templates",
+  "rpc:list_chapter_task_template_reviewers",
+  "table:member_form_cosigners",
+  "rpc:cosign_invite_preview",
+  ...INTAKE_RESOURCES,
+  "rpc:list_intake_triage_owners",
+));
 
 export const MEMBER_ROUTE_RESOURCES = Object.freeze({
   today: HOME_RESOURCES,
@@ -345,22 +396,28 @@ export const MEMBER_ROUTE_RESOURCES = Object.freeze({
     ...HOME_RESOURCES,
     ...MESSAGE_RESOURCES,
     ...RIGHTS_RESOURCES,
-    ...PRODUCT_RESOURCES,
+    // Search shows no intake report, so it never waits for the two lists.
+    ...PRODUCT_RESOURCES.filter((name) => !INTAKE_RESOURCES.includes(name)),
     ...TASK_RESOURCES,
     ...MEMBER_GUIDE_RESOURCES,
     ...FORM_RESOURCES,
     // buildSearchIndex lists the voluntary recognition rules.
     "table:member_recognition_rules",
     "rpc:get_my_appointments",
+    CASE_TYPE_CATALOG_RESOURCE,
   ],
   // The alternate shell's My chapter figures count upcoming meetings and the
   // chapter's stewards, so a cold hub load reads both rather than show 0.
   hub: [...PRODUCT_RESOURCES, ...MESSAGE_RESOURCES, ...TASK_RESOURCES, ...REWARD_RESOURCES, ...EVENT_RESOURCES, "rpc:get_member_chapter_stewards"],
-  tasks: [...TASK_RESOURCES, ...FORM_RESOURCES, ...MESSAGE_RESOURCES],
+  // My work's Also needs you dates the person's own cases by the earlier of
+  // their step and filing deadlines, and its Try again reads the filing ones
+  // again.
+  tasks: [...TASK_RESOURCES, ...FORM_RESOURCES, ...MESSAGE_RESOURCES, "rpc:get_my_case_ulp_summary", "table:casework_deadlines"],
   // The steward and advisor workload panels name categories the way the
   // organization's applied workload configuration does.
   steward: [...TASK_RESOURCES, ...FORM_RESOURCES, ...MESSAGE_RESOURCES, ...CASE_RESOURCES, ...EVENT_RESOURCES, ...PRODUCT_RESOURCES, WORKLOAD_CONFIGURATION_RESOURCE],
-  coordinator: [...TASK_RESOURCES, ...FORM_RESOURCES, ...MESSAGE_RESOURCES, ...CASE_RESOURCES, ...PRODUCT_RESOURCES],
+  coordinator: [...TASK_RESOURCES, ...FORM_RESOURCES, ...MESSAGE_RESOURCES, ...CASE_RESOURCES, ...PRODUCT_RESOURCES]
+    .filter((resource) => !COORDINATOR_OFF_ROUTE_RESOURCES.has(resource)),
   advisor: [...TASK_RESOURCES, ...PRODUCT_RESOURCES, ...NUMBERS_RESOURCES, WORKLOAD_CONFIGURATION_RESOURCE],
   admin: [...TASK_RESOURCES, ...PRODUCT_RESOURCES, ...NUMBERS_RESOURCES],
   // Campaigns & priorities lists the organization surveys open to the viewer.
@@ -382,8 +439,14 @@ const REQUIRED_MEMBER_RESOURCES = new Set(resources(
   "table:member_guide_messages",
 ));
 
+// These pages use the same steward presence as Home, including when a link
+// opens them before Home has read the roster.
+const STEWARD_PRESENCE_ROUTES = new Set(["appointments", "cases", "messages", "rewards", "rights", "settings", "voice", "voting"]);
+
 function routeResources(view) {
-  return new Set([...SHELL_RESOURCES, ...(MEMBER_ROUTE_RESOURCES[view] ?? [])]);
+  const planned = new Set([...SHELL_RESOURCES, ...(MEMBER_ROUTE_RESOURCES[view] ?? [])]);
+  if (STEWARD_PRESENCE_ROUTES.has(view)) planned.add("rpc:get_member_chapter_stewards");
+  return planned;
 }
 
 export function memberResourcesForRoute(view, { staff = false } = {}) {
@@ -419,7 +482,9 @@ const MUTATION_DOMAINS = Object.freeze({
   setChapterTaskAssignees: "tasks",
   moveChapterTask: "tasks",
   softDeleteChapterTask: "tasks",
+  archiveChapterTask: "tasks",
   restoreChapterTask: "tasks",
+  restoreChapterTaskPart: "tasks",
   createChapterTaskDependency: "tasks",
   deleteChapterTaskDependency: "tasks",
   createChapterTaskSubtask: "tasks",
@@ -435,12 +500,15 @@ const MUTATION_DOMAINS = Object.freeze({
   removeChapterTaskAttachment: "tasks",
   addMemberCaseFile: "cases",
   removeMemberCaseFile: "cases",
+  restoreMemberCaseFile: "cases",
   createMemberCase: "cases",
   updateMemberCase: "cases",
   addCaseUpdate: "cases",
   sendMemberMessage: "messages",
   startMemberConversation: "messages",
   markConversationRead: "messages",
+  markConversationUnread: "messages",
+  markChapterSpaceRead: "hub",
   markBroadcastRead: "messages",
   publishMemberBroadcast: "messages",
   createChapterSpace: "hub",
@@ -452,6 +520,7 @@ const MUTATION_DOMAINS = Object.freeze({
   convertMemberIntake: "hub",
   createChapterDocument: "hub",
   updateChapterDocumentContent: "hub",
+  restoreChapterDocument: "hub",
   saveChapterKnowledgeArticle: "hub",
   retireChapterKnowledgeArticle: "hub",
   createChapterRecord: "hub",
@@ -462,9 +531,12 @@ const MUTATION_DOMAINS = Object.freeze({
   saveFormDraft: "forms",
   submitForm: "forms",
   discardFormDraft: "forms",
+  restoreFormDraft: "forms",
   signMemberForm: "forms",
   addMemberFormFile: "forms",
   removeMemberFormFile: "forms",
+  restoreMemberFormFile: "forms",
+  deleteArchivedMemberFormFile: "forms",
   inviteCosigner: "forms",
   respondToCosign: "forms",
   withdrawCosign: "forms",
@@ -522,7 +594,7 @@ function executeQuery(client, table, calls) {
     return withLoadDeadline(Promise.resolve(query.abortSignal(controller.signal)), 5_000)
       .finally(() => controller.abort());
   }
-  return Promise.resolve(query);
+  return query;
 }
 
 // The registry owns transport state, independently of navigation. Query variants
@@ -571,13 +643,26 @@ export function createMemberSessionLoader(client, user, {
   const listeners = new Set();
   const confirmations = new Map();
   let revision = 0;
+  // Counts invalidations only (not read starts, settles or live rows). A
+  // projection blocked on a superseded read cannot issue the fresh one, so
+  // the route projection flight starts a new pass when this moves.
+  let invalidations = 0;
   let liveSequence = 0;
+  // The order in which reads were asked and answered (noteBlockedChats).
+  let readOrder = 0;
   let projectionStartedAt = null;
   let projectionWatch = null;
   let ballotPublicationWatch = null;
   let ballotPublicationRetries = 0;
   let engagementSnapshotCheckedAt = null;
   let projectedRoles = [];
+  let conversationReadFailure = null;
+  // The routes this session has read in full at least once. A page drawn from
+  // such a read stays through a refresh that gets no answer.
+  // A refused or contradictory conversation read empties the list, so the page
+  // closes and only a good read brings it back.
+  const readRoutes = new Set();
+  let conversationsRead = false;
   const schedule = createQueue(concurrency);
   const currentTime = nowMs == null ? now : () => nowMs;
   if (typeof currentTime !== "function") throw new Error("Member loader clock must be a function");
@@ -656,8 +741,22 @@ export function createMemberSessionLoader(client, user, {
     if (!registry.has(resource)) registry.set(resource, {
       epoch: 0, status: "idle", snapshot: new Map(), failure: null,
       requests: new Map(), live: new Map(), confirmedRows: null, ready: false,
+      whole: null, answers: 0, empty: false,
     });
     return registry.get(resource);
+  };
+  // The last whole answer, and how many came: see `known` below.
+  const noteAnswer = (resource, entry, data, { asked }) => {
+    entry.empty = !isWholeList(resource, data);
+    if (entry.empty) return;
+    entry.whole = data;
+    entry.answers += 1;
+    Object.assign(entry, { asked, answered: ++readOrder });
+    // A whole chat answer replaces the Block overlay immediately. A later
+    // failed refresh may retain this snapshot before the route finishes.
+    if (resource === PRIVATE_CHATS) {
+      for (const id of confirmations.keys()) if (id.startsWith("peer-block-state:")) confirmations.delete(id);
+    }
   };
   const updateStatus = (entry) => {
     const requests = [...entry.requests.values()];
@@ -669,6 +768,8 @@ export function createMemberSessionLoader(client, user, {
     const staff = projectedRoles.some((role) => STAFF_TOOL_ROLES.includes(role));
     return new Set(memberResourcesForRoute(view, { staff }));
   };
+  const unread = ({ entry }) => !entry.ready && entry.snapshot.size === 0 && entry.confirmedRows === null;
+  const routeEntries = (view) => [...resourcesForSessionRoute(view)].map((resource) => ({ resource, entry: entryFor(resource) }));
   // Notifications have read_at rather than updated_at. A delayed INSERT can
   // carry the original unread row after a reconciliation saw it marked read.
   // Browser read_at can precede database created_at under clock skew: taking
@@ -702,6 +803,7 @@ export function createMemberSessionLoader(client, user, {
     const request = { status: "loading", failure: null, promise: null, retried, requestedAt: currentTime(), watch: null };
     entry.requests.set(key, request);
     entry.status = "loading";
+    request.asked = ++readOrder;
     // BUG #6799: the route deadline must follow the read, not the projection
     // pass. Every re-projection restarts projectionStartedAt while joining
     // this same in-flight request, so a render after the first timeout fell
@@ -728,9 +830,14 @@ export function createMemberSessionLoader(client, user, {
           entry.status = entry.ready ? "loaded" : "idle";
           return result;
         }
-        request.failure = result?.error ?? null;
+        // Keep the last usable chat and its retry control. An empty array
+        // really does replace it; a response without a list never does.
+        const missingChats = resource === PRIVATE_CHATS && !result?.error && !isWholeList(resource, result?.data);
+        if (missingChats) entry.empty = true;
+        request.failure = result?.error ?? (missingChats && entry.snapshot.has(key) ? new Error("Private chat list incomplete") : null);
         request.httpStatus = result?.status;
         request.status = request.failure ? "error" : "loaded";
+        entry.missed = request.failure;
         if (request.failure) {
           captureSanitizedDiagnostic({
             kind: "member_session_resource_failure",
@@ -740,12 +847,16 @@ export function createMemberSessionLoader(client, user, {
           });
         }
         if (!request.failure) {
-          entry.snapshot.set(key, withLive(entry, result, startedAt));
-          entry.confirmedRows = null;
+          if (!missingChats) {
+            entry.snapshot.set(key, withLive(entry, result, startedAt));
+            entry.confirmedRows = null;
+          }
+          noteAnswer(resource, entry, result?.data, request);
           entry.ready = true;
           for (const [id, event] of entry.live) if (event.sequence <= startedAt) entry.live.delete(id);
         }
         updateStatus(entry);
+        noteBlockedChats();
         changed();
         return result;
       });
@@ -790,7 +901,38 @@ export function createMemberSessionLoader(client, user, {
       }));
     }
   };
-  const read = async (resource, calls, allowed, retried = false) => {
+  // The first list of blocked people, answered after its short limit.
+  // The page said meanwhile that it does not know the list; a page that knew one
+  // said nothing, so there only its next read may put a post away.
+  const takeLate = (entry, key, request, result) => {
+    // A confirmed block retires older requests. Its own replacement can still
+    // complete a partial list, but only while that very request is current.
+    if (!active() || entry.requests.get(key) !== request) return;
+    const kept = entry.snapshot.get(key)?.data ?? entry.confirmedRows;
+    if (kept && !kept.partial) return;
+    entry.snapshot.set(key, result);
+    entry.confirmedRows = null;
+    noteAnswer("rpc:get_my_channel_blocks", entry, result.data, request);
+    request.failure = null;
+    request.status = "loaded";
+    updateStatus(entry);
+    noteBlockedChats();
+    changed();
+  };
+  // A damaged list of blocked people, which still names some. They are added to
+  // those known; nobody is taken off, nobody gets an office from it, and the read stays failed.
+  const addNamed = (entry, key, request, people) => {
+    if (!active() || entry.requests.get(key) !== request) return;
+    const kept = entry.snapshot.get(key);
+    const known = kept?.data ?? entry.confirmedRows;
+    const added = people.filter((person) => !known?.people?.includes(person));
+    if (!added.length) return;
+    const data = { official: [], ...known, people: [...(known?.people ?? []), ...added], partial: true };
+    if (kept) entry.snapshot.set(key, { ...kept, data });
+    else entry.confirmedRows = data;
+    changed();
+  };
+  const read = async (resource, calls, allowed, deadline = Infinity, retried = false) => {
     if (!active()) return { data: null, error: null };
     const entry = entryFor(resource);
     const key = stableKey(resource, calls);
@@ -802,18 +944,33 @@ export function createMemberSessionLoader(client, user, {
     // initiate its requests or inherit its errors.
     if (!allowed.has(resource)) return snapshot()
       ? { ...snapshot(), refreshFailure: entry.failure, freshness: "retained" }
-      : { data: resource.startsWith("rpc:") ? null : [], error: null };
+      // A list of blocked people that was asked for and never came is not "nobody".
+      : { data: resource.startsWith("rpc:") ? null : [], error: null, freshness: "unasked", ...(CHANNEL_BLOCK_READS.includes(resource) && entry.missed && { refreshFailure: entry.missed }) };
     let request = entry.requests.get(key);
     if (!request) {
-      request = startRequest(resource, key, () => schedule(() => !active() ? { data: null, error: null } : resource.startsWith("table:")
-        ? executeQuery(client, resource.slice(6), calls)
-        : client.rpc(resource.slice(4), calls[0][1][0] ?? undefined)), retried);
+      request = startRequest(resource, key, () => schedule(() => {
+        if (!active()) return { data: null, error: null };
+        if (resource === "rpc:get_my_channel_blocks") return askChannelBlocks(client, (late) => takeLate(entry, key, request, late), (people) => addNamed(entry, key, request, people));
+        const query = resource.startsWith("table:")
+          ? executeQuery(client, resource.slice(6), calls)
+          : client.rpc(resource.slice(4), calls[0][1][0] ?? undefined);
+        if (!INTAKE_RESOURCES.includes(resource)) return query;
+        // A read that left the queue late, or replaced an invalidated
+        // one, may find the shared time spent. That is not a failure: it gets a
+        // useful time of its own, and the page counts its wait from here.
+        request.requestedAt = currentTime();
+        const least = Math.min(INTAKE_READ_LEAST_MS, loadDeadlineMs * 0.4);
+        const controller = new AbortController();
+        const work = query.abortSignal ? query.abortSignal(controller.signal) : query;
+        return withLoadDeadline(Promise.resolve(work), Math.max(1, least, deadline - Date.now()))
+          .finally(() => controller.abort());
+      }), retried);
     }
     await request.promise;
     if (!active()) return { data: null, error: null };
     // If invalidated during the read, join the new epoch (one attempt per
     // query variant); never hand an older response to a projection.
-    if (entry.requests.get(key) !== request) return read(resource, calls, allowed);
+    if (entry.requests.get(key) !== request) return read(resource, calls, allowed, deadline);
     // A schema-compatibility probe (eventSchemaCompatibility.js) answers this
     // failure with its own retry. Withdrawing it keeps a recovered probe from
     // surfacing as a route refresh failure ("Load failed") while the retry's
@@ -824,8 +981,9 @@ export function createMemberSessionLoader(client, user, {
       updateStatus(entry);
     };
     if (snapshot()) {
-      const retained = { ...snapshot(), refreshFailure: request.failure, freshness: request.failure ? "retained" : "fresh" };
-      // A failed refresh that kept earlier rows can be
+      const retained = { ...snapshot(), refreshFailure: request.failure, freshness: request.failure ? "retained" : "fresh",
+        ...(request.failure && { status: request.httpStatus }) };
+      // Tooling ledger 261: a failed refresh that kept earlier rows can be
       // withdrawn too (the member's own task assignments), as a first failure can.
       if (request.failure) Object.defineProperty(retained, "withdraw", { value: withdraw });
       return retained;
@@ -838,18 +996,25 @@ export function createMemberSessionLoader(client, user, {
     Object.defineProperty(failed, "retry", { value: () => {
       if (entry.requests.get(key) === request && request.failure && !request.retried) {
         entry.requests.delete(key);
-        return read(resource, calls, allowed, true);
+        return read(resource, calls, allowed, deadline, true);
       }
-      return read(resource, calls, allowed);
+      return read(resource, calls, allowed, deadline);
     } });
     Object.defineProperty(failed, "withdraw", { value: withdraw });
     return failed;
   };
   const invalidateResources = (names) => {
     if (!active()) return;
-    for (const resource of new Set(names)) {
+    invalidations += 1;
+    const invalidated = new Set(names);
+    // The report and its case link are one read, including the legacy probe.
+    if (INTAKE_RESOURCES.some(name => invalidated.has(name))) {
+      for (const name of INTAKE_RESOURCES) invalidated.add(name);
+    }
+    for (const resource of invalidated) {
       const entry = entryFor(resource);
       entry.epoch += 1;
+      if (INTAKE_RESOURCES.includes(resource)) entry.snapshot.clear();
       // Skipped resources have no request to invalidate. Their known-empty
       // readiness belongs to this identity; the next projection still
       // evaluates role/row predicates and starts any newly needed read.
@@ -865,7 +1030,34 @@ export function createMemberSessionLoader(client, user, {
     return entry.status === "loaded" && entry.snapshot.size > 0 && entry.requests.size > 0
       && [...entry.requests.values()].every(request => request.status === "loaded");
   });
+  // Which blocked chats a whole list of blocked people stands for, noted once. The list
+  // names people and the chats do not, so only a chat blocked since then shows that somebody is
+  // missing from a list that is kept because its newest read failed. Chats asked for after the
+  // list came, or more blocks than it has people, prove nothing: then it stands for none of them.
+  const noteBlockedChats = () => {
+    const [list, chats] = [CHANNEL_BLOCK_READS[0], PRIVATE_CHATS].map((resource) => registry.get(resource));
+    if (!list?.answers || !chats?.whole || chats.status === "loading") return;
+    const blocked = chats.asked < list.answered ? chats.whole.conversations.filter((chat) => chat?.state === "blocked_by_viewer").map((chat) => chat.id) : [];
+    for (const [key, { data, ...rest }] of list.snapshot) {
+      if (data && !data.partial && !data.chats) list.snapshot.set(key, { ...rest, data: { ...data, chats: blocked.length <= data.people.length ? blocked : [] } });
+    }
+  };
   const load = async (allowed) => {
+    // Voting/My Reports need steward metadata but do not request counts.
+    // Only a route that plans both reads can require complete summaries.
+    const ownConversationsRequired = allowed.has("table:member_conversations")
+      && allowed.has("table:member_conversation_summaries");
+    const channelReadDeadline = Date.now() + (loadDeadlineMs > 0 ? loadDeadlineMs : SHELL_LOAD_DEADLINE_MS);
+    // Leave time to commit the empty list and close triage before the route
+    // times out. The report, case-link probe and legacy fallback share a clock.
+    const intakeDeadline = channelReadDeadline - Math.min(1_000, loadDeadlineMs / 4);
+    const readForRoute = (resource, calls, scope) => read(resource, calls, scope, intakeDeadline);
+    const conversationReadBudget = () => Math.max(0, channelReadDeadline - Date.now());
+    let recountDeadline = null;
+    const channelReadBudget = () => {
+      recountDeadline ??= Math.min(Date.now() + 2000, channelReadDeadline - 250);
+      return Math.max(0, recountDeadline - Date.now());
+    };
     projectionStartedAt = currentTime();
     armProjectionWatch();
     issueBootstrap(allowed);
@@ -881,7 +1073,15 @@ export function createMemberSessionLoader(client, user, {
           let projection;
           let failure;
           try {
-            projection = await loadMemberApp(scopedClient(allowed, read, client.auth), user, { nowMs: currentTime(), queryNowMs });
+            projection = await loadMemberApp(scopedClient(allowed, readForRoute, client.auth), user, {
+              nowMs: currentTime(), queryNowMs, channelReadBudget, conversationReadBudget,
+              ownConversationsRequired,
+              conversationDiscoveryRequired: allowed.has("table:member_conversations"),
+              conversationCountConfirmed: id => {
+                const confirmation = confirmations.get(`conversation-count:${id}`);
+                return Boolean(confirmation && !hasAuthority(confirmation));
+              },
+            });
           } catch (error) { failure = error; }
           if (!active()) return null;
           if (before !== revision && !failure) continue;
@@ -896,7 +1096,25 @@ export function createMemberSessionLoader(client, user, {
               if (entry.status === "loaded" || !REQUIRED_MEMBER_RESOURCES.has(resource)) entry.ready = true;
             }
           }
-          if (failure) throw failure;
+          if (failure) {
+            if (ownConversationsRequired && (["Conversations", "Conversation summaries"].includes(failure.label)
+              || failure.name === "TimeoutError")) {
+              const unanswered = failure.unanswered === true || failure.name === "TimeoutError";
+              if (!unanswered) { readRoutes.clear(); conversationsRead = false; }
+              if (conversationReadFailure?.message !== failure.message || conversationReadFailure.unanswered !== unanswered) {
+                conversationReadFailure = { message: failure.message, unanswered };
+                changed();
+              }
+            }
+            throw failure;
+          }
+          if (ownConversationsRequired) {
+            conversationsRead = true;
+            if (conversationReadFailure) {
+              conversationReadFailure = null;
+              changed();
+            }
+          }
           if (before !== revision) continue;
           // Retained rows are usable content, never proof of a fresh read. Each
           // confirmation belongs to this session and expires only after all its
@@ -904,6 +1122,12 @@ export function createMemberSessionLoader(client, user, {
           for (const [id, confirmation] of confirmations) {
             if (hasAuthority(confirmation)) confirmations.delete(id);
             else for (const apply of confirmation.writes) projection = apply(projection);
+          }
+          // No content used to hide every chat. Keep that protection for
+          // unconfirmed chats; only a blocked row needs to stay for recovery.
+          if (registry.get(PRIVATE_CHATS)?.empty && projection.peerContact?.conversations?.length) {
+            const conversations = projection.peerContact.conversations.filter((chat) => chat.state === "blocked_by_viewer");
+            projection = { ...projection, peerContact: { ...projection.peerContact, conversations } };
           }
           const nextProjection = { ...projection, resourceRefreshFailures: [...registry].flatMap(([resource, entry]) =>
             entry.failure ? [{ resource, retained: entry.snapshot.size > 0 || entry.confirmedRows !== null, message: entry.failure.message }] : []) };
@@ -937,6 +1161,15 @@ export function createMemberSessionLoader(client, user, {
       registry.clear(); listeners.clear(); confirmations.clear();
     },
     get revision() { return revision; },
+    get invalidations() { return invalidations; },
+    // The conversations on screen are the last good read's, because the newest
+    // read got no answer: their unread counts are not known to be complete.
+    get conversationsStale() { return conversationsRead && conversationReadFailure !== null; },
+    // A route projection request that joins the running pass restarts the
+    // projection clock, as the new pass it no longer starts used to. The
+    // route still times out after the deadline with no registry progress,
+    // not merely because its one pass has run that long.
+    noteProjectionRequest() { if (active()) projectionStartedAt = currentTime(); },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     inspect() {
       return new Map([...registry].map(([resource, entry]) => [resource, {
@@ -944,10 +1177,13 @@ export function createMemberSessionLoader(client, user, {
       }]));
     },
     stateForRoute(view) {
-      const resources = [...resourcesForSessionRoute(view)].map((resource) => ({ resource, entry: entryFor(resource) }));
-      const missing = resources.filter(({ entry }) => !entry.ready && entry.snapshot.size === 0 && entry.confirmedRows === null);
+      const resources = routeEntries(view);
+      const missing = resources.filter(unread);
       const error = missing.find(({ resource, entry }) => REQUIRED_MEMBER_RESOURCES.has(resource) && entry.status === "error");
-      const refreshFailure = resources.find(({ entry }) => (entry.snapshot.size > 0 || entry.confirmedRows !== null) && entry.failure);
+      // Channels report an unknown list themselves. A retained list alone
+      // does not mean the whole route failed to reload.
+      const refreshFailure = resources.find(({ resource, entry }) => !CHANNEL_BLOCK_READS.includes(resource)
+        && (entry.snapshot.size > 0 || entry.confirmedRows !== null) && entry.failure);
       const loading = missing.some(({ entry }) => ["idle", "loading"].includes(entry.status));
       const now = currentTime();
       // A route read that has been in flight past the deadline keeps the route
@@ -957,6 +1193,19 @@ export function createMemberSessionLoader(client, user, {
         .some((request) => request.status === "loading" && now - request.requestedAt >= loadDeadlineMs));
       const timedOut = loading && (readStalled
         || (projectionStartedAt != null && now - projectionStartedAt >= loadDeadlineMs));
+      const conversationsFailed = conversationReadFailure
+        && resources.some(({ resource }) => resource === "table:member_conversations")
+        && resources.some(({ resource }) => resource === "table:member_conversation_summaries");
+      // A page already drawn keeps its windows and what is typed in them. That
+      // covers a read that got no answer, and one the route needs only since a
+      // role was added while it was open: neither is a first load.
+      if (readRoutes.has(view) && !error) {
+        return { status: "loaded", error: "", refreshError: (conversationsFailed && conversationReadFailure.message)
+          || refreshFailure?.entry.failure?.message || (timedOut ? "Request timed out" : "") };
+      }
+      if (conversationsFailed && (!loading || timedOut)) {
+        return { status: "error", error: conversationReadFailure.message, refreshError: "" };
+      }
       return { status: timedOut || error ? "error" : loading ? "loading" : "loaded",
         error: timedOut ? "Request timed out" : error?.entry.failure?.message ?? "",
         refreshError: refreshFailure?.entry.failure?.message ?? "" };
@@ -990,6 +1239,15 @@ export function createMemberSessionLoader(client, user, {
         writes: [...(previous?.writes ?? []), apply],
       });
       changed();
+    },
+    // What is known of one list: its last whole answer, or the rows a confirmed
+    // write left; how many whole answers came; whether the newest read brought none, and
+    // whether it came without content, so that the chats it held are put away (see `load`).
+    known(resource) {
+      const entry = entryFor(resource);
+      const [snapshot] = [...entry.snapshot.values()].slice(-1);
+      return { data: snapshot?.data ?? entry.confirmedRows ?? entry.whole, answers: entry.answers,
+        failed: entry.status === "error" || (entry.status === "loaded" && entry.empty), empty: entry.empty };
     },
     confirmRows,
     confirmRightsProgress(lessonId, completedSteps) {
@@ -1025,7 +1283,7 @@ export function createMemberSessionLoader(client, user, {
       if (force) invalidateResources([...allowed, ...SHARED_MUTATION_RESOURCES]);
       // The engagement snapshot lists the surveys open now; a survey that
       // opens on schedule after it was cached would otherwise stay missing
-      // until something invalidates it (gate r3s1 on #8260). A route that
+      // until something invalidates it (#8260). A route that
       // plans it reads it again once it is older than its bound.
       if (allowed.has(ENGAGEMENT_SNAPSHOT_RESOURCE)) {
         const checked = currentTime();
@@ -1039,8 +1297,9 @@ export function createMemberSessionLoader(client, user, {
       // projection. Complete the staff-only task slice before returning in
       // that case; a plain member keeps the smaller loading gate.
       const established = resourcesForSessionRoute(view);
-      if ([...established].some((resource) => !allowed.has(resource))) return load(established);
-      return projection;
+      const complete = [...established].some((resource) => !allowed.has(resource)) ? await load(established) : projection;
+      if (complete && !routeEntries(view).some(unread)) readRoutes.add(view);
+      return complete;
     },
     async reconcileRealtime() {
       const names = ["table:member_notifications", "table:chapter_task_messages"];

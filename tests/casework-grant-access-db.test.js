@@ -180,7 +180,7 @@ live("granting explicit access to a restricted case (disposable database)", () =
       [id.restrictedCase, id.member, id.org, chapter, id.coordinator],
     );
 
-    //  re-final: committed data gives every steward grant its migration
+    // Committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -280,23 +280,37 @@ live("granting explicit access to a restricted case (disposable database)", () =
     expect(await grantsFor(chapterless)).toEqual([]);
   });
 
-  // When the case member's profile chapter belongs to
-  // another organization, a grantee active only in the case organization
-  // cannot reach the member.
-  it("refuses a grant when the grantee is not active in the organization of the member's profile chapter", async () => {
+  // #16112 (20261221067202) on top of #3925: a coordinator active in the
+  // case's own organization who covers the case can be granted access and open
+  // it even while the member has another organization's chapter open. A
+  // grantee whose own open chapter is in that other organization with no
+  // coordinator role there cannot reach the case and is still refused.
+  it("allows a case-chapter coordinator while the member has another organization open, and refuses a grantee active outside the case organization without a coordinator role there", async () => {
     const otherOrg = randomUUID();
     const otherChapter = `case-grant-other-${otherOrg}`;
     await asOwner("insert into public.organizations(id,slug,name,created_by) values($1,$2,$2,$3)", [otherOrg, `case-grant-other-${otherOrg}`, id.coordinator]);
     await asOwner("insert into public.chapters(id,name,slug,organization_id,is_default,order_index) values($1,$1,$1,$2,false,9905)", [otherChapter, otherOrg]);
+    await asOwner("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')", [otherOrg, id.colleague]);
+    await asOwner("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [id.colleague, otherChapter]);
     const grantsBefore = await grantsFor(id.colleague);
-    await asOwner("update public.member_profiles set chapter_id = $2 where id = $1", [id.member, otherChapter]);
+    await asOwner("savepoint other_org_profile");
     try {
+      await asOwner("update public.member_profiles set chapter_id = $2 where id = $1", [id.member, otherChapter]);
+      // Grantee has the other organization open with no coordinator role there -> refused.
+      await asOwner("update public.member_profiles set chapter_id = $2 where id = $1", [id.colleague, otherChapter]);
       await act(id.coordinator, id.coordinatorSession);
       expect(await attempt("select public.casework_grant_access($1, $2, $3)", [id.restrictedCase, id.colleague, "Preparing the step 3 meeting"]))
         .toMatchObject({ ok: false, code: "22023", detail: REACH_TOKEN });
       expect(await grantsFor(id.colleague)).toEqual(grantsBefore);
+      // Grantee back on the case's own chapter -> accepted and opens the case.
+      await asOwner("update public.member_profiles set chapter_id = $2 where id = $1", [id.colleague, chapter]);
+      await act(id.coordinator, id.coordinatorSession);
+      const granted = await attempt("select (g).grantee_user_id from public.casework_grant_access($1, $2, $3) g", [id.restrictedCase, id.colleague, "Preparing the step 3 meeting"]);
+      expect(granted.ok, granted.message).toBe(true);
+      expect(await visibleCases(id.colleague, id.colleagueSession)).toBe(1);
     } finally {
-      await asOwner("update public.member_profiles set chapter_id = $2 where id = $1", [id.member, chapter]);
+      await asOwner("rollback to savepoint other_org_profile");
+      await asOwner("release savepoint other_org_profile");
     }
   });
 

@@ -10,6 +10,8 @@ const reactRequire = createRequire(import.meta.resolve("@vitejs/plugin-react"));
 const { parse } = createRequire(reactRequire.resolve("@babel/core"))("@babel/parser");
 const contract = JSON.parse(readFileSync("config/route-style-owned-subjects.json", "utf8"));
 const forward = { BusyButton: "button", BusyInput: "input", BusySelect: "select", BusyTextarea: "textarea", BusyFieldset: "fieldset" };
+// SpokenMessage draws what its `as` names; without one a p, or a div once its default changes (#17086).
+const spokenTags = (element) => element.attributes.find((item) => item.type === "JSXAttribute" && item.name.name === "as")?.value?.value ?? ["p", "div"];
 const files = new Map();
 function visit(node, callback) {
   if (!node || typeof node !== "object") return;
@@ -81,7 +83,7 @@ function inspectSubjects(node, ctx, types, seen = new Set(), classes = new Set()
       if (value.type === "CallExpression" && value.callee.type === "Identifier" && /^render[A-Z]/.test(value.callee.name) && !ctx.locals.has(value.callee.name)) throw new Error("Injected renderer in owned root");
     }
     if (child.type !== "JSXOpeningElement") return;
-    const name = child.name.name, tag = forward[name] ?? name;
+    const name = child.name.name, spoken = name === "SpokenMessage", tag = spoken ? spokenTags(child) : forward[name] ?? name;
     if ((Array.isArray(tag) ? tag : [tag]).some((value) => types.includes(value))) {
       const attr = child.attributes.find((item) => item.type === "JSXAttribute" && item.name.name === "className");
       if (!marked(attr?.value)) throw new Error(`Unowned ${name} at line ${child.loc.start.line}`);
@@ -89,7 +91,7 @@ function inspectSubjects(node, ctx, types, seen = new Set(), classes = new Set()
       attr.value.value.split(/\s+/).filter(Boolean).forEach((name) => classes.add(name));
       count += 1;
     }
-    if (name && (/^[a-z]/.test(name) || name in forward || ctx.icons.has(name) || name === "Fragment")) return;
+    if (name && (/^[a-z]/.test(name) || spoken || name in forward || ctx.icons.has(name) || name === "Fragment")) return;
     if (ctx.ambiguous.has(name)) throw new Error(`Ambiguous local renderer ${name}`);
     if (ctx.locals.has(name) && !seen.has(name)) {
       seen.add(name);
@@ -118,15 +120,88 @@ describe("closed Tasks/Kanban subject ownership", () => {
       if (rendersMarker) renderers.push(path);
     }
     expect(renderers.sort()).toEqual(contract.renderers);
-    expect(markerSites).toBe(162);
+    expect(markerSites).toBe(163);
     expect(contract.subjects).toHaveLength(108);
     expect(ROUTE_STYLE_PREFIXES.some((prefix) => contract.marker.startsWith(`${prefix}-`) || contract.marker.startsWith(`${prefix}__`))).toBe(false);
   });
 
   it("pins the complete source declaration and byte inventories of the two ownership families", () => {
     const sheets = readRouteStyles(process.cwd());
-    // Exact declaration and byte counts for the public Tasks and Kanban route sheets.
-    for (const [name, bytes, declarations] of [["tasks", 19540, 330], ["kan", 9984, 282]]) {
+    // Tooling ledger 616 deleted the dormant dark board (55 declarations under
+    // .tasks-screen[data-work-theme="union-ground-dark"]); with that rival gone the
+    // split also carries the field-note text colour (one declaration), so tasks
+    // went from 16,166 bytes and 287 declarations to 14,628 and 233. Tooling
+    // ledger 636 then deleted the never-set board theme carrier (14 rules on 18
+    // selectors under .tasks-screen[data-work-theme]). They stayed critical, so
+    // scripts/lib/route-styles.mjs kept every equal-specificity rule they could
+    // reorder critical too; with them gone the split carries more of the light
+    // board: tasks 17,357 bytes and 281 declarations, kan 9,703 and 276 (from
+    // 4,470 and 119). Record #9891 rewrote a TaskModal.jsx comment that named
+    // a "toast"; that word was the only thing co-matching two rules with the
+    // critical toast rules, so .kan-watch[aria-checked="true"] .kan-watch__thumb
+    // and .kan-subtasks__toggle.is-done now split into kan: 9,830 and 278. Its
+    // dismiss control's cursor declaration splits there too: 9,877 and 279.
+    // Record #9990 moved the Timeline month heading from h2 to h3 under the
+    // open tab's title; as an h2 its desktop rule co-matched a critical rule,
+    // as an h3 it splits into tasks: 17,448 and 282. Fern's later stylesheet
+    // causes the splitter to keep the Calendar add-date background and two
+    // focus-ring declarations critical to preserve their cascade order.
+    // Fern Work overrides the lanes, quiet cards and the task panel in a
+    // later sheet. The splitter keeps another 29 declarations critical to
+    // preserve their order against that sheet.
+    // #11120 uses the Kanban pill for the task-part archive controls. The
+    // closed subject list admits that class under the records list.
+    // The two growing deadline date tracks add 42 bytes to the Tasks sheet.
+    // #12790 area 2 (the Timeline: a 300 px task column, two-line titles, one-line
+    // keys and chips, bars that mark the month's edge) adds 260 bytes and 3
+    // declarations to it; its other rules stay critical.
+    // #12790 area 6 (the List: a one-line key, a title with no grey box and two
+    // lines) adds 112 bytes and 2 declarations to the Kanban sheet.
+    // #12790 area 7 (Field notes: two-line titles, wrapping key and date lines)
+    // adds 157 bytes and 3 declarations to the Tasks sheet.
+    // #13121 (#12849 area 2, Work > Report: the Archived button as a chip, the
+    // report totals on the soft card line) leaves 53 bytes and 1 declaration
+    // fewer in the Tasks sheet: 17,425 and 284. Ledger 1259.
+    // #13072 (tasks board: the right edge fades while more lanes follow)
+    // adds 184 bytes and 2 declarations to the Kanban sheet: 9,251 and 260.
+    // #12856 (Work > Report: people rows take the shared three-column row with
+    // a bar) drops the person-row rule: 77 bytes and 1 declaration fewer in
+    // the Tasks sheet: 17,348 and 283.
+    // Record 12826 (U07-144): list rows are no longer tinted by status, so the
+    // five .kan-listrow--<status> rules are gone: 293 bytes and 5
+    // declarations fewer in the Kanban sheet: 8,958 and 255.
+    // Record 12826 (U05-66): an overdue row's date is no longer painted red;
+    // dropping its selector leaves 93 bytes fewer in the Tasks sheet: 17,255.
+    // #13411 (efcef5b322, field notes end at their own notes) adds a Fern
+    // Work rule on the field-notes workspace; the splitter keeps the
+    // .tasks-field-note--mine justify-self rule critical to preserve its order
+    // against that later sheet: 121 bytes and 1 declaration fewer in the Tasks
+    // sheet: 17,134 and 282. Ledger, shared red tests #8477.
+    // Ledger 1625 defers feature sheets to their renderers. Their later
+    // cascade keeps the Timeline track's position: relative declaration in
+    // the critical sheet: 92 bytes and one declaration fewer in Tasks.
+    // #13649 adds the Conversation Items late sheet; the cascade guard keeps
+    // two interacting hover/subtask rules critical: Kanban is 8,836/253.
+    // #13177: release-time controls keep another 162 bytes and 6 declarations critical.
+    // #14596 (Dec 18, 2026) retires the Case Board's own case card, and with it
+    // casedesk.css's .ugalt .ug-cd-notes time { display: block }. That later
+    // rule kept the deadline row's date display declaration
+    // (.tasks-work-row > time) critical; it now splits into Tasks: 24 bytes
+    // and 1 declaration more, 17,066 and 282.
+    // #15410 (Dec 22, 2026): the desktop field-note and packet footer buttons
+    // dim while blocked, natively or with a stated reason ([data-blocked-reason]):
+    // 454 bytes and 2 declarations more in Tasks, 17,520 and 284.
+    // #15410 follow-up list (Dec 22, 2026): a dependency row the host cannot
+    // open is plain text with a default cursor: 42 bytes and 1 declaration
+    // more in Kanban, 8,716 and 248.
+    // #15788 (Dec 24, 2026): the zoomed-phone sheets, which load last and only
+    // below 320 px, answer some Tasks rules, so the splitter keeps those rules
+    // critical to preserve the order: 59 bytes and 4 declarations fewer in Tasks.
+    // The same tier's rules for windows (the calendar's entry form and the
+    // done notice) do so for 154 bytes and 1 declaration more, and its
+    // rows that wrap for 345 bytes and 3 declarations more.
+    // With this edition's own sheets after the catch-up: Tasks 17,923 and 305, Kanban 8,879 and 252.
+    for (const [name, bytes, declarations] of [["tasks", 17923, 305], ["kan", 8879, 252]]) {
       let count = 0;
       postcss.parse(sheets[name]).walkDecls(() => { count += 1; });
       expect(Buffer.byteLength(sheets[name]), name).toBe(bytes);

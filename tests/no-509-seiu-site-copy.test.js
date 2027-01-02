@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-// Owner directive, 2026-10-01: the deployed site carries no "509", "SEIU 509"
+// The deployed site carries no "509", "SEIU 509"
 // or "SEIU" reference (legal and contract documents excepted). Two surfaces
 // carry all user-visible copy outside component code: every English and
 // Spanish string in the i18n catalogue, and the static text files Vite copies
@@ -64,7 +64,6 @@ describe("no 509 or SEIU reference in site copy", () => {
   it("keeps every deployed public text file free of them", () => {
     const files = deployedPublicTextFiles();
     for (const required of [
-      "public/404.html",
       "public/offline.html",
       "public/manifest.webmanifest",
       "public/robots.txt",

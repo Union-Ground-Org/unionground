@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #9279: C300's ead7d29d submit_weekly_poll_question probe, with strict
+// #9279: a submit_weekly_poll_question probe, with strict
 // whole-response/row assertions and a complete departure from the old chapter.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
@@ -26,7 +26,7 @@ live("weekly questions stay in the selected chapter (#9279)", () => {
   )).rows.map(({ row }) => row);
   const byId = (snapshot, id) => snapshot.find((row) => row.id === id);
 
-  // C300's real-role/savepoint wrapper: no result/error field is normalized.
+  // A real-role/savepoint wrapper: no result/error field is normalized.
   async function act(body = INITIAL, options = OPTIONS, { user = member, aal = "aal2" } = {}) {
     await db.query("savepoint rpc");
     try {
@@ -137,7 +137,7 @@ live("weekly questions stay in the selected chapter (#9279)", () => {
       const before = await rows();
       await move(depart);
       const moved = await act(EDITED);
-      // This is the C300 reproduction: Main returns oldId, created=false (or
+      // This is the reproduction: Main returns oldId, created=false (or
       // refuses the old reserved/published question) instead of inserting here.
       expect(moved).toEqual({ ok: true, value: { id: expect.any(String), created: true } });
       expect(moved.value.id).not.toBe(oldId);

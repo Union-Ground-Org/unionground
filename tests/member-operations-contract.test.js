@@ -63,8 +63,8 @@ describe("member operations browser contract", () => {
     expect(workspace.state).toBe("ready");
     expect(workspace.directory.items).toHaveLength(2);
     expect(workspace.directory.items[1].version).toBe(3);
-    expect(workspace.campaigns[0]).toMatchObject({ state: "draft", steps: [{ delayDays: 2, locale: "es" }] });
-    expect(workspace.imports[0]).toMatchObject({ kind: "member", state: "uploaded", errorCount: 4 });
+    expect(workspace.campaigns[0]).toMatchObject({ state: null, steps: [{ delayDays: 2, locale: "es" }] });
+    expect(workspace.imports[0]).toMatchObject({ kind: null, state: null, errorCount: 4 });
     expect(normalizeMemberOperationsWorkspace({ state: "ready", organizationId: "other" }, admin).state).toBe("unauthorized");
   });
 
@@ -104,7 +104,11 @@ describe("member operations browser contract", () => {
     await adapter.listImports(admin);
     await adapter.validateImport(admin, "batch-1");
     await adapter.commitImport(admin, "batch-1");
-    await adapter.discardImport(admin, "batch-1");
+    await adapter.archiveImport(admin, "batch-1");
+    await adapter.listArchivedImports(admin);
+    await adapter.restoreImport(admin, { id: "batch-1", archivedAt: "2026-12-03T17:00:00Z" });
+    await adapter.findImportBatch(admin, "11111111-1111-4111-8111-111111111111");
+    expect(client.rpc).toHaveBeenCalledWith(MEMBER_OPERATIONS_RPCS.findImportBatch, { p_idempotency_key: "11111111-1111-4111-8111-111111111111" });
     expect(client.rpc.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(
       Object.values(MEMBER_OPERATIONS_RPCS).filter((name) => ![
         MEMBER_OPERATIONS_RPCS.welcomeWorkspace,
@@ -120,6 +124,19 @@ describe("member operations browser contract", () => {
     expect(client.rpc).toHaveBeenCalledWith(MEMBER_OPERATIONS_RPCS.stageImport, expect.objectContaining({
       p_mapping: {}, p_rows: [],
     }));
+  });
+
+  it("refuses archive calls without verified admin access and never falls back to destructive discard", async () => {
+    const client = { rpc: vi.fn().mockResolvedValue({ error: { code: "PGRST202" } }) };
+    const adapter = createMemberOperationsAdapter(client, { randomUUID: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
+    const unverified = { ...admin, mfaSatisfied: false };
+    const batch = { id: "batch-1", archivedAt: "2026-12-03T17:00:00Z" };
+    await expect(adapter.archiveImport(unverified, batch.id)).rejects.toMatchObject({ code: "42501" });
+    await expect(adapter.listArchivedImports(unverified)).rejects.toMatchObject({ code: "42501" });
+    await expect(adapter.restoreImport(unverified, batch)).rejects.toMatchObject({ code: "42501" });
+    expect(client.rpc).not.toHaveBeenCalled();
+    await expect(adapter.archiveImport(admin, batch.id)).rejects.toMatchObject({ code: "PGRST202" });
+    expect(client.rpc.mock.calls.map(([name]) => name)).toEqual(["archive_member_operations_import"]);
   });
 
   it("returns a noncommitted import result so the UI can refresh row errors", async () => {
@@ -150,10 +167,22 @@ describe("member operations browser contract", () => {
   });
 
   it("rejects incomplete, duplicate, and unsupported import mappings before upload", () => {
-    expect(validateMemberOperationsMapping("member", { source: "email", team: "department" })).toEqual({ valid: true, errors: [] });
-    expect(validateMemberOperationsMapping("member", { first: "email", second: "email" })).toMatchObject({ valid: false });
-    expect(validateMemberOperationsMapping("member", { source: "department" }).errors.join(" ")).toMatch(/member id or email/i);
-    expect(validateMemberOperationsMapping("grievance", { who: "member_email", chapter: "chapter_id" }).errors.join(" ")).toMatch(/reference, title/i);
-    expect(validateMemberOperationsMapping("grievance", { who: "member_email", chapter: "chapter_id", ref: "reference", title: "title", secret: "role" }).errors.join(" ")).toMatch(/unsupported/i);
+    // #9529: the reasons are codes with the field ids, named in the reader's
+    // language on the page, never sentences built from stored field keys.
+    expect(validateMemberOperationsMapping("member", { source: "email", team: "department" })).toMatchObject({ valid: true, errors: [] });
+    expect(validateMemberOperationsMapping("member", { first: "email", second: "email" }).errors).toEqual([{ code: "duplicateField" }]);
+    expect(validateMemberOperationsMapping("member", { source: "department" }).errors).toEqual([{ code: "identity", fields: ["member_id", "email"] }]);
+    expect(validateMemberOperationsMapping("grievance", { who: "member_email", chapter: "chapter_id" }).errors)
+      .toEqual([{ code: "grievanceRequired", fields: ["reference", "title"] }]);
+    expect(validateMemberOperationsMapping("grievance", { who: "member_email", chapter: "chapter_id", ref: "reference", title: "title", secret: "role" }).errors)
+      .toEqual([{ code: "unsupportedField" }]);
+    expect(validateMemberOperationsMapping("payroll", { source: "email" }).errors).toEqual([{ code: "unsupportedKind" }]);
+  });
+
+  // #12313: an import type is looked up as the table's own key, so a
+  // name an object inherits ("toString", "constructor") is an unsupported type,
+  // not a TypeError.
+  it.each(["toString", "constructor", "__proto__", "hasOwnProperty"])("treats the inherited name %s as an unsupported import type", (kind) => {
+    expect(validateMemberOperationsMapping(kind, { source: "email" })).toMatchObject({ valid: false, errors: [{ code: "unsupportedKind" }] });
   });
 });

@@ -85,7 +85,7 @@ it('replaces cached dates when the language changes and keeps the visible Contac
   const element = (lang) => <LanguageProvider lang={lang}><MessagesView data={snapshot} desktop onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} /></LanguageProvider>;
   const view = render(element('en'));
   expect(document.querySelector('.inbox-row time')).toHaveTextContent('Nov');
-  expect(screen.getByRole('button', { name: 'Contacts 1 (pending)' })).toHaveTextContent('Contacts 1 (pending)');
+  expect(screen.getByRole('button', { name: 'Contacts, 1 request' })).toHaveTextContent('Contacts, 1 request');
   view.rerender(element('es'));
   expect(document.querySelector('.inbox-row time')).toHaveTextContent('nov');
   expect(document.querySelector('.inbox-row time')).not.toHaveTextContent('Nov');

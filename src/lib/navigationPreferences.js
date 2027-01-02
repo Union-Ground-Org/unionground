@@ -1,4 +1,5 @@
-import { RAIL_EXTRA_ITEMS } from "../components/BottomNav.jsx";
+import { RAIL_EXTRA_ITEMS } from "./railItems.js";
+import { FIND_STEWARD_ID, FIND_STEWARD_PATH } from "./homeStewardShortcut.js";
 
 const rewards = RAIL_EXTRA_ITEMS.find((item) => item.key === "rewards");
 const appointments = RAIL_EXTRA_ITEMS.find((item) => item.key === "appointments");
@@ -6,13 +7,13 @@ const forms = RAIL_EXTRA_ITEMS.find((item) => item.key === "forms");
 const workload = RAIL_EXTRA_ITEMS.find((item) => item.key === "workload");
 
 // Pinned shortcuts and the command palette name each place as the desktop
-// rail does, so one place has one name (#9527, B-32 and B-36): Voting, not
-// Voice; Know your rights, not Learn; Settings, not More. The phone tab bar
-// (BottomNav) keeps its own short labels.
+// rail does, so one place has one name: Voting, not
+// Voice; Know your rights, not Learn; Settings, not More.
 export const SHORTCUT_CATALOG = [
   { key: "today", labelKey: "nav.home", path: "/m", icon: "🏠" },
   { key: "numbers", labelKey: "nav.myReports", path: "/m/numbers", icon: "📈" },
-  { key: "voting", labelKey: "nav.voting", path: "/m/voting", icon: "📣" },
+  // Surveys live on the Voting page, so a search for them finds it.
+  { key: "voting", labelKey: "nav.voting", path: "/m/voting", icon: "📣", keywords: ["survey", "surveys", "poll", "polls", "encuesta", "encuestas", "sondeo", "sondeos"] },
   { key: "rights", labelKey: "nav.knowRights", path: "/m/rights", icon: "📚" },
   { key: "cases", labelKey: "nav.myCases", path: "/m/cases", icon: "📁" },
   { key: "messages", labelKey: "nav.messages", path: "/m/messages", icon: "💬" },
@@ -22,10 +23,7 @@ export const SHORTCUT_CATALOG = [
   appointments,
   workload,
   { key: "voice", labelKey: "morehub.beHeard", path: "/m/voice", icon: "🗣" },
-  // The owner's Find my steward / Contact my steward Home entry. It resolves to
-  // the Home view because that is where the steward card lives; the key stays
-  // distinct from "today" so a member can pin, order and remove it on its own.
-  { key: "find-steward", viewKey: "today", labelKey: "nav.findSteward", path: "/m", icon: "🤝" },
+  { key: FIND_STEWARD_ID, viewKey: "today", labelKey: "nav.findSteward", path: FIND_STEWARD_PATH, icon: "🤝" },
   { key: "org-structure", viewKey: "orgStructure", labelKey: "nav.orgStructure", path: "/m/org-structure", icon: "◍" },
   { key: "hub", labelKey: "nav.myChapter", path: "/m/organize/organize", icon: "⌂" },
   { key: "network", viewKey: "coordination", labelKey: "nav.network", path: "/m/network", icon: "◎" },
@@ -38,7 +36,7 @@ export const MAX_SHORTCUTS = 6;
 export const WORK_WIDGET_KEYS = ["messages", "appointments", "cases", "forms", "workload", "numbers"];
 
 export function defaultShortcutKeys(hasStewardRole) {
-  // Members get Find my steward on by default (owner order 2026-09-22): it is
+  // Members get Find my steward on by default: it is
   // the most common member action and was unreachable from Home. "numbers"
   // makes room for it — My reports is still a Home chip and a rail item. The
   // steward hat's default is unchanged; a steward does not look up their own

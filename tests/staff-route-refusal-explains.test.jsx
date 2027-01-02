@@ -87,7 +87,7 @@ describe("a staff page opened under the Member hat", () => {
     expect(await openDirect("/m/admin", ["vp"])).toEqual(["The Admin desk needs the Admin role, so Home opened instead."]);
   });
 
-  // Codex P2 on: staff-only tabs inside member workspaces are refused
+  // Staff-only tabs inside member workspaces are refused
   // by path, not by view, and get the same explanation.
   it("names the desk for a staff-only workspace tab", async () => {
     expect(await openDirect("/m/support/handoffs", ["steward"])).toEqual(["That page opens from your Committee desk. Switch to Committee and it opens there."]);

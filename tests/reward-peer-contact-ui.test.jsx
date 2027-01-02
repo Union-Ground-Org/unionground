@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MessagesView } from "../src/views/MessagesView.jsx";
+import { setPeerConversationBlock } from "../src/lib/memberApi.js";
+import { PeerSessionChanged } from "../src/lib/peerContactSession.js";
 
 const baseData = {
   member: { id: "member-1" },
@@ -19,7 +21,7 @@ const baseData = {
   },
 };
 
-function renderView({ lang = "en", data = baseData, api = {} } = {}) {
+function renderView({ lang = "en", data = baseData, api = {}, practiceMessages } = {}) {
   const peerContactApi = {
     request: vi.fn().mockResolvedValue({ requested: true, id: "outgoing-1", createdAt: "2026-08-12T13:00:00Z" }),
     respond: vi.fn().mockResolvedValue({ accepted: false }),
@@ -28,9 +30,10 @@ function renderView({ lang = "en", data = baseData, api = {} } = {}) {
   };
   render(
     <LanguageProvider lang={lang}>
-      <MessagesView data={data} desktop onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} peerContactApi={peerContactApi} />
+      <MessagesView data={data} desktop onSendMessage={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} peerContactApi={peerContactApi} practiceMessages={practiceMessages} />
     </LanguageProvider>,
   );
+  for (const more of screen.queryAllByRole("button", { name: /^(More in|Más en) / })) fireEvent.click(more);
   if (data.peerContact) fireEvent.click(screen.getByRole("button", { name: /^(Contacts|Contactos)/ }));
   return peerContactApi;
 }
@@ -150,12 +153,84 @@ describe("im-anyone consent UI", () => {
   });
 
   it("submits an exact code once and keeps every refusal uniform", async () => {
-    const api = renderView({ api: { request: vi.fn().mockRejectedValue(new Error("contact request unavailable")) } });
+    // The server's one neutral refusal answers requested:false and writes
+    // nothing; only that answer keeps the uniform unavailable line.
+    const api = renderView({ api: { request: vi.fn().mockResolvedValue({ requested: false, reason: "contact request unavailable" }) } });
     const code = screen.getByLabelText("Another coworker's contact code");
     fireEvent.change(code, { target: { value: "psg-abcdef0123456789abcd" } });
     fireEvent.submit(code.closest("form"));
     await waitFor(() => expect(api.request).toHaveBeenCalledWith("psg-abcdef0123456789abcd"));
     expect(await screen.findByRole("alert")).toHaveTextContent("That contact request is unavailable. Check the code or try again later.");
+    expect(code).toHaveValue("psg-abcdef0123456789abcd");
+  });
+
+  // #9462: sending a request by code told every failure as "Check the
+  // code", including a sign-in the app could not verify, a server
+  // authentication refusal, and a lost reply that may have sent it.
+  it("tells a lost reply on Send request as unconfirmed and keeps the code", async () => {
+    renderView({ api: { request: vi.fn().mockRejectedValue(new Error("Failed to fetch")) } });
+    const code = screen.getByLabelText("Another coworker's contact code");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn’t confirm that your request was sent. Check Sent requests before you send it again.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Check the code/);
+    expect(code).toHaveValue("ug-abcdef0123456789abcd");
+  });
+
+  it("names a sign-in refusal on Send request instead of the code", async () => {
+    renderView({ api: { request: vi.fn().mockRejectedValue(Object.assign(new Error("Member contact: authentication required"), { code: "42501" })) } });
+    const code = screen.getByLabelText("Another coworker's contact code");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your request was not sent. Your sign-in could not be verified. Sign in again, then try again.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Check the code/);
+    expect(code).toHaveValue("ug-abcdef0123456789abcd");
+  });
+
+  it("says a request stopped before sending was not sent", async () => {
+    renderView({ api: { request: vi.fn().mockRejectedValue(new PeerSessionChanged()) } });
+    const code = screen.getByLabelText("Another coworker's contact code");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your request was not sent. The app could not verify who is signed in. Check your connection and sign-in, then try again.");
+    expect(code).toHaveValue("ug-abcdef0123456789abcd");
+  });
+
+  it("says a request stopped by the shared session writer was not sent", async () => {
+    renderView({ api: { request: vi.fn().mockRejectedValue(Object.assign(new Error("The account changed before this was sent."), { details: "writer_session_changed" })) } });
+    const code = screen.getByLabelText("Another coworker's contact code");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your request was not sent. The app could not verify who is signed in. Check your connection and sign-in, then try again.");
+  });
+
+  it("says a server-answered failure on Send request was not sent", async () => {
+    renderView({ api: { request: vi.fn().mockRejectedValue(Object.assign(new Error("Member contact: canceling statement due to statement timeout"), { code: "57014" })) } });
+    const code = screen.getByLabelText("Another coworker's contact code");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your request was not sent. Try again.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Check the code/);
+  });
+
+  it("tells a throw after the server sent the request as sent", async () => {
+    const result = { requested: true, createdAt: "2026-08-12T13:00:00Z", get id() { throw new Error("update failed"); } };
+    renderView({ api: { request: vi.fn().mockResolvedValue(result) } });
+    const code = screen.getByLabelText("Another coworker's contact code");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your request was sent, but this screen could not update. Reopen Contacts to see it.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/not sent/);
+    expect(code).toHaveValue("");
+  });
+
+  it("in Spanish, tells a lost reply on Send request as unconfirmed without the code sentence", async () => {
+    renderView({ lang: "es", api: { request: vi.fn().mockRejectedValue(new Error("Failed to fetch")) } });
+    const code = screen.getByLabelText("Código de contacto de otro compañero");
+    fireEvent.change(code, { target: { value: "ug-abcdef0123456789abcd" } });
+    fireEvent.submit(code.closest("form"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No pudimos confirmar que tu solicitud se envió. Revisa Solicitudes enviadas antes de volver a enviarla.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Revisa el código/);
   });
 
   it("adds a successful request without identity and handles an explicit decline", async () => {
@@ -252,6 +327,7 @@ describe("im-anyone consent UI", () => {
   it("uses unique label targets when paired desktop and phone instances coexist", () => {
     const props = { data: baseData, onSendMessage: vi.fn(), onReadConversation: vi.fn(), onReadBroadcast: vi.fn(), onOpenTopics: vi.fn(), peerContactApi: {} };
     render(<LanguageProvider lang="en"><><MessagesView {...props} desktop /><MessagesView {...props} /></></LanguageProvider>);
+    for (const more of screen.queryAllByRole("button", { name: /^(More in|Más en) / })) fireEvent.click(more);
     for (const button of screen.getAllByRole("button", { name: /^Contacts/ })) fireEvent.click(button);
     const ownCodes = screen.getAllByLabelText("Your contact code");
     const requestCodes = screen.getAllByLabelText("Another coworker's contact code");
@@ -263,12 +339,12 @@ describe("im-anyone consent UI", () => {
     }
   });
 
-  // BUG-UG-TWO-PERSON-CONVERSATIONS-HAVE-NO-LEAVE-OR-BLOCK-RULE-20261118 .
-  function openPeer(state, api = {}, lang = "en") {
+  // BUG-UG-TWO-PERSON-CONVERSATIONS-HAVE-NO-LEAVE-OR-BLOCK-RULE-20261118 (#9189).
+  function openPeer(state, api = {}, lang = "en", practiceMessages) {
     const conversation = { id: "peer-safety", peerName: "Alex Rivera", peerInitials: "AR", state, updatedAt: "2026-08-12T13:00:00Z",
       messages: [{ id: "m-1", sentByMe: false, body: "Earlier words stay readable", createdAt: "2026-08-12T12:59:00Z" }] };
     const data = { ...baseData, peerContact: { ...baseData.peerContact, incoming: [], conversations: [conversation] } };
-    const mocks = renderView({ data, lang, api });
+    const mocks = renderView({ data, lang, api, practiceMessages });
     fireEvent.click(screen.getByRole("button", { name: /Alex Rivera/ }));
     return mocks;
   }
@@ -302,6 +378,30 @@ describe("im-anyone consent UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
     expect(await screen.findByLabelText("Write a private message to a coworker…")).toBeInTheDocument();
     expect(api.setBlock).toHaveBeenLastCalledWith("peer-safety", false);
+  });
+
+  it.each([
+    ["en", true, "Block Alex Rivera", "Block", "Practice only. The demo did not keep this.", "Write a private message to a coworker…"],
+    ["es", false, "Desbloquear", "Desbloquear", "Solo para practicar. La demostración no guardó esto.", "Escribe un mensaje privado a un compañero o compañera…"],
+  ])("keeps the seeded block state in the shared demo (%s)", async (lang, blocked, opener, confirm, notice, composer) => {
+    const rpc = vi.fn(async () => ({ data: { id: "peer-safety", state: blocked ? "blocked_by_viewer" : "open" }, error: null }));
+    openPeer(blocked ? "open" : "blocked_by_viewer", {
+      setBlock: (id, value) => setPeerConversationBlock({ rpc }, id, value),
+    }, lang, new Map());
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    if (blocked) {
+      fireEvent.click(await screen.findByRole("button", { name: opener }));
+      expect(rpc).not.toHaveBeenCalled();
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    }
+    const action = await screen.findByRole("button", { name: confirm });
+    await act(async () => { fireEvent.click(action); });
+
+    expect(rpc).not.toHaveBeenCalled();
+    expect(screen.getByText(notice).closest('[aria-live="polite"]')).toBeVisible();
+    expect(screen.getByRole("button", { name: opener })).toBeEnabled();
+    expect(Boolean(screen.queryByLabelText(composer))).toBe(blocked);
+    expect(screen.getByText("Earlier words stay readable", { selector: ".inbox-msg p" })).toBeVisible();
   });
 
   it("switches to the closed note when a send meets a conversation that closed meanwhile, keeping no false error", async () => {
@@ -338,7 +438,7 @@ describe("im-anyone consent UI", () => {
     expect(screen.getAllByText(body, { selector: ".inbox-msg p" })).toHaveLength(1);
   });
 
-  //  round 1 (r1s4): a send still in flight when the viewer blocks comes
+  // A send still in flight when the viewer blocks comes
   // back closed; it must not turn the viewer's own block into a plain closed
   // note (which would swap Unblock for Block).
   it("keeps the viewer's own block when a slow send comes back closed after it", async () => {
@@ -395,6 +495,7 @@ describe("im-anyone consent UI", () => {
     const onPeerContactChange = (peerContact) => { durableData = { ...durableData, peerContact }; };
     const props = { data: baseData, onSendMessage: vi.fn(), onReadConversation: vi.fn(), onReadBroadcast: vi.fn(), onOpenTopics: vi.fn(), peerContactApi, onPeerContactChange };
     render(<LanguageProvider lang="en"><><MessagesView {...props} desktop /><MessagesView {...props} /></></LanguageProvider>);
+    for (const more of screen.queryAllByRole("button", { name: /^(More in|Más en) / })) fireEvent.click(more);
     for (const button of screen.getAllByRole("button", { name: /^Contacts/ })) fireEvent.click(button);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Accept", hidden: true })[0]);
@@ -495,7 +596,7 @@ describe("im-anyone consent UI", () => {
       fireEvent.submit(composer.closest("form"));
       expect(await screen.findByRole("alert")).toHaveTextContent("That message could not be sent. Your draft is still here.");
       expect(composer).toHaveValue("Draft that should stay");
-      expect(onSendTaskMessage).toHaveBeenCalledWith("task-1", "Draft that should stay");
+      expect(onSendTaskMessage).toHaveBeenCalledWith("task-1", "Draft that should stay", expect.any(String));
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("unhandledrejection", unhandled);
@@ -505,7 +606,7 @@ describe("im-anyone consent UI", () => {
   it("honors authorized conversation/broadcast deep links and explicit search focus", async () => {
     const conversation = {
       id: "conversation-deep-link",
-      sender: "Chapter Steward",
+      sender: "Campaign committee member",
       initials: "CS",
       preview: "Private update",
       dateLabel: "Now",
@@ -534,7 +635,9 @@ describe("im-anyone consent UI", () => {
     window.history.replaceState({}, "", "/m/messages?broadcast=broadcast-deep-link");
     render(<LanguageProvider lang="en"><MessagesView data={data} desktop focus={{ conversationId: "conversation-deep-link", broadcastId: "broadcast-deep-link" }} onSendMessage={vi.fn()} onReadConversation={onReadConversation} onReadBroadcast={onReadBroadcast} onOpenTopics={vi.fn()} /></LanguageProvider>);
     await waitFor(() => expect(onReadBroadcast).toHaveBeenCalledWith("broadcast-deep-link"));
-    expect(screen.getByText("Authorized notice")).toBeInTheDocument();
+    // #15231, #15248: the announcement is opened in the reading pane, not left
+    // behind the conversation the same result named.
+    expect(document.querySelector(".inbox-detail")).toHaveTextContent("Authorized notice");
   });
 
   it("opens each authorized saved-activity target without copying source content", async () => {

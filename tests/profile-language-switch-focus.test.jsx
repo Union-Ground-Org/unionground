@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProfileDialog } from "../src/components/Dialogs.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -30,8 +30,8 @@ describe("profile language switch", () => {
     expect(onLanguage).toHaveBeenCalledTimes(1);
 
     finish();
+    await waitFor(() => expect(languageSwitch).not.toHaveAttribute("aria-disabled"));
     await afterRenderingUpdate();
-    expect(languageSwitch).not.toHaveAttribute("aria-disabled");
     expect(languageSwitch).toHaveFocus();
   });
 });

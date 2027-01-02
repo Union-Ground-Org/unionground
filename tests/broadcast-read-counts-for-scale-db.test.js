@@ -185,13 +185,17 @@ live("broadcast read counts for a page at organization scale (#7357)", () => {
       { n: 1, chapterRole: "vp", chapter: 1, caller: "chapterLead" },
       { n: 2, organizationRole: "vp", caller: "orgLead" },
       { n: 6, chapterRole: "steward", chapter: 1, scope: { unit }, caller: "unitSteward" },
-    // Committee-only scope remains valid for coordinators.
+      // Committee-only scope remains valid for coordinators.
       { n: 11, chapterRole: "coordinator", chapter: 1, scope: { committee }, caller: "committeeCoordinator" },
       { n: 7, chapterRole: "vp", chapter: 2, caller: "chapterTwoLead" },
       { n: 3, chapterRole: "coordinator", chapter: 3, caller: "coordinator" },
+      { n: 4, organizationRole: "coordinator", caller: "orgCoordinator" },
+      { n: 5, chapterRole: "coordinator", chapter: 5, caller: "disabledCoordinator" },
       { n: 16, caller: "member" },
       { n: 31, chapterRole: "vp", chapter: 6, caller: "foreignLead" },
     ]);
+    await db.query(`insert into private.chapter_role_settings(chapter_id,role,capability,enabled)
+      values ('b7357000-ch-5','coordinator','notices',false)`);
     // Member 21 left the organization; member 26 left chapter one. Their
     // receipts stay and must not be counted where they left the audience.
     await db.query("update public.organization_memberships set status = 'revoked', revoked_at = now() where user_id = $1", [id("b7357000", 21)]);
@@ -201,6 +205,7 @@ live("broadcast read counts for a page at organization scale (#7357)", () => {
       organization: await insertBroadcast("b7357000", 1, { organization: smallOrg, chapter: 2, scope: "organization", ageDays: 1 }),
       chapterOne: await insertBroadcast("b7357000", 2, { organization: smallOrg, chapter: 1, scope: "chapter", ageDays: 2 }),
       chapterTwo: await insertBroadcast("b7357000", 3, { organization: smallOrg, chapter: 2, scope: "chapter", ageDays: 3 }),
+      chapterThree: await insertBroadcast("b7357000", 32, { organization: smallOrg, chapter: 3, scope: "chapter", ageDays: 32 }),
       unit: await insertBroadcast("b7357000", 4, { organization: smallOrg, chapter: 1, scope: "chapter", unit, ageDays: 4 }),
       committee: await insertBroadcast("b7357000", 5, { organization: smallOrg, chapter: 1, scope: "chapter", committee, ageDays: 5 }),
       endedCommittee: await insertBroadcast("b7357000", 6, { organization: smallOrg, chapter: 1, scope: "chapter", committee: endedCommittee, ageDays: 6 }),
@@ -302,11 +307,11 @@ live("broadcast read counts for a page at organization scale (#7357)", () => {
     expect(installed.orgLead.value[0].readCount).toBe(29);
     // Scoped stewards see only their own container's notice.
     expect(installed.unitSteward.value).toEqual([{ broadcastId: smallBroadcasts.unit, readCount: 2 }]);
-    // Committee-only scope remains valid for coordinators.
-    // The retired committee-only steward
-    // fixture is now a coordinator, which has no notice-publisher authority.
-    expect(installed.committeeCoordinator).toMatchObject({ error: "42501" });
-    for (const who of ["coordinator", "member", "chapterLeadAal1"]) {
+    // #14530: exact lists exclude other chapters and the organization-wide
+    // notice, and a committee grant cannot read the parent chapter's counts.
+    expect(installed.committeeCoordinator.value).toEqual([{ broadcastId: smallBroadcasts.committee, readCount: 2 }]);
+    expect(installed.coordinator.value).toEqual([{ broadcastId: smallBroadcasts.chapterThree, readCount: 6 }]);
+    for (const who of ["orgCoordinator", "disabledCoordinator", "member", "chapterLeadAal1"]) {
       expect(installed[who], who).toMatchObject({ error: "42501" });
     }
     for (const name of Object.keys(badLists)) {

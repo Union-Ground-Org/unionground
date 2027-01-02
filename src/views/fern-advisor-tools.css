@@ -1,0 +1,217 @@
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-card, .ach-roster-wrap, .chapter-appts) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-card {
+  padding: clamp(16px, 2.8vw, 28px);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-card__title, .ach-roster-head__title, .chapter-appts__head h2) {
+  color: var(--sg-light-ink);
+  font: 800 clamp(17px, 2.2vw, 23px)/1.25 var(--sg-font-family-display);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-card__sub, .ach-roster-head__sub, .ach-turnout__label) {
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-bars > div, .ach-tile, .ach-turnout__row, .ach-roster__row, .chapter-appts__row) {
+  min-width: 0;
+  padding: 14px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-bar__name {
+  color: var(--sg-light-ink);
+  font-size: 14px;
+  white-space: normal;
+  overflow: visible;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-bar__value {
+  color: var(--sg-light-brand-deep);
+  font-size: 16px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-track {
+  height: 12px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-track > span {
+  border-radius: inherit;
+  background: var(--sg-light-brand);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-tile__label {
+  color: var(--sg-light-ink-2);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-tile__value {
+  color: var(--sg-light-brand-deep);
+  font-size: 25px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-turnout__ballot {
+  font-size: 18px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-turnout__row {
+  flex-wrap: wrap;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-turnout__label {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-turnout__row .ach-track {
+  flex: 2 1 12rem;
+}
+
+/* A result, not an action: bold text, not a filled pill. */
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-turnout__pct {
+  color: var(--sg-light-brand-deep);
+  font-size: 15px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk {
+  padding: 14px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-danger-soft);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-risk__title, .ach-risk__icon) {
+  color: var(--sg-light-danger);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk__icon {
+  background: var(--sg-light-card);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk__note {
+  color: var(--sg-light-ink);
+  font-size: 13px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-roster-head, .chapter-appts__head) {
+  padding: clamp(16px, 2.8vw, 28px);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-roster {
+  border: 0;
+  background: transparent;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-roster__grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  padding: 14px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-roster__row {
+  border: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-roster__avatar {
+  width: 42px;
+  height: 42px;
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  font-size: 13px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-roster__chips .reward-chip {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  font-size: 11px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-roster-wrap > .ach-note {
+  margin: 0 14px 14px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .chapter-appts__list {
+  gap: 10px;
+  padding: 14px;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.chapter-appts__row, .chapter-appts__list > li) {
+  border: 0;
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.chapter-appts button, .chapter-appts select, .ach-setup-links a, .outline-pill) {
+  min-height: 48px;
+  border-radius: var(--sg-corner-control);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.chapter-appts button, .chapter-appts select) {
+  border-color: var(--sg-light-line-strong);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-setup-links a {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 6px;
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.chapter-appts__form, .chapter-appts button, .chapter-appts select, .chapter-appts input, .ach-setup-links a, .outline-pill):focus-visible {
+  outline: 3px solid var(--sg-light-brand-deep);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] [data-fern-advisor-tool] :is(.ach-card, .ach-roster-wrap, .chapter-appts) {
+    animation: fern-advisor-rise 240ms ease-out backwards;
+  }
+}
+
+@keyframes fern-advisor-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Past 100% of
+   quorum the track marks where quorum fell, in both looks. */
+.ach-track:has(> .quorum-mark) { position: relative; }
+.ach-track > .quorum-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--sg-light-card); }
+
+/* The workload
+   bars are one chart, rows on the card divided by hairlines, not eight cards. */
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-bars > div { padding: 10px 0; border-radius: 0; background: none; }
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-bars > div + div { border-top: 1px solid var(--sg-light-line); }
+
+/* A passing at-risk check is a quiet "clear" row
+   beside any flag, in brand green rather than the danger tint. */
+.ach-risk--clear .ach-risk__icon { background: var(--green-soft); color: var(--primary); }
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk--clear { background: var(--sg-light-brand-tint); }
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk--clear :is(.ach-risk__title, .ach-risk__icon) { color: var(--sg-light-brand-deep); }
+/* A figure kept back for a small chapter is neither a flag nor a clear. */
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk--hidden { background: var(--sg-light-card-2); }
+.sg-app[data-fern-layout] [data-fern-advisor-tool] .ach-risk--hidden :is(.ach-risk__title, .ach-risk__icon) { color: var(--sg-light-ink); }
+
+/* Roles and Invite have no desk body of their own: their content takes the header's edge. */
+.sg-app[data-fern-layout] [data-fern-advisor-tool] > :is(.message-section, .advisor-roles-page, .vp-invitations, .vp-invitations__sub, .xus-note) {
+  margin: 20px var(--staff-home-gutter) 0;
+  padding-inline: 0;
+}

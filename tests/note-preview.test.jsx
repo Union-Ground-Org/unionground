@@ -64,19 +64,20 @@ describe("note previews on the web", () => {
   };
   const props = { onCreateCase: vi.fn(), onUpdateCase: vi.fn(), onAddCaseUpdate: vi.fn(), onAddCaseFile: vi.fn(), onRemoveCaseFile: vi.fn(), onOpenCaseFile: vi.fn() };
 
-  it("shows a list note on the phone My cases timeline without a dash run-on", () => {
+  // #12758 area 2: both looks show the Fern case cards, on the phone too.
+  it("shows a list note on the phone My cases Latest line without a dash run-on", () => {
     const { container } = render(<CasesView data={{ cases: [item] }} {...props} />);
-    const label = container.querySelector(".mcases-tl__label");
+    const label = container.querySelector(".fern-case__note > p:not(.fern-case__note-label)");
     expect(label).toHaveTextContent(SHOWN_PREVIEW);
     expect(label.textContent).not.toContain(" - ");
   });
 
-  // #9569: the desktop strip shows stages only; the note is in the Latest bar.
+  // #9569: the note is in the Latest bar.
   it("shows a list note in the desktop My cases Latest bar without a dash run-on, and not as a step", () => {
     const { container } = render(<CasesView desktop data={{ cases: [item] }} {...props} />);
-    const strip = container.querySelector(".mcases-desk__strip");
-    const latest = container.querySelector(".mcases-desk__latesttext");
-    expect(strip).not.toHaveTextContent(SHOWN_PREVIEW);
+    const latest = container.querySelector(".fern-case__note > p:not(.fern-case__note-label)");
+    // An issue has no stage strip here, so there is no step to mistake the note for.
+    expect(container.querySelector(".fern-case__stages")).toBeNull();
     expect(latest).toHaveTextContent(SHOWN_PREVIEW);
     expect(latest.textContent).not.toContain(" - ");
   });

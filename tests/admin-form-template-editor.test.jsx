@@ -28,8 +28,8 @@ const ROWS = [
   {
     key: "grievance",
     version: 2,
-    label_en: "Grievance report",
-    label_es: "Reporte de queja",
+    label_en: "Workplace issue report",
+    label_es: "Reporte de asunto laboral",
     blurb_en: "Report a contract violation.",
     blurb_es: "Reporta una violación del contrato.",
     icon: "⚖",
@@ -71,7 +71,7 @@ describe("admin form template editor", () => {
     renderEditor({ api });
     expect(screen.getByText("Loading form templates…")).toBeInTheDocument();
     resolve(ROWS);
-    expect(await screen.findByRole("heading", { name: "Grievance report" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workplace issue report" })).toBeInTheDocument();
     expect(screen.getByText("Version 2 · 2 versions")).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Old grievance" })).toBeNull();
@@ -79,6 +79,14 @@ describe("admin form template editor", () => {
     // value never reaches the registry card.
     expect(screen.queryByText(/\bpoints?\b/i)).toBeNull();
     expect(screen.queryByText(/\b25\b/)).toBeNull();
+  });
+
+  // #9300: an organization's own number is its version with a fixed code behind it.
+  it("shows an administrator version 3 for the number 3004217", async () => {
+    renderEditor({ api: makeApi({ loadFormTemplates: vi.fn(async () => [...ROWS, { ...ROWS[0], version: 3_004_217, label_en: "Newest grievance" }]) }) });
+    expect(await screen.findByRole("heading", { name: "Newest grievance" })).toBeInTheDocument();
+    expect(screen.getByText(/^Version 3 · /)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("3004217");
   });
 
   it("keeps the template key behind a details control and says a single version once", async () => {
@@ -92,7 +100,7 @@ describe("admin form template editor", () => {
           <AdminFormTemplateEditor api={makeApi({ loadFormTemplates: vi.fn().mockResolvedValue([single]) })} demo={false} />
         </LanguageProvider>,
       );
-      const card = (await screen.findByRole("heading", { name: heading })).closest("article");
+      const card = (await screen.findByRole("heading", { name: heading })).closest(".ftm-card");
       // The owner's screenshot: "fmla_self" in typewriter text under the title, then "Version 1 · 1 version".
       expect(within(card).getByText(versionLine)).toBeInTheDocument();
       expect(card.textContent).not.toMatch(/1 version\b|1 versión\b/);
@@ -105,6 +113,23 @@ describe("admin form template editor", () => {
       expect(key).toBeVisible();
       view.unmount();
     }
+  });
+
+  it.each([
+    ["en", "Name unavailable", "Template key: unnamed_form", "Create forms in English and add Spanish if you have a translation. Drafts already started keep the version they began with."],
+    ["es", "Nombre no disponible", "Clave de la plantilla: unnamed_form", "Crea formularios en inglés y añade español si tienes una traducción. Los borradores ya iniciados conservan la versión con la que se crearon."],
+  ])("shows an unavailable name instead of the key for an unnamed template (%s)", async (lang, title, keyLine, intro) => {
+    const unnamed = { ...ROWS[1], key: "unnamed_form", label_en: "", label_es: "" };
+    const named = { ...ROWS[1], label_es: "" };
+    renderEditor({ lang, api: makeApi({ loadFormTemplates: vi.fn().mockResolvedValue([unnamed, named]) }) });
+    const card = (await screen.findByRole("heading", { name: title })).closest(".ftm-card");
+    expect(screen.getByRole("heading", { name: "Workplace issue report" })).toBeInTheDocument();
+    expect(screen.getByText(intro)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "unnamed_form" })).not.toBeInTheDocument();
+    const key = within(card).getByText(keyLine);
+    expect(key).not.toBeVisible();
+    fireEvent.click(card.querySelector("summary"));
+    expect(key).toBeVisible();
   });
 
   it("edits the organization's FMLA copy ahead of a newer seed and sorts by the chosen rows", async () => {
@@ -121,9 +146,9 @@ describe("admin form template editor", () => {
     renderEditor({ api });
     const heading = await screen.findByRole("heading", { name: "Local leave" });
     expect(screen.getAllByRole("heading", { level: 3 }).map((node) => node.textContent))
-      .toEqual(["Accommodation", "Local leave", "Grievance report"]);
+      .toEqual(["Accommodation", "Local leave", "Workplace issue report"]);
     expect(screen.queryByRole("heading", { name: "New platform leave" })).toBeNull();
-    const card = heading.closest("article");
+    const card = heading.closest(".ftm-card");
     expect(within(card).getByText("Version 2 · 2 versions")).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Reactivate Local leave" })).toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Edit / new version" }));
@@ -237,7 +262,7 @@ describe("admin form template editor", () => {
     renderEditor({ api });
     await screen.findByText("No templates yet. Create the first form template.");
     fireEvent.click(screen.getByRole("button", { name: "New template" }));
-    expect(screen.getByText("Spanish is optional. A Spanish box left blank is saved with the English text, and a Spanish box that matches the English changes with it when you edit the English. Type your own Spanish to keep it separate.")).toBeInTheDocument();
+    expect(screen.getByText("Spanish is optional. A blank Spanish box stays blank; workers reading Spanish see the current English text. A Spanish box that matches English still follows English edits until you type different Spanish.")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Template key"), { target: { value: "shift_survey" } });
     fireEvent.change(screen.getByLabelText("English label"), { target: { value: "Shift survey" } });
@@ -257,11 +282,11 @@ describe("admin form template editor", () => {
 
     await vi.waitFor(() => expect(api.upsertFormTemplate).toHaveBeenCalledTimes(1));
     const saved = api.upsertFormTemplate.mock.calls[0][0];
-    expect(saved.labelEs).toBe("Shift survey");
-    expect(saved.blurbEs).toBe("Tell us about your shifts.");
-    expect(saved.fieldSchema.steps[0].title).toEqual({ en: "Your shifts", es: "Your shifts" });
-    expect(saved.fieldSchema.steps[0].fields[0].label).toEqual({ en: "Which shift?", es: "Which shift?" });
-    expect(saved.fieldSchema.steps[0].fields[0].options).toEqual([{ value: "nights", label: { en: "Nights", es: "Nights" } }]);
+    expect(saved.labelEs).toBe("");
+    expect(saved.blurbEs).toBe("");
+    expect(saved.fieldSchema.steps[0].title).toEqual({ en: "Your shifts", es: "" });
+    expect(saved.fieldSchema.steps[0].fields[0].label).toEqual({ en: "Which shift?", es: "" });
+    expect(saved.fieldSchema.steps[0].fields[0].options).toEqual([{ value: "nights", label: { en: "Nights", es: "" } }]);
 
     const member = templateFromDbRow({
       key: saved.key, version: 1, label_en: saved.labelEn, label_es: saved.labelEs,
@@ -274,8 +299,8 @@ describe("admin form template editor", () => {
   });
 
   it("reopens stored Spanish as saved, and Spanish that matches the English follows English edits on screen", async () => {
-    // Gate round 1: stored Spanish must reopen as saved, never
-    // blanked. Gate round 2: a saved copy of the English must not go
+    // Stored Spanish must reopen as saved, never
+    // blanked. A saved copy of the English must not go
     // stale when the English is corrected, so a Spanish box that matches the
     // English changes with it, visibly, until the admin types other Spanish.
     const englishOnly = {
@@ -286,7 +311,7 @@ describe("admin form template editor", () => {
     renderEditor({ api });
     fireEvent.click(await screen.findByRole("button", { name: "Edit / new version" }));
     expect(screen.getByLabelText("Field 1 option 1 Spanish label")).toHaveValue("No");
-    expect(screen.getByLabelText("Spanish label")).toHaveValue("Reporte de queja");
+    expect(screen.getByLabelText("Spanish label")).toHaveValue("Reporte de asunto laboral");
     fireEvent.change(screen.getByLabelText("Step 1 English title"), { target: { value: "Your work shifts" } });
     expect(screen.getByLabelText("Step 1 Spanish title")).toHaveValue("Your work shifts");
     fireEvent.change(screen.getByLabelText("Field 1 option 1 English label"), { target: { value: "No, never" } });
@@ -294,7 +319,7 @@ describe("admin form template editor", () => {
     fireEvent.change(screen.getByLabelText("Step 1 field 1 English label"), { target: { value: "Do you agree?" } });
     fireEvent.change(screen.getByLabelText("Field 1 option 2 Spanish label"), { target: { value: "Quizás" } });
     fireEvent.change(screen.getByLabelText("Field 1 option 2 English label"), { target: { value: "Maybe later" } });
-    fireEvent.change(screen.getByLabelText("English label"), { target: { value: "Grievance report form" } });
+    fireEvent.change(screen.getByLabelText("English label"), { target: { value: "Workplace issue report form" } });
     fireEvent.click(screen.getByRole("button", { name: "Save template" }));
 
     await vi.waitFor(() => expect(api.upsertFormTemplate).toHaveBeenCalledTimes(1));
@@ -306,7 +331,7 @@ describe("admin form template editor", () => {
       { en: "No, never", es: "No, never" },
       { en: "Maybe later", es: "Quizás" },
     ]);
-    expect(saved.labelEs).toBe("Reporte de queja");
+    expect(saved.labelEs).toBe("Reporte de asunto laboral");
   });
 
   it.each([
@@ -351,7 +376,7 @@ describe("admin form template editor", () => {
     fireEvent.click(save);
     await vi.waitFor(() => expect(rows).toHaveLength(1));
     expect(api.upsertFormTemplate).toHaveBeenCalledTimes(1);
-    expect(rows[0]).toMatchObject({ label_en: "Shift survey", label_es: "Shift survey" });
+    expect(rows[0]).toMatchObject({ label_en: "Shift survey", label_es: "" });
     expect(await screen.findByText("Preview template saved. It will reset when you leave the demo.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -378,15 +403,15 @@ describe("admin form template editor", () => {
     fireEvent.submit(screen.getByRole("button", { name: "Save template" }).closest("form"));
     await vi.waitFor(() => expect(api.upsertFormTemplate).toHaveBeenCalledTimes(1));
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ label_en: labelEn, label_es: labelEn });
+    expect(rows[0]).toMatchObject({ label_en: labelEn, label_es: "" });
     expect(await screen.findByText("Preview template saved. It will reset when you leave the demo.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // BUG-UG-DEMO-FORM-TEMPLATE-UNTRIMMED-ENGLISH-20261008: the demo
-  // registry kept "Shift survey " beside the trimmed Spanish "Shift survey",
-  // so after reload the pair no longer matched and stopped following edits.
-  it("saves trimmed English in the demo so a blank-Spanish label reloads as a pair that follows English edits", async () => {
+  // BUG-UNIONGROUND-DEMO-FORM-TEMPLATE-UNTRIMMED-ENGLISH-20261008: the demo
+  // registry must keep English trimmed. #9520 keeps missing Spanish blank
+  // so the read fallback follows the latest English across saved versions.
+  it("keeps Spanish blank across saved versions while English changes", async () => {
     let rows = [];
     const api = makeApi({
       loadFormTemplates: vi.fn(async () => rows),
@@ -409,23 +434,27 @@ describe("admin form template editor", () => {
     await vi.waitFor(() => expect(rows).toHaveLength(1));
     expect(rows[0]).toMatchObject({
       key: "shift_survey",
-      label_en: "Shift survey", label_es: "Shift survey",
-      blurb_en: "Tell us about your shifts.", blurb_es: "Tell us about your shifts.",
+      label_en: "Shift survey", label_es: "",
+      blurb_en: "Tell us about your shifts.", blurb_es: null,
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit / new version" }));
     expect(screen.getByLabelText("English label")).toHaveValue("Shift survey");
-    expect(screen.getByLabelText("Spanish label")).toHaveValue("Shift survey");
+    expect(screen.getByLabelText("Spanish label")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("English label"), { target: { value: "Shift and overtime survey" } });
-    expect(screen.getByLabelText("Spanish label")).toHaveValue("Shift and overtime survey");
+    expect(screen.getByLabelText("Spanish label")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("English description"), { target: { value: "Tell us about your shifts and overtime." } });
-    expect(screen.getByLabelText("Spanish description")).toHaveValue("Tell us about your shifts and overtime.");
+    expect(screen.getByLabelText("Spanish description")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Save template" }));
+    await vi.waitFor(() => expect(rows).toHaveLength(2));
+    expect(rows[1]).toMatchObject({ label_en: "Shift and overtime survey", label_es: "", blurb_es: null });
+    expect(templateFromDbRow(rows[1], "es").titleKey).toBe("Shift and overtime survey");
   });
 
   it("tells admins on the steps section that Spanish is optional, in both languages", async () => {
     renderEditor({ api: makeApi({ loadFormTemplates: vi.fn().mockResolvedValue([]) }) });
     fireEvent.click(await screen.findByRole("button", { name: "New template" }));
-    expect(screen.getByText("English is required for every step, field, and choice. Spanish is optional; a blank Spanish entry is saved with the English, and Spanish that matches the English follows your English edits.")).toBeInTheDocument();
+    expect(screen.getByText("English is required for every step, field, and choice. Spanish is optional; leave it blank to use the current English text when reading.")).toBeInTheDocument();
     expect(screen.queryByText(/Both languages are required/)).toBeNull();
   });
 
@@ -433,7 +462,7 @@ describe("admin form template editor", () => {
     let rejectSave;
     const api = makeApi({ upsertFormTemplate: vi.fn(() => new Promise((_, reject) => { rejectSave = reject; })) });
     renderEditor({ api });
-    await screen.findByRole("heading", { name: "Grievance report" });
+    await screen.findByRole("heading", { name: "Workplace issue report" });
     fireEvent.click(screen.getByRole("button", { name: "Edit / new version" }));
     const save = screen.getByRole("button", { name: "Save template" });
     fireEvent.click(save);
@@ -442,9 +471,9 @@ describe("admin form template editor", () => {
     const error = await within(save.closest(".ftm-actions")).findByText("The template could not be saved.");
     expect(error.closest('[role="alert"]')).not.toBeNull();
     expect(error).not.toHaveTextContent("admin role required");
-    expect(screen.getByDisplayValue("Grievance report")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Workplace issue report")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Cancel editing" })[0]);
-    expect(screen.queryByDisplayValue("Grievance report")).toBeNull();
+    expect(screen.queryByDisplayValue("Workplace issue report")).toBeNull();
   });
 
   it.each([
@@ -466,7 +495,7 @@ describe("admin form template editor", () => {
     fireEvent.change(title, { target: { value: "Revised template" } });
     expect(error).not.toBeInTheDocument();
     fireEvent.click(submit);
-    const confirmation = await within(opener.closest("article")).findByText(success);
+    const confirmation = await within(opener.closest(".ftm-card")).findByText(success);
     expect(confirmation.closest('[role="status"]')).toBeInTheDocument();
     expect(opener).toHaveFocus();
     fireEvent.click(opener);
@@ -513,19 +542,81 @@ describe("admin form template editor", () => {
         .mockResolvedValueOnce([{ ...ROWS[1], active: true }]),
     });
     renderEditor({ api });
-    await screen.findByRole("heading", { name: "Grievance report" });
-    fireEvent.click(screen.getByRole("button", { name: "Deactivate Grievance report" }));
+    await screen.findByRole("heading", { name: "Workplace issue report" });
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate Workplace issue report" }));
     expect(api.deactivateFormTemplate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm deactivation" }));
     await vi.waitFor(() => expect(api.deactivateFormTemplate).toHaveBeenCalledWith("grievance"));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reactivate Grievance report" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reactivate Workplace issue report" }));
     await vi.waitFor(() => expect(api.reactivateFormTemplate).toHaveBeenCalledWith("grievance"));
+  });
+
+  it.each([
+    ["en", "Workplace issue report", "Deactivate Workplace issue report", "Confirm deactivation", "Reactivate Workplace issue report",
+      "That template status could not be changed.", "Template deactivated for new starts.", "Template reactivated for new starts."],
+    ["es", "Reporte de asunto laboral", "Desactivar Reporte de asunto laboral", "Confirmar desactivación", "Reactivar Reporte de asunto laboral",
+      "No se pudo cambiar el estado de la plantilla.", "La plantilla se desactivó para nuevos inicios.", "La plantilla se reactivó para nuevos inicios."],
+  ])("reports a template status write in the affected row (%s)", async (lang, label, deactivate, confirm, reactivate, refusal, inactiveReceipt, activeReceipt) => {
+    const other = { ...ROWS[1], key: "other", label_en: "Leave request", label_es: "Solicitud de licencia" };
+    const api = makeApi({
+      loadFormTemplates: vi.fn()
+        .mockResolvedValueOnce([...ROWS, other])
+        .mockResolvedValueOnce([{ ...ROWS[1], active: false }, other])
+        .mockResolvedValueOnce([ROWS[1], other]),
+      deactivateFormTemplate: vi.fn().mockRejectedValueOnce(new Error("fixture refusal")).mockResolvedValue({}),
+      reactivateFormTemplate: vi.fn().mockRejectedValueOnce(new Error("fixture refusal")).mockResolvedValue({}),
+    });
+    renderEditor({ lang, api });
+    const row = within((await screen.findByRole("heading", { name: label })).closest(".ftm-card"));
+    const deactivateRow = () => {
+      fireEvent.click(row.getByRole("button", { name: deactivate }));
+      fireEvent.click(row.getByRole("button", { name: confirm }));
+    };
+    deactivateRow();
+    expect(await row.findByRole("alert")).toHaveTextContent(refusal);
+    expect(screen.getAllByText(refusal)).toHaveLength(1);
+    expect(row.getByRole("button", { name: deactivate })).toHaveFocus();
+    deactivateRow();
+    const inactive = await row.findByText(inactiveReceipt);
+    expect(inactive.closest('[role="status"]')).toBeInTheDocument();
+    expect(screen.getAllByText(inactiveReceipt)).toHaveLength(1);
+    expect(row.queryByRole("alert")).not.toBeInTheDocument();
+    const reactivateButton = await row.findByRole("button", { name: reactivate });
+    fireEvent.click(reactivateButton);
+    expect(await row.findByRole("alert")).toHaveTextContent(refusal);
+    expect(screen.queryByText(inactiveReceipt)).not.toBeInTheDocument();
+    fireEvent.click(reactivateButton);
+    expect(await row.findByText(activeReceipt)).toBeInTheDocument();
+    expect(screen.getAllByText(activeReceipt)).toHaveLength(1);
+    expect(row.queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.deactivateFormTemplate.mock.calls).toEqual([["grievance"], ["grievance"]]);
+    expect(api.reactivateFormTemplate.mock.calls).toEqual([["grievance"], ["grievance"]]);
+  });
+
+  it("keeps the successful toggle receipt if the follow-up list read fails", async () => {
+    const api = makeApi({
+      loadFormTemplates: vi.fn()
+        .mockResolvedValueOnce(ROWS)
+        .mockRejectedValueOnce(new Error("fixture reload refusal"))
+        .mockResolvedValueOnce([{ ...ROWS[1], active: false }]),
+    });
+    renderEditor({ api });
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate Workplace issue report" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm deactivation" }));
+    const receipt = "Template deactivated for new starts.";
+    expect(await screen.findByText("Form templates could not load.")).toBeInTheDocument();
+    expect(screen.getAllByText(receipt)).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Workplace issue report" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const row = within((await screen.findByRole("heading", { name: "Workplace issue report" })).closest(".ftm-card"));
+    expect(row.getByText(receipt)).toBeInTheDocument();
+    expect(screen.getAllByText(receipt)).toHaveLength(1);
   });
 
   it("localizes the complete surface and labels demo writes as resettable preview data", async () => {
     renderEditor({ lang: "es", demo: true });
-    expect(await screen.findByRole("heading", { name: "Reporte de queja" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Reporte de asunto laboral" })).toBeInTheDocument();
     expect(screen.getByText("Vista previa solamente — los cambios de plantillas se restablecen al salir de la demo.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Editar / nueva versión" })).toBeInTheDocument();
     expect(screen.getByText("Activa")).toBeInTheDocument();
@@ -542,13 +633,13 @@ describe("admin form template editor", () => {
   // an explicit role.
   it("exposes every named container with a supported role", async () => {
     renderEditor();
-    const registry = await screen.findByRole("list", { name: "Form template registry" });
+    const registry = await screen.findByRole("list", { name: "Form templates" });
     expect(within(registry).getAllByRole("listitem")).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "New template" }));
     expect(screen.getByRole("group", { name: "Reorder step 1" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Reorder field 1" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Deactivate Grievance report" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate Workplace issue report" }));
 
     const named = [...document.body.querySelectorAll("div[aria-label], div[aria-labelledby], span[aria-label], span[aria-labelledby]")];
     expect(named.length).toBeGreaterThan(0);
@@ -601,14 +692,14 @@ describe("admin form template editor", () => {
   it("edits the normalized schema with ordered steps, fields, and choice options", async () => {
     const api = makeApi();
     renderEditor({ api });
-    await screen.findByRole("heading", { name: "Grievance report" });
+    await screen.findByRole("heading", { name: "Workplace issue report" });
     fireEvent.click(screen.getByRole("button", { name: "Edit / new version" }));
 
     fireEvent.change(screen.getByLabelText("Icon"), { target: { value: "!" } });
     // Editing a stored row that still carries points offers no Points field.
     expect(screen.queryByLabelText("Points")).toBeNull();
     fireEvent.change(screen.getByLabelText("Sort order"), { target: { value: "4" } });
-    fireEvent.click(screen.getByLabelText("Accept new starts after saving"));
+    fireEvent.click(screen.getByLabelText("Let workers start this form after saving"));
     fireEvent.change(screen.getByLabelText("Maximum length"), { target: { value: "300" } });
 
     fireEvent.change(screen.getByLabelText("Step 1 field 1 type"), { target: { value: "select" } });
@@ -661,8 +752,8 @@ describe("admin form template editor", () => {
     expect(api.upsertFormTemplate.mock.calls[0][0]).not.toHaveProperty("points");
     expect(api.upsertFormTemplate).toHaveBeenCalledWith({
       key: "grievance",
-      labelEn: "Grievance report",
-      labelEs: "Reporte de queja",
+      labelEn: "Workplace issue report",
+      labelEs: "Reporte de asunto laboral",
       blurbEn: "Report a contract violation.",
       blurbEs: "Reporta una violación del contrato.",
       icon: "!",
@@ -707,7 +798,7 @@ describe("admin form template editor", () => {
   it("keeps reorder focus on the step or field that moved, including at either end", async () => {
     const api = makeApi();
     renderEditor({ api });
-    await screen.findByRole("heading", { name: "Grievance report" });
+    await screen.findByRole("heading", { name: "Workplace issue report" });
     fireEvent.click(screen.getByRole("button", { name: "Edit / new version" }));
 
     fireEvent.change(screen.getByLabelText("Step 1 English title"), { target: { value: "First step" } });
@@ -757,8 +848,8 @@ describe("admin form template editor", () => {
     expect(api.upsertFormTemplate.mock.calls[0][0]).not.toHaveProperty("points");
     expect(api.upsertFormTemplate).toHaveBeenCalledWith({
       key: "grievance",
-      labelEn: "Grievance report",
-      labelEs: "Reporte de queja",
+      labelEn: "Workplace issue report",
+      labelEs: "Reporte de asunto laboral",
       blurbEn: "Report a contract violation.",
       blurbEs: "Reporta una violación del contrato.",
       icon: "⚖",
@@ -828,7 +919,7 @@ describe("admin form template editor", () => {
 
     fireEvent.click(edit);
     fireEvent.click(screen.getByRole("button", { name: "Save template" }));
-    const saved = await within(edit.closest("article")).findByText("Template saved as a new version.");
+    const saved = await within(edit.closest(".ftm-card")).findByText("Template saved as a new version.");
     expect(saved.closest('[role="status"]')).not.toBeNull();
     expect(screen.queryByRole("heading", { name: "Edit as a new version" })).toBeNull();
     await vi.waitFor(() => {
@@ -844,23 +935,23 @@ describe("admin form template editor", () => {
         .mockResolvedValueOnce([{ ...ROWS[1], active: false }]),
     });
     renderEditor({ api });
-    const deactivate = await screen.findByRole("button", { name: "Deactivate Grievance report" });
+    const deactivate = await screen.findByRole("button", { name: "Deactivate Workplace issue report" });
 
     fireEvent.click(deactivate);
-    const confirmation = screen.getByRole("group", { name: "Confirm deactivation of Grievance report" });
+    const confirmation = screen.getByRole("group", { name: "Confirm deactivation of Workplace issue report" });
     expect(confirmation.contains(document.activeElement)).toBe(true);
     expect(document.activeElement).not.toBe(document.body);
     fireEvent.click(screen.getByRole("button", { name: /^Cancel$/ }));
-    expect(screen.queryByRole("group", { name: "Confirm deactivation of Grievance report" })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deactivate Grievance report" }));
+    expect(screen.queryByRole("group", { name: "Confirm deactivation of Workplace issue report" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deactivate Workplace issue report" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Deactivate Grievance report" }));
-    expect(screen.getByRole("group", { name: "Confirm deactivation of Grievance report" }).contains(document.activeElement)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate Workplace issue report" }));
+    expect(screen.getByRole("group", { name: "Confirm deactivation of Workplace issue report" }).contains(document.activeElement)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Confirm deactivation" }));
-    expect(await screen.findByText("Template deactivated for new starts.")).toHaveAttribute("role", "status");
-    expect(screen.queryByRole("group", { name: "Confirm deactivation of Grievance report" })).toBeNull();
+    expect((await screen.findByText("Template deactivated for new starts.")).closest('[role="status"]')).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Confirm deactivation of Workplace issue report" })).toBeNull();
     await vi.waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reactivate Grievance report" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reactivate Workplace issue report" }));
     });
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -884,7 +975,7 @@ describe("template saves keep focus while they run (#8435)", () => {
   it("keeps Save template focused while the template is saved, and saves it once", async () => {
     const api = makeApi();
     renderEditor({ api });
-    await screen.findByRole("heading", { name: "Grievance report" });
+    await screen.findByRole("heading", { name: "Workplace issue report" });
     fireEvent.click(screen.getByRole("button", { name: "Edit / new version" }));
     await expectHeldWriteFocus(api.upsertFormTemplate, screen.getByRole("button", { name: "Save template" }));
     expect(api.upsertFormTemplate).toHaveBeenCalledTimes(1);

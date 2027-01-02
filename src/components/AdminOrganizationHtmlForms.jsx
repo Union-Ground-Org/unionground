@@ -3,6 +3,9 @@ import { BusyButton, BusyInput } from "./BusyControls.jsx";
 import { prepareBusyWrite, runBusyWrite } from "../lib/busyWrite.js";
 import { FileText } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { formatDateTimeWithZone } from "../lib/i18n/zonedDates.js";
+import { useEvidenceUploadPractice } from "../lib/evidenceUploadPractice.js";
+import { uploadPracticeErrorKey, UPLOAD_PRACTICE_NOTICE_KEY } from "../lib/attachmentPracticeHint.js";
 import {
   ORG_FORM_MAX_BYTES,
   OrganizationFormError,
@@ -12,6 +15,7 @@ import {
 import { OrganizationFormViewer } from "./OrganizationFormViewer.jsx";
 import { TemplateKeyDetails } from "./AdminFormTemplateEditor.jsx";
 import "../lib/i18n/features/organizationHtmlFormsStrings.js";
+import { failedSaveKey } from "../lib/lostReply.js";
 
 // REQ-UG-ORG-RESOURCE-HTML-FORMS-20261030: the organization
 // administrator's review and import of the organization's own fillable HTML
@@ -21,6 +25,12 @@ import "../lib/i18n/features/organizationHtmlFormsStrings.js";
 // only, lets the administrator try the blank form, and stores it for this
 // organization only after their attestation. Nothing here reaches another
 // organization or any shared catalog.
+//
+// "Stop
+// offering" archives the form. Archived forms are listed here for the
+// administrator, a page at a time, and a restore offers the same version again
+// (no new version, nothing sent). A refused restore says why; a list that
+// could not load says so instead of looking empty.
 
 const KEY_PATTERN = /^[a-z][a-z0-9_]{2,49}$/u;
 
@@ -29,8 +39,10 @@ function titleFromFile(name) {
 }
 
 export function AdminOrganizationHtmlForms({ api, demo = false }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const practice = useEvidenceUploadPractice();
   const fileLimitId = useId();
+  const filePicker = useRef(null);
   const acceptButton = useRef(null);
   const available = Boolean(api?.listOrganizationFormDocuments) && !demo;
   const [state, setState] = useState({ status: available ? "loading" : "idle", documents: [] });
@@ -43,6 +55,32 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [confirmId, setConfirmId] = useState("");
+  const [archived, setArchived] = useState({ open: false, status: "idle", items: [], nextCursor: null });
+  // Only the newest archive load may apply its
+  // answer, so a late "Show more" never lands on a fresh list, and hiding the
+  // panel while a load runs keeps it hidden.
+  const archivedLoad = useRef(0);
+  // Whether the panel is open now, not when a write began. A
+  // save, retire or restore re-reads the list only if it is still open, so
+  // hiding it while one runs keeps it hidden.
+  const archivedOpen = useRef(false);
+  const refreshArchivedIfOpen = () => (archivedOpen.current ? loadArchived() : undefined);
+
+  const loadArchived = useCallback(async (cursor = null) => {
+    if (!available || !api?.listArchivedOrganizationFormDocuments) return;
+    const generation = ++archivedLoad.current;
+    archivedOpen.current = true;
+    setArchived((current) => ({ ...current, open: true, status: cursor ? "more" : "loading", items: cursor ? current.items : [], ...(cursor ? {} : { nextCursor: null }) }));
+    try {
+      const page = await api.listArchivedOrganizationFormDocuments(cursor);
+      if (generation !== archivedLoad.current) return;
+      const items = Array.isArray(page?.items) ? page.items : [];
+      setArchived((current) => ({ ...current, status: "ready", items: cursor ? [...current.items, ...items] : items, nextCursor: page?.nextCursor ?? null }));
+    } catch (caught) {
+      if (generation !== archivedLoad.current) return;
+      setArchived((current) => ({ ...current, status: caught?.code === "42501" ? "denied" : "unavailable" }));
+    }
+  }, [api, available]);
 
   const load = useCallback(async () => {
     if (!available) return;
@@ -100,9 +138,21 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
     }, event);
   }
 
+  function finishPractice(key) {
+    // Only move focus when it is inside the review about to disappear.
+    if (acceptButton.current?.form?.contains(document.activeElement)) filePicker.current?.focus();
+    setCandidate(null);
+    setPreview(false);
+    setNotice(key);
+  }
+
   async function acceptNow(title, formKey) {
-    setBusy("accept");
     setError("");
+    if (practice) {
+      finishPractice(UPLOAD_PRACTICE_NOTICE_KEY);
+      return;
+    }
+    setBusy("accept");
     try {
       const result = await api.acceptOrganizationFormDocument({
         title,
@@ -116,8 +166,11 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
       setPreview(false);
       setNotice(t("orgForms.admin.accepted", { title, version: result?.version ?? 1 }));
       await load();
-    } catch {
-      setError(t("orgForms.admin.acceptFailed"));
+      await refreshArchivedIfOpen();
+    } catch (error) {
+      const practiceKey = uploadPracticeErrorKey(error);
+      if (practiceKey) finishPractice(practiceKey);
+      else setError(t(failedSaveKey(error, "orgForms.admin.acceptFailed")));
     } finally {
       setBusy("");
     }
@@ -135,8 +188,33 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
       setConfirmId("");
       setNotice(t("orgForms.admin.retired", { title: entry.title }));
       await load();
-    } catch {
-      setError(t("orgForms.admin.retireFailed"));
+      await refreshArchivedIfOpen();
+    } catch (error) {
+      setError(t(failedSaveKey(error, "orgForms.admin.retireFailed")));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function restore(entry) {
+    return runBusyWrite(busyWriteRef, "html", () => restoreNow(entry));
+  }
+
+  async function restoreNow(entry) {
+    setBusy(`restore:${entry.id}`);
+    setError("");
+    setNotice("");
+    try {
+      await api.restoreOrganizationFormDocument(entry.id);
+      setNotice(t("orgForms.admin.restored", { title: entry.title, version: entry.version }));
+      await load();
+      await refreshArchivedIfOpen();
+    } catch (caught) {
+      const reason = caught?.code === "23505" ? "titleInUse"
+        : caught?.code === "42501" ? "denied"
+          : caught?.code === "P0002" ? "missing" : "failed";
+      setError(t(failedSaveKey(caught, `orgForms.admin.restore.${reason}`), { title: entry.title }));
+      if (reason === "missing" || reason === "titleInUse") await refreshArchivedIfOpen();
     } finally {
       setBusy("");
     }
@@ -154,14 +232,16 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
         </div>
       </header>
       {!available && <p className="ftm-demo-note">{t("orgForms.admin.demo")}</p>}
-      {notice && <p className="ftm-feedback ftm-feedback--success" role="status">{notice}</p>}
+      <p className={notice ? "ftm-feedback ftm-feedback--success" : "sr-only"} role={notice ? "status" : undefined} aria-live="polite">
+        {notice === UPLOAD_PRACTICE_NOTICE_KEY ? t(notice) : notice}
+      </p>
       {error && <p className="ftm-feedback ftm-feedback--error" role="alert">{error}</p>}
 
       {available && <>
         <p className="ftm-help" id={fileLimitId}>{t("orgForms.admin.fileLimit", { max: ORG_FORM_MAX_BYTES / (1024 * 1024) })}</p>
         <label className="ftm-btn ohf-btn ohf-file">
           <span>{t("orgForms.admin.choose")}</span>
-          <BusyInput type="file" accept=".html,.htm,text/html" aria-describedby={fileLimitId} onChange={chooseFile} pending={Boolean(busy)} />
+          <BusyInput ref={filePicker} type="file" accept=".html,.htm,text/html" aria-describedby={fileLimitId} onChange={chooseFile} pending={Boolean(busy)} />
         </label>
       </>}
 
@@ -213,7 +293,7 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
       {state.status === "ready" && state.documents.length > 0 && (
         <div className="ftm-list" role="list" aria-label={t("orgForms.listLabel")}>
           {state.documents.map((entry) => (
-            <article className="ftm-card" role="listitem" key={entry.id}>
+            <div className="ftm-card" role="listitem" key={entry.id}>
               <div className="ftm-card__icon" aria-hidden="true"><FileText size={20} /></div>
               <div className="ftm-card__main">
                 <div className="ftm-card__titleline"><h3>{entry.title}</h3></div>
@@ -232,8 +312,60 @@ export function AdminOrganizationHtmlForms({ api, demo = false }) {
                   </div>
                 </div>
               )}
-            </article>
+            </div>
           ))}
+        </div>
+      )}
+
+      {available && api?.listArchivedOrganizationFormDocuments && (
+        <div className="ohf-archived">
+          <button type="button" className="ftm-btn ftm-btn--quiet ohf-btn" aria-expanded={archived.open} aria-controls="admin-organization-html-forms-archived"
+            onClick={() => {
+              if (!archived.open) { void loadArchived(); return; }
+              archivedLoad.current += 1;
+              archivedOpen.current = false;
+              setArchived((current) => ({ ...current, open: false, status: current.status === "loading" || current.status === "more" ? "idle" : current.status }));
+            }}>
+            {t(archived.open ? "orgForms.admin.archived.hide" : "orgForms.admin.archived.show")}
+          </button>
+          {archived.open && (
+            <div id="admin-organization-html-forms-archived" aria-busy={archived.status === "loading" || archived.status === "more"}>
+              <h3>{t("orgForms.admin.archived.title")}</h3>
+              <p className="ftm-help">{t("orgForms.admin.archived.sub")}</p>
+              {archived.status === "loading" && <div className="ftm-state" aria-live="polite"><span className="ftm-spinner" aria-hidden="true" />{t("orgForms.admin.archived.loading")}</div>}
+              {(archived.status === "unavailable" || archived.status === "denied") && (
+                <div className="ftm-state ftm-state--error" role="alert">
+                  <p>{t(archived.status === "denied" ? "orgForms.admin.archived.denied" : "orgForms.admin.archived.unavailable")}</p>
+                  {archived.status === "unavailable" && <button type="button" className="ftm-btn ohf-btn" onClick={() => loadArchived()}>{t("app.tryAgain")}</button>}
+                </div>
+              )}
+              {(archived.status === "ready" || archived.status === "more") && archived.items.length === 0 && <p className="ftm-state">{t("orgForms.admin.archived.empty")}</p>}
+              {archived.items.length > 0 && archived.status !== "loading" && (
+                <div className="ftm-list" role="list" aria-label={t("orgForms.admin.archived.title")}>
+                  {archived.items.map((entry) => (
+                    <div className="ftm-card" role="listitem" key={entry.id}>
+                      <div className="ftm-card__icon" aria-hidden="true"><FileText size={20} /></div>
+                      <div className="ftm-card__main">
+                        <div className="ftm-card__titleline"><h4>{entry.title}</h4></div>
+                        <p className="ftm-card__meta">{t("orgForms.admin.archived.meta", { version: entry.version, when: formatDateTimeWithZone(entry.archivedAt, lang) })}</p>
+                        {entry.titleInUse && <p className="ftm-help">{t("orgForms.admin.archived.titleInUse", { title: entry.title })}</p>}
+                      </div>
+                      <div className="ftm-card__actions">
+                        <BusyButton type="button" className="ftm-btn ohf-btn" pending={Boolean(busy)} disabled={entry.titleInUse}
+                          disabledReason={t("orgForms.admin.archived.titleInUse", { title: entry.title })}
+                          aria-label={t("orgForms.admin.restoreAria", { title: entry.title, version: entry.version })} onClick={() => restore(entry)}>
+                          {t(busy === `restore:${entry.id}` ? "orgForms.admin.restoring" : "orgForms.admin.restore")}
+                        </BusyButton>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {archived.nextCursor && archived.status !== "loading" && (
+                <BusyButton type="button" className="ftm-btn ftm-btn--quiet ohf-btn" pending={archived.status === "more"} onClick={() => loadArchived(archived.nextCursor)}>{t("orgForms.admin.archived.more")}</BusyButton>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

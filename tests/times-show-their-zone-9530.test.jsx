@@ -14,7 +14,8 @@ import { AdminSecurityConfiguration } from "../src/components/AdminSecurityConfi
 import { OrgStructureView } from "../src/views/OrgStructureView.jsx";
 import { AdministrativeEvidencePanel } from "../src/components/AdministrativeEvidencePanel.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { formatCalendarDay, formatGroupMoment } from "../src/lib/i18n/zonedDates.js";
+import { formatCalendarDay, formatDateTimeWithZone, formatDateWithYear, formatGroupMoment } from "../src/lib/i18n/zonedDates.js";
+import { formatExportMoment } from "../src/lib/zoneTime.js";
 
 const BARE_STAMP = /\d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d{2}:\d{2}/u;
 
@@ -54,6 +55,22 @@ describe("the shared moment and day formatters", () => {
     expect(formatCalendarDay("0099-03-04", "en")).toBe("Mar 4, 99");
     expect(formatCalendarDay("0099-02-29", "en")).toBe("");
     expect(formatCalendarDay("0000-01-01", "en")).toBe("");
+  });
+
+  it("includes the year for existing list dates and leaves an unknown date blank", () => {
+    const instant = new Date(2025, 11, 31, 12).toISOString();
+    expect(formatDateWithYear(instant, "es")).toBe("31 dic 2025");
+    for (const value of [null, "", "not a date"]) {
+      expect(formatDateWithYear(value, "en")).toBe("");
+      expect(formatDateTimeWithZone(value, "en")).toBe("");
+    }
+  });
+
+  it("keeps civil export dates sortable and labels instants in the supplied zone", () => {
+    const zone = "America/Los_Angeles";
+    expect(formatExportMoment("2026-11-01", "es", zone)).toBe("2026-11-01");
+    expect(formatExportMoment("2026-11-01T09:30:00Z", "es", zone)).toBe("1 nov 2026, 1:30 a. m. PST");
+    expect(formatExportMoment("unknown", "es", zone)).toBe("");
   });
 });
 
@@ -109,7 +126,9 @@ describe("a missing or unreadable stamp keeps Main's fallback and never prints 1
     const { container } = render(<LanguageProvider lang="en"><AdministrativeEvidencePanel api={api} /></LanguageProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Action Lab" }));
     expect(await screen.findByText(/Null stamp row/u)).toBeInTheDocument();
-    expect(container.textContent).toContain("Recorded: yesterday");
+    expect(container.textContent).toContain("Done by Sam Admin · yesterday");
+    // Record 12881: a missing stamp prints the actor alone, with no dangling separator.
+    expect(screen.getByText("Done by Sam Admin")).toBeInTheDocument();
     expect(container.textContent).not.toMatch(NO_EPOCH);
   });
 });
@@ -171,11 +190,14 @@ describe("eslint refuses a new bare stamp under src/", () => {
   const eslint = new ESLint({ cwd: process.cwd() });
   async function messages(code) {
     const [result] = await eslint.lintText(code, { filePath: "src/features/probe/Probe.jsx" });
-    return result.messages.filter((message) => message.ruleId === "no-restricted-syntax").map((message) => message.message);
+    return result.messages.filter((message) => ["no-restricted-syntax", "ug-dates/no-bare-stamp-binding"].includes(message.ruleId)).map((message) => message.message);
   }
   it.each([
     ["dateTimeFormat(lang) with no options", 'import { dateTimeFormat } from "../../lib/i18n.js";\nexport const x = (lang, v) => dateTimeFormat(lang).format(new Date(v));\n'],
     ["a Date's toLocaleString() with no arguments", "export const x = (v) => new Date(v).toLocaleString();\n"],
+    ["a Date's toLocaleString() with only a locale", "export const x = (v) => new Date(v).toLocaleString('es-US');\n"],
+    ["a Date held in a const", "export const x = (v) => { const at = new Date(v); return at.toLocaleString(); };\n"],
+    ["a bare dateTimeFormat held in a const", 'import { dateTimeFormat } from "../../lib/i18n.js";\nexport const x = (lang, v) => { const formatter = dateTimeFormat(lang); return formatter.format(new Date(v)); };\n'],
   ])("flags %s and names the shared formatter", async (_label, code) => {
     const found = await messages(code);
     expect(found).toHaveLength(1);
@@ -189,7 +211,8 @@ describe("eslint refuses a new bare stamp under src/", () => {
     expect(await messages('import { formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";\nexport const x = (lang, v) => formatDateTimeWithZone(v, lang);\n')).toEqual([]);
   });
 
-  it("does not catch a Date held in a variable, as the rule's comment says", async () => {
-    expect(await messages("export const x = (v) => { const at = new Date(v); return at.toLocaleString(); };\n")).toEqual([]);
+  it("does not confuse local numbers or explicitly formatted dates with bare stamps", async () => {
+    expect(await messages("export const x = (v) => { const amount = Number(v); return amount.toLocaleString('es-US'); };\n")).toEqual([]);
+    expect(await messages("export const x = (v) => { const at = new Date(v); return at.toLocaleString('es-US', { month: 'short' }); };\n")).toEqual([]);
   });
 });

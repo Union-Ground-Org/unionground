@@ -1,20 +1,40 @@
+import { createConversationItemsApi } from "./features/conversationItems/api.js";
+import { ConversationFormReader } from "./features/conversationItems/ConversationFormReader.jsx";
+import "./fern-theme.css";
 import { createMemberOutboxExecutors } from "./lib/memberOutboxExecutors.js";
 import { createAccountSessionClient } from "./lib/accountSessionClient.js";
 import { createSessionBoundWriter } from "./lib/sessionBoundWriter.js";
+import { ApprovalProvider } from "./features/adminApprovals/ApprovalProvider.jsx";
 import { createSessionBoundDataClient } from "./lib/sessionBoundDataClient.js";
+import { FormUploadStatusContext } from "./lib/formUploadStatusContext.js";
 import { BusyButton } from "./components/BusyControls.jsx";
 import { createDemoMessageReactionToggle } from "./lib/demoMessageReactions.js";
 import { createChapterAccessApi, createGrievancePrivacyApi } from "./lib/chapterAccessApi.js";
 import { createUnitSettingsApi } from "./lib/unitSettings.js";
 import { loadNoticeAudiences, publishNoticeForAudience } from "./lib/noticeAudience.js";
+import { loadPreparedAnnouncement } from "./lib/preparedAnnouncement.js";
+import { noticeNameReadings } from "./features/notices/noticeNameReadings.js";
 import { StewardSharedAccessPanel } from "./features/chapterAccess/StewardSharedAccessPanel.jsx";
+import { PlaneGroupDirectory } from "./features/chapterAccess/StewardGroupDirectory.jsx";
 import { useFreeCosmetics } from "./lib/useFreeCosmetics.js";
 import { cosmeticCopy, selectedCosmetic } from "./lib/freeCosmetics.js";
-import { createDemoCaseworkApi } from "./lib/demoCaseworkApi.js";
+import { createDemoCaseworkApi } from "./lib/demoCaseworkLater.js";
 import { applyMessageTombstone } from "./features/messaging/bodyLifecycle.js";
+import { isFormInProgress } from "./lib/formStatuses.js";
+import { knownMemberInboxUnreadItems } from "./features/messaging/memberInboxUnreadItems.js";
+import { countUnreadInboxItems } from "./features/messaging/unread.js";
+import { createVisitReplyReads, visitReplyThreadsClient } from "./features/messaging/replyThreadsVisit.js";
+import { CHANNEL_BLOCK_READS } from "./features/messaging/channelBlockReads.js";
+import { PRIVATE_CHATS, createBlockRecord, knownChannelBlocks } from "./features/messaging/blockRule.js";
+import { confirmPeerContactReadWrites } from "./features/messaging/confirmedPeerReadState.js";
+import { PRACTICE_LATER_WRITES } from "./features/messaging/laterList.js";
+import { guardPeerContactWrites } from "./features/messaging/guardedPeerContactApi.js";
 import { messageActionRequest } from "./features/messaging/actions.js";
+import { listMessageRevisions } from "./features/messaging/messageRevisions.js";
+import { channelModerationApi } from "./features/messaging/channelModeration.js";
 import { castChannelPollVote, loadThreadChannelPolls } from "./features/messaging/channelPollsApi.js";
 import { refreshMessageActivityAfter } from "./features/messaging/messageActivityRefresh.js";
+import { DEMO_MESSAGE_PRACTICE, demoPracticeMessage, withPracticePost } from "./features/messaging/demoPractice.js";
 import { shareAndConfirmResource } from "./features/messaging/sharedResourceConfirm.js";
 import { confirmReportPreferences } from "./lib/reportPreferencesCache.js";
 import { createChannelHereReminder } from "./features/messaging/remindHere.js";
@@ -22,16 +42,17 @@ import { exactMessageHref, withWorkflowReturn, workflowDestination, safeWorkflow
 import { createConnectedWorkflowApi } from "./features/connectedWorkflows/api.js";
 import { isPermissionRefusal, isSourceGone, loadPrivateMessageLanding, loadTaskConversationLanding, loadChannelThreadLanding } from "./features/connectedWorkflows/landing.js";
 import { channelHistoryApi } from "./features/messaging/channelHistory.js";
+import { moveDemoChapterSpace, restoreArchivedChapterSpace } from "./lib/chapterSpaceArchive.js";
 import { privateHistoryApi } from "./features/messaging/privateHistory.js";
 import { createDemoConnectedWorkflowApi } from "./features/connectedWorkflows/demoApi.js";
-import { ConnectedRecordActions } from "./features/connectedWorkflows/ConnectedRecordActions.jsx";
 import { ConnectedEventLanding } from "./features/connectedWorkflows/ConnectedEventLanding.jsx";
 import { ConnectedTaskLanding } from "./features/connectedWorkflows/ConnectedTaskLanding.jsx";
-import { ConnectedReminders } from "./features/connectedWorkflows/ConnectedReminders.jsx";
-import { markChapterSpaceRead, orderGuideMessages } from "./lib/memberApi.js";
-import { liveOrganizationLabelApi, memberSwitchesFromSettings, organizationConfigurationWithSetting, validValue as validSettingValue } from "./lib/organizationSettingsAdmin.js";
+import { archiveEmptyChapterWorkstream, listArchivedChapterWorkstreams, restoreChapterWorkstream, loadMemberWorkloadPage, archiveChapterTask, listArchivedChapterTaskParts, listArchivedChapterTasks, restoreChapterTaskPart, markChapterSpaceRead, memberDataWithSavedRegionalFormats, orderGuideMessages, planItemInLanguage, memberDataInLanguage, rightsInLanguage } from "./lib/memberApi.js";
+import { getMessageArchiveStates, setMessageArchived } from "./features/messaging/messageArchive.js";
+import { liveOrganizationCaseTypesApi, liveOrganizationLabelApi, memberSwitchesFromSettings, organizationConfigurationWithSetting, validValue as validSettingValue } from "./lib/organizationSettingsAdmin.js";
 import { customNavLinks } from "./lib/customNavLinks.js";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { createPortal } from "react-dom";
 import { useBusyScope } from "./lib/busyWrite.js";
 import { StaffRouteRefusal } from "./components/StaffRouteRefusal.jsx";
 import { AppNotFound } from "./components/AppNotFound.jsx";
@@ -41,34 +62,44 @@ import { useToastLifetime } from "./lib/useToastLifetime.js";
 import { useModalExit } from "./lib/useTransitionPresence.js";
 import { applyPageMetadata } from "./lib/pageMetadata.js";
 import { useWorkspaceDocumentTitle } from "./lib/workspaceTitle.js";
-import { useSignInPathMetadata } from "./lib/signInPathMetadata.js";
+import { ViewMotion, warmViewMotion } from "./lib/useViewMotion.js";
+import { SignInWorkspaceAddress, useSignInPathMetadata } from "./lib/signInPathMetadata.js";
 import { inviteMember as sendMemberInvitation, memberSentInvitationsEnabled, resendMemberInvitation, revokeMemberInvitation } from "./lib/adminInvitationApi.js";
+import { presidentInvitationsScope } from "./lib/presidentInvitationScope.js";
 import { recoverMemberSigninAddress, reissueMemberPassword } from "./lib/adminSigninRecoveryApi.js";
 import { loadCalendarOAuthStatus, startCalendarOAuth } from "./lib/calendarOAuthClient.js";
-import { addCaseworkBargainingEvent, addCaseworkBargainingProposal, addCaseworkManagementAddendum, acknowledgeCaseworkAlert, bulkUpdateCaseworkCases, listCaseworkMacros, saveCaseworkMacro, applyCaseworkMacro, recordCaseworkCaseExport, listCaseNoteMentionCandidates, addCaseworkCaseNote, createCaseworkAlert, createCaseworkBargainingWorkspace, createCaseworkDeadline, renameCaseworkCase, listStewardPrivateReminders, saveStewardPrivateReminder, attachStewardPrivateReminder, deleteStewardPrivateReminder, createCaseworkReminder, decideCaseworkDeadlineExtension, grantCaseworkAccess, loadCaseDashboards, loadCaseworkCase, loadCaseworkManagementWindow, loadCaseworkHistory, loadCaseHistory, loadCaseStewardEmails, loadCaseworkHub, loadMemberRetaliationReports, loadMyCaseOutcome, getMyCaseManaged, linkCaseworkCases, logCaseworkManagementBehavior, requestCaseworkDeadlineExtension, revokeCaseworkAccess, reviewCaseworkRetaliationPattern, saveCaseworkIntakeDraft, scanCaseworkRetaliationPatterns, scoreCaseworkCase, setCaseworkBargainingStatus, setCaseworkReminderStatus, setCaseworkRestriction, submitCaseworkRetaliationReport, transitionCaseworkBargainingProposal, withdrawCaseworkRetaliationReport, listOpenCaseworkDeadlines, setCaseworkDeadlineStatus } from "./lib/caseworkApi.js";
-import { createCaseDeskApi } from "./lib/caseDeskApi.js";
+import { addCaseworkBargainingEvent, addCaseworkBargainingProposal, addCaseworkManagementAddendum, acknowledgeCaseworkAlert, bulkUpdateCaseworkCases, listCaseworkMacros, getCaseNoDeadline, setCaseNoDeadline, loadCaseworkMacroState, loadCaseClosingFacts, saveCaseworkMacro, applyCaseworkMacro, recordCaseworkCaseExport, listCaseNoteMentionCandidates, addCaseworkCaseNote, createCaseworkAlert, createCaseworkBargainingWorkspace, createCaseworkDeadline, renameCaseworkCase, listStewardPrivateReminders, saveStewardPrivateReminder, attachStewardPrivateReminder, setStewardPrivateReminderArchived, listArchivedStewardPrivateReminders, createCaseworkReminder, decideCaseworkDeadlineExtension, grantCaseworkAccess, loadCaseDashboardCase, loadCaseDashboardDeadlineCases, loadOptimizedCaseDashboards, loadCaseworkCase, loadCaseworkManagementWindow, loadCaseworkHistory, loadChapterCaseHistory, loadCaseHistory, loadCaseStewardEmails, loadCaseworkHub, loadMemberRetaliationReports, loadMyCaseOutcome, getMyCaseManaged, getMyCaseAssigned, linkCaseworkCases, logCaseworkManagementBehavior, requestCaseworkDeadlineExtension, revokeCaseworkAccess, reviewCaseworkRetaliationPattern, saveCaseworkIntakeDraft, scanCaseworkRetaliationPatterns, scoreCaseworkCase, setCaseworkBargainingStatus, setCaseworkReminderStatus, setCaseworkRestriction, submitCaseworkRetaliationReport, transitionCaseworkBargainingProposal, withdrawCaseworkRetaliationReport, listOpenCaseworkDeadlines, loadPendingCaseExtensions, setCaseworkDeadlineStatus, loadCaseFilingWindows, loadFilingWindowsForKind, syncCaseFilingDeadlines } from "./lib/caseworkApi.js";
+import { caseDeskPracticeApi, caseDeskPracticeWrites, createCaseDeskApi } from "./lib/caseDeskApi.js";
+import { createAgreementRequestsApi } from "./features/agreementRequests/api.js";
+import { getMyCaseHasSteward } from "./lib/caseworkApi.js";
+import { readChapterReaderGaps, readMyCaseReaders } from "./lib/caseReaders.js";
+import { NotificationOpenContext } from "./lib/notificationOpenContext.js";
+import { loadMemberContacts, logMemberContact, loadMemberWorkplaceIssues } from "./features/memberContacts/api.js";
+import { workplaceIssuesApi, workplaceIssuesPracticeApi } from "./features/workplaceIssues/api.js";
+import { useWorkplaceIssuesAvailability } from "./features/workplaceIssues/useWorkplaceIssuesAvailability.js";
 import { applyDeviceParitySnapshot, applyDeviceParityState, clearDeviceParityState, deviceParitySnapshot, deviceParityValue, subscribeDeviceParityChanges, useDeviceParityState } from "./lib/deviceParity.js";
 import { createSessionPeerContactApi } from "./lib/peerContactSession.js";
+import { createStewardMessageApi } from "./lib/stewardMessageSession.js";
 import { PEER_CONTACT_DOWN, PEER_CONTACT_UP, sanitizePeerContactProjection } from "./lib/peerContactBridge.js";
 import { AuthScreen } from "./components/AuthScreen.jsx";
 import { IdentityThemeScope } from "./components/IdentityThemeScope.jsx";
 import { BrandMark } from "./components/BrandMark.jsx";
-import { CreateOrganizationGate } from "./features/openSignup/CreateOrganizationGate.jsx";
 import { createdOrganizationNextHref } from "./lib/openSignup.js";
 import { loadOrganizationName, OrganizationNameProvider } from "./lib/organizationName.js";
 import { StewardPresenceProvider } from "./components/NoStewardNote.jsx";
+import { withoutDuesNav } from "./lib/duesNavigation.js";
 // No PublicLanding is mounted: Union Ground's front door is LearnView at "/"
 // (see standaloneViews).
-import { STAFF_WORK_RAIL_ITEM } from "./components/BottomNav.jsx";
-import { DesktopRail } from "./components/DesktopRail.jsx";
+import { EvidenceUploadPracticeContext } from "./lib/evidenceUploadPractice.js";
+import { STAFF_WORK_RAIL_ITEM } from "./lib/railItems.js";
 import { DemoHatSelector } from "./components/DemoHatSelector.jsx";
-import { CommandPalette } from "./components/CommandPalette.jsx";
 import { railIconName } from "./components/RailIcons.jsx";
 import { MobileCardNav } from "./components/MobileCardNav.jsx";
+import { FernPhoneTabs, FernTopBar } from "./components/FernChrome.jsx";
 import { MobileTopBar } from "./components/MobileTopBar.jsx";
 import { ChapterSheet } from "./components/ChapterSheet.jsx";
-import { ChapterCatalogWorkspace, ChapterRail } from "./components/ChapterRail.jsx";
-import { ChunkBoundary, ChunkReady } from "./components/ChunkBoundary.jsx";
+import { ChunkBoundary, ChunkReady, OptionalPartBoundary } from "./components/ChunkBoundary.jsx";
+import { OpenWindowNotice } from "./components/OpenWindowNotice.jsx";
 import { cloneDemoFormTemplates, demoData, loadDemoData } from "./data/demoData.js";
 import { createLiveChapterSelector, normalizeDemoChapters, normalizeLiveChapters, normalizeSampleChapters } from "./lib/chapterRail.js";
 import { ChapterMembershipSwitch } from "./components/ChapterMembershipSwitch.jsx";
@@ -79,32 +110,52 @@ import { requestIntakeReview } from "./features/intakeQueue/intakeApi.js";
 import { requestTopicSend } from "./features/intakeQueue/topicSendApi.js";
 import { boundedSampleFetch } from "./lib/sampleRequest.js";
 import { addStewardCaseNote, listStewardCaseDeadlines } from "./features/caseNotes/api.js";
-import { claimMemberCase, listUnassignedChapterCases, loadMemberCaseDetails, openMemberCase, searchCaseMembers } from "./features/caseIntake/api.js";
-import { addCaseUpdate, addChapterTaskAttachment, addChapterTaskComment, adminSearchRecoveryMembers, adminSearchMembers, checkInToEvent, approveAndOpenFormCase, approveForm, cancelAdminEvent, loadMemberEventQuorum, setMemberEventQuorum, createAdminEvent, createChapterTask, createChapterTaskFromTemplate, convertChapterTaskToTemplate, createChapterTaskFromSource, loadAuthorizedChapterTask, createChapterDocument, createChapterHandshake, recordWorkspacePageView, updateChapterHandshakeStatus, createChapterRecord, createChapterSpace, createChapterThread, updateChapterSpaceContent, updateChapterDocumentContent, updateChapterRecordContent, createGovernanceRequest, createMemberIntake, triageMemberIntake, convertMemberIntake, createMemberCase, addAppointmentBlackout, closeAdminGovernanceRequest, bookAppointment, cancelAppointment, getAppointmentSlots, getStewardRescheduleSlots, getBookableStewards, generateMemberDataExport, grantMemberRole, createAdminChapter, loadAdminMemberDirectory, loadMfaRecoveryCodeStatus, exportMemberDirectoryCsv, updateAdminChapter, loadStewardAppointments, loadStewardAppointmentsPage, loadCalendarImportStatus, loadChapterAppointments, loadChapterAppointmentCandidates, reassignChapterAppointment, listChapterSpaceMembers, markAppointmentOutcome, removeAppointmentBlackout, removeChapterTaskAttachment, searchChapterSpaceMembers, setChapterSpaceMember, removeCalendarConnection, requestCalendarConnection, rescheduleAppointment, saveMyReportPreferences, listMemberSavedViews, saveMemberSavedView, deleteMemberSavedView, submitWeeklyQuestion, boostWeeklyQuestion, promoteWeeklyQuestion, setAppointmentSchedule, setAppointmentWindows, insertChapterWorkstream, ensureChapterDefaultWorkstream, inviteCosigner, chapterTaskFromRow, chapterTaskDependencyFromRow, chapterTaskSubtaskFromRow, chapterTaskAssignmentFromRow, withTaskAssignees, createChapterTaskSubtask, deleteChapterTaskSubtask, watchChapterTask, unwatchChapterTask, createChapterTaskDependency, deleteChapterTaskDependency, loadChapterTaskReport, loadAdminDesk, loadAdminEvents, loadMemberInvitations, setMemberChapterDisplayTitle, loadFailedLoginInbox, dispositionFailedLoginAttempt, loadAdministrativeEvidence, addFieldNoteEvidence, draftFieldNotePacket, executeAdministrativeObjectAction, updateOrganizationLabel, loadOrganizationWorkloadCategories, saveOrganizationWorkloadCategories, loadOrganizationWorkloadConfiguration, saveOrganizationWorkloadConfiguration, updateOrganizationSetting, setOrganizationSetting, resetOrganizationSetting, loadOrganizationConfigurationAudit, saveOrganizationRetentionPolicy, previewOrganizationRetentionRun, authorizeOrganizationRetentionRun, executeOrganizationRetentionRun, loadAdminFormTemplates, loadAdvisorDesk, assignMemberCase, ASSIGN_LEAVE_UNCHANGED, loadCaseAssignmentCandidates, loadStaffCandidates, loadCoordinatorCases, loadCoordinatorDesk, coordinatorUpdateCase, coordinatorAddCaseNote, coordinatorLogCaseContact, coordinatorRecordCaseOutcome, filterCoordinatorFocus, loadSampleChapterCatalog, TASK_COMMENT_LIMIT, loadStewardDesk, loadStewardRequests, loadStewardThreads, loadStewardForms, loadStewardBroadcasts, getBroadcastReadCounts, loadStewardThreadMessages, loadConversationLegalHold, placeConversationLegalHold, releaseConversationLegalHold, listOrganizationLegalHolds, listLegalHoldConversations, loadVpOverview, markVpCaseReviewed, listMemberSessions, revokeMemberSession, hasPushSubscription, mergeChapterWorkstreams, moveChapterTask, previewChapterWorkstreamMerge, renameChapterWorkstream, restoreChapterTask, revokeMemberRole, softDeleteChapterTask, deleteAdminEvent, loadEventsDesk, loadAuthorizedCalendarEvent, restoreAdminEvent, updateAdminEvent, setAdminEventAgenda, setAdminEventRsvpOpen, listAdminEventDrafts, saveAdminEventDraft, deleteAdminEventDraft, upsertFormTemplate, deactivateFormTemplate, reactivateFormTemplate, updateChapterTask, updateChapterTaskTemplateDetails, setChapterTaskAssignees, respondToCosign, markBroadcastRead, sendChapterTaskMessage, sendChapterThreadPost, conversationDateLabel, markConversationRead, markNotificationsRead, publishMemberBroadcast, requestEventCheckinToken, requestSteward, retractMemberBroadcast, listAnnouncementDrafts, submitMemberRequest, listMyMemberRequests, listMemberRequests, decideMemberRequest, listMyMemberNotices, getMemberNoticeReceipts, resolveAnnouncementDraft, retireChapterKnowledgeArticle, returnForm, getCalendarFeedStatus, revokeCalendarFeedToken, rotateCalendarFeedToken, addMemberFormFile, getFormFilingStatus, memberFormFileBlob, removeMemberFormFile, readStoredFormDraft, saveFormDraft, saveGuideExchange, saveChapterKnowledgeArticle, saveRightsProgress, scanEventCheckin, sendMemberMessage, startMemberConversation, startMemberStewardConversation, getMyStewardContactVisibility, setMyStewardContactVisibility, listCrossChapterPeers, setCrossChapterPeerMute, getMyProfileDetails, setMyProfileDetails, toggleMemberMessageReaction, toggleMemberSavedMessage, scheduleMemberMessage, cancelScheduledMemberMessage, createMemberMessageReminder, cancelMemberMessageReminder, redactMemberMessage, sendMemberResource, sendStewardResource, sendStewardReply, listScheduledMemberMessages, listMemberContactNotes, createMemberContactNote, listStewardEmailIntakes, reviewStewardEmailIntake, createEventFromMemberMessage, setStaffMfaPolicy, setMemberMfaPolicy, setCompassAiEnabled, setCompassAiRoleLimit, attestCompassAiProvider, stewardStartFormReview, subscribeToChapterTaskBoard, subscribeToNotificationInserts, subscribeToPush, unsubscribeFromPush, urlBase64ToUint8Array, submitBallot, submitEventRsvp, submitForm, submitWorkloadLog, setWorkloadReminderPreferences, submitSurvey, signMemberForm, isFormChangedSinceReview, isFormNotEditable, isCosignChangedSincePreview, isFormSavedElsewhere, triageStewardRequest, updateMemberCase, updateMemberProfile, updateMemberSettings, withdrawCosign, addChapterTaskFile, removeChapterTaskFile, chapterTaskFileBlob, deadlineLabel, getMemberOrganizationStructure, addMemberCaseFile, removeMemberCaseFile, memberCaseFileBlob, recheckPrivateFile, prepareMemberSignOut, getMemberStewardMessageAvailable, discardFormDraft, memberFormStillExists } from "./lib/memberApi.js";
-import { createMemberSessionLoader, notificationRefreshResources, MEMBER_GUIDE_RESOURCES, MEMBER_GUIDE_HISTORY_RESOURCES, learningUndoMemberResources, memberMutationResources, memberResourcesForRoute, MEMBER_SEARCH_PROJECTION_KEYS } from "./lib/memberSessionLoader.js";
+import { claimMemberCase, convertStewardReport, getIntakeDeadlineConfig, listEscalationFlags, listIntakeStewards, listMyFiledCases, listStewardOpenReports, listUnassignedChapterCases, loadMemberCaseDetails, openMemberCase, scopedIntakeInstalled, searchCaseMembers } from "./features/caseIntake/api.js";
+import { useCaseIntakeDeskScope } from "./features/caseIntake/useCaseIntakeScope.js";
+import { createCoordinatorPeopleApi, createOrganizerPeopleSetupApi } from "./features/organizerPeople/api.js";
+import { onPracticeWrite } from "./lib/sharedDemoFetch.js";
+import { NOTICE_PRACTICE_WRITES, PEOPLE_PRACTICE_WRITES, withPracticeWrites } from "./lib/sharedDemoPractice.js";
+import { getChapterLeadership, canWriteAssignedStewardCaseFiles, loadCaseFiles, loadStewardApprovedForms, openListedFormAnswers } from "./lib/memberApi.js";
+import { addCaseUpdate, addChapterTaskAttachment, addChapterTaskComment, adminSearchRecoveryMembers, adminSearchMembers, checkInToEvent, approveAndOpenFormCase, approveForm, cancelAdminEvent, loadMemberEventQuorum, setMemberEventQuorum, createAdminEvent, createChapterTask, createChapterTaskFromTemplate, convertChapterTaskToTemplate, createChapterTaskFromSource, loadAuthorizedChapterTask, createChapterDocument, createChapterHandshake, recordWorkspacePageView, updateChapterHandshakeStatus, createChapterRecord, createChapterSpace, createChapterThread, updateChapterSpaceContent, updateChapterDocumentContent, updateChapterRecordContent, createGovernanceRequest, createMemberIntake, triageMemberIntake, convertMemberIntake, createMemberCase, addAppointmentBlackout, closeAdminGovernanceRequest, bookAppointment, cancelAppointment, getAppointmentSlots, getStewardRescheduleSlots, getBookableStewards, generateMemberDataExport, grantMemberRole, createAdminChapter, loadAdminMemberDirectory, loadMfaRecoveryCodeStatus, exportMemberDirectoryCsv, updateAdminChapter, loadStewardAppointments, loadStewardAppointmentsPage, loadCalendarImportStatus, loadChapterAppointments, loadChapterAppointmentCandidates, reassignChapterAppointment, listChapterSpaceMembers, markAppointmentOutcome, archiveAppointmentBlackout, loadArchivedAppointmentBlackouts, restoreAppointmentBlackout, removeChapterTaskAttachment, searchChapterSpaceMembers, setChapterSpaceMember, removeCalendarConnection, requestCalendarConnection, rescheduleAppointment, saveMyReportPreferences, listMemberSavedViews, saveMemberSavedView, deleteMemberSavedView, listArchivedMemberSavedViews, restoreMemberSavedView, submitWeeklyQuestion, boostWeeklyQuestion, promoteWeeklyQuestion, setAppointmentSchedule, setAppointmentWindows, insertChapterWorkstream, ensureChapterDefaultWorkstream, inviteCosigner, chapterTaskFromRow, chapterTaskDependencyFromRow, chapterTaskSubtaskFromRow, chapterTaskAssignmentFromRow, withTaskAssignees, createChapterTaskSubtask, deleteChapterTaskSubtask, watchChapterTask, unwatchChapterTask, createChapterTaskDependency, deleteChapterTaskDependency, loadChapterTaskReport, loadAdminDesk, loadAdminEvents, loadMemberInvitations, setMemberChapterDisplayTitle, loadFailedLoginInbox, dispositionFailedLoginAttempt, loadAdministrativeEvidence, addFieldNoteEvidence, draftFieldNotePacket, executeAdministrativeObjectAction, updateOrganizationLabel, loadOrganizationWorkloadCategories, saveOrganizationWorkloadCategories, loadOrganizationWorkloadConfiguration, saveOrganizationWorkloadConfiguration, updateOrganizationSetting, setOrganizationSetting, resetOrganizationSetting, loadOrganizationConfigurationAudit, saveOrganizationRetentionPolicy, previewOrganizationRetentionRun, authorizeOrganizationRetentionRun, executeOrganizationRetentionRun, loadAdminFormTemplates, loadAdvisorDesk, loadDeskTrends, assignMemberCase, readCaseAssignment, readOpenedFormCase, readCaseChange, readChapterDocument, readChapterRecord, readChapterSpace, ASSIGN_LEAVE_UNCHANGED, loadCaseAssignmentCandidates, loadStaffCandidates, loadCoordinatorCases, loadCoordinatorCaseload, loadCoordinatorDesk, coordinatorUpdateCase, coordinatorAddCaseNote, coordinatorLogCaseContact, coordinatorRecordCaseOutcome, filterCoordinatorFocus, loadSampleChapterCatalog, TASK_COMMENT_LIMIT, loadStewardDesk, loadStewardRequests, loadStewardThreads, loadStewardForms, loadStewardBroadcasts, getBroadcastReadCounts, loadStewardThreadMessages, loadConversationLegalHold, placeConversationLegalHold, releaseConversationLegalHold, listOrganizationLegalHolds, listLegalHoldConversations, loadVpOverview, markVpCaseReviewed, listMemberSessions, revokeMemberSession, hasPushSubscription, mergeChapterWorkstreams, moveChapterTask, previewChapterWorkstreamMerge, renameChapterWorkstream, restoreChapterTask, revokeMemberRole, softDeleteChapterTask, deleteAdminEvent, loadEventsDesk, loadEventCheckinExpected, loadAuthorizedCalendarEvent, restoreAdminEvent, updateAdminEvent, setAdminEventAgenda, setAdminEventRsvpOpen, listAdminEventDrafts, saveAdminEventDraft, archiveAdminEventDraft, listArchivedAdminEventDrafts, restoreAdminEventDraft, upsertFormTemplate, deactivateFormTemplate, reactivateFormTemplate, updateChapterTask, updateChapterTaskTemplateDetails, setChapterTaskAssignees, respondToCosign, markBroadcastRead, sendChapterTaskMessage, sendChapterThreadPost, conversationDateLabel, markConversationRead, markConversationUnread, markNotificationsRead, publishMemberBroadcast, requestEventCheckinToken, requestSteward, retractMemberBroadcast, restoreMemberBroadcast, listAnnouncementDrafts, submitMemberRequest, listMyMemberRequests, listMemberRequests, decideMemberRequest, listMyMemberNotices, getMemberNoticeReceipts, resolveAnnouncementDraft, retireChapterKnowledgeArticle, returnForm, getCalendarFeedStatus, revokeCalendarFeedToken, rotateCalendarFeedToken, addMemberFormFile, getFormFilingStatus, memberFormFileBlob, removeMemberFormFile, readStoredFormDraft, saveFormDraft, saveGuideExchange, saveChapterKnowledgeArticle, saveRightsProgress, scanEventCheckin, sendMemberMessage, startMemberConversation, startMemberStewardConversation, getMyStewardContactVisibility, setMyStewardContactVisibility, listCrossChapterPeers, setCrossChapterPeerMute, getMyProfileDetails, setMyProfileDetails, toggleMemberMessageReaction, toggleMemberSavedMessage, scheduleMemberMessage, cancelScheduledMemberMessage, createMemberMessageReminder, cancelMemberMessageReminder, redactMemberMessage, sendMemberResource, sendStewardResource, sendStewardReply, listScheduledMemberMessages, listCancelledScheduledMemberMessages, listMemberContactNotes, createMemberContactNote, listStewardEmailIntakes, reviewStewardEmailIntake, createEventFromMemberMessage, setStaffMfaPolicy, setMemberMfaPolicy, setCompassAiEnabled, setCompassAiRoleLimit, attestCompassAiProvider, stewardStartFormReview, subscribeToChapterTaskBoard, subscribeToNotificationInserts, subscribeToPush, unsubscribeFromPush, urlBase64ToUint8Array, submitBallot, submitEventRsvp, submitForm, submitWorkloadLog, setWorkloadReminderPreferences, submitSurvey, signMemberForm, isFormChangedSinceReview, isFormNotEditable, isCosignChangedSincePreview, isFormSavedElsewhere, triageStewardRequest, sendStewardRequestMessage, updateMemberCase, updateMemberProfile, updateMemberSettings, withdrawCosign, addChapterTaskFile, removeChapterTaskFile, chapterTaskFileBlob, deadlineLabel, getMemberOrganizationStructure, addMemberCaseFile, removeMemberCaseFile, memberCaseFileBlob, staffCaseFileBlob, fileRemovalArchived, listArchivedMemberCaseFiles, restoreMemberCaseFile, listArchivedMemberFormFiles, restoreMemberFormFile, deleteArchivedMemberFormFile, recheckPrivateFile, prepareMemberSignOut, getMemberStewardMessageAvailable, discardFormDraft, listArchivedFormDrafts, restoreFormDraft, memberFormStillExists, readStoredFormDraftForEditor, restoreChapterDocument, listArchivedAdminEvents, restoreArchivedAdminEvent, listMemberLater, setMemberLaterStatus, removeMemberLaterItem, saveOrganizationCaseType } from "./lib/memberApi.js";
+import { followNotice, nameReadableBallotNotices } from "./lib/notificationDestinations.js";
+import { createRouteProjectionFlight } from "./lib/routeProjectionFlight.js";
+import { createMemberSessionLoader, INTAKE_RESOURCES, notificationRefreshResources, MEMBER_GUIDE_RESOURCES, MEMBER_GUIDE_HISTORY_RESOURCES, learningUndoMemberResources, memberMutationResources, memberResourcesForRoute, MEMBER_SEARCH_PROJECTION_KEYS } from "./lib/memberSessionLoader.js";
+import { loadVpPriorityTitles } from "./lib/vpPriorityTitles.js";
 import { checklistDescription, nextTemplateSteps, recommendedStatusForStep, taskTemplateDetailsFromValues, taskTemplateValuesFromDetails, templateFieldsToPayload, validateTaskTemplateValues } from "./lib/taskTemplates.js";
 import { signOutSafely } from "./lib/sessionManagement.js";
 import { sessionRevocationWatchApplies, watchSessionRevocation } from "./lib/sessionRevocationWatch.js";
-import { withLoadDeadline } from "./lib/loadDeadline.js";
+import { loadCoordinatorCase, loadCoordinatorChapters, loadCoordinatorChapterStewards } from "./lib/memberApi.js";
+import { SHELL_LOAD_DEADLINE_MS, withLoadDeadline } from "./lib/loadDeadline.js";
 import AccountDeletionCompletion from "./components/AccountDeletionCompletion.jsx";
 import { deletionCompletion } from "./lib/accountDeletionCompletion.js";
 import { downloadMemberDataExport, requestAccountDeletion } from "./lib/accountLifecycleApi.js";
 import { canShareFormFiling, downloadFormFiling, shareFormFiling, triggerFormFilingDownload } from "./lib/formFilingClient.js";
-import { renderFormFilingPdf } from "./lib/formFilingPdf.js";
+import { formIsScoped, pinnedFormTemplate } from "./lib/formTemplateScope.js";
 import { confirmedTaskProjection, createBoardRefetchQueue, localTaskRowWins, mergeExistingRows, pruneExpiredDoneTasks, scheduleDoneTaskExpiry } from "./lib/boardSync.js";
 import { setDemoFormTemplateActive, upsertDemoFormTemplate } from "./lib/demoFormTemplateRegistry.js";
-import { closeCampaign, deleteCampaignDraft, loadCampaigns, publishCampaign, saveCampaignDraft } from "./lib/campaignApi.js";
+import { closeCampaign, deleteCampaignDraft, listArchivedCampaignDrafts, loadCampaigns, publishCampaign, restoreCampaignDraft, saveCampaignDraft } from "./lib/campaignApi.js";
+import { ballotPlanForDialog } from "./lib/campaignOptions.js";
 import { loadAppointmentNotes, loadScheduleDetails, saveAppointmentNote, saveScheduleDetails } from "./lib/appointmentDetailsApi.js";
-import { PersonalReminders } from "./features/personalReminders/PersonalReminders.jsx";
 import { claimChapterLeadership, listChapterLeadershipClaims, listOfficerRemovalTargets, loadChapterLeadershipRecovery, loadOfficerRemovalDetails, recordOfficerRemovalOutcome, rejectChapterLeadershipClaim, saveOfficerRemovalDraft, withdrawChapterLeadershipClaim } from "./lib/governanceApi.js";
 import { createDemoCampaignApi } from "./lib/demoCampaigns.js";
 import { createSessionGuard, isAssuranceDowngrade, sortNewestFirst, sortOldestFirst, unreadCount } from "./lib/sessionGuard.js";
 import { clearMemberHomeSlice } from "./lib/memberHomeSlice.js";
-import { endFormDraftSession, replayFormDraft } from "./lib/formDraftSessions.js";
-import { createOutboxStore, forgetDepartedMemberDevice, deleteSnapshot, enqueueWrite, holdQueuedEntryWhile, isOfflineError, isRequestTimeoutError, pendingCount, purgeSensitiveEntries, replayNotice, replayQueue, sessionStamp } from "./lib/outbox.js";
+import { endFormDraftSession, forgetQueuedFormDraft, replayFormDraft } from "./lib/formDraftSessions.js";
+import { refusalNoticeHold } from "./lib/formSaveRefusal.js";
+import { endMessageDraftSession } from "./lib/messageDrafts.js";
+import { createOutboxStore, forgetDepartedMemberDevice, deleteQueuedEntryIf, deleteSnapshot, enqueueWrite, holdQueuedEntryWhile, isOfflineError, isRequestTimeoutError, isUnansweredWrite, isUnconfirmedWrite, pendingCount, purgeSensitiveEntries, replayNotice, replayQueue, sessionStamp } from "./lib/outbox.js";
+import { SPACE_READ_RESOURCES, confirmConversationRead, confirmConversationUnread, confirmedSpaceReadProjection, spaceReadConfirmation, withConfirmedStewardUnread, withNewestStewardUnread, stewardMessageIds } from "./features/messaging/confirmedUnread.js";
+import { confirmedSpaceUnreadProjection, markChannelUnread } from "./features/messaging/channelUnread.js";
 import { requestCaseHelp, requestFieldNotesPacket, requestGuideReply } from "./lib/guideApi.js";
+import { questionWithheldNotice } from "./features/compass/questionWithheld.js";
 import { demoCompassAnswer } from "./lib/demoCompass.js";
-import { IDENTITY_WORKSPACE_THEME, resolveRenderedWorkspaceTheme } from "./lib/workspaceTheme.js";
+import { OrganizationCurrencyProvider } from "./lib/organizationCurrency.js";
+import { DEFAULT_CURRENCY, organizationCurrency } from "./lib/money.js";
+import { groupClockKnown, GroupTimeZonesProvider, useGroupTimeZonesState, zoneForGroup, viewerTimeZone } from "./lib/groupTimeZones.js";
+import { meetingRepeatSchedule } from "./lib/meetingRepeat.js";
+import { OrganizationWorkspaceScopeContext } from "./lib/OrganizationWorkspaceScopeContext.js";
+import { ProfilePhotoProvider } from "./features/profilePhoto/ProfilePhoto.jsx";
+import { FernLayoutContext, IDENTITY_WORKSPACE_THEME, resolveRenderedWorkspaceTheme, usesFernLayout, WorkspaceThemeContext } from "./lib/workspaceTheme.js";
 import { demoBoardSlice, mergeDemoSlice } from "./lib/demoBridge.js";
 import { pageStewardAppointments, pageStewardBroadcasts, pageStewardForms, pageStewardRequests, pageStewardThreadMessages, pageStewardThreads } from "./lib/stewardDeskPaging.js";
 import { resetMemberMfa } from "./lib/adminMfaApi.js";
@@ -126,45 +177,71 @@ import {
   transitionOrganizingCampaign,
 } from "./lib/lifecycleApi.js";
 import { readAuthStorageSessionLineage, sameAuthSessionLineage, sessionIDFromAccessToken, storageEventClosesAuthSession, storageEventExplicitlySignsOutSession } from "./lib/exactSessionStorage.js";
+import { guardSignal } from "./lib/transportGuard.js";
 import { appBackendIsSampleProject, appBackendKind, appAuthStorageKey, appAuthStorageUnavailable, appAuthSessionIsClosed, authStorageAdapter, clearCapturedAppSessionLocally, clearRefusedAppSessionLocally, createCapturedAppAccountClient, createCapturedAppSessionRpcClient, verifyCapturedAppSession, hasAppBackend, appSupabase as supabase } from "./lib/supabase.js";
 import { createOrganizationFormDocumentsApi } from "./lib/organizationFormDocumentsApi.js";
 import { createFormAutofillApi } from "./lib/formAutofill.js";
+import { createPulseScorePreferenceApi } from "./lib/pulseScorePreference.js";
+import { createHomeLayoutApi } from "./lib/homeLayout.js";
+import { useCompassOperator } from "./lib/useCompassOperator.js";
+import { createMemberVitalsApi } from "./features/memberHome/memberVitalsReads.js";
 import { requiresBackendConfig } from "./lib/appMode.js";
+import { SettingsRetryScreen } from "./components/SettingsRetryScreen.jsx";
 import { allowsAnonymousDemoEntry, hasDemoQuery, sampleTourHref, shouldEnterDemo, withDemoRider } from "./lib/demoOrigin.js";
 import { appViewForPath, memberCoordinationAliasPath, normalizeAppPath, unknownAppPath } from "./lib/appRoutes.js";
 import { abortableRpcClient, createWorkspacePageViewRecorder } from "./lib/workspacePageViews.js";
-import { DEFAULT_SAMPLE_HAT, defaultSamplePersona, isSamplePersonaEmail, retireRefusedSession, retiredHostRefusesSession, samplePersonaForHat, samplePersonas } from "./lib/sampleBackend.js";
+import { ProblemReportProvider } from "./features/pageExplainers/ReportProblem.jsx";
+import { inNoOrganization, knownOrganization, nextTrailScope } from "./lib/actionTrail.js";
+import { bindTroubleshootingLogin, notePage, troubleshootingTrail } from "./lib/troubleshootingCapture.js";
+import { pageExplainerFor } from "./features/pageExplainers/lookup.js";
+import { webPageId } from "./features/pageExplainers/pageIds.js";
+import { DEFAULT_SAMPLE_HAT, defaultSamplePersona, isSamplePersonaEmail, retireRefusedSession, retiredHostRefusesSession, samplePersonaForEmail, samplePersonaForHat, samplePersonas } from "./lib/sampleBackend.js";
 import { beginSampleHatChoice, createSampleHatTransitionQueue, resolveSampleHatRollback } from "./lib/sampleHatTransition.js";
 import { lazyView } from "./lib/lazyView.js";
+import { preloadableLazyView, whenAppReadyAndIdle } from "./lib/memberShellPreload.js";
+import { lazyPanel } from "./components/lazyPanel.jsx";
+import { DesktopRailPlaceholder } from "./components/DesktopRailPlaceholder.jsx";
 import { workTab } from "./alt/tabbar.js";
 import { ALT_SHELL, CLASSIC_SHELL, MEMBER_SHELL_FLAG, SHELL_QUERY_PARAM, explicitShellChoice, memberShellExperimentEligible, readMemberShellPreference, resolveMemberShell, tasksBoardHref, withShellParam, writeMemberShellPreference } from "./alt/altShell.js";
 import DotGrid from "./alt/DotGrid.jsx";
 import { memberPageTitle } from "./alt/nav.js";
+import { routePageName } from "./lib/routePageName.js";
 import { recordItems, recordTarget } from "./alt/recordIndex.js";
-import { ORGANIZE_ROLES, STAFF_PLANES, STAFF_TOOLS, STAFF_TOOL_ROLES, STAFF_VIEWS, planeRoles, staffToolAllowsHat } from "./lib/staffPlanes.js";
+import { ORGANIZE_ROLES, STAFF_DESK_ROLES, STAFF_PLANES, STAFF_TOOLS, STAFF_TOOL_ROLES, STAFF_VIEWS, planeRoles, staffToolAllowsHat } from "./lib/staffPlanes.js";
 import { CHAPTER_OFFICE_ROLES, selectedChapterOfficeRole, canSelectChapterOfficeRole } from "./lib/chapterOfficeRoles.js";
 import { clearActingHat, entryHatForView, readActingHat, writeActingHat } from "./lib/actingHat.js";
 import { forgetNoticeChapters } from "./features/chapterNotices/noticeGlow.js";
 import { ORGANIZATION_GRANT_AUTHORING_VIEWS, StaffAuthoringContext } from "./components/StaffAuthoringHint.jsx";
-import { MemberRequestsPanel } from "./features/requests/MemberRequestsPanel.jsx";
-import { NOTICE_COMPOSER_PATH, NOTICE_HATS, OfficerNoticeDesk, OfficerNoticeHint } from "./features/notices/OfficerNoticeDesk.jsx";
+import { NOTICE_COMPOSER_PATH, NOTICE_HATS } from "./features/notices/noticeRoutes.js";
 import { fencedChapterWrite } from "./lib/chapterWriteFence.js";
+import { useScopedNotice } from "./lib/scopedNotice.js";
+import { EVENT_DRAFT_ACTIVE_LIMIT } from "./lib/eventFormLimits.js";
 import { OrganizationRoleRefusal } from "./components/OrganizationRoleRefusal.jsx";
-import { organizationWorkspaceAccess } from "./lib/organizationWorkspaceAccess.js";
+import { organizationWorkspaceAccess, visibleOrganizationWorkspaceLinks } from "./lib/organizationWorkspaceAccess.js";
+import { SharedChartProvider } from "./lib/sharedChartContext.js";
 import { buildQaActor } from "./lib/mi1QaWiring.js";
-import { createInMemoryQaStore, createQaStoreAdapter } from "./features/qa/index.js";
+import { createInMemoryQaStore, createQaStoreAdapter, qaRetaliationGuide, qaRetaliationGuideOpener } from "./features/qa/index.js";
+import { readGuideRights, useRetaliationGuideRights } from "./features/qa/useRetaliationGuideRights.js";
+import { recordMemberFileOpening } from "./lib/memberFileOpening.js";
 import { withObjectUrl } from "./lib/privateFileAccess.js";
 import { rpcRefusalKey, rpcErrorKeyStrict, rpcErrorTextAtRender } from "./lib/rpcErrorText.js";
-import { focusStaffSection, STAFF_ROLE_NAVIGATION, STAFF_ROLE_SECTION_IDS, staffTabPagesFor, visibleStaffNavigation } from "./lib/staffNavigation.js";
+import { taskStatusFailureText } from "./lib/i18n/taskStatusWrite.js";
+import { workloadReminderSaveFailureText } from "./lib/i18n/workloadReminderSave.js";
+import { focusStaffSection, STAFF_ROLE_NAVIGATION, STAFF_SEARCH_PAGES, STAFF_ROLE_SECTION_IDS, staffTabPagesFor, visibleStaffNavigation } from "./lib/staffNavigation.js";
 import { canLead } from "./lib/payLeaders.js";
-import { canManageMemberSupport } from "./features/memberSupport/authorization.js";
+import { canConfigureMemberSupport } from "./features/memberSupport/authorization.js";
 import { canManageCoordination } from "./features/coordination/authorization.js";
 import { WorkspacePages } from "./components/WorkspacePages.jsx";
+import { MyWorkLinkAccess } from "./lib/myWorkLinkAccess.js";
+import { ExplainerGuideContext, PageExplainer, PageWithHelp } from "./features/pageExplainers/PageExplainer.jsx";
 import { TAB_PAGE_GROUPS, isStaffOnlyWorkspaceTabPath, workspacePageForLocation } from "./lib/workspacePages.js";
 import { advisorOverviewOnly, coordinatorKpisOnly, useDeskPrefetchStore, useDeskPrefetchVisit, workspaceSectionAt } from "./lib/deskPrefetch.js";
-import { allowWorkspaceNavigation } from "./lib/navigationGuard.js";
+import { agreeToNavigation, agreeToSignOut, allowWorkspaceNavigation } from "./lib/navigationGuard.js";
+import { KeptDraftsProvider, useKeeper } from "./lib/keptDrafts.jsx";
 import { AutomationWorkflowLink } from "./features/automation/AutomationWorkflowLink.jsx";
 import { MEMBER_WORK_ITEMS } from "./lib/mobileNav.js";
+import { withPageSearchWords } from "./lib/pageSearchWords.js";
+import { rosterOfficeEnabled } from "./lib/chapterOfficeRoles.js";
 import { featureActorIdentityKey } from "./lib/featureActorIdentity.js";
 import { buildMi1FeatureActor } from "./lib/mi1FeatureWiring.js";
 import { buildMi1AnalyticsActor } from "./lib/mi1AnalyticsWiring.js";
@@ -174,18 +251,26 @@ import { buildPayActor, payRolesForSelectedHat } from "./lib/mi1PayWiring.js";
 import { buildAccessActor, accessRolesForSelectedHat } from "./lib/mi1AccessHistoryWiring.js";
 import { createAccessRpcAdapter } from "./features/accessHistory/index.js";
 import { createNavigationPreferenceSaveQueue, loadDemoNavigationPreferences, normalizeShortcutKeys, normalizeWidgetOrder, saveDemoNavigationPreferences, SHORTCUT_CATALOG } from "./lib/navigationPreferences.js";
-import { findStewardConversation, MESSAGE_WORKFLOW_DEFAULT } from "./lib/messageWorkflow.js";
-import { isEditableShortcutTarget } from "./lib/commandPalette.js";
+import { FIND_STEWARD_ID, FIND_STEWARD_PATH } from "./lib/homeStewardShortcut.js";
+import { MESSAGE_WORKFLOW_DEFAULT } from "./lib/messageWorkflow.js";
+import { SEARCH_PAGE_FIELD_ID, isEditableShortcutTarget, listenBeforeCommandPaletteArrives } from "./lib/commandPalette.js";
 import { keyboardShortcutsEnabled, setKeyboardShortcutsScope, useKeyboardShortcutsEnabled } from "./lib/keyboardShortcuts.js";
 import { buildSearchIndex, memberOpenableCaseEntries, searchEntries } from "./lib/searchIndex.js";
+import { loadPaletteNotices as loadNoticePresenters } from "./lib/paletteNotices.js";
 import { CASE_SEARCH_MAX_LIMIT, searchMemberCases } from "./features/cases/caseSearchApi.js";
-import { dateTimeFormat, languageLoaded, loadLanguage, localeFor, t as translate } from "./lib/i18n.js";
+import { searchCoordinatorCases } from "./features/cases/coordinatorCaseSearch.js";
+import { languageLoaded, loadLanguage, t as translate } from "./lib/i18n.js";
+import { formatGroupMoment } from "./lib/i18n/zonedDates.js";
+import { demoDeskTrends } from "./components/staffDesk/demoDeskTrends.js";
 import { bootLanguage } from "./lib/bootLanguage.js";
+import { guidePracticeHref, readGuidePractice, staffGuidePracticeHref } from "./lib/demoGuideEntry.js";
 import { accountLanguage, rememberAccountLanguage } from "./lib/accountLanguage.js";
 import { carriesSpanishEdit, spanishValue } from "./lib/bilingualContent.js";
 import { useLoadedLanguage } from "./lib/useLoadedLanguage.js";
+import { isShippedLanguage } from "./lib/languages.js";
 import { LanguageProvider, organizationTranslator, TERM_LABEL_KEYS, useLang } from "./lib/LanguageContext.jsx";
 import { WORKLOAD_CATEGORY_LABEL_KEYS, liveWorkloadCategoriesApi, sampleWorkloadCategoriesApi } from "./lib/workloadCategories.js";
+import { certainSettingWrites, readAdminConfiguration } from "./lib/organizationSettingWrites.js";
 import { liveWorkloadConfigurationApi } from "./lib/workloadConfiguration.js";
 import { NativeAppNudge } from "./components/NativeAppNudge.jsx";
 import { LearningPeriodBanner, LearningPeriodProvider, learningToastAction, useLearningPeriodController } from "./features/learningPeriod/LearningPeriod.jsx";
@@ -197,15 +282,18 @@ import { LegalAcceptancePrompt } from "./components/LegalAcceptancePrompt.jsx";
 import { legalAcceptanceReadNeeded, legalAcceptanceRequirement, loadLegalAcceptanceState, recordedLegalAcceptances } from "./lib/legalAcceptance.js";
 import { QuarterlySurveyGate } from "./features/engagement/QuarterlySurveyGate.jsx";
 import { OnboardingHud } from "./components/OnboardingHud.jsx";
-import { CHAPTER_SETUP_CHANGED_EVENT, CHAPTER_SETUP_UNDO_KINDS, ONBOARDING_GUIDE_ACTION_EVENT, announceChapterSetupAfter, memberOnlyAccount, onboardingGuideSwitchesOn, readGuideCompleteDismissed } from "./lib/onboardingGuide.js";
+import { directoryRoleApi } from "./lib/directoryRoleApi.js";
+import { CHAPTER_SETUP_CHANGED_EVENT, CHAPTER_SETUP_UNDO_KINDS, ONBOARDING_GUIDE_ACTION_EVENT, announceChapterSetupAfter, announceChapterSetupChanged, memberOnlyAccount, onboardingGuideSwitchesOn, readGuideCompleteDismissed } from "./lib/onboardingGuide.js";
 import { useMemberOnboardingGuide } from "./lib/useMemberOnboardingGuide.js";
 import { plan as planMemberGuide } from "./features/onboardingGuideEngine/engine.js";
 import { proposedSwitchOn } from "./features/onboardingGuideEngine/memberLayers.js";
-import { COACH_MARK_ID, MemberCoachMark, countGuideAction, MemberFeatureGuide, MemberGuideList, noteGuideNavigation, useCoachMarkFacts, useMemberGuideLayers } from "./features/onboardingGuideEngine/MemberGuideLayers.jsx";
-import { deleteChapterUnit, listChapterUnits, loadLocalProfile, saveChapterUnit, saveLocalProfile } from "./features/orgSetup/unitsApi.js";
+import { COACH_MARK_ID, GuidePracticeControls, MemberCoachMark, countGuideAction, MemberFeatureGuide, MemberGuideList, noteGuideNavigation, useCoachMarkFacts, useMemberGuideLayers } from "./features/onboardingGuideEngine/MemberGuideLayers.jsx";
+import { MemberPracticeExercise, StaffPracticeExercise } from "./features/onboardingGuideEngine/GuidePracticeExercise.jsx";
+import { deleteChapterUnit, listArchivedChapterUnits, listChapterUnits, loadLocalProfile, restoreChapterUnit, saveChapterUnit, saveLocalProfile } from "./features/orgSetup/unitsApi.js";
 import { createSeniorityApi } from "./features/seniority/api.js";
-import { guideSteward, stewardPresence, stewardsForViewer } from "./lib/stewardConversations.js";
+import { guideSteward, selectStewardConversation, stewardPresence } from "./lib/stewardConversations.js";
 import { useStewardMessageAvailability } from "./lib/useStewardMessageAvailability.js";
+import { useMemberUnions } from "./lib/useMemberUnions.js";
 import { ORG_START_SWITCH } from "./features/onboardingGuideEngine/orgStart.js";
 import { useOrganizationStartGuide } from "./features/onboardingGuideEngine/orgStartAdapter.js";
 import { DeferredOrgStartGuide } from "./features/onboardingGuideEngine/DeferredOrgStartGuide.jsx";
@@ -213,10 +301,10 @@ import { StaffFeatureGuide, StaffGuideList } from "./features/onboardingGuideEng
 import { roleSwitchStepId, staffGuideFor, withStaffGuideActions } from "./features/onboardingGuideEngine/staffGuides.js";
 import { useStaffOnboardingGuide } from "./features/onboardingGuideEngine/staffGuideAdapter.js";
 import { siteGuideEnabled } from "./lib/siteGuide.js";
-import { withoutDuesNav } from "./lib/duesNavigation.js";
-import { useOrganizationRunsDues } from "./lib/useOrganizationRunsDues.js";
+import { useStewardDeadlineCases } from "./features/memberHome/useStewardDeadlineCases.js";
 import { suggestedQuestionsFor } from "./features/compass/suggestedQuestions.js";
-import { staffDataAnswersEnabled } from "./features/compass/dataTopics.js";
+import { useGroundedSuggestions } from "./features/compass/useGroundedSuggestions.js";
+import { rolesHaveCaseFigures, staffDataAnswersEnabled } from "./features/compass/dataTopics.js";
 import { COMPASS_PAGE_KEYS, caseHelpEnabled, caseHelpIncludesNarrative, pageAwareHelpEnabled } from "./features/compass/pageHelp.js";
 import { fieldNotesPacketEnabled, fieldNotesPacketNoteLimit } from "./features/compass/fieldNotesPacket.js";
 import { useCompassHomeContent } from "./features/compass/useCompassHomeContent.js";
@@ -224,21 +312,25 @@ import { actionOffersEnabled, compassAssistantEnabled, contextualNudgesEnabled, 
 import { CompassPinnedAnswers } from "./features/compass/CompassPinnedAnswers.jsx";
 import { templateByKey } from "./lib/formTemplates.js";
 import { highestOfficeKey } from "./lib/staffPlaneStyles.js";
-import { TodayView } from "./views/TodayView.jsx";
 import { clearNavPinsForUser, clearNavUsageForUser, navUsageEnabled, useNavUsage } from "./features/memberHome/useNavUsage.js";
+import { clearDepartedPayMarks, clearPayMarksForUser, forgetVisitPayMarks } from "./lib/payMark.js";
 import { learningSectionFromLocation, learningSectionPath } from "./features/learningContent/routes.js";
 import { ISSUE_DESTINATIONS } from "./features/issueIntelligence/model.js";
 import { ATTENTION_SHORTCUTS, attentionShortcutsEnabled, readNextActions } from "./features/caseSignals/model.js";
 import { VIEW_SUPPORT_EMAIL, AppLoadingScreen, pathViews, staffToolByPath, useOpenSignupAvailable } from "./MemberShellShared.jsx";
-// Union Ground surfaces: the organizing lifecycle (Organize plane), the
-// worker Work list, and the public front door (Learn, Connect, retired legacy
-// addresses). OrganizeView is lazy like the other planes; the public pages are
-// static because they are a signed-out stranger's first paint.
-
+import { CoordinatorLoading } from "./components/CoordinatorLoading.jsx";
+import { searchFinds } from "./lib/nameSearch.js";
 
 const SETTINGS_APPEARANCE_HIDDEN = Object.freeze(["settings-appearance"]);
 
 const SETTINGS_REQUESTS_HIDDEN = Object.freeze(["settings-requests"]);
+
+
+// A shared SAMPLE persona account (and the fixture demo, which has no auth
+// client) draws no security card, and the persona draws no sessions card, so
+// those pages are not offered there.
+const SETTINGS_SECURITY_HIDDEN = Object.freeze(["settings-security"]);
+const SETTINGS_SESSIONS_HIDDEN = Object.freeze(["settings-sessions"]);
 
 // How long the route-chunk warm-up waits after a member's data resolves before
 // it asks for idle time (see the warm-up effect in MemberApp).
@@ -255,12 +347,15 @@ const ROLE_REREAD_ATTEMPTS = 3;
 // together; only the words are the polite live region, so a screen reader hears
 // the wait once and the retry stays an ordinary button after it. No aria-busy:
 // the group only unmounts, and a busy ancestor can hold back that announcement.
+// A page's wait inside the shell names the page and holds a
+// page-shaped placeholder where it will draw, not the app's logo splash as if
+// Union Ground were starting cold (the cold start keeps AppLoadingScreen).
 function ViewLoading({ label, action = null, ...rest }) {
   return (
     <div className="view-loading" {...rest}>
-      <span className="loading-screen__brand" aria-hidden="true"><BrandMark size={48} /></span>
       <p role="status" aria-live="polite" aria-atomic="true">{label}</p>
       {action}
+      <div className="coordinator-loading__panel" aria-hidden="true" data-testid="view-loading-placeholder"><span /><span /><span /></div>
     </div>
   );
 }
@@ -285,9 +380,20 @@ export function AfterPageCommit({ onCommit }) {
   return null;
 }
 
-// TodayView stays a static import on purpose: it is the boot view for "/" and
-// "/m", so lazying it would buy nothing and cost every member a Suspense flash
-// on the one screen they always see first.
+// Ledger 1390 (b): says which view's page has drawn (inside the page's
+// Suspense, so not while its code is still arriving). Before paint, in the
+// same commit as the page panel's claim, so a page whose code is already here
+// never paints a frame without the card.
+export function PageDrawn({ view, onDrawn }) {
+  useLayoutEffect(() => { onDrawn(view); }, [view, onDrawn]);
+  return null;
+}
+
+// TodayView (member Home) is its own chunk too. Every signed-out page
+// and every other route fetched it before first paint as part of the member
+// shell. On Home's own addresses (/m and /m/) main.jsx starts its fetch at
+// boot and this module preloads it, whether or not anyone is signed in, so a
+// member's first screen does not wait on an extra round trip.
 
 // Every other route is its own chunk. The loaders live in a table rather than
 // inline in each lazyView() call so the warm-up effect can prefetch a view by
@@ -297,6 +403,7 @@ export function AfterPageCommit({ onCommit }) {
 const viewLoaders = {
   appointments: () => import("./views/AppointmentsView.jsx"),
   cases: () => import("./views/CasesView.jsx"),
+  today: () => import("./views/TodayView.jsx"),
   messages: () => import("./views/MessagesView.jsx"),
   numbers: () => import("./views/NumbersView.jsx"),
   pulse: () => import("./views/PulseView.jsx"),
@@ -340,10 +447,50 @@ const viewLoaders = {
 const AppointmentsView = lazyView(() => viewLoaders.appointments().then((m) => ({ default: m.AppointmentsView })));
 
 const CasesView = lazyView(() => viewLoaders.cases().then((m) => ({ default: m.CasesView })));
+// Preloadable, so a Home whose chunk is already here renders at once instead of
+// suspending: it is fetched at boot on Home's own addresses (main.jsx and below).
+const TodayView = preloadableLazyView(() => viewLoaders.today().then((m) => ({ default: m.TodayView })));
+if (typeof window !== "undefined" && /^\/m\/?$/.test(window.location.pathname)) void TodayView.preload();
+// For suites that render the app and look for Home at once.
+export const preloadMemberHome = () => TodayView.preload();
+export const preloadMemberViews = () => Promise.all(Object.values(viewLoaders).map(load => load()));
+
+// Pieces only the signed-in shell draws (the desktop rail, the chapter
+// flyout, the command palette, the member requests panel and the connected
+// record actions) are not part of the public site's first load. The rail, which
+// a signed-in desktop's first screen draws, is fetched at module load on member
+// addresses (/m) and as soon as a session exists; the rest at idle once the
+// first screen is up. Each mounts under its own Suspense; the rail keeps its
+// column meanwhile.
+const shellPart = (load, name) => preloadableLazyView(() => load().then((module) => ({ default: module[name] })));
+// These elements are passed as slots. Their recipient decides when the
+// corresponding surface is visible; creating the element needn't load it.
+const loadNoticeDesk = () => import("./features/notices/OfficerNoticeDesk.jsx");
+const OfficerNoticeDesk = lazyPanel(loadNoticeDesk, "OfficerNoticeDesk");
+const OfficerNoticeHint = lazyPanel(loadNoticeDesk, "OfficerNoticeHint");
+const ConnectedReminders = lazyPanel(() => import("./features/connectedWorkflows/ConnectedReminders.jsx"), "ConnectedReminders");
+const PersonalReminders = lazyPanel(() => import("./features/personalReminders/PersonalReminders.jsx"), "PersonalReminders");
+const CreateOrganizationGate = shellPart(() => import("./features/openSignup/CreateOrganizationGate.jsx"), "CreateOrganizationGate");
+const loadChapterRail = () => import("./components/ChapterRail.jsx");
+const DesktopRail = shellPart(() => import("./components/DesktopRail.jsx"), "DesktopRail");
+const ChapterRail = shellPart(loadChapterRail, "ChapterRail");
+const ChapterCatalogWorkspace = shellPart(loadChapterRail, "ChapterCatalogWorkspace");
+const CommandPalette = shellPart(() => import("./components/CommandPalette.jsx"), "CommandPalette");
+const MemberRequestsPanel = shellPart(() => import("./features/requests/MemberRequestsPanel.jsx"), "MemberRequestsPanel");
+const ConnectedRecordActions = lazyPanel(() => import("./features/connectedWorkflows/ConnectedRecordActions.jsx"), "ConnectedRecordActions", { quiet: true });
+export const preloadSignedInShell = () => Promise.all([DesktopRail, ChapterRail, ChapterCatalogWorkspace, CommandPalette, MemberRequestsPanel, ConnectedRecordActions].map((part) => part.preload()));
+// Phones use the tab bar. Don't make the first view wait behind a rail
+// that can only appear after a resize.
+function preloadVisibleRail() {
+  if (window.matchMedia?.("(min-width: 768px)").matches) void DesktopRail.preload();
+}
+if (typeof window !== "undefined" && /^\/m(?:\/|$)/.test(window.location.pathname)) preloadVisibleRail();
 
 const MessagesView = lazyView(() => viewLoaders.messages().then((m) => ({ default: m.MessagesView })));
 
-// The alternate web shell (REQ-UG-ALT-SHELL-FOUNDATION-20261015): its
+// The sign-in card can return to Home without downloading it on every visit.
+
+// The alternate web shell: its
 // chrome, Now page and sign-in wrapper load only when ?shell=alt (or the saved
 // choice, or VITE_UG_DEFAULT_SHELL) selects them; the classic bundle is unchanged.
 const AltShell = lazyView(() => import("./alt/AltShell.jsx"));
@@ -358,18 +505,7 @@ const AltPageKpis = lazyView(() => import("./alt/AltPageKpis.jsx"));
 const AltUpdatesPage = lazyView(() => import("./alt/AltUpdatesPage.jsx"));
 
 // Member views that draw the prototype's own page under the alternate shell.
-// The alternate shell's Work page carries the find box in its work bar and
-// hides the Tasks tool's own, so the tool's "/" shortcut focuses this one.
-function focusWorkFind() {
-  document.querySelector(".ugalt .ug-work-find input")?.focus();
-}
-
-const ALT_BODY_VIEWS = new Set(["voting", "numbers", "actions", "hub", "pay", "clauses", "memberSupport", "rights", "settings"]);
-
-// Views whose page h1 names a sub-page the hero does not repeat (Civic's
-// hero says "Civic"; its h1 is the officials, address or campaign title), so
-// the hero must not hide it.
-const HERO_KEEPS_PAGE_H1 = new Set(["civic"]);
+const ALT_BODY_VIEWS = new Set(["voting", "numbers", "actions", "hub", "pay", "memberSupport", "rights", "settings"]);
 
 const AltCalendar = lazyView(() => import("./alt/AltCalendar.jsx"));
 
@@ -448,7 +584,7 @@ const AdvisorView = lazyView(() => viewLoaders.advisor().then((m) => ({ default:
 const AdminView = lazyView(() => viewLoaders.admin().then((m) => ({ default: m.AdminView })));
 // Dues, contract-clause and civic-action views are not part of Union Ground:
 // dues and contract articles need a union that already exists, and civic
-// action is deferred (owner decision).
+// action is deferred.
 const WorkView = lazyView(() => viewLoaders.work().then((m) => ({ default: m.WorkView })));
 const OrganizeView = lazyView(() => viewLoaders.organize().then((m) => ({ default: m.OrganizeView })));
 
@@ -464,8 +600,11 @@ const MfaEnrollment = lazyView(() => import("./components/MfaSettings.jsx").then
 
 const ChoiceDialog = lazyView(() => import("./components/Dialogs.jsx").then((m) => ({ default: m.ChoiceDialog })));
 
-const NotificationsDialog = lazyView(() => import("./components/Dialogs.jsx").then((m) => ({ default: m.NotificationsDialog })));
+// Fetched at idle once the app is ready, so the bell opens it at once
+// instead of after React's 300 ms reveal for a suspended view.
+const NotificationsDialog = preloadableLazyView(() => import("./components/Dialogs.jsx").then((m) => ({ default: m.NotificationsDialog })));
 
+const initialsOf = (person) => person?.initials ?? (person?.fullName ? person.fullName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase() : null);
 const ProfileDialog = lazyView(() => import("./components/Dialogs.jsx").then((m) => ({ default: m.ProfileDialog })));
 
 const Assistant = lazyView(() => import("./components/FloatingControls.jsx").then((m) => ({ default: m.Assistant })));
@@ -496,6 +635,12 @@ const STAFF_TOOL_VIEWS = STAFF_TOOLS.map((tool) => tool.view);
 // (REQ-UG-PULSE-WEB-EXPLORER-AND-STUDIO-20261031) reads under the
 // selected hat, and the server authorizes that hat on every card, so staff
 // reach it from the analytics desk without switching to Member.
+// The roles scan_event_checkin admits.
+const EVENT_CHECKIN_ROLES = new Set(["steward", "advisor", "admin"]);
+// The personal pages My work's case, form and vote rows open. No desk
+// lists them; a row opens one for this person, organization and worn hat only.
+const OWN_WORK_VIEWS = new Set(["cases", "forms", "voting"]);
+const ownWorkScope = (member, hat) => JSON.stringify([member?.id, member?.organizationId, hat]);
 const STAFF_SHARED_ACCOUNT_VIEWS = new Set(["settings", "accessHistory", "appointments", "siteGuide", "pulse"]);
 
 // Exported as the one canonical answer to "may the selected hat open this
@@ -509,6 +654,9 @@ export function holdsHat(roles = [], hat) {
   const plane = STAFF_PLANES.find((entry) => entry.key === hat);
   return plane ? planeRoles(plane).some((role) => roles.includes(role)) : roles.includes(hat);
 }
+
+// The loader resources behind Messages' chapter channels.
+const CHANNEL_RESOURCES = Object.freeze(["table:chapter_spaces", "table:chapter_threads", "table:chapter_thread_posts", "table:chapter_space_reads", ...CHANNEL_BLOCK_READS]);
 
 export function explicitHatAllowsView(hat, nextView, demo, roles = [], allowStaffHome = false, path = null) {
   const authorizedStaffHat = hat !== "member" && (demo || holdsHat(roles, hat));
@@ -556,7 +704,7 @@ export function explicitHatAllowsView(hat, nextView, demo, roles = [], allowStaf
 
 export function heldAuthoringHats(roles = [], view, organizationRoles = roles) {
   const grants = ORGANIZATION_GRANT_AUTHORING_VIEWS.has(view) ? organizationRoles : roles;
-  return STAFF_TOOL_ROLES.filter((hat) => roles.includes(hat) && grants.includes(hat) && explicitHatAllowsView(hat, view, false, roles));
+  return STAFF_DESK_ROLES.filter((hat) => roles.includes(hat) && grants.includes(hat) && explicitHatAllowsView(hat, view, false, roles));
 }
 
 const BOOT_RETRY_DELAYS_MS = Object.freeze([5_000, 15_000, 45_000, 90_000]);
@@ -580,10 +728,19 @@ function viewFromPath() {
 // staff identity from a staff-looking URL. The SAMPLE root remains the one
 // owner-approved exception that opens as Steward. On the live product a
 // typed address or a reload starts in the hat this tab last wore; the route
-// guard then confirms it against the live roles and the address
-// (REQ-UG-TYPED-ADDRESS-ROLE-DESK-BOUNCE-20261030).
-function initialHatFromPath(demo) {
+// guard then confirms it against the live roles and the address. A SAMPLE
+// organization account on the demo host routes by its own held roles, so its
+// remembered hat comes back on a reload too: only such an
+// account ever writes one (persona sessions do not), and the route guard
+// drops it for any other account before deciding a route.
+function restoredSampleActingHat(demo, sampleLive) {
+  return demo && sampleLive ? readActingHat() : null;
+}
+
+function initialHatFromPath(demo, sampleLive = false) {
   if (!demo) return readActingHat()?.hat ?? "member";
+  const restored = restoredSampleActingHat(demo, sampleLive);
+  if (restored) return restored.hat;
   const initialView = viewFromPath();
   if (memberCoordinationAliasPath()) return "member";
   const memberDeepLink = initialView
@@ -597,9 +754,9 @@ function initialHatFromPath(demo) {
   return memberDeepLink ? "member" : DEFAULT_SAMPLE_HAT;
 }
 
-function staffDeepLinkFallsBackToSteward(demo) {
+function staffDeepLinkFallsBackToSteward(demo, sampleLive = false) {
   if (!demo) return false;
-  if (memberCoordinationAliasPath()) return false;
+  if (memberCoordinationAliasPath() || restoredSampleActingHat(demo, sampleLive)) return false;
   const initialView = viewFromPath();
   return Boolean(initialView && STAFF_VIEWS.includes(initialView) && initialView !== DEFAULT_SAMPLE_HAT);
 }
@@ -674,10 +831,10 @@ function hatRouteRefusedNotice(tr, hat, targetPath, staffFallback, bannerExplain
     const desk = STAFF_PLANES.find((plane) => holdsHat(refused.roles || [], plane.key) && staffToolAllowsHat(refused.view, plane.key));
     return desk ? tr("demo.hatRouteNeedsDesk", { page, desk: tr(desk.labelKey) }) : tr("demo.hatRouteStaffOnly", { page });
   }
-  const hatName = tr(hat === "member"
-    ? "demo.hatMember"
-    : (STAFF_PLANES.find((plane) => plane.key === hat)?.labelKey || "demo.hatMember"));
-  const destination = tr(hatRouteRefusedDestinationKey(targetPath));
+  const hatName = tr(CHAPTER_OFFICE_ROLES.includes(hat)
+    ? `access.role.${hat}`
+    : STAFF_PLANES.find((plane) => plane.key === hat)?.labelKey || "demo.hatMember");
+  const destination = tr(targetPath === "/m/organize/record" ? "hub.tab.record" : hatRouteRefusedDestinationKey(targetPath));
   return tr("demo.hatRouteRefused", { hat: hatName, destination });
 }
 
@@ -689,7 +846,7 @@ function hatRouteRefusedNotice(tr, hat, targetPath, staffFallback, bannerExplain
 function mirrorAllowsStaff(nextView, demo, roles) {
   if (!STAFF_VIEWS.includes(nextView) && !STAFF_TOOL_VIEWS.includes(nextView)) return true;
   if (demo) return true;
-  if (STAFF_TOOL_VIEWS.includes(nextView)) return roles.some((role) => STAFF_TOOL_ROLES.includes(role));
+  if (STAFF_TOOL_VIEWS.includes(nextView)) return roles.some((role) => staffToolAllowsHat(nextView, role));
   return STAFF_PLANES.some((plane) => plane.view === nextView && holdsHat(roles, plane.key));
 }
 
@@ -697,12 +854,11 @@ function mirrorAllowsStaff(nextView, demo, roles) {
 // shell (bottom nav + its sub-screens); the staff hats are single-page
 // dashboards on seeded data, reached only through the switcher. The active hat
 // is derived from the route so the toggle, back/forward, and deep links agree.
-// The staff half is the shared table (lib/staffPlanes.js) — the member hat is
-// the only entry the demo adds, and it belongs to the demo alone.
-const DEMO_HATS = [
-  { key: "member", labelKey: "demo.hatMember", view: "today", path: "/m" },
-  ...STAFF_PLANES,
-];
+// Both persona and held-role menus add Member to their own staff choices.
+const MEMBER_HAT = { key: "member", labelKey: "demo.hatMember", view: "today", path: "/m" };
+const DEMO_HATS = [MEMBER_HAT, ...STAFF_PLANES];
+
+class DemoNetworkLimitError extends Error {}
 
 // SAMPLE-live persona sessions arrive through the production auth machinery
 // (UB-UG-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107): /api/demo-session
@@ -717,6 +873,8 @@ async function mintSamplePersonaSession(client, hat, { attemptsLeft = 1, stillWa
     body: JSON.stringify({ hat: persona.hat }),
   });
   if (!response.ok) {
+    // Entry and every hat share one 15-minute window. No reset time is sent.
+    if (response.status === 429) throw new DemoNetworkLimitError();
     // Every visitor shares the persona accounts, so a concurrent entry can
     // spend this one's single-use link between mint and verify (a 503). One
     // fresh attempt closes that benign race; a persistent failure surfaces.
@@ -768,13 +926,16 @@ export async function demoFilingTemplate(templateKey, version, registryTemplate,
   const spanish = (key) => languageLoaded("es") ? translate("es", key) : "";
   if (registryTemplate?.field_schema) {
     return {
-      label_en: registryTemplate.label_en || templateKey,
-      label_es: registryTemplate.label_es || registryTemplate.label_en || templateKey,
+      // No label reads as the filing's own "Form", never the key.
+      label_en: registryTemplate.label_en || "",
+      label_es: registryTemplate.label_es || registryTemplate.label_en || "",
       field_schema: registryTemplate.field_schema,
     };
   }
   const template = templateByKey(templateKey);
-  if (!template) return { label_en: templateKey, label_es: templateKey, field_schema: { steps: [] } };
+  // An unknown template has no name either; the
+  // filing copy says "Form", never the key.
+  if (!template) return { label_en: "", label_es: "", field_schema: { steps: [] } };
   return {
     label_en: translate("en", template.titleKey),
     label_es: spanish(template.titleKey),
@@ -798,7 +959,7 @@ export async function demoFilingTemplate(templateKey, version, registryTemplate,
   };
 }
 
-// Union Ground has no named public SAMPLE origin. A SaaS portal host,
+// A deployment may name one public SAMPLE origin. The product site,
 // ordinary localhost, and ordinary Vercel previews never enter SAMPLE mode.
 // Only an explicitly configured test/visual harness may use the ?demo=1
 // fixture seam; live SAMPLE traffic uses the SAMPLE backend.
@@ -820,6 +981,28 @@ function demoFromUrl() {
 // personas the desk leads and the guides follow it.
 export function deskWithGuides(desk, guides, deskFirst) {
   return deskFirst ? <>{desk}{guides}</> : <>{guides}{desk}</>;
+}
+
+// A browser can report a single return as both focus and visibilitychange.
+// Pair only opposite signals close together. A blur or hidden tab starts a
+// new visit even when the previous request is still pending.
+function onChannelReturn(refresh) {
+  let previous;
+  const away = () => { previous = undefined; };
+  const back = ({ type, timeStamp }) => {
+    if (document.visibilityState !== "visible") return away();
+    if (previous && previous.type !== type && timeStamp - previous.timeStamp < 100) return away();
+    previous = { type, timeStamp };
+    refresh();
+  };
+  window.addEventListener("focus", back);
+  window.addEventListener("blur", away);
+  document.addEventListener("visibilitychange", back);
+  return () => {
+    window.removeEventListener("focus", back);
+    window.removeEventListener("blur", away);
+    document.removeEventListener("visibilitychange", back);
+  };
 }
 
 // Keep the receiver explicit: the production browser transform can lower
@@ -865,19 +1048,120 @@ export function AppStatusNotice({ message }) {
   );
 }
 
+// A page answers a refused write in its own words a moment after the request.
+const PRACTICE_ANSWER_MS = 1_000;
+
 export function useActionNotice() {
-  const [state, setState] = useState({ notice: "", noticeAction: null, noticeId: 0 });
+  const [state, setState] = useState({ notice: "", noticeAction: null, noticeOptions: null, noticeId: 0 });
   // Keep the caller's string/action API, but treat each call as a new event,
   // including identical confirmations and clearing a previous Undo action.
-  const setNotice = useCallback((message, action = null) => {
-    setState((previous) => ({ notice: message, noticeAction: action, noticeId: previous.noticeId + 1 }));
+  const updateNotice = useCallback((message, action, options, afterNoticeId) => {
+    setState((previous) => {
+      if (afterNoticeId !== undefined && previous.noticeId !== afterNoticeId) return previous;
+      return {
+        notice: message, noticeAction: action, noticeOptions: options ?? null, noticeId: previous.noticeId + 1,
+      };
+    });
   }, []);
-  return { ...state, setNotice };
+  // A shared demo visitor's write that was practice says so, and the
+  // page's own line about a failed save does not take its place.
+  const practice = useRef({ at: -Infinity, words: "" });
+  const setPracticeNotice = useCallback((words) => {
+    practice.current = { at: Date.now(), words };
+    updateNotice(words, null);
+  }, [updateNotice]);
+  const setNotice = useCallback((message, action = null, options) => {
+    if (message && Date.now() - practice.current.at < PRACTICE_ANSWER_MS) return;
+    updateNotice(message, action, options);
+  }, [updateNotice]);
+  const setNoticeIfCurrent = useCallback((afterNoticeId, message, action = null, options) => {
+    updateNotice(message, action, options, afterNoticeId);
+  }, [updateNotice]);
+  return { ...state, setNotice, setNoticeIfCurrent, setPracticeNotice };
 }
 
-export function ActionToast({ notice, noticeId = notice, action = null, onDismiss, onAction }) {
+const REPLAY_FAILURE_MESSAGES = {
+  rsvp: "offline.failedRsvp",
+  rightsProgress: "offline.failedRightsProgress",
+  broadcastRead: "offline.failedBroadcastRead",
+  conversationRead: "offline.failedConversationRead",
+  notificationsRead: "offline.failedNotificationsRead",
+  settings: "offline.failedSettings",
+  profile: "offline.failedProfile",
+  formDraft: "offline.failedFormDraft",
+};
+
+function replayFailureLines(result, passNotice, translate) {
+  const lines = result.expired > 0 ? [translate(...passNotice)] : [];
+  for (const failure of result.failed) {
+    const key = Object.hasOwn(REPLAY_FAILURE_MESSAGES, failure.kind)
+      ? REPLAY_FAILURE_MESSAGES[failure.kind]
+      : "offline.syncFailedOne";
+    lines.push(`${translate(key)} ${translate(rpcRefusalKey(failure, "offline.syncRetry"))}`);
+  }
+  return lines;
+}
+
+export function ActionToast({ notice, noticeId = notice, action = null, workspace = false, failure = false, stay = false, inline = false, onDismiss, onAction }) {
+  // A message that stays until it is dismissed: every failure, and a result
+  // that needs reading, announced politely (`stay`).
+  const lasting = failure || stay;
   const { t } = useLang();
   const toastRef = useRef(null);
+  const originRef = useRef(null);
+  const returnFocusRef = useRef(null);
+  const [toastHost] = useState(() => {
+    if (!workspace || typeof document === "undefined") return null;
+    const host = document.createElement("div");
+    host.className = "action-toast-host";
+    return host;
+  });
+  const [placement, setPlacement] = useState(null);
+  const dialog = placement?.dialog;
+  const viewportTop = placement?.viewportTop;
+
+  const hasNotice = Boolean(notice);
+  useLayoutEffect(() => () => toastHost?.remove(), [hasNotice, toastHost]);
+  useLayoutEffect(() => {
+    const origin = originRef.current;
+    if (!hasNotice || !origin || !toastHost) return undefined;
+    const shell = origin.closest(".sg-app");
+    if (!shell) return undefined;
+
+    function placeNotice() {
+      // Modal isolation makes main inert. Place the result inside the active
+      // shared dialog so it can be read and dismissed within its focus trap.
+      const dialogs = [...shell.querySelectorAll('.app-dialog[aria-modal="true"]')];
+      const activeDialog = dialogs.reverse().find((surface) => !surface.closest("[inert]")) ?? null;
+      // Move the host, not the live region. A dialog often closes as its
+      // success shows, and remounting the region can interrupt its announcement.
+      const target = activeDialog && !inline ? activeDialog : origin;
+      if (toastHost.parentElement !== target) target.append(toastHost);
+      const topBar = shell.querySelector(".mobile-top")?.getBoundingClientRect();
+      const visibleTop = Math.max(0, Math.ceil(topBar?.bottom ?? 0));
+      const anchorTop = origin.getBoundingClientRect().top;
+      const dockInViewport = !activeDialog && !shell.classList.contains("sg-app--tasks")
+        && (anchorTop < visibleTop || anchorTop >= window.innerHeight);
+      const nextTop = dockInViewport ? visibleTop : null;
+      setPlacement((previous) => previous?.dialog === activeDialog && previous.viewportTop === nextTop
+        ? previous
+        : { dialog: activeDialog, viewportTop: nextTop });
+    }
+
+    placeNotice();
+    // Listen for modal mount, isolation and dismissal even after the
+    // mutation is done, and for scroll on nested workspaces as well as body.
+    const observer = new MutationObserver(placeNotice);
+    observer.observe(shell, { subtree: true, childList: true, attributes: true, attributeFilter: ["inert"] });
+    window.addEventListener("scroll", placeNotice, true);
+    window.addEventListener("resize", placeNotice);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", placeNotice, true);
+      window.removeEventListener("resize", placeNotice);
+    };
+  }, [hasNotice, inline, noticeId, toastHost]);
+
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
@@ -895,7 +1179,7 @@ export function ActionToast({ notice, noticeId = notice, action = null, onDismis
   const { leaving } = useToastLifetime({
     notice,
     noticeId,
-    paused: hasAction && paused,
+    paused: lasting || (hasAction && paused),
     onExpire: () => {
       const hadFocus = hasAction && Boolean(toastRef.current?.contains(document.activeElement));
       onDismiss();
@@ -914,13 +1198,49 @@ export function ActionToast({ notice, noticeId = notice, action = null, onDismis
     const next = event.relatedTarget;
     return !(next instanceof Node && event.currentTarget.contains(next));
   };
-  return (
-    <div ref={toastRef} className="toast" role="status" data-leaving={leaving || undefined} onMouseEnter={() => hasAction && setHovered(true)} onMouseLeave={(event) => hasAction && leaves(event) && setHovered(false)} onFocusCapture={() => hasAction && setFocused(true)} onBlurCapture={(event) => hasAction && leaves(event) && setFocused(false)}>
+  const inViewport = viewportTop != null;
+  const restoreFocus = (event) => {
+    if (document.activeElement !== event.currentTarget) return;
+    const previous = returnFocusRef.current;
+    const target = previous?.isConnected && !previous.closest("[inert]")
+      ? previous
+      : dialog?.querySelector("header button") ?? originRef.current?.closest("main");
+    target?.focus({ preventScroll: true });
+  };
+  const toast = (
+    <div
+      ref={toastRef}
+      data-restored-draft={action?.restoredDraft || undefined}
+      className={["toast", dialog && "toast--dialog", inViewport && "toast--viewport"].filter(Boolean).join(" ")}
+      style={inViewport ? { "--toast-viewport-top": `${viewportTop}px` } : undefined}
+      role={failure ? "alert" : "status"}
+      data-leaving={leaving || undefined}
+      onClickCapture={dialog ? (event) => {
+        if (dialog.parentElement?.dataset.state === "closing") {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      } : undefined}
+      onMouseEnter={() => hasAction && setHovered(true)}
+      onMouseLeave={(event) => hasAction && leaves(event) && setHovered(false)}
+      onFocusCapture={(event) => {
+        if (leaves(event)) returnFocusRef.current = event.relatedTarget;
+        if (hasAction) setFocused(true);
+      }}
+      onBlurCapture={(event) => hasAction && leaves(event) && setFocused(false)}
+    >
       <span key={noticeId}>{rpcErrorTextAtRender(t, notice)}</span>
       {announcementMark && <span className="sr-only">{announcementMark}</span>}
       {action && <button type="button" onClick={onAction}>{action.label}</button>}
+      {lasting && <button className="toast__dismiss" type="button" onClick={(event) => {
+        restoreFocus(event);
+        onDismiss();
+      }}>{t("toast.dismissMessage")}</button>}
     </div>
   );
+
+  if (!toastHost) return toast;
+  return <div ref={originRef}>{createPortal(dialog && inline ? null : toast, toastHost)}</div>;
 }
 
 export function useDeletionAuditPendingNotice() {
@@ -1019,6 +1339,14 @@ function createLiveSessionApis(supabase) {
   // REQ-UG-FORMS-OFFER-WORKPLACE-AUTOFILL-20261030: the member's own
   // shared workplace details for forms, and their ask/always/never answer.
   const formAutofillApi = supabase ? createFormAutofillApi(supabase) : null;
+  // The person's own Home card order (memoized with this bundle: Home reads it once per load).
+  const homeLayoutApi = createHomeLayoutApi(supabase);
+  // slice B2: the steward desk overview is the steward's Home on the rail.
+  const stewardHomeLayoutApi = createHomeLayoutApi(supabase, "steward");
+  const coordinatorHomeLayoutApi = createHomeLayoutApi(supabase, "coordinator");
+  const adminHomeLayoutApi = createHomeLayoutApi(supabase, "admin");
+  const advisorHomeLayoutApi = createHomeLayoutApi(supabase, "advisor");
+  const vpHomeLayoutApi = createHomeLayoutApi(supabase, "vp");
 
   const loadEventQuorum = (eventIds) => loadMemberEventQuorum(supabase, eventIds);
 
@@ -1028,32 +1356,41 @@ function createLiveSessionApis(supabase) {
 
   const stewardApi = {
     updateCase: (caseId, fields) => coordinatorUpdateCase(supabase, caseId, fields),
+    readCaseChange: (caseId) => readCaseChange(supabase, caseId),
     ...createGrievancePrivacyApi(supabase),
     loadDesk: (options) => loadStewardDesk(supabase, options),
     openCaseForMember: (fields) => openMemberCase(supabase, fields),
-    searchCaseMembers: (query) => searchCaseMembers(supabase, query),
+    listMemberCases: (memberId, chapterId, openedAt) => listMyFiledCases(supabase, memberId, chapterId, openedAt),
+    searchCaseMembers: (query, scope) => searchCaseMembers(supabase, query, scope),
+    getIntakeDeadlineConfig: (scope) => getIntakeDeadlineConfig(supabase, scope),
     listUnassignedCases: () => listUnassignedChapterCases(supabase),
     claimCase: (caseId) => claimMemberCase(supabase, caseId),
     loadCaseDetails: loadLiveCaseDetails,
     listSavedViews: (plane) => listMemberSavedViews(supabase, plane),
+    listArchivedSavedViews: (plane) => listArchivedMemberSavedViews(supabase, plane),
     saveSavedView: (view) => saveMemberSavedView(supabase, view),
     deleteSavedView: (id) => deleteMemberSavedView(supabase, id),
+    restoreSavedView: (id) => restoreMemberSavedView(supabase, id),
     loadCaseworkCase: (caseId) => loadCaseworkCase(supabase, caseId),
     scoreCase: (caseId, inputs) => scoreCaseworkCase(supabase, caseId, inputs),
-    setCaseRestriction: (caseId, restricted, reason) => setCaseworkRestriction(supabase, caseId, restricted, reason),
+    setCaseRestriction: (caseId, restricted, reason, shown) => setCaseworkRestriction(supabase, caseId, restricted, reason, shown),
     loadAccessCandidates: (caseId) => loadCaseAssignmentCandidates(supabase, caseId),
     grantCaseAccess: (caseId, userId, reason) => grantCaseworkAccess(supabase, caseId, userId, reason),
     revokeCaseAccess: (grantId) => revokeCaseworkAccess(supabase, grantId),
     createCaseDeadline: (scope, fields) => createCaseworkDeadline(supabase, scope, fields),
+    getNoDeadline: (caseId) => getCaseNoDeadline(supabase, caseId),
+    setNoDeadline: (caseId, none) => setCaseNoDeadline(supabase, caseId, none),
     renameCase: (caseId, title, reason) => renameCaseworkCase(supabase, caseId, title, reason),
-    // Owner answer 11=A: the steward's own reminders, before or after a case exists.
+    // The steward's own reminders, before or after a case exists.
     listPrivateReminders: () => listStewardPrivateReminders(supabase),
     savePrivateReminder: (fields) => saveStewardPrivateReminder(supabase, fields),
     attachPrivateReminder: (reminderId, caseId) => attachStewardPrivateReminder(supabase, reminderId, caseId),
-    deletePrivateReminder: (reminderId) => deleteStewardPrivateReminder(supabase, reminderId),
+    archivePrivateReminder: (reminderId) => setStewardPrivateReminderArchived(supabase, reminderId, true),
+    restorePrivateReminder: (reminderId) => setStewardPrivateReminderArchived(supabase, reminderId, false),
+    listArchivedPrivateReminders: (beforeReminderId) => listArchivedStewardPrivateReminders(supabase, beforeReminderId),
     requestDeadlineExtension: (deadlineId, dueAt, reason) => requestCaseworkDeadlineExtension(supabase, deadlineId, dueAt, reason),
     decideDeadlineExtension: (extensionId, decision, note) => decideCaseworkDeadlineExtension(supabase, extensionId, decision, note),
-    setDeadlineStatus: (deadlineId, status) => setCaseworkDeadlineStatus(supabase, deadlineId, status),
+    setDeadlineStatus: (deadlineId, status, shown) => setCaseworkDeadlineStatus(supabase, deadlineId, status, shown),
     createCaseAlert: (scope, fields) => createCaseworkAlert(supabase, scope, fields),
     acknowledgeCaseAlert: (alertId, note) => acknowledgeCaseworkAlert(supabase, alertId, note),
     acknowledgeAlert: (alertId, note) => acknowledgeCaseworkAlert(supabase, alertId, note),
@@ -1070,7 +1407,9 @@ function createLiveSessionApis(supabase) {
     // serves both staff planes: the RPCs scope themselves to the caller, so the
     // steward's tiles are the steward's own assigned caseload (UB-CASE-05) and
     // the coordinator's are the chapter, without either plane passing a scope.
-    loadCaseDashboards: () => loadCaseDashboards(supabase),
+    loadCaseDashboards: (options) => loadOptimizedCaseDashboards(supabase, options),
+    loadCaseDashboardDeadlineCases: (filter) => loadCaseDashboardDeadlineCases(supabase, filter),
+    loadCaseDashboardCase: (caseId) => loadCaseDashboardCase(supabase, caseId),
     loadCaseHistory: (caseId, options) => loadCaseHistory(supabase, caseId, options),
     loadCaseStewardEmails: (caseId) => loadCaseStewardEmails(supabase, caseId),
     loadCaseworkHistory: (options) => loadCaseworkHistory(supabase, options),
@@ -1081,40 +1420,55 @@ function createLiveSessionApis(supabase) {
     setBargainingStatus: (workspaceId, expectedStatus, nextStatus) => setCaseworkBargainingStatus(supabase, workspaceId, expectedStatus, nextStatus),
     saveIntakeDraft: (fields) => saveCaseworkIntakeDraft(supabase, fields),
     scanRetaliationPatterns: (chapterId) => scanCaseworkRetaliationPatterns(supabase, chapterId),
-    reviewRetaliationPattern: (patternId, status, disposition, note) => reviewCaseworkRetaliationPattern(supabase, patternId, status, disposition, note),
+    reviewRetaliationPattern: (patternId, status, disposition, note, expectedReviewedAt) => reviewCaseworkRetaliationPattern(supabase, patternId, status, disposition, note, expectedReviewedAt),
     bulkUpdateCases: (caseIds, expectedStatus, fields) => bulkUpdateCaseworkCases(supabase, caseIds, expectedStatus, fields),
     listMacros: () => listCaseworkMacros(supabase),
     saveMacro: (macro) => saveCaseworkMacro(supabase, macro),
-    applyMacro: (macroId, caseIds, idempotencyKey) => applyCaseworkMacro(supabase, macroId, caseIds, idempotencyKey),
+    applyMacro: (macroId, caseIds, idempotencyKey, state) => applyCaseworkMacro(supabase, macroId, caseIds, idempotencyKey, state),
+    loadMacroState: (macroId, caseIds) => loadCaseworkMacroState(supabase, macroId, caseIds),
     // Written before the CSV leaves the browser; a rejection here cancels the
     // download (SEC-UG-CASE-CSV-EXPORT-UNAUDITED-UNBOUNDED-20260917).
     recordCaseExport: (caseIds, scope, filterKeys) => recordCaseworkCaseExport(supabase, caseIds, scope, filterKeys),
     loadMentionCandidates: (caseId) => listCaseNoteMentionCandidates(supabase, caseId),
-    addCaseNoteWithMentions: (caseId, body, mentionIds) => addCaseworkCaseNote(supabase, caseId, body, mentionIds),
-    // REQ-UG-STEWARD-CASE-NOTES-AND-STEP-DEADLINES-20261030: dated notes
+    addCaseNoteWithMentions: (caseId, body, mentionIds, requestKey) => addCaseworkCaseNote(supabase, caseId, body, mentionIds, requestKey),
+    // Dated notes
     // on the steward's own cases and one list of their open deadlines.
-    addStewardCaseNote: (caseId, body, occurredOn) => addStewardCaseNote(supabase, caseId, body, occurredOn),
+    addStewardCaseNote: (caseId, body, occurredOn, requestKey) => addStewardCaseNote(supabase, caseId, body, occurredOn, requestKey),
     listCaseDeadlines: () => listStewardCaseDeadlines(supabase),
     // UB-DESK-01 pagers: server-side keyset pages with search/filter/sort for
     // the desk's four queues, plus the per-thread message walk.
     loadRequests: (opts) => loadStewardRequests(supabase, opts),
     loadThreads: (opts) => loadStewardThreads(supabase, opts),
     loadForms: (opts) => loadStewardForms(supabase, opts),
+    // Answers null while the server has no such list.
+    loadApprovedForms: (opts) => loadStewardApprovedForms(supabase, opts),
     loadBroadcasts: (opts) => loadStewardBroadcasts(supabase, opts),
     getBroadcastReadCounts: () => getBroadcastReadCounts(supabase),
     loadThreadMessages: (conversationId, opts) => loadStewardThreadMessages(supabase, conversationId, opts),
     loadSourceLanding: (reference) => loadPrivateMessageLanding(supabase, reference, { staff: true }),
+    // The earlier versions of an edited staff message, read when opened.
+    listMessageRevisions: (messageId) => listMessageRevisions(supabase, messageId),
     triage: (requestId, action) => triageStewardRequest(supabase, requestId, action),
-    reply: (conversationId, body) => sendStewardReply(supabase, conversationId, body),
-    messageAction: (sourceKind, messageId, action, value) => messageActionRequest(supabase, sourceKind, messageId, action, value),
+    // The first message to the member of an open request this Steward holds.
+    messageRequest: (requestId, body, operationId) => sendStewardRequestMessage(supabase, requestId, body, operationId),
+    reply: (conversationId, body, operationKey) => sendStewardReply(supabase, conversationId, body, operationKey),
+    messageAction: (sourceKind, messageId, action, value, operationKey) => messageActionRequest(supabase, sourceKind, messageId, action, value, operationKey),
     toggleReaction: (sourceKind, messageId, reaction) => toggleMemberMessageReaction(supabase, sourceKind, messageId, reaction),
     toggleSaved: (sourceKind, messageId) => toggleMemberSavedMessage(supabase, sourceKind, messageId),
     remind: (sourceKind, messageId, remindAt) => createMemberMessageReminder(supabase, sourceKind, messageId, remindAt),
-    schedule: (conversationId, body, scheduledFor) => scheduleMemberMessage(supabase, conversationId, body, scheduledFor),
+    // The reader's own archive (staff bring messages back; only members archive).
+    archiveStates: (messageIds) => getMessageArchiveStates(supabase, messageIds),
+    setArchived: (messageId, archived) => setMessageArchived(supabase, messageId, archived),
+    schedule: (conversationId, body, scheduledFor, operationKey) => scheduleMemberMessage(supabase, conversationId, body, scheduledFor, operationKey),
     cancelScheduled: (scheduledMessageId) => cancelScheduledMemberMessage(supabase, scheduledMessageId),
-    sendResource: (conversationId, documentId, body) => sendStewardResource(supabase, conversationId, documentId, body),
+    sendResource: (conversationId, documentId, body, operationKey) => sendStewardResource(supabase, conversationId, documentId, body, operationKey),
     listScheduled: (conversationId) => listScheduledMemberMessages(supabase, conversationId),
+    listCancelledScheduled: (conversationId, options) => listCancelledScheduledMemberMessages(supabase, conversationId, options),
     cancelReminder: (reminderId) => cancelMemberMessageReminder(supabase, reminderId),
+    // A member's entries in the chapter Contact Log, from the steward's case.
+    loadMemberContacts: (memberId) => loadMemberContacts(supabase, memberId),
+    logMemberContact: (fields) => logMemberContact(supabase, fields),
+    loadMemberWorkplaceIssues: (memberId) => loadMemberWorkplaceIssues(supabase, memberId),
     listContactNotes: (conversationId) => listMemberContactNotes(supabase, conversationId),
     createContactNote: (conversationId, note, messageId) => createMemberContactNote(supabase, conversationId, note, messageId),
     // Preservation orders: status for anyone who can see the thread, place and
@@ -1126,14 +1480,20 @@ function createLiveSessionApis(supabase) {
     reviewEmailIntake: (intakeId, action) => reviewStewardEmailIntake(supabase, intakeId, action),
     createEventFromMessage: (messageId, fields) => createEventFromMemberMessage(supabase, messageId, fields),
     publish: (title, body, locale, audienceScope, operationKey) => publishMemberBroadcast(supabase, title, body, locale, audienceScope, operationKey),
-    retract: (broadcastId) => retractMemberBroadcast(supabase, broadcastId),
     listDrafts: () => listAnnouncementDrafts(supabase, { chapterNotices: true }),
+    loadDraft: (draftId) => loadPreparedAnnouncement(supabase, draftId),
     resolveDraft: (draftId, state) => resolveAnnouncementDraft(supabase, draftId, state),
     startFormReview: (formId) => stewardStartFormReview(supabase, formId),
     approveForm: (formId, note, review) => approveForm(supabase, formId, note, review),
     returnForm: (formId, note) => returnForm(supabase, formId, note),
     approveAndOpenCase: (formId, note, review) => approveAndOpenFormCase(supabase, formId, note, review),
     formFilingStatus: (formId) => getFormFilingStatus(supabase, formId),
+    // The entry in the member's access history, before the form shows.
+    recordFormOpening: (formId) => recordMemberFileOpening(supabase, "form", formId),
+    // The list opens no encrypted form; this one is read when it is opened.
+    openFormAnswers: (form) => openListedFormAnswers(supabase, form),
+    // The member's own official PDF; the server decides who may read it.
+    loadFormFilingCopy: (formId, lang) => downloadFormFiling(supabase, formId, lang),
     // A submitted form's attachments can outlive their 24-hour clean verdict
     // before a reviewer reaches them, and the filer can no longer edit the form.
     // The reviewer renews the verdict through the ordinary authorized inspection
@@ -1156,7 +1516,9 @@ function createLiveSessionApis(supabase) {
     loadNotes: (ids) => loadAppointmentNotes(supabase, ids),
     setNote: (appointmentId, note) => saveAppointmentNote(supabase, appointmentId, note),
     addBlackout: (startDate, endDate) => addAppointmentBlackout(supabase, startDate, endDate),
-    removeBlackout: (blackoutId) => removeAppointmentBlackout(supabase, blackoutId),
+    archiveBlackout: (id) => archiveAppointmentBlackout(supabase, id),
+    loadArchivedBlackouts: (cursor) => loadArchivedAppointmentBlackouts(supabase, cursor),
+    restoreBlackout: (id) => restoreAppointmentBlackout(supabase, id),
     requestConnection: (provider) => requestCalendarConnection(supabase, provider),
     removeConnection: (provider) => removeCalendarConnection(supabase, provider),
     loadOAuthStatus: () => loadCalendarOAuthStatus(supabase),
@@ -1167,9 +1529,15 @@ function createLiveSessionApis(supabase) {
 
   const memberCaseworkApi = {
     getMyCaseManaged: (caseId) => getMyCaseManaged(supabase, caseId),
+    getMyCaseAssigned: (caseId) => getMyCaseAssigned(supabase, caseId),
     loadCaseHistory: (caseId, options) => loadCaseHistory(supabase, caseId, options),
     loadCaseOutcome: loadMyCaseOutcome.bind(null, supabase),
+    getMyCaseHasSteward: (caseId) => getMyCaseHasSteward(supabase, caseId),
+    getMyCaseReaders: (caseId) => readMyCaseReaders(supabase, caseId, getChapterLeadership),
     loadRetaliationReports: (caseId) => loadMemberRetaliationReports(supabase, caseId),
+    loadCaseFilingWindows: (caseId, state) => loadCaseFilingWindows(supabase, caseId, state),
+    loadFilingWindowsForKind: (kind, incidentOn, state) => loadFilingWindowsForKind(supabase, kind, incidentOn, state),
+    syncCaseFilingDeadlines: (caseId, state) => syncCaseFilingDeadlines(supabase, caseId, state),
     submitRetaliationReport: (fields) => submitCaseworkRetaliationReport(supabase, fields),
     withdrawRetaliationReport: (reportId, reason) => withdrawCaseworkRetaliationReport(supabase, reportId, reason),
   };
@@ -1177,21 +1545,33 @@ function createLiveSessionApis(supabase) {
   const connectedWorkflowApi = createConnectedWorkflowApi(supabase);
 
   const messagingApi = {
-    messageAction: (sourceKind, messageId, action, value) => messageActionRequest(supabase, sourceKind, messageId, action, value),
+    messageAction: (sourceKind, messageId, action, value, operationKey) => messageActionRequest(supabase, sourceKind, messageId, action, value, operationKey),
+    listMessageRevisions: (messageId) => listMessageRevisions(supabase, messageId),
     toggleReaction: (sourceKind, messageId, reaction) => toggleMemberMessageReaction(supabase, sourceKind, messageId, reaction),
     toggleSaved: (sourceKind, messageId) => toggleMemberSavedMessage(supabase, sourceKind, messageId),
-    schedule: (conversationId, body, scheduledFor) => scheduleMemberMessage(supabase, conversationId, body, scheduledFor),
+    // Later, the saved-message list in three parts.
+    listLater: (status, before, limit) => listMemberLater(supabase, status, before, limit),
+    setLaterStatus: (savedId, status) => setMemberLaterStatus(supabase, savedId, status),
+    removeLaterItem: (savedId) => removeMemberLaterItem(supabase, savedId),
+    schedule: (conversationId, body, scheduledFor, operationKey) => scheduleMemberMessage(supabase, conversationId, body, scheduledFor, operationKey),
     cancelScheduled: (scheduledMessageId) => cancelScheduledMemberMessage(supabase, scheduledMessageId),
+    listScheduled: (conversationId) => listScheduledMemberMessages(supabase, conversationId),
+    listCancelledScheduled: (conversationId, options) => listCancelledScheduledMemberMessages(supabase, conversationId, options),
     remind: (sourceKind, messageId, remindAt) => createMemberMessageReminder(supabase, sourceKind, messageId, remindAt),
     cancelReminder: (reminderId) => cancelMemberMessageReminder(supabase, reminderId),
-    sendResource: (conversationId, documentId, body) => sendMemberResource(supabase, conversationId, documentId, body),
+    sendResource: (conversationId, documentId, body, operationKey) => sendMemberResource(supabase, conversationId, documentId, body, operationKey),
     // SEC-UG-MESSAGE-BODY-LIFECYCLE: the server decides who may remove what.
     redactMessage: (messageId) => redactMemberMessage(supabase, messageId),
+    // The reader's own archive; the server answers the window and who may archive.
+    archiveStates: (messageIds) => getMessageArchiveStates(supabase, messageIds),
+    setArchived: (messageId, archived) => setMessageArchived(supabase, messageId, archived),
     // REQ-UG-REMIND-HERE-20261001: /remind here and the reminders it delivered.
     remindHere: (spaceId, remindAt, note) => createChannelHereReminder(supabase, { spaceId, remindAt, note }),
     // Chapter channel polls in the thread dialog, the native pair.
     loadThreadPolls: (reference) => loadThreadChannelPolls(supabase, reference),
     voteChannelPoll: (pollId, optionId) => castChannelPollVote(supabase, pollId, optionId),
+    // Removing and reporting a channel post, and who may post in a channel.
+    ...channelModerationApi(supabase),
   };
 
   const appointmentsApi = {
@@ -1208,21 +1588,29 @@ function createLiveSessionApis(supabase) {
 
   const vpApi = {
     loadDesk: () => loadVpOverview(supabase),
+    loadTrends: (unit) => loadDeskTrends(supabase, "vp", unit),
+    loadPriorityTitles: (priorities) => loadVpPriorityTitles(supabase, priorities),
     markReviewed: (caseId) => markVpCaseReviewed(supabase, caseId),
   };
 
   const advisorApi = {
     loadDesk: (options) => loadAdvisorDesk(supabase, options),
+    loadTrends: (unit) => loadDeskTrends(supabase, "advisor", unit),
     ...chapterAppointmentSupervisionApi,
   };
 
   const noticeReadApi = {
-    listMine: (before) => listMyMemberNotices(supabase, before),
+    listMine: (before, archived) => listMyMemberNotices(supabase, before, archived),
+    archive: (broadcastId) => retractMemberBroadcast(supabase, broadcastId),
+    restore: (broadcastId) => restoreMemberBroadcast(supabase, broadcastId),
     receipts: (broadcastId) => getMemberNoticeReceipts(supabase, broadcastId),
     listDrafts: () => listAnnouncementDrafts(supabase, { chapterNotices: true }),
+    loadDraft: (draftId) => loadPreparedAnnouncement(supabase, draftId),
     resolveDraft: (draftId, state) => resolveAnnouncementDraft(supabase, draftId, state),
   };
-  return { accessHistoryRpcApi, chapterAccessApi, unitSettingsApi, organizationFormDocumentsApi, formAutofillApi, loadEventQuorum, caseDeskApi, loadLiveCaseDetails, stewardApi, memberCaseworkApi, connectedWorkflowApi, messagingApi, appointmentsApi, chapterAppointmentSupervisionApi, vpApi, advisorApi, noticeReadApi };
+  // The chapter's workplace issues (held behind features.steward.workplace_issues).
+  const liveWorkplaceIssuesApi = supabase ? workplaceIssuesApi(supabase) : null;
+  return { accessHistoryRpcApi, chapterAccessApi, unitSettingsApi, organizationFormDocumentsApi, formAutofillApi, homeLayoutApi, stewardHomeLayoutApi, coordinatorHomeLayoutApi, adminHomeLayoutApi, advisorHomeLayoutApi, vpHomeLayoutApi, loadEventQuorum, caseDeskApi, loadLiveCaseDetails, stewardApi, memberCaseworkApi, connectedWorkflowApi, messagingApi, appointmentsApi, chapterAppointmentSupervisionApi, vpApi, advisorApi, noticeReadApi, liveWorkplaceIssuesApi };
 }
 
 const demoMessagingDefaults = {
@@ -1231,6 +1619,8 @@ const demoMessagingDefaults = {
   cancelReminder: async () => ({ cancelled: true, samplePreview: true }),
   sendResource: async (_conversationId, documentId) => ({ messageId: `sample-resource-${Date.now()}`, documentId, samplePreview: true }),
   redactMessage: async () => ({ redacted: true, reasonCode: "sender_removed", samplePreview: true }),
+  archiveStates: async () => ({ windowSize: 10, canArchive: true, states: [], samplePreview: true }),
+  setArchived: async (messageId, archived) => ({ messageId, state: archived ? "archived" : "restored", samplePreview: true }),
 };
 
 const demoPeerContactApi = {
@@ -1367,7 +1757,7 @@ export function hasVerifiedSecondFactor(user) {
 // Does this member owe a second factor THIS APP CAN ASK FOR?
 //
 // Exported, and pure, so the decision can be TESTED rather than pinned as a
-// string. That distinction is not academic: an adversarial review appended
+// string. That distinction is not academic: a review appended
 // `|| true` to the inline expression this replaces and every text pin in the
 // suite still passed, because a pin sees spelling and not meaning.
 //
@@ -1434,34 +1824,86 @@ export function applyTaskConversionResult(prev, result) {
   };
 }
 
-// A network failure on a write that was not kept on the device says the save
-// could not be confirmed, in the member's language, instead of the browser's
-// "Failed to fetch" . Once the write was started the request may have
-// left and been saved, whatever the browser's offline flag said, so it never
-// claims "not saved" and asks the person to check before sending again. It
-// takes the network failure itself: an answer that came back keeps its own
-// sentence, and so does a timeout.
-export function isUnconfirmedWrite(error) {
-  return !isRequestTimeoutError(error) && isOfflineError(error, null);
-}
+export { isUnconfirmedWrite };
 
 const FORM_SUBMISSION_REFUSALS = new Map([
+  ["form not submittable", "forms.submitAlreadyFiled"],
+  ["form belongs to a union you are not in", "forms.submitUnionLeft"],
   ["wait for every attachment inspection to finish", "forms.submitInspectionPending"],
   ["wait for attachment deletion to finish", "forms.submitDeletionPending"],
   ["wait for every attachment upload to finish", "forms.submitUploadsPending"],
   ["draw and save a current signature before submitting", "forms.submitSignatureRequired"],
 ]);
 
+const FORM_SIGNATURE_REFUSALS = new Map([
+  ["form not found or not signable", "forms.filing.signatureNotSignable"],
+]);
+
+function formReceiptText(t, receivedAt, lang, timeZone) {
+  return t("toast.formSubmittedNoSteward", { when: formatGroupMoment(receivedAt, lang, timeZone) });
+}
+
+// The receipt stays on the screen, so it is worded when it is drawn: a clock
+// that is read after the form was sent fills in the time, and until then the
+// receipt says so instead of guessing.
+export function shownNotice(notice, options, { t, lang, clock, chapterId }) {
+  if (!notice || !options?.receivedAt) return notice;
+  if (!groupClockKnown(clock)) return t("toast.formSubmittedNoStewardTimePending");
+  return formReceiptText(t, options.receivedAt, lang, viewerTimeZone(clock?.zones, chapterId));
+}
+
+// What a sent form says beyond "Form submitted": first that nobody is assigned
+// to read it yet, which stays until it is dismissed, otherwise the
+// points it earned. A server that does not answer stewardCanRead reads as before.
+export function formSubmittedNotice(t, result, lang, timeZone) {
+  if (result?.stewardCanRead === false) {
+    const receivedAt = result.submittedAt ?? new Date().toISOString();
+    return [formReceiptText(t, receivedAt, lang, timeZone), null, { stay: true, receivedAt }];
+  }
+  return result?.awardedPoints > 0 ? [t("toast.formSubmittedPoints", { points: result.awardedPoints })] : null;
+}
+
+export function taskAssigneeFailureNotice(t, error) {
+  const raw = typeof error?.message === "string" ? error.message : "";
+  const message = raw.replace(/^[^:\r\n]+:\s*/u, "");
+  return message === "a task may have at most 12 assignees" ? t("tasks.assigneeLimit") : null;
+}
+
 export function mutationFailureNotice(t, error, failureNoticeKey) {
+  if (typeof failureNoticeKey === "function") {
+    return failureNoticeKey(error) ?? mutationFailureNotice(t, error);
+  }
   if (error?.code === "compass_paused") return t("compass.pausedNotice");
-  if (error?.code === "question_withheld") return t("guide.errorQuestionWithheld");
+  if (error?.code === "question_withheld") return questionWithheldNotice(t, error);
   if (isUnconfirmedWrite(error)) return t("offline.unconfirmed");
   const message = typeof error?.message === "string" ? error.message : "";
-  if (error?.code === "22023" && error.label === "Form" && message.startsWith("Form: ")) {
-    const reason = message.slice("Form: ".length);
-    if (reason.startsWith("form incomplete: ")) return t("forms.submitRequiredAnswer");
-    const key = FORM_SUBMISSION_REFUSALS.get(reason);
-    if (key) return t(key);
+  if (error?.code === "42501" && /(^|: )case is managed by its representative$/.test(message)) {
+    return t("cases.managedByRepresentative");
+  }
+  if (error?.code === "22023" && /(^|: )invalid option for this ballot$/.test(message)) {
+    return t("rpcError.invalidBallotOption");
+  }
+  if (error?.code === "22023" && /(^|: )case title is required$/.test(message)) {
+    return t("cases.titleRequired");
+  }
+  if (error?.code === "22023" && /(^|: )incident date out of range$/.test(message)) {
+    return t("cases.incidentDateOutOfRange");
+  }
+  if (error?.code === "22023" && /(^|: )deadline out of range$/.test(message)) {
+    return t("cases.deadlineOutOfRange");
+  }
+  if (error?.code === "22023" && /(^|: )case description too long \(10000 characters max\)$/.test(message)) {
+    return t("cases.descriptionTooLong");
+  }
+  if (error?.code === "22023" && (error.label === "Form" || error.label === "Form signature")) {
+    const label = error.label;
+    const prefix = `${label}: `;
+    if (message.startsWith(prefix)) {
+      const reason = message.slice(prefix.length);
+      if (label === "Form" && reason.startsWith("form incomplete: ")) return t("forms.submitRequiredAnswer");
+      const key = (label === "Form signature" ? FORM_SIGNATURE_REFUSALS : FORM_SUBMISSION_REFUSALS).get(reason);
+      if (key) return t(key);
+    }
   }
   return t(rpcRefusalKey(error, failureNoticeKey || "toast.saveFailed"));
 }
@@ -1494,19 +1936,17 @@ export function applyBoardEvent(prev, event) {
   }
   if (event.table === "chapter_task_dependencies") {
     const list = prev.taskDependencies || [];
-    if (event.operation === "DELETE") {
+    if (event.operation === "DELETE" || row.archived_at) {
       if (!list.some((item) => item.id === row.id)) return prev;
       return { ...prev, taskDependencies: list.filter((item) => item.id !== row.id) };
     }
-    // Edges are immutable rows, so INSERT/UPDATE both reduce to upsert-by-id;
-    // there is no updated_at to arbitrate because nothing ever rewrites one.
     const edge = chapterTaskDependencyFromRow(row);
     if (list.some((item) => item.id === edge.id)) return prev;
     return { ...prev, taskDependencies: [...list, edge] };
   }
   if (event.table === "chapter_task_subtasks") {
     const list = prev.taskSubtasks || [];
-    if (event.operation === "DELETE") {
+    if (event.operation === "DELETE" || row.archived_at) {
       if (!list.some((item) => item.id === row.id)) return prev;
       return { ...prev, taskSubtasks: list.filter((item) => item.id !== row.id) };
     }
@@ -1589,9 +2029,35 @@ function appAuthStorageSessionLineage(authStorageKey) {
 const EXPLICIT_SIGN_OUT_VISIT_KEY = `${appAuthStorageKey}.explicit-sign-out-visit`;
 
 // Error monitoring and analytics load once the authenticated shell has
-// committed, off its first paint (src/lib/deferredObservability.js).
+// committed, off its first paint (src/lib/deferredObservability.js). Not before its first screen is up either. On a slow phone the shell commits
+// seconds before the ug:app-ready mark, and Sentry and PostHog (about 150 kB
+// gzip) then competed with that first screen. They start at idle after the
+// mark, and at the latest OBSERVABILITY_START_LATEST_MS after the shell
+// commits, for a page that never sets the mark. An error or diagnostic starts
+// them at the browser's next idle moment without waiting for the mark
+// (deferredObservability.js).
+const OBSERVABILITY_START_LATEST_MS = 15_000;
+// The palette's shortcut and open requests work from
+// the shell's first render, before the palette's own code has arrived.
+function CommandPaletteBeforeArrival({ failed }) {
+  const failedRef = useRef(failed);
+  useEffect(() => { failedRef.current = failed; }, [failed]);
+  useEffect(() => listenBeforeCommandPaletteArrives(() => CommandPalette.preload(), keyboardShortcutsEnabled, () => failedRef.current), []);
+  return null;
+}
+
 function ObservabilityStart() {
-  useEffect(() => { startObservability(); }, []);
+  useEffect(() => {
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
+      void startObservability();
+    };
+    const cancel = whenAppReadyAndIdle(start);
+    const latest = window.setTimeout(start, OBSERVABILITY_START_LATEST_MS);
+    return () => { cancel(); window.clearTimeout(latest); };
+  }, []);
   return null;
 }
 
@@ -1608,12 +2074,20 @@ function signOutNoticeKey(error) {
   return "toast.signOutCleanupFailed";
 }
 
-export function MemberApp() {
+// startOnSignIn and bootLanguageChoice come from the public Home rendered on
+// its own (src/AppRouter.jsx):
+// its Sign in opens this app on the sign-in card, in the language on screen.
+export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } = {}) {
   const testPreview = import.meta.env.MODE === "test" && Boolean(import.meta.env.VITEST);
   // The sign-in screen always offers the fixture tour in Union Ground; there
   // is no separate SAMPLE origin to send a visitor to.
   const allowDemoCta = appBackendKind !== "sample" || allowsAnonymousDemoEntry();
   const [demo, setDemo] = useState(demoFromUrl);
+  // Tooling ledger 421: the auth session effect subscribes once and reads
+  // the current demo flag through this ref, so its retired-host refusal sees
+  // the flag as it is now without the effect starting the session over.
+  const demoRef = useRef(demo);
+  demoRef.current = demo;
   // Production parity: on the SAMPLE origin the
   // demo IS the product — the resolved backend is the SAMPLE Supabase project
   // and every read and write below runs the same code paths production runs,
@@ -1622,6 +2096,16 @@ export function MemberApp() {
   // without SAMPLE keys fails closed to the configuration screen instead of
   // booting fiction.
   const sampleLive = demo && appBackendKind === "sample";
+  // The request belongs to this document. It survives explicit SAMPLE sign-in
+  // and hat navigation, with no return URL or shared-storage marker.
+  const [practiceRequest] = useState(() => readGuidePractice(window.location));
+  const practiceLocale = practiceRequest?.locale;
+  const practiceFeature = practiceRequest?.feature;
+  const practiceView = practiceRequest?.view;
+  const practiceStaffGuide = practiceRequest?.staffStepId ? staffGuideFor(...practiceRequest.staffStepId.split(".")) : null;
+  const [practiceOpenedFor, setPracticeOpenedFor] = useState(null);
+  const [practiceDismissed, setPracticeDismissed] = useState(false);
+  const [practiceCloseHint, setPracticeCloseHint] = useState(false);
   // Union Ground has no SAMPLE project (config/sample-backend.json is empty),
   // so its public demo is the in-memory fixture tour on its own deployment:
   // ?demo=1 enters fixtures on any host. If a dedicated SAMPLE backend is ever
@@ -1642,8 +2126,8 @@ export function MemberApp() {
   // as the old static import did; otherwise the effect below fills them in.
   const bootFixtures = demoActive ? demoData() : null;
   const [session, setSession] = useState(bootFixtures ? demoSessionFor(bootFixtures) : null);
-  // BUG-UG-DEMO-HOST-SIGNED-OUT-DEAD-END-20261106: persona routing and
-  // the retired demo chrome belong to the fixture build and the six seeded
+  // Persona routing and
+  // the retired demo chrome belong to the fixture build and the seven seeded
   // persona sessions. A signed-in SAMPLE organization account on the demo host
   // routes by its own held roles (desk entrances, held-role adoption, its hat
   // remembered and switchable), exactly as on the SaaS origin.
@@ -1654,6 +2138,18 @@ export function MemberApp() {
   // Every visitor shares a persona account, so its account-level controls
   // (password, two-step, passkey, other devices' sessions) stay closed.
   const sharedPersonaSession = sampleLive && personaRouting;
+  const [practiceMessages, setPracticeMessages] = useState(() => new Map());
+  // Practice posts of this visit by channel topic: a read of the channels
+  // brings the stored posts only.
+  const [practicePosts, setPracticePosts] = useState(() => new Map());
+  const [practiceConversations, setPracticeConversations] = useState([]);
+  const [practiceRsvps, setPracticeRsvps] = useState(() => new Map());
+  const resetDemoWritePractice = useCallback(() => {
+    setPracticeMessages(new Map());
+    setPracticePosts(new Map());
+    setPracticeConversations([]);
+    setPracticeRsvps(new Map());
+  }, []);
   const sampleEntryBusyRef = useRef(false);
   const [sampleEntryError, setSampleEntryError] = useState("");
   const [deletionOutcome, setDeletionOutcome] = useState(null);
@@ -1704,14 +2200,26 @@ export function MemberApp() {
     ...guardRef.current.captureOperation(session?.user?.id ?? null, sessionGeneration),
     sessionLineage: memberSessionLineage,
   }), [memberSessionLineage, session?.user?.id, sessionGeneration]);
-  //: every private two-person write (a reply, a contact request or
+  // Sign-out can start outside the visible Sign out button (including global
+  // sign-out). Block its own generation synchronously, before the first await.
+  const payDepartures = useRef(new Set());
+  const canSavePayMark = useCallback((userId) => (
+    memberOperation.userId === userId && memberOperation.isCurrent()
+    && !Array.from(payDepartures.current).some((departure) => departure.isCurrent())
+    && Boolean(memberSessionLineage)
+    && appAuthStorageSessionLineage(appAuthStorageKey) === memberSessionLineage
+  ), [memberOperation, memberSessionLineage]);
+  // Every private two-person write (a reply, a contact request or
   // answer, a first message to an officer, a cross-chapter message) carries
   // this session's own token and is refused if another account is signed in
   // by the time it leaves (src/lib/peerContactSession.js).
   // The binder captures the person; same-person token refresh is checked at dispatch.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a token refresh must not replace a composing-person owner
   const composingWriter = useMemo(() => createSessionBoundWriter({ session, sharedClient: supabase, createSessionClient: (current) => createCapturedAppSessionRpcClient(current, { boundedTransport: true }) }), [session?.user?.id]);
-  const sessionDataClient = useMemo(() => createSessionBoundDataClient(composingWriter, supabase, { verifySession: verifyCapturedAppSession }), [composingWriter]);
+  const sessionDataClient = useMemo(() => createSessionBoundDataClient(composingWriter, supabase, {
+    verifySession: verifyCapturedAppSession, formUploadExpiryNotices: true,
+  }), [composingWriter]);
+  const loadWorkloadHistory = useCallback((before) => loadMemberWorkloadPage(sessionDataClient, session?.user?.id, before), [sessionDataClient, session?.user?.id]);
   // Security forms retain their mounted state through a same-lineage refresh;
   // each dispatch still checks the newest token against the captured lineage.
   const sessionAccountClient = useMemo(() => ({
@@ -1719,11 +2227,13 @@ export function MemberApp() {
     auth: createAccountSessionClient({ writer: composingWriter, session, sharedClient: supabase, createAccountClient: (current, options) => createCapturedAppAccountClient(current, options), clearCapturedSession: clearCapturedAppSessionLocally }),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- lineage, rather than token object identity, owns the proof
   }), [composingWriter, memberSessionLineage, sessionDataClient]);
-  const { accessHistoryRpcApi, chapterAccessApi, unitSettingsApi, organizationFormDocumentsApi, formAutofillApi, loadEventQuorum, loadLiveCaseDetails, stewardApi, memberCaseworkApi, connectedWorkflowApi, messagingApi, appointmentsApi, chapterAppointmentSupervisionApi, vpApi, advisorApi, noticeReadApi } = useMemo(() => createLiveSessionApis(supabase ? sessionDataClient : null), [sessionDataClient]);
+  const { accessHistoryRpcApi, chapterAccessApi, unitSettingsApi, organizationFormDocumentsApi, formAutofillApi, homeLayoutApi, stewardHomeLayoutApi, coordinatorHomeLayoutApi, adminHomeLayoutApi, advisorHomeLayoutApi, vpHomeLayoutApi, loadEventQuorum, loadLiveCaseDetails, stewardApi, memberCaseworkApi, connectedWorkflowApi, messagingApi, appointmentsApi, chapterAppointmentSupervisionApi, vpApi, advisorApi, noticeReadApi, liveWorkplaceIssuesApi } = useMemo(() => createLiveSessionApis(supabase ? sessionDataClient : null), [sessionDataClient]);
+  // The Vitals hero's quarter reads (ballots and surveys); null in the fixture previews.
+  const memberVitalsApi = useMemo(() => createMemberVitalsApi(supabase ? sessionDataClient : null), [sessionDataClient]);
   const peerContactApi = useMemo(() => createSessionPeerContactApi({
     sharedClient: supabase,
     session,
-    // The shared client's request deadline on every backend ( r2s2).
+    // The shared client's request deadline on every backend.
     createSessionClient: (current) => createCapturedAppSessionRpcClient(current, { boundedTransport: true }),
   }), [session]);
   // Long-lived apis (the cross-chapter list keeps its first page) read the
@@ -1740,15 +2250,29 @@ export function MemberApp() {
   const setupCompletionScope = useBusyScope(JSON.stringify([data?.member?.id, data?.member?.organizationId]));
   const memberLoaderRef = useRef(null);
   const guideLocalPendingRef = useRef(false);
+  // Conversation id to its read writes still on their way. Held here, not in
+  // MessagesView, so it outlives leaving Messages: Mark as unread waits for
+  // every one of them, whichever view sent it.
+  const conversationReadsRef = useRef(new Map());
+  const spaceReadsRef = useRef(new Map());
+  // Compass answers a demo visitor without saving them. Each such
+  // exchange is re-applied over every guide-history projection for this
+  // session, so a reload of the (unchanged) saved history never erases an
+  // open conversation; a sign-out, a scope reset or a fresh visit ends them.
+  const demoGuideExchangesRef = useRef([]);
+  const withDemoGuideExchanges = (threads) => demoGuideExchangesRef.current.reduce((list, { apply }) => apply(list), threads);
   const sampleChapterCatalogRef = useRef([]);
   // This clock orders projection commits only. Resource epochs and readiness
   // belong to the loader; navigation cannot leave a separate marker behind.
   const projectionEpochRef = useRef(0);
+  // One route projection at a time; revisions during it re-run it once after.
+  const [projectionFlight] = useState(createRouteProjectionFlight);
   const [resourceRevision, setResourceRevision] = useState(0);
   const [memberScopeRevision, setMemberScopeRevision] = useState(0);
   const qaDemoStoreRef = useRef(null);
   if (!qaDemoStoreRef.current) qaDemoStoreRef.current = createInMemoryQaStore();
   const dataRef = useRef(data);
+  const demoCancelledScheduledRef = useRef(new Map());
   const mfaClearedRef = useRef(0);
   const mi1ActorRef = useRef(null);
   const mi1ActorKeyRef = useRef("");
@@ -1768,6 +2292,14 @@ export function MemberApp() {
       return row;
     },
     cancelScheduled: async (scheduledMessageId) => {
+      // The preview keeps a cancelled send's text, as the server keeps the
+      // cancelled row, so Put back works there too.
+      for (const conversation of dataRef.current?.conversations || []) {
+        const cancelled = (conversation.scheduled || []).find((row) => row.id === scheduledMessageId);
+        if (!cancelled) continue;
+        const kept = demoCancelledScheduledRef.current.get(conversation.id) || [];
+        demoCancelledScheduledRef.current.set(conversation.id, [{ ...cancelled, status: "cancelled", created_at: new Date().toISOString() }, ...kept].slice(0, 10));
+      }
       setData((current) => ({
         ...current,
         conversations: (current.conversations || []).map((conversation) => ({
@@ -1776,6 +2308,7 @@ export function MemberApp() {
       }));
       return { cancelled: true, samplePreview: true };
     },
+    listCancelledScheduled: async (conversationId) => JSON.parse(JSON.stringify(demoCancelledScheduledRef.current.get(conversationId) || [])),
     toggleReaction: createDemoMessageReactionToggle({
       getActorId: () => dataRef.current?.member?.id,
       getData: () => dataRef.current || {},
@@ -1810,6 +2343,7 @@ export function MemberApp() {
   // settled same-hat selection remains a true no-op.
   const sampleHatTransitioningRef = useRef(false);
   const [sampleHatTransitioning, setSampleHatTransitioning] = useState(false);
+  const sampleHatHistoryRouteRef = useRef(null);
   // The hat a SAMPLE switch is opening, named in its wait. The selected hat
   // itself can fall back to Member while the previous persona's roles are
   // still loaded, so the wait reads the requested hat instead.
@@ -1820,7 +2354,8 @@ export function MemberApp() {
   // Counts committed member-data loads: refresh signals for reads outside the
   // member loader, such as steward-message availability .
   const [memberDataCommits, setMemberDataCommits] = useState(0);
-  const { notice, noticeAction, noticeId, setNotice } = useActionNotice();
+  const { notice, noticeAction, noticeOptions, noticeId, setNotice, setNoticeIfCurrent, setPracticeNotice } = useActionNotice();
+  const [replayWarnings, setReplayWarnings] = useState([]);
   const [hatRouteRefusal, setHatRouteRefusal] = useState(null);
   // BUG-UG-ACCOUNT-DELETION-FINALIZATION-20260831. Ordinary notices are
   // toasts and self-clear after a few seconds, which is the right shape for a
@@ -1836,16 +2371,29 @@ export function MemberApp() {
   const [view, setView] = useState(viewFromPath);
   const [mobileHomePanel, setMobileHomePanel] = useState("home");
   const consumeMobileHomePanel = useCallback(() => setMobileHomePanel("home"), []);
+  const rememberMobileHomeFeatures = useCallback((open) => {
+    if (normalizeAppPath(window.location.pathname) !== "/m") return;
+    const entry = window.history.state;
+    if ((entry?.sgMobileHomePanel === "features") === open) return;
+    // Opening or closing the drawer changes this Home entry in place.
+    const next = { ...entry };
+    if (open) next.sgMobileHomePanel = "features";
+    else delete next.sgMobileHomePanel;
+    window.history.replaceState(next, "");
+  }, []);
   const [routeLocation, setRouteLocation] = useState(() => window.location.pathname + window.location.search + window.location.hash);
+  const showHomeCardRef = useRef(null);
+  const [stewardShortcutRequest, setStewardShortcutRequest] = useState(0);
+  const [recordPartRequest, setRecordPartRequest] = useState(0);
   const currentRouteHref = useRef(window.location.href);
   currentRouteHref.current = window.location.href;
   const viewRef = useRef(view);
   viewRef.current = view;
+  const homeRouteLocation = view === "today" ? routeLocation : null;
 
   // Role links are real deep links, including from Chapter work back into a
-  // dashboard. Staff data arrives asynchronously, so wait for the target
-  // region to enter the DOM before scrolling and moving focus. This also makes
-  // pasted / back-forward #section URLs reliable instead of timing-dependent.
+  // dashboard. Wait for the linked region before moving focus. On the phone,
+  // the Home roster can also be inert while Features is open.
   useEffect(() => {
     let sectionId;
     try {
@@ -1853,22 +2401,29 @@ export function MemberApp() {
     } catch {
       return undefined;
     }
-    if (!STAFF_ROLE_SECTION_IDS.has(sectionId)) return undefined;
-    if (focusStaffSection(sectionId)) return undefined;
+    const stewardRoster = view === "today" && sectionId === FIND_STEWARD_ID;
+    if (!stewardRoster && !STAFF_ROLE_SECTION_IDS.has(sectionId)) return undefined;
+    if (stewardRoster) showHomeCardRef.current?.();
+    const focusSection = () => {
+      if (stewardRoster && document.getElementById(sectionId)?.closest("[inert]")) return false;
+      return focusStaffSection(sectionId);
+    };
+    if (focusSection()) return undefined;
     const root = document.getElementById("main-content") || document.body;
     const observer = new MutationObserver(() => {
-      if (focusStaffSection(sectionId)) observer.disconnect();
+      if (focusSection()) observer.disconnect();
     });
-    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true, ...(stewardRoster ? { attributeFilter: ["inert"] } : {}) });
     const timeout = window.setTimeout(() => observer.disconnect(), 5000);
     return () => {
       observer.disconnect();
       window.clearTimeout(timeout);
     };
-  }, [view]);
+  }, [view, homeRouteLocation, stewardShortcutRequest]);
   const [guideOpen, setGuideOpen] = useDeviceParityState("app.guideOpen", false);
   const noteGuideNavigationOnce = useRef(0);
   const [tourOpen, setTourOpen] = useDeviceParityState("app.tourOpen", false);
+  const tourReturnFocusRef = useRef(null);
   // REQ-UG-PROGRESSIVE-DISCLOSURE-AND-FEATURE-DRIP-20261001: the member
   // onboarding guide. Read only for a live session whose organization turned
   // a guide switch on, so the default boot makes no extra request.
@@ -1886,7 +2441,7 @@ export function MemberApp() {
     chapterId: data?.member?.chapterId ?? null,
     refreshKey: view,
     // The sample site's seeded personas start on the full navigation.
-    showAllByDefault: sampleLive && samplePersonas().some((persona) => persona.email === session?.user?.email),
+    showAllByDefault: sampleLive && isSamplePersonaEmail(session?.user?.email),
   });
   // REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP2-20261023: the guide
   // engine's member layers, each behind its own switch. Port step 3 defined
@@ -1905,7 +2460,21 @@ export function MemberApp() {
   // organization or chapter role and no switch or query choice of their own,
   // and only then is its exposure recorded.
   const shellUserId = session?.user?.id ?? null;
+  // Which About this page panel holds the member's guide card
+  // (its useId), or null when none does and the card keeps its own slot.
+  const [explainerGuideOwner, setExplainerGuideOwner] = useState(null);
+  const claimExplainerGuide = useCallback((id) => {
+    setExplainerGuideOwner((current) => current ?? id);
+    return () => setExplainerGuideOwner((current) => (current === id ? null : current));
+  }, []);
+  // Ledger 1390 (b): the view whose page has drawn. While a page's code is
+  // still arriving nobody can say whether its panel will claim the card, so a
+  // member's card waits for the page rather than painting in its own slot
+  // and jumping into the panel (and mounting twice, its first view included).
+  const [guideViewDrawn, setGuideViewDrawn] = useState(null);
+  const fernProfileRef = useRef(null);
   const [shellPreferenceOverride, setShellPreferenceOverride] = useState(null);
+  const settingsShellFocus = useRef(null);
   // Keep the demo visitor's layout for this tab across demo role switches.
   const demoMessageWorkflow = useState(MESSAGE_WORKFLOW_DEFAULT);
   const visitorMessageWorkflow = sharedPersonaSession ? demoMessageWorkflow : null;
@@ -1914,8 +2483,13 @@ export function MemberApp() {
   const shellInputs = { explicit: explicitShell, preference: shellPreference, eligible: memberShellExperimentEligible({ signedIn: Boolean(session), demo: Boolean(demo), data }) };
   const memberShellVariant = useMemberFeatureFlag(MEMBER_SHELL_FLAG, { exposed: resolveMemberShell(shellInputs).flagDecides });
   const altShell = resolveMemberShell({ ...shellInputs, flagValue: memberShellVariant }).shell === ALT_SHELL;
-  const switchShell = useCallback((next) => {
+  const switchShell = useCallback((next, restoreSettingsFocus = false) => {
     if (!shellUserId) return;
+    // The other view mounts its pages afresh, so unsaved work is asked about
+    // first, except text on the keeper: that comes back there.
+    const retry = () => switchShell(next, restoreSettingsFocus);
+    if (!allowWorkspaceNavigation(window.location.pathname + window.location.search, { scopeChange: true, keepsForms: true, retry })) return;
+    settingsShellFocus.current = restoreSettingsFocus ? { userId: shellUserId, shell: next } : null;
     writeMemberShellPreference(shellUserId, next);
     setShellPreferenceOverride({ userId: shellUserId, shell: next });
     setExplicitShell(null);
@@ -1928,6 +2502,12 @@ export function MemberApp() {
       }
     } catch { /* the choice still holds for this page */ }
   }, [shellUserId]);
+  const focusSettingsShellSwitch = useCallback((button) => {
+    const request = settingsShellFocus.current;
+    if (!button || request?.userId !== shellUserId || request?.shell !== (altShell ? ALT_SHELL : CLASSIC_SHELL)) return;
+    settingsShellFocus.current = null;
+    if (document.activeElement === document.body) button.focus();
+  }, [altShell, shellUserId]);
   const shellSwitchAvailable = Boolean(shellUserId) && !fixtureDemo;
   const guideLayers = useMemberGuideLayers({ memberId: data?.member?.id ?? null, featureGuidesOn, coachMarksOn });
   const coachFacts = useCoachMarkFacts({ active: coachMarksOn && view === "memberSupport", screenKey: view });
@@ -1940,24 +2520,51 @@ export function MemberApp() {
   // Steward. SAMPLE first entry is the one owner exception: Steward.
   const [selectedStaffHat, setSelectedStaffHat] = useDeviceParityState(
     "app.selectedStaffHat",
-    () => initialHatFromPath(demo),
+    () => initialHatFromPath(demo, sampleLive),
   );
+  const conversationItemScope = JSON.stringify([session?.user?.id, data?.member?.organizationId, data?.member?.chapterId, selectedStaffHat]);
+  const conversationItemSendRef = useRef(null);
+  conversationItemSendRef.current = (request, dispatch, scope) => {
+    if (scope !== conversationItemScope) return Promise.reject(new Error("Conversation scope changed"));
+    return request.kind === "private"
+      ? handleSendMemberMessage(request.conversationId, request.body, true, { request, dispatch })
+      : memberOperation.run(() => dispatch(request));
+  };
+  const conversationItemsApi = useMemo(() => fixtureDemo || sharedPersonaSession ? null : createConversationItemsApi(sessionDataClient,
+    conversationItemScope,
+    { selectedHat: selectedStaffHat, onSend: (request, dispatch, scope) => conversationItemSendRef.current(request, dispatch, scope) }),
+  [fixtureDemo, sharedPersonaSession, sessionDataClient, conversationItemScope, selectedStaffHat]);
+  // A shared demo persona's Threads marks stay in this
+  // visit; its reads still come from the server.
+  const replyThreadVisitUser = sharedPersonaSession ? session?.user?.id ?? null : null;
+  const replyThreadVisitReads = useMemo(() => replyThreadVisitUser ? createVisitReplyReads() : null, [replyThreadVisitUser]);
+  const replyThreadsClient = useMemo(() => fixtureDemo ? null : visitReplyThreadsClient(sessionDataClient, replyThreadVisitReads),
+    [fixtureDemo, sessionDataClient, replyThreadVisitReads]);
+  const [conversationForm, setConversationForm] = useState(null);
+  const heldRoles = data?.roles;
+  const heldOrganizationRoles = data?.member?.organizationRoles;
   // A staff-looking SAMPLE URL never changes identity. Preserve that boundary,
   // but explain the intentional Steward fallback instead of silently replacing
   // an Admin, Advisor, Coordinator, or President deep link.
   // Union Ground's fresh visit wears Worker, so the "this link starts as"
   // explanation is true only while the visitor still wears that default; a
   // remembered staff hat keeps its own refusal copy instead.
-  const [staffDeepLinkFallback, setStaffDeepLinkFallback] = useState(() => staffDeepLinkFallsBackToSteward(demo) && selectedStaffHat === DEFAULT_SAMPLE_HAT);
+  const [staffDeepLinkFallback, setStaffDeepLinkFallback] = useState(() => staffDeepLinkFallsBackToSteward(demo, sampleLive) && selectedStaffHat === DEFAULT_SAMPLE_HAT);
   // The banner may keep explaining a cold SAMPLE staff URL for the mount, but
   // the refusal toast uses that copy only for the first redirect. Later hat
   // refusals name the worn hat and destination.
   const staffDeepLinkFallbackNoticeRef = useRef(staffDeepLinkFallback);
   // The last refused address and the desk that opens it (deskForRefusedRoute).
   const pendingDeskRouteRef = useRef(null);
+  // Tooling ledger 1119: a refused staff link on the demo opens the role
+  // selector with its reason; the person picks the role, the link never does.
+  const [hatAsk, setHatAsk] = useState(null);
   // switchHat publishes the new hat before its destination view lands. That
   // transient mismatch is not a refused URL — skip the toast for it.
   const lastGatedStaffHatRef = useRef(selectedStaffHat);
+  // Tooling ledger 1174: the hat a switchHat call is switching to, so the gate
+  // can tell that switch's interim refusal from a refused link or a boot.
+  const hatSwitchTargetRef = useRef(null);
   // Browser traversal can race React's deferred staff-plane repaint. Keep the
   // acknowledged hat available synchronously so Back cannot leave a Member
   // URL paired with staff content (or vice versa) for an entire render.
@@ -1968,7 +2575,7 @@ export function MemberApp() {
   // chose the restored hat, until the session confirms it is the same one,
   // and the address this page load arrived on. A typed or reloaded address is
   // decided once, when the roles first arrive.
-  const actingHatOwnerRef = useRef(demo ? null : readActingHat()?.userId ?? null);
+  const actingHatOwnerRef = useRef(demo ? restoredSampleActingHat(demo, sampleLive)?.userId ?? null : readActingHat()?.userId ?? null);
   // The address this visit arrived on, for held-role adoption. A fixture
   // demo has no held roles to adopt; on SAMPLE the route gate itself limits
   // adoption to organization accounts (personaRouting), so keep it there.
@@ -1989,11 +2596,6 @@ export function MemberApp() {
   const [assistantOpen, setAssistantOpen] = useDeviceParityState("app.assistantOpen", false);
   const [assistantDraft, setAssistantDraft] = useDeviceParityState("app.assistantDraft", "");
   const [assistantSearchTarget, setAssistantSearchTarget] = useState(null);
-  // One identity (design Step 2): the selectable app palettes are retired, so
-  // a palette saved under "sg-app-theme" is never read again (it is left in
-  // place, unread, rather than deleted). The site renders light only
-  // (REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105): the system colour
-  // scheme is never read.
   // PR8: connection state, the queued-writes badge, and the search deep-link
   // payload the target view consumes to land on the item itself.
   // BUG-UG-WEB-HOME-REPAINTS-PREVIOUS-CHAPTER-AFTER-SWITCH-20261111:
@@ -2001,16 +2603,35 @@ export function MemberApp() {
   // (session-storage Home slice or IndexedDB snapshot) is ever a render source,
   // so a chapter switch can never be followed by the previous chapter's data.
   const [offline, setOffline] = useState(typeof navigator !== "undefined" && navigator.onLine === false);
+  // Optional shell pieces (palette, chapter flyout, rail) whose chunk
+  // would not load; the banner below offers the reload that fetches them again.
+  const [failedShellParts, setFailedShellParts] = useState(() => new Set());
+  const shellPartFailed = useCallback((part) => setFailedShellParts((current) => (current.has(part) ? current : new Set(current).add(part))), []);
   const [pendingSync, setPendingSync] = useState(0);
   const [searchFocus, setSearchFocus] = useDeviceParityState("app.searchFocus", null);
+  // The case a coordinator last picked in Search: each pick is a new object.
+  const [deskCaseRequest, setDeskCaseRequest] = useState(null);
   const [profileOpen, setProfileOpen] = useDeviceParityState("app.profileOpen", false);
   const [notificationsOpen, setNotificationsOpen] = useDeviceParityState("app.notificationsOpen", false);
+  // A signed-in reader's bell opens the notifications dialog without
+  // waiting on its chunk; it is fetched at idle after the app-ready mark, never
+  // as first-paint weight.
+  const notificationsReader = session?.user?.id ?? null;
+  useEffect(() => (notificationsReader ? whenAppReadyAndIdle(() => { void NotificationsDialog.preload(); }) : undefined), [notificationsReader]);
+  // The signed-in shell's own pieces once there is a session: the rail
+  // at once, the rest at idle after the first screen.
+  useEffect(() => {
+    if (!notificationsReader) return undefined;
+    preloadVisibleRail();
+    return whenAppReadyAndIdle(() => { void preloadSignedInShell(); });
+  }, [notificationsReader]);
   // MINUTES-NOTIFICATION-REFRESH-OPEN-CHAPTER-RECORD: opening a notice's
   // destination is an explicit intent, with a fresh id each time, so a panel
   // that is already mounted on that route can reload instead of keeping its old
   // list. In memory only; it never reaches storage.
   const [notificationOpenIntent, setNotificationOpenIntent] = useState(null);
   const notificationOpenCounter = useRef(0);
+  const navigationCounter = useRef(0);
   // Union Ground has no member PIN sign-in, so no session is ever a restricted
   // PIN session: the upstream step-up state is constant here, and its
   // setter is a no-op for the code paths that would mark a session restricted.
@@ -2026,7 +2647,7 @@ export function MemberApp() {
   const [legalAcceptance, setLegalAcceptance] = useState(undefined);
   // Only a published material change makes the read worth a cold-boot call;
   // terms of use 0.2.0 (adults-only, October 12, 2026) is the first.
-  // Owner ruling, October 29, 2026: "NO TERMS FOR SAMPLE. SAMPLE HAS NO REAL
+  // "NO TERMS FOR SAMPLE. SAMPLE HAS NO REAL
   // USERS". Decided by the project the active client connects to, so a main
   // client pointed at SAMPLE is never asked and nothing is recorded there.
   const legalAcceptanceToken = demoActive || appBackendIsSampleProject || !legalAcceptanceReadNeeded()
@@ -2078,6 +2699,14 @@ export function MemberApp() {
     try { notificationId = new URLSearchParams(window.location.search).get("notification"); } catch { notificationId = null; }
     if (notificationId && (data?.notifications || []).some((item) => item.id === notificationId)) setNotificationsOpen(true);
   }, [data?.notifications, setNotificationsOpen]);
+  useEffect(() => {
+    if (!data?.member?.id || legalBlocked) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("notifications") !== "1") return;
+    url.searchParams.delete("notifications");
+    window.history.replaceState(window.history.state, "", url);
+    setNotificationsOpen(true);
+  }, [data?.member?.id, legalBlocked, setNotificationsOpen]);
   const [activePlan, setActivePlan] = useDeviceParityState("app.activePlan", null);
   // The chapter sheet (2026-08-05 card-nav wave) rides parity state so the
   // desktop/companion pair shows one truth.
@@ -2087,7 +2716,13 @@ export function MemberApp() {
   const [chapterSwitching, setChapterSwitching] = useState(false);
   const [chapterTransition, setChapterTransition] = useState(null);
   const chapterTransitionRef = useRef(null);
+  const [chapterSwitchEpoch, setChapterSwitchEpoch] = useState(0);
+  const chapterSwitchEpochRef = useRef(0);
+  const isIntakeChapterCurrent = useCallback(() => chapterSwitchEpoch === chapterSwitchEpochRef.current
+    && !chapterTransitionRef.current?.operation.isCurrent(), [chapterSwitchEpoch]);
   const pendingEventCreatesRef = useRef(new Set());
+  const keptDraftsRef = useRef(null);
+  const pendingCaseUploadsRef = useRef(new Set());
   const chapterSelectOptionsRef = useRef(null);
   const selectMemberChapterRef = useRef(null);
   if (!selectMemberChapterRef.current) selectMemberChapterRef.current = createLiveChapterSelector(() => chapterSelectOptionsRef.current);
@@ -2106,11 +2741,18 @@ export function MemberApp() {
     restoreDemoChapterFocusRef.current = false;
     demoChapterTriggerRef.current?.focus();
   }, [demoChapterSelection]);
-  const [bootLang, setBootLang] = useState(bootLanguage);
-  // REQ-UG-NAVIGATION-HELP-AND-SETUP-COPY-20261030 (finding 93): a
+  const [bootLang, setBootLang] = useState(() => bootLanguageChoice || bootLanguage());
+  // Which pre-auth surface a signed-out visitor sees. The public landing is
+  // the front door at the ROOT only — a signed-out visitor on any deeper path
+  // (a stale /m bookmark, an emailed link) was trying to reach something
+  // specific, and marketing between them and the sign-in card is a detour.
+  // Deliberately state rather than a route: /landing as a URL would join the
+  // redirect allow-list conversation for no benefit, and the browser back
+  // button out of the sign-in card is covered by the card's own back control.
+  // A
   // tab whose visit ended with an explicit sign-out reopens on the sign-in
   // card after a reload, not on the public landing page.
-  const [showSignIn] = useState(() => normalizeAppPath(window.location.pathname) !== "/" || explicitSignOutRef.current === true);
+  const [showSignIn] = useState(() => startOnSignIn || normalizeAppPath(window.location.pathname) !== "/" || explicitSignOutRef.current === true);
   const openSignupOffered = useOpenSignupAvailable() === true;
   // Push capability on THIS device/browser. supported requires the platform
   // APIs, a registered service worker, and a configured VAPID public key —
@@ -2212,15 +2854,16 @@ export function MemberApp() {
   const companionAuthorizationReady = Boolean(data && !data.rolesUnknown);
 
   // In fixture demo the seeded data.member.language is fixed, so the
-  // client-side language toggle drives off bootLang instead; real sessions —
-  // including SAMPLE-live personas — use the member's saved language.
+  // client-side language toggle drives off bootLang instead; real sessions
+  // use the member's saved language, except the shared demo people of
+  // SAMPLE-live, who use the visitor's own (below).
   // The requested language renders only once its catalogue has loaded
   // (src/lib/useLoadedLanguage.js); until then the shell keeps the language
   // already on screen, and the pre-auth surfaces do the same off bootLang.
   // Before a real session's settings load (the verification-code page), the
   // language this account last used on this device; never another account's
   // (src/lib/accountLanguage.js).
-  //: the six demo people are shared accounts, so on the demo their
+  // The seven demo people are shared accounts, so on the demo their
   // saved language is nobody's in particular. There the visitor's own choice
   // (the device's sg-lang) shows and carries across every role switch.
   const visitorLanguage = fixtureDemo || sharedPersonaSession;
@@ -2239,12 +2882,20 @@ export function MemberApp() {
   useEffect(() => {
     if (data && !languagePending) shellPaintedRef.current = true;
   });
+  // A signed-in member's money is in the organization's currency, from
+  // the member configuration read; null (amounts unavailable) when that read
+  // failed. The fixture demo reads no configuration and stays in US dollars.
+  const organizationCurrencyValue = !demoActive && session ? organizationCurrency(data?.organizationConfiguration) : DEFAULT_CURRENCY;
   const organizationLabelOverrides = data?.organizationConfiguration?.labelOverrides
     ?? (fixtureDemo ? demoData()?.adminDesk?.configuration?.labelOverrides : undefined);
   // The shell's organization line and the member card name the member's own
   // organization, never a hard-coded one. Fixture demo uses its seeded name;
   // live and SAMPLE sessions read their own organization row once per id.
   const currentOrganizationId = fixtureDemo ? null : data?.member?.organizationId ?? null;
+  // For pages whose saves can end after the person has left: see useScopedNotice.
+  const pageNotice = useScopedNotice({
+    scope: `${session?.user?.id ?? ""}:${data?.member?.organizationId ?? ""}:${data?.member?.chapterId ?? ""}`, setNotice, options: noticeOptions, hat: selectedStaffHat, notice,
+  });
   const cosmeticClient = useMemo(() => {
     if (fixtureDemo || !session?.access_token || !currentOrganizationId) return null;
     // Cosmetics are optional. An unavailable captured client must leave this
@@ -2253,11 +2904,66 @@ export function MemberApp() {
     catch { return null; }
   }, [fixtureDemo, session, currentOrganizationId]);
   const freeCosmetics = useFreeCosmetics(cosmeticClient, session?.user?.id ?? null, currentOrganizationId);
-  // BUG-UG-DUES-NAV-SHOWN-WITHOUT-DUES-20261108: the same captured,
-  // optional reader answers whether this organization runs dues; only a
-  // definite "no" takes Dues out of the menus (duesNavigation.js).
-  const runsDues = useOrganizationRunsDues(cosmeticClient, session?.user?.id ?? null, currentOrganizationId);
-  const duesNav = runsDues !== false;
+  // Asked once per admin session (kept when the hat changes);
+  // false until the server says yes, so the Compass governance row stays
+  // hidden while the answer is pending or after a failed read.
+  const compassOperator = useCompassOperator(cosmeticClient, selectedStaffHat === "admin",
+    session?.user?.id ? `${session.user.id}:${currentOrganizationId ?? ""}` : null);
+  const noticeChapter = data?.member?.chapterId;
+  const coordinatorNoticeScope = selectedStaffHat === "coordinator" && heldRoles?.includes("coordinator")
+    && !sessionRestricted && !fixtureDemo && session?.user?.id && noticeChapter
+    ? JSON.stringify([session.user.id, currentOrganizationId, noticeChapter]) : null;
+  const [noticeLookup, setNoticeLookup] = useState(null);
+  const [noticeRetry, setNoticeRetry] = useState(0);
+  const lookupStatus = coordinatorNoticeScope && noticeLookup?.scope === coordinatorNoticeScope ? noticeLookup.status : null;
+  const coordinatorNotices = lookupStatus === "allowed";
+  useEffect(() => {
+    // Retry unconfirmed access after a successful member refresh. A background
+    // refresh must not unmount a confirmed desk and discard its unsent draft.
+    if (coordinatorNotices) return;
+    let current = true;
+    setNoticeLookup(null);
+    if (coordinatorNoticeScope) {
+      loadNoticeAudiences(supabase, { role: "coordinator", chapterId: noticeChapter }).then((choices) => {
+        if (current) setNoticeLookup({ scope: coordinatorNoticeScope, status: choices.length ? "allowed" : "denied" });
+      }).catch(() => {
+        if (current) setNoticeLookup({ scope: coordinatorNoticeScope, status: "failed" });
+      });
+    }
+    return () => { current = false; };
+  }, [coordinatorNoticeScope, coordinatorNotices, noticeChapter, memberDataCommits, noticeRetry]);
+  // The workplace issue tracker, read once per person and chapter
+  // under the Steward hat; its rail row, Your open work row and open count
+  // show only once that read answers (useWorkplaceIssuesAvailability.js).
+  const workplaceIssuesClientApi = useMemo(() => fixtureDemo || !liveWorkplaceIssuesApi ? null
+    : sharedPersonaSession ? workplaceIssuesPracticeApi(liveWorkplaceIssuesApi) : liveWorkplaceIssuesApi,
+  [fixtureDemo, liveWorkplaceIssuesApi, sharedPersonaSession]);
+  const workplaceIssuesStatus = useWorkplaceIssuesAvailability(workplaceIssuesClientApi,
+    (selectedStaffHat === "steward" || selectedStaffHat === "coordinator") && Boolean(heldRoles?.includes(selectedStaffHat)),
+    session?.user?.id ? `${session.user.id}:${currentOrganizationId ?? ""}` : null, data?.member?.chapterId ?? null);
+  const organizationWorkspaceScope = useMemo(() => fixtureDemo ? null : {
+    hat: selectedStaffHat,
+    roles: heldRoles ?? [],
+    organizationRoles: heldOrganizationRoles ?? [],
+    compassOperator,
+    coordinatorNotices,
+    workplaceIssues: workplaceIssuesStatus.available,
+  }, [fixtureDemo, selectedStaffHat, heldRoles, heldOrganizationRoles, compassOperator, coordinatorNotices, workplaceIssuesStatus.available]);
+  // A Home retry re-reads a steward's caseload deadlines, so a met step
+  // leaves the card.
+  const [homeReadAttempt, setHomeReadAttempt] = useState(0);
+  // Tooling ledger 1320: each arrival at Home reads the steward's countdown
+  // again, so it is not read once for the life of the page. The
+  // page's first view is not an arrival (the first read already covers it),
+  // so a page that opens on Home reads the caseload once, not twice.
+  const [homeArrival, setHomeArrival] = useState(0);
+  const lastHomeView = useRef(view);
+  useEffect(() => {
+    if (view === "today" && lastHomeView.current !== "today") setHomeArrival((count) => count + 1);
+    lastHomeView.current = view;
+  }, [view]);
+  // Union Ground runs no dues, so no menu offers them.
+  const duesNav = false;
   const [organizationNameState, setOrganizationNameState] = useState({ id: null, name: null });
   useEffect(() => {
     if (!currentOrganizationId || !supabase) return undefined;
@@ -2270,11 +2976,90 @@ export function MemberApp() {
   const currentOrganizationName = fixtureDemo
     ? demoData()?.adminDesk?.organization?.name ?? null
     : organizationNameState.id === currentOrganizationId ? organizationNameState.name : null;
-  const tr = useMemo(() => organizationTranslator(lang, organizationLabelOverrides), [lang, organizationLabelOverrides]);
+  const groupTimeZones = useGroupTimeZonesState({
+    reader: fixtureDemo ? null : supabase,
+    writer: sessionDataClient,
+    userId: fixtureDemo ? null : session?.user?.id ?? null,
+    organizationId: currentOrganizationId,
+    // The member's own clock is read for the chapter they have open, and
+    // nothing read in an earlier sign-in carries into a new one.
+    chapterId: fixtureDemo ? null : data?.member?.chapterId ?? null,
+    sessionKey: sessionGeneration,
+  });
+  // The organization's case types (null until read, or in the fixture demo).
+  const organizationCaseTypes = data?.organizationCaseTypes ?? null;
+  const tr = useMemo(() => organizationTranslator(lang, organizationLabelOverrides, organizationCaseTypes), [lang, organizationLabelOverrides, organizationCaseTypes]);
+  const sharedVoteNotice = sharedPersonaSession ? tr("voting.sharedDemoVoted") : null;
+  const finishDemoPractice = useCallback((noticeKey, apply) => {
+    memberOperation.assertCurrent();
+    const result = apply();
+    setNotice(tr(noticeKey));
+    return result;
+  }, [memberOperation, setNotice, tr]);
+  const practiceSend = useCallback((body, fields) => {
+    const message = finishDemoPractice(DEMO_MESSAGE_PRACTICE, () => demoPracticeMessage(body, fields));
+    if (message.thread_id) setPracticePosts((current) => withPracticePost(current, message.thread_id, message));
+    return message;
+  }, [finishDemoPractice]);
+  const practicePrivateReply = useCallback((conversationId, body, senderKind = "member", fields = {}) => {
+    const message = practiceSend(body, {
+      conversation_id: conversationId,
+      // A member's own row names them, so only they see Remove.
+      ...(senderKind === "member" && session?.user?.id ? { user_id: session.user.id } : {}),
+      sender_kind: senderKind,
+      sender_name: data?.member?.fullName,
+      ...fields,
+    });
+    setPracticeMessages((current) => withPracticePost(current, conversationId, message));
+    return message;
+  }, [data?.member?.fullName, practiceSend, session?.user?.id]);
+  const practiceMessageAction = useCallback((kind, message, action, body, senderKind) => {
+    if (action === "edit") {
+      return practicePrivateReply(message.conversation_id, body, senderKind, {
+        ...message, body: body.trim(), edited_at: new Date().toISOString(),
+      });
+    }
+    if (kind === "private") {
+      return practicePrivateReply(message.conversation_id, body, senderKind, { parent_message_id: message.id });
+    }
+    return practiceSend(body, { thread_id: message.thread_id, parent_post_id: message.id, author_id: session?.user?.id });
+  }, [practicePrivateReply, practiceSend, session?.user?.id]);
+  const practicePeerApi = useMemo(() => sharedPersonaSession ? {
+    ...peerContactApi,
+    send: async (_id, body) => ({ message: practiceSend(body, { sentByMe: true, createdAt: new Date().toISOString() }) }),
+  } : peerContactApi, [sharedPersonaSession, peerContactApi, practiceSend]);
+  // Messages publishes a private two-person write's answer (the peer
+  // projection, the device-parity store and data.peerContact through
+  // handlePeerContactChange). Each write runs under this session's member
+  // operation, so an answer that lands after the account changed resolves to
+  // nothing and is never published, as the officer start and the
+  // cross-chapter send already do.
+  // Token refresh replaces the dispatch client, but not this signed-in
+  // session's outstanding read acknowledgements or opposite-write barrier.
+  const peerReadRegistry = useMemo(() => ({ operation: memberOperation, reads: new Map(), blocks: createBlockRecord() }), [memberOperation]);
+  const messagesPeerContactApi = useMemo(() => guardPeerContactWrites(demoActive ? demoPeerContactApi : confirmPeerContactReadWrites(practicePeerApi, {
+    userId: session?.user?.id, getLoader: () => memberLoaderRef.current, getData: () => dataRef.current, setData, isCurrent: memberOperation.isCurrent,
+    reads: peerReadRegistry.reads, blocks: peerReadRegistry.blocks, reread: () => refreshRef.current(undefined, [...CHANNEL_BLOCK_READS, PRIVATE_CHATS]),
+  }), memberOperation), [demoActive, practicePeerApi, memberOperation, peerReadRegistry, session?.user?.id]);
+  // A list that has answered hides at once, also while the others are awaited.
+  useEffect(() => { messagesPeerContactApi.hideKnownBlocks?.(); }, [messagesPeerContactApi, resourceRevision]);
+  // Ballots and pulses in the language on screen, not the profile's saved one
+  // (on the demo the visitor's own choice; seed walk 28): the views, the
+  // search palette and the vote or answer dialog all read this.
+  const readerData = useMemo(() => memberDataInLanguage(data, lang, groupTimeZones?.zones, data?.organizationConfiguration?.regionalFormats), [data, lang, groupTimeZones?.zones]);
+  const shellMessagesUnread = useMemo(() => countUnreadInboxItems(knownMemberInboxUnreadItems(data)), [data]);
+  // A refresh that got no answer keeps the conversations on screen; their
+  // unread counts are then as old as the last good read.
+  const conversationsStale = !demoActive && memberLoaderRef.current?.conversationsStale === true;
+  const shellMessagesIncomplete = conversationsStale || Boolean(data?.product?.channelsDegraded);
+  // Home and most pages read only part of the inbox. The number shows once
+  // everything Messages counts was read in this visit.
+  const shellMessagesUncounted = !demoActive && memberLoaderRef.current?.stateForRoute("messages")?.status !== "loaded";
 
   const changeBootLanguage = useCallback((next) => {
     setBootLang(next);
     setLanguageAttempt((attempt) => attempt + 1);
+    if (practiceLocale) return;
     // Union Ground keeps its own key so a browser that also used the sibling
     // product never carries that product's choice across; the legacy sg-lang
     // value is read once at boot (bootLanguage) and then dropped here.
@@ -2282,7 +3067,7 @@ export function MemberApp() {
       window.localStorage.setItem("unionground-lang", next);
       window.localStorage.removeItem("sg-lang");
     } catch { /* ignore */ }
-  }, []);
+  }, [practiceLocale]);
   // A real session's saved language belongs to that account's slot, never to
   // the device's sg-lang, so the signed-out pages keep the device's own choice
   // after sign-out instead of the departing member's.
@@ -2375,7 +3160,7 @@ export function MemberApp() {
       chapterId: "wor",
       from: "night-shift-member@example.invalid",
       subject: "Overnight schedule question",
-      text: "Could a steward follow up about the posted overnight schedule?",
+      text: "Could a committee member follow up about the posted overnight schedule?",
       receivedAt: "2026-08-12T12:00:00.000Z",
       status: "pending",
     }];
@@ -2394,8 +3179,22 @@ export function MemberApp() {
       triage: async (requestId, action) => {
         const d = desk();
         const item = d.queue.find((q) => q.id === requestId);
-        if (item) item.status = action === "close" ? "closed" : "acknowledged";
+        if (item) Object.assign(item, { status: action === "close" ? "closed" : "acknowledged", heldByMe: action !== "close" });
         d.kpis.openRequests = d.queue.filter((q) => q.status !== "closed").length;
+        return true;
+      },
+      // The sample's message goes where a real one would, into Messages.
+      messageRequest: async (requestId, body) => {
+        const d = desk();
+        const item = d.queue.find((q) => q.id === requestId);
+        let thread = d.threads.find((row) => row.memberName === item.memberName);
+        if (!thread) {
+          thread = { id: `demo-request-${requestId}`, memberName: item.memberName, memberInitials: item.memberInitials, messageCount: 0, messages: [] };
+          d.threads.unshift(thread);
+        }
+        const sentAt = new Date().toISOString();
+        thread.messages.push({ id: `demo-reply-${thread.messages.length + 1}`, sender_kind: "steward", sender_name: "Chapter steward", body, created_at: sentAt });
+        Object.assign(thread, { awaitingReply: false, preview: body.slice(0, 80), updatedAt: sentAt, messageCount: thread.messages.length });
         return true;
       },
       reply: async (conversationId, body) => {
@@ -2422,10 +3221,13 @@ export function MemberApp() {
         scheduledMessages.set(conversationId, [...(scheduledMessages.get(conversationId) || []), row]);
         return row;
       },
-      listScheduled: async (conversationId) => JSON.parse(JSON.stringify(scheduledMessages.get(conversationId) || [])),
+      listScheduled: async (conversationId) => JSON.parse(JSON.stringify((scheduledMessages.get(conversationId) || []).filter((row) => row.status === "pending"))),
+      // Same newest-first, ten-row view as the live read.
+      listCancelledScheduled: async (conversationId, { senderKind = null } = {}) => JSON.parse(JSON.stringify((scheduledMessages.get(conversationId) || [])
+        .filter((row) => row.status === "cancelled" && (!senderKind || row.sender_kind === senderKind)).reverse().slice(0, 10))),
       cancelScheduled: async (scheduledMessageId) => {
         for (const [conversationId, rows] of scheduledMessages) {
-          scheduledMessages.set(conversationId, rows.filter((row) => row.id !== scheduledMessageId));
+          scheduledMessages.set(conversationId, rows.map((row) => row.id === scheduledMessageId ? { ...row, status: "cancelled" } : row));
         }
         return { cancelled: true, samplePreview: true };
       },
@@ -2474,6 +3276,11 @@ export function MemberApp() {
         const d = desk();
         const item = d.broadcasts.find((b) => b.id === broadcastId);
         if (item) item.retracted = true;
+        return true;
+      },
+      restore: async (broadcastId) => {
+        const item = desk().broadcasts.find((b) => b.id === broadcastId);
+        if (item) item.retracted = false;
         return true;
       },
       startFormReview: async (formId) => {
@@ -2537,7 +3344,7 @@ export function MemberApp() {
         if (!demoApptDeskRef.current) demoApptDeskRef.current = JSON.parse(JSON.stringify(demoData().stewardApptDesk));
         const full = JSON.parse(JSON.stringify(demoApptDeskRef.current));
         // Page one of each list plus cursor and TRUE total, the same payload
-        // shape the live loader hands the panel (sol  F9).
+        // shape the live loader hands the panel.
         const upcomingPage = pageStewardAppointments(full.upcoming || [], { scope: "upcoming", limit: DEMO_PAGE.appointments });
         const recentPage = pageStewardAppointments(full.recent || [], { scope: "recent", limit: DEMO_PAGE.appointments });
         return {
@@ -2604,10 +3411,20 @@ export function MemberApp() {
         if (d) d.blackouts = [...(d.blackouts || []), { id: `demo-blk-${Date.now()}`, startDate, endDate }];
         return true;
       },
-      removeBlackout: async (blackoutId) => {
+      archiveBlackout: async (id) => {
         const d = demoApptDeskRef.current;
-        if (d) d.blackouts = (d.blackouts || []).filter((row) => row.id !== blackoutId);
-        return true;
+        const row = d?.blackouts?.find((item) => item.id === id);
+        if (!row) throw new Error("blocked dates unavailable");
+        d.archivedBlackouts = [row, ...(d.archivedBlackouts || [])];
+        d.blackouts = d.blackouts.filter((item) => item.id !== id);
+      },
+      loadArchivedBlackouts: async () => ({ items: demoApptDeskRef.current?.archivedBlackouts || [], next: null }),
+      restoreBlackout: async (id) => {
+        const d = demoApptDeskRef.current;
+        const row = d?.archivedBlackouts?.find((item) => item.id === id);
+        if (!row) throw new Error("blocked dates unavailable");
+        d.blackouts = [...(d.blackouts || []), row];
+        d.archivedBlackouts = d.archivedBlackouts.filter((item) => item.id !== id);
       },
       requestConnection: async (provider) => {
         const d = demoApptDeskRef.current;
@@ -2669,6 +3486,25 @@ export function MemberApp() {
   const deskScope = `${session?.user?.id || ""}:${data?.member?.organizationId || ""}:${data?.member?.chapterId || ""}`;
   const deskScopeRef = useRef("");
   deskScopeRef.current = deskScope;
+  useLayoutEffect(() => {
+    const uploads = pendingCaseUploadsRef.current;
+    return () => { for (const upload of uploads) upload.abort(); };
+  }, [deskScope, data?.member?.id, memberOperation]);
+  const intakeChapterId = data?.member?.chapterId ?? null;
+  const staffIntakeReads = useMemo(() => {
+    if (!sessionDataClient || !currentOrganizationId) return {};
+    return {
+      caseIntakeScope: { organizationId: currentOrganizationId, chapterId: intakeChapterId },
+      // The candidate RPC supplies a chapter name. Resolve it through the
+      // organization's chapter directory when the group-zone list is held.
+      findIntakeChapter: async (name) => {
+        const { data: chapter, error } = await sessionDataClient.from("chapters").select("id")
+          .eq("organization_id", currentOrganizationId).eq("name", name).maybeSingle();
+        if (error) throw error;
+        return chapter?.id ?? null;
+      },
+    };
+  }, [currentOrganizationId, intakeChapterId, sessionDataClient]);
   const demoCaseworkLangRef = useRef(lang);
   useEffect(() => { demoCaseworkLangRef.current = lang; }, [lang]);
   const coordinatorLangRef = useRef(lang);
@@ -2676,20 +3512,33 @@ export function MemberApp() {
 
   // Locale changes affect loader labels, not the coordinator's data scope.
   // Keep its API identity stable so unsent hub fields and saves survive.
+  const loadCoordinatorCandidates = useCallback((caseId) => loadCaseAssignmentCandidates(supabase, caseId), []);
+  const withCurrentMember = useCallback(async (work) => {
+    memberOperation.assertCurrent();
+    try {
+      return await memberOperation.wait(work());
+    } catch (error) {
+      memberOperation.assertCurrent();
+      throw error;
+    }
+  }, [memberOperation]);
   const coordinatorApi = useMemo(() => ({
     ...chapterAppointmentSupervisionApi,
     ...createGrievancePrivacyApi(sessionDataClient),
+    ...staffIntakeReads,
     loadCaseworkCase: (caseId) => loadCaseworkCase(supabase, caseId),
     scoreCase: (caseId, inputs) => scoreCaseworkCase(sessionDataClient, caseId, inputs),
-    setCaseRestriction: (caseId, restricted, reason) => setCaseworkRestriction(sessionDataClient, caseId, restricted, reason),
-    loadAccessCandidates: (caseId) => loadCaseAssignmentCandidates(supabase, caseId),
+    setCaseRestriction: (caseId, restricted, reason, shown) => setCaseworkRestriction(sessionDataClient, caseId, restricted, reason, shown),
+    loadAccessCandidates: loadCoordinatorCandidates,
     grantCaseAccess: (caseId, userId, reason) => grantCaseworkAccess(sessionDataClient, caseId, userId, reason),
     revokeCaseAccess: (grantId) => revokeCaseworkAccess(sessionDataClient, grantId),
     createCaseDeadline: (scope, fields) => createCaseworkDeadline(sessionDataClient, scope, fields),
+    getNoDeadline: (caseId) => getCaseNoDeadline(sessionDataClient, caseId),
+    setNoDeadline: (caseId, none) => setCaseNoDeadline(sessionDataClient, caseId, none),
     renameCase: (caseId, title, reason) => renameCaseworkCase(sessionDataClient, caseId, title, reason),
     requestDeadlineExtension: (deadlineId, dueAt, reason) => requestCaseworkDeadlineExtension(sessionDataClient, deadlineId, dueAt, reason),
     decideDeadlineExtension: (extensionId, decision, note) => decideCaseworkDeadlineExtension(sessionDataClient, extensionId, decision, note),
-    setDeadlineStatus: (deadlineId, status) => setCaseworkDeadlineStatus(sessionDataClient, deadlineId, status),
+    setDeadlineStatus: (deadlineId, status, shown) => setCaseworkDeadlineStatus(sessionDataClient, deadlineId, status, shown),
     createCaseAlert: (scope, fields) => createCaseworkAlert(sessionDataClient, scope, fields),
     acknowledgeCaseAlert: (alertId, note) => acknowledgeCaseworkAlert(sessionDataClient, alertId, note),
     acknowledgeAlert: (alertId, note) => acknowledgeCaseworkAlert(sessionDataClient, alertId, note),
@@ -2700,6 +3549,7 @@ export function MemberApp() {
     linkCases: (sourceCaseId, targetCaseId, relationship, note) => linkCaseworkCases(sessionDataClient, sourceCaseId, targetCaseId, relationship, note),
     setReminderStatus: (reminderId, action, remindAt) => setCaseworkReminderStatus(sessionDataClient, reminderId, action, remindAt),
     listOpenCaseDeadlines: (caseIds) => listOpenCaseworkDeadlines(supabase, caseIds),
+    loadPendingExtensions: (cases) => loadPendingCaseExtensions(sessionDataClient, cases),
     loadCaseworkHub: (chapterId) => loadCaseworkHub(supabase, chapterId),
     createBargainingWorkspace: (chapterId, title, startsAt) => createCaseworkBargainingWorkspace(sessionDataClient, chapterId, title, startsAt),
     addBargainingProposal: (workspaceId, fields) => addCaseworkBargainingProposal(sessionDataClient, workspaceId, fields),
@@ -2708,43 +3558,90 @@ export function MemberApp() {
     setBargainingStatus: (workspaceId, expectedStatus, nextStatus) => setCaseworkBargainingStatus(sessionDataClient, workspaceId, expectedStatus, nextStatus),
     saveIntakeDraft: (fields) => saveCaseworkIntakeDraft(sessionDataClient, fields),
     scanRetaliationPatterns: (chapterId) => scanCaseworkRetaliationPatterns(sessionDataClient, chapterId),
-    reviewRetaliationPattern: (patternId, status, disposition, note) => reviewCaseworkRetaliationPattern(sessionDataClient, patternId, status, disposition, note),
+    reviewRetaliationPattern: (patternId, status, disposition, note, expectedReviewedAt) => reviewCaseworkRetaliationPattern(sessionDataClient, patternId, status, disposition, note, expectedReviewedAt),
     bulkUpdateCases: (caseIds, expectedStatus, fields) => bulkUpdateCaseworkCases(sessionDataClient, caseIds, expectedStatus, fields),
-    loadDesk: (...options) => deskPrefetchRef.current.take(`coordinator:${options[0]?.kpisOnly ? "kpis" : "full"}:${deskScopeRef.current}:${coordinatorLangRef.current}`,
-      () => loadCoordinatorDesk(supabase, coordinatorLangRef.current, ...options)),
+    loadTrends: (unit) => loadDeskTrends(supabase, "coordinator", unit),
+    loadDesk: (...options) => {
+      const [mode] = options;
+      const kind = mode?.kpisOnly ? "kpis" : mode?.casesOnly ? "cases" : "full";
+      const lang = coordinatorLangRef.current;
+      return deskPrefetchRef.current.take(`coordinator:${kind}:${deskScopeRef.current}:${lang}`,
+        () => loadCoordinatorDesk(supabase, lang, ...options), { deadlineMs: SHELL_LOAD_DEADLINE_MS });
+    },
+    loadKpis: () => deskPrefetchRef.current.take(`coordinator:desk-kpis:${deskScopeRef.current}`,
+      () => loadCoordinatorDesk(supabase, coordinatorLangRef.current, { kpisOnly: true }), { deadlineMs: SHELL_LOAD_DEADLINE_MS }),
     loadCases: (opts) => loadCoordinatorCases(supabase, opts, coordinatorLangRef.current),
+    // The chapter's cases beyond the active queue, and one of them by its id.
+    loadCaseworkHistory: ({ chapterId, ...options }) => loadChapterCaseHistory(supabase, chapterId, options),
+    loadCoordinatorCase: (caseId) => loadCoordinatorCase(supabase, caseId, coordinatorLangRef.current),
+    // The chapters the queue covers, and their Stewards for the caseload.
+    loadCoordinatorChapters: () => loadCoordinatorChapters(supabase),
+    loadChapterStewards: (chapterId) => loadCoordinatorChapterStewards(supabase, chapterId),
+    // Every active case of the queue, for the caseload by steward.
+    loadCaseload: loadCoordinatorCaseload.bind(null, supabase),
+    listEscalationFlags: (caseIds) => listEscalationFlags(sessionDataClient, caseIds),
     listSavedViews: (plane) => listMemberSavedViews(supabase, plane),
+    listArchivedSavedViews: (plane) => listArchivedMemberSavedViews(supabase, plane),
     saveSavedView: (view) => saveMemberSavedView(sessionDataClient, view),
     deleteSavedView: (id) => deleteMemberSavedView(sessionDataClient, id),
-    loadAssignmentCandidates: (caseId) => loadCaseAssignmentCandidates(supabase, caseId),
+    restoreSavedView: (id) => restoreMemberSavedView(sessionDataClient, id),
+    loadAssignmentCandidates: loadCoordinatorCandidates,
+    scopedIntakeInstalled: () => scopedIntakeInstalled(sessionDataClient),
+    listIntakeStewards: (caseId, offset) => listIntakeStewards(sessionDataClient, caseId, offset),
+    assignIntakeSteward: (caseId, stewardId) => assignMemberCase(sessionDataClient, caseId, {
+      stewardId, coordinatorId: ASSIGN_LEAVE_UNCHANGED, expectedStewardId: null,
+    }),
     assignCase: (caseId, assignment) => assignMemberCase(sessionDataClient, caseId, assignment),
+    // Read just before a save, so it never puts an older holder back.
+    readCaseAssignment: (caseId) => readCaseAssignment(sessionDataClient, caseId),
+    readCaseChange: (caseId) => readCaseChange(sessionDataClient, caseId),
+    readIntakeCase: async (caseId, signal) => {
+      const { data: row, error } = await sessionDataClient.from("member_cases")
+        .select("id,chapter_id,organization_id,user_id").eq("id", caseId).abortSignal(signal).maybeSingle();
+      if (error) throw error;
+      return row ? { id: row.id, chapterId: row.chapter_id, organizationId: row.organization_id,
+        userId: row.user_id } : null;
+    },
+    openCaseForMember: (fields) => openMemberCase(sessionDataClient, fields),
+    listMemberCases: (memberId, chapterId, openedAt) => listMyFiledCases(sessionDataClient, memberId, chapterId, openedAt),
+    searchCaseMembers: (query, scope) => searchCaseMembers(sessionDataClient, query, scope),
+    getIntakeDeadlineConfig: (scope) => getIntakeDeadlineConfig(sessionDataClient, scope),
     updateCase: (caseId, fields) => coordinatorUpdateCase(sessionDataClient, caseId, fields),
-    addCaseNote: (caseId, body) => coordinatorAddCaseNote(sessionDataClient, caseId, body),
+    addCaseNote: (caseId, body, requestKey) => coordinatorAddCaseNote(sessionDataClient, caseId, body, requestKey),
     // The mention-aware note RPC is a sibling of the plain one, not a
     // replacement: CaseBulkActions adds the same note to many cases at once
     // and has no mention audience to resolve.
-    addCaseNoteWithMentions: (caseId, body, mentionIds) => addCaseworkCaseNote(sessionDataClient, caseId, body, mentionIds),
+    addCaseNoteWithMentions: (caseId, body, mentionIds, requestKey) => addCaseworkCaseNote(sessionDataClient, caseId, body, mentionIds, requestKey),
     loadMentionCandidates: (caseId) => listCaseNoteMentionCandidates(supabase, caseId),
     listMacros: () => listCaseworkMacros(supabase),
     saveMacro: (macro) => saveCaseworkMacro(sessionDataClient, macro),
     // The macro editor's assignee pickers: organization-scoped, because a
     // macro is organization property and has no case to scope a read with.
-    loadStaffCandidates: () => loadStaffCandidates(supabase),
-    applyMacro: (macroId, caseIds, idempotencyKey) => applyCaseworkMacro(sessionDataClient, macroId, caseIds, idempotencyKey),
+    // The caseload panel asks for its chapter only.
+    loadStaffCandidates: (options) => loadStaffCandidates(supabase, options),
+    applyMacro: (macroId, caseIds, idempotencyKey, state) => applyCaseworkMacro(sessionDataClient, macroId, caseIds, idempotencyKey, state),
+    loadMacroState: (macroId, caseIds) => loadCaseworkMacroState(sessionDataClient, macroId, caseIds),
+    // Read right before a macro may close cases, so never from a kept page.
+    loadCaseClosingFacts: (caseIds) => loadCaseClosingFacts(supabase, caseIds),
     recordCaseExport: (caseIds, scope, filterKeys) => recordCaseworkCaseExport(sessionDataClient, caseIds, scope, filterKeys),
     logCaseContact: (caseId, fields) => coordinatorLogCaseContact(sessionDataClient, caseId, fields),
     recordCaseOutcome: (caseId, fields) => coordinatorRecordCaseOutcome(sessionDataClient, caseId, fields),
-    addCaseFile: (caseId, file, options) => addMemberCaseFile(sessionDataClient, caseId, file, options),
+    addCaseFile: (caseId, file, options) => withCurrentMember(() => addMemberCaseFile(sessionDataClient, caseId, file, options)),
     removeCaseFile: (file) => removeMemberCaseFile(sessionDataClient, file),
+    listArchivedCaseFiles: (caseId, cursor) => listArchivedMemberCaseFiles(sessionDataClient, caseId, cursor),
+    restoreCaseFile: (file) => restoreMemberCaseFile(sessionDataClient, file),
     // Bytes, not a URL: the view mints (and revokes) its own object URL, and
     // the same blob is what a packet export reads.
-    openCaseFile: (file) => memberCaseFileBlob(sessionDataClient, file),
+    openCaseFile: (file, ownerId) => withCurrentMember(() => staffCaseFileBlob(sessionDataClient, file, ownerId)),
     recheckCaseFile: (file) => recheckPrivateFile(sessionDataClient, "case", file.id),
     loadCaseHistory: (caseId, options) => loadCaseHistory(supabase, caseId, options),
     loadCaseStewardEmails: (caseId) => loadCaseStewardEmails(supabase, caseId),
     recordAccess: (actor, record) => accessHistoryRpcApi.record(actor, record),
-    loadCaseDashboards: () => loadCaseDashboards(supabase),
-  }), [accessHistoryRpcApi, chapterAppointmentSupervisionApi, deskPrefetchRef, sessionDataClient]);
+    loadCaseDashboards: (options) => loadOptimizedCaseDashboards(supabase, options),
+    loadCaseDashboardDeadlineCases: (filter) => loadCaseDashboardDeadlineCases(supabase, filter),
+    loadCaseDashboardCase: (caseId) => loadCaseDashboardCase(supabase, caseId),
+    loadCaseDetails: (caseId) => loadMemberCaseDetails(supabase, caseId),
+  }), [accessHistoryRpcApi, chapterAppointmentSupervisionApi, deskPrefetchRef, loadCoordinatorCandidates, sessionDataClient, staffIntakeReads, withCurrentMember]);
   const demoCoordinatorApi = useMemo(() => {
     let desk = null;
     const current = async () => {
@@ -2756,6 +3653,7 @@ export function MemberApp() {
       ...demoChapterAppointmentSupervisionApi,
       ...createDemoCaseworkApi(current, { lang: () => demoCaseworkLangRef.current }),
       loadDesk: async () => JSON.parse(JSON.stringify(await current())),
+      loadTrends: async (unit) => demoDeskTrends("coordinator", unit),
       // Demo drilldowns mirror the server focus predicates over the seeded desk.
       loadCases: async ({ focus = "all" } = {}) => ({ cases: filterCoordinatorFocus(JSON.parse(JSON.stringify((await current()).cases)), focus), nextCursor: null }),
       loadAssignmentCandidates: async () => JSON.parse(JSON.stringify((await loadDemoData()).vpOverview.roster.filter((person) => person.roles.some((role) => role === "steward" || role === "coordinator")))),
@@ -2814,7 +3712,7 @@ export function MemberApp() {
       listMacros: async () => [],
       saveMacro: async (macro) => ({ ...macro, id: `demo-macro-${Date.now()}` }),
       loadStaffCandidates: async () => JSON.parse(JSON.stringify((await loadDemoData()).vpOverview.roster)),
-      applyMacro: async (macroId, caseIds) => ({ macroId, caseCount: caseIds.length, actionsApplied: 0, actionsSkipped: 0 }),
+      applyMacro: async (macroId, caseIds) => ({ macroId, caseCount: caseIds.length, actionsApplied: 0, actionsSkipped: 0, practice: true }),
       // The demo desk keeps the same shape, including the caps, so a demo
       // export refuses exactly where the real one does.
       recordCaseExport: async (caseIds, scope) => {
@@ -2829,7 +3727,9 @@ export function MemberApp() {
       },
       recordCaseOutcome: async (caseId, fields) => {
         const item = await findCase(caseId); const now = new Date().toISOString();
-        item.status = "resolved"; item.outcome = { kind: fields.outcome, summary: fields.summary, recordedAt: now, recordedAtValue: now, updatedAtValue: now }; return item.outcome;
+        item.status = "resolved"; item.outcome = { kind: fields.outcome, summary: fields.summary, recordedAt: now, recordedAtValue: now, updatedAtValue: now };
+        // The answer the page compares with what it sent; this desk sends no notices.
+        return { ...item.outcome, caseId, outcome: fields.outcome, told: [] };
       },
     };
   }, [demoChapterAppointmentSupervisionApi]);
@@ -2837,6 +3737,7 @@ export function MemberApp() {
     const reviews = [];
     return {
       loadDesk: async () => ({ ...JSON.parse(JSON.stringify((await loadDemoData()).vpOverview)), reviews: [...reviews] }),
+      loadTrends: async (unit) => demoDeskTrends("vp", unit),
       markReviewed: async (caseId) => {
         const existing = reviews.find((item) => item.caseId === caseId);
         if (existing) return existing;
@@ -2849,6 +3750,7 @@ export function MemberApp() {
   const demoAdvisorApi = useMemo(() => ({
     ...demoChapterAppointmentSupervisionApi,
     loadDesk: async () => JSON.parse(JSON.stringify((await loadDemoData()).advisorDesk)),
+    loadTrends: async (unit) => demoDeskTrends("advisor", unit),
   }), [demoChapterAppointmentSupervisionApi]);
   const campaignApi = useMemo(() => ({
     load: () => loadCampaigns(supabase),
@@ -2856,7 +3758,8 @@ export function MemberApp() {
     publish: (kind, id) => publishCampaign(sessionDataClient, kind, id),
     close: (kind, id) => closeCampaign(sessionDataClient, kind, id),
     delete: (kind, id) => deleteCampaignDraft(sessionDataClient, kind, id),
-    // REQ-UG-ELECTIONS-MINUTES-NOMINATIONS-FORMS-20261030.
+    listArchived: () => listArchivedCampaignDrafts(sessionDataClient),
+    restore: (kind, id) => restoreCampaignDraft(sessionDataClient, kind, id),
     nominationsClient: sessionDataClient,
     removalDetails: (ballotIds) => loadOfficerRemovalDetails(supabase, ballotIds),
     removalTargets: (scope) => listOfficerRemovalTargets(supabase, scope),
@@ -2879,6 +3782,15 @@ export function MemberApp() {
   // A staff-only draft is filed under the chapter selected when its save
   // executes, so it takes the same fence as a create.
   const saveChapterEventDraft = useCallback((draftId, fields) => fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => saveAdminEventDraft(sessionDataClient, draftId, fields)), [sessionDataClient]);
+  // A save that first reads what is stored, then writes to whichever
+  // organization is selected as it runs, holds a switch for both steps.
+  const chapterWrite = useCallback((start) => fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, start), []);
+  // The President's handshake document page shares through the same chapter
+  // write fence: refused while a chapter switch is pending, and a share
+  // already sent holds the switch until it settles.
+  const shareFencedHandshakeDocument = useCallback((handshakeId, documentId, idempotencyKey) => fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => shareChapterHandshakeDocument(sessionDataClient, handshakeId, documentId, idempotencyKey)), [sessionDataClient]);
+  const archiveChapterEventDraft = useCallback((draftId) => fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => archiveAdminEventDraft(sessionDataClient, draftId)), [sessionDataClient]);
+  const restoreChapterEventDraft = useCallback((draftId) => fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => restoreAdminEventDraft(sessionDataClient, draftId)), [sessionDataClient]);
   // A notice's chapter audience is also the selected chapter at execution
   // time (REQ-UG-OFFICER-NOTICES-WITH-READ-RECEIPTS-20261030), so it
   // takes the same fence: refused during a switch, and waited for by one.
@@ -2891,24 +3803,68 @@ export function MemberApp() {
     const context = () => {
       const operation = guardRef.current.captureOperation();
       return {
-        role, chapterId, canPostOrganization: noticeCanPostOrganization,
+        role, chapterId, canPostOrganization: noticeCanPostOrganization, includeGroups: true, nameReadings: noticeNameReadings,
         isCurrent: () => operation.isCurrent() && sessionRef.current?.user?.id === actorId
           && selectedStaffHatRef.current === role && dataRef.current?.member?.chapterId === chapterId,
       };
     };
-    return {
+    const changeArchive = async (write, broadcastId) => {
+      const operation = context();
+      const result = await fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => write(broadcastId));
+      if (operation.isCurrent()) refreshRef.current(sessionRef.current, memberMutationResources("publishMemberBroadcast"))
+        .catch(() => { /* swallow-ok: the notice desk reloads its own list after the confirmed write */ });
+      return result;
+    };
+    const live = {
       ...noticeReadApi,
+      // The desk keeps an unconfirmed post's retry key across a rebuild only for this person.
+      actorId: typeof actorId === "string" ? actorId : null,
+      archive: (id) => changeArchive(noticeReadApi.archive, id),
+      restore: (id) => changeArchive(noticeReadApi.restore, id),
       loadAudiences: () => loadNoticeAudiences(supabase, context()),
-      // operationKey: the composer's draft key .
-      publish: async (title, body, locale, audienceScope, operationKey) => {
+      // operationKey: the composer's draft key. decisionGuide: the
+      // reviewed guide sent with the notice.
+      supportsGuides: true,
+      publish: async (title, body, locale, audienceScope, operationKey, decisionGuide = null, draftId = null) => {
         const publishing = context();
-        const result = await fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => publishNoticeForAudience(sessionDataClient, title, body, locale, audienceScope, publishing, operationKey));
+        const result = await fencedChapterWrite(chapterTransitionRef, pendingEventCreatesRef, () => publishNoticeForAudience(sessionDataClient, title, body, locale, audienceScope, publishing, operationKey, decisionGuide, draftId));
         if (publishing.isCurrent()) refreshRef.current(sessionRef.current, memberMutationResources("publishMemberBroadcast")).catch(() => {});
         return result;
       },
     };
-  }, [selectedStaffHat, data?.member?.chapterId, session?.user?.id, noticeCanPostOrganization, noticeReadApi, sessionDataClient]);
-  const scopedStewardApi = useMemo(() => ({ ...stewardApi, publish: noticeApi.publish }), [noticeApi, stewardApi]);
+    // A demo visitor's notice would greet every later visitor.
+    return sharedPersonaSession ? withPracticeWrites(live, NOTICE_PRACTICE_WRITES) : live;
+  }, [selectedStaffHat, data?.member?.chapterId, session?.user?.id, noticeCanPostOrganization, noticeReadApi, sessionDataClient, sharedPersonaSession]);
+  const stewardMessageApi = useMemo(() => createStewardMessageApi(supabase ? sessionDataClient : null), [sessionDataClient]);
+  const scopedStewardApi = useMemo(() => ({
+    ...stewardApi,
+    ...stewardMessageApi,
+    ...staffIntakeReads,
+    publish: noticeApi.publish,
+    supportsGuides: noticeApi.supportsGuides,
+    retract: noticeApi.archive,
+    restore: noticeApi.restore,
+    listMine: noticeApi.listMine,
+    loadAudiences: noticeApi.loadAudiences,
+    listOpenReports: (chapterId) => listStewardOpenReports(sessionDataClient, chapterId),
+    // The chapter hub shows the same report with its link to the new case.
+    convertReport: async (fields) => {
+      const converted = await convertStewardReport(sessionDataClient, fields);
+      refreshRef.current(sessionRef.current, memberMutationResources("convertMemberIntake"))
+        .catch(() => { /* swallow-ok: the case is saved; the hub shows it at its next read */ });
+      return converted;
+    },
+    loadCaseFiles: (caseId) => loadCaseFiles(sessionDataClient, caseId),
+    readCaseAssignment: coordinatorApi.readCaseAssignment,
+    readOpenedFormCase: (caseId) => readOpenedFormCase(sessionDataClient, caseId, session?.user?.id),
+    canWriteCaseFiles: (caseId) => canWriteAssignedStewardCaseFiles(sessionDataClient, caseId),
+    addCaseFile: coordinatorApi.addCaseFile,
+    openCaseFile: coordinatorApi.openCaseFile,
+    removeCaseFile: coordinatorApi.removeCaseFile,
+    recheckCaseFile: coordinatorApi.recheckCaseFile,
+    listArchivedCaseFiles: coordinatorApi.listArchivedCaseFiles,
+    restoreCaseFile: coordinatorApi.restoreCaseFile,
+  }), [coordinatorApi, noticeApi, session?.user?.id, sessionDataClient, staffIntakeReads, stewardApi, stewardMessageApi]);
 
   // REQ-UG-INVITATION-SUGGESTIONS-AND-ACCESS-REQUESTS-20261030: a
   // member's suggestions and role requests, and the deciders' Approve and
@@ -2944,14 +3900,26 @@ export function MemberApp() {
     },
     sendingUnavailable: true,
   } : sampleLive ? {
-    load: () => loadMemberInvitations(supabase, lang),
+    load: async (options) => presidentInvitationsScope(await loadMemberInvitations(supabase, lang, options)),
     sendingUnavailable: true,
   } : {
-    load: () => loadMemberInvitations(supabase, lang),
+    // The President desk keeps to the chapters the caller presides over.
+    load: async (options) => presidentInvitationsScope(await loadMemberInvitations(supabase, lang, options)),
     inviteMember: (fields) => sendMemberInvitation(sessionRef.current, fields),
     resendInvitation: (invitationId) => resendMemberInvitation(sessionRef.current, invitationId),
     revokeInvitation: (invitationId) => revokeMemberInvitation(sessionRef.current, invitationId),
   }), [fixtureDemo, sampleLive, lang]);
+  // The Advisor desk's Invite people is the
+  // same card and writes, and a Steward start reads the organization's units.
+  // AdvisorView keeps the read to the worn Advisor hat's chapters.
+  const advisorInvitationApi = useMemo(() => ({
+    ...presidentInvitationApi,
+    // The President loader keeps to presided chapters; the Advisor
+    // desk reads the whole invitation list and AdvisorView keeps it to the
+    // worn Advisor hat's reach (advisorInvitations).
+    ...(fixtureDemo ? {} : { load: (options) => loadMemberInvitations(supabase, lang, options) }),
+    ...(presidentInvitationApi.sendingUnavailable ? {} : { listUnits: () => listChapterUnits(supabase) }),
+  }), [presidentInvitationApi, fixtureDemo, lang]);
   // Retire chapter tools before the server changes scope, not after the
   // profile refresh finally paints. An ambiguous/failed refresh stays fenced
   // until an explicit retry reads and commits the authenticated scope.
@@ -2992,6 +3960,52 @@ export function MemberApp() {
     const operation = guardRef.current.captureOperation(activeSession?.user?.id);
     const transition = { session: activeSession, operation, status: "loading", chapterId: null };
     chapterTransitionRef.current = transition;
+    // Wait for any form save the switch promised to wait for (keptDrafts
+    // `switchWaits`) before closing the desk or retiring kept drafts. If one
+    // is refused, stop the switch here so the open desk keeps the typed words
+    // and shows the refusal error.
+    const waitedSaves = keptDraftsRef.current?.takeWaitedSaves?.() ?? [];
+    if (waitedSaves.length > 0) {
+      let outcomes;
+      try {
+        outcomes = await operation.wait(Promise.all(waitedSaves));
+      } catch (error) {
+        if (chapterTransitionRef.current === transition && operation.isCurrent()) {
+          chapterTransitionRef.current = null;
+        }
+        throw error;
+      }
+      if (outcomes.some((saved) => !saved)) {
+        if (chapterTransitionRef.current === transition && operation.isCurrent()) {
+          chapterTransitionRef.current = null;
+        }
+        throw Object.assign(new Error("Chapter write refused"), { stoppedForWrite: true });
+      }
+      // Words typed while the switch waited for the save have not been asked
+      // about yet: ask with the existing leave dialog before closing the desk.
+      if (keptDraftsRef.current?.confirmNewUnsent) {
+        let agreed;
+        try {
+          agreed = await operation.wait(keptDraftsRef.current.confirmNewUnsent());
+        } catch (error) {
+          if (chapterTransitionRef.current === transition && operation.isCurrent()) {
+            chapterTransitionRef.current = null;
+          }
+          throw error;
+        }
+        if (!agreed) {
+          if (chapterTransitionRef.current === transition && operation.isCurrent()) {
+            chapterTransitionRef.current = null;
+          }
+          throw Object.assign(new Error("Chapter switch cancelled for unsaved words"), { stoppedForWrite: true });
+        }
+      }
+    }
+    // Retire receipts immediately, even if a refusal clears the transition
+    // before React paints it or the member's chapter never changes.
+    chapterSwitchEpochRef.current += 1;
+    for (const upload of pendingCaseUploadsRef.current) upload.abort();
+    setChapterSwitchEpoch(chapterSwitchEpochRef.current);
     setChapterTransition({ ...transition });
     try {
       await operation.wait(Promise.allSettled([...pendingEventCreatesRef.current]));
@@ -3016,13 +4030,29 @@ export function MemberApp() {
       throw error;
     }
   }, [setNotice, tr, sessionDataClient]);
+  const settingWrites = useMemo(() => {
+    // An unconfirmed save is remembered for one organization only.
+    void currentOrganizationId;
+    return certainSettingWrites({
+    set: (...args) => setOrganizationSetting(sessionDataClient, ...args),
+    reset: (...args) => resetOrganizationSetting(sessionDataClient, ...args),
+    label: (...args) => updateOrganizationLabel(sessionDataClient, ...args),
+    read: () => readAdminConfiguration(sessionDataClient),
+    });
+  }, [sessionDataClient, currentOrganizationId]);
   const adminApi = useMemo(() => ({
     ...chapterAppointmentSupervisionApi,
+    // The President's inter-local agreement requests, for the Admin to decide.
+    agreementRequests: createAgreementRequestsApi(sessionDataClient),
     loadDesk: () => loadAdminDesk(supabase, lang),
-    // REQ-UG-CHAPTER-UNITS-WORKSITES-AND-LOCAL-PROFILE-20261030.
+    loadCaseReaderGaps: () => readChapterReaderGaps(supabase),
+    loadTrends: (unit) => loadDeskTrends(supabase, "admin", unit),
     listChapterUnits: () => listChapterUnits(supabase),
     saveChapterUnit: (fields) => saveChapterUnit(sessionDataClient, fields),
     deleteChapterUnit: (unitId) => deleteChapterUnit(sessionDataClient, unitId),
+    // Archived units, and a restore that brings back only the unit.
+    listArchivedChapterUnits: () => listArchivedChapterUnits(supabase),
+    restoreChapterUnit: (unitId) => restoreChapterUnit(sessionDataClient, unitId),
     loadLocalProfile: () => loadLocalProfile(supabase),
     saveLocalProfile: (fields) => saveLocalProfile(sessionDataClient, fields),
     loadEvents: () => loadAdminEvents(supabase, lang),
@@ -3035,6 +4065,7 @@ export function MemberApp() {
     rejectLeadershipClaim: (claimId, note) => rejectChapterLeadershipClaim(sessionDataClient, claimId, note),
     searchMembers: (query) => adminSearchMembers(sessionDataClient, query),
     loadMemberDirectory: (query, after) => loadAdminMemberDirectory(supabase, { query, after, limit: 25 }),
+    directoryRoles: directoryRoleApi(sessionDataClient),
     // Read lazily by the admin's own two-step row
     // (BUG-UG-SOLE-ADMIN-TWO-STEP-RESET-DEAD-END-20261103). Whether
     // recovery codes are on is read live from the current data at render, so
@@ -3042,10 +4073,14 @@ export function MemberApp() {
     loadMfaRecoveryStatus: () => loadMfaRecoveryCodeStatus(supabase),
     recoveryCodeEnrollmentEnabled: () => dataRef.current?.organizationConfiguration?.recoveryCodeEnrollmentEnabled !== false,
     exportMemberDirectory: (context, locale) => exportMemberDirectoryCsv(sessionDataClient, context, locale),
-    createChapter: (fields) => createAdminChapter(sessionDataClient, fields),
-    updateChapter: (chapterId, fields) => updateAdminChapter(sessionDataClient, chapterId, fields),
+    createChapter: announceChapterSetupAfter((fields) => createAdminChapter(sessionDataClient, fields)),
+    updateChapter: announceChapterSetupAfter((chapterId, fields) => updateAdminChapter(sessionDataClient, chapterId, fields)),
     searchUnionOrganizations: (query) => searchUnionOrganizations(supabase, query),
-    importOrganizationStructure: (hat, payload, dryRun) => importOrganizationStructure(sessionDataClient, hat, payload, dryRun),
+    importOrganizationStructure: async (hat, payload, dryRun) => {
+      const result = await importOrganizationStructure(sessionDataClient, hat, payload, dryRun);
+      if (result?.committed === true) announceChapterSetupChanged();
+      return result;
+    },
     getOrganizationCatalogPlacement: (organizationId) => getOrganizationCatalogPlacement(supabase, organizationId),
     setOrganizationCatalogPlacement: (organizationId, fields, idempotencyKey) => setOrganizationCatalogPlacement(sessionDataClient, organizationId, fields, idempotencyKey),
     clearOrganizationCatalogPlacement: (organizationId, idempotencyKey) => clearOrganizationCatalogPlacement(sessionDataClient, organizationId, idempotencyKey),
@@ -3075,12 +4110,16 @@ export function MemberApp() {
     setEventRsvpOpen: (eventId, open, expectedVersion) => setAdminEventRsvpOpen(sessionDataClient, eventId, open, expectedVersion),
     listEventDrafts: () => listAdminEventDrafts(supabase),
     saveEventDraft: saveChapterEventDraft,
-    deleteEventDraft: (draftId) => deleteAdminEventDraft(sessionDataClient, draftId),
+    archiveEventDraft: archiveChapterEventDraft,
+    listArchivedEventDrafts: (cursor) => listArchivedAdminEventDrafts(supabase, cursor),
+    restoreEventDraft: restoreChapterEventDraft,
     cancelEvent: (eventId, reason) => cancelAdminEvent(sessionDataClient, eventId, reason),
     setEventQuorum: (eventId, quorum) => setMemberEventQuorum(sessionDataClient, eventId, quorum),
     loadEventQuorum,
     restoreEvent: (eventId) => restoreAdminEvent(sessionDataClient, eventId),
     deleteEvent: (eventId) => deleteAdminEvent(sessionDataClient, eventId),
+    listArchivedEvents: (after) => listArchivedAdminEvents(supabase, after),
+    restoreArchivedEvent: (archiveId) => restoreArchivedAdminEvent(sessionDataClient, archiveId),
     loadAdministrativeEvidence: (page = 0) => loadAdministrativeEvidence(supabase, page),
     addFieldNoteEvidence: (fields) => addFieldNoteEvidence(sessionDataClient, fields),
     draftFieldNotePacket: (issueKey, title) => draftFieldNotePacket(sessionDataClient, issueKey, title),
@@ -3125,11 +4164,12 @@ export function MemberApp() {
       }) : current);
       return result;
     },
+    readOrganizationSettings: () => readAdminConfiguration(sessionDataClient),
     // Feature switches & limits page: version-checked save and reset. The
     // session's member-safe switches follow the saved value generically.
     setOrganizationSetting: async (key, value, expectedUpdatedAt) => {
       const operation = guardRef.current.captureOperation();
-      const result = await setOrganizationSetting(sessionDataClient, key, value, expectedUpdatedAt);
+      const result = await settingWrites.set(key, value, expectedUpdatedAt);
       if (!operation.isCurrent()) return;
       setData((current) => current ? ({
         ...current,
@@ -3139,7 +4179,7 @@ export function MemberApp() {
     },
     resetOrganizationSetting: async (key, expectedUpdatedAt) => {
       const operation = guardRef.current.captureOperation();
-      const result = await resetOrganizationSetting(sessionDataClient, key, expectedUpdatedAt);
+      const result = await settingWrites.reset(key, expectedUpdatedAt);
       if (!operation.isCurrent()) return;
       setData((current) => current ? ({
         ...current,
@@ -3147,15 +4187,39 @@ export function MemberApp() {
       }) : current);
       return result;
     },
+    saveRegionalFormats: async (organizationId, formats) => {
+      const operation = guardRef.current.captureOperation();
+      const { data: saved, error } = await sessionDataClient.rpc("set_organization_regional_formats", {
+        p_organization_id: organizationId, p_country: formats.country, p_date_order: formats.dateOrder,
+        p_clock: formats.clock, p_week_start: formats.weekStart, p_weekend_days: formats.weekendDays,
+      });
+      if (!operation.isCurrent()) return null;
+      if (error) throw error;
+      memberLoaderRef.current?.invalidateResources(["rpc:get_member_organization_configuration"]);
+      // A new country can move the organization's currency; the
+      // session reads it again so every amount follows. The saved formats
+      // stand if this read fails; the next session read brings the currency.
+      const reread = await Promise.resolve(sessionDataClient.rpc("get_member_organization_configuration", {}))
+        .then(({ data }) => data, () => null);
+      if (!operation.isCurrent()) return null;
+      const currency = reread?.organizationId === organizationId ? reread?.switches?.["limits.money.currency"] : undefined;
+      setData((current) => {
+        const next = memberDataWithSavedRegionalFormats(current, organizationId, saved);
+        return currency === undefined || next?.organizationConfiguration?.organizationId !== organizationId ? next
+          : { ...next, organizationConfiguration: organizationConfigurationWithSetting(next.organizationConfiguration, "limits.money.currency", currency) };
+      });
+      return saved;
+    },
     loadConfigurationAudit: (key, limit) => loadOrganizationConfigurationAudit(supabase, key, limit),
-    ...liveOrganizationLabelApi({ save: updateOrganizationLabel.bind(null, sessionDataClient), guardRef, loaderRef: memberLoaderRef, setData }),
-    // REQ-UG-WORKLOAD-CATEGORY-LABELS-VISIBILITY-ORDER-20261103: the
+    ...liveOrganizationLabelApi({ save: settingWrites.label, guardRef, loaderRef: memberLoaderRef, setData }),
+    ...liveOrganizationCaseTypesApi({ save: saveOrganizationCaseType.bind(null, sessionDataClient), guardRef, loaderRef: memberLoaderRef, setData }),
+    // The
     // admin's own Workload log follows the saved order and visibility.
     ...liveWorkloadCategoriesApi({ load: loadOrganizationWorkloadCategories.bind(null, supabase), save: saveOrganizationWorkloadCategories.bind(null, sessionDataClient), guardRef, loaderRef: memberLoaderRef, setData }),
     ...liveWorkloadConfigurationApi({ load: loadOrganizationWorkloadConfiguration.bind(null, supabase), save: saveOrganizationWorkloadConfiguration.bind(null, sessionDataClient), guardRef, loaderRef: memberLoaderRef, setData }),
     loadFailedLoginInbox: (status) => loadFailedLoginInbox(supabase, status),
     dispositionFailedLoginAttempt: (attemptId, status, note) => dispositionFailedLoginAttempt(sessionDataClient, attemptId, status, note),
-  }), [lang, refreshChapterScope, switchChapterScope, createChapterEvent, saveChapterEventDraft, chapterAppointmentSupervisionApi, loadEventQuorum, organizationFormDocumentsApi, sessionDataClient]);
+  }), [lang, refreshChapterScope, switchChapterScope, createChapterEvent, saveChapterEventDraft, archiveChapterEventDraft, restoreChapterEventDraft, chapterAppointmentSupervisionApi, loadEventQuorum, organizationFormDocumentsApi, sessionDataClient, settingWrites]);
 
   // UB-EVT-06: the same six verbs the admin plane has, minus every RPC a
   // non-admin hat cannot call. loadDesk is the narrow reader, so a steward
@@ -3168,13 +4232,20 @@ export function MemberApp() {
     setEventRsvpOpen: (eventId, open, expectedVersion) => setAdminEventRsvpOpen(sessionDataClient, eventId, open, expectedVersion),
     listEventDrafts: () => listAdminEventDrafts(supabase),
     saveEventDraft: saveChapterEventDraft,
-    deleteEventDraft: (draftId) => deleteAdminEventDraft(sessionDataClient, draftId),
+    archiveEventDraft: archiveChapterEventDraft,
+    listArchivedEventDrafts: (cursor) => listArchivedAdminEventDrafts(supabase, cursor),
+    restoreEventDraft: restoreChapterEventDraft,
     cancelEvent: (eventId, reason) => cancelAdminEvent(sessionDataClient, eventId, reason),
     setEventQuorum: (eventId, quorum) => setMemberEventQuorum(sessionDataClient, eventId, quorum),
     loadEventQuorum,
     restoreEvent: (eventId) => restoreAdminEvent(sessionDataClient, eventId),
     deleteEvent: (eventId) => deleteAdminEvent(sessionDataClient, eventId),
-  }), [lang, createChapterEvent, saveChapterEventDraft, loadEventQuorum, sessionDataClient]);
+    listArchivedEvents: (after) => listArchivedAdminEvents(supabase, after),
+    restoreArchivedEvent: (archiveId) => restoreArchivedAdminEvent(sessionDataClient, archiveId),
+    // The check-in view's write and its expected list.
+    scan: (eventId, token) => scanEventCheckin(sessionDataClient, eventId, token),
+    loadCheckinExpected: (eventId) => loadEventCheckinExpected(supabase, eventId),
+  }), [lang, createChapterEvent, saveChapterEventDraft, archiveChapterEventDraft, restoreChapterEventDraft, loadEventQuorum, sessionDataClient]);
 
   // A fully client-side admin desk for the demo (the steward-demo pattern):
   // grants/revokes/events mutate an in-memory clone so the flow feels real
@@ -3184,10 +4255,7 @@ export function MemberApp() {
     let auditSeq = 0;
     let invitationSeq = 0;
     const nowLabel = () => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date());
-    // A rendered time is the member's clock, never the
-    // host's. nowLabel above prints no time and stays registered with the
-    // other host-locale date stamps in .lane/FINDINGS.md.
-    const momentLabel = (date) => dateTimeFormat(lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
+    const momentLabel = (date) => formatGroupMoment(date, lang);
     const countOpenFailedLoginsLast24Hours = (items = []) => {
       const cutoff = Date.now() - (24 * 60 * 60 * 1000);
       return items.filter((item) => item.status === "open" && Date.parse(item.occurredAt) >= cutoff).length;
@@ -3262,7 +4330,7 @@ export function MemberApp() {
           { targetKind: "member_profile", actionKey: "member_record_review", label: "Record member review" },
         ],
         actionTargets: [
-          { targetKind: "member_case", id: "9c115483-b1af-4d1c-81d6-c34d866df51a", label: "ISS-204 · Accommodation schedule" },
+          { targetKind: "member_case", id: "9c115483-b1af-4d1c-81d6-c34d866df51a", label: "ISS-204 · Scheduling · Step 1", reference: "UG-204", caseType: "Scheduling", step: "Step 1", title: "Scheduling · Step 1", topicShown: false },
           { targetKind: "chapter_task", id: "6af712e2-9262-4447-bb0b-305e9491e63a", label: "Review workplace safety log" },
           { targetKind: "member_profile", id: "3320f105-6825-45f0-b101-4031648b4940", label: "Morgan Lee" },
         ],
@@ -3273,6 +4341,7 @@ export function MemberApp() {
     return {
       ...demoChapterAppointmentSupervisionApi,
       loadDesk: async () => JSON.parse(JSON.stringify(desk())),
+      loadTrends: async (unit) => demoDeskTrends("admin", unit),
       loadInvitations: async () => JSON.parse(JSON.stringify(desk().invitations)),
       loadEvents: async () => JSON.parse(JSON.stringify(desk().events)),
       loadAdministrativeEvidence: async (page = 0) => {
@@ -3366,9 +4435,8 @@ export function MemberApp() {
         return { accepted: true };
       },
       loadMemberDirectory: async (query, after = null) => {
-        const needle = query.trim().toLocaleLowerCase();
         const rows = demoData().adminSearchPool
-          .filter((person) => !needle || person.fullName.toLocaleLowerCase().includes(needle))
+          .filter((person) => searchFinds(query, person.fullName))
           .map((person) => ({ ...person, chapterId: "ma-dcf", chapterName: "North County Transit Workers" }))
           .sort((a, b) => a.fullName.localeCompare(b.fullName) || a.userId.localeCompare(b.userId));
         const start = after ? rows.findIndex((row) => row.fullName === after.name && row.userId === after.id) + 1 : 0;
@@ -3385,7 +4453,9 @@ export function MemberApp() {
       recoveryCodeEnrollmentEnabled: () => dataRef.current?.organizationConfiguration?.recoveryCodeEnrollmentEnabled !== false,
       createChapter: async (fields) => {
         const d = desk();
-        const row = { ...fields, isDefault: false, memberCount: 0, staffCount: 0 };
+        const orderIndex = fields.orderIndex
+          ?? d.organization.chapters.reduce((last, chapter) => Math.max(last, chapter.orderIndex ?? 0), 0) + 1;
+        const row = { ...fields, orderIndex, isDefault: false, memberCount: 0, staffCount: 0 };
         d.organization.chapters.push(row);
         d.organization.chapters.sort((a, b) => a.orderIndex - b.orderIndex || a.name.localeCompare(b.name));
         record(d, "create_chapter", null, { chapterId: row.id, fields: ["name", "region", "orderIndex"] });
@@ -3548,18 +4618,16 @@ export function MemberApp() {
       },
       searchMembers: async (query) => {
         const d = desk();
-        const needle = query.trim().toLowerCase();
         return demoData().adminSearchPool
-          .filter((p) => p.fullName.toLowerCase().includes(needle))
+          .filter((p) => searchFinds(query, p.fullName))
           .map((p) => {
             const granted = d.roster.find((r) => r.userId === p.userId);
             return { ...p, roles: granted ? [...granted.roles] : [...p.roles] };
           });
       },
       searchRecoveryMembers: async (query) => {
-        const needle = query.trim().toLowerCase();
         return demoData().adminSearchPool
-          .filter((person) => person.userId !== "staff-ar" && person.fullName.toLowerCase().includes(needle))
+          .filter((person) => person.userId !== "staff-ar" && searchFinds(query, person.fullName))
           .map((person) => ({ ...person, roles: [...person.roles] }));
       },
       // Demo recovery never calls the server or retains the entered address.
@@ -3650,18 +4718,29 @@ export function MemberApp() {
       },
       createEvent: async (fields) => {
         const d = desk();
-        d.events.push({
-          id: fields.id, title: fields.title, startsAt: fields.startsAt,
-          startsLabel: nowLabel(), location: fields.location, summary: fields.summary,
-          checkInCode: fields.checkInCode ? fields.checkInCode.toUpperCase() : null, orderIndex: d.events.length + 1,
-          chapterId: "wor", chapterName: "Harborview Care United",
-          isPublic: fields.isPublic === true,
-          isPublicAcrossAgencies: fields.isPublicAcrossAgencies === true,
-          rsvpOpen: fields.rsvpOpen !== false,
-          rsvpCount: 0, checkinCount: 0, version: 1,
+        const { starts } = meetingRepeatSchedule(fields.startsAt, fields, fields.timezone);
+        const startsAt = starts.length ? starts.map((start) => start.toISOString()) : [fields.startsAt];
+        const duration = fields.endsAt ? Date.parse(fields.endsAt) - Date.parse(fields.startsAt) : null;
+        const seriesId = startsAt.length > 1 ? globalThis.crypto.randomUUID() : null;
+        const occurrenceIds = startsAt.map((start, index) => {
+          const id = index === 0 ? fields.id : `event-${globalThis.crypto.randomUUID()}`;
+          const checkInCode = fields.checkInCode
+            ? (index === 0 ? fields.checkInCode.toUpperCase() : `SG-${id.slice(6, 12).toUpperCase()}`) : null;
+          d.events.push({
+            id, title: fields.title, startsAt: start, eventKind: fields.eventKind, eventDate: fields.eventDate, seriesId,
+            endsAt: duration == null ? null : new Date(Date.parse(start) + duration).toISOString(),
+            startsLabel: nowLabel(), location: fields.location, summary: fields.summary,
+            checkInCode, orderIndex: d.events.length + 1,
+            chapterId: "wor", chapterName: "Harborview Care United",
+            isPublic: fields.isPublic === true,
+            isPublicAcrossAgencies: fields.isPublicAcrossAgencies === true,
+            rsvpOpen: fields.rsvpOpen !== false,
+            rsvpCount: 0, checkinCount: 0, version: 1,
+          });
+          record(d, "create_event", null, { eventId: id, title: fields.title });
+          return id;
         });
-        record(d, "create_event", null, { eventId: fields.id, title: fields.title });
-        return { id: fields.id, created: true };
+        return { id: fields.id, created: true, occurrenceIds };
       },
       closeGovernance: async (requestId, status, response) => {
         const d = desk();
@@ -3709,25 +4788,46 @@ export function MemberApp() {
         return { updated, rsvpOpen: open === true, version: item?.version };
       },
       // Staff-only drafts stay on the cloned desk, apart from its events.
-      listEventDrafts: async () => JSON.parse(JSON.stringify(desk().eventDrafts || [])),
+      listEventDrafts: async () => JSON.parse(JSON.stringify((desk().eventDrafts || []).filter((row) => !row.archivedAt))),
+      listArchivedEventDrafts: async (cursor) => {
+        const page = (desk().eventDrafts || [])
+          .filter(({ id, archivedAt }) => archivedAt && (!cursor || archivedAt < cursor.archivedAt
+            || (archivedAt === cursor.archivedAt && id < cursor.id)))
+          .sort((a, b) => a.archivedAt === b.archivedAt
+            ? Number(b.id > a.id) - Number(b.id < a.id)
+            : Number(b.archivedAt > a.archivedAt) - Number(b.archivedAt < a.archivedAt))
+          .slice(0, 51)
+          .map(({ id, fields, archivedAt }) => ({ id, title: fields.title, archivedAt }));
+        const last = page[49];
+        return { rows: page.slice(0, 50), nextCursor: page.length > 50 ? { id: last.id, archivedAt: last.archivedAt } : null };
+      },
       saveEventDraft: async (draftId, fields) => {
         const d = desk();
         d.eventDrafts ||= [];
         const now = new Date().toISOString();
-        const existing = draftId ? d.eventDrafts.find((row) => row.id === draftId) : null;
+        const existing = draftId ? d.eventDrafts.find((row) => row.id === draftId && !row.archivedAt) : null;
         if (draftId && !existing) throw new Error("unknown event draft");
-        // A monotonic counter: an id is never reused after a delete.
+        if (!draftId && d.eventDrafts.filter((row) => !row.archivedAt).length >= EVENT_DRAFT_ACTIVE_LIMIT) throw new Error("too many event drafts");
         d.eventDraftSeq = (d.eventDraftSeq || 0) + 1;
         const row = existing || { id: `demo-draft-${d.eventDraftSeq}`, createdAt: now };
         Object.assign(row, { fields: { ...fields }, updatedAt: now });
         if (!existing) d.eventDrafts.unshift(row);
         return JSON.parse(JSON.stringify(row));
       },
-      deleteEventDraft: async (draftId) => {
-        const d = desk();
-        const before = (d.eventDrafts || []).length;
-        d.eventDrafts = (d.eventDrafts || []).filter((row) => row.id !== draftId);
-        return { id: draftId, deleted: d.eventDrafts.length < before };
+      archiveEventDraft: async (draftId) => {
+        const row = (desk().eventDrafts || []).find((draft) => draft.id === draftId && !draft.archivedAt);
+        if (row) row.archivedAt = new Date().toISOString();
+        return { id: draftId, archived: Boolean(row) };
+      },
+      restoreEventDraft: async (draftId) => {
+        const drafts = desk().eventDrafts || [];
+        const row = drafts.find((draft) => draft.id === draftId && draft.archivedAt);
+        if (row) {
+          if (drafts.filter((draft) => !draft.archivedAt).length >= EVENT_DRAFT_ACTIVE_LIMIT) throw new Error("too many event drafts");
+          row.archivedAt = null;
+          row.updatedAt = new Date().toISOString();
+        }
+        return { id: draftId, restored: Boolean(row) };
       },
       loadFormTemplates: async () => {
         await loadLanguage("es");
@@ -3848,8 +4948,8 @@ export function MemberApp() {
   const outboxExecutors = useMemo(() => ({
     ...createMemberOutboxExecutors(supabase, () => sessionRef.current),
     // A replayed save stored its answers: the open editor's next save names
-    // them as its base (gate final on). A discard of that draft waits
-    // for a replay still in flight ( gate round 1).
+    // them as its base. A discard of that draft waits
+    // for a replay still in flight.
     formDraft: (args) => {
       const templateKey = args.fields?.templateKey;
       // The member this replay is sent for and the session-guard operation it
@@ -3860,7 +4960,7 @@ export function MemberApp() {
       const operation = guardRef.current.captureOperation(acting?.user?.id ?? null);
       // Its requests, the recovery read included, are bound to that member
       // too: they send nothing unless they are still signed in, and go out
-      // with their token ( held-commit review;  r1s1 and r2s1).
+      // with their token.
       const asUser = { userId: acting?.user?.id ?? null, accessToken: acting?.access_token ?? null };
       const save = replayFormDraft({
         memberId: operation.userId, fields: args.fields, isCurrent: operation.isCurrent,
@@ -3911,17 +5011,21 @@ export function MemberApp() {
       } catch { /* Storage is best-effort; this document still starts a new visit. */ }
     }
     if (guardRef.current.beginSession(nextUserId, options)) {
+      if (!options?.preserveDemoWritePractice) resetDemoWritePractice();
       // A refused address belongs to the person who was refused it: sign-out,
-      // a new sign-in and the next account in this tab never open it (G7 P2
-      // on). A token refresh for the same person keeps it.
+      // a new sign-in and the next account in this tab never open it.
+      // A token refresh for the same person keeps it.
       pendingDeskRouteRef.current = null;
       // Retained form-draft answers belong to the departing session; a later
       // sign-in, even as the same member, must never resume or replay them.
       endFormDraftSession();
+      // So do unsent Messages replies, their revisions and sends.
+      endMessageDraftSession();
       clearDeletionAuditPendingNoticeForSession(nextUserId);
       memberLoaderRef.current?.dispose();
       memberLoaderRef.current = null;
       guideLocalPendingRef.current = false;
+      demoGuideExchangesRef.current = [];
       sampleChapterCatalogRef.current = [];
       projectionEpochRef.current += 1;
       setResourceRevision((value) => value + 1);
@@ -3952,6 +5056,7 @@ export function MemberApp() {
       setChapterSheetOpen(false);
       setDataError("");
       setNotice("");
+      setReplayWarnings([]);
       // The Compass composer is the same edge with worse contents: the draft is
       // free text the member wrote about their own discipline or grievance, and
       // it survives an identity change because nothing else clears it. B's
@@ -3994,6 +5099,7 @@ export function MemberApp() {
   }, [
     clearDeletionAuditPendingNoticeForSession,
     demo,
+    resetDemoWritePractice,
     dropPaletteStructure,
     setActivePlan,
     setAssistantDraft,
@@ -4005,8 +5111,7 @@ export function MemberApp() {
     setProfileOpen,
     setSearchFocus,
     setSelectedStaffHat,
-    setTourOpen,
-  ]);
+    setTourOpen]);
 
   // An explicit sign-out ends the visit: land on the sign-in page at / with
   // no return-to intent, so the next sign-in on this device does not reopen
@@ -4033,7 +5138,7 @@ export function MemberApp() {
     if (loading || session || !explicitSignOutRef.current
       || appAuthStorageSessionLineage(appAuthStorageKey) !== null) return;
     const path = window.location.pathname;
-    if (path === "/m" || path.startsWith("/m/")) landSignedOutAtRoot();
+    if ((path === "/m" || path.startsWith("/m/"))) landSignedOutAtRoot();
   }, [loading, session, landSignedOutAtRoot]);
 
   // Explicit sign-out leaves the device clean: purge this member's saved-copy
@@ -4056,13 +5161,14 @@ export function MemberApp() {
     const capturedSession = sessionRef.current;
     const operation = guardRef.current.captureOperation(capturedSession?.user?.id ?? null);
     const userId = capturedSession?.user?.id;
-    if (userId) {
-      deleteSnapshot(outboxStoreRef.current, userId).catch(() => {});
-      await purgeSensitiveEntries(outboxStoreRef.current, userId).catch(() => {});
-    }
-    if (!operation.isCurrent()) return;
-    if (bubbleError) setNotice("");
+    payDepartures.current.add(operation);
     try {
+      if (userId) {
+        deleteSnapshot(outboxStoreRef.current, userId).catch(() => {});
+        await purgeSensitiveEntries(outboxStoreRef.current, userId).catch(() => {});
+      }
+      if (!operation.isCurrent()) return;
+      if (bubbleError) setNotice("");
       await signOutSafely(supabase, {
         serviceWorker: typeof navigator !== "undefined" ? navigator.serviceWorker : null,
         scope,
@@ -4072,7 +5178,16 @@ export function MemberApp() {
         verifyCapturedSession: verifyCapturedAppSession,
         provenAbsentSession,
         getCurrentSession: () => sessionRef.current,
-        compareAndClearLocalSession: (captured) => clearCapturedAppSessionLocally(captured, { explicitSignOut: true }),
+        compareAndClearLocalSession: async (captured) => {
+          const cleared = await clearCapturedAppSessionLocally(captured, {
+            explicitSignOut: true,
+            onMatched: () => clearPayMarksForUser(userId),
+          });
+          // The provider has confirmed departure, but auth-js may already
+          // have removed this login or another account may have replaced it.
+          if (!cleared) await clearDepartedPayMarks(userId, appAuthStorageKey, authStorageAdapter);
+          return cleared;
+        },
         onLocalSessionCleared: async () => {
           const current = sessionRef.current;
           if (!operation.isCurrent() || !sameAuthSessionLineage(current, capturedSession)) return;
@@ -4101,6 +5216,8 @@ export function MemberApp() {
       if (!operation.isCurrent()) return;
       setNotice(tr(signOutNoticeKey(error)));
       if (bubbleError) throw error;
+    } finally {
+      payDepartures.current.delete(operation);
     }
   }
   // One sign-out at a time for the visible Sign out controls: a repeat click
@@ -4118,6 +5235,11 @@ export function MemberApp() {
     signOutFlightRef.current = flight;
     setSigningOut(true);
     return bubbleError ? flight.promise : flight.promise.catch(() => {});
+  }
+  // Every Sign out a person presses inside the workspace: a screen holding
+  // unsaved work asks first, and staying signs nobody out.
+  async function signOutByChoice(run = () => signOutOnce("local", true)) {
+    if (await agreeToSignOut()) await run();
   }
   // A session revoked from another device (Sign out everywhere) ends here the
   // way this device's own Sign out does, then the sign-in screen says why
@@ -4194,6 +5316,7 @@ export function MemberApp() {
         && dataRef.current?.member?.id === committed.member?.id
         ? { guideThreads: dataRef.current.guideThreads } : {}),
     };
+    if (demoGuideExchangesRef.current.length) next.guideThreads = withDemoGuideExchanges(next.guideThreads);
     dataRef.current = next;
     setData(next);
     setDataError("");
@@ -4217,7 +5340,7 @@ export function MemberApp() {
     commitMemberData(ticket, nextData);
   }, [commitMemberData, loaderFor, sampleLive, session]);
 
-  const projectRoute = useCallback(async (activeSession, routeView) => {
+  const projectRouteOnce = useCallback(async (activeSession, routeView) => {
     const operation = guardRef.current.captureOperation(activeSession.user.id);
     if (!operation.isCurrent()) return;
     const ticket = guardRef.current.beginRequest(activeSession.user.id);
@@ -4227,6 +5350,31 @@ export function MemberApp() {
     if (!operation.isCurrent() || viewRef.current !== routeView) return;
     commitMemberData(ticket, nextData, { epoch });
   }, [commitMemberData, loaderFor]);
+  // PERF: every registry change (each read starting and settling, each live
+  // row) bumps resourceRevision, and each bump used to start another full
+  // projection that waited on the same reads. A cold staff route ran about
+  // 90 to 140 of them. Requests now join the running pass and re-run it once after
+  // with the newest arguments, so the last commit still reflects the latest
+  // registry. Another loader, member, route, an epoch moved by a sign-in
+  // change or scope reset, or an invalidation (a save, Retry or reconcile,
+  // whose fresh reads a pass blocked on the old ones could not issue) starts
+  // a pass at once instead of waiting, as before.
+  const projectRoute = useCallback((activeSession, routeView) => {
+    // Each request used to start a pass, which restarted the loader's
+    // projection clock; a request that joins the running pass still does, so
+    // a slow route that keeps making progress does not show a timeout.
+    memberLoaderRef.current?.noteProjectionRequest?.();
+    return projectionFlight.request(
+      () => projectRouteOnce(activeSession, routeView),
+      () => ({
+        loader: memberLoaderRef.current,
+        invalidations: memberLoaderRef.current?.invalidations,
+        userId: activeSession?.user?.id,
+        view: routeView,
+        epoch: projectionEpochRef.current,
+      }),
+    );
+  }, [projectRouteOnce, projectionFlight]);
 
   // BUG-UG-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111: Home,
   // Voting and VP count and rank the organization surveys in the member
@@ -4238,29 +5386,56 @@ export function MemberApp() {
   const refresh = useCallback(async (activeSession = sessionRef.current, affectedResources = null, { resetScope = false } = {}) => {
     if (!supabase || !activeSession?.user) return;
     if (guardRef.current.currentUserId !== activeSession.user.id) return;
+    // The people somebody blocked are the same in every chapter: they stay put away
+    // in channels until the new chapter's list is read.
+    const blocked = resetScope && CHANNEL_BLOCK_READS.length ? knownChannelBlocks(memberLoaderRef.current) : null;
     if (resetScope) {
       memberLoaderRef.current?.dispose();
       memberLoaderRef.current = null;
       guideLocalPendingRef.current = false;
+      demoGuideExchangesRef.current = [];
       projectionEpochRef.current += 1;
       // A scope reset re-reads every member-scoped resource; the held chart
       // is one, so the next palette open fetches it again.
       dropPaletteStructure();
     }
     const loader = loaderFor(activeSession);
+    if (blocked) loader.confirmRows(CHANNEL_BLOCK_READS[0], () => blocked);
     const currentResources = affectedResources ?? loader.resourcesForRoute(viewRef.current);
     // Explicit Retry refreshes its plan; mutation callers supply their own
     // declared resources, bound before the write starts.
     loader.invalidateResources(currentResources);
     try {
       await projectRoute(activeSession, viewRef.current);
-      const failures = loader.failuresForResources(currentResources);
-      if (failures.length) throw failures[0].failure;
+      // A successful reload of the posts needs no second refresh hint for
+      // the optional list. A request for the list itself (Unblock) still fails.
+      const reloadingPosts = currentResources.includes("table:chapter_thread_posts");
+      const failed = loader.failuresForResources(currentResources)
+        .find(({ resource }) => !reloadingPosts || !CHANNEL_BLOCK_READS.includes(resource));
+      if (failed) throw failed.failure;
     } finally {
       // Reattach resource readiness notifications to the replacement loader.
       if (resetScope && memberLoaderRef.current === loader) setMemberScopeRevision(value => value + 1);
     }
   }, [dropPaletteStructure, loaderFor, projectRoute]);
+
+  const routeRetryInFlight = useRef(null);
+  const [routeRetry, setRouteRetry] = useState(null);
+  const routeRetryPending = routeRetry?.view === view && routeRetry.generation === sessionGeneration;
+  function retryRoute(source) {
+    const current = routeRetryInFlight.current;
+    if (current?.view === view && current.generation === sessionGeneration) return;
+    const retry = { source, view, generation: sessionGeneration };
+    routeRetryInFlight.current = retry;
+    setRouteRetry(retry);
+    return refresh().catch(() => {
+      // The loader publishes any remaining route failure.
+    }).finally(() => {
+      if (routeRetryInFlight.current !== retry) return;
+      routeRetryInFlight.current = null;
+      setRouteRetry(null);
+    });
+  }
 
   useEffect(() => {
     // BUG-UG-SELF-DELETION-ERROR-BOUNDARY-20261016: passive effects
@@ -4294,7 +5469,7 @@ export function MemberApp() {
       if (!current || current.member?.id !== userId) return current;
       return {
         ...current,
-        guideThreads: nextData.guideThreads,
+        guideThreads: withDemoGuideExchanges(nextData.guideThreads),
         weeklyQuestions: nextData.weeklyQuestions,
       };
     });
@@ -4314,7 +5489,9 @@ export function MemberApp() {
     loader.retryFailedResources(resources);
     const nextData = await loader.loadRoute("search");
     if (!operation.isCurrent() || !nextData || memberLoaderRef.current !== loader) return null;
-    const failed = loader.failuresForResources(resources);
+    // The list of blocked people changes only channel posts, and search shows
+    // none: its failure does not take the other results away.
+    const failed = loader.failuresForResources(resources.filter((name) => !CHANNEL_BLOCK_READS.includes(name)));
     if (failed.length) throw failed[0].failure;
     // Commit the snapshot before the chart call below: anything published
     // while that call is in flight is newer and must not be overwritten.
@@ -4322,7 +5499,7 @@ export function MemberApp() {
       if (!current || current.member?.id !== userId) return current;
       const projection = {};
       for (const key of MEMBER_SEARCH_PROJECTION_KEYS) {
-        if (key !== "guideThreads" || !guideLocalPendingRef.current) projection[key] = nextData[key];
+        if (key !== "guideThreads" || !guideLocalPendingRef.current) projection[key] = key === "guideThreads" ? withDemoGuideExchanges(nextData[key]) : nextData[key];
       }
       return { ...current, ...projection };
     });
@@ -4346,6 +5523,40 @@ export function MemberApp() {
     return nextData;
   }, [loaderFor]);
 
+  // The rights guides for the pages that link to the one on retaliation, read beside the page and never in place of it.
+  const loadGuideRights = useCallback(async () => {
+    const activeSession = sessionRef.current;
+    if (!supabase || !activeSession?.user) return null;
+    const operation = guardRef.current.captureOperation(activeSession.user.id);
+    const loader = loaderFor(activeSession);
+    const rights = await readGuideRights(loader, memberResourcesForRoute("rights"));
+    return operation.isCurrent() && memberLoaderRef.current === loader ? rights : null;
+  }, [loaderFor]);
+  const heldGuideRights = useRetaliationGuideRights({
+    rights: data?.rights, view, load: loadGuideRights,
+    scope: !demoActive && session?.user?.id && data?.member?.id === session.user.id && data.organizationConfiguration?.regionalFormats?.country === "US"
+      ? `${session.user.id}:${sessionGeneration}:${data.member.organizationId ?? ""}` : null,
+  });
+  const guideRights = useMemo(() => rightsInLanguage(heldGuideRights, lang), [heldGuideRights, lang]);
+
+  // The palette indexes notices with notificationBody.js, which holds every
+  // system notice's wording and stays out of the member shell. It
+  // loads inside the palette's own opening load, so notice results arrive with
+  // the rest of its search data and never show their stored wording first. A
+  // failed load only leaves notices out; the next opening tries again
+  // (src/lib/paletteNotices.js). The test-only fixture demo has no search data
+  // to load, so its opening load is the notices alone; mounting the app starts
+  // no load in either case.
+  const [paletteNotices, setPaletteNotices] = useState(null);
+  const loadPaletteNotices = useCallback(() => loadNoticePresenters().then(
+    (notices) => { setPaletteNotices((current) => current ?? notices); },
+    () => undefined,
+  ), []);
+  const loadPaletteSearch = useCallback(
+    () => Promise.all([loadSearchPrerequisites(), loadPaletteNotices()]),
+    [loadSearchPrerequisites, loadPaletteNotices],
+  );
+
   const loadShellRef = useRef(loadShell);
   loadShellRef.current = loadShell;
 
@@ -4363,15 +5574,28 @@ export function MemberApp() {
       if (document.visibilityState === "visible") void refreshRef.current().catch(() => {});
     };
     const timer = window.setInterval(reconcile, 30000);
-    window.addEventListener("focus", reconcile);
+    const stop = onChannelReturn(reconcile);
     window.addEventListener("online", reconcile);
-    document.addEventListener("visibilitychange", reconcile);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("focus", reconcile);
+      stop();
       window.removeEventListener("online", reconcile);
-      document.removeEventListener("visibilitychange", reconcile);
     };
+  }, [session?.user?.id, fixtureDemo, view]);
+
+  // Organize, where channels open, has no such timer. A block made in
+  // another tab or on a phone counts there when the reader comes back to the
+  // tab or opens Organize again.
+  useEffect(() => {
+    if (!CHANNEL_BLOCK_READS.length || !session?.user?.id || fixtureDemo || view !== "hub") return undefined;
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      void refreshRef.current(undefined, CHANNEL_BLOCK_READS).catch(() => { /* swallow-ok: the next projection keeps the failed read visible */ });
+    };
+    // Opened from another page of the site: a list settled there can be older than
+    // a block made elsewhere meanwhile. The first opening asks by itself.
+    if (["loaded", "error"].includes(memberLoaderRef.current?.inspect().get(CHANNEL_BLOCK_READS[0])?.status)) back();
+    return onChannelReturn(back);
   }, [session?.user?.id, fixtureDemo, view]);
 
   // A successful MFA verify can replace the session token (aal1 -> aal2).
@@ -4402,6 +5626,7 @@ export function MemberApp() {
   // saved copy was stale — for a change that alters nothing about the queue.
   const trRef = useRef(tr);
   trRef.current = tr;
+  useEffect(() => onPracticeWrite(() => setPracticeNotice(trRef.current("rpcError.sharedDemoPracticeOnly"))), [setPracticeNotice]);
 
   useEffect(() => {
     if (!hasAppBackend || demoActive) return undefined;
@@ -4471,9 +5696,8 @@ export function MemberApp() {
       }
       // The retired preview host adopts only a seeded persona. Any other
       // restored session is cleared from this browser and never published,
-      // so the retirement screen shows and no session-keyed effect runs
-      // (BUG-UG-REMOVE-RETIRED-PREVIEW-INVITATION-20261020).
-      if (demo && retiredHostRefusesSession(authData.session, window.location.hostname)) {
+      // so the retirement screen shows and no session-keyed effect runs.
+      if (demoRef.current && retiredHostRefusesSession(authData.session, window.location.hostname)) {
         refuseRetiredHostSession(authData.session);
         return;
       }
@@ -4549,7 +5773,7 @@ export function MemberApp() {
       }
       // Same refusal for a session that arrives through the listener (a late
       // INITIAL_SESSION, a refresh, a cross-tab login) on the retired host.
-      if (nextSession && demo && retiredHostRefusesSession(nextSession, window.location.hostname)) {
+      if (nextSession && demoRef.current && retiredHostRefusesSession(nextSession, window.location.hostname)) {
         refuseRetiredHostSession(nextSession);
         return;
       }
@@ -4571,6 +5795,13 @@ export function MemberApp() {
           sessionLineage: sessionIDFromAccessToken(previousSession.access_token),
           readActiveSessionLineage: () => appAuthStorageSessionLineage(appAuthStorageKey),
         });
+        // Expiry alone keeps the browser mark. A replacement or a confirmed
+        // departure during sign-out also cleans the former account's keys.
+        forgetVisitPayMarks(previousSession.user.id);
+        const signingOutHere = Array.from(payDepartures.current).some((departure) => departure.isCurrent());
+        if (nextSession || (signingOutHere && appAuthSessionIsClosed(previousSession))) {
+          void clearDepartedPayMarks(previousSession.user.id, appAuthStorageKey, authStorageAdapter);
+        }
       }
       // Union Ground: the same member's token dropping from aal2 to aal1 (a
       // factor removed on another device, a downgraded refresh) closes the
@@ -4585,7 +5816,10 @@ export function MemberApp() {
       sessionRef.current = nextSession;
       // A distinct login by the same user gets a new generation too. Ordinary
       // token refreshes and repeated notifications of the same login retain it.
-      beginSessionGeneration(nextSession?.user?.id ?? null, { newSignIn });
+      const preserveDemoWritePractice = sampleHatTransitioningRef.current
+        && isSamplePersonaEmail(previousSession?.user?.email)
+        && isSamplePersonaEmail(nextSession?.user?.email);
+      beginSessionGeneration(nextSession?.user?.id ?? null, { newSignIn, preserveDemoWritePractice });
       setSession(nextSession);
       setAuthRestorePending(false);
       if (!nextSession) setLoading(false);
@@ -4611,6 +5845,10 @@ export function MemberApp() {
         return;
       }
       authRevisionRef.current += 1;
+      forgetVisitPayMarks(current?.user?.id ?? null);
+      if (explicit || appAuthStorageSessionLineage(appAuthStorageKey)) {
+        void clearDepartedPayMarks(current.user.id, appAuthStorageKey, authStorageAdapter);
+      }
       void forgetDepartedMemberDevice(outboxStoreRef.current, current?.user?.id ?? null, {
         sessionGeneration: guardRef.current.generation,
         sessionLineage: sessionIDFromAccessToken(current?.access_token),
@@ -4644,7 +5882,7 @@ export function MemberApp() {
       return;
     }
     if (sampleHatTransitioning) return;
-    const restored = samplePersonas().find((persona) => persona.email === session.user?.email);
+    const restored = samplePersonaForEmail(session.user?.email);
     if (restored && restored.hat !== selectedStaffHatRef.current) setSelectedStaffHat(restored.hat);
   }, [sampleLive, session, sampleHatTransitioning, deletionHold, setSelectedStaffHat, authRestorePending]);
 
@@ -4788,7 +6026,7 @@ export function MemberApp() {
       && activeSession?.user?.id === session.user.id) {
       loaderFor(activeSession).retryFailedResources(MEMBER_GUIDE_RESOURCES);
     }
-  }, [assistantOpen, demoActive, loaderFor, session?.user?.id]);
+  }, [assistantOpen, demoActive, loaderFor, session?.user?.id, sessionRestricted]);
 
   useEffect(() => {
     if (!assistantOpen || demoActive || !session?.user?.id || data?.member?.id !== session?.user?.id) return;
@@ -4802,7 +6040,7 @@ export function MemberApp() {
     if (!sampleLive || !sampleHatTransitioning || loading) return;
     const desiredEmail = sampleHatDesiredEmailRef.current;
     if (sampleHatSettledSequence !== sampleHatDesiredSequenceRef.current) return;
-    if (!desiredEmail || session?.user?.email !== desiredEmail) return;
+    if (!desiredEmail || samplePersonaForEmail(session?.user?.email)?.email !== desiredEmail) return;
     // Keep the independent transition gate raised until this exact account's
     // data has replaced the previous persona's rows. A load failure may clear
     // the gate too, so the existing translated error screen remains reachable.
@@ -4899,6 +6137,11 @@ export function MemberApp() {
       // tested without a session and a render. It reports discarded work ahead
       // of applied work, and never reports `halted` — see the comment there.
       const passNotice = replayNotice(result);
+      if (result.failed.length > 0) {
+        const lines = replayFailureLines(result, passNotice, trRef.current);
+        setReplayWarnings((current) => [...new Set([...current, ...lines])]);
+        return;
+      }
       if (passNotice) setNotice(trRef.current(...passNotice));
     })().catch(() => { /* replay is best-effort; the queue is still intact */ })
       .finally(() => { replayBusyRef.current = false; });
@@ -4910,9 +6153,20 @@ export function MemberApp() {
   // popstate listener that consumes it; the pairing effect below owns pushing
   // and unwinding the history entry.
   const compassSentinelRef = useRef(false);
+  // Only this mounted workspace may restore a Compass entry it created.
+  const [compassHistoryOwner] = useState(() => Math.random().toString(36));
   // Phone: opening a citation closes the takeover, and the next Back
   // reopens Compass on the same conversation .
   const compassResumeRef = useRef(false);
+  // What a history entry for the page on view keeps when a My work row opened it.
+  const ownWorkEntryRef = useRef({});
+  // A member who also holds a desk puts its hat on by opening its page (Back
+  // below, and the route gate): that ends what was typed under the Member hat.
+  const wearsDeskHat = useCallback((nextView) => {
+    const account = dataRef.current;
+    return !demo && Boolean(account) && !account.rolesUnknown && selectedStaffHatRef.current === "member"
+      && STAFF_PLANES.some((plane) => plane.view === nextView && (account.roles || []).includes(plane.key));
+  }, [demo]);
   useEffect(() => {
     const onPopState = () => {
       // Union Ground's fixture demo lives in the ?demo=1 query, so Back or
@@ -4938,12 +6192,20 @@ export function MemberApp() {
         landSignedOutAtRoot();
         return;
       }
-      if (!allowWorkspaceNavigation(window.location.pathname + window.location.search + window.location.hash)) {
+      // Agreed: go to the entry this step was for. The held page is put back on
+      // top of it below, so that is one step back for Back and Forward alike.
+      const retry = () => new Promise((resolve) => {
+        window.addEventListener("popstate", resolve, { once: true });
+        window.setTimeout(resolve, 1000);
+        window.history.back();
+      });
+      if (!allowWorkspaceNavigation(window.location.pathname + window.location.search + window.location.hash, { scopeChange: wearsDeskHat(viewFromPath()), retry })) {
         // Like the existing destructive-operation hold below, cancel traversal
         // before React unmounts the editor, restoring its current history entry.
-        window.history.pushState({}, "", currentRouteHref.current);
+        window.history.pushState(ownWorkEntryRef.current, "", currentRouteHref.current);
         return;
       }
+      navigationCounter.current += 1;
       const nextView = viewFromPath();
       if (nextView !== "hub" && deviceParityValue("session.destructiveHold") === true) {
         // popstate fires after the browser has already traversed. Restore the
@@ -4961,10 +6223,17 @@ export function MemberApp() {
       }
       const currentData = dataRef.current;
       let currentHat = selectedStaffHatRef.current;
-      // Back or Forward onto a plane the account holds is its entrance, the
-      // same owner ruling (2026-09-25) the gate effect applies to a direct
+      // History may move while the new demo persona is still
+      // opening. Keep that route behind the loading gate; the route effect
+      // checks it once the matching persona's roles have committed.
+      const personaOpening = sampleHatTransitioningRef.current;
+      sampleHatHistoryRouteRef.current = personaOpening
+        ? window.location.pathname + window.location.search + window.location.hash
+        : null;
+      // Back or Forward onto a plane the account holds is its entrance, the same rule the gate
+      // effect applies to a direct
       // open: wear that hat instead of refusing it under the Member hat.
-      if (currentData && !currentData.rolesUnknown && !demo && currentHat === "member") {
+      if (!personaOpening && currentData && !currentData.rolesUnknown && !demo && currentHat === "member") {
         const roleDesk = STAFF_PLANES.find((plane) => plane.view === nextView && holdsHat(currentData.roles || [], plane.key));
         if (roleDesk) {
           selectedStaffHatRef.current = roleDesk.key;
@@ -4972,9 +6241,15 @@ export function MemberApp() {
           currentHat = roleDesk.key;
         }
       }
+      // Back or Forward to a page a My work row opened shows it again, for the
+      // same person, organization and hat; anything else follows the hat rules.
+      const ownWork = OWN_WORK_VIEWS.has(nextView) && currentData
+        && window.history.state?.sgMyWork === ownWorkScope(currentData.member, currentHat)
+        ? { view: nextView, myWork: window.history.state.sgMyWork } : null;
       if (
-        currentData
+        !personaOpening && currentData
         && !currentData.rolesUnknown
+        && !ownWork
         && !explicitHatAllowsView(currentHat, nextView, fixtureDemo, currentData.roles || [], !railShell, window.location.pathname + window.location.search)
       ) {
         const staffHatAuthorized = currentHat !== "member"
@@ -4982,14 +6257,16 @@ export function MemberApp() {
         const selectedPlane = staffHatAuthorized
           ? STAFF_PLANES.find((plane) => plane.key === currentHat)
           : null;
-        const targetView = selectedPlane?.view ?? "today";
-        const targetPath = selectedPlane?.path ?? "/m";
+        const officeRole = selectedChapterOfficeRole(currentData.roles || [], currentHat);
+        const targetView = selectedPlane?.view ?? (officeRole ? "hub" : "today");
+        const targetPath = selectedPlane?.path ?? (officeRole ? "/m/organize/record" : "/m");
         const refusedPath = window.location.pathname;
         const refusedDesk = deskForRefusedRoute(nextView, currentData.roles || [], fixtureDemo, refusedPath);
         pendingDeskRouteRef.current = refusedDesk && nextView !== "today"
           ? { hat: refusedDesk, view: nextView, href: refusedPath + window.location.search + window.location.hash, at: Date.now() }
           : null;
         window.history.replaceState({}, "", refusedRouteHref(targetPath, demo));
+        if (demo && refusedDesk && nextView !== "today") setHatAsk({ id: Date.now(), hat: refusedDesk, page: window.location.pathname + window.location.search + window.location.hash });
         clearDemoChapterSelection(false);
         const staffFallbackNotice = staffDeepLinkFallbackNoticeRef.current;
         staffDeepLinkFallbackNoticeRef.current = false;
@@ -5014,8 +6291,12 @@ export function MemberApp() {
       // on the pre-navigation URL and the view must follow it — an early
       // return here would strand the view on the newer screen while the URL
       // shows the older one.
-      if (compassResumeRef.current && !compassSentinelRef.current) {
+      const entry = window.history.state;
+      const restoresCompass = !railShell && !embedPhone
+        && entry?.sgCompass === window.location.href && entry.sgCompassOwner === compassHistoryOwner;
+      if ((compassResumeRef.current && !compassSentinelRef.current) || restoresCompass) {
         compassResumeRef.current = false;
+        compassSentinelRef.current = restoresCompass;
         setAssistantOpen(true);
       } else if (compassSentinelRef.current) {
         compassSentinelRef.current = false;
@@ -5023,11 +6304,13 @@ export function MemberApp() {
         setAssistantDraft("");
       }
       clearDemoChapterSelection(false);
+      setMobileHomePanel(nextView === "today" && entry?.sgMobileHomePanel === "features" ? "features" : "home");
       setView(nextView);      setRouteLocation(window.location.pathname + window.location.search + window.location.hash);
       // Back/forward must not re-consume a search deep-link: without this, a
       // Forward return to the target view remounts it with the old payload
-      // and re-opens the item (and re-fires its mark-read).
-      setSearchFocus(null);
+      // and re-opens the item (and re-fires its mark-read). A My work page
+      // names no item, so there is nothing to consume twice.
+      setSearchFocus(ownWork);
       // Back/forward moves the companion phone too — the mirror otherwise
       // covers only explicit navigate() calls, and a back gesture would
       // strand the phone on the abandoned screen. (Null ref inside the embed
@@ -5037,7 +6320,7 @@ export function MemberApp() {
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [clearDemoChapterSelection, demo, fixtureDemo, embedPhone, landSignedOutAtRoot, railShell, setAssistantDraft, setAssistantOpen, setNotice, setSearchFocus, setSelectedStaffHat]);
+  }, [clearDemoChapterSelection, compassHistoryOwner, demo, fixtureDemo, embedPhone, landSignedOutAtRoot, railShell, setActivePlan, setAssistantDraft, setAssistantOpen, setGuideOpen, setNotice, setNotificationsOpen, setProfileOpen, setSearchFocus, setSelectedStaffHat, setTourOpen, testPreview, wearsDeskHat]);
 
   // Compass back-to-close, half two: on phone-sized screens the sheet owns
   // the whole viewport, so opening it pushes one history sentinel; the
@@ -5046,29 +6329,30 @@ export function MemberApp() {
   // replaceState instead of consuming it with history.back(): back() is
   // asynchronous, and its queued traversal can rewind a navigation (or, in
   // tests, the next mounted app) that raced in behind it. A spent sentinel
-  // costs one inert back press later — same URL, same view — and is reused
-  // by the next open, so entries never accumulate. Rail shells skip all of
-  // it: the Compass panel sits beside the page there, and in-page navigation
-  // while it stays open would strand a sentinel mid-stack.
+  // can cost one inert Back press if the visitor immediately uses Back. A
+  // later route can take its place before it gets stranded in history. Rail
+  // shells skip the sentinel: Compass sits beside the page there.
   useEffect(() => {
     // The embed skips the sentinel entirely: an iframe's pushState lands in
     // the TOP-LEVEL browser history, so a framed phone Compass would turn
     // the outer page's back button into "close the phone's sheet".
     if (assistantOpen && !compassSentinelRef.current && !railShell && !embedPhone) {
       compassSentinelRef.current = true;
-      if (window.history.state?.sgCompassSpent) {
-        window.history.replaceState({ sgCompass: true }, "", window.location.href);
-      } else if (!window.history.state?.sgCompass) {
-        window.history.pushState({ sgCompass: true }, "", window.location.href);
+      const href = window.location.href;
+      const entry = { ...ownWorkEntryRef.current, sgCompass: href, sgCompassOwner: compassHistoryOwner };
+      if (window.history.state?.sgCompassSpent === href || window.history.state?.sgCompass === href) {
+        window.history.replaceState(entry, "", href);
+      } else {
+        window.history.pushState(entry, "", href);
       }
     }
     if (!assistantOpen && compassSentinelRef.current) {
       compassSentinelRef.current = false;
       if (window.history.state?.sgCompass) {
-        window.history.replaceState({ sgCompassSpent: true }, "", window.location.href);
+        window.history.replaceState({ ...ownWorkEntryRef.current, sgCompassSpent: window.history.state.sgCompass }, "", window.location.href);
       }
     }
-  }, [assistantOpen, railShell, embedPhone]);
+  }, [assistantOpen, compassHistoryOwner, railShell, embedPhone]);
 
   // Embedded companion: follow the outer desktop shell's navigation — every
   // routed screen, staff planes and the Tasks tool included, so the phone
@@ -5259,7 +6543,7 @@ export function MemberApp() {
       }
       // The same demo rider navigate() applies: a MEMBER tap inside the
       // companion phone must not strip ?demo=1 from the outer URL either
-      // (sol F6 on 89660c497) — staff routes carried it, member routes
+      // — staff routes carried it, member routes
       // pushed bare, and a copy/reload of the outer tab then left the demo.
       window.history.pushState({}, "", target);
       clearDemoChapterSelection(false);
@@ -5313,20 +6597,23 @@ export function MemberApp() {
     }
   }, [demoActive, data, embedPhone]);
 
+  // Returns the exact projection it publishes, so Messages can tell its own
+  // echoed update from a fresh loader read.
   const handlePeerContactChange = useCallback((value) => {
     const peerContact = sanitizePeerContactProjection(value);
-    if (!peerContact) return;
+    if (!peerContact) return null;
     setData((current) => current ? { ...current, peerContact } : current);
     peerContactDataRef.current = peerContact;
     const target = embedPhone
       ? (window.parent !== window ? window.parent : null)
       : companionRef.current?.contentWindow;
-    if (!target) return;
+    if (!target) return peerContact;
     try {
       target.postMessage({ type: embedPhone ? PEER_CONTACT_UP : PEER_CONTACT_DOWN, peerContact }, window.location.origin);
     } catch {
       // The validator guarantees a bounded structured-clone-safe projection.
     }
+    return peerContact;
   }, [embedPhone]);
 
   // Staff route gate (: work coordination is a
@@ -5395,11 +6682,50 @@ export function MemberApp() {
     },
   }), []);
   const stewardGuideApi = useMemo(() => withStaffGuideActions(scopedStewardApi, "steward", staffGuideHooks), [staffGuideHooks, scopedStewardApi]);
-  const coordinatorGuideApi = useMemo(() => withStaffGuideActions(coordinatorApi, "coordinator", staffGuideHooks), [coordinatorApi, staffGuideHooks]);
+  // A shared persona's case writes and viewed_case records stay on
+  // this page too (caseDeskPracticeWrites), as on the Case Board.
+  const practiceStewardApi = useMemo(() => sharedPersonaSession ? {
+    ...caseDeskPracticeWrites(stewardGuideApi),
+    // EvidenceUpload runs locally in its practice context. Keep the live
+    // archive writers out of this shared persona's document panel.
+    canWriteCaseFiles: async () => true,
+    removeCaseFile: null,
+    listArchivedCaseFiles: null,
+    restoreCaseFile: null,
+    reply: async (id, body) => practicePrivateReply(id, body, "steward"),
+    practiceMessageAction: (kind, message, action, body) => practiceMessageAction(kind, message, action, body, "steward"),
+    // A shared demo persona's archive stays on this page.
+    setArchived: async (messageId, archived) => ({ messageId, state: archived ? "archived" : "restored", practice: true }),
+    schedule: async (id, body) => practicePrivateReply(id, body, "steward"),
+    sendResource: async (id, _resource, body) => practicePrivateReply(id, body || tr("inbox.sharedResource"), "steward"),
+  } : stewardGuideApi, [sharedPersonaSession, stewardGuideApi, practicePrivateReply, practiceMessageAction, tr]);
+  // Under the steward hat, Home's next-deadline card counts down to the
+  // next step deadline on the cases this steward handles (the desk's caseload).
+  const stewardDeadlines = useStewardDeadlineCases((fixtureDemo ? demoStewardApi : practiceStewardApi)?.loadDesk,
+    selectedStaffHatAuthorized && selectedStaffHat === "steward" && !sessionRestricted,
+    `${session?.user?.id ?? "demo"}:${currentOrganizationId ?? ""}`, `${homeReadAttempt}:${homeArrival}`);
+  const coordinatorGuideApi = useMemo(() => {
+    const guided = withStaffGuideActions(coordinatorApi, "coordinator", staffGuideHooks);
+    // A shared persona's case writes stay on this page.
+    return sharedPersonaSession ? caseDeskPracticeWrites(guided) : guided;
+  }, [coordinatorApi, sharedPersonaSession, staffGuideHooks]);
+  // The Week or Year the figures were on, for the desk that opens after a re-read.
+  const advisorRereadUnitRef = useRef(null);
   const advisorDeskApi = useMemo(() => ({
     ...advisorApi,
     loadDesk: (options) => deskPrefetchRef.current.take(`advisor:${options?.overviewOnly ? "overview" : "full"}:${deskScopeRef.current}`,
-      () => advisorApi.loadDesk(options)),
+      () => advisorApi.loadDesk(options), { deadlineMs: SHELL_LOAD_DEADLINE_MS }),
+    rereadUnit: advisorRereadUnitRef,
+    refreshMemberships: (unit = null) => {
+      // A chapter switch in this window already reads everything again.
+      if (chapterTransitionRef.current?.operation.isCurrent()) return;
+      advisorRereadUnitRef.current = unit;
+      const before = dataRef.current?.member?.chapterId;
+      void refreshRef.current(sessionRef.current, null, { resetScope: true })
+        .catch(() => { /* swallow-ok: background scope resync */ })
+        // No desk opens for another chapter, so the next one starts on Month.
+        .finally(() => { if (viewRef.current !== "advisor" || dataRef.current?.member?.chapterId === before) advisorRereadUnitRef.current = null; });
+    },
   }), [advisorApi, deskPrefetchRef]);
   const takeNextActions = useCallback((hat, read) => deskPrefetchRef.current.take(`next:${hat}:${deskScopeRef.current}`, read), [deskPrefetchRef]);
   // A started read belongs to the visit that started it: any
@@ -5426,9 +6752,12 @@ export function MemberApp() {
     if (view === "coordinator") {
       const kpisOnly = coordinatorKpisOnly(section, window.location.search);
       const deskLang = coordinatorLangRef.current;
-      prefetch.start(`coordinator:${kpisOnly ? "kpis" : "full"}:${scope}:${deskLang}`, () => (kpisOnly
-        ? loadCoordinatorDesk(supabase, deskLang, { kpisOnly: true })
-        : loadCoordinatorDesk(supabase, deskLang)));
+      const kind = kpisOnly ? "kpis" : "cases";
+      prefetch.start(`coordinator:${kind}:${scope}:${deskLang}`,
+        () => loadCoordinatorDesk(supabase, deskLang, kpisOnly ? { kpisOnly: true } : { casesOnly: true }));
+      if (!kpisOnly) {
+        prefetch.start(`coordinator:desk-kpis:${scope}`, () => loadCoordinatorDesk(supabase, deskLang, { kpisOnly: true }));
+      }
       if (section === "overview" && activeSession.access_token) {
         prefetch.start(`next:coordinator:${scope}`, () => readNextActions(createCapturedAppSessionRpcClient({ access_token: activeSession.access_token }), "coordinator"));
       }
@@ -5461,9 +6790,23 @@ export function MemberApp() {
   const compassCitationOpen = Boolean(
     searchFocus?.compassSource
     && searchFocus.view === view
-    && (view === "rights" || view === "clauses"),
+    && view === "rights",
   );
+  // A case, form or vote row in My work's "Also needs you" opens the person's
+  // own page the same way: the worn hat stays, and no desk list, permission or
+  // typed-address rule changes. Another person, organization or hat ends it.
+  const ownWorkOpen = Boolean(
+    searchFocus?.myWork
+    && searchFocus.view === view
+    && OWN_WORK_VIEWS.has(view)
+    && searchFocus.myWork === ownWorkScope(data?.member, selectedStaffHat),
+  );
+  ownWorkEntryRef.current = ownWorkOpen ? { sgMyWork: searchFocus.myWork } : {};
+  const canOpenFromWork = ownWorkOpen
+    ? (key, path) => explicitHatAllowsView(selectedStaffHat, key, fixtureDemo, data?.roles || [], !railShell, path)
+    : null;
   const selectedHatAllowsView = compassCitationOpen
+    || ownWorkOpen
     || (!view && unknownAppPath(window.location.pathname))
     || explicitHatAllowsView(selectedStaffHat, view, fixtureDemo, data?.roles || [], !railShell, routeLocation);
   // Keep a refused direct address explained until dismissal or navigation.
@@ -5495,24 +6838,31 @@ export function MemberApp() {
   const authoringHatsKey = !demo && selectedStaffHat === "member" && data && !data.rolesUnknown
     ? heldAuthoringHats(data.roles || [], view, data.member?.organizationRoles || data.roles || []).join(" ")
     : "";
+  // "Act as ... here": the page stays, the worn hat changes, so unsaved work
+  // kept under the present hat is asked about first.
+  const wearHatHere = useCallback((hat) => {
+    const wear = () => {
+      selectedStaffHatRef.current = hat;
+      setSelectedStaffHat(hat);
+    };
+    if (allowWorkspaceNavigation(window.location.pathname + window.location.search, { scopeChange: true, retry: wear })) wear();
+  }, [setSelectedStaffHat]);
   const staffAuthoring = useMemo(() => {
     const hats = authoringHatsKey ? authoringHatsKey.split(" ") : [];
     return {
       hats,
       wearHat: hats.length ? (hat) => {
-        if (!hats.includes(hat)) return;
-        selectedStaffHatRef.current = hat;
-        setSelectedStaffHat(hat);
+        if (hats.includes(hat)) wearHatHere(hat);
       } : null,
     };
-  }, [authoringHatsKey, setSelectedStaffHat]);
-  // REQ-UG-OFFICER-NOTICES-WITH-READ-RECEIPTS-20261030: a steward,
+  }, [authoringHatsKey, wearHatHere]);
+  // A steward,
   // admin or president hat posts notices from the Announcements tab; under
   // Member, an account holding one of those roles is offered to act in it.
-  const noticeHatWorn = !fixtureDemo && Boolean(session && data) && selectedStaffHatAuthorized && NOTICE_HATS.includes(selectedStaffHat);
+  const noticeHatWorn = !fixtureDemo && Boolean(session && data) && selectedStaffHatAuthorized && (NOTICE_HATS.includes(selectedStaffHat) || coordinatorNotices);
   const noticeHatsHeld = !demo && selectedStaffHat === "member" ? staffAuthoring.hats.filter((hat) => NOTICE_HATS.includes(hat)) : [];
   const noticeDesk = noticeHatWorn
-    ? <OfficerNoticeDesk key={`${session.user.id}:${selectedStaffHat}:${data.member?.chapterId}`} api={noticeApi} canPostOrganization={noticeCanPostOrganization} onNotice={setNotice} />
+    ? <OfficerNoticeDesk key={`${session.user.id}:${selectedStaffHat}:${data.member?.chapterId}`} api={noticeApi} canPostOrganization={noticeCanPostOrganization} canPostGroups={noticeCanPostOrganization || selectedStaffHat === "regional_rep"} onNotice={setNotice} />
     : noticeHatsHeld.length ? <OfficerNoticeHint hats={noticeHatsHeld} onWear={staffAuthoring.wearHat} /> : null;
 
   // OPS-UG-ANALYTICS-READ-SIDE-SHIPPED-BUT-NOTHING-IN-PRODUCTION-WRITES-ORGANIZATION-ENGAGEMENT-EVENTS-20260921
@@ -5534,7 +6884,30 @@ export function MemberApp() {
     pageViewRecorder.view(routeLocation, { hat: selectedStaffHat, organizationId: data.member.organizationId });
   }, [data?.member?.organizationId, data?.member?.membershipStatus, demo, demoActive, sampleLive, pageViewRecorder, routeLocation, selectedStaffHat, session]);
 
-  // BUG-UG-SAMPLE-COORDINATOR-SURVEY-NAVIGATION-LANDS-ON-HOME-20261019:
+  const reportScope = JSON.stringify([shellUserId, memberSessionLineage, currentOrganizationId, sessionRestricted, demoActive]);
+  const trailScopeRef = useRef(null);
+  trailScopeRef.current = nextTrailScope(trailScopeRef.current, JSON.stringify([shellUserId, memberSessionLineage, demoActive]),
+    [knownOrganization(currentOrganizationId, Boolean(data?.member) && !data.rolesUnknown), sessionRestricted]);
+  const trailScope = trailScopeRef.current.id;
+  // The signed-in page now on view, by its page id, for the in-memory
+  // action trail; and the signed-in client that may send an error report.
+  // Reports go only while capture is on, which nothing turns on before the
+  // privacy release (src/lib/troubleshootingCapture.js). Fixture demos send none.
+  useLayoutEffect(() => {
+    if (!memberOperation.userId || !memberOperation.sessionLineage || demoActive || (demo && !sampleLive)) {
+      troubleshootingTrail.reset();
+      return;
+    }
+    return bindTroubleshootingLogin({
+      operation: memberOperation, current: () => sessionRef.current,
+      writer: composingWriter, capture: createCapturedAppSessionRpcClient,
+    });
+  }, [trailScope, memberOperation, composingWriter, demo, demoActive, sampleLive]);
+  useLayoutEffect(() => {
+    if (!session) return;
+    notePage(webPageId(pageExplainerFor(String(routeLocation || "").split(/[?#]/)[0], selectedStaffHat || "member")));
+  }, [trailScope, memberOperation, demo, sampleLive, routeLocation, selectedStaffHat, session]);
+
   // Only fixture demos bypass role checks; SAMPLE uses its live role projection.
   // A degraded roles read publishes `rolesUnknown` with no roles, so the worn
   // hat cannot be confirmed for this route. The gates below hold the URL and
@@ -5566,12 +6939,14 @@ export function MemberApp() {
   // Member only after the role projection is known; an unavailable role read
   // remains unknown and never becomes proof that the role was revoked.
   useEffect(() => {
+    if (sampleHatTransitioningRef.current) return;
     if (selectedStaffHat === "member" || fixtureDemo || !data || data.rolesUnknown) return;
     if (holdsHat(data.roles || [], selectedStaffHat)) return;
     setSelectedStaffHat("member");
-  }, [data, fixtureDemo, selectedStaffHat, setSelectedStaffHat]);
+  }, [data, fixtureDemo, sampleHatTransitioning, selectedStaffHat, setSelectedStaffHat]);
 
   useEffect(() => {
+    if (sampleHatTransitioningRef.current) return;
     if (!data) return; // roles are unknown until the snapshot lands
     // A degraded roles READ is not a role-less member:
     // the per-role render gates already keep the protected content unmounted,
@@ -5584,7 +6959,9 @@ export function MemberApp() {
     const liveUserId = sessionRef.current?.user?.id ?? null;
     if (restoredHatOwner && liveUserId) {
       actingHatOwnerRef.current = null;
-      if (restoredHatOwner !== liveUserId && selectedStaffHat !== "member") {
+      // A SAMPLE persona session's hat is its persona's, set when the session
+      // is restored; a hat another account left in this tab never applies to it.
+      if (restoredHatOwner !== liveUserId && selectedStaffHat !== "member" && !personaRouting) {
         selectedStaffHatRef.current = "member";
         setSelectedStaffHat("member");
         return;
@@ -5592,6 +6969,11 @@ export function MemberApp() {
     }
     const entryRoute = entryRouteRef.current;
     entryRouteRef.current = null;
+    // Ledger 1647 follow-up: a history entry chosen during a persona switch
+    // is explicit navigation. Explain its deferred refusal even though the
+    // gate last ran under the departed hat. Consume only this exact entry.
+    const deferredHistory = sampleHatHistoryRouteRef.current === window.location.pathname + window.location.search + window.location.hash;
+    sampleHatHistoryRouteRef.current = null;
     if (selectedHatAllowsView) {
       lastGatedStaffHatRef.current = selectedStaffHat;
       return;
@@ -5636,13 +7018,32 @@ export function MemberApp() {
     lastGatedStaffHatRef.current = selectedStaffHat;
     const refusedPath = window.location.pathname;
     const refusedDesk = deskForRefusedRoute(view, data.roles || [], fixtureDemo, refusedPath);
-    pendingDeskRouteRef.current = refusedDesk && view !== "today"
-      ? { hat: refusedDesk, view, href: refusedPath + window.location.search + window.location.hash, at: Date.now() }
+    // Tooling ledger 1174: switchHat publishes the new hat before its page
+    // lands, and by then the address is already the destination's. That
+    // interim refusal is a switch, not a refused link: remembering it would
+    // send a later switch back to the old desk's view at the new desk's
+    // address (Advisor, then Steward, ended on /m/advisor). A hat change at
+    // boot is not a switch, so a refused deep link is still remembered.
+    const switchInterim = hatChanged && hatSwitchTargetRef.current === selectedStaffHat && !deferredHistory;
+    if (hatChanged) hatSwitchTargetRef.current = null;
+    // The route handler may already have refused this view and repaired the
+    // address; this gate then reads the repaired address. Keep the address the
+    // handler remembered for the same view and desk, or a switch to that desk
+    // would reopen the page at the old desk's address.
+    const remembered = pendingDeskRouteRef.current;
+    pendingDeskRouteRef.current = refusedDesk && view !== "today" && !switchInterim
+      ? (remembered?.view === view && remembered?.hat === refusedDesk
+        ? { ...remembered, at: Date.now() }
+        : { hat: refusedDesk, view, href: refusedPath + window.location.search + window.location.hash, at: Date.now() })
       : null;
     window.history.replaceState({}, "", refusedRouteHref(targetPath, demo));
+    // #12674: switchHat publishes the new hat before its page lands;
+    // that interim refusal is a switch, not a refused link, so no ask (the
+    // toast below skips it the same way).
+    if (demo && refusedDesk && view !== "today" && (!hatChanged || deferredHistory)) setHatAsk({ id: Date.now(), hat: refusedDesk, page: window.location.pathname + window.location.search + window.location.hash });
     const staffFallbackNotice = staffDeepLinkFallbackNoticeRef.current;
     staffDeepLinkFallbackNoticeRef.current = false;
-    if (shouldAnnounceHatRouteRefusal(view) && !hatChanged) {
+    if (shouldAnnounceHatRouteRefusal(view) && (!hatChanged || deferredHistory)) {
       const refusedNotice = hatRouteRefusedNotice(tr, selectedStaffHat, targetPath, staffFallbackNotice, railShell, { view, roles: data.roles || [], demo, path: refusedPath });
       if (refusedNotice) {
         if (demo) setNotice(refusedNotice);
@@ -5655,7 +7056,7 @@ export function MemberApp() {
     const switchWaiting = sampleHatTransitioningRef.current;
     setSampleHatFocusView((pending) => sampleHatFocusAfterGate(pending, targetView, switchWaiting));
     setView(targetView);    setRouteLocation(window.location.pathname + window.location.search + window.location.hash);
-  }, [view, data, demo, fixtureDemo, personaRouting, railShell, selectedHatAllowsView, selectedStaffHat, selectedStaffHatAuthorized, setNotice, setSelectedStaffHat, tr]);
+  }, [view, data, demo, fixtureDemo, personaRouting, railShell, sampleHatTransitioning, selectedHatAllowsView, selectedStaffHat, selectedStaffHatAuthorized, setNotice, setSelectedStaffHat, tr]);
 
   // Keep the worn hat for this tab's session once the live roles confirm it,
   // so the next typed address or reload starts in it. A revoked or unknown
@@ -5669,14 +7070,12 @@ export function MemberApp() {
   }, [data, personaRouting, selectedStaffHat, sessionUserId]);
 
   // Whether anyone could read this member's Chapter steward message,
-  // per member, chapter and organization. Read only when the guide could name
-  // a steward, Home's Find my steward card lists one  or Messages is
-  // open, so it stays out of the cold boot.
+  // per member, chapter and organization. Every page using the loaded roster
+  // needs the answer, even when it lists nobody but the viewer: a steward
+  // outside that list can still cover this member.
   const liveStewardMessageAvailable = useStewardMessageAvailability({
     skip: demoActive,
-    needed: view === "messages"
-      || (view === "today" && stewardsForViewer(data?.chapterStewards, data?.member?.id ?? null).others.length > 0)
-      || guideSteward(data?.chapterStewards, data?.member?.id ?? null) !== null,
+    needed: view === "messages" || Boolean(data?.member?.chapterId && data.chapterStewardsLoaded),
     refreshKey: memberDataCommits,
     assuranceKey: session?.access_token ?? null,
     sessionUserId,
@@ -5691,6 +7090,14 @@ export function MemberApp() {
   const stewardMessageAvailable = demoActive
     ? (typeof data?.stewardMessageAvailable === "boolean" ? data.stewardMessageAvailable : null)
     : liveStewardMessageAvailable;
+  // Which union each conversation with the Stewards belongs to. The
+  // fixture demo may carry the memberships for a proof.
+  const liveMemberUnions = useMemberUnions({
+    client: supabase, userId: data?.member?.id ?? null, organizationId: data?.member?.organizationId ?? null,
+    conversations: data?.conversations, forFormArchive: view === "forms", forMessages: view === "messages",
+    skip: demoActive || !["messages", "voting", "forms"].includes(view),
+  });
+  const memberUnions = demoActive ? data?.memberUnions ?? null : liveMemberUnions.unions;
 
   // Assurance level (PR6). A member with a verified TOTP factor signs in at
   // aal1; the second factor raises them to aal2. Which members that applies to
@@ -5882,7 +7289,7 @@ export function MemberApp() {
         const resource = event.table === "chapter_task_dependencies"
           ? "rpc:list_chapter_task_dependencies" : `table:${event.table}`;
         memberLoaderRef.current?.noteLive(resource, event.record || event.oldRecord, {
-          deleted: event.operation === "DELETE" || Boolean(event.record?.deleted_at),
+          deleted: event.operation === "DELETE" || Boolean(event.record?.deleted_at || event.record?.archived_at),
           authoritative: true,
         });
         guard.noteRealtimeBoardEvent(event);
@@ -6008,9 +7415,14 @@ export function MemberApp() {
       ? Object.keys(viewLoaders)
       : [...new Set([
         ...warmRoles.split(",").filter((role) => Object.hasOwn(viewLoaders, role)),
-        "messages", "numbers", "cases", "rights", "search",
+        "today", "messages", "numbers", "cases", "rights", "search",
       ])];
-    const warm = () => { for (const key of keys) viewLoaders[key]().catch(() => {}); };
+    // The motion set's chunk rides the same warm-up (src/lib/useViewMotion.js).
+    const warm = () => {
+      for (const key of keys) viewLoaders[key]().then((view) => view.warmCasePanels?.()).catch(() => {});
+      for (const part of [OfficerNoticeDesk, OfficerNoticeHint, ConnectedReminders, PersonalReminders]) void part.preload();
+      void warmViewMotion();
+    };
     let idle = null;
     const timer = window.setTimeout(() => {
       if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(warm, { timeout: 4000 });
@@ -6030,14 +7442,21 @@ export function MemberApp() {
     if (!STAFF_TOOL_VIEWS.includes(view)) lastNonTasksHatRef.current = selectedStaffHatAuthorized ? selectedStaffHat : "member";
   }, [selectedStaffHat, selectedStaffHatAuthorized, view]);
 
-  function navigate(nextView, path, focus = null, { replace = false, homePanel = "home", guarded = false } = {}) {
+  function navigate(nextView, path, focus = null, { replace = false, homePanel = "home", guarded = false, deskCase = null } = {}) {
     // The bare /m/organize address is the Organize plane, so
     // a caller asking for the campaign workspace (the chapter hub) at
     // that address lands on the workspace's first tab instead.
     if (nextView === "hub" && path.split(/[?#]/, 1)[0] === "/m/organize") path = `/m/organize/organize${path.slice("/m/organize".length)}`;
     if (destructiveHoldPinsHub(nextView)) return;
     // `guarded`: the caller already ran the unsaved-work guard for this move.
-    if (!guarded && !allowWorkspaceNavigation(path)) return;
+    const retry = () => navigate(nextView, path, focus, { replace, homePanel, guarded: true, deskCase });
+    if (!guarded && !allowWorkspaceNavigation(path, { scopeChange: wearsDeskHat(nextView), retry })) return;
+    // Asked of the desk only once the move goes ahead: before that, unsaved
+    // text in the open case may still keep the person there.
+    if (deskCase) setDeskCaseRequest({ caseId: deskCase });
+    navigationCounter.current += 1;
+    // A tab or link inside a page a My work row opened stays on that page.
+    const ownWork = focus?.myWork ?? (nextView === view ? ownWorkEntryRef.current.sgMyWork : undefined);
     setSampleHatFocusView((pending) => sampleHatFocusAfterNavigation(pending, nextView));
     clearDemoChapterSelection(false);
     // The embed replaces rather than pushes: an iframe's pushState joins the
@@ -6067,15 +7486,26 @@ export function MemberApp() {
       // An explicit ?shell= choice (alternate or classic) rides on app paths
       // the same way, so a copied URL opens the shell the visitor chose.
       const target = demoTarget.startsWith("/m") ? withShellParam(demoTarget, window.location.search) : demoTarget;
-      if (replace) window.history.replaceState({}, "", target);
-      else window.history.pushState({}, "", target);
+      const currentAddress = window.location.pathname + window.location.search + window.location.hash;
+      // Leave the original page in history and let the next page take the
+      // closed Compass entry's place when it still duplicates that page.
+      const reuseCompassEntry = target !== currentAddress && window.history.state?.sgCompassSpent === window.location.href;
+      // The top bar opens a specific Home drawer. Keep that destination on
+      // its own history entry so Back can mount the drawer instead of the feed.
+      const entry = homePanel === "features" ? { sgMobileHomePanel: "features" } : ownWork ? { sgMyWork: ownWork } : {};
+      if (replace || reuseCompassEntry) window.history.replaceState(entry, "", target);
+      // A plain re-selection should not use up a Back step. A focused item or
+      // Home panel can be a new destination even at the same address.
+      else if (target !== currentAddress || focus || homePanel !== "home") window.history.pushState(entry, "", target);
     }
     setMobileHomePanel(homePanel);
+    if (path === FIND_STEWARD_PATH) setStewardShortcutRequest((request) => request + 1);
+    if (path?.startsWith("/m/organize/record?part=")) setRecordPartRequest((request) => request + 1);
     setView(nextView);    setRouteLocation(window.location.pathname + window.location.search + window.location.hash);
     setGuideOpen(false);
     // A search result carries its deep-link payload; every other navigation
     // clears it so an old target does not re-open when the view remounts.
-    setSearchFocus(focus);
+    setSearchFocus(ownWork ? { ...focus, view: nextView, myWork: ownWork } : focus);
     window.scrollTo({ top: 0, behavior: "instant" });
     // Mirror member-route navigation into the companion phone. The embed
     // filters to member routes itself, so staff paths are simply ignored.
@@ -6113,18 +7543,23 @@ export function MemberApp() {
   // and deep links behave exactly as before; only the repaint is deferred.
   // The explicit "open the task board" entrances (alt/altShell.js tasksBoardHref).
   function tasksBoardPath() {
-    return tasksBoardHref({ demo, alt: altShell });
+    return tasksBoardHref({ demo });
   }
 
   function openCompassSource(target) {
     const phoneSheet = !railShell && !embedPhone;
-    if (phoneSheet) compassResumeRef.current = true;
-    navigate(target.view, target.path, target.focus || null);
+    // Back opens Compass again, but only from a page that did open: another
+    // screen's unsaved work may keep the person here, or let them go later.
+    const move = () => {
+      if (phoneSheet) compassResumeRef.current = true;
+      navigate(target.view, target.path, target.focus || null, { guarded: true });
+    };
+    if (allowWorkspaceNavigation(target.path, { retry: move })) move();
     if (phoneSheet) setAssistantOpen(false);
   }
 
-  function navigateStaff(nextView, path) {
-    startViewTransition(() => navigate(nextView, path));
+  function navigateStaff(nextView, path, options) {
+    startViewTransition(() => navigate(nextView, path, null, options));
   }
 
   // A search hit either navigates with a focus payload the view consumes, or
@@ -6132,7 +7567,7 @@ export function MemberApp() {
   // Compass) directly. The nonce lets the same result fire twice in a row.
   function openSearchResult(focus) {
     if (focus.planId) {
-      const planItem = data.planItems.find((item) => item.id === focus.planId);
+      const planItem = readerData.planItems.find((item) => item.id === focus.planId);
       // Route through handlePlanAction, never setActivePlan directly: it owns
       // the closed guard, and a second entry point that skips it re-opens the
       // vote dialog on a closed ballot straight from search. Closed rows stay
@@ -6154,9 +7589,11 @@ export function MemberApp() {
       const desk = !demo ? roleDeskPlanes.find((plane) => plane.view === focus.staffView) : null;
       if (desk && selectedStaffHat !== desk.key) {
         if (destructiveHoldPinsHub(desk.view)) return;
+        const path = staffDestinationPath(focus.path);
+        if (!allowWorkspaceNavigation(path, { scopeChange: true, retry: () => openSearchResult(focus) })) return;
         selectedStaffHatRef.current = desk.key;
         setSelectedStaffHat(desk.key);
-        navigate(focus.staffView, staffDestinationPath(focus.path));
+        navigate(focus.staffView, path, null, { guarded: true });
         return;
       }
       railNavigate(focus.staffView, focus.path, focus.sectionId ?? "");
@@ -6187,7 +7624,48 @@ export function MemberApp() {
   const { pins: compassPins, pinsFailed: compassPinsFailed, nudges: compassNudges, refreshPins: refreshCompassPins } = useCompassHomeContent({
     client: sessionDataClient, scopeKey: compassScopeKey, offersOn: compassOffersOn, nudgesOn: compassNudgesOn,
   });
-  const visibleCompassNudges = useMemo(() => presentNudges(selectedStaffHatAuthorized ? compassNudges.staff : compassNudges.member, tr), [compassNudges, selectedStaffHatAuthorized, tr]);
+  // No case figure from Compass for an Advisor, Admin or President.
+  const compassCaseFigures = rolesHaveCaseFigures(data?.roles);
+  const visibleCompassNudges = useMemo(() => presentNudges(selectedStaffHatAuthorized ? compassNudges.staff : compassNudges.member, tr, { caseFigures: compassCaseFigures }), [compassNudges, selectedStaffHatAuthorized, tr, compassCaseFigures]);
+  // The suggestions Compass's own question path grounds,
+  // checked while the panel is open.
+  const compassSuggestions = useGroundedSuggestions(demoActive ? null : suggestedQuestionsFor(compassConfiguration, selectedStaffHatAuthorized ? selectedStaffHat : "member", tr), {
+    session, scopeKey: assistantOpen && compassOn && compassScopeKey
+      ? JSON.stringify([compassScopeKey, data.member.chapterId, selectedStaffHatAuthorized ? selectedStaffHat : "member"]) : null,
+    staffDataAvailable: selectedStaffHatAuthorized && staffDataAnswersEnabled(compassConfiguration),
+    caseFigures: compassCaseFigures,
+  });
+  // An "Our numbers" question belongs to the scope it was asked in:
+  // backend, signed-in session, organization, chapter, worn hat and whether
+  // that hat may ask about figures. Any change replaces this object, so a
+  // return to earlier values (A to B to A) never revives an older send;
+  // a render with the same scope keeps it.
+  const compassStaffDataAvailable = !demoActive && selectedStaffHatAuthorized && staffDataAnswersEnabled(compassConfiguration);
+  const compassStaffScopeKey = JSON.stringify([appBackendKind, demoActive, session?.user?.id ?? null, sessionGeneration, memberSessionLineage,
+    currentOrganizationId, data?.member?.chapterId ?? null, selectedStaffHatAuthorized ? selectedStaffHat : "member", compassStaffDataAvailable]);
+  const compassStaffScope = useMemo(() => ({ key: compassStaffScopeKey }), [compassStaffScopeKey]);
+  const planAccess = compassOn && !sessionRestricted && !legalBlocked && selectedStaffHatAuthorized
+    && selectedStaffHat === "steward" && (demoActive || compassScopeKey) ? {
+      scope: compassStaffScope, organization: currentOrganizationId, chapter: data?.member?.chapterId,
+      temporary: demoActive || sharedPersonaSession || appBackendKind === "sample",
+      client: async () => sessionDataClient, tasks: data?.tasks,
+      openTask: async (id) => {
+        await handleOpenSourceTask({ id });
+        if (memberOperation.isCurrent()) setAssistantOpen(false);
+      },
+      // A refusal keeps the plan on screen, so make sure at once that this
+      // sign-in still stands: if it was ended elsewhere, the page closes.
+      refused: () => { void sessionRevocationCheckRef.current?.({ force: true }); },
+      refresh: async (id) => {
+        const task = await memberOperation.wait(loadAuthorizedChapterTask(sessionDataClient, id));
+        if (task && memberOperation.isCurrent()) setData(previous => {
+          const list = previous.tasks || [];
+          return list.some(item => item.id === id) ? previous : { ...previous, tasks: [...list, task] };
+        });
+      },
+    } : null;
+  const compassStaffScopeRef = useRef(compassStaffScope);
+  compassStaffScopeRef.current = compassStaffScope;
   // An urgent signal opens Compass once per browser session per account
   // (old lib/claude/contextual-nudges.ts urgent flag).
   useEffect(() => {
@@ -6211,7 +7689,8 @@ export function MemberApp() {
     : null;
   // REQ-UG-CALENDAR-REMINDERS-APPOINTMENTS-WORKLOAD-20261030: the
   // member's own reminders and private dates, offered where members looked.
-  const personalRemindersNode = !fixtureDemo && !sessionRestricted && data?.member?.id ? <PersonalReminders key={session?.user?.id} client={sessionDataClient} /> : null;
+  const personalRemindersNode = !fixtureDemo && !sessionRestricted && data?.member?.id ? <PersonalReminders key={session?.user?.id} client={sessionDataClient}
+    clockActive={Boolean(supabase && session?.user?.id === data.member.id)} placed={!inNoOrganization(data)} /> : null;
   const compassAnswerActions = compassOffersOn ? {
     pin: async (messageId, pinned) => { await setCompassAnswerPinned(sessionDataClient, messageId, pinned); await refreshCompassPins(); },
     pinnedIds: new Set(compassPins.map((pin) => pin.id)),
@@ -6297,39 +7776,49 @@ export function MemberApp() {
   async function enterSampleDemo() {
     if (sampleEntryBusyRef.current) return;
     sampleEntryBusyRef.current = true;
+    resetDemoWritePractice();
     setSampleEntryError("");
     selectedStaffHatRef.current = "member";
     setSelectedStaffHat("member");
     try {
       // A password sign-in that completes while this entry is in flight wins:
-      // the late persona session is never adopted over it (gate r2s4 on).
+      // the late persona session is never adopted over it.
       await mintSamplePersonaSession(supabase, "member", { stillWanted: () => !sessionRef.current });
-    } catch {
-      setSampleEntryError(tr("demo.entryFailed"));
+    } catch (error) {
+      setSampleEntryError(tr(error instanceof DemoNetworkLimitError ? "demo.networkLimit" : "demo.entryFailed"));
     } finally {
       sampleEntryBusyRef.current = false;
     }
   }
 
-  function switchHat(hat, acknowledge = null) {
+  function switchHat(hat, acknowledge = null, { homePanel = "home" } = {}) {
     // On SAMPLE a persona session switches hats by signing in as that hat's
     // Tamarack persona account (UB-UNIONGROUND-DEMO-STRAIGHT-IN-ENTRY-RESTORED-
     // 20261107). An organization account switches among its own held roles
     // like any account and never swaps identity.
     const personaSwap = sampleLive && personaRouting;
-    const entry = DEMO_HATS.find((item) => item.key === hat)
-      || DEMO_HATS[0];
+    const hats = personaRouting ? DEMO_HATS : [MEMBER_HAT, ...roleDeskPlanes];
+    const entry = hats.find((item) => item.key === hat);
+    if (!entry) {
+      setNotice(tr("demo.hatSwitchFailed"));
+      return false;
+    }
     if (destructiveHoldPinsHub(entry.view)) return false;
     // Switching to the desk a refused address named opens that address.
-    const resume = pendingDeskRouteFor(pendingDeskRouteRef.current, entry.key);
+    const pendingRoute = pendingDeskRouteRef.current;
+    const resume = pendingDeskRouteFor(pendingRoute, entry.key);
     pendingDeskRouteRef.current = null;
     const destinationView = resume?.view ?? entry.view;
     const path = resume ? resume.href : demo ? `${entry.path}?demo=1` : entry.path;
     // The unsaved-work guard runs before any side effect: a cancelled switch
     // must leave the worn hat, the loading gate and the signed-in persona
-    // exactly as they were (gate r1s1/r2s1 on). The navigation below
+    // exactly as they were. The navigation below
     // reuses this approval.
-    if (!allowWorkspaceNavigation(path)) return false;
+    const retry = () => {
+      pendingDeskRouteRef.current = pendingRoute;
+      switchHat(hat, acknowledge, { homePanel });
+    };
+    if (!allowWorkspaceNavigation(path, { scopeChange: true, retry })) return false;
     const currentEmail = sessionRef.current?.user?.email;
     // Two change events can land before React paints the loading boundary. In
     // that overlap, the selected ref may already name the first destination
@@ -6342,7 +7831,7 @@ export function MemberApp() {
       currentPath: `${window.location.pathname}${window.location.search}${window.location.hash}`,
       demo,
       personas: personaSwap ? samplePersonas() : [],
-      hats: DEMO_HATS,
+      hats,
     });
     const samplePersona = personaSwap ? samplePersonaForHat(entry.key) : null;
     if (personaSwap && !samplePersona) {
@@ -6356,7 +7845,7 @@ export function MemberApp() {
     const needsSampleIdentityTransition = Boolean(
       personaSwap
       && samplePersona
-      && (sampleHatTransitioningRef.current || currentEmail !== samplePersona.email),
+      && (sampleHatTransitioningRef.current || samplePersonaForEmail(currentEmail) !== samplePersona),
     );
     // A SAMPLE hat is a real seeded account, not a client-only view toggle.
     // Keep a gate independent of ordinary data loading before publishing the
@@ -6364,6 +7853,7 @@ export function MemberApp() {
     // never mount a desk until the latest queued verification and its matching
     // data load both settle.
     if (needsSampleIdentityTransition) {
+      sampleHatHistoryRouteRef.current = null;
       sampleHatDesiredEmailRef.current = samplePersona.email;
       sampleHatDesiredSequenceRef.current = choice.sequence;
       setSampleHatFocusView(destinationView);
@@ -6392,8 +7882,8 @@ export function MemberApp() {
       // after it starts. Serialize those side effects: if an old verification
       // completes after a newer choice, the newer queued task observes that
       // exact session and restores the latest explicitly requested persona.
-      // The switch is fenced to the persona lineage as well as to this choice
-      // (gate r3s3/r4s3 on): once this tab's session, or the session
+      // The switch is fenced to the persona lineage as well as to this choice:
+      // once this tab's session, or the session
       // the shared storage now holds, has signed out or belongs to any
       // non-persona account (another tab signed in), the switch is abandoned
       // and never adopted over that newer session.
@@ -6409,13 +7899,13 @@ export function MemberApp() {
         const { data: currentAuth, error: currentAuthError } = await supabase.auth.getSession();
         if (currentAuthError) throw currentAuthError;
         if (!choice.stillWanted() || !personaLineage(currentAuth.session)) return;
-        if (currentAuth.session?.user?.email !== samplePersona.email) {
+        if (samplePersonaForEmail(currentAuth.session?.user?.email) !== samplePersona) {
           await mintSamplePersonaSession(supabase, entry.key, { stillWanted: adoptable });
         }
         if (!choice.stillWanted() || departed) return;
         const { data: settledAuth, error: settledAuthError } = await supabase.auth.getSession();
         if (settledAuthError) throw settledAuthError;
-        if (settledAuth.session?.user?.email !== samplePersona.email) {
+        if (samplePersonaForEmail(settledAuth.session?.user?.email) !== samplePersona) {
           throw new Error("Persona session did not settle on the requested identity");
         }
       }).then(() => {
@@ -6431,7 +7921,7 @@ export function MemberApp() {
           return;
         }
         if (choice.stillWanted()) setSampleHatSettledSequence(choice.sequence);
-      }, async () => {
+      }, async (error) => {
         if (!choice.stillWanted()) return;
         let rollback = { previousHat, previousView, previousPath };
         try {
@@ -6459,14 +7949,15 @@ export function MemberApp() {
         setSampleHatFocusView(rollback.previousView);
         sampleHatTransitioningRef.current = false;
         setSampleHatTransitioning(false);
-        setNotice(tr("demo.hatSwitchFailed"));
+        setNotice(tr(error instanceof DemoNetworkLimitError ? "demo.networkLimit" : "demo.hatSwitchFailed"));
       });
     }
     if (demo) captureDemoAction("switch_role", entry.view);
     // A resumed address navigates in the same urgent update as the hat, as
     // a search result does: inside the transition the gate would see the new
     // hat on the old view and send a rail shell to the desk overview.
-    if (entry.key === "member" || resume) navigate(destinationView, path, null, { guarded: true });
+    hatSwitchTargetRef.current = entry.key;
+    if (entry.key === "member" || resume) navigate(destinationView, path, null, { guarded: true, homePanel });
     else startViewTransition(() => navigate(destinationView, path, null, { guarded: true }));
     // The desktop rail uses an explicit request/ack boundary while App's
     // deferred staff render catches up. Phone/demo selects call switchHat with
@@ -6531,15 +8022,33 @@ export function MemberApp() {
     return (await mutateWithOutcome(...args))?.value;
   }
 
+  // A success notice may depend on the server's reply (a removed file
+  // is "archived" only where the database archives it).
+  function successNotice(success, result) {
+    return typeof success === "function" ? success(result) : success;
+  }
+
+  function mutateTaskPartArchive(resources, work, success) {
+    // The archive confirmation routes failures inline or to the shell.
+    // Success, refresh guidance and the step-up prompt still go to the shell.
+    return mutate(resources, work, success, null, null, null, null, false, (message, action, options) => {
+      if (!options?.failure) setNotice(message, action, options);
+    });
+  }
+
   // Guide handlers need the outcome of their own invocation. Ordinary callers
   // keep mutate's raw return value, including null for an offline queue entry.
-  async function mutateWithOutcome(affectedResources, work, success, queueable = null, demoApply = null, onRefreshFailed = null, failureNoticeKey = null) {
+  // An inline owner already announces refusals and queued writes in its dialog.
+  // scopeCurrent (Compass "Our numbers" only): once it answers false
+  // the write's scope has been replaced. A write already started is not
+  // undone, but no refresh starts and no notice or fallback is shown for it.
+  async function mutateWithOutcome(affectedResources, work, success, queueable = null, demoApply = null, onRefreshFailed = null, failureNoticeKey = null, inlineFailure = false, publishNotice = setNotice, scopeCurrent = null) {
     return memberOperation.run(async () => {
     if (demoActive) {
-      if (!demoApply) { setNotice(tr("toast.demoNoWrite")); return { status: "not_saved", value: null }; }
+      if (!demoApply) { publishNotice(tr("toast.demoNoWrite"), null, { failure: true }); return { status: "not_saved", value: null }; }
       const applied = demoApply();
       captureDemoAction("demo_mutation", view);
-      setNotice(success);
+      publishNotice(successNotice(success, applied));
       return { status: "committed", value: applied };
     }
     // Identity is bound when the write STARTS, not when it fails: a slow
@@ -6548,21 +8057,23 @@ export function MemberApp() {
     const actingSession = sessionRef.current;
     const actingUserId = actingSession?.user?.id;
     // When the write began: a confirmed discard voids a form save begun
-    // before it, however late that save fails ( final r6s1).
+    // before it, however late that save fails.
     const startedAt = Date.now();
     let result;
     try {
       result = await memberOperation.wait(work());
     } catch (error) { memberOperation.assertCurrent();
+      if (scopeCurrent && !scopeCurrent()) throw error;
       if (queueable && isOfflineError(error) && (await memberOperation.wait(enqueueOffline({ ...queueable, startedAt }, actingUserId)))) {
-        setNotice(tr("offline.queued"));
+        publishNotice(tr("offline.queued"), null, inlineFailure ? { inline: true } : undefined);
         captureProductAction("queued_offline");
         return { status: "queued", value: null };
       }
       // Keep the original refusal for the caller. The toast uses catalogue copy.
-      setNotice(mutationFailureNotice(tr, error, failureNoticeKey));
+      publishNotice(mutationFailureNotice(tr, error, failureNoticeKey), null, inlineFailure ? { failure: true, inline: true } : { failure: true });
       throw error;
     }
+    if (scopeCurrent && !scopeCurrent()) return { status: "committed", value: result };
     try {
       await memberOperation.wait(refresh(actingSession, affectedResources));
     } catch (error) { memberOperation.assertCurrent();
@@ -6572,14 +8083,16 @@ export function MemberApp() {
       // the authenticated shell load, which carries the code and the error name
       // and never the message text.
       captureSanitizedDiagnostic({ kind: "member_mutation_refresh_failure", code: error?.code, name: error?.name });
+      if (scopeCurrent && !scopeCurrent()) return { status: "committed", value: result };
       setDataError(isRequestTimeoutError(error) ? tr("error.requestTimedOut") : tr("toast.reloadFailed"));
-      setNotice(tr("toast.refreshHint", { message: success }));
+      publishNotice(tr("toast.refreshHint", { message: successNotice(success, result) }));
       // The fallback is cosmetic (the write is committed either way), so its
       // own failure must not turn a successful save into a thrown error.
       if (onRefreshFailed) { try { onRefreshFailed(result); } catch { memberOperation.assertCurrent(); /* noop */ } }
       return { status: "committed", value: result };
     }
-    setNotice(success, learningToastAction(learningPeriod, tr));
+    if (scopeCurrent && !scopeCurrent()) return { status: "committed", value: result };
+    publishNotice(successNotice(success, result), learningToastAction(learningPeriod, tr));
     captureProductAction("save");
     return { status: "committed", value: result };
       });
@@ -6616,18 +8129,6 @@ export function MemberApp() {
     return demoApptDeskRef.current;
   }
 
-  // Demo label twin for an appointment row: the live labels come from
-  // loadMemberApp's cached formatters, the demo computes the same shapes
-  // locally so a booked row renders identically.
-  function demoAppointmentLabels(startsAt, endsAt) {
-    const locale = localeFor(lang);
-    return {
-      dateLabel: new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric" }).format(new Date(startsAt)),
-      timeLabel: dateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(startsAt)),
-      endTimeLabel: dateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(endsAt)),
-    };
-  }
-
   async function handleBookAppointment(fields) {
     return memberOperation.run(async () => {
     // Not queueable on purpose (like ballots): replaying a stale booking after
@@ -6652,7 +8153,7 @@ export function MemberApp() {
           status: "confirmed",
           reasonCategory: fields.reason,
           routedVia: fields.stewardId ? "steward" : "chapter",
-          ...demoAppointmentLabels(startsAt, endsAt),
+          timeZone: zoneForGroup(groupTimeZones?.zones, { chapterId: data.member?.chapterId }),
         };
         setData((current) => ({ ...current, appointments: [booked, ...(current.appointments || [])] }));
         // Mirror onto the demo steward desk so switching hats shows the
@@ -6715,7 +8216,7 @@ export function MemberApp() {
           appointments: (current.appointments || []).map((item) => {
             if (item.id !== appointmentId) return item;
             const endsAt = new Date(new Date(startsAt).getTime() + item.durationMinutes * 60000).toISOString();
-            moved = { ...item, startsAt, endsAt, ...demoAppointmentLabels(startsAt, endsAt) };
+            moved = { ...item, startsAt, endsAt };
             return moved;
           }),
         }));
@@ -6729,6 +8230,16 @@ export function MemberApp() {
       },
     );
       });
+  }
+
+  async function handlePracticeRsvp(eventId, status) {
+    return memberOperation.run(() => finishDemoPractice("mevents.rsvpPractice", () => {
+      const memberId = session.user.id;
+      setPracticeRsvps((current) => {
+        const choices = new Map(current.get(memberId)).set(eventId, status);
+        return new Map(current).set(memberId, choices);
+      });
+    }));
   }
 
   async function handleRsvp(eventId, status) {
@@ -6802,6 +8313,7 @@ export function MemberApp() {
   // Calendar feed link: status is checked without reading the bearer token.
   const demoCalendarFeed = useRef(null);
   const loadCalendarFeedStatus = useCallback(() => memberOperation.run(async () => {
+    if (sharedPersonaSession) return false;
     if (demoActive) return demoCalendarFeed.current === memberOperation;
     try {
       return await memberOperation.wait(getCalendarFeedStatus(sessionDataClient));
@@ -6810,11 +8322,15 @@ export function MemberApp() {
       throw error;
     }
   }), [demoActive, memberOperation, sessionDataClient, sharedPersonaSession]);
-  const calendarFeedScope = JSON.stringify([memberOperation.userId, memberSessionLineage, sessionGeneration, sessionRestricted, demoActive]);
+  const calendarFeedScope = JSON.stringify([memberOperation.userId, memberSessionLineage, sessionGeneration, sessionRestricted, demoActive, sharedPersonaSession]);
 
   // Mint is the only response that supplies the bearer token.
   async function handleCalendarRotate() {
     return memberOperation.run(async () => {
+    if (sharedPersonaSession) {
+      setNotice(tr("rpcError.sharedDemoPracticeOnly"));
+      return null;
+    }
     if (demoActive) {
       demoCalendarFeed.current = memberOperation;
       setNotice(tr("toast.calendarLinkCreated"));
@@ -6826,6 +8342,10 @@ export function MemberApp() {
 
   async function handleCalendarRevoke() {
     return memberOperation.run(async () => {
+    if (sharedPersonaSession) {
+      setNotice(tr("rpcError.sharedDemoPracticeOnly"));
+      return null;
+    }
     if (demoActive) {
       demoCalendarFeed.current = null;
       setNotice(tr("toast.calendarLinkRevoked"));
@@ -6970,6 +8490,8 @@ export function MemberApp() {
         }));
         return saved;
       },
+      null,
+      (error) => workloadReminderSaveFailureText(lang, error),
     );
       });
   }
@@ -6988,7 +8510,7 @@ export function MemberApp() {
     return result;
   }
 
-  async function handleCreateTask(fields) {
+  async function handleCreateTask(fields, inlineFailure = false) {
     return memberOperation.run(async () => {
     if (demoActive) {
       const now = new Date().toISOString();
@@ -7026,7 +8548,7 @@ export function MemberApp() {
       setNotice(tr("toast.taskCreated"));
       return created;
     }
-    const created = await memberOperation.wait(mutate(memberMutationResources("createChapterTask"), () => confirmTaskWrite(() => createChapterTask(sessionDataClient, fields), null, true), tr("toast.taskCreated")));
+    const created = await memberOperation.wait(mutate(memberMutationResources("createChapterTask"), () => confirmTaskWrite(() => createChapterTask(sessionDataClient, fields), null, true), tr("toast.taskCreated"), null, null, null, null, inlineFailure));
     if (created) {
       setData((current) => {
         const list = current.tasks || [];
@@ -7233,6 +8755,7 @@ export function MemberApp() {
       const result = await mutate(
         memberMutationResources("createChapterTaskFromSource"), () => confirmTaskWrite(() => reference ? connectedWorkflowApi.createTask(reference) : createChapterTaskFromSource(sessionDataClient, sourceKind, sourceId), null, true),
         tr("toast.taskCreated"),
+        null, null, null, null, true,
       );
       return result?.task ? { ...result, task: { ...result.task, workflowSource: reference, workflowReturnHref: result.attachment?.recordUrl } } : result;
     }
@@ -7287,13 +8810,19 @@ export function MemberApp() {
       .sort((a, b) => Number(b.name.trim().toLowerCase() === "general") - Number(a.name.trim().toLowerCase() === "general")
         || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))[0];
     if (!workstream || !titles[sourceKind]) throw new Error("Task source unavailable");
+    // An event follow-up names its event, as the server does.
+    const eventName = sourceKind === "event"
+      ? String((current.events || []).find((item) => item.id === sourceId)?.title || "").replace(/\s+/g, " ").trim()
+      : "";
+    const sourceTitle = sourceKind !== "event" ? titles[sourceKind]
+      : eventName ? Array.from(tr("tasks.eventFollowUpTitle", { title: eventName })).slice(0, 160).join("").trim() : tr("tasks.eventFollowUpUntitled");
     const now = new Date().toISOString();
     const nonce = globalThis.crypto?.randomUUID?.() || `${Date.now()}`;
     const task = {
       id: `demo-source-task-${nonce}`,
       chapterId: current.member.chapterId,
       taskNumber: Math.max(0, ...(current.tasks || []).map((item) => item.taskNumber || 0)) + 1,
-      title: titles[sourceKind], description: "", status: "to_do", priority: "medium",
+      title: sourceTitle, description: "", status: "to_do", priority: "medium",
       taskType: "general", workstream: workstream.name, assigneeId: null, assigneeName: "",
       startDate: null, dueDate: null, progress: 0, blocked: false, milestone: false,
       orderIndex: 0, createdBy: current.member.id, updatedBy: current.member.id,
@@ -7409,7 +8938,7 @@ export function MemberApp() {
     }
     const updated = await memberOperation.wait(mutate(
       memberMutationResources("updateChapterTask"), () => confirmTaskWrite(() => updateChapterTask(sessionDataClient, taskId, fields, expectedUpdatedAt)),
-      tr("toast.taskUpdated"),
+      tr("toast.taskUpdated"), null, null, null, (error) => taskStatusFailureText(lang, fields, error),
     ));
     if (updated) {
       setData((current) => ({
@@ -7474,6 +9003,10 @@ export function MemberApp() {
         return saved;
       },
       tr("toast.taskUpdated"),
+      null,
+      null,
+      null,
+      (error) => taskAssigneeFailureNotice(tr, error),
     ));
     // The provider broadcasts authoritative assignment rows. Preserve any
     // rows already delivered while the RPC was in flight; synthetic local
@@ -7509,28 +9042,115 @@ export function MemberApp() {
       });
   }
 
-  // Delete is SOFT (the client's DELETE grant is revoked): the RPC stamps
-  // deleted_at/by, the other participant is notified server-side, and the
-  // toast carries the Undo the soft delete exists to make possible. The 90-day
-  // purge is server-side.
+  const archivePartCollections = {
+    link: "taskAttachments",
+    dependency: "taskDependencies",
+    subtask: "taskSubtasks",
+    file: "taskFiles",
+  };
+
+  function archiveDemoTaskPart(current, kind, id) {
+    const collection = archivePartCollections[kind];
+    const row = current[collection]?.find((part) => part.id === id);
+    if (!row) return current;
+    return {
+      ...current,
+      [collection]: current[collection].filter((part) => part.id !== id),
+      archivedTaskParts: [{ id, kind, row }, ...(current.archivedTaskParts || [])],
+    };
+  }
+
+  async function handleLoadArchivedTaskParts(taskId, cursor) {
+    if (!demoActive) {
+      return memberOperation.run(() => memberOperation.wait(listArchivedChapterTaskParts(sessionDataClient, taskId, cursor)));
+    }
+    const tasks = (data.archivedTaskParts || []).flatMap(({ id, kind, row }) => {
+      if (![row.taskId, row.dependsOnId, row.parentTaskId].includes(taskId)) return [];
+      const otherId = row.dependsOnId === taskId ? row.taskId : row.dependsOnId || row.subtaskId;
+      const title = row.label || row.filename || data.tasks?.find((task) => task.id === otherId)?.title;
+      return title ? [{ id, kind, title }] : [];
+    });
+    return { tasks, nextCursor: null };
+  }
+
+  async function handleRestoreArchivedTaskPart(taskId, part) {
+    return memberOperation.run(async () => {
+      const collection = archivePartCollections[part.kind];
+      if (demoActive) {
+        setData((current) => {
+          const found = current.archivedTaskParts?.find((entry) => entry.id === part.id && entry.kind === part.kind);
+          if (!found) return current;
+          return {
+            ...current,
+            archivedTaskParts: current.archivedTaskParts.filter((entry) => entry !== found),
+            [collection]: [...(current[collection] || []), found.row],
+          };
+        });
+        return { restored: true };
+      }
+      const row = await memberOperation.wait(mutate(memberMutationResources("restoreChapterTaskPart"),
+        () => restoreChapterTaskPart(sessionDataClient, taskId, part.kind, part.id), tr("tasks.partRestored")));
+      if (!row) return null;
+      setData((current) => current ? {
+        ...current,
+        [collection]: [...(current[collection] || []).filter((entry) => entry.id !== row.id), row],
+      } : current);
+      return { restored: true };
+    });
+  }
+
+  async function handleLoadArchivedTasks(cursor) {
+    if (demoActive) return { tasks: data.archivedChapterTasks || [], nextCursor: null };
+    return memberOperation.run(() => memberOperation.wait(listArchivedChapterTasks(sessionDataClient, cursor)));
+  }
+
+  async function handleRestoreArchivedTask(taskId) {
+    if (demoActive) {
+      setData((current) => {
+        const restored = current.archivedChapterTasks?.find((task) => task.id === taskId);
+        const workstream = current.archivedWorkstreams?.find((row) => row.name === restored?.workstream
+          && row.chapterId === current.member?.chapterId);
+        return restored ? {
+          ...current,
+          archivedChapterTasks: current.archivedChapterTasks.filter((task) => task.id !== taskId),
+          tasks: [...(current.tasks || []).filter((task) => task.id !== taskId), restored],
+          ...(workstream ? {
+            workstreams: [...(current.workstreams || []), { id: workstream.id, name: workstream.name }],
+            archivedWorkstreams: current.archivedWorkstreams.filter((row) => row !== workstream),
+          } : {}),
+        } : current;
+      });
+      setNotice(tr("tasks.restored"));
+      return { restored: true };
+    }
+    return mutate(memberMutationResources("restoreChapterTask"), async () => {
+      const receipt = await memberOperation.wait(restoreChapterTask(sessionDataClient, taskId));
+      if (!receipt?.task) return receipt;
+      return confirmTaskWrite(() => ({ ...receipt, task: chapterTaskFromRow(receipt.task) }), null, true);
+    }, tr("tasks.restored"));
+  }
+
   async function handleDeleteTask(taskId) {
     return memberOperation.run(async () => {
     if (demoActive) {
       const removed = (data.tasks || []).find((task) => task.id === taskId) || null;
-      setData((current) => ({ ...current, tasks: (current.tasks || []).filter((task) => task.id !== taskId) }));
+      setData((current) => ({
+        ...current,
+        tasks: (current.tasks || []).filter((task) => task.id !== taskId),
+        archivedChapterTasks: removed
+          ? [removed, ...(current.archivedChapterTasks || []).filter((task) => task.id !== taskId)]
+          : current.archivedChapterTasks,
+      }));
       setNotice(tr("tasks.deleteRecoverable"), removed ? {
         label: tr("tasks.undo"),
         focusTarget: () => Array.from(document.querySelectorAll("[data-task-id]"))
           .find((element) => element.dataset.taskId === taskId),
-        run: () => {
-          setData((current) => ({ ...current, tasks: [...(current.tasks || []), removed] }));
-          setNotice(tr("tasks.restored"));
-        },
+        run: () => handleRestoreArchivedTask(taskId),
       } : null);
       return { deleted: true };
     }
     const removed = (data.tasks || []).find(task => task.id === taskId);
-    const result = await memberOperation.wait(mutate(memberMutationResources("softDeleteChapterTask"), () => confirmTaskWrite(() => softDeleteChapterTask(sessionDataClient, taskId), taskId), tr("tasks.deleteRecoverable")));
+    const result = await memberOperation.wait(mutate(memberMutationResources("archiveChapterTask"), () => confirmTaskWrite(() => archiveChapterTask(sessionDataClient, taskId), taskId), tr("tasks.deleteRecoverable")));
     setData((current) => ({
       ...current,
       tasks: (current.tasks || []).filter((task) => task.id !== taskId),
@@ -7592,12 +9212,12 @@ export function MemberApp() {
   async function handleRemoveTaskDependency(dependencyId) {
     return memberOperation.run(async () => {
     if (demoActive) {
-      setData((current) => ({ ...current, taskDependencies: (current.taskDependencies || []).filter((edge) => edge.id !== dependencyId) }));
+      setData((current) => archiveDemoTaskPart(current, "dependency", dependencyId));
       setNotice(tr("toast.taskDependencyRemoved"));
       return { deleted: true };
     }
-    const result = await memberOperation.wait(mutate(memberMutationResources("deleteChapterTaskDependency"), () => deleteChapterTaskDependency(sessionDataClient, dependencyId), tr("toast.taskDependencyRemoved")));
-    setData((current) => (current ? { ...current, taskDependencies: (current.taskDependencies || []).filter((edge) => edge.id !== dependencyId) } : current));
+    const result = await memberOperation.wait(mutateTaskPartArchive(memberMutationResources("deleteChapterTaskDependency"), () => deleteChapterTaskDependency(sessionDataClient, dependencyId), tr("toast.taskDependencyRemoved")));
+    if (result?.id === dependencyId) setData((current) => (current ? { ...current, taskDependencies: (current.taskDependencies || []).filter((edge) => edge.id !== dependencyId) } : current));
     return result;
       });
   }
@@ -7683,12 +9303,12 @@ export function MemberApp() {
   async function handleRemoveTaskSubtask(linkId) {
     return memberOperation.run(async () => {
     if (demoActive) {
-      setData((current) => ({ ...current, taskSubtasks: (current.taskSubtasks || []).filter((edge) => edge.id !== linkId) }));
+      setData((current) => archiveDemoTaskPart(current, "subtask", linkId));
       setNotice(tr("toast.taskSubtaskRemoved"));
       return { deleted: true };
     }
-    const result = await memberOperation.wait(mutate(memberMutationResources("deleteChapterTaskSubtask"), () => deleteChapterTaskSubtask(sessionDataClient, linkId), tr("toast.taskSubtaskRemoved")));
-    setData((current) => (current ? { ...current, taskSubtasks: (current.taskSubtasks || []).filter((edge) => edge.id !== linkId) } : current));
+    const result = await memberOperation.wait(mutateTaskPartArchive(memberMutationResources("deleteChapterTaskSubtask"), () => deleteChapterTaskSubtask(sessionDataClient, linkId), tr("toast.taskSubtaskRemoved")));
+    if (result?.id === linkId) setData((current) => (current ? { ...current, taskSubtasks: (current.taskSubtasks || []).filter((edge) => edge.id !== linkId) } : current));
     return result;
       });
   }
@@ -7902,8 +9522,74 @@ export function MemberApp() {
       });
   }
 
-  async function handleSendTaskMessage(taskId, body) {
+  async function handleListArchivedWorkstreams(after) {
     return memberOperation.run(async () => {
+      if (!demoActive) {
+        return memberOperation.wait(listArchivedChapterWorkstreams(sessionDataClient, after));
+      }
+      const compare = (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id);
+      const page = (dataRef.current?.archivedWorkstreams || [])
+        .filter((row) => row.chapterId === dataRef.current?.member?.chapterId && (!after || compare(row, after) > 0))
+        .sort(compare)
+        .slice(0, 51);
+      return { rows: page.slice(0, 50), hasMore: page.length > 50 };
+    });
+  }
+
+  async function handleSetWorkstreamArchive(workstreamId, archived) {
+    return memberOperation.run(async () => {
+      const current = dataRef.current;
+      const chapterId = current?.member?.chapterId;
+      let result;
+      if (demoActive) {
+        const entry = archived
+          ? current?.workstreams?.find((row) => row.id === workstreamId)
+          : current?.archivedWorkstreams?.find((row) => row.id === workstreamId && row.chapterId === chapterId);
+        if (!entry || (archived && (entry.name === "General" || current.workstreams.length <= 1))) {
+          throw new Error("Workstream unavailable");
+        }
+        if (archived && current.tasks?.some((task) => task.workstream === entry.name)) {
+          throw Object.assign(new Error("Workstream has tasks"), { code: "PT409", details: "workstream_archive_not_empty" });
+        }
+        result = entry;
+      } else {
+        result = await memberOperation.wait(archived
+          ? archiveEmptyChapterWorkstream(sessionDataClient, workstreamId)
+          : restoreChapterWorkstream(sessionDataClient, workstreamId));
+      }
+      if (!result?.id) throw new Error("Workstream update was not confirmed");
+      setData((previous) => {
+        if (!previous || previous.member?.chapterId !== chapterId) return previous;
+        const next = applyBoardEvent(previous, {
+          table: "chapter_workstreams",
+          operation: archived ? "DELETE" : "INSERT",
+          record: result,
+        });
+        if (!demoActive) return next;
+        const rows = (previous.archivedWorkstreams || []).filter((row) => row.id !== result.id || row.chapterId !== chapterId);
+        return { ...next, archivedWorkstreams: archived ? [...rows, { ...result, chapterId }] : rows };
+      });
+      if (!demoActive) {
+        try {
+          await memberOperation.wait(refresh(session, memberMutationResources("insertChapterWorkstream")));
+        } catch {
+          memberOperation.assertCurrent();
+          // Keep the confirmed local row change if the board reload failed.
+        }
+      }
+      setNotice(tr(archived ? "tasks.workstreamArchived" : "tasks.workstreamRestored"));
+      return result;
+    });
+  }
+
+  // operationKey is the composer's key for this draft (TaskModal and the
+  // Messages task conversation own it, so it ends with the draft and the
+  // signed-in account); a retry after a lost answer carries the same key.
+  async function handleSendTaskMessage(taskId, body, inlineFailure = false, operationKey = null) {
+    return memberOperation.run(async () => {
+    if (sharedPersonaSession) {
+      return practiceSend(body, { taskId, senderId: session.user.id, createdAt: new Date().toISOString() });
+    }
     if (demoActive) {
       const task = (data.tasks || []).find((item) => item.id === taskId);
       const senderId = data.member.id;
@@ -7929,13 +9615,14 @@ export function MemberApp() {
     }
     const created = await memberOperation.wait(mutate(
       memberMutationResources("sendChapterTaskMessage"), async () => {
-        const saved = await memberOperation.wait(sendChapterTaskMessage(sessionDataClient, taskId, body));
+        const saved = await memberOperation.wait(sendChapterTaskMessage(sessionDataClient, taskId, body, operationKey));
         memberLoaderRef.current?.confirmProjection(`task-message-${saved.id}`, ["table:chapter_task_messages"], current => ({
           ...current, taskMessages: [...(current.taskMessages || []).filter(message => message.id !== saved.id), saved],
         }));
         return saved;
       },
       tr("toast.taskMessageSent"),
+      null, null, null, null, inlineFailure,
     ));
     if (created) {
       setData((current) => ({
@@ -7999,8 +9686,95 @@ export function MemberApp() {
   // Demo device-files keep their bytes in this session-only map so "open"
   // works without a bucket; the rows themselves ride the shared demo state.
   const demoFileBlobsRef = useRef(new Map());
+
+  function confirmCaseFileChange(caseId, fileId, updateFiles) {
+    // Keep confirmed writes through a failed refresh. Once the file list is
+    // read successfully, the session loader uses that authoritative list.
+    memberLoaderRef.current?.confirmProjection(`case-file-${fileId}`, ["table:member_case_files"], (current) => ({
+      ...current,
+      cases: current.cases.map((item) => item.id === caseId
+        ? { ...item, files: updateFiles(item.files || []) }
+        : item),
+    }));
+  }
+
+  const isMemberCaseScopeCurrent = useCallback(() => {
+    return memberOperation.isCurrent() && isIntakeChapterCurrent()
+      && sessionRef.current?.user?.id === session?.user?.id
+      && sessionIDFromAccessToken(sessionRef.current?.access_token) === memberSessionLineage
+      && deskScopeRef.current === deskScope
+      && dataRef.current?.member?.id === data?.member?.id
+      && dataRef.current?.member?.organizationId === data?.member?.organizationId
+      && dataRef.current?.member?.chapterId === data?.member?.chapterId;
+  }, [memberOperation, isIntakeChapterCurrent, session?.user?.id, memberSessionLineage, deskScope,
+    data?.member?.id, data?.member?.organizationId, data?.member?.chapterId]);
+
+  function readMemberCaseExportSignIn() {
+    const persisted = appAuthStorageSessionLineage(appAuthStorageKey);
+    return persisted === undefined ? undefined : persisted === memberSessionLineage;
+  }
+
+  const verifyMemberCaseChapter = useCallback(async (expectedChapterId, requireSelection = false) => {
+    const expectedOrganizationId = data?.member?.organizationId;
+    const expectedActorId = data?.member?.id;
+    if (!isMemberCaseScopeCurrent() || !expectedChapterId || data.member.chapterId !== expectedChapterId) return false;
+    if (!expectedOrganizationId || !expectedActorId || !memberSessionLineage) throw new Error("Case filing scope is unavailable");
+    const { data: liveAuth, error: authError } = await sessionDataClient.auth.getSession();
+    if (authError) throw authError;
+    const liveSession = liveAuth?.session;
+    if (!isMemberCaseScopeCurrent() || liveSession?.user?.id !== expectedActorId
+      || !sameAuthSessionLineage(liveSession, session)) return false;
+    // A profile chapter alone does not prove current membership. Read the
+    // selected membership with the same authenticated session we checked.
+    const client = createCapturedAppSessionRpcClient(liveSession, { boundedTransport: true });
+    const { data: memberships, error } = await client.rpc("get_my_chapter_memberships");
+    if (!isMemberCaseScopeCurrent()) return false;
+    const selected = Array.isArray(memberships) ? memberships.filter((row) => row?.selected === true) : [];
+    const [membership] = selected;
+    if (requireSelection && !error && Array.isArray(memberships) && !selected.length) return false;
+    if (error || selected.length !== 1 || !membership.chapterId?.trim() || !membership.organizationId?.trim()) {
+      throw error ?? new Error("Could not verify the selected chapter membership");
+    }
+    return membership.chapterId === expectedChapterId && membership.organizationId === expectedOrganizationId;
+  }, [data?.member?.id, data?.member?.organizationId, data?.member?.chapterId, isMemberCaseScopeCurrent,
+    memberSessionLineage, session, sessionDataClient]);
+
+  const isMemberFilingSessionCurrent = useCallback(() => {
+    if (!isMemberCaseScopeCurrent()) return false;
+    const persisted = appAuthStorageSessionLineage(appAuthStorageKey);
+    return persisted === undefined || persisted === memberSessionLineage;
+  }, [isMemberCaseScopeCurrent, memberSessionLineage]);
+
+  function matchesCaseScope(receipt, expectedChapterId) {
+    if (!isMemberCaseScopeCurrent() || data.member.chapterId !== expectedChapterId) return false;
+    const expected = [expectedChapterId, session.user.id, data.member.organizationId];
+    if (expected.some((value) => !value)) return false;
+    const received = [receipt.chapter_id ?? receipt.chapterId, receipt.user_id ?? receipt.userId,
+      receipt.organization_id ?? receipt.organizationId];
+    return received.every((value, index) => value == null || value === expected[index]);
+  }
+
+  async function verifyNewMemberCase(receipt, expectedChapterId) {
+    if (!matchesCaseScope(receipt, expectedChapterId)) return false;
+    if ((receipt.chapter_id ?? receipt.chapterId) != null && (receipt.user_id ?? receipt.userId) != null
+      && (receipt.organization_id ?? receipt.organizationId) != null) return true;
+    const expected = [expectedChapterId, session.user.id, data.member.organizationId];
+    const { data: item, error } = await sessionDataClient.from("member_cases")
+      .select("id,chapter_id,user_id,organization_id").eq("id", receipt.caseId).maybeSingle();
+    if (!isMemberCaseScopeCurrent()) return false;
+    if (error || !item) throw error ?? new Error("Could not read the created case");
+    return item.id === receipt.caseId && [item.chapter_id, item.user_id, item.organization_id]
+      .every((value, index) => value === expected[index]);
+  }
+
   async function handleAddCaseFile(caseId, file, options) {
+    let completionCurrent = true;
+    const controller = new AbortController();
+    const sourceSignal = options?.signal;
+    const scopeCurrent = () => completionCurrent && !controller.signal.aborted && !sourceSignal?.aborted
+      && isMemberCaseScopeCurrent() && (options?.isScopeCurrent?.() ?? true);
     return memberOperation.run(async () => {
+    if (!scopeCurrent()) throw new DOMException("Case upload scope changed", "AbortError");
     if (demoActive) {
       const id = globalThis.crypto?.randomUUID?.() || `demo-case-file-${Date.now()}`;
       const created = {
@@ -8025,14 +9799,36 @@ export function MemberApp() {
       setNotice(tr("toast.caseFileAdded"), null, null, null, "toast.saveFailed");
       return created;
     }
-    const created = await memberOperation.wait(mutate(memberMutationResources("addMemberCaseFile"), () => addMemberCaseFile(sessionDataClient, caseId, file, options), tr("toast.caseFileAdded"), null, null, null, "toast.saveFailed"));
-    if (created) setData((current) => ({
-      ...current,
-      cases: current.cases.map((item) => item.id === caseId
-        ? { ...item, files: [created, ...(item.files || [])] }
-        : item),
-    }));
-    return created;
+    const abortUpload = () => controller.abort();
+    sourceSignal?.addEventListener("abort", abortUpload, { once: true });
+    pendingCaseUploadsRef.current.add(controller);
+    const signal = guardSignal(controller.signal, scopeCurrent);
+    // Intake reservations also verify their chapter inside begin and confirm.
+    const assertUploadScopeCurrent = options?.verifyUploadScope && (async ({ afterUpload = false } = {}) => {
+      const verified = scopeCurrent() && await options.verifyUploadScope();
+      if (!scopeCurrent() || verified === false || (!afterUpload && verified !== true)) abortUpload();
+      signal.throwIfAborted();
+      // Once the bytes are in place, a failed lookup stops confirmation but
+      // leaves its file ID available for a later retry in the same scope.
+      if (verified !== true) throw new Error("Could not verify case upload scope");
+    });
+    try {
+      return await mutate(memberMutationResources("addMemberCaseFile"), async () => {
+        let created;
+        try {
+          created = await memberOperation.wait(addMemberCaseFile(sessionDataClient, caseId, file, {
+            ...options, isScopeCurrent: scopeCurrent, signal, assertUploadScopeCurrent,
+          }));
+        } finally {
+          if (scopeCurrent() && options?.verifyCompletion) completionCurrent = await options.verifyCompletion();
+        }
+        if (created && scopeCurrent()) confirmCaseFileChange(caseId, created.id, (files) => [created, ...files.filter((entry) => entry.id !== created.id)]);
+        return created;
+      }, tr("toast.caseFileAdded"), null, null, null, "toast.saveFailed", true, setNotice, scopeCurrent);
+    } finally {
+      sourceSignal?.removeEventListener("abort", abortUpload);
+      pendingCaseUploadsRef.current.delete(controller);
+    }
       });
   }
 
@@ -8049,15 +9845,33 @@ export function MemberApp() {
       setNotice(tr("toast.caseFileRemoved"), null, null, null, "toast.saveFailed");
       return { deleted: true };
     }
-    const result = await memberOperation.wait(mutate(memberMutationResources("removeMemberCaseFile"), () => removeMemberCaseFile(sessionDataClient, file), tr("toast.caseFileRemoved"), null, null, null, "toast.saveFailed"));
-    if (result) setData((current) => ({
-      ...current,
-      cases: current.cases.map((item) => item.id === caseId
-        ? { ...item, files: (item.files || []).filter((entry) => entry.id !== file.id) }
-        : item),
-    }));
-    return result;
+    return mutate(memberMutationResources("removeMemberCaseFile"), async () => {
+      const result = await memberOperation.wait(removeMemberCaseFile(sessionDataClient, file));
+      if (result) confirmCaseFileChange(caseId, file.id, (files) => files.filter((entry) => entry.id !== file.id));
+      return result;
+    }, (result) => tr(fileRemovalArchived(result) ? "toast.caseFileArchived" : "toast.caseFileRemoved"), null, null, null, "toast.saveFailed", true);
       });
+  }
+
+  // A removed case file is archived; its member (or a coordinator who
+  // may remove it) lists the case's archived files and restores one. The demo
+  // removes its own files outright and has no archive to show.
+  function handleListArchivedCaseFiles(caseId, cursor) {
+    return listArchivedMemberCaseFiles(sessionDataClient, caseId, cursor);
+  }
+
+  // The Archived files panel names a refused or failed restore
+  // beside the file itself, so the shell adds no second failure notice.
+  function archivedFileRestoreNotice(message, action = null, options) {
+    if (!options?.failure) setNotice(message, action, options);
+  }
+
+  function handleRestoreCaseFile(caseId, file) {
+    return mutate(memberMutationResources("restoreMemberCaseFile"), async () => {
+      const restored = await memberOperation.wait(restoreMemberCaseFile(sessionDataClient, file));
+      confirmCaseFileChange(caseId, restored.id, (files) => (files.some((entry) => entry.id === restored.id) ? files : [...files, restored]));
+      return restored;
+    }, tr("toast.caseFileRestored"), null, null, null, "toast.saveFailed", true, archivedFileRestoreNotice);
   }
 
   // Returns the bytes, not a link. The view opens its tab synchronously on the
@@ -8065,7 +9879,7 @@ export function MemberApp() {
   // outlive a later quarantine, which is the whole reason it is gone.
   async function handleOpenCaseFile(file) {
     return memberOperation.run(async () => {
-    if (!demoActive) return memberCaseFileBlob(sessionDataClient, file);
+    if (!demoActive) return withCurrentMember(() => memberCaseFileBlob(sessionDataClient, file));
     const blob = demoFileBlobsRef.current.get(file.id);
     if (!blob) throw new Error(tr("cases.fileUnavailable"));
     return blob;
@@ -8128,18 +9942,16 @@ export function MemberApp() {
     return memberOperation.run(async () => {
     const fileId = file?.id ?? file;
     if (demoActive) {
-      demoFileBlobsRef.current.delete(fileId);
       setData((current) => {
         const removed = (current.taskFiles || []).find((file) => file.id === fileId);
         return {
-          ...current,
-          taskFiles: (current.taskFiles || []).filter((file) => file.id !== fileId),
+          ...archiveDemoTaskPart(current, "file", fileId),
           taskActivity: removed ? [{
             id: `demo-activity-file-removed-${Date.now()}`,
             taskId: removed.taskId,
             chapterId: removed.chapterId,
             actorId: data.member.id,
-            action: "file_removed",
+            action: "file_archived",
             fromValue: removed.filename,
             toValue: null,
             createdAt: new Date().toISOString(),
@@ -8149,7 +9961,7 @@ export function MemberApp() {
       setNotice(tr("toast.taskFileRemoved"));
       return { deleted: true };
     }
-    const result = await memberOperation.wait(mutate(
+    const result = await memberOperation.wait(mutateTaskPartArchive(
       memberMutationResources("removeChapterTaskFile"), () => removeChapterTaskFile(sessionDataClient, file),
       tr("toast.taskFileRemoved"),
     ));
@@ -8226,14 +10038,13 @@ export function MemberApp() {
       setData((current) => {
         const removed = (current.taskAttachments || []).find((attachment) => attachment.id === attachmentId);
         return {
-          ...current,
-          taskAttachments: (current.taskAttachments || []).filter((attachment) => attachment.id !== attachmentId),
+          ...archiveDemoTaskPart(current, "link", attachmentId),
           taskActivity: removed ? [{
             id: `demo-activity-attachment-removed-${Date.now()}`,
             taskId: removed.taskId,
             chapterId: removed.chapterId,
             actorId: data.member.id,
-            action: "attachment_removed",
+            action: "attachment_archived",
             fromValue: removed.id,
             toValue: null,
             createdAt: new Date().toISOString(),
@@ -8243,7 +10054,7 @@ export function MemberApp() {
       setNotice(tr("toast.taskAttachmentRemoved"));
       return { deleted: true };
     }
-    const result = await memberOperation.wait(mutate(
+    const result = await memberOperation.wait(mutateTaskPartArchive(
       memberMutationResources("removeChapterTaskAttachment"), () => removeChapterTaskAttachment(sessionDataClient, attachmentId),
       tr("toast.taskAttachmentRemoved"),
     ));
@@ -8266,16 +10077,20 @@ export function MemberApp() {
     } : current);
   }
 
-  // REQ-UG-ELECTIONS-MINUTES-NOMINATIONS-FORMS-20261030: a poll
-  // suggestion goes to the member's one direct steward conversation (unique
-  // per member), opening it only when there is none yet.
-  function handlePollSuggestion(text) {
-    const direct = (data.conversations || []).find((item) => item.counterpartRole === "steward" && !item.stewardUserId);
-    return direct ? handleSendMemberMessage(direct.id, text) : handleStartMemberConversation(text);
+  // A poll
+  // suggestion goes to the member's one direct steward conversation in the
+  // union they have open, opening it only when there is none yet.
+  function handlePollSuggestion(text, operationKey = null) {
+    return memberOperation.run(async () => {
+      const unions = demoActive ? memberUnions : await memberOperation.wait(liveMemberUnions.settled());
+      const direct = selectStewardConversation(data.conversations, null, { openUnionId: data.member?.organizationId ?? null, unions });
+      return direct ? handleSendMemberMessage(direct.id, text, false, null, operationKey) : handleStartMemberConversation(text, operationKey);
+    });
   }
 
-  async function handleSendMemberMessage(conversationId, body) {
+  async function handleSendMemberMessage(conversationId, body, inlineFailure = false, namedItem = null, operationKey = null) {
     return memberOperation.run(async () => {
+    if (sharedPersonaSession) return practicePrivateReply(conversationId, body);
     const text = body.trim();
     const messageRow = (id, extra = {}) => ({
       id,
@@ -8316,12 +10131,21 @@ export function MemberApp() {
     let result;
     try {
       result = await memberOperation.wait(mutate(memberMutationResources("sendMemberMessage"), async () => {
-        const saved = await memberOperation.wait(sendMemberMessage(sessionDataClient, conversationId, text));
+        const response = await memberOperation.wait(namedItem ? namedItem.dispatch(namedItem.request) : sendMemberMessage(sessionDataClient, conversationId, text, operationKey));
+        const saved = namedItem ? { ...response, messageId: response?.message?.id } : response;
+        if (namedItem && !saved?.messageId) throw new Error("Message not confirmed");
         if (saved?.messageId) memberLoaderRef.current?.confirmRows("table:member_messages", rows => [
-          ...rows.filter(row => row.id !== saved.messageId), messageRow(saved.messageId),
+          // A repeated send answers with the first message: one already read keeps
+          // its own time, reactions and place.
+          ...(saved.message || !rows.some(row => row.id === saved.messageId)
+            ? [...rows.filter(row => row.id !== saved.messageId), saved.message || messageRow(saved.messageId)] : rows),
         ]);
         return saved;
-      }, tr("toast.messageSent")));
+      }, tr("toast.messageSent"), null, null, null,
+      // A send that took too long may have arrived, as one the
+      // connection dropped may have; both say so. With its key it can
+      // be sent again without a second copy, and the line says that too.
+      (error) => isUnansweredWrite(error) ? tr(operationKey ? "offline.unconfirmedMessage" : "offline.unconfirmed") : null, inlineFailure));
     } catch (error) { memberOperation.assertCurrent();
       // Drop the pending bubble and put the preview back on the last real
       // message so the list does not advertise a reply nobody confirmed.
@@ -8338,18 +10162,39 @@ export function MemberApp() {
       // A lost answer is not proof the reply failed: the person is
       // told to check, so reload the thread first and it shows the reply if
       // it was stored. Still offline, the reload fails and nothing else moves.
-      if (isUnconfirmedWrite(error)) await reloadAfterUnconfirmedWrite("sendMemberMessage");
+      if (isUnansweredWrite(error)) await reloadAfterUnconfirmedWrite("sendMemberMessage");
       throw error; // the dialog keeps the draft
     }
     if (result?.messageId) {
-      patchConversation(conversationId, (item) => ({ ...item, messages: (item.messages || []).map((message) => message.id === pendingId ? { ...message, id: result.messageId, pending: false } : message) }));
+      patchConversation(conversationId, (item) => ({ ...item, messages: (item.messages || [])
+        // A repeated send answers with the first message, which the reload after
+        // the lost answer may already show. That one stays; the echo goes.
+        .filter((message) => message.id !== pendingId || !item.messages.some((row) => row.id === result.messageId))
+        .map((message) => message.id === pendingId ? { ...message, ...(result.message || {}), id: result.messageId, pending: false } : message) }));
     }
     return result;
       });
   }
 
-  async function handleStartMemberConversation(body) {
+  function startPracticeConversation(body, stewardId = null) {
+    const conversationId = `local-practice-${globalThis.crypto.randomUUID()}`;
+    const steward = data.chapterStewards?.find((row) => row.id === stewardId);
+    const created = practicePrivateReply(conversationId, body);
+    setPracticeConversations((current) => [{
+      ownerId: session.user.id,
+      organizationId: data.member.organizationId,
+      chapterId: data.member.chapterId,
+      conversation: {
+        id: conversationId, counterpartRole: "steward", stewardUserId: stewardId,
+        sender: steward?.name || tr("inbox.chapterSteward"), initials: "CS", unread: 0, messages: [],
+      },
+    }, ...current]);
+    return { conversationId, messageId: created.id, practice: true };
+  }
+
+  async function handleStartMemberConversation(body, operationKey = null) {
     return memberOperation.run(async () => {
+    if (sharedPersonaSession) return startPracticeConversation(body);
     const text = body.trim();
     if (demoActive) {
       const now = new Date().toISOString();
@@ -8371,10 +10216,11 @@ export function MemberApp() {
       return { conversationId, messageId };
     }
     try {
-      return await memberOperation.wait(mutate(memberMutationResources("startMemberConversation"), () => startMemberConversation(sessionDataClient, text), tr("toast.messageSent")));
+      return await memberOperation.wait(mutate(memberMutationResources("startMemberConversation"), () => startMemberConversation(sessionDataClient, text, operationKey), tr("toast.messageSent"), null, null, null,
+        (error) => isUnansweredWrite(error) ? tr(operationKey ? "offline.unconfirmedMessage" : "offline.unconfirmed") : null));
     } catch (error) { memberOperation.assertCurrent();
-      // As for a reply: reload the inbox so a stored conversation shows .
-      if (isUnconfirmedWrite(error)) await reloadAfterUnconfirmedWrite("startMemberConversation");
+      // As for a reply: reload the inbox so a stored conversation shows.
+      if (isUnansweredWrite(error)) await reloadAfterUnconfirmedWrite("startMemberConversation");
       throw error;
     }
       });
@@ -8393,16 +10239,13 @@ export function MemberApp() {
   const demoProfileDetailsRef = useRef({ pronouns: null, jobTitle: null, worksite: null, phone: null, detailsVisibility: "only_me", phoneVisibility: "only_me" });
 
   // Contact pressed on a steward card. The record's rule: reach THAT steward's
-  // conversation, never a shared generic thread. So the bound thread is
-  // resolved by steward id and opened directly; when the member has never
-  // written to this steward, the inbox opens a composer addressed to them and
-  // the send mints the bound conversation in one transaction.
+  // conversation, never a shared generic thread. Messages resolves the bound
+  // thread by steward id, because only there is the conversation list loaded;
+  // when the member has never written to this steward, it opens a composer
+  // addressed to them and the send mints the conversation in one transaction.
   function handleContactSteward(steward) {
     if (!steward?.id) return;
-    const bound = findStewardConversation(data.conversations || [], steward.id);
-    navigate("messages", "/m/messages", bound
-      ? { view: "messages", conversationId: bound.id }
-      : { view: "messages", startStewardUserId: steward.id, stewardName: steward.name ?? null });
+    navigate("messages", "/m/messages", { view: "messages", startStewardUserId: steward.id, stewardName: steward.name ?? null });
   }
 
   // Message pressed beside an officer under Who runs this chapter: Messages
@@ -8418,13 +10261,16 @@ export function MemberApp() {
   // account changed resolves to nothing, so Messages never folds one member's
   // conversation into another member's data.
   function handleStartOfficerConversation(officerUserId, body, operationId) {
-    return memberOperation.run(() => (demoActive
+    return memberOperation.run(() => (sharedPersonaSession
+      ? { practice: true, message: practiceSend(body) }
+      : demoActive
       ? demoPeerContactApi.startOfficer(officerUserId, body)
       : peerContactApi.startOfficer(officerUserId, body, operationId)));
   }
 
-  async function handleStartStewardConversation(stewardUserId, body) {
+  async function handleStartStewardConversation(stewardUserId, body, operationKey = null) {
     return memberOperation.run(async () => {
+      if (sharedPersonaSession) return { status: "committed", value: startPracticeConversation(body, stewardUserId) };
       const text = body.trim();
       if (demoActive) {
         const now = new Date().toISOString();
@@ -8449,8 +10295,9 @@ export function MemberApp() {
       }
       return mutateWithOutcome(
         memberMutationResources("startMemberConversation"),
-        () => startMemberStewardConversation(sessionDataClient, stewardUserId, text),
-        tr("toast.messageSent"),
+        () => startMemberStewardConversation(sessionDataClient, stewardUserId, text, operationKey),
+        tr("toast.messageSent"), null, null, null,
+        (error) => isUnansweredWrite(error) ? tr(operationKey ? "offline.unconfirmedMessage" : "offline.unconfirmed") : null,
       );
     });
   }
@@ -8493,12 +10340,27 @@ export function MemberApp() {
         },
       };
     }
+    if (sharedPersonaSession) {
+      return {
+        practice: true,
+        load: async () => demoProfileDetailsRef.current,
+        save: async (next) => next,
+      };
+    }
     if (!supabase) return null;
     return {
       load: () => getMyProfileDetails(supabase),
-      save: (next) => setMyProfileDetails(sessionDataClient, next),
+      save: (next, original) => setMyProfileDetails(sessionDataClient, next, original),
     };
-  }, [demoActive, sessionDataClient]);
+  }, [demoActive, sessionDataClient, sharedPersonaSession]);
+
+  const pulseScorePreferenceApi = useMemo(() => {
+    if (demoActive || sharedPersonaSession) {
+      let visible = true;
+      return { practice: true, load: async () => visible, save: async next => { visible = next; return visible; } };
+    }
+    return session?.user?.id && sessionDataClient ? createPulseScorePreferenceApi(sessionDataClient, session.user.id) : null;
+  }, [demoActive, sharedPersonaSession, sessionDataClient, session?.user?.id]);
 
   // REQ-UG-WHO-RUNS-THIS-CHAPTER-AND-ONE-WORD-FOR-STAFF-20261006: the
   // member's own chapter leadership for the profile page. The RPC takes no
@@ -8506,7 +10368,14 @@ export function MemberApp() {
   // REQ-UG-STEWARD-SENIORITY-LIST-AND-BID-TRACKER-20261030: the
   // chapter seniority list and bids; fixture previews have no backend.
   const seniorityApi = useMemo(() => (demoActive || !supabase ? null : createSeniorityApi(sessionDataClient)), [demoActive, sessionDataClient]);
-
+  const coordinatorPeopleApi = useMemo(() => {
+    if (fixtureDemo || !sessionDataClient) return null;
+    const live = createCoordinatorPeopleApi(sessionDataClient);
+    return sharedPersonaSession ? withPracticeWrites(live, PEOPLE_PRACTICE_WRITES) : live;
+  }, [fixtureDemo, sessionDataClient, sharedPersonaSession]);
+  // The Admin's list setup builds its own live api unless one is handed over.
+  const practicePeopleSetupApi = useMemo(() => (sharedPersonaSession && sessionDataClient
+    ? withPracticeWrites(createOrganizerPeopleSetupApi(sessionDataClient), PEOPLE_PRACTICE_WRITES) : null), [sessionDataClient, sharedPersonaSession]);
   const chapterLeadershipApi = useMemo(() => {
     if (demoActive || !supabase) return null;
     return chapterLeadershipApiFor(sessionDataClient, sessionRef);
@@ -8523,6 +10392,7 @@ export function MemberApp() {
     && (data.roles || []).some((role) => role === "vp" || role === "steward"));
   const crossChapterId = data?.member?.chapterId ?? null;
   const crossChapterRoles = (data?.roles ?? []).filter((role) => role === "vp" || role === "steward").sort().join("|");
+  const crossChapterSendScope = JSON.stringify([session?.user?.id, currentOrganizationId, sessionGeneration, crossChapterId]);
   const crossChapterApi = useMemo(() => {
     if (demoActive || !supabase || !crossChapterCandidate) return null;
     // The first, unsearched page is read once per api: returning to Messages
@@ -8538,7 +10408,10 @@ export function MemberApp() {
     };
     return {
       load,
-      send: (recipientIds, body) => memberOperation.run(() => peerContactApiRef.current.sendCrossChapter(recipientIds, body)),
+      sendScope: crossChapterSendScope,
+      send: (recipientIds, body, operationId) => memberOperation.run(() => sharedPersonaSession
+        ? { practice: true, message: practiceSend(body) }
+        : peerContactApiRef.current.sendCrossChapter(recipientIds, body, operationId)),
       setMute: async (muted) => {
         const result = await setCrossChapterPeerMute(sessionDataClient, muted);
         if (firstPage) firstPage = firstPage.then((list) => ({ ...list, muted: result?.muted === true }));
@@ -8546,14 +10419,86 @@ export function MemberApp() {
       },
     };
     // memberOperation is the current session's guard: a memo kept from before
-    // sign-in would refuse every send as stale (Sol early read B1 on).
+    // sign-in would refuse every send as stale.
     // Chapter and roles own the cache's lifetime even when eligibility stays true.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoActive, memberOperation, crossChapterCandidate, crossChapterId, crossChapterRoles, sessionDataClient]);
+  }, [demoActive, memberOperation, crossChapterCandidate, crossChapterId, crossChapterRoles, crossChapterSendScope, sessionDataClient, sharedPersonaSession, practiceSend]);
+
+  function handleOpenNotificationDestination(destination, item) {
+    setNotificationsOpen(false);
+    if (!item.read_at) {
+      const applyRead = () => {
+        const readAt = new Date().toISOString();
+        setData((current) => {
+          if (!current) return current;
+          const notifications = current.notifications.map((row) => row.id === item.id && !row.read_at ? { ...row, read_at: readAt } : row);
+          return { ...current, notifications, member: { ...current.member, notificationCount: unreadCount(notifications) } };
+        });
+      };
+      // Opening a destination should not wait for the read receipt to save.
+      void mutateWithOutcome(
+        memberMutationResources("markNotificationsRead"),
+        () => markNotificationsRead(sessionDataClient, session.user.id, { notificationId: item.id }),
+        tr("toast.notificationsRead"),
+        null, applyRead, applyRead, null, false,
+        (message, action, options) => {
+          if (options?.failure) setNoticeIfCurrent(noticeId, message, action, options);
+        },
+      ).catch(() => { /* the mutation reports failures for the current session */ });
+    }
+    const staleResources = notificationRefreshResources(item);
+    if (staleResources.length) memberLoaderRef.current?.invalidateResources(staleResources);
+    const opening = notificationOpenCounter.current += 1;
+    const open = (target) => {
+      setNotificationOpenIntent({ id: opening, path: target.path });
+      navigate(target.view, target.path);
+    };
+    // A notice that a case closed or opened again names no case. The list
+    // opens at once; the case follows when the server says which one it is, unless
+    // the person has gone elsewhere since.
+    open(destination);
+    if (fixtureDemo) return;
+    void followNotice({ client: sessionDataClient, item, destination, open,
+      revision: () => [notificationOpenCounter.current, navigationCounter.current, guardRef.current.generation].join() });
+  }
+
+  function trackConversationRead(conversationId, sent) {
+    const reads = conversationReadsRef.current;
+    // Only its settling matters here; the write reports its own failure.
+    const settled = Promise.resolve(sent).then(() => undefined, () => undefined); // swallow-ok: the read's own handler reports its failure
+    reads.set(conversationId, new Set([...(reads.get(conversationId) || []), settled]));
+    void settled.then(() => {
+      const left = reads.get(conversationId);
+      left?.delete(settled);
+      if (left && !left.size) reads.delete(conversationId);
+    });
+    return sent;
+  }
+
+  // A read or unread
+  // write of a conversation is confirmed in the session loader the moment it
+  // lands (confirmConversationUnread, confirmConversationRead), not through the
+  // refresh of whichever page shows by then, and is kept for each of its reads
+  // (the count, the read times) only until that read is good again after it.
+  // A read refused or only queued offline confirms nothing, so a kept unread
+  // stays. `loader` is the one the write began under: a write
+  // that outlives its session confirms nothing.
+  function conversationReadWork(conversationId) {
+    return async () => {
+      const loader = memberLoaderRef.current;
+      // The steward messages the member had loaded as the read left, read or
+      // not: the ones it covers, by id, not by a clock.
+      const covered = stewardMessageIds(dataRef.current?.conversations?.find((item) => item.id === conversationId));
+      const result = await markConversationRead(sessionDataClient, session.user.id, conversationId);
+      confirmConversationRead(loader, conversationId, covered, new Date().toISOString());
+      return result;
+    };
+  }
 
   function handleReadConversation(conversationId) {
-    return mutateWithOutcome(
-      memberMutationResources("markConversationRead"), () => markConversationRead(sessionDataClient, session.user.id, conversationId),
+    if (conversationId.startsWith("local-practice-")) return undefined;
+    return trackConversationRead(conversationId, mutateWithOutcome(
+      memberMutationResources("markConversationRead"), conversationReadWork(conversationId),
       tr("toast.conversationOpened"),
       { kind: "conversationRead", key: conversationId, args: { userId: session.user.id, conversationId } },
       () => patchConversation(conversationId, (item) => ({
@@ -8561,7 +10506,111 @@ export function MemberApp() {
         unread: 0,
         messages: (item.messages || []).map((message) => message.read_at || message.sender_kind === "member" ? message : { ...message, read_at: new Date().toISOString() }),
       })),
+      null, null, false,
+      // Opening a thread schedules its read acknowledgment for later. Its
+      // result must not replace feedback for an action taken in the meantime.
+      // An opened conversation shows itself; a notice saying so only
+      // covered the foot of it. A refresh that failed is still said.
+      (message, action, options) => { if (message !== tr("toast.conversationOpened")) setNoticeIfCurrent(noticeId, message, action, options); },
+    ));
+  }
+
+  // Mark as read for one
+  // card. No offline queue and no toast: the card moves on only once the write
+  // lands, and a failure is said on the card itself.
+  function handleCatchUpRead(target) {
+    const quiet = () => {};
+    if (target?.kind === "channel") {
+      const sent = mutateWithOutcome(
+        memberMutationResources("markChapterSpaceRead"), async () => {
+          // The space's read cursor is not among the hub reads this write
+          // refreshes, and a cursor read can fail over kept rows: the landed
+          // read is confirmed at the write and replayed over every projection
+          // until a good cursor read after it.
+          const loader = memberLoaderRef.current;
+          const readAt = new Date().toISOString();
+          const result = await markChapterSpaceRead(sessionDataClient, target.id);
+          const apply = confirmedSpaceReadProjection(target.id, readAt);
+          loader?.confirmProjection(spaceReadConfirmation(target.id), SPACE_READ_RESOURCES, apply);
+          if (loader && loader === memberLoaderRef.current) setData((current) => (current ? apply(current) : current));
+          return result;
+        }, null, null,
+        () => setData((current) => current ? {
+          ...current,
+          product: { ...current.product, spaces: (current.product?.spaces || []).map((space) => space.id === target.id
+            ? { ...space, threads: (space.threads || []).map((thread) => ({ ...thread, unreadCount: 0, unread: 0 })) } : space) },
+        } : current),
+        null, null, false, quiet,
+      );
+      const settled = Promise.resolve(sent).catch(() => undefined); // swallow-ok: the initiating card reports its own failure
+      const reads = spaceReadsRef.current;
+      reads.set(target.id, new Set([...(reads.get(target.id) || []), settled]));
+      void settled.then(() => { reads.get(target.id)?.delete(settled); });
+      return sent;
+    }
+    return trackConversationRead(target.id, mutateWithOutcome(
+      memberMutationResources("markConversationRead"), conversationReadWork(target.id), null, null,
+      () => patchConversation(target.id, (item) => ({
+        ...item,
+        unread: 0,
+        messages: (item.messages || []).map((message) => message.read_at || message.sender_kind === "member" ? message : { ...message, read_at: new Date().toISOString() }),
+      })),
+      null, null, false, quiet,
+    ));
+  }
+
+  // Mark as unread from an open steward conversation.
+  // Returns "marked", or "nothing" when the steward has not written yet; a
+  // failure throws and the conversation says why.
+  async function handleUnreadConversation(conversationId) {
+    const userId = session.user.id;
+    // Every read of this conversation still on its way lands first, sent from
+    // this Messages or an earlier one.
+    await Promise.all([...(conversationReadsRef.current.get(conversationId) || [])]);
+    // A read of this conversation queued offline must not replay over the
+    // unread.
+    if (!demoActive) {
+      await deleteQueuedEntryIf(outboxStoreRef.current, `${userId}|conversationRead|${conversationId}`, (entry) => entry.kind === "conversationRead").catch(() => false); // swallow-ok: a device with no queue has no queued read to retire
+    }
+    const outcome = await mutateWithOutcome(
+      memberMutationResources("markConversationUnread"), async () => {
+        const loader = memberLoaderRef.current;
+        const marked = await markConversationUnread(sessionDataClient, userId, conversationId);
+        // Confirmed at the write, whichever page shows when it lands, before
+        // the refresh.
+        if (marked) {
+          confirmConversationUnread(loader, conversationId);
+          if (loader && loader === memberLoaderRef.current) patchConversation(conversationId, withConfirmedStewardUnread);
+        }
+        return marked;
+      }, null, null,
+      () => {
+        let marked = false;
+        patchConversation(conversationId, (item) => {
+          const next = withNewestStewardUnread(item);
+          marked = next !== item;
+          return next;
+        });
+        return marked;
+      },
+      null, null, false, () => {},
     );
+    return outcome?.value === false ? "nothing" : "marked";
+  }
+
+  async function handleUnreadSpace(spaceId, target) {
+    const loader = memberLoaderRef.current;
+    await Promise.all([...(spaceReadsRef.current.get(spaceId) || [])]);
+    if (!loader || loader !== memberLoaderRef.current) throw new Error("The message session changed.");
+    await mutateWithOutcome(
+      memberMutationResources("markChapterSpaceRead"), async () => {
+        await markChannelUnread(sessionDataClient, spaceId);
+        const apply = confirmedSpaceUnreadProjection(spaceId, target.thread_id, target);
+        loader?.confirmProjection(spaceReadConfirmation(spaceId), SPACE_READ_RESOURCES, apply);
+        if (loader && loader === memberLoaderRef.current) setData((current) => current ? apply(current) : current);
+      }, null, null, null, null, null, false, () => {},
+    );
+    return "marked";
   }
 
   function handleReadBroadcast(broadcastId) {
@@ -8602,10 +10651,13 @@ export function MemberApp() {
     return rows.some((row) => !priorMessageIds.has(row.id)) ? rows : null;
   }
 
-  function guideExchangeRows(question, threadId, answer, sources, persistedRowsFor = null) {
+  function guideExchangeRows(question, threadId, answer, sources, persistedRowsFor = null, { unsaved = false } = {}) {
     const now = new Date().toISOString();
-    const newId = (suffix) =>
-      globalThis.crypto?.randomUUID?.() || `demo-guide-${suffix}-${Date.now()}`;
+    // An unsaved demo row never takes a UUID, the shape the answer
+    // actions (Pin to Home) read as a saved database row.
+    const newId = (suffix) => (unsaved
+      ? `demo-guide-${suffix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+      : globalThis.crypto?.randomUUID?.() || `demo-guide-${suffix}-${Date.now()}`);
     const targetId = threadId || newId("thread");
     const pair = [
       { id: newId("q"), thread_id: targetId, role: "user", body: question, sources: null, created_at: now },
@@ -8686,13 +10738,13 @@ export function MemberApp() {
     return updated;
   }
 
-  async function handleCreateSpace(fields) {
+  async function handleCreateSpace(fields, again = false) {
     return memberOperation.run(async () => {
     if (demoActive) {
       const { nameEs, descriptionEs, ...rest } = fields;
       return demoProductInsert("spaces", { ...rest, name_es: spanishValue(nameEs), description_es: spanishValue(descriptionEs), threads: [], updated_at: new Date().toISOString() });
     }
-    return mutate(memberMutationResources("createChapterSpace"), () => createChapterSpace(sessionDataClient, fields), tr("hub.done.spaceCreated"));
+    return mutate(memberMutationResources("createChapterSpace"), () => createChapterSpace(sessionDataClient, fields, again ? session.user.id : null), tr("hub.done.spaceCreated"), null, null, null, null, true);
       });
   }
   async function handleUpdateSpace(id, fields, archive) {
@@ -8701,10 +10753,27 @@ export function MemberApp() {
     // space in the same call; an archive or an edit that leaves the Spanish
     // version alone writes only the space itself.
     const spanish = !archive && carriesSpanishEdit(fields);
-    if (demoActive) return demoProductUpdate("spaces", id, { name: fields.name, description: fields.description, visibility: fields.visibility, archived_at: archive ? new Date().toISOString() : null,
+    if (demoActive && archive) return handleDemoSpaceArchive({ ...fields, id }, new Date().toISOString());
+    if (demoActive) return demoProductUpdate("spaces", id, { name: fields.name, description: fields.description, visibility: fields.visibility,
       ...(spanish ? { name_es: spanishValue(fields.nameEs), description_es: spanishValue(fields.descriptionEs) } : {}) });
-    return mutate(memberMutationResources("updateChapterSpaceContent"), () => updateChapterSpaceContent(sessionDataClient, id, fields, archive), tr("hub.saved"));
+    return mutate(memberMutationResources("updateChapterSpaceContent"), () => updateChapterSpaceContent(sessionDataClient, id, fields, archive), tr("hub.saved"), null, null, null, null, true);
       });
+  }
+
+  function handleDemoSpaceArchive(space, archivedAt) {
+    if (moveDemoChapterSpace(data.product, space, archivedAt) === data.product) throw new Error("Archive entry unavailable");
+    setData((current) => ({ ...current, product: moveDemoChapterSpace(current.product, space, archivedAt) }));
+    return { id: space.id };
+  }
+
+  async function handleRestoreArchivedSpace(space) {
+    return memberOperation.run(async () => {
+      if (demoActive) return handleDemoSpaceArchive(space, null);
+      const result = await mutate(memberMutationResources("updateChapterSpaceContent"),
+        () => restoreArchivedChapterSpace(sessionDataClient, data.member?.chapterId, space), null, null, null, null, null, true);
+      if (result?.id !== space.id) throw new Error("Space restore could not be confirmed");
+      return result;
+    });
   }
 
   async function handleListSpaceMembers(spaceId) {
@@ -8717,8 +10786,8 @@ export function MemberApp() {
   async function handleSearchSpaceMembers(spaceId, query) {
     return memberOperation.run(async () => {
     if (!demoActive) return searchChapterSpaceMembers(supabase, spaceId, query);
-    const existing=new Set((await memberOperation.wait(handleListSpaceMembers(spaceId))).map(row=>row.userId));const needle=query.trim().toLowerCase();
-    return (demoData().adminSearchPool||[]).filter(row=>!existing.has(row.userId)&&row.fullName.toLowerCase().includes(needle));
+    const existing=new Set((await memberOperation.wait(handleListSpaceMembers(spaceId))).map(row=>row.userId));
+    return (demoData().adminSearchPool||[]).filter(row=>!existing.has(row.userId)&&searchFinds(query,row.fullName));
       });
   }
   async function handleSetSpaceMember(spaceId,userId,add) {
@@ -8730,19 +10799,23 @@ export function MemberApp() {
       });
   }
 
-  async function handleCreateThread(fields) {
+  async function handleCreateThread(fields, rowId = null) {
     return memberOperation.run(async () => {
+    if (sharedPersonaSession) return finishDemoPractice(
+      "rpcError.sharedDemoPracticeOnly", () => demoPracticeMessage(fields.title, { title: fields.title }),
+    );
     if (demoActive) {
       const created = { id: `demo-thread-${Date.now()}`, space_id: fields.spaceId, title: fields.title, kind: fields.kind, status: "open", posts: [] };
       setData((current) => ({ ...current, product: { ...current.product, spaces: (current.product?.spaces || []).map((space) => space.id === fields.spaceId ? { ...space, threads: [created, ...(space.threads || [])] } : space) } }));
       return created;
     }
-    return mutate(memberMutationResources("createChapterThread"), () => createChapterThread(sessionDataClient, fields), tr("hub.done.threadStarted"));
+    return mutate(memberMutationResources("createChapterThread"), () => createChapterThread(sessionDataClient, fields, rowId, session.user.id), tr("hub.done.threadStarted"), null, null, null, null, true);
       });
   }
 
-  async function handleSendThreadPost(threadId, body, mentionIds = [], bodyEs = null) {
+  async function handleSendThreadPost(threadId, body, mentionIds = [], bodyEs = null, rowId = null) {
     return memberOperation.run(async () => {
+    if (sharedPersonaSession) return practiceSend(body, { thread_id: threadId, author_id: session.user.id, body_es: spanishValue(bodyEs) });
     if (demoActive) {
       const created = { id: `demo-post-${Date.now()}`, thread_id: threadId, author_id: data.member?.id, body, body_es: spanishValue(bodyEs), created_at: new Date().toISOString() };
       setData((current) => ({
@@ -8759,15 +10832,17 @@ export function MemberApp() {
       }));
       return created;
     }
-    return mutate(memberMutationResources("sendChapterThreadPost"), () => sendChapterThreadPost(sessionDataClient, threadId, body, mentionIds, bodyEs), tr("hub.done.replyPosted"));
+    return mutate(memberMutationResources("sendChapterThreadPost"), () => sendChapterThreadPost(sessionDataClient, threadId, body, mentionIds, bodyEs, rowId, session.user.id), tr("hub.done.replyPosted"), null, null, null, null, true);
       });
   }
 
-  async function handleCreateIntake(fields) {
+  async function handleCreateIntake(fields, operationKey = null) {
     return memberOperation.run(async () => {
-    if (demoActive) return demoProductInsert("intake", { ...fields, status: "new", created_at: new Date().toISOString() });
-    return mutate(memberMutationResources("createMemberIntake"), () => createMemberIntake(sessionDataClient, fields), tr("hub.done.reportSent"));
-      });
+      // Shared visitors read chapter history, but their practice never adds to it.
+      if (sharedPersonaSession) return finishDemoPractice("hub.intake.practiceDone", () => undefined);
+      if (demoActive) return demoProductInsert("intake", { ...fields, status: "new", created_at: new Date().toISOString() });
+      return mutate(memberMutationResources("createMemberIntake"), () => createMemberIntake(sessionDataClient, fields, operationKey), tr("hub.done.reportSent"), null, null, null, null, true);
+    });
   }
 
   async function handleTriageIntake(reportId, fields) {
@@ -8792,6 +10867,7 @@ export function MemberApp() {
     return mutate(
       memberMutationResources("triageMemberIntake"), () => triageMemberIntake(sessionDataClient, reportId, fields),
       tr("hub.intake.saved"),
+      null, null, null, null, true,
     );
       });
   }
@@ -8882,14 +10958,15 @@ export function MemberApp() {
     return mutate(
       memberMutationResources("convertMemberIntake"), () => convertMemberIntake(sessionDataClient, reportId, target, spaceId),
       tr(`hub.intake.converted.${target}`),
+      null, null, null, null, true,
     );
       });
   }
 
-  async function handleCreateDocument(fields) {
+  async function handleCreateDocument(fields, operationKey = null) {
     return memberOperation.run(async () => {
     if (demoActive) return demoProductInsert("documents", { title: fields.title, document_type: fields.documentType, summary: fields.summary, body: fields.body, version: 1, status: fields.status, updated_at: new Date().toISOString() });
-    return mutate(memberMutationResources("createChapterDocument"), () => createChapterDocument(sessionDataClient, fields), tr("hub.done.documentSaved"));
+    return mutate(memberMutationResources("createChapterDocument"), () => createChapterDocument(sessionDataClient, fields, operationKey), tr("hub.done.documentSaved"), null, null, null, null, true);
       });
   }
   async function handleUpdateDocument(id, fields, action) {
@@ -8898,8 +10975,15 @@ export function MemberApp() {
       const current = data.product?.documents?.find((row) => row.id === id);
       return demoProductUpdate("documents", id, { title: fields.title, document_type: fields.documentType, summary: fields.summary, body: fields.body, visibility: fields.visibility, status: action === "archive" ? "archived" : action === "republish" ? "published" : current?.status, version: action === "republish" ? (current?.version || 1) + 1 : current?.version, published_at: action === "republish" ? new Date().toISOString() : current?.published_at });
     }
-    return mutate(memberMutationResources("updateChapterDocumentContent"), () => updateChapterDocumentContent(sessionDataClient, id, fields, action), tr("hub.saved"));
+    return mutate(memberMutationResources("updateChapterDocumentContent"), () => updateChapterDocumentContent(sessionDataClient, id, fields, action), tr("hub.saved"), null, null, null, null, true);
       });
+  }
+
+  async function handleRestoreDocument(document) {
+    return memberOperation.run(async () => {
+      if (demoActive) return demoProductUpdate("documents", document.id, { status: "draft" });
+      return mutate(memberMutationResources("restoreChapterDocument"), () => restoreChapterDocument(sessionDataClient, document.id, document.version), tr("hub.documentRestored"), null, null, null, null, true);
+    });
   }
 
   async function handleSaveKnowledge(fields) {
@@ -8932,7 +11016,7 @@ export function MemberApp() {
       setNotice(tr("hub.knowledge.saved"));
       return created;
     }
-    return mutate(memberMutationResources("saveChapterKnowledgeArticle"), () => saveChapterKnowledgeArticle(sessionDataClient, fields), tr("hub.knowledge.saved"));
+    return mutate(memberMutationResources("saveChapterKnowledgeArticle"), () => saveChapterKnowledgeArticle(sessionDataClient, fields), tr("hub.knowledge.saved"), null, null, null, null, true);
       });
   }
 
@@ -8962,6 +11046,7 @@ export function MemberApp() {
     return mutate(
       memberMutationResources("retireChapterKnowledgeArticle"), () => retireChapterKnowledgeArticle(sessionDataClient, articleId, chapterId),
       tr("hub.knowledge.retired"),
+      null, null, null, null, true,
     );
       });
   }
@@ -8969,20 +11054,20 @@ export function MemberApp() {
   async function handleCreateRecord(fields) {
     return memberOperation.run(async () => {
     if (demoActive) return demoProductInsert("records", { title: fields.title, record_type: fields.recordType, body: fields.body, occurred_at: fields.occurredAt });
-    return mutate(memberMutationResources("createChapterRecord"), () => createChapterRecord(sessionDataClient, fields), tr("hub.done.recordSaved"));
+    return mutate(memberMutationResources("createChapterRecord"), () => createChapterRecord(sessionDataClient, fields), tr("hub.done.recordSaved"), null, null, null, null, true);
       });
   }
   async function handleUpdateRecord(id, fields, archive) {
     return memberOperation.run(async () => {
     if (demoActive) return demoProductUpdate("records", id, { title: fields.title, record_type: fields.recordType, body: fields.body, occurred_at: fields.occurredAt, archived_at: archive ? new Date().toISOString() : null });
-    return mutate(memberMutationResources("updateChapterRecordContent"), () => updateChapterRecordContent(sessionDataClient, id, fields, archive), tr("hub.saved"));
+    return mutate(memberMutationResources("updateChapterRecordContent"), () => updateChapterRecordContent(sessionDataClient, id, fields, archive), tr("hub.saved"), null, null, null, null, true);
       });
   }
 
   async function handleCreateHandshake(fields) {
     return memberOperation.run(async () => {
     if (demoActive) return demoProductInsert("handshakes", { title: fields.title, purpose: fields.purpose, data_scope: fields.dataScope, status: "requested", partner_org_id: fields.partnerOrgId });
-    return mutate(memberMutationResources("createChapterHandshake"), () => createChapterHandshake(sessionDataClient, fields), tr("hub.done.partnerRequestSent"));
+    return mutate(memberMutationResources("createChapterHandshake"), () => createChapterHandshake(sessionDataClient, fields), tr("hub.done.partnerRequestSent"), null, null, null, null, true);
       });
   }
 
@@ -8996,10 +11081,10 @@ export function MemberApp() {
       });
   }
 
-  async function handleCreateGovernance(fields) {
+  async function handleCreateGovernance(fields, operationKey = null) {
     return memberOperation.run(async () => {
     if (demoActive) return demoProductInsert("governance", { request_type: fields.requestType, details: fields.details, status: "submitted", created_at: new Date().toISOString() });
-    return mutate(memberMutationResources("createGovernanceRequest"), () => createGovernanceRequest(sessionDataClient, fields), tr("hub.done.governanceRequestSubmitted"));
+    return mutate(memberMutationResources("createGovernanceRequest"), () => createGovernanceRequest(sessionDataClient, fields, operationKey), tr("hub.done.governanceRequestSubmitted"), null, null, null, null, true);
       });
   }
 
@@ -9011,7 +11096,7 @@ export function MemberApp() {
         samplePreview: true,
         generatedAt: new Date().toISOString(),
         account: { profile: dataRef.current?.member || null },
-        notice: "PREVIEW export — no production account data was requested.",
+        notice: tr("hub.lifecycle.demoExportFileNote"),
       }
       : await memberOperation.wait(generateMemberDataExport(sessionDataClient));
     downloadMemberDataExport(exported);
@@ -9101,7 +11186,11 @@ export function MemberApp() {
         if (cleanupSession) {
           // This replaces supabase.auth.signOut({ scope: "local" }): the
           // captured-lineage compare-and-clear must preserve a newer login.
-          const cleared = await clearCapturedAppSessionLocally(cleanupSession, { explicitSignOut: true });
+          const cleared = await clearCapturedAppSessionLocally(cleanupSession, {
+            explicitSignOut: true,
+            onMatched: () => clearPayMarksForUser(userId),
+          });
+          if (!cleared) await clearDepartedPayMarks(userId, appAuthStorageKey, authStorageAdapter);
           if (deletionReceiptRef.current !== outcome) return;
           if (!cleared && appAuthStorageSessionLineage(appAuthStorageKey) !== null) throw new Error("cleanup-pending");
           cleanupSession = null;
@@ -9139,14 +11228,19 @@ export function MemberApp() {
     // Outbox args are plain JSON (IndexedDB structured clone), so the
     // lane's onFormId callback stays out of them ( round 2). A form id
     // the save learns before it fails is kept, so a replay names the same
-    // form .
-    const outboxFields = { ...fields, onFormId: undefined };
+    // form.
+    const outboxFields = { ...fields, onFormId: undefined, refusalMayRecover: undefined };
     const learnFormId = typeof fields.onFormId === "function"
       ? (formId) => { outboxFields.formId = formId; fields.onFormId(formId); } : undefined;
+    // A refusal the editor may still recover (its own queued save, committed
+    // with the reply lost; tooling ledger 665): its "saved elsewhere" notice
+    // and the forms re-read are held, and the editor releases them through
+    // error.publishHeldRefusal only when the refusal stands.
+    const refusalHold = refusalNoticeHold(setNotice, fields.refusalMayRecover === true);
     try {
     return await mutate(
       // Bound, in the same turn as mutate's actor check, to the member signed
-      // in now ( held-commit review).
+      // in now.
       memberMutationResources("saveFormDraft"), () => saveFormDraft(sessionDataClient, learnFormId ? { ...fields, onFormId: learnFormId } : fields,
         { asUser: { userId: sessionRef.current?.user?.id ?? null, accessToken: sessionRef.current?.access_token ?? null } }),
       tr("toast.formSaved"),
@@ -9171,8 +11265,19 @@ export function MemberApp() {
         });
         return id;
       },
+      null, null, false, refusalHold.publish,
     );
     } catch (error) {
+      if (fields.refusalMayRecover === true && isFormSavedElsewhere(error)) {
+        const actingSession = sessionRef.current;
+        error.publishHeldRefusal = async () => {
+          refusalHold.release();
+          await refresh(actingSession, memberMutationResources("saveFormDraft"))
+            .catch(() => { /* swallow-ok: the refusal is the answer; the list refreshes on its next read */ });
+        };
+        throw error;
+      }
+      refusalHold.release();
       // The form this save names was submitted or closed elsewhere:
       // re-read the forms so Your forms shows where it stands.
       if (isFormNotEditable(error) || isFormSavedElsewhere(error)) {
@@ -9228,13 +11333,16 @@ export function MemberApp() {
         });
         return { demo: true };
       },
+      null,
+      (error) => isUnansweredWrite(error) ? tr("offline.unconfirmed") : null,
     ));
     } catch (error) {
       // Another session changed or re-signed the form after review and nothing
-      // was filed: re-read the forms before the editor shows them.
-      if (isFormChangedSinceReview(error)) {
-        await refresh(sessionRef.current, memberMutationResources("submitForm"))
-          .catch(() => { /* swallow-ok: the refusal below is the answer; a failed re-read leaves the old answers, which submit_form refuses again */ });
+      // was filed, or the reply to submit_form was lost: re-read the
+      // forms so /m/forms reflects the stored state instead of leaving an
+      // already-submitted form stuck as an editable returned draft until reload.
+      if (isFormChangedSinceReview(error) || isUnansweredWrite(error)) {
+        await reloadAfterUnconfirmedWrite("submitForm");
       }
       throw error;
     }
@@ -9246,20 +11354,21 @@ export function MemberApp() {
   // member discards their own unsubmitted draft. A queued offline save for the
   // same template is dropped first: a replay pass that already listed it skips
   // it, and one already sending it is waited for before the delete, so no
-  // replay brings the draft back ( gate round 1).
+  // replay brings the draft back.
   async function handleDiscardFormDraft(formId, templateKey) {
     return memberOperation.run(async () => {
       const actingUserId = sessionRef.current?.user?.id;
       const key = actingUserId && templateKey ? `${actingUserId}|formDraft|${templateKey}` : null;
       // The queued offline save is held while the delete runs, so no replay in
       // any tab sends it into the draft being discarded; only a discard the
-      // server confirmed removes it for good ( r1s1/r2s2, final r3s2).
+      // server confirmed removes it for good.
       return holdQueuedEntryWhile(outboxStoreRef.current, key, async () => {
         if (templateKey) await replayingFormDraftsRef.current.get(templateKey)?.catch(() => {}); // swallow-ok: waits only for an in-flight replay to settle; the replay reports its own failure
         return memberOperation.wait(mutate(
           memberMutationResources("discardFormDraft"), () => discardFormDraft(supabase, formId,
             { asUser: { userId: sessionRef.current?.user?.id ?? null, accessToken: sessionRef.current?.access_token ?? null } }),
-          tr("toast.formDiscarded"),
+          // The live site archives the draft; the demo still removes it.
+          tr(demoActive ? "toast.formDiscarded" : "toast.formArchived"),
           null,
           () => {
             demoDraftRowsRef.current.delete(formId);
@@ -9288,11 +11397,12 @@ export function MemberApp() {
     try {
       return await signFormWrite(formId, strokes, consent, review);
     } catch (error) {
-      // Another session saved after review and nothing was signed: re-read the
-      // stored form before the editor shows it for a fresh review.
-      if (isFormChangedSinceReview(error)) {
+      // Another session saved after review and nothing was signed, or the reply
+      // to sign_member_form was lost: re-read the stored form so the editor
+      // reflects what the server holds.
+      if (isFormChangedSinceReview(error) || isUnansweredWrite(error)) {
         await refresh(sessionRef.current, memberMutationResources("signMemberForm"))
-          .catch(() => { /* swallow-ok: the refusal below is the answer; a failed re-read leaves the old answers, which sign_member_form refuses again */ });
+          .catch(() => { /* swallow-ok: the refusal or unconfirmed notice is already shown; a failed re-read leaves the old answers, which sign_member_form refuses again */ });
       }
       throw error;
     }
@@ -9315,6 +11425,8 @@ export function MemberApp() {
         }));
         return { formId, signedAt, signatureDigest };
       },
+      null,
+      (error) => isUnansweredWrite(error) ? tr("offline.unconfirmed") : null,
     );
   }
 
@@ -9362,7 +11474,7 @@ export function MemberApp() {
     popup.opener = null;
     try {
       const demoFile = demoFormFilesRef.current.get(row.id);
-      const blob = demoFile || await memberOperation.wait(memberFormFileBlob(sessionDataClient, row));
+      const blob = demoFile || await withCurrentMember(() => memberFormFileBlob(sessionDataClient, row));
       withObjectUrl(blob, (url) => { popup.location = url; });
     } catch (error) { memberOperation.assertCurrent();
       popup.close();
@@ -9375,10 +11487,32 @@ export function MemberApp() {
     return recheckPrivateFile(sessionDataClient, "form", row.id);
   }
 
+  // A removed form file is archived; the filer lists the form's
+  // archived files and restores one while the form is a draft or returned.
+  function handleListArchivedFormFiles(formId, cursor) {
+    return listArchivedMemberFormFiles(sessionDataClient, formId, cursor);
+  }
+
+  function handleRestoreFormFile(row) {
+    return mutate(
+      memberMutationResources("restoreMemberFormFile"), () => restoreMemberFormFile(sessionDataClient, row),
+      tr("toast.formFileRestored"), null, null, null, "toast.saveFailed", true, archivedFileRestoreNotice,
+    );
+  }
+
+  // The filer deletes an archived file for good, so the form takes a
+  // new file again at its 60-file bound. The panel names a failure inline.
+  function handleDeleteArchivedFormFile(row) {
+    return mutate(
+      memberMutationResources("deleteArchivedMemberFormFile"), () => deleteArchivedMemberFormFile(sessionDataClient, row),
+      tr("toast.formFileDeleted"), null, null, null, "toast.saveFailed", true, archivedFileRestoreNotice,
+    );
+  }
+
   function handleRemoveFormFile(row) {
     return mutate(
       memberMutationResources("removeMemberFormFile"), () => removeMemberFormFile(sessionDataClient, row),
-      tr("toast.formFileRemoved"),
+      (receipt) => tr(fileRemovalArchived(receipt) ? "toast.formFileArchived" : "toast.formFileRemoved"),
       null,
       () => {
         demoFormFilesRef.current.delete(row.id);
@@ -9403,10 +11537,13 @@ export function MemberApp() {
     if (demoActive) {
       const form = (data.forms || []).find((row) => row.id === formId);
       if (!form) throw new Error(tr("forms.filing.downloadError"));
-      const template = (data.formTemplateVersions || []).find(
-        (row) => row.key === form.templateKey && row.version === form.templateVersion,
-      ) || (data.formTemplates || []).find((row) => row.key === form.templateKey);
+      // Ledger 1477 (c): the same exact-version-and-scope match the forms page
+      // uses, so a scoped form never prints under another organization's row.
+      const template = pinnedFormTemplate(form, data.formTemplateVersions, data.formTemplates) || undefined;
+      if (formIsScoped(form) && !template) throw new Error(tr("forms.filing.downloadError"));
       const signature = demoFormSignaturesRef.current.get(formId);
+      // PDF layout loads only when a copy is made, not with the member shell.
+      const { renderFormFilingPdf } = await import("./lib/formFilingPdf.js");
       const bytes = renderFormFilingPdf({
         demo: true,
         form: {
@@ -9501,11 +11638,12 @@ export function MemberApp() {
   }
 
   async function handleLanguage(next) {
-    //: a shared demo person's language is the visitor's, kept on this
+    if (!isShippedLanguage(next)) return undefined;
+    // A shared demo person's language is the visitor's, kept on this
     // device; it is never saved on the shared account for the next visitor.
     if (sharedPersonaSession) {
       changeBootLanguage(next);
-      setNotice(tr("toast.languageUpdated"));
+      setNotice("toast.languageUpdated");
       return undefined;
     }
     return memberOperation.run(async () => {
@@ -9559,6 +11697,7 @@ export function MemberApp() {
 
   async function handlePushSubscribe(refreshExisting = false) {
     if (demoActive) { setNotice(tr("toast.pushSubscribed")); return; }
+    if (sharedPersonaSession) { setNotice(tr("rpcError.sharedDemoPracticeOnly")); return; }
     const vapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
     // A permission prompt can sit open indefinitely, so this function outlives
     // sessions. Bind to the identity that started it: if it changes, the row
@@ -9684,12 +11823,14 @@ export function MemberApp() {
               item: {
                 ...item,
                 receiptCode: code,
+                participated: true,
                 quorum: item.quorum
                   ? { ...item.quorum, totalVotes: (item.quorum.totalVotes || 0) + 1 }
                   : item.quorum,
               },
             };
           }),
+          null, null, true,
         ));
         // Demo receipts are minted locally and verify nowhere — the toast
         // says "sample" so the code never reads as a verifiable SG receipt.
@@ -9702,7 +11843,8 @@ export function MemberApp() {
         memberMutationResources("submitSurvey"), () => submitSurvey(sessionDataClient, activePlan.id, optionId),
         tr("toast.answerSaved"),
         null,
-        applyDemoChoice((item) => ({ result: optionId, item: { ...item, selectedOption: optionId } })),
+        applyDemoChoice((item) => ({ result: optionId, item: { ...item, selectedOption: optionId, participated: true } })),
+        null, null, true,
       ));
     } catch (error) { memberOperation.assertCurrent();
       // A tab left open across the close boundary still offers "Vote" (closed
@@ -9719,7 +11861,7 @@ export function MemberApp() {
         // already left its raw English message in the shell toast, and the
         // dialog can be dismissed while this read is still pending. A
         // confirmed closure replaces the notice once the read settles.
-        setNotice(tr("dialogs.choiceUnconfirmed"));
+        setNotice(tr("dialogs.choiceUnconfirmed"), null, { failure: true, inline: true });
         try {
           const { data: campaign, error: readError } = await memberOperation.wait(supabase
             .from(activePlan.kind === "ballot" ? "member_ballots" : "member_surveys")
@@ -9728,7 +11870,7 @@ export function MemberApp() {
         } catch { memberOperation.assertCurrent(); }
       }
       if (confirmedClosed) {
-        setNotice(tr("toast.itemClosed"));
+        setNotice(tr("toast.itemClosed"), null, { failure: true, inline: true });
         refresh(session, memberMutationResources("submitBallot", "submitSurvey")).catch(() => undefined);
         // A tagged refusal, not "": the dialog states this final outcome
         // itself, because the page notice sits behind its backdrop.
@@ -9746,7 +11888,7 @@ export function MemberApp() {
       // closed refusal — translate the server's exact message and refresh so
       // the row picks up its receipt-derived Voted state.
       if (/your vote is already recorded/i.test(error?.message || "")) {
-        setNotice(tr("toast.voteAlreadyRecorded"));
+        setNotice(sharedVoteNotice || tr("toast.voteAlreadyRecorded"), null, { failure: true, inline: true });
         refresh(session, memberMutationResources("submitBallot", "submitSurvey")).catch(() => undefined);
         return { refused: "already-recorded" };
       }
@@ -9825,8 +11967,121 @@ export function MemberApp() {
   // closes, so widening again never brings it back open by itself .
   useEffect(() => { if (!railShell) setChapterFlyoutOpen(false); }, [railShell]);
 
+  const practiceOnSample = Boolean(practiceLocale && sampleLive && appBackendIsSampleProject);
+  const practiceMember = Boolean(practiceOnSample && sharedPersonaSession
+    && samplePersonaForEmail(session?.user?.email)?.hat === "member");
+  const canReadPracticeMember = practiceMember && selectedStaffHat === "member" && memberOnlyAccount(data);
+  // An isolated exercise does not need to change an already signed-in demo
+  // visitor's hat. Only the Member exercise may use that persona's own data.
+  const practicePersonaReady = practiceRequest?.exercise
+    ? practiceOnSample && sharedPersonaSession
+    : canReadPracticeMember;
+  const practiceReady = practicePersonaReady
+    && !authRestorePending && !authStorageUnavailable && !loading && !sampleHatTransitioning && mfaRequired === false
+    && !legalBlocked && !deletionHold && !sessionRestricted && !chapterTransition?.operation.isCurrent()
+    && data?.member?.id === session.user.id && data?.member?.membershipStatus === "active"
+    && data.member.organizationId && data.member.chapterId;
+  const practiceScope = practiceReady
+    ? JSON.stringify([sessionGeneration, data.member.organizationId, data.member.chapterId])
+    : null;
+  const startGuidePractice = useEffectEvent(() => {
+    if (!memberOperation.isCurrent()) return;
+    // Switching hats uses the normal Home destination. Resume the requested
+    // guide once, after the Member persona's own snapshot has committed.
+    if (view !== practiceView || !readGuidePractice(window.location)) {
+      navigate(practiceView, practiceRequest.path, null, { replace: true });
+    }
+    setPracticeOpenedFor(practiceScope);
+  });
+  useEffect(() => {
+    if (practiceScope && practiceOpenedFor === null) startGuidePractice();
+  }, [practiceScope, practiceOpenedFor]);
+
+  const exitPractice = () => {
+    setPracticeCloseHint(true);
+    try { window.close(); } catch { /* The visitor can always close the tab. */ }
+  };
+  const practiceControls = (message = null, action = null) => practiceLocale
+    ? <GuidePracticeControls lang={shownBootLang} feature={practiceFeature} titleKey={practiceStaffGuide?.nameKey} onExit={exitPractice} closeHint={practiceCloseHint} message={message} action={action} />
+    : null;
+  const withPracticeExit = (screen) => practiceLocale
+    ? <>{practiceControls()}{screen}</>
+    : screen;
+
+  const isIntakeAccessCurrent = useCallback(() => memberOperation.isCurrent()
+    && selectedStaffHat === selectedStaffHatRef.current && !sampleHatTransitioningRef.current
+    && isIntakeChapterCurrent(), [memberOperation, selectedStaffHat, isIntakeChapterCurrent]);
+  const caseIntakeScope = useCaseIntakeDeskScope({
+    sessionGeneration, sessionLineage: memberSessionLineage, userId: session?.user?.id, member: data?.member,
+    hat: selectedStaffHat, chapterEpoch: chapterSwitchEpoch, mode: [appBackendKind, demo, demoActive, sharedPersonaSession],
+    isAccessCurrent: isIntakeAccessCurrent,
+    blocked: !session || !data || signingOut || !selectedStaffHatAuthorized || sessionRestricted || Boolean(mfaRequired)
+      || legalBlocked || deletionHold || authStorageUnavailable || sampleHatTransitioning || Boolean(chapterTransition?.operation.isCurrent()),
+  });
+  // Unsaved text in forms belongs to the same scope as the case intake draft.
+  const keptDrafts = useKeeper(caseIntakeScope.generation);
+  // Member uses the keeper's activation, not the desk's staff-only permission.
+  const mayConfirm = session && data && selectedStaffHat === "member" && !demoActive && !sharedPersonaSession
+    && !signingOut && !sessionRestricted && !mfaRequired && !legalBlocked && !deletionHold
+    && !authStorageUnavailable && !sampleHatTransitioning && !chapterTransition?.operation.isCurrent();
+  const filingScope = useBusyScope(mayConfirm ? caseIntakeScope.generation : null);
+  const filingCurrent = () => mayConfirm && filingScope.isCurrent(filingScope.generation)
+    && isIntakeAccessCurrent() && isMemberFilingSessionCurrent();
+  const [away, setAway] = useState(null);
+  const activeAway = away && away.generation === filingScope.generation && filingCurrent();
+  const missing = activeAway ? away.entries.filter(({ caseId }) => !data.cases.some(({ id }) => id === caseId)) : [];
+  // Also once the list has it, the reference and the warning stay until the member opens My cases.
+  if (away && (!activeAway || (!missing.length && view === "cases"))) setAway(null);
+  else if (away && view === "cases" && missing.length !== away.entries.length) setAway({ ...away, entries: missing });
+
+  // The Cases page hands over its own panel: it is loaded there already, so
+  // no chunk can fail here and the first load of the app stays as small as it was.
+  // `leftChapterId` comes with a case that was created while its form was open and
+  // whose form is gone, left before it had checked the case or thrown away by the
+  // member: no draft is kept to compare with.
+  function confirmAwayFiling(filing, Panel, leftChapterId = null) {
+    if (!filingCurrent()) return;
+    // The keeper's offscreen copy still has its old open flag. A different
+    // open copy is a mounted wizard and owns the answer itself.
+    const form = keptDrafts.onArrival("cases.new");
+    if (!leftChapterId && (form?.draft.filing !== filing || (form.open && form !== keptDrafts.peek("cases.new")))) return;
+    const { receipt } = filing.answer;
+    const { caseId, reference } = receipt;
+    if (!matchesCaseScope(receipt, leftChapterId ?? form.expectedChapterId)
+      || dataRef.current?.cases?.some(({ id }) => id === caseId)) return;
+    const generation = filingScope.generation;
+    setAway((previous) => {
+      const entries = previous?.generation === generation ? previous.entries : [];
+      return { generation, Panel, entries: [...entries.filter((item) => item.caseId !== caseId), { caseId, reference }] };
+    });
+  }
+
+  // The same for a filing that was refused, got no answer, or was left before it
+  // was sent (`filing` is null then). My cases says it
+  // beside the draft, so this ends there.
+  const [notFiled, setNotFiled] = useState(null);
+  const activeNotFiled = notFiled && notFiled.generation === filingScope.generation && filingCurrent() && view !== "cases";
+  if (notFiled && !activeNotFiled) setNotFiled(null);
+  // The member threw away the draft of a filing without an answer. No draft says
+  // it then, so this stays, on My cases too, until they close it. It is kept
+  // apart: what became of the next filing says nothing about this one.
+  const [thrownAway, setThrownAway] = useState(null);
+  const activeThrownAway = thrownAway && thrownAway.generation === filingScope.generation && filingCurrent();
+  if (thrownAway && !activeThrownAway) setThrownAway(null);
+  function reportNotFiled(filing, Panel, discarded = false) {
+    if (!filingCurrent()) return;
+    if (discarded) { setThrownAway((previous) => ({ generation: filingScope.generation, Panel, count: (previous?.count ?? 0) + 1 })); return; }
+    const form = keptDrafts.onArrival("cases.new");
+    if (!form || form.draft.filing !== filing || form.expectedChapterId !== data.member.chapterId) return;
+    const { unconfirmed, error } = filing?.answer ?? {};
+    setNotFiled({ generation: filingScope.generation, Panel, notSent: !filing, unconfirmed: Boolean(unconfirmed || form.draft.unconfirmed), error });
+  }
+
+  const draftsRestored = useSyncExternalStore(keptDrafts.watch, keptDrafts.hasRestored, keptDrafts.hasRestored);
+  keptDraftsRef.current = keptDrafts;
+
   const completionLang = deletionLang || lang;
-  if (deletionOutcome) return <LanguageProvider lang={completionLang}><div className="sg-app" data-workspace-theme="union-ground"><main className="app-column"><AccountDeletionCompletion
+  if (deletionOutcome) return <LanguageProvider lang={completionLang}><div className="sg-app" data-workspace-theme="union-ground">{practiceControls()}<main className="app-column"><AccountDeletionCompletion
     outcome={deletionOutcome} lang={completionLang} cleanup={deletionCleanup} sample={sampleLive}
     onRetry={() => { void deletionCleanupRef.current?.(); }}
     onContinue={() => {
@@ -9841,15 +12096,20 @@ export function MemberApp() {
   /></main></div></LanguageProvider>;
 
   if (requiresBackendConfig({ hasConfig: hasAppBackend, testPreview, demoActive })) {
-    return <LanguageProvider lang={lang}><div className="sg-app"><main className="app-column data-error" aria-live="polite"><span className="eyebrow">{tr("app.configEyebrow")}</span><h1>{tr("app.configTitle")}</h1><p>{tr("app.configBody")}</p><button className="auth-demo" type="button" onClick={enterDemo}>{tr("auth.demo")}</button></main></div></LanguageProvider>;
+    return withPracticeExit(<LanguageProvider lang={lang}><SettingsRetryScreen onDemo={enterDemo} /></LanguageProvider>);
   }
 
   if (authStorageUnavailable) {
-    return <LanguageProvider lang={lang}><div className="sg-app"><main className="app-column data-error" aria-live="assertive"><span className="eyebrow">{tr("app.authStorageEyebrow")}</span><h1>{tr("app.authStorageTitle")}</h1><p>{tr("app.authStorageBody")}</p><div className="error-actions"><button className="dialog-primary" type="button" onClick={() => globalThis.location?.reload?.()}>{tr("app.tryAgain")}</button></div></main></div></LanguageProvider>;
+    return withPracticeExit(<LanguageProvider lang={lang}><div className="sg-app"><main className="app-column data-error" aria-live="assertive"><span className="eyebrow">{tr("app.authStorageEyebrow")}</span><h1>{tr("app.authStorageTitle")}</h1><p>{tr("app.authStorageBody")}</p><div className="error-actions"><button className="dialog-primary" type="button" onClick={() => globalThis.location?.reload?.()}>{tr("app.tryAgain")}</button></div></main></div></LanguageProvider>);
   }
   // The hat-switch wait names the hat being opened, not a generic reload.
   const openingHat = sampleHatTransitioning ? DEMO_HATS.find((hat) => hat.key === sampleHatOpening) : null;
-  if (authRestorePending || loading || sampleHatTransitioning) return <LanguageProvider lang={lang}><AppLoadingScreen label={openingHat ? tr("demo.hatOpening", { hat: tr(openingHat.labelKey) }) : tr("app.loading")} /></LanguageProvider>;
+  if (authRestorePending || loading || sampleHatTransitioning) {
+    const label = openingHat ? tr("demo.hatOpening", { hat: tr(openingHat.labelKey) }) : tr("app.loading");
+    return withPracticeExit(<LanguageProvider lang={lang}>{openingHat?.key === "coordinator"
+      ? <main className="loading-screen loading-screen--coordinator"><CoordinatorLoading label={label} /></main>
+      : <AppLoadingScreen label={label} />}</LanguageProvider>);
+  }
   if (!session) {
     const authScreen = <AuthScreen client={supabase} lang={shownBootLang} onLanguageChange={changeBootLanguage} onDemo={sampleLive ? enterSampleDemo : allowDemoCta ? enterDemo : undefined} demoOriginHref={demo || allowDemoCta ? undefined : sampleTourHref()} onBackToLanding={() => window.location.assign("/")} returnToRequestedPage={!explicitSignOutRef.current && normalizeAppPath(window.location.pathname).startsWith("/m/")} signupAvailable={openSignupOffered} />;
     // returnToRequestedPage: an explicit sign-out ends the visit and its
@@ -9865,8 +12125,9 @@ export function MemberApp() {
           {/* Union Ground's front door is the public Learn page at "/",
               rendered before this shell mounts, so a signed-out visitor here
               always gets the sign-in card and "back" returns to that page. */}
+          {practiceControls(practiceOpenedFor ? "demo.practice.reopen" : practiceOnSample ? "demo.practice.explore" : "demo.practice.unavailable")}
           {altShell
-            ? <Suspense fallback={<AppLoadingScreen label={tr("app.loading")} />}><AltSignedOut onBackToLanding={() => window.location.assign("/")}>{authScreen}</AltSignedOut></Suspense>
+            ? <Suspense fallback={<AppLoadingScreen label={tr("app.loading")} />}><AltSignedOut lang={shownBootLang} onLanguageChange={changeBootLanguage} onBackToLanding={() => window.location.assign("/")}>{authScreen}</AltSignedOut></Suspense>
             : <IdentityThemeScope>{authScreen}</IdentityThemeScope>}
           {/* Only the pending-audit outcome, and a session revoked from
               another device (#6885), are surfaced here. The ordinary
@@ -9884,10 +12145,10 @@ export function MemberApp() {
   // and this session has not cleared it. Hold the shell closed until they do.
   // Still asking: hold the existing loading screen rather than guessing.
   if (mfaRequired === null) {
-    return <LanguageProvider lang={lang}><AppLoadingScreen label={tr("app.loading")} /></LanguageProvider>;
+    return withPracticeExit(<LanguageProvider lang={lang}><AppLoadingScreen label={tr("app.loading")} /></LanguageProvider>);
   }
   if (mfaRequired) {
-    return (
+    return withPracticeExit(
       <LanguageProvider lang={lang}>
         {/* The challenge is its own chunk now, and it is the only thing on
             screen while it loads — so its fallback is the loading screen the
@@ -9926,8 +12187,27 @@ export function MemberApp() {
       </LanguageProvider>
     );
   }
-  if (dataError && !data) return <LanguageProvider lang={lang}><div className="sg-app"><main className="app-column data-error data-error--boot" aria-live="polite"><span className="loading-screen__brand" aria-hidden="true"><BrandMark size={48} /></span><span className="eyebrow">{tr("app.dataEyebrow")}</span><h1>{tr("app.dataTitle")}</h1><p>{dataError}</p>{bootRetry.attempt < BOOT_RETRY_DELAYS_MS.length && <p className="data-error__retry">{tr("app.dataAutoRetry")}</p>}{bootManualRetry.failures > 0 && !bootManualRetry.pending && <p className="data-error__retry">{tr("app.tryAgainStillUnavailable", { count: bootManualRetry.failures })}</p>}<div className="error-actions"><BusyButton className="dialog-primary" type="button" pending={bootManualRetry.pending} onClick={retryBootLoad}>{bootManualRetry.pending ? tr("app.tryingAgain") : tr("app.tryAgain")}</BusyButton><BusyButton className="dialog-secondary" type="button" pending={signingOut} aria-busy={signingOut || undefined} onClick={() => signOutOnce()}>{signingOut ? tr("app.signingOut") : tr("app.signOut")}</BusyButton></div></main></div></LanguageProvider>;
-  if (!data || (languagePending && !shellPaintedRef.current)) return <LanguageProvider lang={lang}><AppLoadingScreen label={tr("app.loading")} /></LanguageProvider>;
+  if (dataError && !data) return withPracticeExit(<LanguageProvider lang={lang}><div className="sg-app"><main className="app-column data-error data-error--boot" aria-live="polite"><span className="loading-screen__brand" aria-hidden="true"><BrandMark size={48} /></span><span className="eyebrow">{tr("app.dataEyebrow")}</span><h1>{tr("app.dataTitle")}</h1><p>{dataError}</p>{bootRetry.attempt < BOOT_RETRY_DELAYS_MS.length && <p className="data-error__retry">{tr("app.dataAutoRetry")}</p>}{bootManualRetry.failures > 0 && !bootManualRetry.pending && <p className="data-error__retry">{tr("app.tryAgainStillUnavailable", { count: bootManualRetry.failures })}</p>}<div className="error-actions"><BusyButton className="dialog-primary" type="button" pending={bootManualRetry.pending} onClick={retryBootLoad}>{bootManualRetry.pending ? tr("app.tryingAgain") : tr("app.tryAgain")}</BusyButton><BusyButton className="dialog-secondary" type="button" pending={signingOut} aria-busy={signingOut || undefined} onClick={() => signOutOnce()}>{signingOut ? tr("app.signingOut") : tr("app.signOut")}</BusyButton></div></main></div></LanguageProvider>);
+  if (!data || (languagePending && !shellPaintedRef.current)) return withPracticeExit(<LanguageProvider lang={lang}><AppLoadingScreen label={tr("app.loading")} /></LanguageProvider>);
+  if (practiceRequest?.exercise) {
+    // Keep the ordinary routes and their write controls out of the exercise.
+    // Only the already verified SAMPLE Member scope can supply display text.
+    const inScope = practiceScope !== null && practiceOpenedFor === practiceScope;
+    const steward = inScope && canReadPracticeMember && practiceFeature === "member-support" && guideSteward(data.chapterStewards, data.member.id);
+    const ballot = inScope && canReadPracticeMember && practiceFeature === "ballots"
+      ? data.planItems?.find((item) => item.kind === "ballot" && item.title && item.options?.length > 1)
+      : null;
+    const exercise = practiceRequest.staffStepId
+      ? practiceStaffGuide && <StaffPracticeExercise guide={practiceStaffGuide} />
+      : <MemberPracticeExercise feature={practiceFeature} stewardName={steward?.fullName} ballot={ballot} />;
+    const canPractice = featureGuidesOn && Boolean(exercise);
+    return <LanguageProvider lang={shownBootLang} labelOverrides={organizationLabelOverrides}>
+      <div className="sg-app" data-workspace-theme="union-ground">
+        {practiceRecovery(inScope, canPractice)}
+        {inScope && canPractice && <main>{exercise}</main>}
+      </div>
+    </LanguageProvider>;
+  }
   // First run for a self-serve account (D2e): a signed-in user on the SaaS host
   // with no organization creates one instead of landing in an empty member
   // shell, but only while the owner's switch offers signup. Demo and SAMPLE
@@ -9965,15 +12245,20 @@ export function MemberApp() {
   // reported honestly instead of as "nothing changed".
   chapterSelectOptionsRef.current = {
     currentChapterId: data.member?.chapterId,
-    guard: () => allowWorkspaceNavigation("/m/organize"),
+    // The chapter the member is already in only opens its page.
+    guard: ({ same }) => agreeToNavigation("/m/organize", { scopeChange: !same, waitsForSaves: true }),
     switchChapter: switchChapterScope,
     reload: refreshChapterScope,
     open: () => navigate("hub", "/m/organize", null, { guarded: true }),
     // An explicit refusal clears the transition: nothing changed. Any other
     // failure keeps it fenced, since the switch may have committed, so the
-    // member is told it could not be confirmed; it
-    // said "before using admin tools" to every member).
-    onRefused: () => setNotice(tr(chapterTransitionRef.current ? "chapterRail.switchUnconfirmed" : "chapterRail.switchRefused")),
+    // member is told it could not be confirmed (tooling ledger 243 (a); it
+    // said "before using admin tools" to every member). A switch stopped by a
+    // refused form save leaves that form's own refusal alert in place.
+    onRefused: (error) => {
+      if (error?.stoppedForWrite) return;
+      setNotice(tr(chapterTransitionRef.current ? "chapterRail.switchUnconfirmed" : "chapterRail.switchRefused"));
+    },
     onReloadFailed: (_error, chapter) => setNotice(tr("chapterRail.switchedReloadFailed", { chapter: chapter?.name || "" })),
     onBusy: setChapterSwitching,
   };
@@ -10044,19 +12329,18 @@ export function MemberApp() {
   // the already-selected authorized hat); route shape is never identity.
   const selectedTaskHat = selectedStaffHatAuthorized ? selectedStaffHat : null;
   const activeHat = selectedTaskHat ?? "member";
-  // Every hat renders the one identity except the steward exception
-  // (src/lib/workspaceTheme.js). Cold tasks deep link: the companion phone boots at /m and records the
-  // member hat before mirroring to /m/tasks, so the demo desktop must make
-  // the same choice or the pair renders two different shells side by side.
-  //
-  // Union Ground ships ONE theme: its cream, forest-green and gold identity
-  // (the --sg-light-* roles restated in styles.css), for every hat, light only
-  // (surfaces default to the light cream canvas). The
-  // steward exception and system-dark form stay in lib/workspaceTheme.js,
-  // inert, rather than being cut out of the shell.
+  // Union Ground ships one theme, for every hat, light only (src/lib/workspaceTheme.js).
   const workspaceTheme = IDENTITY_WORKSPACE_THEME;
-  const renderedWorkspaceTheme = resolveRenderedWorkspaceTheme(workspaceTheme, false);
-  const shared = { data, onProfile: () => setProfileOpen(true), onAssistant: compassOn ? () => setAssistantOpen(true) : null };
+  const renderedWorkspaceTheme = resolveRenderedWorkspaceTheme(workspaceTheme);
+  const fernLayout = usesFernLayout(renderedWorkspaceTheme);
+  const messagesLabelKey = selectedStaffHatAuthorized ? "nav.inbox" : "nav.messages";
+  const shared = { data: readerData, onProfile: () => setProfileOpen(true), onAssistant: compassOn ? () => setAssistantOpen(true) : null };
+  // In the fixture demo every role reads one set of data. Settings names the
+  // person the top bar names for the role shown.
+  const demoPerson = fixtureDemo ? samplePersonaForHat(selectedStaffHat) ?? defaultSamplePersona() : null;
+  const settingsData = demoPerson && readerData?.member
+    ? { ...readerData, member: { ...readerData.member, fullName: demoPerson.fullName, initials: initialsOf(demoPerson) } }
+    : readerData;
   // REQ-UG-HOME-NUDGES-20261001: the Home nudge slot's actions. The
   // server silences it during the guided first run; the SAMPLE welcome banner
   // is the client-side welcome tour.
@@ -10167,10 +12451,11 @@ export function MemberApp() {
   }
   const sessionMessagingApi = {
     ...messagingApi,
+    refreshChannels: () => refresh(undefined, CHANNEL_RESOURCES).catch(() => { /* the next load of the page reads them */ }),
     pollScope: session?.user?.id
       ? JSON.stringify([session.user.id, sessionGeneration, data.member?.organizationId, data.member?.chapterId])
       : null,
-    sendResource: (conversationId, documentId, body) => memberOperation.run(() => shareAndConfirmResource({
+    sendResource: (conversationId, documentId, body, operationKey) => memberOperation.run(() => shareAndConfirmResource({
       send: (...args) => memberOperation.wait(messagingApi.sendResource(...args)),
       loader: memberLoaderRef.current,
       patchConversation,
@@ -10178,7 +12463,20 @@ export function MemberApp() {
       senderName: data.member?.fullName,
       documents: data.product?.documents,
       formatDate: (value) => conversationDateLabel(value, lang),
-    }, conversationId, documentId, body)),
+    }, conversationId, documentId, body, operationKey)),
+    // After a scheduled or shared send with no answer, the conversation
+    // is read again so one that did arrive shows.
+    reloadConversations: () => memberOperation.run(() => reloadAfterUnconfirmedWrite("sendMemberMessage")).catch(() => {}), // swallow-ok: the line beside the message box already says to check
+    ...(sharedPersonaSession && {
+      practiceMessageAction,
+      // A shared demo persona's archive stays on this page; a stored
+      // choice would change the conversation for every other visitor.
+      setArchived: async (messageId, archived) => ({ messageId, state: archived ? "archived" : "restored", practice: true }),
+      schedule: async (id, body) => practicePrivateReply(id, body),
+      sendResource: (conversationId, _documentId, body) => memberOperation.run(
+        () => practicePrivateReply(conversationId, body || tr("inbox.sharedResource")),
+      ),
+    }),
     // Task-message rows save and remind through these direct methods, and the
     // inbox cancels a reminder with cancelReminder; each changes the rows the
     // Saved and Reminders filters read, so each refreshes them like messageAction.
@@ -10197,6 +12495,20 @@ export function MemberApp() {
       refreshMessageActivityAfter(memberLoaderRef.current, "unremind");
       return result;
     }),
+    // A shared demo persona practises Later on the page.
+    ...(sharedPersonaSession ? PRACTICE_LATER_WRITES : {
+      // Later's moves and removals change the saved rows the message menu reads.
+      setLaterStatus: (savedId, status) => memberOperation.run(async () => {
+        const result = await memberOperation.wait(messagingApi.setLaterStatus(savedId, status));
+        refreshMessageActivityAfter(memberLoaderRef.current, "save");
+        return result;
+      }),
+      removeLaterItem: (savedId) => memberOperation.run(async () => {
+        const result = await memberOperation.wait(messagingApi.removeLaterItem(savedId));
+        refreshMessageActivityAfter(memberLoaderRef.current, "save");
+        return result;
+      }),
+    }),
 
     loadTaskLanding: (reference) => memberOperation.run(() => memberOperation.wait(loadTaskConversationLanding(supabase, reference, { userId: session?.user?.id }))),
     loadChannelLanding: (reference) => memberOperation.run(() => memberOperation.wait(loadChannelThreadLanding(supabase, reference, { userId: session?.user?.id }))),
@@ -10205,8 +12517,9 @@ export function MemberApp() {
     // One bounded page of a private conversation before a cursor .
     ...privateHistoryApi(sessionDataClient, memberOperation, session?.user?.id),
     loadSourceLanding: (reference) => memberOperation.run(() => memberOperation.wait(loadPrivateMessageLanding(supabase, reference, { userId: session?.user?.id, lang }))),
-    messageAction: (sourceKind, messageId, action, value) => memberOperation.run(async () => {
-      const result = await memberOperation.wait(messagingApi.messageAction(sourceKind, messageId, action, value));
+    listMessageRevisions: (messageId) => memberOperation.run(() => memberOperation.wait(messagingApi.listMessageRevisions(messageId))),
+    messageAction: (sourceKind, messageId, action, value, operationKey) => memberOperation.run(async () => {
+      const result = await memberOperation.wait(messagingApi.messageAction(sourceKind, messageId, action, value, operationKey));
       const loader = memberLoaderRef.current;
       if (action === "react") {
         const field = sourceKind === "private" ? "private_message_id" : "channel_post_id";
@@ -10262,7 +12575,9 @@ export function MemberApp() {
   const sessionConnectedApi = Object.fromEntries(Object.entries(rawConnectedApi).map(([name, method]) => [name, (...args) => memberOperation.run(async () => {
     const startingHat = selectedStaffHatRef.current;
     if (name === "createTask" && !explicitHatAllowsView(startingHat, "tasks", demo, dataRef.current?.roles || [], !railShell, "/m/tasks")) throw new Error("Task creation unavailable");
-    const result = await memberOperation.wait(method(...args));
+    const result = name === "send" && sharedPersonaSession
+      ? { practice: true, message: practiceSend(args[2]) }
+      : await memberOperation.wait(method(...args));
     if (selectedStaffHatRef.current !== startingHat) throw new Error("Selected identity changed");
     return result;
   })]));
@@ -10291,7 +12606,15 @@ export function MemberApp() {
       else navigate(destination.view, destination.href);
     } else navigate(destination.view, withWorkflowReturn(destination.href, window.location.pathname + window.location.search));
   }
-  const connectedActions = (kind) => (record) => <ConnectedRecordActions
+  async function openMyWorkPath(href) {
+    const own = appViewForPath(href);
+    if (!OWN_WORK_VIEWS.has(own)) return navigateConnected(href);
+    navigate(own, href, { view: own, myWork: ownWorkScope(dataRef.current?.member, selectedStaffHatRef.current) });
+  }
+  // `newest`: the list opens at its newest record, so that is the one in sight.
+  const connectedActions = (kind, newest = kind === "private_message") => (record) => <ConnectedRecordActions
+    panelList={kind} panelNewest={newest}
+    eventSchedule={kind === "event" ? record : undefined}
     reference={{ kind, id: record.id, chapterId: record.chapterId || (kind === "task" ? data.member?.chapterId : undefined), organizationId: record.organizationId || undefined }}
     scopeKey={connectedScope} api={sessionConnectedApi} staffAccess={selectedStaffHatAuthorized}
     onNavigate={navigateConnected} onOpenTask={async (task, source) => {
@@ -10304,7 +12627,7 @@ export function MemberApp() {
   // REQ-UG-REACTIVATION-WELCOME-BACK-20261001: the welcome-back screen's
   // next steps that TodayView has no handler for yet.
   const welcomeBackActions = {
-    onOpenUpdates: () => navigate("messages", "/m/messages"),
+    onOpenActivity: () => setNotificationsOpen(true),
     onOpenRights: () => navigate("rights", "/m/rights"),
   };
   // Governed quotes and mini-lessons get the member's session, a factory for a
@@ -10316,7 +12639,7 @@ export function MemberApp() {
     session,
     preview: fixtureDemo,
     // The sample site's seeded personas, by the signed-in session's own email.
-    sharedDemoPersona: sampleLive && samplePersonas().some((persona) => persona.email === session?.user?.email),
+    sharedDemoPersona: sampleLive && isSamplePersonaEmail(session?.user?.email),
     organizationId: data.member?.organizationId || (fixtureDemo ? "preview-learning-organization" : null),
     chapterId: data.member?.chapterId || (fixtureDemo ? "preview-learning-chapter" : null),
     locale: lang,
@@ -10340,24 +12663,24 @@ export function MemberApp() {
   // that cannot open one, the page says which organization-wide role does and
   // offers to act in a held role that does, instead of loading into a refusal
   // whose "Try again" could never succeed. Demo hats keep their own wiring.
-  const organizationRolesHeld = data.member?.organizationRoles || [];
+  const organizationRolesHeld = heldOrganizationRoles ?? [];
   const organizationWorkspace = (view, pageKey, render) => {
     if (demo) return render();
     const access = organizationWorkspaceAccess(view, { hat: selectedStaffHat, roles: data.roles || [], organizationRoles: organizationRolesHeld });
     if (access.status === "open") return render();
-    return <OrganizationRoleRefusal pageKey={pageKey} access={access} onWear={(hat) => {
-      selectedStaffHatRef.current = hat;
-      setSelectedStaffHat(hat);
-    }} />;
+    // The refusal is the whole page here, so it brings the page's side margin
+    // (at 320 px its text touched the screen's edge).
+    return <div style={{ paddingInline: 16 }}><OrganizationRoleRefusal pageKey={pageKey} access={access} onWear={wearHatHere} /></div>;
   };
   // The library's staff reads (collections, staff files, upload chapters,
   // ingest health) are organization-grant reads too: a chapter-only role keeps
   // the member library rather than a "not authorized" box after every save.
   const knowledgeStaffAccess = selectedStaffHatAuthorized && (demo || organizationRolesHeld.includes(selectedStaffHat));
-  const quarterlySurveyGate = (content) => <QuarterlySurveyGate
+  const quarterlySurveyGate = (content, pageTitle) => <QuarterlySurveyGate
     client={fixtureDemo ? null : sessionDataClient}
     organizationId={data.member?.organizationId || null}
     sessionKey={session?.user?.id ?? null}
+    pageTitle={pageTitle}
     onTakeSurvey={(surveyId) => navigate("voice", surveyId ? `/m/voice?survey=${encodeURIComponent(surveyId)}` : "/m/voice")}
   >{content}</QuarterlySurveyGate>;
   // REQ-UG-HOME-OVERRIDE-UNREAD-STEWARD-MESSAGE-20261001: the Home
@@ -10421,7 +12744,7 @@ export function MemberApp() {
       // note only after confirmation, through the member's own case-note path.
       addNote: compassOffersOn ? async (caseId, body) => {
         // mutate() throws on a refused write; a resolved call is a saved note.
-        await mutate(memberMutationResources("addCaseUpdate"), () => addCaseUpdate(sessionDataClient, session.user.id, caseId, body.slice(0, 4000)), tr("toast.caseNoteSaved"), null, null, null, "toast.saveFailed");
+        await mutate(memberMutationResources("addCaseUpdate"), () => addCaseUpdate(sessionDataClient, session.user.id, caseId, body.slice(0, 4000)), tr("toast.caseNoteSaved"), null, null, null, "toast.saveFailed", true);
       } : null,
     }
     : null;
@@ -10457,7 +12780,9 @@ export function MemberApp() {
   // guide's one decision point. The card, the navigation's guide and spotlight
   // and the proposed layers all come from this plan() view in "The product
   // today" mode; each surface keeps its own hat and placement rules.
-  const orgStartNavigation = selectedStaffHatAuthorized ? STAFF_ROLE_NAVIGATION[selectedStaffHat] ?? [] : [];
+  const orgStartNavigation = selectedStaffHatAuthorized
+    ? visibleOrganizationWorkspaceLinks(STAFF_ROLE_NAVIGATION[selectedStaffHat] ?? [], organizationWorkspaceScope)
+    : [];
   // A guide screen is the hat's own navigation line, or a tab page under one
   // (the knowledge editor is Organize's Library tab, /m/organize/library):
   // BUG-UG-ORG-START-GUIDE-KNOWLEDGE-TARGET-AND-PICKER-CAP-20261102.
@@ -10510,7 +12835,20 @@ export function MemberApp() {
   // Only the enabled layer observes outcomes; page callbacks always receive
   // the mutation's raw value, as they did before guide completion tracking.
   const guideActionAfter = (feature, handler) => (featureGuidesOn ? countGuideAction(feature, handler, globalThis, memberOperation) : async (...args) => (await handler(...args))?.value);
+  const startStewardFromMessages = sharedPersonaSession
+    ? async (...args) => (await handleStartStewardConversation(...args))?.value
+    : guideActionAfter("member-support", handleStartStewardConversation);
   const memberGuides = activeHat === "member" ? guideView.featureGuides : null;
+  const samplePracticeSource = sampleLive && appBackendIsSampleProject && sharedPersonaSession && !practiceRequest;
+  const canLaunchPractice = samplePracticeSource;
+  const practiceHrefFor = canLaunchPractice
+    ? (feature) => guidePracticeHref(feature, lang)
+    : undefined;
+  const staffPracticeHrefFor = canLaunchPractice ? (stepId) => staffGuidePracticeHref(stepId, lang) : undefined;
+  const practiceInScope = practiceScope !== null && practiceOpenedFor === practiceScope;
+  const practiceItem = practiceInScope
+    ? memberGuides?.items.find((item) => item.feature === practiceFeature) ?? memberGuides?.done.find((item) => item.feature === practiceFeature)
+    : null;
   // Opens a guide's page: a navigation line of the worn hat, or a tab page
   // under one. Guide 1's pages and the units step's parts both use it.
   const openGuidePage = (target) => {
@@ -10554,7 +12892,7 @@ export function MemberApp() {
     closeStaffGuide(item);
   };
   const staffGuideList = staffGuides && STAFF_PLANES.some((plane) => plane.key === selectedStaffHat && staffGuidePath === plane.path)
-    ? <StaffGuideList guides={staffGuides} onOpen={openStaffGuide} onFirstSwitch={(role) => { void staffGuideState.mark(roleSwitchStepId(role), "seen"); }} />
+    ? <StaffGuideList guides={staffGuides} onOpen={openStaffGuide} practiceHrefFor={staffPracticeHrefFor} onFirstSwitch={(role) => { void staffGuideState.mark(roleSwitchStepId(role), "seen"); }} />
     : null;
   // A message a staff hat sends finishes that hat's Messages guide once the
   // server has saved it, for the person who sent it.
@@ -10589,8 +12927,21 @@ export function MemberApp() {
       closeFeatureGuide(item);
     }
   };
-  const featureGuideCard = (onView) => memberGuides?.showing?.view === onView
-    ? <MemberFeatureGuide key={memberGuides.showing.feature} guides={memberGuides} onPrimary={featureGuidePrimary} onGotIt={closeFeatureGuide} onSeen={markFeatureGuideSeen} />
+  const featureGuideCard = (onView) => memberGuides?.showing?.view === onView && !(practiceOnSample && memberGuides.showing.feature === practiceFeature)
+    ? <MemberFeatureGuide key={memberGuides.showing.feature} guides={memberGuides} onPrimary={featureGuidePrimary} onGotIt={closeFeatureGuide} onSeen={markFeatureGuideSeen} practiceHrefFor={practiceHrefFor} />
+    : null;
+  const finishPractice = () => {
+    if (!memberOperation.isCurrent() || chapterTransitionRef.current?.operation.isCurrent()) return;
+    // The source can be another SAMPLE tab for the same persona. Dismissing
+    // an exercise belongs to this tab, so it must not mark the account's guide.
+    setPracticeDismissed(true);
+    globalThis.requestAnimationFrame?.(() => document.getElementById("main-content")?.focus());
+  };
+  // Re-entry is explicit and tab-local. Previous marks (including a first
+  // action completed in another visit) cannot hide the exercise. Its card
+  // takes the ordinary guide slot ahead of the account's onboarding HUD.
+  const practiceGuideCard = practiceItem && !practiceDismissed
+    ? <MemberFeatureGuide guides={{ showing: { ...practiceItem, done: false }, showingAs: "reopened" }} onPrimary={finishPractice} onGotIt={finishPractice} />
     : null;
   const coachMark = activeHat === "member" && guideView.coachMark
     ? { anchor: guideView.coachMark.anchor, describedBy: COACH_MARK_ID, element: <MemberCoachMark mark={guideView.coachMark} onShown={guideLayers.markCoachShown} onClose={guideLayers.markCoachSeen} /> }
@@ -10606,7 +12957,10 @@ export function MemberApp() {
     ? <OnboardingHud card={guideView.card} navigationGuide={navGuide} showAll={onboardingGuideShowAll} memberId={data.member?.id ?? null} onNavigate={(key, path) => navigate(key, path)} loadFailed={onboardingGuideLoadFailed} onRetry={retryOnboardingGuide} className={className} hideComplete={hideComplete}>{children}</OnboardingHud>
     : null;
   const homeGuides = activeHat === "member"
-    ? <>{featureGuideCard("today")}<MemberGuideList guides={memberGuides} onOpen={openGuideFeature} /></>
+    ? <>
+      {practiceView === "today" && practiceInScope ? practiceGuideCard : featureGuideCard("today")}
+      <MemberGuideList guides={memberGuides} onOpen={openGuideFeature} practiceHrefFor={practiceHrefFor} />
+    </>
     : null;
   // The calendar's records open where the classic app opens them.
   const openAltRecord = (item) => {
@@ -10622,15 +12976,17 @@ export function MemberApp() {
   // Signed-in accounts, SAMPLE included: SAMPLE sessions are real accounts
   // (demo is true on that origin), and the invitation route keeps its SAMPLE
   // recipient allowlist. Only the test-only fixture demo has no server.
-  const requestsPanel = fixtureDemo || !session?.user?.id ? null : <MemberRequestsPanel
+  const requestsPanel = fixtureDemo || !session?.user?.id ? null : <Suspense fallback={null}><MemberRequestsPanel
     key={session.user.id}
     api={memberRequestsApi}
     refreshKey={notificationOpenIntent?.path === "/m/settings/requests" ? notificationOpenIntent.id : 0}
     canDecide={[...(data.roles || []), ...(data.member?.organizationRoles || [])].some((role) => role === "admin" || role === "vp")}
     memberSendEnabled={memberSentInvitationsEnabled(data)}
+    chapterId={data.member?.chapterId ?? null}
+    regionalFormats={data.organizationConfiguration?.regionalFormats}
     lang={lang}
     onNotice={setNotice}
-  />;
+  /></Suspense>;
   // The live chapter transition fences the labels until the authenticated
   // profile commits. The chart must independently return the same scope.
   const fixtureOrgStructure = fixtureDemo ? data.memberOrgStructure ?? null : null;
@@ -10653,10 +13009,59 @@ export function MemberApp() {
   const homeOrgSetup = guideView.orgStart?.kind === "guide"
     ? { done: guideView.orgStart.ring.done, total: guideView.orgStart.ring.total, nextKey: guideView.orgStart.next?.title?.key ?? null }
     : { phase: orgStartGuideState.phase, retry: orgStartGuideState.reload };
+  const caseChapterSetupAvailable = !sessionRestricted && !data.rolesUnknown
+    && data.roles?.includes("admin") && data.member?.organizationRoles?.includes("admin");
+  // Ledger 1532 follow-up: Messages' Try again reads
+  // the channel resources again and nothing else. Home's read attempt is
+  // not advanced, so the dues and steward-deadline reads keyed to it stay put.
+  // A failed read leaves the notice up, as retrySnapshot does.
+  const retryChannels = () => refresh(undefined, CHANNEL_RESOURCES).catch(() => {
+    // The next projection keeps the failed read visible if the retry failed.
+  });
+  // A block or its end changes the reader's chapter channels at once.
+  // The private chats are read with them, never shown again from before it.
+  const rereadChannelBlocks = CHANNEL_BLOCK_READS.length
+    ? () => refresh(undefined, [...CHANNEL_BLOCK_READS, "rpc:list_reward_peer_contact"]).catch(() => {
+      // The next projection keeps the failed read visible.
+    }) : null;
+  const retrySnapshot = (...resources) => {
+    setHomeReadAttempt((attempt) => attempt + 1);
+    return refresh(undefined, resources).then(() => true, () => {
+      // The next projection keeps the failed read visible if the retry failed.
+      return false;
+    });
+  };
+  const openBallot = activePlan?.kind === "ballot"
+    ? readerData.planItems.find((item) => item.kind === "ballot" && item.id === activePlan.id)
+    : null;
+  // A receipt is server state; the tapped option is only a local draft.
+  const openPlan = activePlan?.kind === "ballot"
+    ? ballotPlanForDialog(openBallot, activePlan)
+    : activePlan;
+  const eventsSelectedOnly = !explicitHatAllowsView(selectedStaffHat, "events", demo, data?.roles || [], !railShell, "/m/events");
+  const renderFernEventCalendar = ({ events, nowMs, requestedId }) => (
+    <AltCalendar fern
+      items={recordItems({ ...(altShell && !eventsSelectedOnly ? readerData : null), events }, { eventCalendar: true })}
+      now={new Date(nowMs)}
+      timeZone={data.member?.timeZone}
+      selectedEventId={requestedId}
+      onOpenItem={openAltRecord}
+      idPrefix="ug-events-cal"
+      showStats={altShell && !eventsSelectedOnly}
+    />
+  );
+  const renderEvents = (renderLayout) => <ConnectedEventLanding data={data} selectedOnly={eventsSelectedOnly} requestedId={new URLSearchParams(window.location.search).get("event")} scopeKey={connectedScope} loadEvent={(id) => memberOperation.run(() => demoActive ? dataRef.current.events.find((row) => row.id === id) : memberOperation.wait(loadAuthorizedCalendarEvent(supabase, id, session?.user?.id, lang)))}>{(authorizedData) => <EventsView {...shared} data={authorizedData} renderLayout={renderLayout} renderCalendar={fernLayout ? renderFernEventCalendar : null} retrySnapshot={retrySnapshot} practiceRsvps={sharedPersonaSession ? practiceRsvps.get(session.user.id) ?? new Map() : null} renderAutomationLink={workflowLink("event")} renderConnectedActions={connectedActions("event")} onRsvp={sharedPersonaSession ? handlePracticeRsvp : guideActionAfter("events", handleRsvp)} onCheckIn={handleCheckIn} onRequestCheckinCode={handleRequestCheckinCode} checkinWindowEnforced={!demoActive} calendarFeedScope={calendarFeedScope} sharedDemoPersona={sharedPersonaSession} sessionRestricted={sessionRestricted} loadCalendarFeedStatus={loadCalendarFeedStatus} onCalendarRotate={handleCalendarRotate} onCalendarRevoke={handleCalendarRevoke} loadEventQuorum={demoActive ? null : loadEventQuorum} />}</ConnectedEventLanding>;
+  async function handleOpenConversationItem(item) {
+    if (item.kind === "task") {
+      if (selectedStaffHatAuthorized) await handleOpenSourceTask({ id: item.id });
+    } else if (item.kind === "form") setConversationForm({ id: item.id, api: conversationItemsApi });
+  }
+  const conversationFormReader = conversationForm && conversationItemsApi && conversationForm.api === conversationItemsApi
+    ? <ConversationFormReader api={conversationItemsApi} formId={conversationForm.id} onClose={() => setConversationForm(null)} /> : null;
   const views = {
     today: altShell
-      ? <AltNowPage {...shared} orgSetup={homeOrgSetup} dues={duesNav} stewardMessageAvailable={stewardMessageAvailable} sessionRestricted={sessionRestricted} desktop={railShell} onboardingHud={onboardingHudCard("onboarding-hud--home")} homeGuides={homeGuides} compassPins={homeCompassPins} onPlanAction={handlePlanAction} onRewards={() => navigate("rewards", "/m/rewards")} onOpenReports={() => navigate("numbers", "/m/numbers")} onOpenSearch={() => navigate("search", "/m/search")} onOpenEvents={(event) => navigate("events", event?.id ? `/m/events?event=${encodeURIComponent(event.id)}` : "/m/events")} onOpenBroadcast={(broadcast) => homeTakeover.onOpenBroadcast(broadcast.id)} onDemoTour={personaRouting && !embedPhone && !railShell ? () => { captureDemoAction("open_guide", view); setGuideOpen(true); } : null} onOpenWorkload={() => navigate("workload", "/m/workload")} onOpenCases={(caseId) => navigate("cases", "/m/cases", typeof caseId === "string" ? { view: "cases", caseId } : null)} onOpenMessages={() => navigate("messages", "/m/messages")} onOpenUpdates={() => navigate("updates", "/m/updates")} onContactSteward={handleContactSteward} onOpenOrgStructure={() => navigate("orgStructure", "/m/org-structure")} learningContent={learningContent} homeTakeover={homeTakeover} welcomeBack={welcomeBackActions} homeNudges={homeNudgeActions} choosePassword={choosePassword} issueSignals={issueSignals} onNavigate={(key, path, sectionId) => railNavigate(key, path, sectionId)} onSwitchHat={switchHat} chapters={chapterRailChapters} selectedChapterId={chapterRailSelectedId} onSelectChapter={altChapterSelector} />
-      : <TodayView {...shared} stewardMessageAvailable={stewardMessageAvailable} orgSetup={homeOrgSetup} sessionRestricted={sessionRestricted} desktop={railShell} onboardingHud={onboardingHudCard("onboarding-hud--home")} homeGuides={homeGuides} onSwitchHat={switchHat} compassPins={homeCompassPins} onPlanAction={handlePlanAction} onRewards={() => navigate("rewards", "/m/rewards")} onOpenReports={() => navigate("numbers", "/m/numbers")} onOpenSearch={() => navigate("search", "/m/search")} onOpenEvents={() => navigate("events", "/m/events")} onOpenWorkload={() => navigate("workload", "/m/workload")} onOpenCases={(caseId) => navigate("cases", "/m/cases", typeof caseId === "string" ? { view: "cases", caseId } : null)} onOpenMessages={() => navigate("messages", "/m/messages")} onContactSteward={handleContactSteward} onOpenOrgStructure={() => navigate("orgStructure", "/m/org-structure")} learningContent={learningContent} homeTakeover={homeTakeover} welcomeBack={welcomeBackActions} homeNudges={homeNudgeActions} choosePassword={choosePassword} issueSignals={issueSignals} campaign={workerCampaign} onOpenCampaign={() => navigate("organize", demo ? "/m/organize?demo=1" : "/m/organize")} />,
+      ? <AltNowPage {...shared} fern={fernLayout && activeHat === "member"} onOpenNotices={() => setNotificationsOpen(true)} messagesLabelKey={messagesLabelKey} retrySnapshot={retrySnapshot} orgSetup={homeOrgSetup} stewardDeadlines={activeHat === "steward" ? stewardDeadlines : null} stewardMessageAvailable={stewardMessageAvailable} desktop={railShell} onboardingHud={onboardingHudCard("onboarding-hud--home")} homeGuides={homeGuides} compassPins={homeCompassPins} onPlanAction={handlePlanAction} onRewards={() => navigate("rewards", "/m/rewards")} onOpenReports={() => navigate("numbers", "/m/numbers")} onOpenSearch={() => navigate("search", "/m/search")} onOpenEvents={(event) => navigate("events", event?.id ? `/m/events?event=${encodeURIComponent(event.id)}` : "/m/events")} onOpenBroadcast={(broadcast) => homeTakeover.onOpenBroadcast(broadcast.id)} onDemoTour={personaRouting && !embedPhone && !railShell ? () => { captureDemoAction("open_guide", view); setGuideOpen(true); } : null} onOpenWorkload={() => navigate("workload", "/m/workload")} onOpenCases={(caseId) => navigate("cases", "/m/cases", typeof caseId === "string" ? { view: "cases", caseId } : null)} onOpenMessages={() => navigate("messages", "/m/messages")} onOpenUpdates={() => navigate("updates", "/m/updates")} onContactSteward={handleContactSteward} onOpenOrgStructure={() => navigate("orgStructure", "/m/org-structure")} learningContent={learningContent} homeTakeover={homeTakeover} welcomeBack={welcomeBackActions} homeNudges={homeNudgeActions} choosePassword={choosePassword} issueSignals={issueSignals} onNavigate={(key, path, sectionId) => railNavigate(key, path, sectionId)} onSwitchHat={switchHat} chapters={chapterRailChapters} selectedChapterId={chapterRailSelectedId} onSelectChapter={altChapterSelector} memberVitalsApi={memberVitalsApi} />
+      : <TodayView {...shared} campaign={workerCampaign} onOpenCampaign={() => navigate("organize", demo ? "/m/organize?demo=1" : "/m/organize")} fern={fernLayout && activeHat === "member"} onOpenNotices={() => setNotificationsOpen(true)} onOpenVoting={() => navigate("voting", "/m/voting")} stewardDeadlines={activeHat === "steward" ? stewardDeadlines : null} retrySnapshot={retrySnapshot} stewardMessageAvailable={stewardMessageAvailable} orgSetup={homeOrgSetup} desktop={railShell} onboardingHud={onboardingHudCard("onboarding-hud--home")} homeGuides={homeGuides} onSwitchHat={switchHat} compassPins={homeCompassPins} onPlanAction={handlePlanAction} onRewards={() => navigate("rewards", "/m/rewards")} onOpenReports={() => navigate("numbers", "/m/numbers")} onOpenSearch={() => navigate("search", "/m/search")} onOpenEvents={() => navigate("events", "/m/events")} onOpenWorkload={() => navigate("workload", "/m/workload")} onOpenCases={(caseId) => navigate("cases", "/m/cases", typeof caseId === "string" ? { view: "cases", caseId } : null)} onOpenMessages={() => navigate("messages", "/m/messages")} onContactSteward={handleContactSteward} onOpenOrgStructure={() => navigate("orgStructure", "/m/org-structure")} learningContent={learningContent} homeTakeover={homeTakeover} welcomeBack={welcomeBackActions} homeNudges={homeNudgeActions} choosePassword={choosePassword} issueSignals={issueSignals} homeLayoutApi={demoActive || sharedPersonaSession || fixtureDemo ? null : homeLayoutApi} memberVitalsApi={memberVitalsApi} />,
     // Union Ground: the worker Work list (organizing tasks assigned to the
     // worker), first-class beside Home in the rail and the native dock.
     work: <WorkView {...shared} />,
@@ -10668,46 +13073,60 @@ export function MemberApp() {
       structure={fixtureOrgStructure}
       focus={searchFocus?.view === "orgStructure" ? searchFocus : null}
     />,
-    voting: <VotingView {...altPageProps} {...shared} stewardPresence={memberStewardPresence} demo={demoActive} desktop={wideScreen && !embedPhone} onPlanAction={handlePlanAction} onMessageSteward={() => navigate("messages", "/m/messages")} onSuggestPoll={(text, scope) => handlePollSuggestion(tr(scope === "local" ? "voting.suggestDraftLocal" : "voting.suggestDraftChapter", { text }))} nominationsClient={fixtureDemo || !data.member?.organizationId ? null : sessionDataClient} onOpenCampaigns={campaignsAllowed ? () => navigateStaff("campaigns", "/m/campaigns") : null} campaignsSwitch={campaignsHat ? { label: tr(campaignsHat.labelKey), onSwitch: () => switchHat(campaignsHat.key) } : null} />,
+    voting: <VotingView {...altPageProps} {...shared} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} onOpenSurvey={(_id, href) => navigate("voice", href)} retrySnapshot={retrySnapshot} sharedVoteNotice={sharedVoteNotice} routeLocation={routeLocation} notificationOpenIntent={notificationOpenIntent} stewardPresence={memberStewardPresence} demo={demoActive} desktop={wideScreen && !embedPhone} onPlanAction={handlePlanAction} onMessageSteward={() => navigate("messages", "/m/messages")} onSuggestPoll={(text, scope, operationKey) => handlePollSuggestion(tr(scope === "local" ? "voting.suggestDraftLocal" : "voting.suggestDraftChapter", { text }), operationKey)} nominationsClient={fixtureDemo || !data.member?.organizationId ? null : sessionDataClient} ballotHistoryClient={fixtureDemo || !session?.user?.id || data.member?.id !== session.user.id || chapterTransition?.operation.isCurrent() ? null : sessionDataClient} onOpenCampaigns={campaignsAllowed ? () => navigateStaff("campaigns", "/m/campaigns") : null} campaignsSwitch={campaignsHat ? { label: tr(campaignsHat.labelKey), onSwitch: () => switchHat(campaignsHat.key) } : null} />,
     voice: <VoiceView {...shared} onEngagementChanged={invalidateEngagementSnapshot} demo={demo} fixtureDemo={fixtureDemo} desktop={wideScreen && !embedPhone} threads={data.guideThreads} weeklyQuestions={data.weeklyQuestions || []} onSubmitWeeklyQuestion={guideActionAfter("pulse", handleSubmitWeeklyQuestion)} onBoostWeeklyQuestion={handleBoostWeeklyQuestion} onPromoteWeeklyQuestion={handlePromoteWeeklyQuestion} onSuggest={compassOn ? (text, scope) => openCompassWithDraft(tr(scope === "local" ? "bevoice.suggestDraftLocal" : "bevoice.suggestDraftChapter", { text })) : null} onMessageSteward={() => navigate("messages", "/m/messages")} onOpenQa={() => navigate("qa", "/m/qa")} engagementClient={fixtureDemo ? null : sessionDataClient} engagementOrganizationId={data.member?.organizationId || null} onNotice={setNotice} />,
-    qa: <MemberQaView lang={lang} actor={qaActor} client={fixtureDemo ? null : sessionDataClient} api={qaDemoApi} pulse={pulse} />,
-    pay: <PayToolsView {...altPageProps} lang={lang} actor={payActor} client={fixtureDemo ? null : sessionDataClient} />,
-    // REQ-UG-ALT-PORT-MEMBER-PAGES-20261030: the prototype's All
+    qa: <MemberQaView lang={lang} actor={qaActor} client={fixtureDemo ? null : sessionDataClient} api={qaDemoApi} pulse={pulse} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} />,
+    pay: <PayToolsView {...altPageProps} lang={lang} actor={payActor} authKey={appAuthStorageKey} canSavePayMark={canSavePayMark} demo={demoActive || demo === true} client={fixtureDemo ? null : sessionDataClient} />,
+    // The prototype's All
     // updates page exists only under the alternate shell.
-    updates: altShell ? <AltUpdatesPage items={recordItems(data)} chapters={data.chapterDirectory ?? null} client={fixtureDemo ? null : sessionDataClient} memberId={data.member?.id ?? null} onOpenItem={openAltRecord} onOpenHome={() => navigate("today", "/m")} /> : undefined,
-    messages: <><MessagesView {...shared} personalReminders={personalRemindersNode} visitorMessageWorkflow={visitorMessageWorkflow} stewardPresence={memberStewardPresence} announcementContext={announcementContext} alt={altShell} onOpenHome={altShell ? () => navigate("today", "/m") : null} renderConnectedActions={(kind, record) => connectedActions(kind)(record)} onMessageRedacted={handleMessageRedacted} desktop={wideScreen && !embedPhone} staffAccess={selectedStaffHatAuthorized} focus={searchFocus?.view === "messages" ? searchFocus : null} onOpenTopics={(threadId) => navigate("hub", "/m/organize", threadId ? { view: "hub", threadId } : null)} onOpenTasks={selectedStaffHatAuthorized ? () => navigateStaff("tasks", tasksBoardPath()) : null} onOpenCases={() => navigate("cases", "/m/cases")} onRequestSteward={() => navigate("appointments", "/m/appointments", { view: "appointments", request: true })} messagingApi={demoActive ? connectedDemoMessagingApi : sessionMessagingApi} peerContactApi={demoActive ? demoPeerContactApi : peerContactApi} onPeerContactChange={handlePeerContactChange} officerDirectoryApi={chapterLeadershipApi} onStartOfficerConversation={handleStartOfficerConversation} crossChapterApi={crossChapterApi} onNotice={setNotice} onSendMessage={staffGuideHat ? staffMessageSent : handleSendMemberMessage} onSendTaskMessage={handleSendTaskMessage} onStartConversation={handleStartMemberConversation} onStartStewardConversation={guideActionAfter("member-support", handleStartStewardConversation)} stewardMessageAvailable={stewardMessageAvailable} onReadConversation={guideActionAfter("messages", handleReadConversation)} onReadBroadcast={guideActionAfter("messages", handleReadBroadcast)} onCreateTaskFromSource={selectedStaffHatAuthorized ? handleCreateTaskFromSource : null} onOpenTask={selectedStaffHatAuthorized ? handleOpenSourceTask : null} engagementSession={fixtureDemo ? null : session} engagementClient={fixtureDemo ? null : sessionDataClient} noticeDesk={noticeDesk} notificationOpenIntent={notificationOpenIntent} />{(() => {
+    updates: altShell ? <AltUpdatesPage items={recordItems(readerData)} chapters={data.chapterDirectory ?? null} client={fixtureDemo ? null : sessionDataClient} memberId={data.member?.id ?? null} onOpenItem={openAltRecord} onOpenHome={() => navigate("today", "/m")} /> : undefined,
+    messages: <><MessagesView {...shared} conversationItemsApi={conversationItemsApi} replyThreadsClient={replyThreadsClient} onOpenNamedItem={handleOpenConversationItem} personalReminders={personalRemindersNode} conversationsStale={conversationsStale} onRetryChannels={retryChannels} onBlockChange={rereadChannelBlocks} practiceMessages={sharedPersonaSession ? practiceMessages : null} practiceConversations={sharedPersonaSession ? practiceConversations : null} visitorMessageWorkflow={visitorMessageWorkflow} stewardPresence={memberStewardPresence} announcementContext={announcementContext} alt={altShell} onOpenHome={altShell ? () => navigate("today", "/m") : null} renderConnectedActions={(kind, record) => connectedActions(kind, true)(record)} onMessageRedacted={handleMessageRedacted} desktop={wideScreen && !embedPhone} staffAccess={selectedStaffHatAuthorized} focus={searchFocus?.view === "messages" ? searchFocus : null} onOpenTopics={(threadId, postId = null, { replyRootId = null, readyToReply = false } = {}) => navigate("hub", "/m/organize", threadId ? { view: "hub", threadId, ...(postId ? { postId, nonce: Date.now() } : {}), ...(replyRootId ? { replyRootId, readyToReply } : {}) } : null)} onOpenTasks={selectedStaffHatAuthorized ? () => navigateStaff("tasks", tasksBoardPath()) : null} onOpenCases={() => navigate("cases", "/m/cases")} onRequestSteward={() => navigate("appointments", "/m/appointments", { view: "appointments", request: true })} messagingApi={demoActive ? connectedDemoMessagingApi : sessionMessagingApi} peerContactApi={messagesPeerContactApi} onPeerContactChange={handlePeerContactChange} officerDirectoryApi={chapterLeadershipApi} onStartOfficerConversation={handleStartOfficerConversation} crossChapterApi={crossChapterApi} onNotice={setNotice} onSendMessage={(id, body, _inline, _item, operationKey) => (staffGuideHat ? staffMessageSent : handleSendMemberMessage)(id, body, true, null, operationKey)} onSendTaskMessage={(id, body, operationKey) => handleSendTaskMessage(id, body, true, operationKey)} onStartConversation={handleStartMemberConversation} onStartStewardConversation={startStewardFromMessages} stewardMessageAvailable={stewardMessageAvailable} memberUnions={memberUnions} conversationUnions={demoActive ? data?.conversationUnions ?? null : liveMemberUnions.conversationUnions} memberUnionsPending={liveMemberUnions.pending} onReadConversation={guideActionAfter("messages", handleReadConversation)} onCatchUpRead={sharedPersonaSession ? null : handleCatchUpRead} onMarkConversationUnread={sharedPersonaSession ? null : handleUnreadConversation} onReadBroadcast={guideActionAfter("messages", handleReadBroadcast)} onCreateTaskFromSource={selectedStaffHatAuthorized ? handleCreateTaskFromSource : null} onOpenTask={selectedStaffHatAuthorized ? handleOpenSourceTask : null} engagementSession={fixtureDemo ? null : session} engagementClient={fixtureDemo ? null : sessionDataClient} noticeDesk={noticeDesk} onRetryNoticeAudience={selectedStaffHatAuthorized && lookupStatus === "failed" ? () => setNoticeRetry((attempt) => attempt + 1) : null} notificationOpenIntent={notificationOpenIntent} connectedReminders={(() => {
+      // All reminders sits in the inbox list's header, not
+      // alone under the inbox card.
       const reminders = <details className="connected-actions connected-reminders-disclosure"><summary>{lang === "es" ? "Todos los recordatorios" : "All reminders"}</summary><ConnectedReminders api={sessionConnectedApi} scopeKey={connectedScope} onNavigate={navigateConnected} onNotice={setNotice} /></details>;
       // The alternate shell's Messages is design markup (REQ-UG-ALT-PORT-MESSAGES-20261030);
       // the production reminders under it keep the legacy adapter's look.
-      return altShell ? <div className="ug-wrap ug-legacy">{reminders}</div> : reminders;
-    })()}</>,
-    numbers: quarterlySurveyGate(<NumbersView {...altPageProps} {...shared} onSavePreferences={handleReportPreferences} statsClient={altShell && !fixtureDemo ? sessionDataClient : null} />),
-    // REQ-UG-PULSE-WEB-EXPLORER-AND-STUDIO-20261031: the website Pulse
+      return altShell ? <div className="ug-legacy">{reminders}</div> : reminders;
+    })()} />{conversationFormReader}</>,
+    numbers: quarterlySurveyGate(<NumbersView {...altPageProps} {...shared} onSavePreferences={handleReportPreferences} onRetryReport={() => retrySnapshot("rpc:get_my_analytics_report_card")} reportClient={fixtureDemo ? null : sessionDataClient} reportSessionKey={JSON.stringify([sessionGeneration, activeHat, data.member.chapterId])} statsClient={altShell && !fixtureDemo ? sessionDataClient : null} />, tr("reports.title")),
+    // The website Pulse
     // explorer, beside My reports. The server applies the survey gate per card.
-    pulse: <PulseView client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} hat={activeHat} />,
-    cases: <CasesView {...shared} stewardPresence={memberStewardPresence} renderAutomationLink={workflowLink("case")} caseHelp={compassCaseHelp} loadCaseDetails={demoActive ? null : loadLiveCaseDetails} desktop={wideScreen && !embedPhone} focus={searchFocus?.view === "cases" ? searchFocus : null} caseIntakeAvailable={Boolean(data.member?.chapterId)} caseworkApi={demoActive ? null : memberCaseworkApi} onNotice={setNotice} onMessages={() => navigate("messages", "/m/messages")} onCreateCase={(fields) => mutate(memberMutationResources("createMemberCase"), () => createMemberCase(sessionDataClient, fields), tr("toast.caseCreated"), null, null, null, "toast.saveFailed")} onUpdateCase={(caseId, fields) => mutate(memberMutationResources("updateMemberCase"), () => updateMemberCase(sessionDataClient, session.user.id, caseId, fields), tr("toast.caseUpdated"), null, null, null, "toast.saveFailed")} onAddCaseUpdate={(caseId, body, occurredOn) => mutate(memberMutationResources("addCaseUpdate"), () => addCaseUpdate(sessionDataClient, session.user.id, caseId, body, occurredOn), tr("toast.caseNoteSaved"), null, null, null, "toast.saveFailed")} onAddCaseFile={handleAddCaseFile} onRemoveCaseFile={handleRemoveCaseFile} onOpenCaseFile={handleOpenCaseFile} onRecheckCaseFile={handleRecheckCaseFile} />,
-    rights: <RightsView {...altPageProps} {...shared} stewardPresence={memberStewardPresence} desktop={wideScreen && !embedPhone} focus={searchFocus?.view === "rights" ? searchFocus : null} onMessageSteward={() => navigate("messages", "/m/messages")} learningContent={learningContent} learningSection={learningSectionFromLocation(routeLocation, "rights")} onLearningSection={(section) => navigate("rights", learningSectionPath(section, "rights"))} stewardRequests={data.stewardRequests || []} onSaveProgress={guideActionAfter("rights", (lessonId, completedSteps) => mutateWithOutcome(memberMutationResources("saveRightsProgress"), async () => {
+    pulse: <PulseView client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} hat={activeHat}
+      historyScope={!sessionRestricted && session?.user?.id && data?.member?.chapterId
+        ? JSON.stringify([session.user.id, data.member.organizationId, data.member.chapterId]) : null}
+      chapterId={!fixtureDemo && !sessionRestricted && session?.user?.id ? data?.member?.chapterId || null : null}
+      onOpenVoice={() => navigate("voice", "/m/voice")} />,
+    cases: <CasesView {...shared} retaliationGuide={qaRetaliationGuide(guideRights)} organizationConfiguration={readerData.organizationConfiguration} payProofClient={fixtureDemo ? null : sessionDataClient} retrySnapshot={retrySnapshot} stewardPresence={memberStewardPresence} renderAutomationLink={workflowLink("case")} caseHelp={compassCaseHelp} loadCaseDetails={demoActive ? null : loadLiveCaseDetails} desktop={wideScreen && !embedPhone} focus={searchFocus?.view === "cases" ? searchFocus : null} caseIntakeAvailable={Boolean(data.member?.chapterId)} caseworkApi={demoActive ? null : memberCaseworkApi} caseIntakeEpoch={chapterSwitchEpoch}
+      onFiledAway={confirmAwayFiling} onNotFiledAway={reportNotFiled} missingFiling={missing.length > 0 || Boolean(activeThrownAway)}
+      caseIntakeSessionKey={JSON.stringify([session?.user?.id, sessionGeneration, memberSessionLineage, activeHat])}
+      isIntakeChapterCurrent={isMemberCaseScopeCurrent}
+      verifyIntakeChapter={demoActive ? undefined : verifyMemberCaseChapter}
+      verifyExportScope={demoActive || sharedPersonaSession ? null : () => verifyMemberCaseChapter(data.member?.chapterId)}
+      readExportSignIn={demoActive || sharedPersonaSession ? null : readMemberCaseExportSignIn}
+      verifyCreatedCase={demoActive ? undefined : verifyNewMemberCase} caseCreateBlockedReason={demoActive ? tr("toast.demoNoWrite") : null} chapterSetupAvailable={caseChapterSetupAvailable} onNotice={setNotice} onMessageOfficer={handleMessageOfficer} onMessages={() => navigate("messages", "/m/messages")} onCreateCase={(fields) => mutate(memberMutationResources("createMemberCase"), () => createMemberCase(sessionDataClient, { ...fields, expectedChapterId: data.member.chapterId, actingRole: "member" }), tr("toast.caseCreated"), null, null, null, "toast.saveFailed", true, () => {}, isMemberCaseScopeCurrent)} onUpdateCase={(caseId, fields) => mutate(memberMutationResources("updateMemberCase"), () => updateMemberCase(sessionDataClient, session.user.id, caseId, fields), tr("toast.caseUpdated"), null, null, null, "toast.saveFailed", true)} onAddCaseUpdate={(caseId, body, occurredOn) => mutate(memberMutationResources("addCaseUpdate"), () => addCaseUpdate(sessionDataClient, session.user.id, caseId, body, occurredOn), tr("toast.caseNoteSaved"), null, null, null, "toast.saveFailed", true)} onAddCaseFile={handleAddCaseFile} onRemoveCaseFile={handleRemoveCaseFile} onListArchivedCaseFiles={demoActive ? null : handleListArchivedCaseFiles} onRestoreCaseFile={demoActive ? null : handleRestoreCaseFile} onOpenCaseFile={handleOpenCaseFile} onRecheckCaseFile={handleRecheckCaseFile} />,
+    rights: <RightsView {...altPageProps} {...shared} stewardPresence={memberStewardPresence} desktop={wideScreen && !embedPhone} focus={searchFocus?.view === "rights" ? searchFocus : null} onMessageSteward={() => navigate("messages", "/m/messages")} onOpenCases={() => navigate("cases", "/m/cases")} payProofClient={fixtureDemo ? null : sessionDataClient} onStartCase={() => navigate("cases", "/m/cases")} learningContent={learningContent} learningSection={learningSectionFromLocation(routeLocation, "rights")} onLearningSection={(section) => navigate("rights", learningSectionPath(section, "rights"))} stewardRequests={data.stewardRequests || []} onSaveProgress={guideActionAfter("rights", (lessonId, completedSteps) => mutateWithOutcome(memberMutationResources("saveRightsProgress"), async () => {
     return memberOperation.run(async () => {
       await memberOperation.wait(saveRightsProgress(sessionDataClient, session.user.id, lessonId, completedSteps));
       if (!memberOperation.isCurrent()) return;
       memberLoaderRef.current?.confirmRightsProgress(lessonId, completedSteps);
         });
-  }, tr("toast.progressSaved"), { kind: "rightsProgress", key: lessonId, args: { userId: session.user.id, lessonId, completedSteps } }, () => setData((current) => ({ ...current, rights: { ...current.rights, lessonRecords: (current.rights?.lessonRecords || []).map((item) => item.id === lessonId ? { ...item, completedSteps } : item) } }))))} onRequestSteward={(lessonId) => mutate(memberMutationResources("requestSteward"), () => requestSteward(sessionDataClient, session.user.id, lessonId), tr("toast.stewardRequestSent"), null, () => demoStewardApi.enqueueRequest({ memberInitials: data.member.initials, memberName: data.member.fullName, lessonLabel: data.rights?.lessonRecords?.find((item) => item.id === lessonId)?.label || "" }))} />,
+  }, tr("toast.progressSaved"), { kind: "rightsProgress", key: lessonId, args: { userId: session.user.id, lessonId, completedSteps } }, () => setData((current) => ({ ...current, rights: { ...current.rights, lessonRecords: (current.rights?.lessonRecords || []).map((item) => item.id === lessonId ? { ...item, completedSteps } : item) } }))))} onRequestSteward={(lessonId) => mutate(memberMutationResources("requestSteward"), () => requestSteward(sessionDataClient, session.user.id, lessonId), (result) => tr(result?.stewardsNotified === 0 ? "toast.stewardRequestUnreached" : "toast.stewardRequestSent"), null, () => demoStewardApi.enqueueRequest({ memberInitials: data.member.initials, memberName: data.member.fullName, lessonLabel: data.rights?.lessonRecords?.find((item) => item.id === lessonId)?.label || "" }))} />,
     // The desk's bounded states take a worn staff hat off through switchHat
     // (the rail's own Home-from-a-staff-hat path) before going back to Member,
     // and recover a two-step denial through the same sign-out the Settings
     // page uses; the desk renders Sign in again only with a real client.
-    memberSupport: <MemberSupportView {...altPageProps} actor={mi1Actor} client={fixtureDemo ? null : sessionDataClient} onNavigate={navigate} onSwitchHat={switchHat} onSignOut={signOutAndForget} coachMark={coachMark} guideSwitches={data.organizationConfiguration?.switches ?? null} />,
+    memberSupport: <MemberSupportView {...altPageProps} actor={mi1Actor} client={fixtureDemo ? null : sessionDataClient} refreshKey={notificationOpenIntent?.path?.startsWith("/m/support") ? notificationOpenIntent.id : 0} onNavigate={navigate} onSwitchHat={switchHat} onSignOut={() => signOutByChoice(() => signOutAndForget())} coachMark={coachMark} guideSwitches={data.organizationConfiguration?.switches ?? null} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} chapterWrite={chapterWrite} onNotice={pageNotice} />,
     // REQ-UG-SITE-GUIDE-FOR-REAL-ACCOUNTS-20261001. The click handler reads
     // railNavigate when a destination is chosen, after this render finished.
-    siteGuide: <SiteGuideView demoNavigation={demoNavigation} client={fixtureDemo ? null : sessionDataClient} configuration={data.organizationConfiguration ?? null} roles={realRoles} pausedRoles={fixtureDemo ? undefined : data.staffMfa?.suspendedRoles} onNavigate={(key, path, sectionId) => railNavigate(key, path, sectionId)} />,
-    events: <ConnectedEventLanding data={data} selectedOnly={!explicitHatAllowsView(selectedStaffHat, "events", demo, data?.roles || [], !railShell, "/m/events")} requestedId={new URLSearchParams(window.location.search).get("event")} scopeKey={connectedScope} loadEvent={(id) => memberOperation.run(() => demoActive ? dataRef.current.events.find((row) => row.id === id) : memberOperation.wait(loadAuthorizedCalendarEvent(supabase, id, session?.user?.id, lang)))}>{(authorizedData) => <EventsView {...shared} data={authorizedData} renderAutomationLink={workflowLink("event")} renderConnectedActions={connectedActions("event")} onRsvp={guideActionAfter("events", handleRsvp)} onCheckIn={handleCheckIn} onRequestCheckinCode={handleRequestCheckinCode} checkinWindowEnforced={!demoActive} calendarFeedScope={calendarFeedScope} sessionRestricted={sessionRestricted} loadCalendarFeedStatus={loadCalendarFeedStatus} onCalendarRotate={handleCalendarRotate} onCalendarRevoke={handleCalendarRevoke} loadEventQuorum={demoActive ? null : loadEventQuorum} />}</ConnectedEventLanding>,
+    siteGuide: <SiteGuideView demoNavigation={demoNavigation} dues={duesNav} client={fixtureDemo ? null : sessionDataClient} configuration={data.organizationConfiguration ?? null} roles={realRoles} pausedRoles={fixtureDemo ? undefined : data.staffMfa?.suspendedRoles} onNavigate={(key, path, sectionId) => railNavigate(key, path, sectionId)} />,
+    events: renderEvents(),
     appointments: <AppointmentsView {...shared} stewardPresence={memberStewardPresence} focus={searchFocus?.view === "appointments" ? searchFocus : null} renderAutomationLink={workflowLink("appointment")} api={demoActive ? demoAppointmentsApi : appointmentsApi} onBook={handleBookAppointment} onCancel={handleCancelAppointment} onReschedule={handleRescheduleAppointment} />,
     accessHistory: <AccessHistoryView lang={lang} actor={accessActor} client={fixtureDemo ? null : sessionDataClient} />,
-    actions: <CollectiveActionsView {...altPageProps} lang={lang} actor={organizationIntelligenceActor} client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} />,
-    settings: <SettingsView {...altPageProps} {...shared} personalReminders={personalRemindersNode} visitorMessageWorkflow={visitorMessageWorkflow} stewardPresence={memberStewardPresence} keyboardShortcutsOffered={railShell} navPins={{ persist: !demoActive && demo !== true, offered: railShell && !altShell }} announcementContext={announcementContext} lang={lang} onLanguage={handleLanguage} siteView={shellSwitchAvailable ? { alt: altShell, onChange: (alt) => switchShell(alt ? ALT_SHELL : CLASSIC_SHELL) } : null} onNotificationPrefs={guideActionAfter("settings", handleNotificationPrefs)} onFocusSettings={handleFocusSettings} push={pushState} onPushSubscribe={handlePushSubscribe} onPushRefresh={() => handlePushSubscribe(true)} onPushUnsubscribe={handlePushUnsubscribe} calendarFeedScope={calendarFeedScope} loadCalendarFeedStatus={loadCalendarFeedStatus} onCalendarRotate={handleCalendarRotate} onCalendarRevoke={handleCalendarRevoke} authClient={fixtureDemo ? null : sessionAccountClient} sessionRestricted={sessionRestricted} onMfaChanged={handleMfaStandingChanged} onNavigate={navigate} canNavigateView={(nextView, path) => explicitHatAllowsView(selectedStaffHat, nextView, demo, data?.roles || [], !railShell, path)} memberHatOpensHeldPlanes={!demo && selectedStaffHat === "member" && Boolean(data) && !data.rolesUnknown} onSignOut={fixtureDemo ? null : () => signOutOnce("local", true)} signingOut={signingOut} onLoadSessions={fixtureDemo || sharedPersonaSession ? null : loadSessions} onRevokeSession={fixtureDemo || sharedPersonaSession ? null : revokeSession} onSignOutEverywhere={fixtureDemo || sharedPersonaSession ? null : () => signOutAndForget("global", true)} sessionDemo={fixtureDemo} sharedAccount={sharedPersonaSession} stewardContactApi={stewardContactApi} chapterLeadershipApi={chapterLeadershipApi} adminHatWorn={selectedStaffHat === "admin"} seniorityApi={seniorityApi} onMessageOfficer={handleMessageOfficer} profileDetailsApi={profileDetailsApi} formAutofillApi={demoActive ? null : formAutofillApi} learningContent={learningContent} learningSection={learningSectionFromLocation(routeLocation, "settings")} onLearningSection={(section) => navigate("settings", learningSectionPath(section, "settings"))} requestsPanel={requestsPanel} unitSettingsApi={fixtureDemo ? null : unitSettingsApi} />,
-    workload: <WorkloadView unitSettingsApi={fixtureDemo ? null : unitSettingsApi} {...shared} onLogWork={handleLogWork} onSaveReminder={handleSaveWorkloadReminder} personalReminders={personalRemindersNode} statsGate={quarterlySurveyGate} />,
-    forms: <FormsView
+    actions: <CollectiveActionsView {...altPageProps} lang={lang} actor={organizationIntelligenceActor} client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} />,
+    settings: <SettingsView {...altPageProps} {...shared} data={settingsData} personalReminders={personalRemindersNode} visitorMessageWorkflow={visitorMessageWorkflow} stewardPresence={memberStewardPresence} keyboardShortcutsOffered={railShell} navPins={{ persist: !demoActive && demo !== true, offered: railShell && !altShell, dues: duesNav }} announcementContext={announcementContext} lang={lang} onLanguage={handleLanguage} siteView={shellSwitchAvailable ? { alt: altShell, switchRef: focusSettingsShellSwitch, onChange: (alt, focused) => switchShell(alt ? ALT_SHELL : CLASSIC_SHELL, focused) } : null} onNotificationPrefs={guideActionAfter("settings", handleNotificationPrefs)} onFocusSettings={handleFocusSettings} push={pushState} onPushSubscribe={handlePushSubscribe} onPushRefresh={() => handlePushSubscribe(true)} onPushUnsubscribe={handlePushUnsubscribe} calendarFeedScope={calendarFeedScope} loadCalendarFeedStatus={loadCalendarFeedStatus} onCalendarRotate={handleCalendarRotate} onCalendarRevoke={handleCalendarRevoke} authClient={fixtureDemo ? null : sessionAccountClient} sessionRestricted={sessionRestricted} onMfaChanged={handleMfaStandingChanged} onNavigate={navigate} canNavigateView={(nextView, path) => explicitHatAllowsView(selectedStaffHat, nextView, demo, data?.roles || [], !railShell, path)} memberHatOpensHeldPlanes={!demo && selectedStaffHat === "member" && Boolean(data) && !data.rolesUnknown} onSignOut={fixtureDemo ? null : () => signOutByChoice()} signingOut={signingOut} onLoadSessions={fixtureDemo || sharedPersonaSession ? null : loadSessions} onRevokeSession={fixtureDemo || sharedPersonaSession ? null : revokeSession} onSignOutEverywhere={fixtureDemo || sharedPersonaSession ? null : () => signOutByChoice(() => signOutAndForget("global", true))} sessionDemo={fixtureDemo} sharedAccount={sharedPersonaSession} stewardContactApi={stewardContactApi} chapterLeadershipApi={chapterLeadershipApi} adminHatWorn={selectedStaffHat === "admin"} seniorityApi={seniorityApi} onMessageOfficer={handleMessageOfficer} profileDetailsApi={profileDetailsApi} pulseScorePreferenceApi={pulseScorePreferenceApi} formAutofillApi={demoActive ? null : formAutofillApi} learningContent={learningContent} learningSection={learningSectionFromLocation(routeLocation, "settings")} onLearningSection={(section) => navigate("settings", learningSectionPath(section, "settings"))} requestsPanel={requestsPanel} unitSettingsApi={fixtureDemo ? null : unitSettingsApi} />,
+    workload: <WorkloadView onLoadHistory={supabase && !fixtureDemo && session?.user?.id === data.member?.id ? loadWorkloadHistory : null} unitSettingsApi={fixtureDemo ? null : unitSettingsApi} {...shared} onLogWork={handleLogWork} onSaveReminder={handleSaveWorkloadReminder} personalReminders={personalRemindersNode} statsGate={quarterlySurveyGate} />,
+    forms: <FormUploadStatusContext.Provider value={demoActive ? null : sessionDataClient}><FormsView
+      conversationItemsApi={conversationItemsApi}
       unitSettingsApi={fixtureDemo ? null : unitSettingsApi}
       chapterAvailable={Boolean(data.member?.chapterId)}
       onFormFilingStatus={fixtureDemo ? null : (formId) => getFormFilingStatus(supabase, formId)}
@@ -10720,7 +13139,24 @@ export function MemberApp() {
       onSaveDraft={handleSaveDraft}
       onSubmit={handleSubmitForm}
       onDiscardDraft={handleDiscardFormDraft}
+      formArchiveApi={fixtureDemo ? null : {
+        multipleUnions: liveMemberUnions.multipleActive,
+        list: (cursor) => listArchivedFormDrafts(sessionDataClient, cursor),
+        restore: (formId) => restoreFormDraft(supabase, formId),
+      }}
+      onRestoredDraft={() => refresh(sessionRef.current, memberMutationResources("restoreFormDraft"))
+        .catch(() => { /* swallow-ok: the restored draft shows on the next read; the archive list already said it was restored */ })}
       onCheckDraft={fixtureDemo ? null : (formId, memberId) => memberFormStillExists(supabase, formId, memberId)}
+      // Tooling ledger 665: the editor's lane reads its form as stored to
+      // recognise its own queued save behind a refusal, bound like the outbox
+      // replay's recovery read. A sealed form has no such read.
+      onReadStoredDraft={fixtureDemo ? null : (templateKey, formId, memberId) => readStoredFormDraftForEditor(supabase, { templateKey, formId, memberId },
+        { asUser: { userId: sessionRef.current?.user?.id ?? null, accessToken: sessionRef.current?.access_token ?? null } })}
+      // The lane found its queued save committed: that entry leaves the
+      // shared outbox before the editor writes past it.
+      onForgetQueuedDraft={fixtureDemo ? null : (templateKey, matches, memberId) => forgetQueuedFormDraft({
+        store: outboxStoreRef.current, templateKey, matches, memberId, operation: memberOperation, onPending: setPendingSync,
+      })}
       onInviteCosigner={handleInviteCosigner}
       onRespondCosign={handleRespondCosign}
       onWithdrawCosign={handleWithdrawCosign}
@@ -10729,13 +13165,16 @@ export function MemberApp() {
       onOpenFormFile={handleOpenFormFile}
       onRecheckFormFile={handleRecheckFormFile}
       onRemoveFormFile={handleRemoveFormFile}
+      onListArchivedFormFiles={demoActive ? null : handleListArchivedFormFiles}
+      onRestoreFormFile={demoActive ? null : handleRestoreFormFile}
+      onDeleteArchivedFormFile={demoActive ? null : handleDeleteArchivedFormFile}
       onDownloadForm={handleDownloadForm}
       canShareForm={canShareFormFiling}
       onShareForm={shareFormFiling}
       organizationFormsApi={demoActive ? null : organizationFormDocumentsApi}
       formAutofillApi={demoActive ? null : formAutofillApi}
-    />,
-    rewards: <RewardsView {...shared} stewardPresence={memberStewardPresence} freeCosmetics={freeCosmetics} />,
+    /></FormUploadStatusContext.Provider>,
+    rewards: <RewardsView {...shared} retrySnapshot={retrySnapshot} stewardPresence={memberStewardPresence} freeCosmetics={freeCosmetics} />,
     search: <SearchView
       {...shared}
       memberRequestsAvailable={Boolean(requestsPanel) && !sessionRestricted}
@@ -10747,25 +13186,37 @@ export function MemberApp() {
       onAskCompass={compassOn ? openCompassWithDraft : null}
     />,
     hub: <ProductHubView
+      noticePractice={sharedPersonaSession}
+      chapterWrite={chapterWrite}
       {...altPageProps}
+      feedbackLogin={memberSessionLineage}
       notificationOpenIntent={notificationOpenIntent}
+      scope={`${data.member?.id ?? ""}:${data.member?.organizationId ?? ""}:${data.member?.chapterId ?? ""}`}
+      chapterTransition={chapterTransition?.operation.isCurrent() ? chapterTransition.status : null}
       chapterSwitch={demo ? null : <ChapterMembershipSwitch chapters={chapterRailChapters} selectedId={chapterRailSelectedId} onSelect={(chapter) => selectMemberChapterRef.current(chapter)} busy={chapterSwitching} />}
       renderConnectedActions={(kind, record) => connectedActions(kind)(record)}
       {...shared}
       pulse={pulse}
+      recordPartRequest={recordPartRequest}
       connectionActor={organizationIntelligenceActor}
       onSelectOfficeRole={(role) => {
         if (!canSelectChapterOfficeRole(data.roles, data.rolesUnknown, role)) return;
-        selectedStaffHatRef.current = role;
-        setSelectedStaffHat(role);
-        navigate("hub", "/m/organize/record", null, { guarded: true });
+        const act = () => {
+          selectedStaffHatRef.current = role;
+          setSelectedStaffHat(role);
+          navigate("hub", "/m/organize/record", null, { guarded: true });
+        };
+        if (allowWorkspaceNavigation("/m/organize/record", { scopeChange: true, retry: act })) act();
       }}
+      rosterInvite={fixtureDemo || !data.member?.organizationId ? null : (fields) => sendMemberInvitation(sessionRef.current, fields)}
       connectionClient={fixtureDemo ? null : sessionDataClient}
       connectionPreview={fixtureDemo}
       staffAccess={selectedStaffHatAuthorized && STAFF_TOOL_ROLES.includes(selectedStaffHat)}
       triageAccess={selectedStaffHatAuthorized && ["steward", "coordinator"].includes(selectedStaffHat)}
+      groupStepApi={fixtureDemo || !selectedStaffHatAuthorized || selectedStaffHat !== "steward" ? null : sharedPersonaSession ? caseDeskPracticeApi(stewardMessageApi) : stewardMessageApi}
       knowledgeClient={fixtureDemo || !data.member?.organizationId ? null : sessionDataClient}
       knowledgeStaffAccess={knowledgeStaffAccess}
+      knowledgeStewardFiles={selectedStaffHatAuthorized && selectedStaffHat === "steward" && !knowledgeStaffAccess}
       knowledgeAdminAccess={knowledgeStaffAccess && ["admin", "vp"].includes(selectedStaffHat)}
       knowledgeHealthAccess={knowledgeStaffAccess && ["advisor", "admin", "vp"].includes(selectedStaffHat)}
       onKnowledgeChanged={() => refresh(session, memberMutationResources("saveChapterKnowledgeArticle"))}
@@ -10776,18 +13227,33 @@ export function MemberApp() {
       focus={searchFocus?.view === "hub" ? searchFocus : null}
       onCreateSpace={handleCreateSpace}
       onCreateThread={handleCreateThread}
-      onReadSpace={async (spaceId) => { if (!fixtureDemo) { await markChapterSpaceRead(sessionDataClient, spaceId); await refresh(); } }}
+      onReadSpace={fixtureDemo ? null : (spaceId) => handleCatchUpRead({ kind: "channel", id: spaceId })}
+      onUnreadSpace={demoActive ? null : handleUnreadSpace}
       onSendPost={handleSendThreadPost}
+      practicePosts={sharedPersonaSession ? practicePosts : null}
       onCreateIntake={handleCreateIntake}
+      onRetryIntake={() => refresh(sessionRef.current, INTAKE_RESOURCES)}
+      intakePractice={sharedPersonaSession}
+      intakePracticeVisit={sharedPersonaSession ? memberSessionLineage ?? sessionGeneration : null}
       onTriageIntake={handleTriageIntake}
       onConvertIntake={handleConvertIntake}
+      // A member's Workplace issue or Safety report
+      // can be tracked as a chapter workplace issue once the tracker answered.
+      onTrackIntakeAsWorkplaceIssue={workplaceIssuesStatus.available && workplaceIssuesClientApi ? (reportId, requestKey) => workplaceIssuesClientApi.trackIntakeReport({ reportId, requestKey }) : null}
+      onOpenWorkplaceIssue={workplaceIssuesStatus.available && selectedStaffHat === "steward" ? (issueId) => navigateStaff("steward", `/m/steward/workplace-issues?issue=${encodeURIComponent(issueId)}`) : null}
       onCreateDocument={handleCreateDocument}
       onSaveKnowledge={handleSaveKnowledge}
       onRetireKnowledge={handleRetireKnowledge}
       onCreateRecord={handleCreateRecord}
       onUpdateSpace={handleUpdateSpace}
+      onLoadSpace={demoActive ? null : (id) => readChapterSpace(sessionDataClient, id)}
+      onRestoreArchivedSpace={handleRestoreArchivedSpace}
       onUpdateDocument={handleUpdateDocument}
+      onLoadDocument={demoActive ? null : (id) => readChapterDocument(sessionDataClient, id)}
+      onRestoreDocument={handleRestoreDocument}
+      onDocumentsStale={() => refresh(session, memberMutationResources("restoreChapterDocument"))}
       onUpdateRecord={handleUpdateRecord}
+      onLoadRecord={demoActive ? null : (id) => readChapterRecord(sessionDataClient, id)}
       onCreateHandshake={handleCreateHandshake}
       onUpdateHandshake={handleUpdateHandshake}
       onCreateGovernance={handleCreateGovernance}
@@ -10796,13 +13262,14 @@ export function MemberApp() {
       onDeleteAccount={handleDeleteAccount}
       deletionPasswordReauth={!hasVerifiedSecondFactor(session?.user)}
       onDeleteIndeterminateClose={() => signOutAndForget("local", true)}
-      onCreateTask={handleCreateTask}
+      onCreateTask={(fields) => handleCreateTask(fields, true)}
       onListSpaceMembers={handleListSpaceMembers}
       onSearchSpaceMembers={handleSearchSpaceMembers}
       onSetSpaceMember={handleSetSpaceMember}
       messagingApi={demoActive ? connectedDemoMessagingApi : sessionMessagingApi}
       channelControlsClient={fixtureDemo || demoActive || !data.member?.organizationId ? null : sessionDataClient}
-      onNotice={setNotice}
+      replyThreadsClient={replyThreadsClient}
+      onNotice={pageNotice}
     />,
     coordination: <OrganizationCoordinationView actor={coordinationActor} client={fixtureDemo ? null : sessionDataClient} />,
   };
@@ -10815,19 +13282,27 @@ export function MemberApp() {
     views.automations = <AutomationControlRoomView session={mi1Actor} accessToken={session?.access_token || null} client={fixtureDemo ? null : sessionDataClient} onNotice={setNotice} />;
     const requestedTaskId = new URLSearchParams(window.location.search).get("task");
     const linkedTaskId = requestedTaskId && (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(requestedTaskId) || (demoActive && data.tasks?.some((task) => task.id === requestedTaskId))) ? requestedTaskId : null;
-    views.tasks = <ConnectedTaskLanding data={data} requestedId={linkedTaskId} scopeKey={connectedScope} loadTask={(id) => memberOperation.run(async () => {
-      if (!explicitHatAllowsView(selectedStaffHatRef.current, "tasks", demo, dataRef.current?.roles || [], !railShell, "/m/tasks")) throw new Error("Task unavailable");
+    // area 5: the person's open reminders for the Work page's "Also needs you" block.
+    const myWorkReminders = () => sessionConnectedApi.listReminders(null, { status: "open", limit: 100 }).then((page) => page.items);
+    const loadOneTask = (id) => memberOperation.run(async () => {
+      if (!explicitHatAllowsView(selectedStaffHatRef.current, "tasks", demo, dataRef.current?.roles || [], !railShell, "/m/tasks")) return null;
       const task = demoActive ? dataRef.current?.tasks?.find((row) => row.id === id) : await memberOperation.wait(loadAuthorizedChapterTask(supabase, id));
-      if (!task || task.chapterId !== dataRef.current?.member?.chapterId) throw new Error("Task unavailable");
+      if (!task || task.chapterId !== dataRef.current?.member?.chapterId) return null;
       return task;
-    })}>{(linkedData) => <TasksView
+    });
+    views.tasks = <ConnectedTaskLanding data={data} requestedId={linkedTaskId} scopeKey={connectedScope} loadTask={loadOneTask}>{(linkedData) => <TasksView
+      onFindTask={loadOneTask}
+      planAccess={planAccess && { ...planAccess, active: !assistantOpen }}
+      conversationItemsApi={conversationItemsApi}
       unitSettingsApi={fixtureDemo ? null : unitSettingsApi}
-      onFocusSearch={altShell ? focusWorkFind : null}
+      retrySnapshot={retrySnapshot}
       {...shared}
       data={linkedData}
       renderAutomationLink={workflowLink("task")}
       renderConnectedActions={connectedActions("task")}
       renderConnectedMessageActions={connectedActions("task_message")}
+      loadMyWorkReminders={demoActive ? null : myWorkReminders}
+      onOpenMyWorkPath={openMyWorkPath}
       onOpenSourceRecord={async (attachment) => {
         try {
           const kind = { message: "private_message", channel_post: "channel_post", event: "event" }[attachment.sourceKind];
@@ -10836,7 +13311,7 @@ export function MemberApp() {
             if (!current.available) throw new Error("Source unavailable");
             await navigateConnected(current.href);
           } else await navigateConnected(attachment.recordUrl);
-        } catch { setNotice(lang === "es" ? "El elemento original ya no está disponible." : "The original item is no longer available."); }
+        } catch { setNotice("connectedWorkflows.reminders.unavailable"); }
       }}
       desktopShell={desktopShell}
       demo={fixtureDemo}
@@ -10851,6 +13326,13 @@ export function MemberApp() {
       onSetTaskAssignees={handleSetTaskAssignees}
       onMoveTask={handleMoveTask}
       onDeleteTask={handleDeleteTask}
+      onLoadArchivedTasks={handleLoadArchivedTasks}
+      onRestoreArchivedTask={handleRestoreArchivedTask}
+      onLoadArchivedTaskParts={handleLoadArchivedTaskParts}
+      onRestoreArchivedTaskPart={handleRestoreArchivedTaskPart}
+      onReportTaskPartArchiveFailure={(key) => {
+        if (memberOperation.isCurrent()) setNotice(key, null, { failure: true });
+      }}
       onSendTaskMessage={handleSendTaskMessage}
       onAddTaskComment={handleAddTaskComment}
       onAddTaskAttachment={handleAddTaskAttachment}
@@ -10871,6 +13353,9 @@ export function MemberApp() {
       onRenameWorkstream={handleRenameWorkstream}
       onPreviewMergeWorkstreams={handlePreviewMergeWorkstreams}
       onMergeWorkstreams={handleMergeWorkstreams}
+      onArchiveWorkstream={(id) => handleSetWorkstreamArchive(id, true)}
+      onListArchivedWorkstreams={handleListArchivedWorkstreams}
+      onRestoreWorkstream={(id) => handleSetWorkstreamArchive(id, false)}
     />}</ConnectedTaskLanding>;
     // UB-EVT-06: the events desk rides the SAME gate as the tasks tool, so all
     // five staff hats reach the authoring surface that used to live only
@@ -10883,6 +13368,8 @@ export function MemberApp() {
       api={fixtureDemo ? demoAdminApi : eventsDeskApi}
       onNotice={setNotice}
       chapterName={data.member?.chapterName || ""}
+      chapterId={data.member?.chapterId}
+      canCheckIn={(data.roles || []).some((role) => EVENT_CHECKIN_ROLES.has(role))}
     />;
     views.campaigns = <CampaignsView
       onEngagementChanged={invalidateEngagementSnapshot}
@@ -10894,7 +13381,7 @@ export function MemberApp() {
       engagementSession={session}
       onAppNotice={setNotice}
     />;
-    views.analytics = organizationWorkspace("analytics", "nav.analytics", () => quarterlySurveyGate(<AnalyticsCoreView viewer={mi1AnalyticsActor} client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} session={fixtureDemo ? null : session} onOpenPulse={() => navigate("pulse", "/m/pulse")} />));
+    views.analytics = organizationWorkspace("analytics", "nav.analytics", () => quarterlySurveyGate(<AnalyticsCoreView viewer={mi1AnalyticsActor} client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} session={fixtureDemo ? null : session} onOpenPulse={() => navigate("pulse", "/m/pulse")} />, tr("analytics.title")));
     views.organizationMap = organizationWorkspace("organizationMap", "nav.organizationMap", () => <OrganizationIntelligenceView lang={lang} actor={organizationIntelligenceActor} client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} organizationConfiguration={data?.organizationConfiguration ?? null} />);
     views.qaQueue = <OfficerQaView lang={lang} actor={qaActor} client={fixtureDemo ? null : sessionDataClient} api={qaDemoApi} />;
     if (activeHat === "admin" || activeHat === "vp") {
@@ -10908,56 +13395,66 @@ export function MemberApp() {
   // the way IN to the tasks tool now that the tab bar is not one, so the
   // entrance is a first-class row on each, never an overflow item.
   const openTasksTool = () => navigateStaff("tasks", tasksBoardPath());
+  // The desk, with its page title, comes
+  // first; the group directory and shared access follow it in the desk column.
   if ((realSteward || demo) && selectedStaffHat === "steward") {
-    views.steward = withPlaneGuides(<>{!fixtureDemo && chapterAccessApi && <StewardSharedAccessPanel key={`shared:${data.member?.id}:${data.member?.organizationId}:${data.member?.chapterId}`} api={chapterAccessApi} />}<StewardView seniorityApi={seniorityApi} issueSignals={issueSignals} renderConnectedActions={(kind, record) => connectedActions(kind)(record)} {...shared} accessActor={accessActor} onNotice={setNotice} api={fixtureDemo ? demoStewardApi : stewardGuideApi} onOpenTasks={openTasksTool} onCreateTaskFromSource={handleCreateTaskFromSource} onOpenTask={handleOpenSourceTask} canCreateMessageEvent={fixtureDemo || (data.roles || []).includes("admin")} learningContent={learningContent} officerQa={<OfficerQaView lang={lang} actor={qaActor} client={fixtureDemo ? null : sessionDataClient} api={qaDemoApi} embedded onOpenQuestion={() => navigateStaff("qaQueue", "/m/qa-queue")} />} caseSignals={caseSignals} /></>);
+    views.steward = withPlaneGuides(<><StewardView retaliationGuide={qaRetaliationGuide(guideRights)} supportAlerts={fixtureDemo ? null : { client: sessionDataClient, actor: mi1Actor, refreshKey: notificationOpenIntent?.path?.startsWith("/m/steward") ? notificationOpenIntent.id : 0 }} workplaceIssues={workplaceIssuesClientApi ? { api: workplaceIssuesClientApi, available: workplaceIssuesStatus.available, open: workplaceIssuesStatus.open, report: workplaceIssuesStatus.report } : null} conversationItemsApi={conversationItemsApi} onOpenNamedItem={handleOpenConversationItem} seniorityApi={seniorityApi} issueSignals={issueSignals} renderConnectedActions={(kind, record) => connectedActions(kind)(record)} {...shared} accessActor={accessActor} onNotice={setNotice} api={fixtureDemo ? demoStewardApi : practiceStewardApi} caseIntakeScope={caseIntakeScope} chapterTransition={chapterTransition?.operation.isCurrent() ? chapterTransition.status : null} onRetryChapter={() => { void refreshChapterScope().catch(() => { /* swallow-ok: refreshChapterScope sets chapterTransition error state */ }); }} homeLayoutApi={demoActive || sharedPersonaSession || fixtureDemo ? null : stewardHomeLayoutApi} practiceMessages={sharedPersonaSession ? practiceMessages : null} onOpenTasks={openTasksTool} onCreateTaskFromSource={handleCreateTaskFromSource} onOpenTask={handleOpenSourceTask} canCreateMessageEvent={fixtureDemo || (data.roles || []).includes("admin")} onOpenCases={() => navigate("cases", "/m/cases")} payProofClient={fixtureDemo ? null : sessionDataClient} onStartCase={() => navigate("cases", "/m/cases")} learningContent={learningContent} officerQa={<OfficerQaView lang={lang} actor={qaActor} client={fixtureDemo ? null : sessionDataClient} api={qaDemoApi} embedded onOpenQuestion={() => navigateStaff("qaQueue", "/m/qa-queue")} />} caseSignals={caseSignals} />{conversationFormReader}{!fixtureDemo && chapterAccessApi && <StewardSharedAccessPanel key={`shared:${data.member?.id}:${data.member?.organizationId}:${data.member?.chapterId}`} api={chapterAccessApi} />}</>);
   }
   if ((demo || realRoles.includes("coordinator")) && selectedStaffHat === "coordinator") {
-    views.coordinator = withPlaneGuides(<><CoordinatorView seniorityApi={seniorityApi} {...shared} caseSignals={caseSignals} accessActor={accessActor} onNotice={setNotice} api={fixtureDemo ? demoCoordinatorApi : coordinatorGuideApi} onOpenTasks={openTasksTool} onCreateTaskFromSource={handleCreateTaskFromSource} onOpenTask={handleOpenSourceTask} /></>);
+    views.coordinator = withPlaneGuides(<><CoordinatorView caseRequest={deskCaseRequest} payProofClient={fixtureDemo ? null : sessionDataClient} radarSigningOut={signingOut} radarFixture={fixtureDemo} intakePractice={demoActive || sampleLive || sharedPersonaSession} verifyIntakeChapter={verifyMemberCaseChapter} caseIntakeScope={caseIntakeScope} chapterTransition={chapterTransition?.operation.isCurrent() ? chapterTransition.status : null} seniorityApi={seniorityApi} peopleApi={coordinatorPeopleApi} peopleScopeKey={`${data.member?.id ?? ""}:${data.member?.organizationId ?? ""}:${data.member?.chapterId ?? ""}:${selectedStaffHat ?? ""}:${session?.user?.id ?? ""}:${accessActor ?? ""}`} {...shared} homeLayoutApi={demoActive || sharedPersonaSession || fixtureDemo ? null : coordinatorHomeLayoutApi} caseSignals={caseSignals} accessActor={accessActor} onNotice={pageNotice} api={fixtureDemo ? demoCoordinatorApi : coordinatorGuideApi} onOpenTasks={openTasksTool} onCreateTaskFromSource={handleCreateTaskFromSource} onOpenTask={handleOpenSourceTask} /><PlaneGroupDirectory api={chapterAccessApi} fixtureDemo={fixtureDemo} member={data.member} /></>);
   }
   if ((demo || realRoles.includes("vp")) && selectedStaffHat === "vp") {
-    views.vp = withPlaneGuides(<><VpView
+    views.vp = withPlaneGuides(<><VpView homeLayoutApi={demoActive || sharedPersonaSession || fixtureDemo ? null : vpHomeLayoutApi}
       {...shared}
       api={fixtureDemo ? demoVpApi : vpGuideApi}
+      retrySnapshot={retrySnapshot}
       invitationApi={presidentInvitationApi}
       directoryClient={fixtureDemo ? null : sessionDataClient}
-    /></>);
+      handshakeClient={fixtureDemo ? null : sessionDataClient}
+      handshakeShare={fixtureDemo ? null : shareFencedHandshakeDocument}
+      chapterTransition={chapterTransition?.operation.isCurrent() ? chapterTransition.status : null}
+      onRetryChapter={() => { void refreshChapterScope().catch(() => { /* swallow-ok: refreshChapterScope sets chapterTransition error state */ }); }}
+    /><PlaneGroupDirectory api={chapterAccessApi} fixtureDemo={fixtureDemo} member={data.member} /></>);
   }
   if ((demo || realRoles.includes("advisor")) && selectedStaffHat === "advisor") {
-    views.advisor = withPlaneGuides(<><AdvisorView {...shared} onNotice={setNotice} api={fixtureDemo ? demoAdvisorApi : advisorDeskApi} /></>);
+    views.advisor = withPlaneGuides(<><AdvisorView {...shared} accessClient={fixtureDemo || sharedPersonaSession ? null : sessionDataClient} localClient={fixtureDemo ? null : sessionDataClient} invitationApi={advisorInvitationApi} homeLayoutApi={demoActive || sharedPersonaSession || fixtureDemo ? null : advisorHomeLayoutApi} onNotice={setNotice} api={fixtureDemo ? demoAdvisorApi : advisorDeskApi} /><PlaneGroupDirectory api={chapterAccessApi} fixtureDemo={fixtureDemo} member={data.member} /></>);
   }
   if ((demo || realRoles.includes("admin")) && selectedStaffHat === "admin") {
-    views.admin = withPlaneGuides(<><AdminView
+    views.admin = withPlaneGuides(<><AdminView homeLayoutApi={demoActive || sharedPersonaSession || fixtureDemo ? null : adminHomeLayoutApi}
       renderConnectedEventActions={connectedActions("event")}
+      // Settings offers Security on this rule too (SettingsView).
+     
+      securityOffered={!fixtureDemo && Boolean(sessionAccountClient) && !sharedPersonaSession}
       setupCompletionGuard={setupCompletionScope.guard}
       {...shared}
       demo={fixtureDemo}
       sampleLive={sampleLive}
       railChapter={desktopShell ? chapterRailChapters.find((chapter) => chapter.id === chapterRailSelectedId) ?? null : null}
       onNotice={setNotice}
+      onLastingNotice={pageNotice}
       api={fixtureDemo ? demoAdminApi : adminGuideApi}
       chapterTransition={chapterTransition?.operation.isCurrent() ? chapterTransition.status : null}
       onRetryChapter={() => { void refreshChapterScope().catch(() => {}); }}
       memberOperationsActor={mi1Actor}
+      peopleSetupApi={practicePeopleSetupApi}
       memberOperationsClient={fixtureDemo ? null : sessionDataClient}
       memberOperationsSession={fixtureDemo ? null : session}
-      operationsHealth={<OperationsHealthView session={mi1Actor} client={fixtureDemo ? null : sessionDataClient} embedded />}
+      operationsHealth={<OperationsHealthView session={mi1Actor} client={fixtureDemo ? null : sessionDataClient} feedbackLogin={memberSessionLineage} embedded />}
       issueSignals={issueSignals}
     /></>);
   }
   // The worn hat's feature guide card, at the top of the page it belongs to
-  // (staffFeatureGuides shows a card only on that page).
-  // The page is held apart so it still renders only through WorkspacePages.
-  const staffGuidePage = staffGuides?.showing ? views[view] : null;
-  if (staffGuidePage) {
-    const staffGuideCard = <StaffFeatureGuide key={staffGuides.showing.stepId} guides={staffGuides} onPrimary={staffGuidePrimary} onOpenPart={openGuidePage} onGotIt={closeStaffGuide} onSeen={(stepId) => { void staffGuideState.mark(stepId, "seen"); }} />;
-    views[view] = deskWithGuides(staffGuidePage, staffGuideCard, sharedPersonaSession);
-  }
   // Union Ground's Organize plane: the organizing lifecycle (committee,
   // cards, election or voluntary recognition, first contract). Organizers and
   // the staff roles that supervise them open it; the demo opens it for every hat.
   if (demo || realRoles.some((role) => ORGANIZE_ROLES.has(role))) {
     views.organize = <OrganizeView {...shared} api={fixtureDemo ? demoOrganizeApi : organizeApi} />;
   }
+  // (staffFeatureGuides shows a card only on that page). It joins its page
+  // below, once every page is known.
+  const staffGuideCard = staffGuides?.showing && views[view]
+    ? <StaffFeatureGuide key={staffGuides.showing.stepId} guides={staffGuides} onPrimary={staffGuidePrimary} onOpenPart={openGuidePage} onGotIt={closeStaffGuide} practiceHrefFor={staffPracticeHrefFor} onSeen={(stepId) => { void staffGuideState.mark(stepId, "seen"); }} />
+    : null;
   // Every role dashboard is a staff hat, including Steward. The old special
   // case treated a real steward as a member here, which silently swapped the
   // role's work navigation for the member tab set on phones.
@@ -10968,7 +13465,7 @@ export function MemberApp() {
   // Coordinator (which erased the hat entirely for Steward/Advisor/Admin/VP).
   const staffPlaneKey = STAFF_TOOL_VIEWS.includes(view) ? activeHat : view;
   const staffPlane = STAFF_PLANES.find((plane) => plane.key === staffPlaneKey) ?? null;
-  const sharedStaffViewLabel = selectedStaffHatAuthorized && view === "messages" ? tr("nav.inbox") : null;
+  const sharedStaffViewLabel = selectedStaffHatAuthorized && view === "messages" ? tr(messagesLabelKey) : null;
   const officeHatLabel = selectedChapterOfficeRole(data.roles, activeHat) ? tr(`access.role.${activeHat}`) : null;
   const planeWide = onStaffHat && (STAFF_PLANES.some((plane) => plane.view === view) || view === "campaigns" || view === "coordination" || view === "analytics" || view === "organizationMap" || view === "integrations");
 
@@ -11004,11 +13501,11 @@ export function MemberApp() {
   // The rider joins with "&" when the path already carries a query (such as
   // an explicit ?shell= choice), so both flags stay parseable.
   const staffDestinationPath = (path) => (demo ? withDemoRider(path) : path);
-  // The optional focus rider is the widget rows' deep-link (owner Rev 5,
-  // 2026-08-08): the same payload shape the search results hand navigate(),
+  // The optional focus rider is the widget rows' deep-link:
+  // the same payload shape the search results hand navigate(),
   // so a Messages row lands on its thread, a Cases row on its case, a Forms
   // row on its form. Staff-desk destinations ignore it.
-  const railNavigate = (key, path, sectionId = "", focus = null) => {
+  const railNavigate = (key, path, sectionId = "", focus = null, options = undefined) => {
     // Organization accounts on SAMPLE get the role-derived desk entrances too
     // (BUG-UG-DEMO-HOST-SIGNED-OUT-DEAD-END-20261106), so they wear a
     // desk's hat the same way; persona sessions keep the persona chrome.
@@ -11038,21 +13535,21 @@ export function MemberApp() {
       }
     }
     return STAFF_VIEWS.includes(key)
-      ? navigateStaff(key, staffDestinationPath(path, sectionId))
-      : navigate(key, path, focus);
+      ? navigateStaff(key, staffDestinationPath(path, sectionId), options)
+      : navigate(key, path, focus, options);
   };
 
   // The Work card follows the hat the wearer last chose, not the route: the
   // home space is always a member route, so the route-derived activeHat would
   // pin the card to Member forever. Here "member" means member — hat
-  // isolation (owner rule, 2026-08-05) keeps every staff desk behind its own
+  // isolation keeps every staff desk behind its own
   // hat, so a steward who takes the Steward hat off sees member work
   // surfaces until they put it back on through the switcher or a plane.
   const workHatKey = selectedStaffHat !== "member" && (demo || holdsHat(realRoles, selectedStaffHat))
     ? selectedStaffHat
     : null;
   const workPlane = STAFF_PLANES.find((plane) => plane.key === workHatKey) ?? null;
-  const workItems = withoutDuesNav(visibleStaffNavigation(workHatKey ? STAFF_ROLE_NAVIGATION[workHatKey] ?? MEMBER_WORK_ITEMS : MEMBER_WORK_ITEMS, demoNavigation), runsDues);
+  const workItems = visibleOrganizationWorkspaceLinks(withoutDuesNav(visibleStaffNavigation(workHatKey ? STAFF_ROLE_NAVIGATION[workHatKey] ?? MEMBER_WORK_ITEMS : MEMBER_WORK_ITEMS, demoNavigation), duesNav), organizationWorkspaceScope, workHatKey);
   // Unknown or role-gated-away views fall back to the home space, cards
   // included — the same answer `views[view] ?? views.today` used to give.
   const selectedFallbackView = selectedStaffHatAuthorized && views[selectedStaffHat]
@@ -11066,18 +13563,53 @@ export function MemberApp() {
     const homePath = STAFF_PLANES.find((plane) => plane.key === selectedFallbackView)?.path ?? "/m";
     views.notFound = <AppNotFound homeLabel={tr(hatRouteRefusedDestinationKey(homePath))} onHome={() => navigate(selectedFallbackView, homePath)} />;
   }
+  // Every page takes the same wrapper, card or not, and whichever key shows it. The page is held apart so it still renders only through
+  // WorkspacePages. A wrapper that came and went with the card moved the page
+  // in the tree, so the Coordinator desk was mounted again and read its whole
+  // desk a second time (Active cases opened from the rail with its guide
+  // card; Got it on that card). A missing page stays missing.
+  for (const key of Object.keys(views)) {
+    if (views[key]) views[key] = deskWithGuides(views[key], key === view ? staffGuideCard : null, sharedPersonaSession);
+  }
   const resolvedView = unknownAppAddress ? "notFound" : views[view] && selectedHatAllowsView ? view : selectedFallbackView;
+  // The page's guide slot, handed to the About this page panel.
+  const pageGuideSlot = resolvedView !== "today" ? (resolvedView === practiceView && practiceInScope
+    ? practiceGuideCard
+    : onboardingHudCard("", featureGuideCard(resolvedView), { hideComplete: true })) : null;
+  const memberPageGuide = activeHat === "member" ? pageGuideSlot : null;
+  // The name on the button that opens the card at phone width: the checklist
+  // with its count, or the page's own guide. It follows the slot's own order
+  // (onboardingHudCard); null when the slot is empty.
+  const pageGuideLabel = () => {
+    if (!memberPageGuide) return null;
+    if (resolvedView === practiceView && practiceInScope) return practiceGuideCard ? tr("guideEngine.fg.optional") : null;
+    if (onboardingGuideLoadFailed) return tr("onboardingGuide.eyebrow");
+    if (guideView.card && guideView.card.stage !== "complete") {
+      const { completed, total } = guideView.card.params;
+      return total > 0 ? tr("onboardingGuide.eyebrowCount", { completed, total }) : tr("onboardingGuide.eyebrow");
+    }
+    return featureGuideCard(resolvedView) ? tr("guideEngine.fg.optional") : null;
+  };
+  const explainerGuide = { node: memberPageGuide, claim: claimExplainerGuide, owner: explainerGuideOwner, label: pageGuideLabel() };
   // The alternate shell keeps the phone Home rule: under a worn staff hat,
   // Home shows the selected plane (the classic card layer renders it in its
   // center card), never Member Now with destinations the hat refuses.
   const altView = altShell && resolvedView === "today" && selectedStaffHatAuthorized && views[selectedStaffHat] ? selectedStaffHat : resolvedView;
-  // REQ-UG-ALT-PORT-MEMBER-PAGES-20261030: member pages under the
+  // Member pages under the
   // alternate shell open with the prototype's page hero.
   const altPageTitle = altShell && activeHat === "member" && !["today", "messages", "tasks", "updates"].includes(altView) && !ALT_BODY_VIEWS.has(altView) ? memberPageTitle(tr, altView) : null;
   // The full-screen hat-switch wait and the in-shell page wait say the same
   // "Opening the … view" until the switched hat's page has loaded.
   const routeOpeningHat = sampleHatOpening ? DEMO_HATS.find((hat) => hat.key === sampleHatOpening) : null;
-  const routeOpeningLabel = routeOpeningHat ? tr("demo.hatOpening", { hat: tr(routeOpeningHat.labelKey) }) : tr("app.loading");
+  // Any other page wait names the page being opened when its
+  // navigation label is known.
+  const routePageLabel = routeOpeningHat ? null : routePageName(tr, routeLocation, resolvedView, activeHat);
+  const routeOpeningLabel = routeOpeningHat ? tr("demo.hatOpening", { hat: tr(routeOpeningHat.labelKey) })
+    : routePageLabel ? tr("app.openingPage", { page: routePageLabel }) : tr("app.loading");
+  const coordinatorRoutePage = resolvedView === "coordinator" ? workspacePageForLocation(window.location.pathname, window.location.hash) : null;
+  const routeLoading = resolvedView === "coordinator" || routeOpeningHat?.key === "coordinator"
+    ? <CoordinatorLoading label={routeOpeningLabel} title={coordinatorRoutePage ? tr(coordinatorRoutePage.labelKey) : undefined} />
+    : <ViewLoading label={routeOpeningLabel} />;
   const routeLoad = demoActive
     ? { status: "loaded", error: "" }
     : memberLoaderRef.current?.stateForRoute(view) ?? { status: "loading", error: "" };
@@ -11089,19 +13621,26 @@ export function MemberApp() {
   const settingsHiddenPages = [
     ...(!data?.member?.id || !navUsageEnabled(data?.organizationConfiguration) ? SETTINGS_APPEARANCE_HIDDEN : []),
     ...(requestsAvailable ? [] : SETTINGS_REQUESTS_HIDDEN),
+    // SettingsView's securityCard needs an auth client and an account of the
+    // visitor's own; its sessionsCard needs loadSessions or the fixture's list.
+    ...(fixtureDemo || sharedPersonaSession ? SETTINGS_SECURITY_HIDDEN : []),
+    ...(sharedPersonaSession && !fixtureDemo ? SETTINGS_SESSIONS_HIDDEN : []),
   ];
   const paletteIndex = buildSearchIndex(paletteStructure && paletteStructure.memberId === data.member?.id
-    ? { ...data, memberOrgStructure: paletteStructure.structure }
-    : data, tr, { memberRequests: requestsAvailable, dues: duesNav });
-  const paletteStaffItems = withoutDuesNav(visibleStaffNavigation(activeHat === "member" ? [] : STAFF_ROLE_NAVIGATION[activeHat] ?? [], demoNavigation), runsDues);
+    ? { ...readerData, memberOrgStructure: paletteStructure.structure }
+    : readerData, tr, { memberRequests: requestsAvailable, dues: duesNav, lang, notices: paletteNotices });
+  const paletteStaffItems = visibleOrganizationWorkspaceLinks(withoutDuesNav(visibleStaffNavigation(activeHat === "member" ? [] : STAFF_ROLE_NAVIGATION[activeHat] ?? [], demoNavigation), duesNav), organizationWorkspaceScope, activeHat);
   // Staff tab pages by name, each under the rule its own page applies to the
   // worn hat (UX-UG-STAFF-PAGES-WITH-NO-MENU-OR-SEARCH-ENTRY-20261111).
   const paletteTabItems = staffTabPagesFor(paletteStaffItems, {
     // The Pay page decides on organization grants only (its scoped actor),
     // so a chapter-only leader is not offered a tab it would refuse.
     "pay-bargaining": canLead({ ...payActor, organizationRoles: data.member?.organizationRoles || [] }),
-    "support-handoffs": canManageMemberSupport(mi1Actor),
+    "support-handoffs": canConfigureMemberSupport(mi1Actor),
     "coordination-mobilize": canManageCoordination(coordinationActor),
+    // Member operations refuses an Admin of one chapter only.
+    "member-imports": (data.member?.organizationRoles || []).includes("admin"),
+    "roster-officer": activeHat === "admin" && rosterOfficeEnabled(data?.organizationConfiguration),
   });
   // No membership card entry: the worker card needs a union that exists.
   const paletteShellItems = activeHat === "member" ? SHORTCUT_CATALOG.filter((item) => compassOn || item.action !== "assistant") : [];
@@ -11110,24 +13649,29 @@ export function MemberApp() {
       id: `page:${item.key}`,
       label: tr(item.labelKey),
       iconName: railIconName(item.key),
-      keywords: [item.key],
+      keywords: [item.key, ...(item.keywords ?? [])],
+      // The page results answer to a member page's plain words; these three
+      // have no page result.
+      searchKey: ["today", FIND_STEWARD_ID, "compass"].includes(item.key) ? item.key : undefined,
       onSelect: item.action === "assistant"
         ? () => setAssistantOpen(true)
-        : () => railNavigate(item.key, item.path),
+        : () => railNavigate(item.key === FIND_STEWARD_ID ? item.viewKey : item.key, item.path),
     })),
-    ...paletteStaffItems.map((item) => ({
+    ...paletteStaffItems.map(withPageSearchWords).map((item) => ({
       id: `staff:${activeHat}:${item.key}:${item.sectionId ?? "root"}`,
+      searchKey: item.key,
       label: tr(item.labelKey),
-      iconName: railIconName(item.key),
-      keywords: [activeHat, item.key],
+      iconName: railIconName(item.iconKey ?? item.key),
+      keywords: [activeHat, item.key, ...(item.keywords ?? [])],
       onSelect: () => railNavigate(item.viewKey ?? item.key, item.path, item.sectionId ?? ""),
     })),
-    ...paletteTabItems.map((item) => ({
+    ...[...paletteTabItems, ...(selectedStaffHatAuthorized ? STAFF_SEARCH_PAGES[activeHat] ?? [] : [])].map((item) => ({
       id: `staff-tab:${activeHat}:${item.key}`,
+      searchKey: item.key,
       label: tr(item.labelKey),
       iconName: railIconName(item.key),
       keywords: [activeHat, ...item.keywords],
-      onSelect: () => railNavigate(item.viewKey, item.path),
+      onSelect: () => railNavigate(item.viewKey, `${item.path}${item.search ?? ""}`),
     })),
     // Old attention-first command palette shortcuts (cmdk-resolver.ts:37-72),
     // shown only with the organization's attention navigation switch on and
@@ -11158,6 +13702,19 @@ export function MemberApp() {
       onSelect: () => openSearchResult(item.focus),
     }));
   };
+  // Worn as Grievance coordinator, Search finds the desk's own active cases by
+  // reference or by the member's name, and opens them on the desk.
+  const resolveCoordinatorCaseResults = async (query) => {
+    const { hits, note } = await searchCoordinatorCases(caseSearchClient, query, {
+      scopeKey: JSON.stringify([memberSessionLineage, data.member?.id, data.member?.organizationId, data.member?.chapterId]), t: tr,
+    });
+    const listPath = "/m/coordinator/cases/queue";
+    const row = (id, label, path, caseId = null) => ({ id, label, iconName: railIconName("coordinator"), onSelect: () => railNavigate("coordinator", path, "", null, { deskCase: caseId }) });
+    return [
+      ...hits.map((item) => row(`coordinator-case:${item.id}`, item.label, `${listPath}?case=${encodeURIComponent(item.id)}`, item.id)),
+      ...(note ? [row("coordinator-cases:list", note, listPath)] : []),
+    ];
+  };
   const resolvePaletteSearchResults = (query) => searchEntries(paletteIndex, query, { limitPerType: 2 })
     .flatMap((group) => group.items)
     .filter((item) => item.focus?.view || item.focus?.staffView || item.focus?.planId || item.focus?.notifications || item.focus?.assistant)
@@ -11173,10 +13730,32 @@ export function MemberApp() {
       keywords: [item.snippet, item.meta],
       onSelect: () => openSearchResult(item.focus),
     }));
+  // The pages found only by a plain word for them, on top of the ten
+  // above. A staff hat's pages are its commands, which answer to their words
+  // themselves; of the member pages it keeps Notifications alone, as above.
+  const resolvePaletteWordPages = (query, pageWordRank) => searchEntries(paletteIndex, query, { limitPerType: 2, pageWordRank })
+    .flatMap((group) => group.items)
+    .filter((item) => item.wordHit && (!selectedStaffHatAuthorized || item.focus?.notifications))
+    .map((item) => ({ id: `result:${item.id}`, label: item.title, onSelect: () => openSearchResult(item.focus) }));
 
-  const noticeToast = {
-    notice,
+  // One polite notice across all the forms that returned together. Never
+  // replace a save result or a warning with the discard offer.
+  const noticeToast = draftsRestored && !notice && !replayWarnings.length ? {
+    notice: tr("leave.restored"),
+    noticeId: `restored:${keptDrafts.id}`,
+    workspace: !altShell,
+    stay: true,
+    action: { label: tr("leave.discardText"), restoredDraft: true },
+    onDismiss: () => keptDrafts.dismissRestored(),
+    onAction: () => keptDrafts.discardRestored(() => {
+      // Confirming removes the toast button the dialog would return to.
+      queueMicrotask(() => focusWhenAvailable(() => document.getElementById("main-content"), undefined, { preventScroll: true }));
+    }),
+  } : {
+    notice: shownNotice(notice, noticeOptions, { t: tr, lang, clock: groupTimeZones, chapterId: data?.member?.chapterId }),
     noticeId,
+    workspace: !altShell,
+    ...noticeOptions,
     action: noticeAction,
     onDismiss: () => setNotice(""),
     onAction: () => {
@@ -11191,6 +13770,14 @@ export function MemberApp() {
       }));
     },
   };
+  // A foreground action can use the toast slot without clearing a replay
+  // refusal. The refusal returns as soon as that message is gone.
+  const replayToast = !notice && replayWarnings.length > 0 ? {
+    notice: replayWarnings.join(" "),
+    failure: true,
+    workspace: true,
+    onDismiss: () => setReplayWarnings([]),
+  } : null;
 
   // SAMPLE hats are distinct fictional people. Keep the persistent rail
   // identity aligned with the welcome dialog and the explicitly worn hat;
@@ -11209,18 +13796,52 @@ export function MemberApp() {
   const railPersona = personaDemoChrome
     ? (samplePersonaForHat(selectedStaffHat) ?? defaultSamplePersona() ?? data.member)
     : data.member;
-  const railInitials = railPersona?.initials ?? (railPersona?.fullName ? railPersona.fullName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase() : null);
+  const railInitials = initialsOf(railPersona);
+
+  function practiceRecovery(inScope, hasItem) {
+    if (!practiceLocale) return null;
+    if (!practiceOnSample) return practiceControls("demo.practice.unavailable");
+    if (practiceOpenedFor && !inScope && !chapterTransition?.operation.isCurrent()) return practiceControls("demo.practice.reopen");
+    if (practiceRequest?.exercise) {
+      if (!sharedPersonaSession) return practiceControls("demo.practice.exerciseOtherAccount");
+      return practiceControls(!practiceReady || (inScope && !hasItem) ? "demo.practice.unavailable" : null);
+    }
+    if (!practiceMember && sharedPersonaSession) {
+      return practiceControls("demo.practice.memberOnly", (
+        <button type="button" className="member-guide-card__primary" onClick={() => switchHat("member")}>{translate(shownBootLang, "demo.practice.switch")}</button>
+      ));
+    }
+    if (!practiceMember) {
+      return practiceControls("demo.practice.organization", (
+        <BusyButton className="member-guide-card__primary" type="button" pending={signingOut} onClick={() => signOutOnce()}>
+          {translate(shownBootLang, signingOut ? "app.signingOut" : "app.signOut")}
+        </BusyButton>
+      ));
+    }
+    return practiceControls(inScope && !hasItem ? "demo.practice.unavailable" : null);
+  }
 
   // Everything the member sees, independent of which shell wraps it —
   // extracted so the phone-framed branch wraps ONE tree instead of
   // duplicating it. The overlays live inside on purpose: with the frame as
   // their fixed-position containing block, dialogs open inside the phone.
+  const fernPhoneTabs = fernLayout && !altShell && !railShell && !legalBlocked && !deletionHold;
+  const fernChromeUser = { name: railPersona.fullName, initials: railInitials, onProfile: () => setProfileOpen(true) };
   const shellBody = (
-    <LearningPeriodProvider value={learningPeriod} onNotice={setNotice}>
+    <LearningPeriodProvider value={learningPeriod} onNotice={setNotice} viewerChapterId={data.member?.chapterId}>
       {!fixtureDemo && (offline || pendingSync > 0) && (
         <div className="offline-banner" role="status">
           <span>{offline ? tr("offline.banner") : tr("offline.pendingBanner")}</span>
           {pendingSync > 0 && <b>{tr("offline.pending", { count: pendingSync })}</b>}
+        </div>
+      )}
+      {failedShellParts.size > 0 && (
+        <div className="offline-banner" role="alert">
+          <span>{tr("app.shellPartLoadFailed")}</span>
+          {/* A failed chunk never loads again in the same page (lazyView.js),
+              so the retry is a reload; offline the banner above says why
+              there is none yet. */}
+          {offline ? null : <button className="dialog-secondary" type="button" onClick={() => window.location.reload()}>{tr("app.tryAgain")}</button>}
         </div>
       )}
       {/* Rail-shell demo chrome (UB-DEMO-02/03/UB-NAV-04): render-gated rather
@@ -11232,14 +13853,13 @@ export function MemberApp() {
           (BUG-UG-DEMO-HOST-SIGNED-OUT-DEAD-END-20261106). */}
       {personaDemoChrome && railShell && (
         <div className={`demo-bar${tabletShell ? " demo-bar--tablet" : ""}`} role="status">
-          <span>
-            {tr(fixtureDemo ? "demo.previewBanner" : "demo.banner")}
-            {/* BUG-UG-DEMO-STAFF-SWITCH-STUCK-WITH-COLD-LINK-NOTICE-20261108:
-                only while the visitor really wears the Steward fallback. A
-                reload at a staff URL (including the automatic one after a
-                deploy) restores that role's persona, which is not a fallback. */}
-            {staffDeepLinkFallback && selectedStaffHat === DEFAULT_SAMPLE_HAT ? ` ${tr("demo.staffLinkFallback")}` : ""}
-          </span>
+          {/* The fixture preview says on every screen that its people and
+              campaigns are fictional. */}
+          {fixtureDemo && <span>{tr("demo.previewBanner")}</span>}
+          {/* Only while the visitor really wears the Steward fallback. A
+              reload at a staff URL (including the automatic one after a
+              deploy) restores that role's persona, which is not a fallback. */}
+          {staffDeepLinkFallback && selectedStaffHat === DEFAULT_SAMPLE_HAT ? <span>{tr("demo.staffLinkFallback")}</span> : null}
           {/* SAMPLE desktop owns one explicit top-rail hat selector. Staff
               TOOLS (the Tasks desk) are views without a hat of their own, so
               represent that desk through its explicitly selected hat. */}
@@ -11255,6 +13875,7 @@ export function MemberApp() {
               introduce={desktopShell && !demoWelcomeExit.shown}
               introReady={routeLoad.status === "loaded" && !rolesPendingForView}
               pageKey={routeLocation}
+              ask={hatAsk}
             />
           )}
           {/* Union Ground's fixture tour runs on the product's own
@@ -11268,8 +13889,7 @@ export function MemberApp() {
           screen — the rail-shell bar never renders below 768px and the welcome
           banner is dismissed on the first tap — and it is the phone-reachable
           door to the preview guide, where the six-step tour lives. Top-left
-          inside the safe-area inset (owner call 2026-08-09, sol F3/F4 on
-          89660c497: bottom-left collided with the Features-card avatar and
+          inside the safe-area inset (bottom-left collided with the Features-card avatar and
           hid behind the phone keyboard; the 2026-07-31 status-bar collision
           was the full-width strip, not a small inset-aware pill). The row now
           reserves space before all phone content instead of overlaying it. */}
@@ -11282,7 +13902,7 @@ export function MemberApp() {
         </div>
       )}
       {/* The embedded companion phone carries no demo strip — and no demo
-          chip — of its own (owner call, 2026-07-31): the bezel exists to
+          chip — of its own: the bezel exists to
           preview the product, and a yellow line inside it read as product
           chrome rather than demo context. The outer shell's demo bar sits
           beside the bezel and keeps the tab honestly marked. */}
@@ -11296,8 +13916,10 @@ export function MemberApp() {
           widths. SAMPLE keeps the complete hat select; SaaS does not. */}
       {!railShell && !altShell && resolvedView !== "today" && (
         <MobileTopBar
-          onHome={() => navigate("today", "/m")}
-          onFeatures={() => navigate("today", "/m", null, { homePanel: "features" })}
+          // A worn chapter office opens only its record page, so Home
+          // and All features take that office off rather than being refused.
+          onHome={() => (officeHatLabel ? switchHat("member") : navigate("today", "/m"))}
+          onFeatures={() => (officeHatLabel ? switchHat("member", null, { homePanel: "features" }) : navigate("today", "/m", null, { homePanel: "features" }))}
           roleLabel={officeHatLabel || sharedStaffViewLabel || (STAFF_TOOL_VIEWS.includes(view) ? tr(STAFF_TOOLS.find((tool) => tool.view === view)?.labelKey) : staffPlane ? tr(staffPlane.labelKey) : undefined)}
           officeLabel={highestOfficeKey(data.member, data.roles) ? tr(highestOfficeKey(data.member, data.roles)) : null}
           hatOptions={personaRouting ? mobileHatOptions : null}
@@ -11320,10 +13942,13 @@ export function MemberApp() {
         data-view={resolvedView}
         className={`app-column${view === "tasks" ? " app-column--coordination" : ""}${view === "organize" ? " app-column--organize" : ""}${planeWide ? " app-column--plane" : ""}${isSwitching ? " is-switching" : ""}`}
       >
-        {/*: in the classic shell this is the first thing in main, so the
-            confirmation takes space instead of covering the form. */}
+        {/* The the workspace layout look's one motion set (cards rise on every switch). */}
+        <ViewMotion enabled={fernLayout && !altShell} route={routeLocation} />
+        {practiceRecovery(practiceInScope, Boolean(practiceItem))}
+        {/* Keep the classic toast in flow when this slot is visible. */}
+        {replayToast && <ActionToast {...replayToast} />}
         {altShell ? null : <ActionToast {...noticeToast} />}
-        {workflowReturn && <div className="connected-actions connected-workflow-return"><button type="button" onClick={() => void navigateConnected(workflowReturn).catch(() => setNotice(lang === "es" ? "El elemento original ya no está disponible." : "The original item is no longer available."))}>{lang === "es" ? "Volver al elemento original" : "Back to original item"}</button></div>}
+        {workflowReturn && <div className="connected-actions connected-workflow-return"><button type="button" className="connected-actions__button" onClick={() => void navigateConnected(workflowReturn).catch(() => setNotice("connectedWorkflows.reminders.unavailable"))}>{lang === "es" ? "Volver al elemento original" : "Back to original item"}</button></div>}
         <NativeAppNudge enabled={!demo} selectedHat={selectedStaffHat} pathname={window.location.pathname} search={window.location.search} hash={window.location.hash} />
         {/* D-14 announces the material change; D-08 takes the acceptance. While
             an acceptance is outstanding the prompt supersedes the notice, so a
@@ -11360,12 +13985,35 @@ export function MemberApp() {
             a guided member sees exactly one prompt on every width. */}
         {/*  (B-39) and: a finished card stays on Home only, on every
             shell; a card still in progress keeps guiding on every page. */}
-        {resolvedView !== "today" && onboardingHudCard("", featureGuideCard(resolvedView), { hideComplete: true })}
+        {/* A member's card moves into the page's
+            About this page panel when that panel claims it (ExplainerGuideContext);
+            pages with no panel, and the branches that bypass WorkspacePages (the
+            alternate case board, alternate Updates, phone card-nav Home), keep it here. */}
+        {!(memberPageGuide && (explainerGuideOwner || guideViewDrawn !== view)) && pageGuideSlot}
+        <ProblemReportProvider scope={reportScope} organization={currentOrganizationId}
+          lineage={memberSessionLineage} writer={shellUserId && !sessionRestricted && !demoActive && !demo && !signingOut ? composingWriter : null}
+          capture={createCapturedAppSessionRpcClient} >
+        <ExplainerGuideContext.Provider value={explainerGuide}>
         <StaffAuthoringContext.Provider value={staffAuthoring}>
+        {/* Keyed: the answer of a list check belongs to one notice on one page. */}
+        {activeThrownAway && <thrownAway.Panel key={`${thrownAway.count}:${view}`} discarded unconfirmed
+          onCases={() => navigate("cases", "/m/cases")} onRefresh={view === "cases" ? () => retrySnapshot("table:member_cases") : null}
+          onDismiss={() => setThrownAway(null)} />}
+        {activeNotFiled && <notFiled.Panel unconfirmed={notFiled.unconfirmed} notSent={notFiled.notSent} error={notFiled.error}
+          onCases={() => navigate("cases", "/m/cases")} onDismiss={() => setNotFiled(null)} />}
+        {activeAway && <away.Panel key={away.generation} entries={away.entries} missing={missing} view={view}
+          current={filingCurrent} client={sessionDataClient}
+          verifyChapter={() => verifyMemberCaseChapter(data.member.chapterId, true)}
+          verifyCase={(caseId) => verifyNewMemberCase({ caseId }, data.member.chapterId)}
+          refresh={() => refresh(undefined, ["table:member_cases"])}
+          retire={() => setAway((previous) => previous === away ? null : previous)}
+          onCases={() => navigate("cases", "/m/cases")}
+          onMessages={() => navigate("messages", "/m/messages")} onMessageOfficer={handleMessageOfficer} />}
         {/* Keyed on the view so navigating away clears a failed boundary: a
             chunk that 404'd once must not poison the screen for the session. */}
         <ChunkBoundary
           key={view}
+          canReload={missing.length > 0 || keptDrafts.onArrival("cases.new")?.draft.filing ? async () => false : undefined}
           fallback={(dismiss, kind) => (
             <div className="view-error" role="alert">
               <h1>{tr(kind === "chunk" ? "app.viewLoadFailedTitle" : "app.viewCrashTitle")}</h1>
@@ -11378,7 +14026,7 @@ export function MemberApp() {
             </div>
           )}
         >
-          <Suspense key={sessionGeneration} fallback={<ViewLoading label={routeOpeningLabel} />}>
+          <Suspense key={sessionGeneration} fallback={routeLoading}>
             {/* BUG-UG-DEMO-HAT-SWITCH-WAIT-GENERIC-WHILE-DESK-CHUNK-LOADS-20261108:
                 the switched hat's page has settled only once it has drawn
                 (loaded or failed): a first open of a desk suspends on its
@@ -11387,15 +14035,18 @@ export function MemberApp() {
             {routeOpeningHat && !sampleHatTransitioning && routeLoad.status !== "loading" ? <AfterPageCommit onCommit={clearSampleHatOpening} /> : null}
             {/* The switched hat's page, not the interim /m on the way. */}
             {sampleHatFocusView === view && !sampleHatTransitioning ? <AfterPageCommit onCommit={restoreSampleHatFocus} /> : null}
-            {/* On phones the home space is the three-card layer (owner voice
-                spec, 2026-08-05): All Features · the feed · Work. Desktop
+            {/* Ledger 1390 (b): the page has drawn, so the guide card may take its own slot. */}
+            {memberPageGuide ? <PageDrawn view={view} onDrawn={setGuideViewDrawn} /> : null}
+            {/* On phones the home space is the three-card layer:
+                All Features · the feed · Work. Desktop
                 keeps the plain dashboard — the rail already IS its feature
                 directory. Every other view stays a full screen. */}
-            {routeLoad.refreshError && (
-              <div className="view-error" role="alert">
-                <p>{tr("toast.reloadFailed")}</p>
-                <button className="dialog-primary" type="button" onClick={() => refresh().catch(() => {})}>{tr("app.tryAgain")}</button>
-              </div>
+            {(routeLoad.refreshError || (routeRetryPending && routeRetry.source === "refresh")) && (
+              <OpenWindowNotice className="view-error" message={routeRetryPending ? null : tr("toast.reloadFailed")}>
+                <BusyButton className="dialog-primary" type="button" pending={routeRetryPending} onClick={() => retryRoute("refresh")}>
+                  {tr(routeRetryPending ? "app.tryingAgain" : "app.tryAgain")}
+                </BusyButton>
+              </OpenWindowNotice>
             )}
             {routeLoad.status === "error" ? (
               <div className="view-error" role="alert">
@@ -11404,23 +14055,25 @@ export function MemberApp() {
                 <p>{tr("app.viewLoadFailedBody")}</p>
                 <button className="dialog-primary" type="button" onClick={() => refresh().catch(() => {})}>{tr("app.tryAgain")}</button>
               </div>
-            ) : routeLoad.status !== "loaded" ? (
-              <ViewLoading label={routeOpeningLabel} />
-            ) : rolesPendingForView ? (
+            ) : routeLoad.status !== "loaded" ? routeLoading : rolesPendingForView ? (
               <ViewLoading
                 data-roles-pending="true"
                 label={tr("app.loading")}
-                action={<button className="dialog-primary" type="button" onClick={() => refresh().catch(() => {})}>{tr("app.tryAgain")}</button>}
+                action={<BusyButton className="dialog-primary" type="button" pending={routeRetryPending} onClick={() => retryRoute("roles")}>
+                  {tr(routeRetryPending ? "app.tryingAgain" : "app.tryAgain")}
+                </BusyButton>}
               />
             ) : demoChapterLanding && demo && demoChapterSelection ? (
               altShell
-                ? <div className="ug-legacy-page"><DotGrid /><div className="ug-wrap ug-legacy"><ChapterCatalogWorkspace chapter={demoChapterSelection} onClose={() => clearDemoChapterSelection(true)} /></div></div>
-                : <ChapterCatalogWorkspace chapter={demoChapterSelection} onClose={() => clearDemoChapterSelection(true)} />
+                ? <div className="ug-legacy-page"><DotGrid /><div className="ug-wrap ug-legacy"><Suspense fallback={null}><ChapterCatalogWorkspace chapter={demoChapterSelection} onClose={() => clearDemoChapterSelection(true)} /></Suspense></div></div>
+                : <Suspense fallback={null}><ChapterCatalogWorkspace chapter={demoChapterSelection} onClose={() => clearDemoChapterSelection(true)} /></Suspense>
             ) : resolvedView === "today" && !railShell && !altShell ? (
               <>
               <MobileCardNav
                 initialPanel={mobileHomePanel}
                 onInitialPanelConsumed={consumeMobileHomePanel}
+                onFeaturesChange={embedPhone ? null : rememberMobileHomeFeatures}
+                showHomeCardRef={showHomeCardRef}
                 onNavigate={railNavigate}
                 onAsk={compassOn ? () => setAssistantOpen(true) : null}
                 workItems={workItems}
@@ -11431,7 +14084,7 @@ export function MemberApp() {
                 shortcutKeys={normalizeShortcutKeys(data.member?.shortcutKeys, hasShortcutStewardRole)}
                 hasStewardRole={hasShortcutStewardRole}
                 onShortcutKeysChange={(next) => saveNavigationPreferences({ shortcutKeys: next })}
-                navUsageWeights={navUsage.weights}
+                navUsageWeights={navUsage.navWeights}
                 chapterName={data.member?.chapterName ?? null}
                 onOpenChapter={() => setChapterSheetOpen(true)}
                 customLinks={customNavLinks(data?.organizationConfiguration)}
@@ -11471,7 +14124,7 @@ export function MemberApp() {
               >
                 {selectedStaffHatAuthorized && views[selectedStaffHat]
                   ? <WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={selectedStaffHat} hat={selectedStaffHat} location={routeLocation} navigate={navigate}>{views[selectedStaffHat]}</WorkspacePages>
-                  : views.today}
+                  : <>{/* The Home feed is not mounted through WorkspacePages here. Its page help stands below it: the greeting and the day's items come first. */}{views.today}<div className="home-page-help"><PageExplainer pathname="/m" hat="member" view="today" /></div></>}
               </MobileCardNav>
               </>
             ) : (
@@ -11481,21 +14134,47 @@ export function MemberApp() {
                   : altShell && ALT_BODY_VIEWS.has(altView)
                   ? <div key={altView} className="ug-alt-page ug-alt-body"><DotGrid /><WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={altView} hat={selectedStaffHat} location={routeLocation} navigate={navigate} hiddenPageKeys={settingsHiddenPages} menu={false}>{views[altView]}</WorkspacePages></div>
                   : altShell && altView === "updates"
-                  ? <div key={altView} className="ug-alt-page"><DotGrid />{views.updates}</div>
+                  ? <div key={altView} className="ug-alt-page"><DotGrid /><PageWithHelp help={<PageExplainer pathname="/m/updates" hat={selectedStaffHat || "member"} view="updates" />}>{views.updates}</PageWithHelp></div>
                   : altShell && altView === "messages"
                   ? <div key={altView} className="ug-alt-page"><DotGrid /><WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={altView} hat={selectedStaffHat} location={routeLocation} navigate={navigate} hiddenPageKeys={settingsHiddenPages}>{views[altView]}</WorkspacePages></div>
                   : altShell && altView !== "today"
-                  ? <div key={altView} className={`ug-legacy-page${altPageTitle ? " ug-with-hero" : ""}${HERO_KEEPS_PAGE_H1.has(altView) ? " ug-keep-h1" : ""}`}><DotGrid />{altPageTitle ? <AltPageHero title={altPageTitle} view={altView} onOpenHome={() => navigate("today", "/m")} /> : null}{altPageTitle ? <AltPageKpis view={altView} data={data} /> : null}{altPageTitle && altView === "events" ? <div className="ug-wrap ug-alt-page-calendar"><AltCalendar items={recordItems(data)} onOpenItem={openAltRecord} idPrefix="ug-events-cal" /></div> : null}<div className="ug-wrap ug-legacy"><WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={altView} hat={selectedStaffHat} location={routeLocation} navigate={navigate} hiddenPageKeys={settingsHiddenPages}>{views[altView]}</WorkspacePages></div></div>
+                  ? <div key={altView} className={`ug-legacy-page${altPageTitle ? " ug-with-hero" : ""}`}><DotGrid />{altPageTitle ? <AltPageHero title={altPageTitle} view={altView} onOpenHome={() => navigate("today", "/m")} /> : null}{altPageTitle && altView === "events" ? renderEvents(({ data: eventData, nowMs, upcoming, content }) => <>
+                    <AltPageKpis fern={fernLayout} view="events" data={eventData} now={new Date(nowMs)} upcomingEvents={upcoming} />
+                    {!fernLayout && <div className="ug-wrap ug-alt-page-calendar"><AltCalendar items={recordItems(readerData)} onOpenItem={openAltRecord} idPrefix="ug-events-cal" /></div>}
+                    <div className="ug-wrap ug-legacy"><WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={altView} hat={selectedStaffHat} location={routeLocation} navigate={navigate} hiddenPageKeys={settingsHiddenPages}>{content}</WorkspacePages></div>
+                  </>) : <>{altPageTitle ? <AltPageKpis fern={fernLayout} view={altView} data={data} /> : null}<div className="ug-wrap ug-legacy"><WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={altView} hat={selectedStaffHat} location={routeLocation} navigate={navigate} hiddenPageKeys={settingsHiddenPages}>{views[altView]}</WorkspacePages></div></>}</div>
                   : <WorkspacePages demoNavigation={demoNavigation} dues={duesNav} view={resolvedView} hat={selectedStaffHat} location={routeLocation} navigate={navigate} hiddenPageKeys={settingsHiddenPages}>{views[resolvedView]}</WorkspacePages>}
               </>
             )}
+            {!deletionHold && <SignInWorkspaceAddress routeLocation={routeLocation}
+              onReplace={() => {
+                const target = withShellParam(workspaceRouteWithTransport("/m", { demo, embedPhone }));
+                window.history.replaceState(window.history.state, "", target);
+                setView("today");
+                setRouteLocation(target);
+              }} />}
             <ChunkReady ready={routeLoad.status === "loaded"} />
           </Suspense>
         </ChunkBoundary>
         </StaffAuthoringContext.Provider>
+        </ExplainerGuideContext.Provider>
+        </ProblemReportProvider>
         </>)}
       </main>
-      {/* The shortcut bubble is retired (owner spec, 2026-08-07). On inner
+      {fernPhoneTabs && <FernPhoneTabs
+        active={resolvedView}
+        canOpen={(key, path) => explicitHatAllowsView(selectedStaffHat, key, fixtureDemo, data.roles, true, path)}
+        onNavigate={(key, path) => {
+          if (key === "today" && resolvedView === "today") showHomeCardRef.current?.();
+          else navigate(key, path);
+        }}
+        onMore={() => navigate("today", "/m", null, { homePanel: "features" })}
+        messagesLabel={messagesLabelKey}
+        unread={shellMessagesUnread}
+        unreadIncomplete={shellMessagesIncomplete}
+        unreadUncounted={shellMessagesUncounted}
+      />}
+      {/* The shortcut bubble is retired. On inner
           phone screens the persistent Home orb now docks in MobileTopBar's
           reserved chrome instead of floating over live content; the home
           route still mounts its own orb inside MobileCardNav for side cards. */}
@@ -11513,13 +14192,16 @@ export function MemberApp() {
             onTransitionEnd={demoWelcomeExit.onTransitionEnd}
           />
         )}
-        {guideExit.shown && <PreviewGuide closing={guideExit.closing} onTransitionEnd={guideExit.onTransitionEnd} castNames={sampleLive ? Object.fromEntries(samplePersonas().map((persona) => [persona.hat, persona.fullName])) : null} onClose={() => setGuideOpen(false)} onNavigate={(key, path) => navigate(key, `${path}?demo=1`)} onStartTour={() => { setGuideOpen(false); setTourOpen(true); navigate("today", "/m?demo=1"); }} />}
-        {tourExit.shown && <GuidedTour closing={tourExit.closing} onTransitionEnd={tourExit.onTransitionEnd} onClose={() => setTourOpen(false)} onNavigate={(key, path) => navigate(key, `${path}?demo=1`)} />}
-        {assistantOpen && compassOn && !sessionRestricted && !legalBlocked && <Assistant sessionOperation={memberOperation} demo={demoActive} searchTarget={assistantSearchTarget}
-          suggestions={demoActive ? null : suggestedQuestionsFor(data.organizationConfiguration, selectedStaffHatAuthorized ? selectedStaffHat : "member", tr)}
+        {guideExit.shown && <PreviewGuide closing={guideExit.closing} onTransitionEnd={guideExit.onTransitionEnd} castHats={DEMO_HATS.map((hat) => hat.key)} castNames={sampleLive ? Object.fromEntries(samplePersonas().map((persona) => [persona.hat, persona.fullName])) : null} onClose={() => setGuideOpen(false)} onNavigate={(key, path) => navigate(key, `${path}?demo=1`)} onStartTour={(opener) => { tourReturnFocusRef.current = opener; setGuideOpen(false); setTourOpen(true); navigate("today", "/m?demo=1"); }} />}
+        {tourExit.shown && <GuidedTour closing={tourExit.closing} onTransitionEnd={tourExit.onTransitionEnd} returnFocusTarget={tourReturnFocusRef.current} onClose={() => setTourOpen(false)} onNavigate={(key, path) => navigate(key, `${path}?demo=1`)} />}
+        {assistantOpen && compassOn && !sessionRestricted && !legalBlocked && <Assistant sessionOperation={memberOperation} demo={demoActive} liveDemo={appBackendKind === "sample"} searchTarget={assistantSearchTarget}
+          suggestions={demoActive ? null : compassSuggestions}
           hat={selectedStaffHatAuthorized ? selectedStaffHat : "member"}
-          staffDataAvailable={!demoActive && selectedStaffHatAuthorized && staffDataAnswersEnabled(data.organizationConfiguration)}
+          staffDataAvailable={compassStaffDataAvailable}
+          staffScope={compassStaffScope}
+          planAccess={planAccess}
           pageHelp={!demoActive && pageAwareHelpEnabled(data.organizationConfiguration) && COMPASS_PAGE_KEYS.includes(resolvedView) ? { key: resolvedView, label: tr(`compass.page.${resolvedView}`) } : null}
+          originPage={resolvedView}
           answerActions={compassAnswerActions}
           nudges={visibleCompassNudges}
           historyError={!demoActive && Boolean(memberLoaderRef.current?.failuresForResources(MEMBER_GUIDE_HISTORY_RESOURCES).length)}
@@ -11527,11 +14209,54 @@ export function MemberApp() {
           onRetryHistory={() => {
             memberLoaderRef.current?.retryFailedResources(MEMBER_GUIDE_RESOURCES);
             loadCompassPrerequisites().catch(() => {});
-          }} threads={data.guideThreads} sourceArticles={data.kbArticles || []} onOpenSource={openCompassSource} initialDraft={assistantDraft} onClose={() => { setAssistantOpen(false); setAssistantDraft(""); setAssistantSearchTarget(null); }} onSend={async (question, threadId, messages, options) => {
+          }} threads={data.guideThreads} sourceArticles={data.kbArticles || []} onOpenSource={openCompassSource} initialDraft={assistantDraft}
+          onClose={(savedDraft = "") => {
+            setAssistantOpen(false);
+            setAssistantDraft(savedDraft);
+            setAssistantSearchTarget(null);
+          }} onSend={async (question, threadId, messages, options) => {
+    // An "Our numbers" send is checked against the scope it was asked
+    // in before it is sent, before its answer is kept, and before any notice,
+    // fallback or adoption. A stale send ends quietly with an internal code
+    // the panel never shows; a write it already started is not claimed undone.
+    const staffScope = options?.mode === "staff_data" ? compassStaffScope : null;
+    const staffScopeCurrent = staffScope ? () => staffScope === compassStaffScopeRef.current && memberOperation.isCurrent() : null;
+    const retireIfStale = () => {
+      if (staffScopeCurrent && !staffScopeCurrent()) throw Object.assign(new Error("Compass scope changed"), { code: "compass_scope_changed" });
+    };
+    // A failure while asking, before anything was kept: the panel may offer a
+    // deliberate Try again for it. A failed save is never offered again.
+    const markAskingFailure = (error) => {
+      if (staffScope && error && typeof error === "object" && !error.code) error.compassStage = "reply";
+    };
     return memberOperation.run(async () => {
           // No toast in demo: the answer appearing IS the feedback, and the
           // demo has nothing truthful to say about saving.
           if (demoActive) return appendDemoGuideExchange(question, threadId);
+          retireIfStale();
+          // Every demo visitor is the same seeded
+          // persona, so a question typed in the demo is answered but never
+          // saved; the answer stays in this tab and the prepared conversations
+          // still load. A refusal reads as it does for a member.
+          if (appBackendKind === "sample") {
+            let reply;
+            try {
+              reply = await memberOperation.wait(requestGuideReply(session, question, { ...options, lang }));
+              if (reply?.degraded) {
+                throw Object.assign(new Error(tr("guide.degradedToast")), { code: "compass_degraded", degraded: reply.degraded, sources: reply.sources, scopeNotices: reply.scopeNotices });
+              }
+            } catch (error) { memberOperation.assertCurrent();
+              retireIfStale();
+              markAskingFailure(error);
+              setNotice(mutationFailureNotice(tr, error, "guide.errorAnswer"), null, { failure: true });
+              throw error;
+            }
+            if (!memberOperation.isCurrent()) return;
+            retireIfStale();
+            const exchange = guideExchangeRows(question, threadId, reply.answer, reply.sources, null, { unsaved: true });
+            demoGuideExchangesRef.current = [...demoGuideExchangesRef.current, exchange];
+            return commitGuideExchangeLocal(exchange);
+          }
           // The reply is hoisted out of mutate() for the refresh-failure
           // fallback: the RPC commits and returns the (possibly new) thread
           // id, and the sheet selects that id — so on a failed reload the
@@ -11543,9 +14268,17 @@ export function MemberApp() {
           // the committed exchange) from a stale one (which does not).
           const priorMessageIds = new Set((dataRef.current?.guideThreads
             ?.find((thread) => thread.id === threadId)?.messages ?? []).map((message) => message.id));
-          const savedThreadId = await memberOperation.wait(mutate(memberMutationResources("saveGuideExchange"), async () => {
-            reply = await memberOperation.wait(requestGuideReply(session, question, { ...options, lang }));
+          let savedThreadId;
+          try {
+          savedThreadId = await memberOperation.wait(mutate(memberMutationResources("saveGuideExchange"), async () => {
+            try {
+              reply = await memberOperation.wait(requestGuideReply(session, question, { ...options, lang }));
+            } catch (error) {
+              if (memberOperation.isCurrent()) markAskingFailure(error);
+              throw error;
+            }
             if (!memberOperation.isCurrent()) return;
+            retireIfStale();
             // Search-only degraded reply: there is no answer to save. Leave
             // mutate() through its failure path so the toast reads this
             // catalogue sentence (the message IS the translated copy) and the
@@ -11554,13 +14287,19 @@ export function MemberApp() {
               throw Object.assign(new Error(tr("guide.degradedToast")), { code: "compass_degraded", degraded: reply.degraded, sources: reply.sources, scopeNotices: reply.scopeNotices });
             }
             return saveGuideExchange(sessionDataClient, session.user.id, threadId, question, reply.answer, reply.sources);
-          }, tr("toast.guideReplySaved"), null, null, null, "guide.errorAnswer"));
+          }, tr("toast.guideReplySaved"), null, null, null, "guide.errorAnswer", false, setNotice, staffScopeCurrent));
+          } catch (error) {
+            retireIfStale();
+            throw error;
+          }
+          retireIfStale();
           // mutate() refreshes the underlying route. That can succeed while
           // omitting guide rows (Home, Rights, Messages, ...), so success is
           // not evidence that this overlay's saved exchange is present.
           try {
             await memberOperation.wait(loadCompassPrerequisites());
           } catch { memberOperation.assertCurrent();
+            retireIfStale();
             guideLocalPendingRef.current = true;
             const retained = guideExchangeRows(question, savedThreadId, reply.answer, reply.sources,
               (targetId) => persistedGuideRows(targetId, priorMessageIds));
@@ -11575,12 +14314,15 @@ export function MemberApp() {
             );
             commitGuideExchangeLocal(retained);
           }
+          retireIfStale();
           return savedThreadId;
             });
   }} />}
-        {profileOpen && <ProfileDialog member={data.member} cosmeticBadge={selectedCosmetic(freeCosmetics.workspace, 'badge') ? cosmeticCopy[lang === 'es' ? 'es' : 'en'].badge : null} onClose={() => setProfileOpen(false)} onSave={(fields) => mutate(memberMutationResources("updateMemberProfile"), () => updateMemberProfile(sessionDataClient, session.user.id, fields), tr("toast.memberCardUpdated"), { kind: "profile", key: "profile", args: { userId: session.user.id, fields } }, () => setData((current) => ({ ...current, member: { ...current.member, ...fields } })), null, "toast.saveFailed")} onSignOut={fixtureDemo ? null : () => signOutOnce("local", true).catch((error) => { throw Object.assign(new Error("Sign-out failed"), { noticeKey: signOutNoticeKey(error) }); })} signingOut={signingOut} onLanguage={activeHat === "member" ? null : handleLanguage} onSettings={() => { setProfileOpen(false); navigate("settings", "/m/settings"); }} chapterRailOwner={!altShell && desktopShell ? { memberId: demo ? null : data.member?.id ?? null, demo } : null} />}
-        {notificationsOpen && !legalBlocked && <NotificationsDialog notifications={data.notifications} onClose={() => setNotificationsOpen(false)} onReadAll={() => mutateWithOutcome(memberMutationResources("markNotificationsRead"), () => markNotificationsRead(sessionDataClient, session.user.id), tr("toast.notificationsRead"), { kind: "notificationsRead", key: "all", args: { userId: session.user.id } }, () => setData((current) => ({ ...current, member: { ...current.member, notificationCount: 0 }, notifications: (current.notifications || []).map((item) => item.read_at ? item : { ...item, read_at: new Date().toISOString() }) })))} onCreateTaskFromSource={selectedStaffHatAuthorized ? handleCreateTaskFromSource : null} onOpenTask={selectedStaffHatAuthorized ? (task) => { setNotificationsOpen(false); return handleOpenSourceTask(task).catch((error) => setNotice(tr(isSourceGone(error) || isPermissionRefusal(error) ? "sourceTask.unavailable" : "sourceTask.openError"))); } : null} onOpenDestination={(destination, item) => { setNotificationsOpen(false); const staleResources = notificationRefreshResources(item); if (staleResources.length) memberLoaderRef.current?.invalidateResources(staleResources); notificationOpenCounter.current += 1; setNotificationOpenIntent({ id: notificationOpenCounter.current, path: destination.path }); navigate(destination.view, destination.path); }} chapterId={data.member?.chapterId ?? null} />}
-        {activePlan && <ChoiceDialog item={activePlan} onClose={() => setActivePlan(null)} onSubmit={submitChoice} />}
+        {profileOpen && <ProfileDialog member={settingsData.member} practiceOnly={sharedPersonaSession} cosmeticBadge={selectedCosmetic(freeCosmetics.workspace, 'badge') ? cosmeticCopy[lang === 'es' ? 'es' : 'en'].badge : null} onClose={() => setProfileOpen(false)} onSave={(fields) => mutate(memberMutationResources("updateMemberProfile"), () => updateMemberProfile(sessionDataClient, session.user.id, fields), tr("toast.memberCardUpdated"), { kind: "profile", key: "profile", args: { userId: session.user.id, fields } }, () => setData((current) => ({ ...current, member: { ...current.member, ...fields } })), null, "toast.saveFailed", true)} onSignOut={fixtureDemo ? null : () => signOutByChoice().catch((error) => { throw Object.assign(new Error("Sign-out failed"), { noticeKey: signOutNoticeKey(error) }); })} signingOut={signingOut} onLanguage={activeHat === "member" ? null : handleLanguage} onSettings={() => { setProfileOpen(false); navigate("settings", "/m/settings"); }} chapterRailOwner={!altShell && desktopShell ? { memberId: demo ? null : data.member?.id ?? null, demo } : null} />}
+        {notificationsOpen && !legalBlocked && <NotificationsDialog notifications={nameReadableBallotNotices(data.notifications, readerData.planItems, explicitHatAllowsView(selectedStaffHat, "voting", fixtureDemo, data?.roles || []))} onClose={() => setNotificationsOpen(false)} onReadAll={() => mutateWithOutcome(memberMutationResources("markNotificationsRead"), () => markNotificationsRead(sessionDataClient, session.user.id), tr("toast.notificationsRead"), { kind: "notificationsRead", key: "all", args: { userId: session.user.id } }, () => setData((current) => ({ ...current, member: { ...current.member, notificationCount: 0 }, notifications: (current.notifications || []).map((item) => item.read_at ? item : { ...item, read_at: new Date().toISOString() }) })), null, null, true)} onCreateTaskFromSource={selectedStaffHatAuthorized ? handleCreateTaskFromSource : null} onOpenTask={selectedStaffHatAuthorized ? (task) => { setNotificationsOpen(false); return handleOpenSourceTask(task).catch((error) => setNotice(tr(isSourceGone(error) || isPermissionRefusal(error) ? "sourceTask.unavailable" : "sourceTask.openError"))); } : null} onOpenDestination={handleOpenNotificationDestination} allowsDestinationView={(destinationView, destinationPath) => explicitHatAllowsView(selectedStaffHat, destinationView, fixtureDemo, data?.roles || [], !railShell, destinationPath)} messagesLabelKey={messagesLabelKey} chapterId={data.member?.chapterId ?? null} organizationId={currentOrganizationId} />}
+        {/* The open dialog follows a language change. The stored item is
+            localized in place, so a tapped answer (its selectedOption) stays chosen. */}
+        {openPlan && <ChoiceDialog item={planItemInLanguage(openPlan, lang, groupTimeZones?.zones, data.organizationConfiguration?.regionalFormats)} sharedVoteNotice={sharedVoteNotice} onClose={() => setActivePlan(null)} onSubmit={submitChoice} />}
         {/* Phone-shell surface only: the open flag rides device parity so the
             companion pair stays in step, but rail workspaces keep their rail.
             Mirroring the flag must never conjure a duplicate tablet/desktop
@@ -11600,22 +14342,46 @@ export function MemberApp() {
   );
 
   return (
-   <LanguageProvider lang={lang} labelOverrides={organizationLabelOverrides}>
+   <LanguageProvider lang={lang} labelOverrides={organizationLabelOverrides} regionalFormats={data.organizationConfiguration?.regionalFormats} caseTypes={organizationCaseTypes} caseTypesUnavailable={data.organizationCaseTypesUnavailable === true} shutOffAndLegalThreatEnabled={data?.organizationConfiguration?.switches?.["features.cases.shut_off_and_legal_threat"] === true}>
+    <KeptDraftsProvider keeper={keptDrafts} onNotice={(text, options) => setNotice(text, null, options)}>
     <OrganizationNameProvider value={currentOrganizationName}>
+    <GroupTimeZonesProvider value={groupTimeZones}>
+    <OrganizationCurrencyProvider value={organizationCurrencyValue}>
+    <OrganizationWorkspaceScopeContext.Provider value={organizationWorkspaceScope}>
+    <ProfilePhotoProvider member={data.member} writer={composingWriter} lineage={memberSessionLineage}
+      actor={[sessionGeneration, selectedStaffHat, heldRoles, heldOrganizationRoles]}
+      enabled={!fixtureDemo && !sharedPersonaSession && !sessionRestricted && !signingOut && !data.rolesUnknown
+        && !chapterTransition?.operation.isCurrent() && data.member?.membershipStatus === "active"}>
     <StewardPresenceProvider value={memberStewardPresence}>
+    <EvidenceUploadPracticeContext.Provider value={sharedPersonaSession ? `${session.user.id}:${activeHat}` : null}>
+    <NotificationOpenContext.Provider value={notificationOpenIntent}>
+    <SharedChartProvider client={fixtureDemo || sessionRestricted || !session?.user?.id ? null : sessionDataClient} hat={activeHat}
+      scope={JSON.stringify([session?.user?.id, memberSessionLineage, currentOrganizationId, data?.member?.chapterId, activeHat])}>
+    <WorkspaceThemeContext.Provider value={renderedWorkspaceTheme}>
+    <MyWorkLinkAccess.Provider value={canOpenFromWork}>
+    <FernLayoutContext.Provider value={fernLayout}>
     <div
       data-workspace-theme={renderedWorkspaceTheme || undefined}
       data-shell={altShell ? "alt" : undefined}
-      className={`${altShell ? "ugalt " : ""}sg-app${desktopShell ? " sg-app--desktop" : ""}${tabletShell ? " sg-app--tablet" : ""}${view === "tasks" ? " sg-app--tasks" : ""}${desktopShell && assistantOpen ? " sg-app--compass-wide" : ""}`}
+      data-fern-layout={fernLayout ? "" : undefined}
+      data-fern-phone-tabs={fernPhoneTabs ? "" : undefined}
+      className={`${altShell ? "ugalt ug-has-tabbar " : ""}sg-app${desktopShell ? " sg-app--desktop" : ""}${tabletShell ? " sg-app--tablet" : ""}${view === "tasks" ? " sg-app--tasks" : ""}${desktopShell && assistantOpen ? " sg-app--compass-wide" : ""}`}
     >
       {altShell ? null : <a className="skip-link" href="#main-content">{tr("app.skip")}</a>}
+      <ApprovalProvider data={data} sessionKey={[memberSessionLineage, selectedStaffHat, view]}
+        client={fixtureDemo || sharedPersonaSession || sessionRestricted || signingOut || data.rolesUnknown
+          || chapterTransition?.operation.isCurrent() || session?.user?.id !== data.member?.id ? null : sessionDataClient}>
       <ObservabilityStart />
-      <CommandPalette key={sessionGeneration} sessionOperation={memberOperation}
+      <CommandPaletteBeforeArrival failed={failedShellParts.has("palette")} />
+      <OptionalPartBoundary part="palette" onFail={shellPartFailed}><Suspense fallback={null}><CommandPalette key={sessionGeneration} sessionOperation={memberOperation}
+        resolveWordPages={resolvePaletteWordPages}
         commands={paletteCommands}
         resolveSearchResults={resolvePaletteSearchResults}
-        resolveRemoteResults={demoActive || selectedStaffHatAuthorized || !caseSearchClient ? null : resolvePaletteCaseResults}
-        onOpen={demoActive ? null : loadSearchPrerequisites}
-      />
+        resolveRemoteResults={demoActive || !caseSearchClient ? null
+          : !selectedStaffHatAuthorized ? resolvePaletteCaseResults
+            : activeHat === "coordinator" && data.member?.chapterId ? resolveCoordinatorCaseResults : null}
+        onOpen={demoActive ? loadPaletteNotices : loadPaletteSearch}
+      /></Suspense></OptionalPartBoundary>
       {/* The bell is deliberately every-hat (role-map UB-NAV-06): on rail
           shells the rail is the identity chrome, so a member-hat route with a
           staff-gated bell had no notifications entry point at all. Nothing
@@ -11628,7 +14394,7 @@ export function MemberApp() {
           The chapter flyout opens from both rails: tablets had no way to
           switch chapter at all (#9543, A-38/B-51). */}
       {!altShell && railShell && (
-        <ChapterRail
+        <OptionalPartBoundary part="flyout" onFail={shellPartFailed}><Suspense fallback={null}><ChapterRail
           flyout
           id="chapter-flyout"
           triggerId="chapter-flyout-trigger"
@@ -11660,12 +14426,13 @@ export function MemberApp() {
               });
             }
           }}
-        />
+        /></Suspense></OptionalPartBoundary>
       )}
-      {!altShell && railShell && <DesktopRail renderMode={desktopShell ? "desktop" : "tablet"} memberId={personaRouting ? null : data.member?.id ?? null} demo={personaRouting} demoNavigation={demoNavigation} navUsageWeights={navUsage.weights} navUsagePins={navUsage.pins} staffRolesPaused={data.staffMfa?.blocked === true && data.staffMfa?.holdsStaffRole === true} active={view} activeHat={activeHat} workspaceTheme={renderedWorkspaceTheme} onSwitchHat={personaRouting && tabletShell ? switchHat : null} onNavigate={railNavigate} onAsk={compassOn ? () => setAssistantOpen(true) : null} steward={realSteward} staffPlanes={railStaffPlanes} deskEntrances={personaRouting ? [] : roleDeskPlanes} stewardBadges={data.stewardBadges ?? null} badges={{ cases: (data.cases ?? []).filter((item) => item.status === "active").length || null, forms: (data.forms ?? []).filter((item) => item.status === "draft").length || null }} roleLabel={officeHatLabel || sharedStaffViewLabel || (onStaffHat ? (STAFF_TOOL_VIEWS.includes(view) ? tr(STAFF_TOOLS.find((tool) => tool.view === view)?.labelKey) : staffPlane ? tr(staffPlane.labelKey) : null) : null)} onNotifications={() => setNotificationsOpen(true)} notifDot={(data.member?.notificationCount ?? 0) > 0} notifCount={data.member?.notificationCount ?? 0} guide={navGuide} guideShowAll={onboardingGuideShowAll} onGuideShowAllChange={setOnboardingGuideShowAll} siteGuide={siteGuideEnabled(data.organizationConfiguration)} dues={duesNav} user={{ name: railPersona.fullName, initials: railInitials, onProfile: () => setProfileOpen(true) }} customLinks={customNavLinks(data?.organizationConfiguration)} chapterFlyout={railShell ? { open: chapterFlyoutOpen, onToggle: () => setChapterFlyoutOpen((current) => !current), controlsId: "chapter-flyout", triggerId: "chapter-flyout-trigger", current: chapterRailChapters.find((chapter) => chapter.id === chapterRailSelectedId) ?? null } : null} />}
+      {!altShell && railShell && <OptionalPartBoundary part="rail" onFail={shellPartFailed} fallback={<DesktopRailPlaceholder />}><Suspense fallback={<DesktopRailPlaceholder />}><DesktopRail renderMode={desktopShell ? "desktop" : "tablet"} memberId={personaRouting ? null : data.member?.id ?? null} demo={personaRouting} demoNavigation={demoNavigation} navUsageWeights={navUsage.navWeights} navUsagePins={navUsage.pins} staffRolesPaused={data.staffMfa?.blocked === true && data.staffMfa?.holdsStaffRole === true} active={view} activeHat={activeHat} chapterOfficeLabel={officeHatLabel} workspaceTheme={renderedWorkspaceTheme} externalProfileRef={fernProfileRef} onSwitchHat={personaRouting && tabletShell ? switchHat : null} onNavigate={railNavigate} onAsk={compassOn ? () => setAssistantOpen(true) : null} steward={realSteward} staffPlanes={railStaffPlanes} deskEntrances={personaRouting ? [] : roleDeskPlanes} stewardBadges={data.stewardBadges ?? null} badges={{ cases: (data.cases ?? []).filter((item) => item.status === "active").length || null, forms: (data.forms ?? []).filter(isFormInProgress).length || null, "steward-workplace-issues": workplaceIssuesStatus.open || null }} onNotifications={fernLayout ? null : () => setNotificationsOpen(true)} notifDot={(data.member?.notificationCount ?? 0) > 0} notifCount={data.member?.notificationCount ?? 0} guide={navGuide} guideShowAll={onboardingGuideShowAll} onGuideShowAllChange={setOnboardingGuideShowAll} siteGuide={siteGuideEnabled(data.organizationConfiguration)} dues={duesNav} user={fernLayout ? null : fernChromeUser} customLinks={customNavLinks(data?.organizationConfiguration)} chapterFlyout={railShell ? { open: chapterFlyoutOpen, onToggle: () => setChapterFlyoutOpen((current) => !current), controlsId: "chapter-flyout", triggerId: "chapter-flyout-trigger", current: chapterRailChapters.find((chapter) => chapter.id === chapterRailSelectedId) ?? null } : null} /></Suspense></OptionalPartBoundary>}
       {altShell ? (
         <Suspense fallback={<AppLoadingScreen label={tr("app.loading")} />}>
           <AltShell
+            fern={fernLayout}
             active={altView}
             activePath={routeLocation}
             onNavigate={railNavigate}
@@ -11677,7 +14444,7 @@ export function MemberApp() {
             onAsk={shared.onAssistant}
             onNotifications={() => setNotificationsOpen(true)}
             notifCount={data.member?.notificationCount ?? 0}
-            user={{ name: railPersona.fullName, initials: railInitials, onProfile: () => setProfileOpen(true) }}
+            user={fernChromeUser}
             activeHat={selectedStaffHatAuthorized ? selectedStaffHat : "member"}
             hatOptions={personaRouting ? mobileHatOptions : roleDeskPlanes.length > 0 ? [{ key: "member", label: tr("demo.hatMember") }, ...roleDeskPlanes.map((plane) => ({ key: plane.key, label: tr(plane.labelKey) }))] : []}
             onSwitchHat={switchHat}
@@ -11686,13 +14453,15 @@ export function MemberApp() {
             chapterBusy={chapterSwitching}
             onSelectChapter={altChapterSelector}
             badges={{
-              messages: (data.conversations ?? []).reduce((sum, row) => sum + (Number(row.unread) || 0), 0) || null,
+              messages: shellMessagesUnread || null,
               voting: (data.planItems ?? []).filter((item) => item.kind === "ballot" && !item.closed && !item.receiptCode).length || null,
               cases: (data.cases ?? []).filter((item) => item.status === "active").length || null,
-              forms: (data.forms ?? []).filter((item) => item.status === "draft").length || null,
+              forms: (data.forms ?? []).filter(isFormInProgress).length || null,
             }}
+            messagesUnreadIncomplete={shellMessagesIncomplete}
+            messagesUnreadUncounted={shellMessagesUncounted}
             customLinks={customNavLinks(data?.organizationConfiguration)}
-            navUsageWeights={navUsage.weights}
+            navUsageWeights={navUsage.navWeights}
             siteGuide={siteGuideEnabled(data.organizationConfiguration)}
             dues={duesNav}
             demoNavigation={demoNavigation}
@@ -11701,10 +14470,26 @@ export function MemberApp() {
             {shellBody}
           </AltShell>
         </Suspense>
-      ) : <div className="sg-shell-body">{shellBody}</div>}
+      ) : <div className="sg-shell-body">
+        {fernLayout && railShell && <FernTopBar focusTargetId={view === "search" ? SEARCH_PAGE_FIELD_ID : null} user={fernChromeUser} profileRef={fernProfileRef}
+          onNotifications={() => setNotificationsOpen(true)} notificationCount={data.member?.notificationCount ?? 0} />}
+        {shellBody}
+      </div>}
+      </ApprovalProvider>
     </div>
+    </FernLayoutContext.Provider>
+    </MyWorkLinkAccess.Provider>
+    </WorkspaceThemeContext.Provider>
+    </SharedChartProvider>
+    </NotificationOpenContext.Provider>
+    </EvidenceUploadPracticeContext.Provider>
     </StewardPresenceProvider>
+    </ProfilePhotoProvider>
+    </OrganizationWorkspaceScopeContext.Provider>
+    </OrganizationCurrencyProvider>
+    </GroupTimeZonesProvider>
     </OrganizationNameProvider>
+    </KeptDraftsProvider>
    </LanguageProvider>
   );
 }

@@ -85,15 +85,11 @@ describe("App.jsx is actually wired to both helpers", () => {
   // limit stated.
 
   it("routes the replay notice through replayNotice", () => {
-    expect(APP, "App.jsx no longer imports replayNotice").toMatch(/\breplayNotice\b/);
-    // Bind the computed tuple to the setNotice consumer on the next line.
-    // Keeping replayNotice(result) while discarding the value must fail here.
-    expect(
-      APP.match(
-        /const (\w+) = replayNotice\(\s*result\s*\);\s*\n\s*if \(\1\) setNotice\(trRef\.current\(\.\.\.\1\)\);/,
-      ),
-      "App.jsx computes replayNotice(result) and drops it instead of handing it to setNotice",
-    ).not.toBeNull();
+    // The same summary supplies any expiry line in the persistent failure
+    // toast and supplies the ordinary toast when there are no refusals.
+    expect(APP).toContain("const passNotice = replayNotice(result);");
+    expect(APP).toContain("replayFailureLines(result, passNotice, trRef.current)");
+    expect(APP).toContain("if (passNotice) setNotice(trRef.current(...passNotice));");
   });
 
   it("no longer decides the replay notice inline", () => {

@@ -30,6 +30,7 @@ function renderActions(message, api, sourceKind = "private") {
 
 const baseMessage = {
   id: "msg-1",
+  user_id: "me",
   sender_kind: "member",
   body: "They wrote me up again after the Thursday meeting.",
   reactions: [],
@@ -93,6 +94,32 @@ describe("removing a direct message", () => {
     await waitFor(() => expect(redactMessage).toHaveBeenCalledWith("msg-1"));
   });
 
+  it.each([
+    ["en", "Remove", "Confirm removal", "Practice only. The message is still in this conversation."],
+    ["es", "Eliminar", "Confirmar eliminación", "Solo para practicar. El mensaje sigue en esta conversación."],
+  ])("keeps a seeded direct message after a demo visitor confirms removal (%s)", async (lang, remove, confirm, notice) => {
+    const redactMessage = vi.fn(async () => ({ redacted: true }));
+    const onMessageChange = vi.fn();
+    const onNotice = vi.fn();
+    const api = makeApi({
+      redactMessage,
+      messageAction: vi.fn(async () => ({ canEdit: true, saved: false, reminders: [], reactions: [] })),
+      practiceMessageAction: vi.fn(),
+    });
+    render(<LanguageProvider lang={lang}>
+      <MessageActions sourceKind="private" message={baseMessage} actorId="me" api={api} onMessageChange={onMessageChange} onNotice={onNotice} />
+    </LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: remove }));
+    expect(redactMessage).not.toHaveBeenCalled();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: confirm }));
+    expect(redactMessage).not.toHaveBeenCalled();
+    expect(screen.getByText(notice).closest('[aria-live="polite"]')).toBeVisible();
+    expect(onMessageChange).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: remove })).toBeEnabled();
+  });
+
   it("takes a removal the learning period holds as removed, and fails on any other refusal", async () => {
     // REQ-UG-LEARNING-PERIOD-MESSAGES-NOTICES-INVITES-EXPORTS-20261103:
     // the server hides the sender's own message and keeps it undoable.
@@ -130,12 +157,17 @@ describe("removing a direct message", () => {
     expect(screen.queryByText("Remove")).toBeNull();
   });
 
-  // DEBT-UG-WEB-CAN-REMOVE-COMMENT-CLAIMS-ACTOR-CHECK-20260920: the client
-  // condition makes no author check, so both halves of what it really tests are
-  // pinned here. redact_member_message is what refuses an ineligible caller.
-  it("offers removal to a viewer who did not write the row, because the client never checks the author", () => {
+  // #12620: only the member whose conversation it is removes a member-written
+  // row. A steward or any other reader of that row never sees Remove, and a
+  // viewer without an identity sees none either.
+  it("offers no removal to a viewer who is not the member who wrote the row", () => {
     renderActions({ ...baseMessage, user_id: "another-member" }, makeApi({ redactMessage: vi.fn() }));
-    expect(screen.getByText("Remove")).toBeTruthy();
+    expect(screen.queryByText("Remove")).toBeNull();
+  });
+
+  it("offers no removal when the row has no member owner", () => {
+    renderActions({ ...baseMessage, user_id: undefined }, makeApi({ redactMessage: vi.fn() }));
+    expect(screen.queryByText("Remove")).toBeNull();
   });
 
   it("offers no removal to a steward-shaped api that carries messageAction but no redactMessage", async () => {
@@ -224,6 +256,37 @@ describe("cancelling a reminder from the message itself", () => {
   });
 });
 
+describe("task message bookmarks in the shared demo", () => {
+  it.each([
+    ["en", false, "Save", "Practice only. The demo did not keep this."],
+    ["en", true, "Saved", "Practice only. The demo did not keep this."],
+    ["es", false, "Guardar", "Solo para practicar. La demostración no guardó esto."],
+    ["es", true, "Guardado", "Solo para practicar. La demostración no guardó esto."],
+  ])("keeps the seeded bookmark state (%s, saved=%s)", async (lang, saved, label, notice) => {
+    const rpc = vi.fn(async () => ({ data: { saved: !saved }, error: null }));
+    const api = makeApi({
+      practiceMessageAction: vi.fn(),
+      toggleSaved: (kind, id) => toggleMemberSavedMessage({ rpc }, kind, id),
+    });
+    const onNotice = vi.fn();
+    const onMessageChange = vi.fn();
+    render(<LanguageProvider lang={lang}>
+      <MessageActions sourceKind="task" message={{ ...baseMessage, saved }} actorId="me" api={api} onNotice={onNotice} onMessageChange={onMessageChange} />
+    </LanguageProvider>);
+
+    const bookmark = screen.getByRole("button", { name: label });
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    await act(async () => { fireEvent.click(bookmark); });
+
+    expect(rpc).not.toHaveBeenCalled();
+    expect(bookmark).toHaveAccessibleName(label);
+    expect(bookmark).toHaveAttribute("aria-pressed", String(saved));
+    expect(screen.getByText(notice).closest('[aria-live="polite"]')).toBeVisible();
+    expect(onMessageChange).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+});
+
 // BUG-UG-WEB-MESSAGE-ACTION-RESULT-OVERWRITES-NEWER-MESSAGE-20260920: the
 // helper used to apply a resolved result to the row the click closed over, so
 // a peer reaction or thread reload that landed while the request was in flight
@@ -306,6 +369,8 @@ describe("a refused message action speaks the catalogue sentence", () => {
   it.each([
     ["en", "authentication required", "Sign in and complete the second verification step to continue."],
     ["es", "authentication required", "Inicia sesión y completa el segundo paso de verificación para continuar."],
+    ["en", "message unavailable", "Message unavailable"],
+    ["es", "message unavailable", "Mensaje no disponible"],
     ["en", "permission denied for function toggle_member_saved_message", "That message action could not be completed."],
   ])("explains a task message save refusal (%s, %s)", async (lang, message, expected) => {
     const rpc = vi.fn().mockResolvedValue({ error: { code: "42501", message } });

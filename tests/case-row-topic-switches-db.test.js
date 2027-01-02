@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 const MIGRATION = "case_row_topic_chapter_and_steward_switches";
 // Words that exist only in the case topics, the description and the articles,
@@ -171,6 +172,7 @@ live("case row topic switches over a disposable database", () => {
     world.chapter = `t7043-${world.org}`;
     await client.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [world.org, world.chapter]);
     await client.query("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,9943)", [world.chapter, world.org]);
+    await openStewardReadingLikeBefore(client, [world.org]);
 
     world.owner = await actor("owner@example.invalid");
     world.steward = await actor("steward@example.invalid", { role: "steward", mfa: true });
@@ -191,8 +193,29 @@ live("case row topic switches over a disposable database", () => {
     await client.end();
   });
 
+  it("uses the case organization's historical label only for neutral rows (#9496)", async () => {
+    await client.query("savepoint labels");
+    try {
+      await client.query(`insert into public.organization_case_types(organization_id,type_key,label_en,label_es,active)
+        values ($1,'Evaluation','Performance evaluation','Evaluación',false)`, [world.org]);
+      await client.query("update public.member_cases set case_type='Evaluation' where id=$1", [world.assigned]);
+      const destination = async () => (await ok(world.steward, "select id,title from public.list_share_case_destinations(100)"))
+        .find((row) => row.id === world.assigned).title;
+      expect((await rowTitles(world.owner))[world.assigned]).toEqual({ title: "Performance evaluation · Intake", shown: false });
+      expect(await destination()).toBe("Performance evaluation · Intake");
+      const [fallback] = (await client.query(`select private.case_row_line($1,'Evaluation',' Intake ') as missing,
+        private.case_row_line($1,' ','') as blank, to_regprocedure('private.case_row_line(text,text)') as retired`, [randomUUID()])).rows;
+      expect(fallback).toEqual({ missing: "Evaluation · Intake", blank: "Case", retired: null });
+      await ok(world.steward, "select public.set_case_row_topic($1, true)", [world.assigned]);
+      expect(await destination()).toBe(topic("overtime withheld").title);
+    } finally {
+      await client.query("rollback to labels");
+    }
+  });
+
   it("keeps every row neutral while both switches are off (the default)", async () => {
-    expect((await client.query("select case_row_topic from private.chapter_access_policies where chapter_id=$1", [world.chapter])).rows).toEqual([]);
+    // #14648: every chapter has its access-policy row; the topic switch starts off in it.
+    expect((await client.query("select case_row_topic from private.chapter_access_policies where chapter_id=$1", [world.chapter])).rows).toEqual([{ case_row_topic: false }]);
     expect(await stewardDeadline()).toEqual(NEUTRAL);
     expect(await queueRow()).toEqual(NEUTRAL);
     for (const person of [world.owner, world.steward]) {
@@ -267,7 +290,7 @@ live("case row topic switches over a disposable database", () => {
     expect(unrelatedDestinations.map((row) => row.id)).not.toContain(world.assigned);
   });
 
-  // Gate round 1 r1g1: a definer read must not hand a restricted member PIN
+  // A definer read must not hand a restricted member PIN
   // session the topic its member_pin_step_up row policy withholds.
   it("gives a restricted PIN session and an unrelated member no topic from any row read", async () => {
     const pin = { id: world.owner.id, session: randomUUID(), aal: "aal1" };
@@ -323,7 +346,7 @@ live("case row topic switches over a disposable database", () => {
     ]);
   });
 
-  // ruling, gate round 1: restricted and identity-private cases stay
+  // Restricted and identity-private cases stay
   // neutral for everyone, the assigned steward's own switch included.
   it("keeps restricted and identity-private cases neutral under the steward's own switch", async () => {
     for (const id of [world.restricted, world.sealed]) {

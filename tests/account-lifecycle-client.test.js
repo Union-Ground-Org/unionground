@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACCOUNT_DELETION_CLIENT_TIMEOUT_MS,
+  accountDeletionWasRefused,
   downloadMemberDataExport,
   requestAccountDeletion,
 } from "../src/lib/accountLifecycleApi.js";
@@ -39,7 +41,7 @@ describe("member account lifecycle client", () => {
     expect(fetchImpl).toHaveBeenCalledWith("/api/account-lifecycle", expect.objectContaining({
       method: "POST",
       headers: expect.objectContaining({ Authorization: "Bearer member-token" }),
-      body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }),
+      body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT", leadersNoticeShown: true }),
     }));
     expect(fetchImpl.mock.calls[0][1].body).not.toContain("ignored-user-id");
   });
@@ -64,10 +66,10 @@ describe("member account lifecycle client", () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ deleted: true }) });
     await expect(requestAccountDeletion({ access_token: "token" }, "DELETE MY ACCOUNT", fetchImpl))
       .resolves.toEqual({ deleted: true });
-    await expect(requestAccountDeletion(null, "DELETE MY ACCOUNT", fetchImpl)).rejects.toThrow("unauthenticated");
+    await expect(requestAccountDeletion(null, "DELETE MY ACCOUNT", fetchImpl)).rejects.toThrow("session-missing");
   });
 
-  it.each([200, 502, 503])("treats an unreadable deletion response at status %i as indeterminate", async (status) => {
+  it.each([200, 403, 502, 503])("treats an unreadable deletion response at status %i as indeterminate", async (status) => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: status >= 200 && status < 300,
       status,
@@ -183,11 +185,61 @@ describe("member account lifecycle client", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
-  it("preserves an ordinary fetch refusal rather than manufacturing a deletion outcome", async () => {
-    const refusal = new Error("request blocked before transport");
-    const fetchImpl = vi.fn().mockRejectedValue(refusal);
-    await expect(requestAccountDeletion({ access_token: "token" }, "DELETE MY ACCOUNT", fetchImpl)).rejects.toBe(refusal);
+  // The phones' fetch (Expo's) throws a plain Error for a cut connection and for
+  // a request cancelled at the deadline. An error this client does not know
+  // proves nothing either, so none of them may read as "not deleted".
+  it.each([
+    ["a connection cut on Android", new Error("fetch failed: java.net.SocketException: Connection reset")],
+    ["a connection lost on iPhone", new Error("fetch failed: The network connection was lost.")],
+    ["a request cancelled at the deadline", new Error("fetch failed: The operation was aborted.")],
+    ["an error nobody has named yet", new Error("something new")],
+    ["a value that is no error", undefined],
+  ])("treats %s as indeterminate once the request has gone out", async (_what, error) => {
+    const fetchImpl = vi.fn().mockRejectedValue(error);
+    await expect(requestAccountDeletion({ access_token: "token" }, "DELETE MY ACCOUNT", fetchImpl))
+      .rejects.toMatchObject({ code: "account-delete-indeterminate", indeterminate: true, verifyAction: "sign-in" });
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [400, { error: "a-code-nobody-knows" }],
+    [403, { error: { code: "403", message: "Forbidden" } }],
+    [429, {}],
+    [404, null],
+  ])("does not take a %i answer without one of the server's own refusals for \"not deleted\"", async (status, payload) => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status, json: async () => payload });
+    await expect(requestAccountDeletion({ access_token: "token" }, "DELETE MY ACCOUNT", fetchImpl))
+      .rejects.toMatchObject({ code: "account-delete-indeterminate", indeterminate: true });
+  });
+
+  // Every refusal the route can give, read from the route itself: a new one that
+  // the client does not know would tell a member that the outcome is unknown.
+  const answers = [...new Set([...readFileSync("api/account-lifecycle.js", "utf8")
+    .matchAll(/\berror: (?:[^"\n]*\? )?"([a-z-]+)"/gu)].map(([, code]) => code))];
+  it("finds the route's refusals", () => {
+    expect(answers).toEqual(expect.arrayContaining(["untrusted-origin", "method-not-allowed", "not-configured", "unauthenticated",
+      "invalid-confirmation", "not-permitted", "reauth-failed", "try-later", "deletion-in-progress", "account-lifecycle-unavailable"]));
+  });
+  // The app was closed in the middle of a deletion that went through. On the
+  // second try the server no longer knows the person, which is no proof that
+  // the account still exists.
+  it("does not take the server's \"unauthenticated\" for \"not deleted\"", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({ error: "unauthenticated" }) });
+    await expect(requestAccountDeletion({ access_token: "token" }, "DELETE MY ACCOUNT", fetchImpl))
+      .rejects.toMatchObject({ code: "account-delete-indeterminate", indeterminate: true, verifyAction: "sign-in" });
+    expect(accountDeletionWasRefused("unauthenticated")).toBe(false);
+  });
+  it.each([...answers, "account-delete-failed", "step-up-required"].filter((code) => !["account-delete-indeterminate", "unauthenticated"].includes(code)))(
+    "keeps the server's refusal %s definitive", async (code) => {
+      const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({ error: code }) });
+      await expect(requestAccountDeletion({ access_token: "token" }, "DELETE MY ACCOUNT", fetchImpl)).rejects.toMatchObject({ message: code, code });
+    });
+
+  it("sends nothing and stays definitive without a session", async () => {
+    const fetchImpl = vi.fn();
+    await expect(requestAccountDeletion(null, "DELETE MY ACCOUNT", fetchImpl)).rejects.toMatchObject({ code: "session-missing" });
+    expect(accountDeletionWasRefused("session-missing")).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("maps an AbortError cancellation to the indeterminate verification path", async () => {

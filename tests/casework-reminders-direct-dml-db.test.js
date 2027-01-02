@@ -130,7 +130,7 @@ live("casework reminder RPC-only status changes on a disposable database", () =>
       [ID.case, ID.member, ID.owner],
     );
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

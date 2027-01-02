@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AdvisorView } from "../src/views/AdvisorView.jsx";
 import { VotingView } from "../src/views/VotingView.jsx";
 import { VpView } from "../src/views/VpView.jsx";
+import { demoDeskTrends } from "../src/components/staffDesk/demoDeskTrends.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 
@@ -44,7 +45,7 @@ function renderVp(lang, overrides = {}) {
 }
 
 function renderAdvisor(lang) {
-  const api = { loadDesk: vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(fallbackData.advisorDesk))) };
+  const api = { loadDesk: vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(fallbackData.advisorDesk))), loadTrends: vi.fn(async (unit) => demoDeskTrends("advisor", unit)) };
   return render(
     <LanguageProvider lang={lang}>
       <AdvisorView data={{ member: { initials: "CL" } }} api={api} />
@@ -66,14 +67,12 @@ const series = fallbackData.vpOverview.overview.membershipTrend
 describe("voting crunch chip glyph", () => {
   it("hides the hourglass from assistive technology and keeps the visible chip text", () => {
     const view = renderCrunchVoting();
-    const chip = view.container.querySelector(".voting-chip--crunch");
+    // #12758 area 4: both looks show the Fern ballots, whose countdown is text
+    // with no glyph; nothing an assistive technology reads carries the hourglass.
+    const chip = view.container.querySelector(".fern-ballot__countdown");
     expect(chip).not.toBeNull();
-    // The glyph is still painted, inside an aria-hidden element…
-    expect(chip.querySelector('[aria-hidden="true"]')?.textContent).toBe(HOURGLASS);
-    expect(chip.textContent).toMatch(/^⏳ CLOSES IN \d+:\d{2}:\d{2}$/);
-    // …and nothing an assistive technology reads carries it.
     expect(unhiddenText(chip)).not.toContain(HOURGLASS);
-    expect(unhiddenText(chip).trim()).toMatch(/^CLOSES IN \d+:\d{2}:\d{2}$/);
+    expect(unhiddenText(chip).trim()).toMatch(/\d+:\d{2}:\d{2}$/);
     view.unmount();
   });
 });
@@ -81,17 +80,17 @@ describe("voting crunch chip glyph", () => {
 describe("vp membership trend chart name", () => {
   it("names the chart with its unit in English", async () => {
     const view = renderVp("en");
-    expect(await screen.findByRole("img", { name: `Campaign workers by join year: ${series}` })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: `Today's campaign workers by the year they joined, added up year by year: ${series}` })).toBeInTheDocument();
     view.unmount();
   });
 
   it("names the chart with its unit in Spanish", async () => {
     const view = renderVp("es");
     const chart = await screen.findByRole("img", {
-      name: `Trabajadores de la campaña por año de ingreso: ${series}`,
+      name: `Trabajadores de hoy de la campaña según el año en que ingresaron, sumados año tras año: ${series}`,
     });
     // The old raw template literal was byte-identical in both languages.
-    expect(chart.getAttribute("aria-label")).not.toBe(`Campaign workers by join year: ${series}`);
+    expect(chart.getAttribute("aria-label")).not.toBe(`Today's campaign workers by the year they joined, added up year by year: ${series}`);
     view.unmount();
   });
 
@@ -104,29 +103,30 @@ describe("vp membership trend chart name", () => {
     await screen.findByText("Participation trend");
     expect(view.container.querySelector(".vp-trend-chart")).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.getByText("No worker records carry a join year from the last five years yet, so there is no trend to draw.")).toBeInTheDocument();
+    expect(screen.getByText("There are no workers to show for this campaign, so there is no chart.")).toBeInTheDocument();
     view.unmount();
   });
 
-  it("draws the chart for an organization with a handful of members", async () => {
+  it("draws the chart for an organization with a handful of workers", async () => {
     const desk = JSON.parse(JSON.stringify(fallbackData.vpOverview));
     desk.overview.membershipTrend = [{ year: 2025, count: 2 }, { year: 2026, count: 5 }];
     const view = renderVp("en", { desk });
-    const chart = await screen.findByRole("img", { name: "Campaign workers by join year: 2025: 2, 2026: 5" });
+    const chart = await screen.findByRole("img", { name: "Today's campaign workers by the year they joined, added up year by year: 2025: 2, 2026: 5" });
     expect(chart.querySelectorAll(".vp-trend-chart__column")).toHaveLength(2);
-    expect(screen.queryByText(/no trend to draw/u)).toBeNull();
+    expect(screen.queryByText(/there is no chart/u)).toBeNull();
     view.unmount();
   });
 });
 
 describe("kpi grid roles", () => {
+  // Record #13252: the advisor desk's figures are the staff desk part now, a named region.
   it("gives the VP and advisor KPI grids a role to carry their name", async () => {
     const vp = renderVp("en");
     expect(await screen.findByRole("group", { name: "Leadership overview" })).toHaveClass("pkpi-grid");
     vp.unmount();
 
     const advisor = renderAdvisor("en");
-    expect(await screen.findByRole("group", { name: "Campaign health" })).toHaveClass("ach-kpi-grid");
+    expect(await screen.findByRole("region", { name: "Desk figures" })).toHaveClass("ug-desk-tiles");
     advisor.unmount();
   });
 });

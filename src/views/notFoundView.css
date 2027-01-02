@@ -1,0 +1,90 @@
+/* The not-found page (docs/contracts/standards-index.md, 3.6): the
+   site's header and footer in the day's look around one card with one
+   sentence and two ways out. Loaded with the lazy NotFoundView only, so the
+   eager sheet is unchanged. Colours, type and corners are the promo package's
+   tokens (src/sg-tokens.css), never by eye. */
+.site-missing__main {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 48px var(--ug-gutter) 88px;
+}
+/* In the pine look the page's pine top carries on from the header and the
+   card rises over it, as on the information pages. */
+:root[data-site-look="pine"] .site-missing { overflow-x: clip; }
+:root[data-site-look="pine"] .site-missing__main::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 200px;
+  background: linear-gradient(160deg, var(--sg-light-brand-deep), var(--sg-light-brand) 78%);
+}
+.site-missing__card {
+  position: relative;
+  width: min(640px, 100%);
+  padding: clamp(28px, 6vw, 56px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-theme-corner-card);
+  background: var(--sg-light-card);
+  box-shadow: 0 18px 48px -28px var(--sg-light-scrim);
+  color: var(--sg-light-ink);
+}
+.site-missing__card h1 {
+  margin: 0;
+  font-family: var(--sg-font-family-display);
+  font-size: clamp(2rem, 6vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1.05;
+  overflow-wrap: break-word;
+}
+.site-missing__body {
+  max-width: 52ch;
+  margin: 16px 0 0;
+  color: var(--sg-light-ink-2);
+  font-size: 1.1rem;
+  line-height: 1.6;
+}
+.site-missing__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+.site-missing__home,
+.site-missing__other {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: var(--sg-radius-md);
+  font-family: var(--sg-font-family-body);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.site-missing__home {
+  border: var(--sg-button-edge) solid var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.site-missing__home:hover { background: var(--sg-button-primary-hover); }
+.site-missing__home:active { background: var(--sg-button-primary-pressed); }
+.site-missing__other {
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+}
+.site-missing__other:hover { background: var(--sg-button-secondary-hover); }
+.site-missing__other:active { background: var(--sg-button-secondary-pressed); }
+.site-missing__home:focus-visible,
+.site-missing__other:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+@media (max-width: 480px) {
+  .site-missing__main { padding-top: 28px; padding-bottom: 56px; }
+  .site-missing__actions > * { flex: 1 1 100%; }
+}

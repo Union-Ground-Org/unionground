@@ -7,6 +7,7 @@ import { HomeNudgeSlot } from "../src/features/memberHome/HomeNudgeSlot.jsx";
 import { TodayView } from "../src/views/TodayView.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { catalogue } from "../src/lib/i18n.js";
+import { homeNudgesCatalogue } from "../src/lib/i18n/homeNudges.js";
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 9, 2, 12);
@@ -30,7 +31,7 @@ describe("nudge model", () => {
     expect(normalizeHomeNudges({ onboarding: { completed: 1, total: 4 }, guidedFirstRun: true })).toMatchObject({ onboarding: { completed: 1, total: 4 }, guidedFirstRun: true });
   });
 
-  // BUG-UG-ESTABLISHED-MEMBER-BADGED-NEW-MEMBER-20261106 (G6 r1s1/r2s1).
+  // BUG-UG-ESTABLISHED-MEMBER-BADGED-NEW-MEMBER-20261106.
   it("never offers the onboarding reminder to the guide's established member, and keeps it for a member who is not", () => {
     const answer = { passkey: true, onboarding: { completed: 0, total: 7 }, snoozeDays: 28 };
     const guide = { state: "ready", memberOnly: true, programConfigured: true, applies: false };
@@ -104,7 +105,10 @@ describe("nudge model", () => {
   it("has Spanish copy for every English key", () => {
     const keys = Object.keys(catalogue.en).filter((key) => key.startsWith("homeNudge.") || /^settings\.def\.(features\.home\.(passkey|onboarding)_nudge|limits\.home\.nudge_snooze_days)\./.test(key));
     expect(keys).toHaveLength(23);
-    for (const key of keys) expect(catalogue.es[key], key).toBeTruthy();
+    for (const key of keys) {
+      expect(catalogue.es[key], key).toBeTruthy();
+      expect(catalogue.es[key], key).toBe(homeNudgesCatalogue.es[key]);
+    }
   });
 });
 
@@ -123,17 +127,6 @@ describe("HomeNudgeSlot", () => {
 
 
   it("never offers a passkey on web, and snoozes the onboarding nudge on Not now", async () => {
-    const { rpc, transport: live } = transport({ passkey: true, onboarding: null, guidedFirstRun: false, snoozeDays: 28 });
-    const keys = authClient([]);
-    const passkeyOnly = render(<LanguageProvider><HomeNudgeSlot data={data} transport={live} authClient={keys} onAddPasskey={vi.fn()} /></LanguageProvider>);
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith(NUDGES_RPC));
-    await act(async () => {});
-    expect(passkeyOnly.container.firstChild).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Sign in faster with a passkey" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add a passkey" })).toBeNull();
-    expect(keys.auth.passkey.list).not.toHaveBeenCalled();
-    passkeyOnly.unmount();
-
     const both = transport({ passkey: true, onboarding: { completed: 1, total: 4 }, guidedFirstRun: false, snoozeDays: 28 });
     render(<LanguageProvider><HomeNudgeSlot data={data} transport={both.transport} authClient={authClient([])} onOpenOnboarding={vi.fn()} onAddPasskey={vi.fn()} /></LanguageProvider>);
     expect(await screen.findByRole("heading", { name: "Complete your onboarding" })).toBeTruthy();

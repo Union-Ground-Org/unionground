@@ -32,6 +32,7 @@ import { assertExactTarget, postgresSslForTarget, postgresConnectionStringForTar
 import { canonicaliseCatalogSql } from "./lib/sql-text.mjs";
 import { requireDbVerify } from "./lib/require-db-verify.mjs";
 import { readRlsTableInventory, assessRlsTables } from "./lib/db-contract-tables.mjs";
+import { NET_TABLES, expectedNetTableRights, openNetTriggers } from "./lib/net-table-public-rights.mjs";
 
 const contractPath = process.env.DB_CONTRACT_PATH
   || fileURLToPath(new URL("./db-contract.json", import.meta.url));
@@ -191,6 +192,15 @@ export function assessContractIndexes(entries, rows) {
   return results;
 }
 
+// The privileges a recorded vendor pair must show on this server. Only the two
+// pg_net tables depend on the version: from 17.12 on PUBLIC must no longer hold
+// TRIGGER, REFERENCES and TRUNCATE on them (#8015).
+export function expectedVendorPrivileges(entry, live, serverVersionNum) {
+  return NET_TABLES.includes(entry.table)
+    ? expectedNetTableRights(entry.privileges.split(",").map((part) => part.trim()).filter(Boolean), live, serverVersionNum).join(",")
+    : entry.privileges;
+}
+
 function check(name, ok, expected, observed) {
   checks += 1;
   if (!ok) failures.push({ name, expected, observed });
@@ -244,6 +254,7 @@ async function main() {
     surplusGrants,
     vendorGrants,
     roleSettings,
+    [server],
   ] = await Promise.all([
     q(`select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as sig_named,
               n.nspname || '.' || p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' as sig_types,
@@ -377,6 +388,8 @@ async function main() {
          from unnest($1::text[]) as want(rolname)
          join pg_roles r on r.rolname = want.rolname`,
       [contract.roleSettings.map((e) => e.role)]),
+
+    q("select pg_catalog.current_setting('server_version_num')::int as version_num"),
   ]);
 
   // ---------------------------------------------------------------- functions
@@ -865,9 +878,13 @@ async function main() {
       const label = `${entry.table} → ${entry.role}`;
       check(`vendor grant ${label} is still live`, Boolean(row), "present", row ? "present" : "NOT FOUND — production dropped it; delete the entry");
       if (!row) continue;
-      eq(`vendor grant ${label} privileges`, sortedList(entry.privileges), sortedList(row.privileges.join(",")));
+      eq(`vendor grant ${label} privileges`, sortedList(expectedVendorPrivileges(entry, row.privileges, server?.version_num)), sortedList(row.privileges.join(",")));
       eq(`vendor grant ${label} RLS`, entry.rls, row.rls);
       eq(`vendor grant ${label} owner — a change to postgres would make a revoke possible`, entry.owner, row.owner);
+    }
+    const openTrigger = openNetTriggers(vendorLive, ["anon", "authenticated"]);
+    if (openTrigger.length > 0) {
+      warnings.push(`every login can still attach a trigger to ${openTrigger.join(" and ")} (#8015) — server ${server?.version_num}; an upgrade to Supabase's image 17.12.0.009 or later should close this, and from 17.12 on it is a FAIL`);
     }
     // Duplicate keys would leave one entry silently unverified.
     eq("vendorSchemaClientGrants keys are unique", vendor.entries.length, vendorSeen.size);

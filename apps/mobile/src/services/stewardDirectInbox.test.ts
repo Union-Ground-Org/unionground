@@ -45,7 +45,7 @@ beforeEach(() => {
   memberLatest = 'Can you call me?';
   backend.rpc.mockReset().mockImplementation((name: string) => {
     if (name === 'list_steward_conversations') {
-      if (!scope.steward) return Promise.resolve({ data: null, error: { code: '42501', message: 'committee member role required' } });
+      if (!scope.steward) return Promise.resolve({ data: null, error: { code: '42501', message: 'steward role required' } });
       if (scope.fail === 'other') return Promise.resolve({ data: null, error: { code: 'XX000', message: 'database detail the phone must not show' } });
       return Promise.resolve({ data: visibleCatalog(), error: null });
     }
@@ -131,9 +131,9 @@ describe('native direct audience', () => {
 describe('committee member direct rows', () => {
   it('labels the row with the worker and preserves its owner for inbox grouping', () => {
     const row = mapStewardDirectConversation(catalog[0]!);
-    expect(row).toMatchObject({ id: 'marcus-thread', ownerUserId: 'marcus', title: 'Marcus Greene', initials: 'MG', unreadCount: 1, latestMessage: 'Can you call me?' });
+    expect(row).toMatchObject({ id: 'marcus-thread', ownerUserId: 'marcus', title: 'Marcus Greene', initials: 'MG', unreadCount: 0, awaitingReply: true, latestMessage: 'Can you call me?' });
     expect(row).not.toHaveProperty('counterpartRole');
-    expect(mapStewardDirectConversation({ ...catalog[0]!, last_sender_kind: 'steward' })?.unreadCount).toBe(0);
+    expect(mapStewardDirectConversation({ ...catalog[0]!, last_sender_kind: 'steward' })).toMatchObject({ unreadCount: 0, awaitingReply: false });
     expect(mapStewardDirectConversation({ id: 'bare', updated_at: '2026-11-09T00:00:00.000Z', member_name: '  ' })?.title).toBe('Worker');
   });
 
@@ -172,7 +172,7 @@ describe('committee member direct inbox reads', () => {
     });
     expect(backend.from).not.toHaveBeenCalledWith('member_conversations');
     expect(rows.map((row) => row.title)).toEqual(['Marcus Greene']);
-    expect(rows[0]).toMatchObject({ unreadCount: 1 });
+    expect(rows[0]).toMatchObject({ unreadCount: 0, awaitingReply: true });
     expect(rows[0]).not.toHaveProperty('counterpartRole');
   });
 
@@ -214,15 +214,16 @@ describe('committee member direct inbox reads', () => {
   it('keeps a reply composer on a committee member read of a worker thread', () => {
     const screen = readFileSync(new URL('../../app/conversation/[id].tsx', import.meta.url), 'utf8');
     expect(screen).toContain("!thread.readerIsStaff || composeAction || directAudience === 'steward'");
-    expect(screen).toContain('if (thread.readerIsStaff) await sendStewardReply(writer, id, cleanDraft);');
+    expect(screen).toContain('(thread.readerIsStaff ? sendStewardReply : sendMemberMessage)(writer, id, cleanDraft, key)');
   });
 
   it('sends the committee member reply through the existing server action and the worker then has it unread', async () => {
     setNativeDirectAudience('steward');
-    await sendStewardReply(testWriter, 'marcus-thread', '  On my way. ');
+    await sendStewardReply(testWriter, 'marcus-thread', '  On my way. ', 'op-1');
     expect(backend.rpc).toHaveBeenCalledWith('send_steward_reply', {
       p_conversation_id: 'marcus-thread',
       p_body: 'On my way.',
+      p_operation_id: 'op-1',
     });
     setNativeDirectAudience('member');
     const memberRows = await loadConversationSummaries('marcus');

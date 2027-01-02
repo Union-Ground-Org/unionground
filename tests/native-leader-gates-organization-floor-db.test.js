@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
-import { stripComments } from "./helpers/migration.js";
+import { migrationFiles, stripComments } from "./helpers/migration.js";
 
 const FILE = readdirSync("supabase/migrations").filter((name) => name.endsWith("_native_leader_gates_follow_organization_floor.sql")).sort().at(-1);
 const raw = readFileSync(`supabase/migrations/${FILE}`, "utf8");
@@ -20,9 +20,9 @@ const squash = (text) => text.replace(/\s+/g, " ");
 // The live definition of a function is the newest migration that (re)defines it.
 const latestDefinition = (sig) => {
   const name = sig.replace(/\(.*$/, "").replace(".", "\\.");
-  const file = readdirSync("supabase/migrations").filter((entry) => entry.endsWith(".sql")).sort()
-    .filter((entry) => new RegExp(`function ${name}\\(`).test(readFileSync(`supabase/migrations/${entry}`, "utf8"))).at(-1);
-  return stripComments(readFileSync(`supabase/migrations/${file}`, "utf8"));
+  const pattern = new RegExp(`function ${name}\\(`, "i");
+  const entry = migrationFiles().filter((file) => pattern.test(file.sql)).at(-1);
+  return stripComments(entry.sql);
 };
 // The form-state count also
 // returns the floor it applied, so the phone can check it against its scope.

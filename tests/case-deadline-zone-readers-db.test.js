@@ -1,6 +1,5 @@
 // @vitest-environment node
-// REQ-UG-TIME-ZONES-PER-GROUP-20261122 (#9446), part 4a, gate round 1
-// (stage 560): on a disposable migrated database, every reader of a case's
+// REQ-UG-TIME-ZONES-PER-GROUP-20261122 (#9446), part 4a: on a disposable migrated database, every reader of a case's
 // deadlines counts each one on the zone it was set in, an undo puts back that
 // zone, a fingerprint taken before the zone was stored still matches, and a
 // member's own intake checks its dates on the member's group.
@@ -148,9 +147,9 @@ live("the readers of a case's deadlines, on the zone each deadline was set in", 
   });
 
   it("keeps a constant deadline range on the staff sweep's case branch, so the (status, deadline) index bounds it", async () => {
-    // #9678 round 1 (r1s2/r2s2): each case's own-zone day decides, but a range
+    // #9678: each case's own-zone day decides, but a range
     // that does not depend on the row lets the planner use the index.
-    const definition = await one("select pg_get_functiondef('private.staff_deadline_notice_sweep()'::regprocedure) v");
+    const definition = await one("select pg_get_functiondef('private.staff_deadline_notice_sweep(integer)'::regprocedure) v");
     expect(definition).toContain("and c.deadline between v_today - 2 and v_today + 32");
     const zoneDay = "c.deadline between private.local_day(c.time_zone, pg_catalog.now()) and private.local_day(c.time_zone, pg_catalog.now()) + 30";
     const indexCond = async (where) => {
@@ -159,7 +158,10 @@ live("the readers of a case's deadlines, on the zone each deadline was set in", 
       return plan["Index Cond"];
     };
     // Only the (status, deadline) index is left to choose, inside this rolled-back transaction.
+    // The (user_id, status, updated_at) one can also serve a status filter, and wins on a table
+    // earlier tests filled and rolled back once an ANALYZE has found it empty (#8477).
     await q("drop index public.member_cases_dashboard_open_idx");
+    await q("drop index public.member_cases_user_status_idx");
     await q("set local enable_seqscan = off");
     await q("set local enable_bitmapscan = off");
     // The row's own zone alone bounds nothing on the index; the constant range does.
@@ -170,8 +172,9 @@ live("the readers of a case's deadlines, on the zone each deadline was set in", 
   it("keeps a practice action recorded before the zone was stored undoable", async () => {
     const caseId = await memberCase(w.member);
     const step = await stepDeadline(caseId, "2026-12-05T12:00:00Z");
-    // What the fingerprint was before this migration: the row had no zone.
-    const before = await one(`select (pg_catalog.to_jsonb(d) - 'time_zone') - array['updated_at', 'reminder_sent_at', 'reminder_disposition']::text[] v
+    // What the fingerprint was before this migration: the row had no zone, and no
+    // key of the save that made it either (20261221067266).
+    const before = await one(`select (pg_catalog.to_jsonb(d) - 'time_zone' - 'save_operation_id') - array['updated_at', 'reminder_sent_at', 'reminder_disposition']::text[] v
       from public.casework_deadlines d where d.id = $1`, [step]);
     expect(await one("select private.learning_casework_row_state('casework_deadlines', $1) v", [step])).toEqual(before);
   });
@@ -220,7 +223,7 @@ live("the readers of a case's deadlines, on the zone each deadline was set in", 
   });
 
   it("checks a member's own intake dates on the member's group", async () => {
-    await at(INSTANT, ["public.open_member_case(uuid,text,text,text,date,text,date,text,text,boolean)", "public.create_member_case(text,date,text,text)"]);
+    await at(INSTANT, ["private.open_member_case_once(uuid,text,text,text,date,text,date,text,text,boolean,text,text)", "public.create_member_case(text,date,text,text)"]);
     const open = (incident) => as(w.eastMember, "select public.open_member_case(null, 'Fictional schedule question', 'Other', '', null, null, $1::date, null, null, true) data", [incident]);
     // Tomorrow in Kiritimati is December 3, while New York is still on December 1.
     expect((await open("2026-12-03")).code).toBeUndefined();

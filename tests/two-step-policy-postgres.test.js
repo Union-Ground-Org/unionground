@@ -83,6 +83,14 @@ describe.skipIf(!postgresBin)("organization two-step policy in PostgreSQL", () =
     const constraintStart = taxonomy.indexOf("alter table public.organization_audit_events\n  add constraint organization_audit_events_metadata_keys");
     await db.client.query(taxonomy.slice(constraintStart, taxonomy.indexOf(";", constraintStart) + 1));
     await db.client.query(migration);
+    // #9687 unit 2 restates both policy setters on the staff resolver, which is
+    // the profile chapter's organization whenever there is one; install the
+    // newest bodies so the contract needles below read what is deployed.
+    await db.client.query("create function private.current_mobile_staff_organization() returns uuid language sql stable security definer as $$ select private.current_member_organization() $$");
+    const chapterlessAdmin = loadMigrationSql("chapterless_org_admin_reaches_organization_functions");
+    for (const setter of ["public.set_member_mfa_policy", "public.set_staff_mfa_policy"]) {
+      await db.client.query(fnBody(chapterlessAdmin, setter));
+    }
     // Isolated proof table exercises the real restrictive predicate as the
     // authenticated role; no table/RPC assertions run as the schema owner.
     await db.client.query(`

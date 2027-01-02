@@ -34,7 +34,7 @@ describe("public Compass AI provider disclosure", () => {
     expect(screen.getByText(/Do not enter passwords, Social Security numbers, medical details, or coworker lists/)).toBeInTheDocument();
   });
 
-  it("ships the complete disclosure in Spanish and links it from legal navigation", () => {
+  it("ships the complete disclosure in Spanish and links it from the site footer", () => {
     wrap(<LegalView page="aiDisclosure" />, "es");
     expect(screen.getByRole("heading", { name: "Cómo usa la IA la Guía" })).toBeInTheDocument();
     expect(screen.getByText(/En esta vista previa no hay ningún proveedor de IA configurado para Union Ground/)).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe("public Compass AI provider disclosure", () => {
     expect(screen.getByText(/Tampoco hay ningún proveedor de IA de respaldo configurado/)).toBeInTheDocument();
     expect(screen.getByText(/No da conclusiones legales/)).toBeInTheDocument();
     expect(screen.getByText(/No escribas contraseñas, números de Seguro Social/)).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Cómo usa la IA la Guía" }).map((link) => link.getAttribute("href"))).toContain("/ai-disclosure");
+    expect(screen.getAllByRole("link", { name: "Divulgación del asistente de IA" }).map((link) => link.getAttribute("href"))).toContain("/ai-disclosure");
   });
 
   it("carries no retired vendor claim in either locale", () => {

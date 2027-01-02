@@ -8,7 +8,7 @@
 .qsg-banner__copy p { margin: 0; color: var(--foreground); }
 .qsg-banner__copy p + p { margin-top: 4px; color: var(--muted-foreground); }
 .qsg-banner__title { font-weight: 800; }
-.qsg-banner__cta { min-height: 48px; padding: 0 18px; border: 1px solid var(--green); border-radius: 12px; background: var(--green); color: var(--primary-foreground); font: inherit; font-weight: 800; cursor: pointer; }
+.qsg-banner__cta { min-height: 48px; padding: 0 18px; border: 1px solid var(--green); border-radius: 12px; background: var(--green-fill); color: var(--primary-foreground); font: inherit; font-weight: 800; cursor: pointer; }
 .qsg-banner__cta:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
 /* REQ-UG-QUARTERLY-SURVEY-GATE-SERVER-ENFORCED-20261002: the locked page is
    not rendered at all; the banner explains why, and a failed check offers a
@@ -17,5 +17,11 @@
 .qsg-banner__retry { min-height: 48px; padding: 0 18px; border: 1px solid var(--green); border-radius: 12px; background: transparent; color: var(--foreground); font: inherit; font-weight: 800; cursor: pointer; }
 .qsg-banner__retry:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
 .qsg-checking { margin: 12px 16px 0; color: var(--muted-foreground); }
+.qsg-page-header { margin: var(--sg-space-s12) var(--sg-space-s16) 0; }
 .qsg-content { min-width: 0; }
 .workspace-pages > .qsg-content > .screen { min-height: 0; }
+
+/* While a page waits on the quarterly survey, its title starts on
+   its rule's left edge (and the banner's), with a 14px gap above the rule, not
+   28px in from the rule with its descenders on the line. */
+.phead.qsg-page-header { padding: 0 0 14px; }

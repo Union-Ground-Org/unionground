@@ -14,6 +14,7 @@ import { isSampleSupabaseProject } from "../../src/lib/sampleBackend.js";
 import { requestHostname } from "./http.js";
 import { isPlaceholderSecret } from "./secretStrength.js";
 import { brandText } from "./brand.js";
+import { languageForCopy, languageOrDefault } from "./languageCopy.js";
 
 export const TOKEN_TTL_SECONDS = 30 * 60;
 export { NEW_PASSWORD_MIN as PASSWORD_MIN, NEW_PASSWORD_MAX as PASSWORD_MAX } from "../../src/lib/passwordPolicy.js";
@@ -55,8 +56,7 @@ export function scopeHash(keys, kind, value) {
 }
 
 // `s` is the state the person said they live in and `a` is when they
-// confirmed, on the signup form, the age rule that state selects (owner
-// decision of October 16, 2026: 18 or older in the app-store age-law states,
+// confirmed, on the signup form, the age rule that state selects (18 or older in the app-store age-law states,
 // the D-03 B band elsewhere). The sealed token carries both to the account
 // creation, which records them.
 export function mintSignupToken(keys, { email, locale, termsVersion, residenceState }, nowMs = Date.now()) {
@@ -65,7 +65,7 @@ export function mintSignupToken(keys, { email, locale, termsVersion, residenceSt
   const payload = JSON.stringify({
     e: email,
     x: Math.floor(nowMs / 1000) + TOKEN_TTL_SECONDS,
-    l: locale === "es" ? "es" : "en",
+    l: languageOrDefault(locale),
     t: String(termsVersion || ""),
     s: String(residenceState || ""),
     a: Math.floor(nowMs / 1000),
@@ -98,7 +98,7 @@ export function readSignupToken(keys, token, nowMs = Date.now()) {
     if (!ageRule) return null;
     return {
       email,
-      locale: payload.l === "es" ? "es" : "en",
+      locale: languageOrDefault(payload.l),
       termsVersion: String(payload.t || ""),
       residenceState: payload.s,
       ageRule,
@@ -183,7 +183,7 @@ function escapeHtml(value) {
 // person has no organization yet and the platform must not attach any existing
 // organization's name to a stranger's account.
 export function confirmationEmail(locale, link) {
-  const lang = locale === "es" ? "es" : "en";
+  const lang = languageForCopy(COPY, locale);
   const copy = brandText(COPY[lang]);
   const safeLink = escapeHtml(link);
   return {

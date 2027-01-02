@@ -2,8 +2,12 @@
 .automation-pages *, .automation-pages *::before, .automation-pages *::after { box-sizing: border-box; }
 .automation-pages .xus-field, .automation-pages .xus-input, .automation-pages .xus-btn { min-width: 0; max-width: 100%; }
 .automation-pages .xus-btn { white-space: normal; overflow-wrap: anywhere; }
+/* A
+   held "Draft this" was the same grey as an enabled one, faded. It is the one
+   disabled state: quiet fill, lighter but readable label, soft line. */
+.automation-pages .xus-btn:disabled { opacity: 1; border-color: var(--sg-light-line); background: var(--muted); color: var(--sg-light-placeholder); cursor: not-allowed; }
 .automation-pages .xus-input { width: 100%; }
-.automation-pages p { max-width: 72ch; }
+.automation-pages :is(p, div:where([data-spoken])) { max-width: 72ch; }
 .automation-pages .xus-btn, .automation-pages input, .automation-pages select { min-height: 44px; }
 .automation-pages .xus-btn:disabled { opacity: 1; color: var(--muted-foreground); background: var(--muted); cursor: not-allowed; }
 .automation-pages a { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
@@ -11,7 +15,7 @@
 .automation-pages a:focus-visible, .automation-pages button:focus-visible, .automation-pages summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 .automation-pages__masthead { display: grid; gap: 6px; padding: 20px 20px 12px; }
 .automation-pages__masthead h1, .automation-pages__masthead p { margin: 0; }
-.automation-pages__masthead h1 { font-family: var(--sg-font-family-display); font-weight: var(--sg-font-weight-extrabold); color: var(--ink); font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.05; letter-spacing: -.03em; }
+.automation-pages__masthead h1 { font-family: var(--sg-font-family-display); font-weight: var(--sg-font-weight-extrabold); color: var(--ink); font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.05; letter-spacing: var(--ug-fern-tight-tracking, -.03em); }
 .automation-pages__nav { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 12px 20px; border-block: 1px solid var(--border); }
 .automation-pages__nav a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 .automation-pages__nav a[aria-current="page"] { font-weight: 700; color: var(--foreground); text-decoration-thickness: 3px; }
@@ -59,6 +63,11 @@
 .automation-discover__compass .automation-pages__summary, .automation-discover__compass > .automation-pages__error { grid-column: 1 / -1; }
 .automation-discover__opportunities { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 12px; padding: 0; margin: 0; list-style: none; }
 .automation-discover__opportunities li { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
+/* The cards of a row are one height, and each card's
+   action sits at its foot, so a card whose count fits on one line no longer
+   lifts its "Draft this" button above its neighbour's. */
+.automation-discover__opportunities > li { display: flex; flex-direction: column; }
+.automation-discover__opportunities > li > :last-child { margin-top: auto; }
 .automation-discover__opportunities h4, .automation-discover__opportunities p { margin: 0; }
 .automation-review { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--border); border-radius: 10px; }
 .automation-review__heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 12px; }
@@ -90,3 +99,10 @@
   .automation-pages .xus-btnrow { gap: 8px; flex-wrap: wrap; }
   .automation-pages .xus-btnrow .xus-btn { flex: 1 1 130px; white-space: normal; }
 }
+
+/* An automation page's heading, facts and notes keep
+   only the page's own 20px gap, without browser margins stacked on top. */
+.automation-pages__body > :is(h2, p, div:where([data-spoken]), dl) { margin: 0; }
+/* area 3: the builder's Continue states its reason on its own line under the row. */
+.automation-pages__builder .xus-btnrow { flex-wrap: wrap; }
+.automation-pages__builder .xus-btnrow > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; }

@@ -119,13 +119,24 @@ databaseIt("enforces the reset logout matrix and tenant-first event access in th
       ids.adminSession, ids.targetOldSession, ids.memberSession,
       ids.admin, ids.target, ids.member,
     ]);
+    const setupTime = "2026-01-12T08:30:00.123456Z";
     await client.query(`
       insert into auth.mfa_factors
         (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
       values
-        ($1, $3, 'admin-proof-totp', 'totp', 'verified', now(), now()),
+        ($1, $3, 'admin-proof-totp', 'totp', 'verified', $5::timestamptz, now()),
         ($2, $4, 'target-proof-totp', 'totp', 'verified', now(), now())
-    `, [ids.adminFactor, ids.targetFactor, ids.admin, ids.target]);
+    `, [ids.adminFactor, ids.targetFactor, ids.admin, ids.target, setupTime]);
+
+    // #10227: a later challenge updates the factor row, not its setup date.
+    await asRole(client, "authenticated", claims(ids.admin, ids.adminSession));
+    const rosterDate = await client.query(`
+      select staff."totpVerified", staff."verifiedAt" = $2::timestamptz as "showsSetupTime"
+      from pg_catalog.jsonb_to_recordset(public.get_admin_mfa_status()->'staff')
+        as staff("userId" uuid, "totpVerified" boolean, "verifiedAt" timestamptz)
+      where staff."userId" = $1::uuid
+    `, [ids.admin, setupTime]);
+    expect(rosterDate.rows).toEqual([{ totpVerified: true, showsSetupTime: true }]);
 
     // The claims object is deliberately reused for all three provider outcomes:
     // a signed pre-reset access token does not change when GoTrue logout

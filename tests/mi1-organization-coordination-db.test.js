@@ -1,13 +1,20 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
-const runLive = process.env.RUN_LOCAL_DB_TESTS === "1";
-const migration = (name) => readFileSync(new URL(`../supabase/migrations/${name}.sql`, import.meta.url), "utf8");
-const migrationWithinProofTransaction = (name) => migration(name)
-  .replace(/^\s*begin;\s*/i, "")
-  .replace(/\s*commit;\s*$/i, "");
+// A required database proof (scripts/run-required-db-proofs.mjs plans it):
+// it runs whenever the proof runner hands it a disposable database, and the
+// URL is refused unless it is one.
+const runLive = Boolean(process.env.SUPABASE_DB_URL);
+// Ledger 1651 (shared red test #8477): the file used to replay August and
+// September migration text over today's schema (one replay ran every time and
+// put an old function back) and to borrow the agency chapters 'coord-proof-chapter-a' and 'coord-proof-chapter-b',
+// which migration 20261018060300 retired, so its setup failed on
+// member_profiles' chapter foreign key. It now runs against the schema as it
+// is, with its own two chapters.
+const CHAPTER_A = "coord-proof-chapter-a";
+const CHAPTER_B = "coord-proof-chapter-b";
 const IDS = {
   orgA: "50905300-0000-4000-8000-000000000001",
   orgB: "50905300-0000-4000-8000-000000000002",
@@ -48,44 +55,9 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
   }
 
   beforeAll(async () => {
-    client = new pg.Client({ connectionString: process.env.SUPABASE_DB_URL, ssl: false, application_name: "mi1-coordination-test" });
+    client = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), ssl: false, application_name: "mi1-coordination-test" });
     await client.connect();
     await client.query("begin");
-    const installed = await client.query(
-      "select to_regprocedure('public.list_organization_coordination_records(timestamp with time zone,uuid,integer)') is not null installed",
-    );
-    if (!installed.rows[0].installed) {
-      await client.query(migration("20260828231000_mi1_organization_coordination"));
-      await client.query(migration("20260828232000_mi1_organization_coordination_workflows"));
-      await client.query(migration("20260828233000_mi1_coordination_decisions_public_microsites"));
-      await client.query(migration("20260828234000_mi1_coordination_pagination_demo_seed"));
-    }
-    const hardened = await client.query(
-      "select to_regprocedure('public.get_organization_coordination_export_payload(uuid)') is not null installed",
-    );
-    if (!hardened.rows[0].installed) {
-      await client.query(migration("20260828235000_mi1_organization_coordination_hardening"));
-    }
-    await client.query(migrationWithinProofTransaction(
-      "20260921221000_organization_coordination_caller_completion_projection",
-    ));
-    const lifecycleReview = await client.query(
-      "select to_regclass('private.account_lifecycle_trigger_review') is not null installed",
-    );
-    const microsite = await client.query(
-      `select to_regprocedure('public.get_public_chapter_microsite(text,text)') is not null installed,
-              case when to_regprocedure('public.get_public_chapter_microsite(text,text)') is not null
-                then pg_get_functiondef(to_regprocedure('public.get_public_chapter_microsite(text,text)'))
-                else '' end body`,
-    );
-    if (!lifecycleReview.rows[0].installed
-      && !microsite.rows[0].body.includes("document.visibility = 'chapter'")) {
-      throw new Error("MI1 microsite live proof requires the account-lifecycle manifest before applying 20260909170500");
-    }
-    if (lifecycleReview.rows[0].installed
-      && !microsite.rows[0].body.includes("document.visibility = 'chapter'")) {
-      await client.query(migrationWithinProofTransaction("20260909170500_public_microsite_document_visibility"));
-    }
     await client.query(
       `insert into auth.users (id, email) values
        ($1, 'coord-staff-a@example.test'), ($2, 'coord-member-a@example.test'),
@@ -98,23 +70,22 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
        ($2, 'coord-org-b', 'Coordination Org B', $4)`,
       [IDS.orgA, IDS.orgB, IDS.staffA, IDS.staffB],
     );
-    // Transaction-only fixture disposition for quarantined legacy chapters.
-    // Production setup uses the bootstrap/admin RPCs; this never commits.
-    await client.query("set local session_replication_role = replica");
-    await client.query("update public.chapters set organization_id = $1 where id = 'wor'", [IDS.orgA]);
-    await client.query("update public.chapters set organization_id = $1 where id = 'bos'", [IDS.orgB]);
-    await client.query("set local session_replication_role = origin");
+    await client.query(
+      `insert into public.chapters (id, name, slug, is_default, order_index, organization_id) values
+       ($1, 'Coordination Proof A', $1, false, 9961, $3), ($2, 'Coordination Proof B', $2, false, 9962, $4)`,
+      [CHAPTER_A, CHAPTER_B, IDS.orgA, IDS.orgB],
+    );
     await client.query(
       `update public.member_profiles set chapter_id = fixture.chapter_id
-       from (values ($1::uuid, 'wor'::text), ($2::uuid, 'wor'::text),
-                    ($3::uuid, 'bos'::text), ($4::uuid, 'bos'::text)) fixture(id, chapter_id)
+       from (values ($1::uuid, 'coord-proof-chapter-a'::text), ($2::uuid, 'coord-proof-chapter-a'::text),
+                    ($3::uuid, 'coord-proof-chapter-b'::text), ($4::uuid, 'coord-proof-chapter-b'::text)) fixture(id, chapter_id)
        where member_profiles.id = fixture.id`,
       [IDS.staffA, IDS.memberA, IDS.staffB, IDS.memberB],
     );
     await client.query(
       `insert into public.member_chapter_memberships (user_id, chapter_id, status, pinned, last_selected_at)
-       values ($1, 'wor', 'active', true, now()), ($2, 'wor', 'active', true, now()),
-              ($3, 'bos', 'active', true, now()), ($4, 'bos', 'active', true, now())
+       values ($1, 'coord-proof-chapter-a', 'active', true, now()), ($2, 'coord-proof-chapter-a', 'active', true, now()),
+              ($3, 'coord-proof-chapter-b', 'active', true, now()), ($4, 'coord-proof-chapter-b', 'active', true, now())
        on conflict (user_id, chapter_id) do update set status = 'active', revoked_at = null, last_selected_at = now()`,
       [IDS.staffA, IDS.memberA, IDS.staffB, IDS.memberB],
     );
@@ -129,8 +100,8 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
               ($2,$4,'admin',$4),($2,$4,'coordinator',$4)`,
       [IDS.orgA, IDS.orgB, IDS.staffA, IDS.staffB],
     );
-    // A partner must be one the caller can already see (#8365,
-    // an owner decision): organization B is listed in the network directory.
+    // A partner must be one the caller can already see (#8365):
+    // organization B is listed in the network directory.
     await client.query(
       "insert into public.organization_network_directory_profiles (organization_id, display_name, visibility, contact_mode) values ($1, 'MI1 partner', 'directory', 'disabled')",
       [IDS.orgB],
@@ -269,10 +240,169 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
       [IDS.orgB],
     );
     expect(accepted.rows[0].result).toMatchObject({ saved: true, parentOrganizationId: IDS.orgB });
+    expect(typeof accepted.rows[0].result.updatedAt).toBe("string");
     const events = await callAs(IDS.staffA, "select public.list_organization_network_access_events(50) result");
     expect(events.rows[0].result).toEqual(expect.arrayContaining([
       expect.objectContaining({ actorOrganizationId: IDS.orgB, subjectOrganizationId: IDS.orgA }),
     ]));
+  });
+
+  it("refuses a stale network profile save from an older version while keeping first-create and lost-answer retries working (#16269)", async () => {
+    const orgC = "50905300-0000-4000-8000-000000000003";
+    const chapterC = "coord-proof-chapter-c";
+    const staffC1 = "50905300-0000-4000-8000-000000000203";
+    const staffC2 = "50905300-0000-4000-8000-000000000204";
+    const sessionC1 = "50905300-0000-4000-8000-000000000305";
+    const sessionC2 = "50905300-0000-4000-8000-000000000306";
+    await client.query("savepoint network_profile_version_proof");
+    try {
+      await client.query(
+        "insert into auth.users (id, email) values ($1, 'coord-staff-c1@example.test'), ($2, 'coord-staff-c2@example.test')",
+        [staffC1, staffC2],
+      );
+      await client.query(
+        "insert into public.organizations (id, slug, name, created_by) values ($1, 'coord-org-c', 'Coordination Org C', $2)",
+        [orgC, staffC1],
+      );
+      await client.query(
+        "insert into public.chapters (id, name, slug, is_default, order_index, organization_id) values ($1, 'Coordination Proof C', $1, false, 9963, $2)",
+        [chapterC, orgC],
+      );
+      await client.query("update public.member_profiles set chapter_id = $3 where id in ($1, $2)", [staffC1, staffC2, chapterC]);
+      await client.query(
+        "insert into public.member_chapter_memberships (user_id, chapter_id, status, pinned, last_selected_at) values ($1, $3, 'active', true, now()), ($2, $3, 'active', true, now()) on conflict (user_id, chapter_id) do update set status = 'active', revoked_at = null",
+        [staffC1, staffC2, chapterC],
+      );
+      await client.query(
+        "insert into public.organization_memberships (organization_id, user_id, status) values ($1, $2, 'active'), ($1, $3, 'active') on conflict do nothing",
+        [orgC, staffC1, staffC2],
+      );
+      await client.query(
+        "insert into public.organization_role_grants (organization_id, user_id, role, granted_by) values ($1, $2, 'admin', $2), ($1, $3, 'admin', $2) on conflict do nothing",
+        [orgC, staffC1, staffC2],
+      );
+      await client.query(
+        "insert into auth.sessions (id, user_id, aal, created_at, updated_at) values ($1, $2, 'aal2', now(), now()), ($3, $4, 'aal2', now(), now())",
+        [sessionC1, staffC1, sessionC2, staffC2],
+      );
+      await client.query(
+        "insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at) values (gen_random_uuid(), $1, 'totp', 'verified', now(), now()), (gen_random_uuid(), $2, 'totp', 'verified', now(), now())",
+        [staffC1, staffC2],
+      );
+      async function callStaff(userId, sessionId, sql, values = []) {
+        await client.query("savepoint coordination_probe_c");
+        try {
+          await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userId, role: "authenticated", session_id: sessionId, aal: "aal2" })]);
+          await client.query("set local role authenticated");
+          const result = await client.query(sql, values);
+          await client.query("reset role");
+          await client.query("release savepoint coordination_probe_c");
+          return { code: "", rows: result.rows };
+        } catch (error) {
+          await client.query("rollback to savepoint coordination_probe_c");
+          return { code: error.code || "?", message: error.message || "", rows: [] };
+        }
+      }
+
+      // Sending a non-null version when no profile exists yet is refused.
+      const missingMismatch = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile('Org C network', 'Initial', 'private', 'disabled', null, $1) result",
+        ["2026-12-24T00:00:00Z"],
+      );
+      expect(missingMismatch).toMatchObject({ code: "23000", message: "network profile changed since load" });
+
+      // A first profile can still be created with no expected version.
+      const first = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile('Org C network', 'Initial summary', 'private', 'disabled', null, null) result",
+      );
+      expect(first.code).toBe("");
+      const v1 = first.rows[0].result.updatedAt;
+      expect(typeof v1).toBe("string");
+
+      // Retrying the first create after a lost answer succeeds for the same caller.
+      const retryCreate = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile(' Org C network ', 'Initial summary', 'private', 'disabled', null, null) result",
+      );
+      expect(retryCreate.code).toBe("");
+      expect(retryCreate.rows[0].result).toMatchObject({ saved: true, updatedAt: v1 });
+
+      // A colleague submitting a create race (null expected version) against an existing row is refused.
+      const colleagueNull = await callStaff(
+        staffC2, sessionC2,
+        "select public.upsert_organization_network_profile('Org C network', 'Initial summary', 'private', 'disabled', null, null) result",
+      );
+      expect(colleagueNull).toMatchObject({ code: "23000", message: "network profile changed since load" });
+
+      // Two saves from the same version v1: the first succeeds and advances updated_at;
+      // the second from v1 is refused and leaves the first save's values intact.
+      const update1 = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile('Org C updated', 'First edit', 'partners', 'coordinator_routed', null, $1) result",
+        [v1],
+      );
+      expect(update1.code).toBe("");
+      const v2 = update1.rows[0].result.updatedAt;
+      expect(v2).not.toBe(v1);
+
+      const staleSecond = await callStaff(
+        staffC2, sessionC2,
+        "select public.upsert_organization_network_profile('Org C colleague', 'Second edit', 'directory', 'disabled', null, $1) result",
+        [v1],
+      );
+      expect(staleSecond).toMatchObject({ code: "23000", message: "network profile changed since load" });
+
+      // Even the same caller with different values from the old version v1 is refused.
+      const staleSameCaller = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile('Org C different', 'Other edit', 'partners', 'coordinator_routed', null, $1) result",
+        [v1],
+      );
+      expect(staleSameCaller).toMatchObject({ code: "23000", message: "network profile changed since load" });
+
+      // Retrying update1 after a lost answer (same caller, exact same values, still sending v1) succeeds.
+      const retryUpdate = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile(' Org C updated ', 'First edit', 'partners', 'coordinator_routed', null, $1) result",
+        [v1],
+      );
+      expect(retryUpdate.code).toBe("");
+      expect(retryUpdate.rows[0].result).toMatchObject({ saved: true, updatedAt: v2 });
+
+      // Stored row kept update1's exact values.
+      const storedAfterRefusals = await client.query(
+        "select display_name, summary, visibility, contact_mode, updated_at from public.organization_network_directory_profiles where organization_id = $1",
+        [orgC],
+      );
+      expect(storedAfterRefusals.rows[0]).toMatchObject({
+        display_name: "Org C updated",
+        summary: "First edit",
+        visibility: "partners",
+        contact_mode: "coordinator_routed",
+      });
+
+      // Saving from the refreshed version v2 succeeds; then retrying update1 from v1 is now refused
+      // because a colleague changed the profile after the lost save.
+      const colleagueUpdate = await callStaff(
+        staffC2, sessionC2,
+        "select public.upsert_organization_network_profile('Org C colleague', 'Merged edit', 'directory', 'disabled', null, $1) result",
+        [v2],
+      );
+      expect(colleagueUpdate.code).toBe("");
+      const v3 = colleagueUpdate.rows[0].result.updatedAt;
+      expect(v3).not.toBe(v2);
+
+      const lateRetryAfterColleague = await callStaff(
+        staffC1, sessionC1,
+        "select public.upsert_organization_network_profile('Org C updated', 'First edit', 'partners', 'coordinator_routed', null, $1) result",
+        [v1],
+      );
+      expect(lateRetryAfterColleague).toMatchObject({ code: "23000", message: "network profile changed since load" });
+    } finally {
+      await client.query("rollback to savepoint network_profile_version_proof");
+    }
   });
 
   it("executes only exact reviewed merger mappings and leaves both tenants intact", async () => {
@@ -324,31 +454,31 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
       `insert into public.public_site_records (
         id, kind, title_en, title_es, body_en, body_es, region_en, region_es,
         is_published, published_at, created_by, organization_id
-      ) values ('wor','chapter','Worcester chapter','Capítulo Worcester',
+      ) values ('coord-proof-chapter-a','chapter','Harborview chapter','Capítulo Harborview',
         'Public chapter information.','Información pública del capítulo.',
-        'Worcester','Worcester',true,now(),$1,$2)`,
+        'Harborview','Harborview',true,now(),$1,$2)`,
       [IDS.staffA, IDS.orgA],
     );
-    expect((await callAs(IDS.staffA, "select public.upsert_public_chapter_microsite_section('wor','member-help','Member help','Ayuda para miembros','Published help.','Ayuda publicada.',0,true)")).code).toBe("");
-    expect((await callAs(IDS.staffA, "select public.upsert_public_chapter_microsite_page('wor','member-help','office-hours','Office hours','Horario de oficina','Weekly office hours.','Horario semanal.',0,true)")).code).toBe("");
+    expect((await callAs(IDS.staffA, "select public.upsert_public_chapter_microsite_section('coord-proof-chapter-a','member-help','Member help','Ayuda para miembros','Published help.','Ayuda publicada.',0,true)")).code).toBe("");
+    expect((await callAs(IDS.staffA, "select public.upsert_public_chapter_microsite_page('coord-proof-chapter-a','member-help','office-hours','Office hours','Horario de oficina','Weekly office hours.','Horario semanal.',0,true)")).code).toBe("");
     const document = await client.query(
       `insert into public.chapter_documents (
         chapter_id, title, document_type, summary, body, source_url,
         visibility, status, created_by, published_at
-      ) values ('wor','Office-hours guide','other','Public scheduling guide','Internal body is not projected.',
+      ) values ('coord-proof-chapter-a','Office-hours guide','other','Public scheduling guide','Internal body is not projected.',
         'https://example.test/office-hours.pdf','chapter','published',$1,now()) returning id`,
       [IDS.staffA],
     );
     const documentId = document.rows[0].id;
-    const attachment = await callAs(IDS.staffA, "select public.attach_public_chapter_page_document('wor','member-help','office-hours',$1,'Download the office-hours guide') result", [documentId]);
+    const attachment = await callAs(IDS.staffA, "select public.attach_public_chapter_page_document('coord-proof-chapter-a','member-help','office-hours',$1,'Download the office-hours guide') result", [documentId]);
     expect(attachment, attachment.message).toMatchObject({ code: "" });
-    const publicPage = await client.query("select public.get_public_chapter_microsite('wor','en') result");
+    const publicPage = await client.query("select public.get_public_chapter_microsite('coord-proof-chapter-a','en') result");
     const projected = publicPage.rows[0].result.sections[0].pages[0].attachments[0];
     expect(projected).toMatchObject({ label: "Download the office-hours guide", sourceUrl: "https://example.test/office-hours.pdf" });
     expect(projected).not.toHaveProperty("body");
-    const takeover = await callAs(IDS.staffA, "select public.take_over_public_chapter_page('wor','member-help','office-hours','Operational ownership changed',$1) result", [crypto.randomUUID()]);
-    expect(takeover.rows[0].result).toMatchObject({ takenOver: true, chapterCode: "wor", pageSlug: "office-hours" });
-    const audit = await client.query("select count(*)::integer count from public.public_chapter_page_takeovers where chapter_code = 'wor' and page_slug = 'office-hours'");
+    const takeover = await callAs(IDS.staffA, "select public.take_over_public_chapter_page('coord-proof-chapter-a','member-help','office-hours','Operational ownership changed',$1) result", [crypto.randomUUID()]);
+    expect(takeover.rows[0].result).toMatchObject({ takenOver: true, chapterCode: CHAPTER_A, pageSlug: "office-hours" });
+    const audit = await client.query("select count(*)::integer count from public.public_chapter_page_takeovers where chapter_code = 'coord-proof-chapter-a' and page_slug = 'office-hours'");
     expect(audit.rows[0].count).toBe(1);
   });
 
@@ -358,13 +488,13 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
       `insert into public.chapter_documents (
         chapter_id, title, document_type, summary, body, source_url,
         visibility, status, created_by, published_at
-      ) values ('wor','Staff-only coordination memo','other','Staff-only summary','Staff-only body',
+      ) values ('coord-proof-chapter-a','Staff-only coordination memo','other','Staff-only summary','Staff-only body',
         'https://example.test/staff-only.pdf','staff','published',$1,now()) returning id`,
       [IDS.staffA],
     );
     const attachment = await callAs(
       IDS.staffA,
-      "select public.attach_public_chapter_page_document('wor','member-help','office-hours',$1,'Do not publish') result",
+      "select public.attach_public_chapter_page_document('coord-proof-chapter-a','member-help','office-hours',$1,'Do not publish') result",
       [document.rows[0].id],
       false,
     );
@@ -378,13 +508,13 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
       `insert into public.chapter_documents (
         chapter_id, title, document_type, summary, body, source_url,
         visibility, status, created_by, published_at
-      ) values ('wor','Visibility transition memo','other','Transition summary','Transition body',
+      ) values ('coord-proof-chapter-a','Visibility transition memo','other','Transition summary','Transition body',
         'https://example.test/transition.pdf','chapter','published',$1,now()) returning id`,
       [IDS.staffA],
     );
     const attached = await callAs(
       IDS.staffA,
-      "select public.attach_public_chapter_page_document('wor','member-help','office-hours',$1,'Transition memo') result",
+      "select public.attach_public_chapter_page_document('coord-proof-chapter-a','member-help','office-hours',$1,'Transition memo') result",
       [document.rows[0].id],
     );
     expect(attached.code).toBe("");
@@ -392,7 +522,7 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
 
     await client.query("select set_config('request.jwt.claims', null, true)");
     await client.query("set local role anon");
-    const publicPage = await client.query("select public.get_public_chapter_microsite('wor','en') result");
+    const publicPage = await client.query("select public.get_public_chapter_microsite('coord-proof-chapter-a','en') result");
     await client.query("reset role");
 
     const attachments = publicPage.rows[0].result.sections[0].pages[0].attachments;
@@ -406,10 +536,10 @@ describe.skipIf(!runLive)("MI1 organization coordination live database behavior"
     ]));
 
     await client.query("reset role");
-    await client.query("update public.chapter_documents set visibility = 'staff' where chapter_id = 'wor' and title = 'Office-hours guide'");
+    await client.query("update public.chapter_documents set visibility = 'staff' where chapter_id = 'coord-proof-chapter-a' and title = 'Office-hours guide'");
     await client.query("select set_config('request.jwt.claims', null, true)");
     await client.query("set local role anon");
-    const emptyPage = await client.query("select public.get_public_chapter_microsite('wor','en') result");
+    const emptyPage = await client.query("select public.get_public_chapter_microsite('coord-proof-chapter-a','en') result");
     await client.query("reset role");
 
     expect(emptyPage.rows[0].result).toMatchObject({ sections: expect.any(Array) });

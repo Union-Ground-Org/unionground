@@ -6,9 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
 
 import * as failure from '../services/signOutFailure';
-import { mfaRecoveryMessage, redeemMfaRecoveryCode } from '../lib/mfaRecovery';
+import { mfaRecoveryCodeAccepted, mfaRecoveryMessage, redeemMfaRecoveryCode } from '../lib/mfaRecovery';
 import { nativeCatalogLabel } from '../lib/nativeUiCopy';
 import { prepareMySignOut } from '../services/sessionSignOut';
+import { SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS, startSignOutLimit } from '../services/signOutLimit';
 
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));
 import { createAccountLocalTeardown, ACCOUNT_CLEANUP_MESSAGE } from '../services/accountLocalTeardown';
@@ -17,6 +18,7 @@ import { createNativeAuthGate } from '../lib/nativeAuthGate';
 import { recordLifecycleEvent } from '../services/lifecycleDiagnostics';
 import { shouldCoverOnAppState } from '../lib/appStatePrivacyCover';
 import { accessTokensShareSessionLineage, replacesAuthenticatedLineage, sessionIDFromAccessToken } from '../lib/sessionLineage';
+import { retireResumeDraftChapterSwitches } from '../lib/resumeDraftHolder';
 import { SESSION_UNAVAILABLE_ERROR, sessionUnavailableCopy } from '../lib/sessionUnavailableCopy';
 import { createResumeRefreshProvenance, createSignInCompletion, SESSION_NOT_CONFIRMED_NOTICE, SIGN_IN_DID_NOT_COMPLETE_NOTICE } from '../lib/signInCompletion';
 import type { MfaRecoveryAttempt } from './AppProvider';
@@ -109,7 +111,7 @@ function extract(pattern: RegExp, binding: string, name: string): string {
 }
 
 const signOutSource = extract(
-  /const signOut = useCallback\((async[\s\S]*?), \[mode, session, sessionResumeGuard, sessionSignOutAttempts, setSession\]\);/,
+  /const signOut = useCallback\((async[\s\S]*?), \[mode, session, finishMfaRecovery, sessionResumeGuard, sessionSignOutAttempts, setSession\]\);/,
   'extractedSignOut', 'sign-out callback',
 );
 const wrapperSource = extract(
@@ -144,13 +146,13 @@ type Options = {
   // sign-out can be pressed while that check is still in flight.
   holdFirstRefresh?: (release: () => void) => void;
   // An auth event during an active resume reports it interrupted, as the
-  // provider's coordinator does ( round 1).
+  // provider's coordinator does.
   observeInterrupts?: boolean;
   // Gives the session the identity fields the provider's observed identity
-  // carries, so a lineage lookup can match it ( round 2).
+  // carries, so a lineage lookup can match it.
   lineage?: boolean;
   // Holds the real resume's first user lookup until the case settles it,
-  // which then answers as Auth does for a session it has ended (round 3).
+  // which then answers as Auth does for a session it has ended.
   holdFirstUser?: (settle: () => void) => void;
   // The backend probe the real resume sends; without it the harness has no
   // backend URL and the resume treats the backend as reachable.
@@ -158,8 +160,8 @@ type Options = {
 };
 
 interface Context {
-  signOut: (input?: { scope?: string; silent?: boolean }) => Promise<void>;
-  serializedSignOut: (input?: { scope?: string; silent?: boolean }) => Promise<void>;
+  signOut: (input?: { scope?: string; silent?: boolean; showDeviceNotice?: boolean }) => Promise<void>;
+  serializedSignOut: (input?: { scope?: string; silent?: boolean; showDeviceNotice?: boolean }) => Promise<void>;
   onAppState: (next: string) => void;
   sessionTransition: { current: number };
   activeUserID: { current: string | null };
@@ -249,7 +251,7 @@ function build(options: Options = {}): Context {
     : { data: { serverCleanupComplete: true }, error: null, status: 200 }));
   const environment = {
     captureSessionWriter: (session: { user?: { id?: string } } | null) => stubSessionWriter(() => ({}), session?.user?.id ?? 'signed-out'),
-    ...failure,
+    ...failure, startSignOutLimit, SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS,
     purgeHomeWidgets: vi.fn(),
     signInCompletion: createSignInCompletion(), resumeRefreshProvenance: createResumeRefreshProvenance(), setSignInNotice: vi.fn(), revokedElsewhereSessionID: { current: null },
     ACCOUNT_CLEANUP_MESSAGE,
@@ -283,6 +285,7 @@ function build(options: Options = {}): Context {
     authIdentityFor: (nextSession: Session | null) => options.initialSession || !options.realResume
       ? nextSession && exactSessionIdentity(nextSession) : nextSession,
     accessTokensShareSessionLineage,
+    retireResumeDraftChapterSwitches,
     sessionSignOutAttempts: options.initialSession ? createSessionSignOutAttemptCoordinator() : {
       begin: () => ({}), finish: vi.fn(), identityIsCurrent: () => true, latestSessionFor: () => session,
       observe: () => ({ status: 'handle' }),
@@ -319,7 +322,7 @@ function build(options: Options = {}): Context {
     observedAppState: { current: 'active' },
     deletionReceipt: { current: false },
     backgroundedAt: { current: null as number | null },
-    shouldCoverOnAppState,
+    shouldCoverOnAppState, holdTextAskedFor: noop(),
     // The foreground half: a lock and unlock during a sign-out runs all of
     // this before it reaches the resume the sign-out must not lose.
     refreshLowDataSignals: vi.fn(async () => undefined),
@@ -441,7 +444,7 @@ function build(options: Options = {}): Context {
 }
 
 const GLOBAL_INCOMPLETE = failure.GLOBAL_SIGN_OUT_INCOMPLETE_MESSAGE;
-const SHARE_FAILURE = 'Union Ground could not prepare pending shared attachments for sign-out. You remain signed in; keep the app open and try again.';
+const SHARE_FAILURE = failure.SIGN_OUT_SHARED_FILES_ON_PHONE_MESSAGE;
 const signOutScopes: Array<'global' | 'local'> = ['global', 'local'];
 const resumeOutcomes: Array<'authenticated' | 'signedOut'> = ['authenticated', 'signedOut'];
 
@@ -705,7 +708,7 @@ describe('re-authentication tells its caller when a sign-out refused it', () => 
   it('reports the refusal without revalidating while a sign-out is in flight', async () => {
     // The card spends its once-per-account re-authentication on the answer, so
     // a refusal that reads as a completed attempt would quietly cost the
-    // member their one revalidation (the round-3 P2).
+    // member their one revalidation.
     const run = build();
     run.signOutInFlight.current = true;
     await expect(run.retrySessionAuthentication()).resolves.toBe(false);
@@ -793,6 +796,33 @@ describe('locking and unlocking the phone during a global sign-out', () => {
     expect(run.signOutError()).toBe(GLOBAL_INCOMPLETE);
   });
 
+  // #16275: the revoke is confirmed after the limit, while the parked session check still runs.
+  it('says nothing of an incomplete sign-out everywhere when the revoke is confirmed during the parked check', async () => {
+    const run = build({
+      rpc: async (context) => {
+        context.onAppState('background');
+        context.onAppState('active');
+        return { data: { serverCleanupComplete: true }, error: null, status: 200 };
+      },
+    });
+    let confirm: (cleared: boolean) => void = () => undefined;
+    run.revoke.mockImplementation(() => Object.assign(new Promise<boolean>((resolve) => { confirm = resolve; }), {}));
+    run.resumeAuthenticatedSession.mockImplementation(async () => {
+      confirm(true);
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      // The phone is cleared by now, as finishMfaRecovery clears it.
+      run.activeUserID.current = null;
+    });
+    vi.useFakeTimers();
+    try {
+      const done = run.serializedSignOut({ scope: 'global', silent: true });
+      await vi.advanceTimersByTimeAsync(27_000);
+      await done;
+    } finally { vi.useRealTimers(); }
+    expect(run.resumeAuthenticatedSession).toHaveBeenCalledTimes(1);
+    expect(run.setGlobalSignOutIncompleteSignedOut).not.toHaveBeenCalledWith(true);
+  });
+
   it('warns on the signed-out surface when the drained resume finds this session gone, through the cleanup that settles after it', async () => {
     // SEC-UG-FAILED-SIGN-OUT-EVERYWHERE-END-SIGN-SCREEN-WARNING-20261013.
     // prepare_my_signout refused the global attempt, the lock and unlock during
@@ -802,8 +832,8 @@ describe('locking and unlocking the phone during a global sign-out', () => {
     // outcome has to be read before the drain: otherwise the member lands on
     // sign-in with every other device possibly still signed in and no warning.
     // The cleanup that session loss starts settles after the wrapper returns
-    // and writes the diagnosis unconditionally (Codex round-1 finding on
-    //), so the warning is a condition composed into the published
+    // and writes the diagnosis unconditionally,
+    // so the warning is a condition composed into the published
     // value, and the real ordering is run here: the offline cleanup rejects
     // only after the sign-out has settled.
     const order: string[] = [];
@@ -912,7 +942,7 @@ describe('locking and unlocking the phone during a global sign-out', () => {
   });
 
   it('releases the latch when a replacement login reaches authenticated through an MFA step', async () => {
-    // Grok r3g1 / Sol r3s1 on: the establishment stores the new user
+    // The establishment stores the new user
     // before it returns for MFA, so the establishment that follows the code
     // sees the same user already active. The replacement is recorded when the
     // login begins and consumed only when it reaches authenticated.
@@ -921,8 +951,8 @@ describe('locking and unlocking the phone during a global sign-out', () => {
     run.globalSignOutIncompleteRef.current = true;
     run.setGlobalSignOutIncompleteSignedOut(true);
     // The session ended earlier; the password sign-in path has already
-    // written the user into activeUserID before the establishment runs
-    // (Grok r4g1), so no comparison inside the establishment can see it.
+    // written the user into activeUserID before the establishment runs,
+    // so no comparison inside the establishment can see it.
     run.lastAuthenticatedUserIDRef.current = null;
     run.activeUserID.current = 'test-member';
     await run.refreshEstablishedSession();
@@ -960,7 +990,7 @@ describe('locking and unlocking the phone during a global sign-out', () => {
   });
 
   it('does not re-arm the latch when a stale global attempt returns after a replacement login released it', async () => {
-    // Sol r4s1 on: account A's request is still pending when Auth ends
+    // Account A's request is still pending when Auth ends
     // A's session and account B signs in and reaches authenticated, which
     // releases the latch. A's attempt then returns, no longer current, with
     // B active; it must not hang A's warning on B.
@@ -1029,7 +1059,7 @@ describe('locking and unlocking the phone during a global sign-out', () => {
   });
 
   it('keeps the latch across a same-session token refresh so a later local sign-out still warns', async () => {
-    // Sol r2s1 / Grok r2g1 on: TOKEN_REFRESHED for the same user and
+    // TOKEN_REFRESHED for the same user and
     // session is routed through establishSession too, and it proves nothing
     // about the other devices.
     const run = build({
@@ -1102,7 +1132,7 @@ describe('locking and unlocking the phone during a global sign-out', () => {
   });
 
   it('arms the latch before the global request answers, so a session lost during the attempt still warns', async () => {
-    // Sol r2s2 on: Auth can report this session gone while
+    // Auth can report this session gone while
     // prepare_my_signout is pending. Its handler clears activeUserID and
     // consults the latch as it does (accountInvalidation.test.ts), so the
     // latch has to be up before the request returns; the attempt itself then
@@ -1210,8 +1240,8 @@ describe('locking and unlocking the phone during a global sign-out', () => {
   });
 });
 
-// SEC-UG-MFA-RECOVERY-GLOBAL-LOGOUT-CLEARS-INCOMPLETE-WARNING-20261020
-// ( r3g2, r4s2, r5s2). A recovery code redeemed at the authenticator
+// SEC-UG-MFA-RECOVERY-GLOBAL-LOGOUT-CLEARS-INCOMPLETE-WARNING-20261020.
+// A recovery code redeemed at the authenticator
 // screen makes /api/mfa-recovery run GoTrue's global logout and answer
 // recovered only once it succeeded. The local sign-out that follows reached
 // the Auth listener, which re-raised the warning from the latch, so sign-in
@@ -1226,9 +1256,10 @@ describe('the MFA screen finishes only its own recovered session', () => {
     const setMessage = vi.fn();
     const report = runInNewContext(recoveryReportSource, {
       catalogLabel: (text: string) => nativeCatalogLabel(language, text), setMessage,
-      Platform: { OS: 'android' },
+      Platform: { OS: 'android' }, presses: { current: 0 },
     }) as (text: string, failed?: boolean) => void;
     const recover = runInNewContext(recoveryScreenSource, {
+      mfaRecoveryCodeAccepted,
       runOperation: async (_active: boolean, work: () => Promise<void>) => work(),
       getSupabaseClient: () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'test-member' }, access_token: 'initial-token' } } }) } }),
       beginMfaRecovery: run.beginMfaRecovery, finishMfaRecovery: run.finishMfaRecovery, recoveryCleanup,
@@ -1242,7 +1273,7 @@ describe('the MFA screen finishes only its own recovered session', () => {
     expect(request).toHaveBeenCalledOnce();
     expect(run.activeUserID.current).toBe('test-member');
     expect(setMessage).toHaveBeenLastCalledWith({
-      text: language === 'es' ? 'Se aceptó el código de recuperación. Termine de cerrar la sesión en este dispositivo; el código no se enviará otra vez.' : mfaRecoveryMessage('cleanup-required'), failed: true,
+      text: language === 'es' ? 'Se aceptó el código de recuperación. Termina de cerrar la sesión en este dispositivo; el código no se enviará otra vez.' : mfaRecoveryMessage('cleanup-required'), failed: true, press: 1,
     });
     expect(recoveryCleanup.current).not.toBeNull();
     await recover();
@@ -1305,6 +1336,7 @@ describe('the MFA screen finishes only its own recovered session', () => {
         },
       });
       const recover = runInNewContext(recoveryScreenSource, {
+        mfaRecoveryCodeAccepted,
         runOperation: async (_active: boolean, work: () => Promise<void>) => work(),
         getSupabaseClient: () => client, beginMfaRecovery: run.beginMfaRecovery, finishMfaRecovery: run.finishMfaRecovery,
         recoveryCleanup: { current: null },
@@ -1358,6 +1390,7 @@ describe('the MFA screen finishes only its own recovered session', () => {
       },
     });
     const recover = runInNewContext(recoveryScreenSource, {
+      mfaRecoveryCodeAccepted,
       runOperation: async (_active: boolean, work: () => Promise<void>) => work(),
       getSupabaseClient: () => client, beginMfaRecovery: run.beginMfaRecovery, finishMfaRecovery: run.finishMfaRecovery,
       recoveryCleanup: { current: null },
@@ -1515,7 +1548,7 @@ describe('a confirmed MFA recovery ends an incomplete Sign out everywhere warnin
   });
 
   it('still clears the warning when this device saw the revoked session before the answer arrived', async () => {
-    //  P1 / P2 on: a lock and unlock while the request
+    // A lock and unlock while the request
     // runs makes the resume find the refresh token revoked by the server's
     // global logout; the device signs out (raising the warning) before the
     // confirmed answer lands with no active account.
@@ -1584,7 +1617,7 @@ describe('Sign out pressed during the secure-session check', () => {
     expect(run.setMode).toHaveBeenLastCalledWith('authenticated');
     expect(run.privacyCovered()).toBe(false);
     expect(run.setAssuranceUnavailable.mock.calls.filter(([unavailable]) => unavailable)).toEqual([]);
-    expect(run.signOutError()).toMatch(/^Sign-out is incomplete because the service refused the request/);
+    expect(run.signOutError()).toMatch(/^You are still signed in on this phone\. Sign-out is incomplete because the service refused the request/);
   });
 
   it('signs the worker out when the sign-out commits, without checking the ended session again', async () => {
@@ -1616,7 +1649,7 @@ describe('Sign out pressed during the secure-session check', () => {
   });
 });
 
-// BUG-UG-NATIVE-SIGN-IN-SILENT-DROP-20261104, round 1 on: the
+// BUG-UG-NATIVE-SIGN-IN-SILENT-DROP-20261104: the
 // notice must survive both orders in which Auth can report a refusal, and a
 // loss while the first load is still covered.
 describe('a sign-in that does not complete says so in every meeting order', () => {
@@ -1675,7 +1708,7 @@ describe('a sign-in that does not complete says so in every meeting order', () =
   });
 });
 
-// Round 2 on: a refusal that arrives after the resume's deadline, an
+// A refusal that arrives after the resume's deadline, an
 // MFA recovery's own sign-out during a resume, and a revoke that fails.
 describe('a sign-in notice owner survives the resume deadline and the worker\'s own exits', () => {
   it('names a refusal that Auth reports after the 10-second deadline, and nothing once that refresh settled', async () => {
@@ -1740,6 +1773,18 @@ describe('a sign-in notice owner survives the resume deadline and the worker\'s 
     await run.resumeNow();
     expect(run.setMode).toHaveBeenLastCalledWith('signedOut');
     expect(run.setSignInNotice).not.toHaveBeenCalled();
+  });
+
+  it('reports signing out of this phone only after its session ends', async () => {
+    const run = build();
+    run.revoke.mockRejectedValueOnce(new Error('network'));
+    await run.signOut({ showDeviceNotice: true });
+    expect(run.setSignInNotice).not.toHaveBeenCalled();
+    expect(run.setMode).not.toHaveBeenCalledWith('signedOut');
+
+    await run.signOut({ showDeviceNotice: true });
+    expect(run.setMode).toHaveBeenLastCalledWith('signedOut');
+    expect(run.setSignInNotice).toHaveBeenCalledWith('You’re signed out on this phone. This didn’t sign out any other devices.');
   });
 
   it('keeps the pending sign-in when the revoke fails, and leaves its own loss to the sign-out', async () => {

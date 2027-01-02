@@ -2,6 +2,7 @@
 // REQ-UG-ORG-RESOURCE-HTML-FORMS-20261030: an organization's own blank
 // HTML forms stay inside that organization. Members read them, administrators
 // import and retire them, and a completed form never becomes a template.
+import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { assertDisposableProofUrl } from '../scripts/run-required-db-proofs.mjs';
@@ -115,7 +116,7 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)('organization HTML form documents 
     expect(listed.map((row) => row.id)).toEqual([second.id]);
     await refuses('select public.get_organization_form_document($1)', [first.id], 'P0002');
     await actor('admin');
-    expect((await query('select public.retire_organization_form_document($1) result', [second.id]))[0].result).toEqual({ id: second.id, active: false });
+    expect((await query('select public.retire_organization_form_document($1) result', [second.id]))[0].result).toEqual({ id: second.id, active: false, archived: true });
     await actor('member');
     expect((await query('select public.list_organization_form_documents() result'))[0].result).toEqual([]);
   });
@@ -127,7 +128,7 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)('organization HTML form documents 
     const saved = await accept('admin');
     expect((await query('select public.list_organization_form_documents() result'))[0].result.map((row) => row.id)).toEqual([saved.id]);
     expect((await query('select public.get_organization_form_document($1) result', [saved.id]))[0].result.html).toBe(BLANK);
-    expect((await query('select public.retire_organization_form_document($1) result', [saved.id]))[0].result).toEqual({ id: saved.id, active: false });
+    expect((await query('select public.retire_organization_form_document($1) result', [saved.id]))[0].result).toEqual({ id: saved.id, active: false, archived: true });
     await actor('otherAdmin');
     expect((await query('select public.list_organization_form_documents() result'))[0].result).toEqual([]);
   });
@@ -135,6 +136,108 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)('organization HTML form documents 
   it('requires MFA for the administrator writers', async () => {
     await actor('admin', 'aal1');
     await refuses('select public.accept_organization_form_document($1,null,$2,null,0,true)', ['Grievance', BLANK], '42501');
+    await refuses('select public.list_archived_organization_form_documents()', [], '42501');
+    await refuses('select public.restore_organization_form_document($1)', [randomUUID()], '42501');
+  });
+
+  // REQ-UG-DELETE-ARCHIVES-REMAINING-PATHS-20261204 (#12411): "Stop
+  // offering" archives; an administrator lists and restores the same version.
+  const archivedList = async (after = null, limit = 50) => (await query(
+    'select public.list_archived_organization_form_documents($1,$2,$3) result', [after?.afterArchivedAt ?? null, after?.afterId ?? null, limit]))[0].result;
+  const stored = async (id) => (await query('select active, retired_at is not null as retired, archived_at is not null as archived, version, document_html from private.organization_form_documents where id=$1', [id]))[0];
+
+  it('archives a stopped form and restores the same version without a new one', async () => {
+    const saved = await accept('admin');
+    await query('select public.retire_organization_form_document($1)', [saved.id]);
+    await query('reset role');
+    expect(await stored(saved.id)).toMatchObject({ active: false, retired: true, archived: true, version: 1, document_html: BLANK });
+    await actor('member');
+    expect((await query('select public.list_organization_form_documents() result'))[0].result).toEqual([]);
+    await refuses('select public.get_organization_form_document($1)', [saved.id], 'P0002');
+    await refuses('select public.list_archived_organization_form_documents()', [], '42501');
+    await refuses('select public.restore_organization_form_document($1)', [saved.id], '42501');
+    await actor('otherAdmin');
+    expect((await archivedList()).items).toEqual([]);
+    await refuses('select public.restore_organization_form_document($1)', [saved.id], 'P0002');
+    await actor('admin');
+    const listed = await archivedList();
+    expect(listed).toMatchObject({ nextCursor: null, items: [{ id: saved.id, title: 'Grievance report', version: 1, titleInUse: false }] });
+    expect(listed.items[0]).not.toHaveProperty('html');
+    expect((await query('select public.restore_organization_form_document($1) result', [saved.id]))[0].result).toEqual({ id: saved.id, version: 1, active: true });
+    expect((await archivedList()).items).toEqual([]);
+    await refuses('select public.restore_organization_form_document($1)', [saved.id], 'P0002');
+    await actor('member');
+    const offered = (await query('select public.list_organization_form_documents() result'))[0].result;
+    expect(offered).toEqual([expect.objectContaining({ id: saved.id, version: 1 })]);
+    expect((await query('select public.get_organization_form_document($1) result', [saved.id]))[0].result.html).toBe(BLANK);
+    await query('reset role');
+    expect((await query('select count(*)::int n from private.organization_form_documents where organization_id=$1', [ids.orgA]))[0].n).toBe(1);
+  });
+
+  it('refuses a restore while another form with that title is offered, and changes nothing', async () => {
+    const first = await accept('admin');
+    await query('select public.retire_organization_form_document($1)', [first.id]);
+    const second = await accept('admin', 'GRIEVANCE report');
+    expect(second.version).toBe(2);
+    expect((await archivedList()).items).toEqual([expect.objectContaining({ id: first.id, titleInUse: true })]);
+    await refuses('select public.restore_organization_form_document($1)', [first.id], '23505');
+    await query('reset role');
+    expect(await stored(first.id)).toMatchObject({ active: false, archived: true });
+    expect(await stored(second.id)).toMatchObject({ active: true, archived: false });
+    await actor('admin');
+    await query('select public.retire_organization_form_document($1)', [second.id]);
+    expect((await query('select public.restore_organization_form_document($1) result', [first.id]))[0].result).toEqual({ id: first.id, version: 1, active: true });
+    expect((await archivedList()).items).toEqual([expect.objectContaining({ id: second.id, version: 2, titleInUse: true })]);
+  });
+
+  it('keeps a version replaced by a newer import out of the archive', async () => {
+    const first = await accept('admin');
+    await accept('admin');
+    expect((await archivedList()).items).toEqual([]);
+    await refuses('select public.restore_organization_form_document($1)', [first.id], 'P0002');
+    await query('reset role');
+    expect(await stored(first.id)).toMatchObject({ active: false, retired: true, archived: false });
+  });
+
+  // #12599: forms stopped before the migration become
+  // restorable; versions replaced by an import stay retired only.
+  it('backfills forms stopped before the archive existed, and only those', async () => {
+    const sql = readFileSync(new URL('../supabase/migrations/20261206094500_archive_organization_form_documents.sql', import.meta.url), 'utf8');
+    const backfill = sql.slice(sql.indexOf('-- backfill:start'), sql.indexOf('-- backfill:end'));
+    expect(backfill).toMatch(/^-- backfill:start\nupdate private\.organization_form_documents d/);
+    const replaced = await accept('admin', 'Legacy grievance');
+    const current = await accept('admin', 'Legacy grievance');
+    const stopped = await accept('admin', 'Legacy transfer');
+    const otherOrg = await accept('otherAdmin', 'Legacy grievance');
+    await query('reset role');
+    // The old retire: inactive, retired an hour after the import, no archive mark.
+    await query("update private.organization_form_documents set active=false, retired_at=accepted_at + interval '1 hour', archived_at=null where id = any($1)", [[stopped.id, otherOrg.id]]);
+    await query("update private.organization_form_documents set active=false, retired_at=accepted_at + interval '2 hours', archived_at=null where id=$1", [current.id]);
+    expect(await stored(replaced.id)).toMatchObject({ active: false, retired: true, archived: false });
+    await query(backfill);
+    expect(await stored(replaced.id)).toMatchObject({ active: false, archived: false });
+    expect(await stored(current.id)).toMatchObject({ active: false, archived: true });
+    expect(await stored(stopped.id)).toMatchObject({ active: false, archived: true });
+    expect(await stored(otherOrg.id)).toMatchObject({ active: false, archived: true });
+    await actor('admin');
+    expect((await archivedList()).items.map((row) => row.id).sort()).toEqual([current.id, stopped.id].sort());
+    expect((await query('select public.restore_organization_form_document($1) result', [stopped.id]))[0].result).toEqual({ id: stopped.id, version: 1, active: true });
+  });
+
+  it('pages the archive newest first', async () => {
+    const archivedIds = [];
+    for (const title of ['Form one', 'Form two', 'Form three']) {
+      const saved = await accept('admin', title);
+      await query('select public.retire_organization_form_document($1)', [saved.id]);
+      archivedIds.push(saved.id);
+    }
+    const first = await archivedList(null, 2);
+    expect(first.items).toHaveLength(2);
+    expect(first.nextCursor).toEqual({ afterArchivedAt: expect.any(String), afterId: first.items[1].id });
+    const second = await archivedList(first.nextCursor, 2);
+    expect(second).toMatchObject({ nextCursor: null });
+    expect([...first.items, ...second.items].map((row) => row.id).sort()).toEqual([...archivedIds].sort());
+    await refuses('select public.list_archived_organization_form_documents($1,null,2)', [first.nextCursor.afterArchivedAt]);
   });
 
   it('shows no forms to a session without two-step sign-in', async () => {

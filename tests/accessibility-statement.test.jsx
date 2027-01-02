@@ -61,6 +61,8 @@ describe("formal accessibility statement route", () => {
     }
   });
 
+  // The page is served from the published text. Record #13251's shorter wording
+  // is pending until a legal release, so each clause accepts either sentence.
   // Acceptance 1: the WCAG 2.2 AA target and partial conformance, never a
   // conformance claim.
   it("names the WCAG 2.2 AA target and makes no conformance claim in English", () => {
@@ -155,9 +157,8 @@ describe("formal accessibility statement route", () => {
     );
   });
 
-  // Acceptance 3: BUG-UG-ACCESSIBILITY-DARK-MODE-CLAIM-20261007. The
-  // September 12 owner decision removed the light/dark-mode claim from the
-  // published accessibility copy (delivered by). The statement cannot
+  // Acceptance 3: BUG-UG-ACCESSIBILITY-DARK-MODE-CLAIM-20261007. The light/dark-mode claim was
+  // removed from the published accessibility copy. The statement cannot
   // reintroduce it, in either locale, and the summary intro stays claim-free.
   it("does not contradict the retained dark-mode accessibility claim decision", () => {
     const patterns = [/dark mode/i, /light mode/i, /modo oscuro/i, /modos? claros?/i, /modo claro/i];

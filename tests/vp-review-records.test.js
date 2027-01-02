@@ -41,7 +41,10 @@ describe("President attention review records", () => {
     const client = { rpc };
     await expect(loadVpOverview(client)).resolves.toMatchObject({
       reviews: [{ caseId: "case-1" }],
+      reviewsUnavailable: false,
     });
+    const failing = { rpc: vi.fn(async (name) => name === "list_vp_case_reviews" ? { data: null, error: { message: "reviews down" } } : rpc(name)) };
+    await expect(loadVpOverview(failing)).resolves.toMatchObject({ overview: { attention: [] }, reviews: [], reviewsUnavailable: true });
     await expect(markVpCaseReviewed(client, "case-1")).resolves.toMatchObject({
       caseId: "case-1",
     });
@@ -100,6 +103,8 @@ describe("President attention review records", () => {
       caseId: "att-case-1",
       reviewerName: "Taylor Morgan",
     });
-    expect(desk.leadershipReviews[0].reviewedLabel).toContain("Jul");
+    // No label is written while the data loads: the page prints the day (#9446).
+    expect(desk.leadershipReviews[0].reviewedAt).toBe("2026-07-23T15:00:00Z");
+    expect(desk.leadershipReviews[0]).not.toHaveProperty("reviewedLabel");
   });
 });

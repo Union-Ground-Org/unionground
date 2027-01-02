@@ -207,6 +207,30 @@ for (const theme of ["light"]) {
   });
 }
 
+it.each([["en", "Insert template"], ["es", "Insertar plantilla"]])(
+  "fits the open %s note template picker at 320px",
+  async (lang, label) => {
+    const view = render(<main className="app-column">
+      <CaseNoteComposer caseId="case-0" enableTemplates handoffContext={{}} lang={lang} onSubmit={vi.fn()} t={t} />
+    </main>);
+    fireEvent.click(view.getByRole("button", { name: label }));
+    const page = await pageFor(view.container.innerHTML, 320, "light");
+    try {
+      await page.addStyleTag({ content: await readFile(resolve("src/components/button.css"), "utf8") });
+      const buttons = await page.locator(".case-note-templates button").all();
+      expect(buttons).toHaveLength(6);
+      for (const control of buttons) {
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(48);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(320);
+        expect(await control.evaluate((button) => button.scrollWidth)).toBeLessThanOrEqual(await control.evaluate((button) => button.clientWidth));
+      }
+      expect(await page.evaluate(pairRatio, ".case-note-templates button")).toBeGreaterThanOrEqual(4.5);
+    } finally { await page.close(); view.unmount(); }
+  },
+);
+
 // The macro editor is a whole page (/m/coordinator/macros), and its action
 // rows are the densest layout the lane ships.
 for (const theme of ["light"]) {
@@ -233,7 +257,7 @@ for (const theme of ["light"]) {
 // listbox whose active option carries a ring instead of a focus outline: both
 // are new geometry on an audited surface, so both are measured rather than
 // assumed. The advance_step row is gone: Union Ground issues have no
-// grievance procedure (owner decision, 2026-10-13).
+// grievance procedure.
 const macroPickerApi = () => ({
   listMacros: vi.fn().mockResolvedValue([{ id: "m-1", name: "Close with a note", chapterId: "wor", active: true, actions: [{ kind: "set_status", status: "resolved" }] }]),
   saveMacro: vi.fn().mockResolvedValue({}),

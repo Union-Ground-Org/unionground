@@ -1,10 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from './Text';
 import { messageReplyCounts, messageReplyPage } from '../../../../src/features/messaging/replies.js';
-import { NativeMessageActions } from './NativeMessageActions';
+import { WorkflowMessageActions } from './WorkflowActions';
+import { BlockedPostLine } from './BlockedPostLine';
 import { Body, Button } from './ui';
+import type { ChannelPostRights } from '../lib/channelModeration';
+import {
+  CASE_REMOVAL_REASONS,
+  STAFF_REMOVAL,
+  channelModerationText,
+  type CaseRemovalReason,
+  type ChannelPostRemovalInfo,
+} from '../lib/channelModerationCopy';
 import { getSupabaseClient } from '../services/supabase';
 import { useTheme } from '../theme/ThemeProvider';
 import { radii, spacing } from '../theme/tokens';
@@ -12,14 +21,21 @@ import { CHIP_TEXT_CAP, chipHeight, chipTargetHeight } from './quietChip';
 import { useReduceMotion } from '../lib/reduceMotion';
 import { LiveChartMessage } from '../features/SavedPulseCharts';
 import { chartReference } from '../lib/savedPulseCharts';
-import { deviceDateTime } from '../lib/evidenceTimestamp';
+import { messageWords } from '../lib/messageInboxCopy';
+import { shownChannelPostText } from '../lib/channelContent';
+import { formatZoneInstant } from '../../../../src/lib/zoneTime.js';
+import { parseDatabaseTimestamp } from '../lib/evidenceTimestamp';
+import { useSessionViewerTimeZone } from '../lib/useSessionViewerTimeZone';
 import { nativeUiText, type NativeUiText } from '../lib/nativeUiCopy';
+import { postAuthorName } from '../lib/postAuthor';
 import { useNativeUi } from '../lib/useNativeUi';
 
 import { typeface } from '../theme/typeface';
 const english = nativeUiText('en');
 
-type Reply = { id: string; body: string; author_name: string; created_at: string; parent_id: string | null; redacted_at?: string | null; edited_at?: string | null };
+export type Reply = { id: string; body: string; body_es?: string | null; author_name: string; author_id?: string | null; created_at: string; parent_id: string | null; redacted_at?: string | null; removed_at?: string | null; edited_at?: string | null;
+  /** #15989: the server marks a channel reply whose author the reader blocked. */
+  hidden?: boolean };
 type Page = { parent: Reply; replies: Reply[]; count: number; hasMore: boolean };
 type SourceKind = 'private' | 'channel';
 const REPLY_LOAD_TIMEOUT_MS = 15000;
@@ -140,20 +156,57 @@ export function useMessageReplyCounts(sourceKind: SourceKind, scopeKey: string, 
   return counts;
 }
 
-export function MessageReplies({ sourceKind, targetID, parentID, onClose, onCompose, onOpenParent }: {
+export type ChannelRepliesModeration = {
+  postRights: Readonly<Record<string, ChannelPostRights>>;
+  removedHere: Readonly<Record<string, { removedAt: string }>>;
+  currentUserId?: string | null;
+  onIdsLoaded?: (ids: readonly string[]) => void;
+  /** The replies as read, for a page that waits for one of its own. */
+  onRepliesRead?: (replies: readonly Reply[]) => void;
+  /** What became of a report or a removal, drawn at its own reply (#16126). */
+  notice?: { postId: string; line: ReactNode } | null;
+  onAction: (action: { kind: 'removeOwn' | 'removeStaff' | 'report'; postId: string; rights: ChannelPostRights }) => void;
+};
+
+export function MessageReplies({ sourceKind, targetID, parentID, onClose, onCompose, onReplyChosen, offerReply = true, onOpenParent, readPage, onShown, readStatusFailure, channelModeration }: {
   sourceKind: SourceKind; targetID: string; parentID: string; onClose: () => void;
   onOpenParent?: (id: string) => void;
   onCompose: (kind: 'reply' | 'edit', row: Reply) => void;
+  onReplyChosen?: () => void;
+  /** #16430: a channel that takes no post offers no Reply on a reply row either. */
+  offerReply?: boolean;
+  readPage?: (cursor: Reply | null) => Promise<Page>;
+  onShown?: (reply: Reply) => Promise<boolean>;
+  readStatusFailure?: string;
+  channelModeration?: ChannelRepliesModeration;
 }) {
   const theme = useTheme();
-  const { locale, t } = useNativeUi();
+  const { t, language, regionalFormats } = useNativeUi();
+  // #9530: reply times on the reader's delivered group clock, never the device's.
+  const { viewerZone } = useSessionViewerTimeZone();
   const [page, setPage] = useState<Page | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  // Replies of a blocked person the reader opened, for this visit only.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => setOpened((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const generation = useRef(0);
   const working = useRef<number | null>(null);
   const read = useRef(0);
   const inflight = useRef<AbortController | null>(null);
+  // Ledger 1791 item 4: the 30-second and return-to-app reads were set up by
+  // the first render and kept its page reader, which a later session check
+  // retires, so they failed with "Replies unavailable." They read through the
+  // reader of the latest render. A reader given at the start that is now gone
+  // (the session is being checked) fails the read rather than falling back to
+  // the ordinary channel reader.
+  const pageReader = useRef(readPage);
+  pageReader.current = readPage;
+  const threadReader = useRef(Boolean(readPage)).current;
   async function load(more = false) {
     if (working.current !== null) return;
     const scope = generation.current;
@@ -163,16 +216,27 @@ export function MessageReplies({ sourceKind, targetID, parentID, onClose, onComp
     working.current = version; setBusy(true); setError(false);
     const cursor = more ? page?.replies.at(-1) ?? null : null;
     try {
+      const reader = pageReader.current;
+      if (threadReader && !reader) throw new Error('Replies unavailable');
       const next = await withinReplyLoadTimeout(
         controller,
-        messageReplyPage(getSupabaseClient(), sourceKind, parentID, targetID, cursor, controller.signal) as Promise<Page>,
+        reader ? reader(cursor) : messageReplyPage(getSupabaseClient(), sourceKind, parentID, targetID, cursor, controller.signal) as Promise<Page>,
       );
       if (scope !== generation.current || version !== read.current) return;
-      setPage((current) => ({ ...next, replies: more && current
-        ? [...current.replies, ...next.replies.filter((row) => !current.replies.some((old) => old.id === row.id))] : next.replies }));
+      setPage((current) => {
+        const merged = { ...next, replies: more && current
+          ? [...current.replies, ...next.replies.filter((row) => !current.replies.some((old) => old.id === row.id))] : next.replies };
+        if (sourceKind === 'channel') {
+          onIdsLoadedRef.current?.([merged.parent.id, ...merged.replies.map((row) => row.id)]);
+          onRepliesReadRef.current?.(merged.replies);
+        }
+        return merged;
+      });
     } catch (error) {
       if (scope === generation.current && version === read.current) {
         if (isReplyAuthorizationError(error)) setPage(null);
+        // Then no reply is drawn, so nothing can stand at one (#16126).
+        if (isReplyAuthorizationError(error) && sourceKind === 'channel') onIdsLoadedRef.current?.([]);
         setError(true);
       }
     } finally {
@@ -186,12 +250,19 @@ export function MessageReplies({ sourceKind, targetID, parentID, onClose, onComp
     void load();
     const timer = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 30000);
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void load(); });
-    return () => { generation.current += 1; working.current = null; inflight.current?.abort(); inflight.current = null; clearInterval(timer); subscription.remove(); };
+    return () => { generation.current += 1; working.current = null; inflight.current?.abort(); inflight.current = null; clearInterval(timer); subscription.remove(); if (sourceKind === 'channel') onIdsLoadedRef.current?.([]); };
   }, [sourceKind, targetID, parentID]);
+
+  const lastShown = page?.replies.at(-1);
+  const onIdsLoadedRef = useRef(channelModeration?.onIdsLoaded);
+  onIdsLoadedRef.current = channelModeration?.onIdsLoaded;
+  const onRepliesReadRef = useRef(channelModeration?.onRepliesRead);
+  onRepliesReadRef.current = channelModeration?.onRepliesRead;
 
   return <View style={{ gap: spacing.sm }}>
     <Button label={t('All messages')} onPress={onClose} />
     {busy ? <Text accessibilityLiveRegion="polite" style={{ color: theme.foreground }}>{t('Loading replies…')}</Text> : null}
+    {onShown && lastShown ? <ShownReplyMarker key={`${parentID}:${lastShown.id}`} reply={lastShown} onShown={onShown} failure={readStatusFailure} /> : null}
     {error ? <><Text accessibilityRole="alert" style={{ color: theme.destructive }}>{t('Replies unavailable.')}</Text><Button label={t('Try replies again')} onPress={() => { void load(); }} /></> : null}
     {page ? <>
       <Text accessibilityRole="header" style={{ color: theme.foreground }}>{replyCountLabel(page.count, t)}</Text>
@@ -205,21 +276,124 @@ export function MessageReplies({ sourceKind, targetID, parentID, onClose, onComp
           and the timestamp share one Text node, so naming that node is how the
           sender stops being said twice without losing the time. */}
       {[page.parent, ...page.replies].map((row) => {
-        const bodyText = row.redacted_at ? t('Message removed.') : row.body;
-        const meta = `${deviceDateTime(row.created_at, locale) ?? t('Time unavailable')}${row.edited_at ? ` · ${t('Edited')}` : ''}`;
+        const localRemoval = sourceKind === 'channel' ? channelModeration?.removedHere[row.id] : undefined;
+        const rights = sourceKind === 'channel' ? channelModeration?.postRights[row.id] : undefined;
+        const channelRemoved = sourceKind === 'channel' && Boolean(localRemoval || row.removed_at || rights?.removal);
+        const bodyText = channelRemoved
+          ? shownChannelPostText({ removedAt: localRemoval?.removedAt ?? row.removed_at ?? row.created_at }, language)
+          : row.redacted_at ? t('Message removed.') : language === 'es' && row.body_es?.trim() ? row.body_es : row.body;
+        const meta = `${formatZoneInstant(parseDatabaseTimestamp(row.created_at), language, viewerZone, regionalFormats) ?? t('Time unavailable')}${row.edited_at ? ` · ${t('Edited')}` : ''}`;
+        const line = !channelRemoved && row.hidden ? <BlockedPostLine open={opened.has(row.id)} onToggle={() => toggle(row.id)} /> : null;
+        const receipt = sourceKind === 'channel' && channelModeration?.notice?.postId === row.id ? channelModeration.notice.line : null;
+        if (!channelRemoved && row.hidden && !opened.has(row.id)) return <View key={row.id}>{line}{receipt}</View>;
+        const menuActions = sourceKind === 'channel' && !channelRemoved && rights && channelModeration ? [
+          ...(rights.removeOwn ? [{ id: 'removeOwn', label: channelModerationText(language, 'removeOwn'), destructive: true, afterClose: true, run: () => channelModeration.onAction({ kind: 'removeOwn', postId: row.id, rights }) }] : []),
+          ...(rights.removeAsStaff ? [{ id: 'removeAsStaff', label: channelModerationText(language, 'remove'), destructive: true, afterClose: true, run: () => channelModeration.onAction({ kind: 'removeStaff', postId: row.id, rights }) }] : []),
+          ...(rights.report ? [{ id: 'report', label: channelModerationText(language, 'report'), afterClose: true, run: () => channelModeration.onAction({ kind: 'report', postId: row.id, rights }) }] : []),
+        ] : [];
+        const menuNote = sourceKind === 'channel' && !channelRemoved && rights
+          ? rights.reportedByMe
+            ? channelModerationText(language, 'reported')
+            : (channelModeration?.currentUserId && row.author_id === channelModeration.currentUserId && !rights.removeOwn)
+              ? channelModerationText(language, rights.caseThread ? 'refused.caseStaffOnly' : 'refused.staffPostStays')
+              : null
+          : null;
         return <View key={row.id} style={{ gap: spacing.xs }}>
-          <Text accessibilityLabel={meta} style={{ color: theme.mutedForeground }}>{row.author_name} · {meta}</Text>
-          <NativeMessageActions sourceKind={sourceKind} messageID={row.id} enabled={!row.redacted_at}
-            accessibilityLabel={`${row.author_name}: ${bodyText}`}
-            onCompose={(kind) => onCompose(kind, row)}>
-            {!row.redacted_at && chartReference(row.body) ? <LiveChartMessage body={row.body} /> : <Body>{bodyText}</Body>}
-          </NativeMessageActions>
+          {line}
+          <Text accessibilityLabel={meta} style={{ color: theme.mutedForeground }}>{postAuthorName(row.author_name, t)} · {meta}</Text>
+          {channelRemoved ? (
+            <RemovedChannelReplyBox
+              removedAt={localRemoval?.removedAt ?? row.removed_at ?? row.created_at}
+              removal={rights?.removal ?? null}
+              viewerZone={viewerZone}
+            />
+          ) : (
+            <WorkflowMessageActions withConnectedActions={false} sourceKind={sourceKind} messageID={row.id} enabled={!row.redacted_at}
+              offerReply={offerReply} menuActions={menuActions} menuNote={menuNote}
+              accessibilityLabel={`${postAuthorName(row.author_name, t)}: ${messageWords(bodyText, t)}`} separateName={!row.redacted_at && chartReference(row.body) !== null}
+              onReplyChosen={onReplyChosen} onCompose={(kind) => onCompose(kind, row)}>
+              {!row.redacted_at && chartReference(row.body) ? <LiveChartMessage body={row.body} /> : <Body>{bodyText}</Body>}
+            </WorkflowMessageActions>
+          )}
+          {!channelRemoved && rights?.reportedByMe ? <Text style={{ color: theme.mutedForeground }}>{channelModerationText(language, 'reported')}</Text> : null}
+          {receipt}
           {row.id !== parentID && onOpenParent ? <Button label={t('View replies')} onPress={() => onOpenParent(row.id)} /> : null}
         </View>;
       })}
-      {page.hasMore ? <Button label={t('Load more replies')} disabled={busy} onPress={() => { void load(true); }} /> : null}
+      {page.hasMore ? <Button label={t('Load more replies')} busy={busy} disabled={busy} onPress={() => { void load(true); }} /> : null}
     </> : null}
   </View>;
+}
+
+function RemovedChannelReplyBox({
+  removedAt,
+  removal,
+  viewerZone,
+}: {
+  removedAt: string;
+  removal: ChannelPostRemovalInfo | null;
+  viewerZone: string;
+}) {
+  const theme = useTheme();
+  const { language, regionalFormats } = useNativeUi();
+  const when = formatZoneInstant(parseDatabaseTimestamp(removedAt), language, viewerZone, regionalFormats);
+  const caseCodes: readonly string[] = CASE_REMOVAL_REASONS;
+  const reasonText = removal
+    ? (removal.code === STAFF_REMOVAL && removal.reason
+      ? removal.reason
+      : caseCodes.includes(removal.code)
+        ? channelModerationText(language, `code.${removal.code as CaseRemovalReason}`)
+        : null)
+    : null;
+  return (
+    <View style={{ borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.md, borderColor: theme.border, backgroundColor: theme.muted, padding: spacing.sm, gap: spacing.xs }}>
+      <Text style={{ color: theme.mutedForeground, fontSize: 13.5, lineHeight: 19, ...typeface.body }}>
+        {when ? `${channelModerationText(language, 'removed')} · ${when}` : channelModerationText(language, 'removed')}
+      </Text>
+      {reasonText ? (
+        <Text style={{ color: theme.foreground, fontSize: 13.5, lineHeight: 19, ...typeface.body }}>
+          {channelModerationText(language, 'removedReason', { reason: reasonText })}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function ShownReplyMarker({ reply, onShown, failure }: { reply: Reply; onShown: (reply: Reply) => Promise<boolean>; failure?: string }) {
+  const theme = useTheme();
+  const { t } = useNativeUi();
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  // Ledger 1791 item 5: every refresh hands over a new object for the same
+  // reply; it is marked again only when the reply shown changes, or
+  // when the last mark failed, so a refresh still retries it as the failure
+  // text says. A mark that succeeded is not repeated.
+  const shown = useRef(reply);
+  shown.current = reply;
+  const unconfirmed = useRef(false);
+  const pending = useRef(false);
+  const mark = useCallback(async () => {
+    const request = ++generation.current;
+    pending.current = true;
+    setBusy(true);
+    const settle = (confirmed: boolean) => { if (request === generation.current) { unconfirmed.current = !confirmed; setFailed(!confirmed); } };
+    try { settle(await onShown(shown.current)); }
+    catch { settle(false); }
+    finally { if (request === generation.current) { pending.current = false; setBusy(false); } }
+  }, [onShown]);
+  useEffect(() => { void mark(); return () => { generation.current += 1; pending.current = false; }; }, [mark, reply.id, reply.created_at]);
+  const refreshed = useRef(reply);
+  useEffect(() => {
+    const before = refreshed.current;
+    refreshed.current = reply;
+    if (before === reply || before.id !== reply.id || before.created_at !== reply.created_at) return;
+    if (unconfirmed.current && !pending.current) void mark();
+  }, [reply, mark]);
+  return failed ? <View>
+    <Text accessibilityRole="alert" style={{ color: theme.foreground }}>{failure ?? t('Replies unavailable.')}</Text>
+    <Button label={t('Try again')} busy={busy} onPress={() => { void mark(); }} />
+  </View> : null;
 }
 
 const styles = StyleSheet.create({

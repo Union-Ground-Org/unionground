@@ -107,6 +107,31 @@ export function isStaffOnlyWorkspaceTabPath(pathname) {
 
 export const WORKSPACE_PATH_VIEWS = Object.freeze(Object.fromEntries(WORKSPACE_PAGES.map((page) => [page.path, page.viewKey])));
 
+// One current-row rule for the rail:
+// a row is the open page's row when its view is open and, for a row that is
+// one section of that view, only while that section is open. A row with no
+// section of its own whose address is one distinct page of its view (the
+// admin and president Requests row is /m/settings/requests, one Settings page
+// of several) counts as that page's section: it is current on that page only,
+// never on Settings > Notifications. Tab pages share their group's section,
+// so a row such as Workload log still marks every tab of its view.
+// A row that stands for a page left out of the rail names that page in
+// `alsoCurrentFor` and is current there too.
+// `activeSection` is the rail's own section (a desk section or a hash);
+// `pathname` defaults to the address bar.
+export function isCurrentRailRow(item, active, activeSection, pathname = globalThis.location?.pathname ?? "") {
+  const { key, viewKey = key, sectionId, path, alsoCurrentFor = [] } = item;
+  if (alsoCurrentFor.some((page) => page.viewKey === active && page.sectionId === activeSection)) return true;
+  // Post a notice is an action in Messages, and a part of The record is a place
+  // on that page: neither is a second current page.
+  if (active !== viewKey || key === "chapter-notices" || path?.includes("?part=")) return false;
+  if (sectionId) return activeSection === sectionId;
+  const page = path ? WORKSPACE_PAGES.find((candidate) => candidate.path === path && candidate.viewKey === viewKey && candidate.sectionId) : null;
+  if (!page) return !activeSection;
+  if (activeSection) return activeSection === page.sectionId;
+  return workspacePageForLocation(pathname)?.sectionId === page.sectionId;
+}
+
 export function workspacePageForLocation(pathname, hash = "") {
   const path = String(pathname || "").replace(/\/+$/, "");
   let legacy;

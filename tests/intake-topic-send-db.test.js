@@ -310,7 +310,7 @@ live("topic update email (live)", () => {
     });
   });
 
-  // Gate round 1 (r1s2/r2s1) and the final (r3s1/r4s1): the deliveries a
+  // The deliveries a
   // dispatcher ran out of time for go back in ONE call per lease. Each gives
   // its attempt back and loses its unused stop confirmation; another lease's
   // or an already settled delivery is left alone, and deferring any number of
@@ -347,7 +347,7 @@ live("topic update email (live)", () => {
     });
   });
 
-  // The final, r3s2: two dispatchers finishing the last two deliveries of a
+  // Two dispatchers finishing the last two deliveries of a
   // send at the same moment. The send row is locked before counting, so the
   // completion that waits counts the other one too: the send ends done with
   // both counted, never "sending" with a stale count. This case needs two
@@ -400,7 +400,7 @@ live("topic update email (live)", () => {
     }
   });
 
-  // Gate round 1, r1s3/r2s2: with no definite answer the email may have been
+  // With no definite answer the email may have been
   // delivered, so it is counted failed, never claimed again, and its stop
   // confirmation stays valid for its unsubscribe link and header.
   it("records an unknown outcome as failed, never resends it and keeps its stop confirmation", async () => {
@@ -420,7 +420,7 @@ live("topic update email (live)", () => {
     });
   });
 
-  // Gate round 1, r1s1/r2s3: the send's queued_count and its queue rows come
+  // The send's queued_count and its queue rows come
   // from one read of the recipient set (pinned in the migration test), so they
   // always agree and settlement never violates intake_topic_sends_counts.
   it("queues exactly as many deliveries as its queued count", async () => {

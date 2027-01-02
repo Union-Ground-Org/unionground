@@ -108,9 +108,14 @@ describe("privacy analytics clarification", () => {
   // 1.3.x is asked once to accept 1.4.0, and 1.4.0 itself asks nothing more.
   it("asks a member on any 1.3 privacy notice to accept the material 1.4.0 once", () => {
     const privacy = legalInstrument("privacy-policy");
-    expect(privacy.version).toBe("1.4.0");
+    // 1.4.0 is still in the changelog; the release of Dec 6, 2026 is the
+    // material 1.5.0 and the release of Dec 10, 2026 the material 1.6.0, so a
+    // 1.3.x, 1.4.0 or 1.5.0 acceptance is asked once again.
+    expect(privacy.version).toBe("1.6.0");
+    expect(privacy.changelog.find((change) => change.version === "1.6.0")).toMatchObject({ material: true });
+    expect(privacy.changelog.find((change) => change.version === "1.5.0")).toMatchObject({ material: true });
     expect(privacy.changelog.find((change) => change.version === "1.4.0")).toMatchObject({ material: true });
-    for (const accepted of ["1.3.0", "1.3.1", "1.3.2", "1.3.3"]) {
+    for (const accepted of ["1.3.0", "1.3.1", "1.3.2", "1.3.3", "1.4.0", "1.5.0"]) {
       expect(legalChangeNotice({ ...currentLegalVersions(), "privacy-policy": accepted }, [privacy]))
         .toEqual({ notice: true, reacceptanceRequired: true, instruments: ["privacy-policy"] });
     }

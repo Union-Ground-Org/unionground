@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
+import { t } from "../src/lib/i18n.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
 
 function installResponsiveMatchMedia(initialWidth) {
@@ -245,23 +246,91 @@ describe("tablet shell", () => {
     const compass = await screen.findByRole("dialog", { name: "Union Ground Guide" });
     const rail = document.querySelector(".desktop-rail");
 
-    expect(compass).not.toHaveAttribute("aria-modal");
-    expect(rail).not.toHaveAttribute("inert");
-    expect(rail).not.toHaveAttribute("aria-hidden");
-    expect(document.body.style.overflow).not.toBe("hidden");
+    expect(compass).toHaveAttribute("aria-modal", "true");
+    expect(rail.closest("[inert]")).not.toBeNull();
+    expect(rail.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(document.body.style.overflow).toBe("hidden");
     expect(document.querySelector(".sg-app--tablet .assistant")).not.toBeNull();
-    expect(window.history.state?.sgCompass).not.toBe(true);
+    expect(window.history.state?.sgCompass).toBeUndefined();
+  });
+
+  it.each([[820, "en"], [820, "es"], [1280, "en"], [1280, "es"]])("dims and isolates Form templates only while Compass covers it (%i px, %s)", async (width, lang) => {
+    const setWidth = installResponsiveMatchMedia(width);
+    primeDemoHat("admin");
+    window.localStorage.setItem("unionground-lang", lang);
+    window.history.replaceState({}, "", "/m/admin/form-templates?demo=1");
+    render(<App />);
+
+    const newTemplate = await screen.findByRole("button", { name: t(lang, "admin.templates.new") });
+    const opener = screen.getByRole("button", { name: `${t(lang, "nav.compass")} ${t(lang, "shell.compassBadge")}` });
+    opener.focus();
+    fireEvent.click(opener);
+
+    const compass = await screen.findByRole("dialog", { name: "Union Ground Guide" });
+    const question = within(compass).getByRole("textbox", { name: t(lang, "compass.askAria") });
+    expect(compass).toHaveAttribute("aria-modal", "true");
+    expect(document.querySelector(".assistant-scrim")).toBeInTheDocument();
+    expect(newTemplate.closest("[inert]")).not.toBeNull();
+    expect(question).toHaveFocus();
+    fireEvent.change(question, { target: { value: "Guide draft" } });
+
+    act(() => setWidth(1500));
+    expect(compass).not.toHaveAttribute("aria-modal");
+    expect(document.querySelector(".assistant-scrim")).toBeNull();
+    expect(newTemplate.closest("[inert]")).toBeNull();
+    expect(question).toHaveValue("Guide draft");
+
+    act(() => setWidth(1024));
+    expect(compass).toHaveAttribute("aria-modal", "true");
+    expect(newTemplate.closest("[inert]")).not.toBeNull();
+    expect(question).toHaveValue("Guide draft");
+    fireEvent.click(within(compass).getByRole("button", { name: t(lang, "guide.closeAssistant") }));
+
+    expect(screen.queryByRole("dialog", { name: "Union Ground Guide" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t(lang, "admin.templates.new") })).toBe(newTemplate);
+    await waitFor(() => expect(opener).toHaveFocus());
+    fireEvent.click(newTemplate);
+    expect(await screen.findByText(t(lang, "admin.templates.newTitle"))).toBeInTheDocument();
+  });
+
+  it.each([820, 1280])("dismisses Compass on a backdrop press at %i px and keeps the draft", async (width) => {
+    installResponsiveMatchMedia(width);
+    primeDemoHat("admin");
+    window.history.replaceState({}, "", "/m/admin/form-templates?demo=1");
+    render(<App />);
+
+    const newTemplate = await screen.findByRole("button", { name: "New template" });
+    const opener = screen.getByRole("button", { name: `${t("en", "nav.compass")} ${t("en", "shell.compassBadge")}` });
+    opener.focus();
+    fireEvent.click(opener);
+    const compass = await screen.findByRole("dialog", { name: "Union Ground Guide" });
+    const question = within(compass).getByRole("textbox", { name: "Ask Union Ground Guide a question" });
+    fireEvent.change(question, { target: { value: "An unsent Compass question" } });
+    fireEvent.mouseDown(question);
+    expect(compass).toBeInTheDocument();
+
+    const backdrop = document.querySelector(".assistant-scrim");
+    expect(backdrop).toBeInTheDocument();
+    const backdropWasInert = Boolean(backdrop.closest("[inert]"));
+    fireEvent.mouseDown(backdrop);
+    expect(compass).not.toBeInTheDocument();
+    expect(backdropWasInert).toBe(false);
+    expect(newTemplate.closest("[inert]")).toBeNull();
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    fireEvent.click(opener);
+    expect(await screen.findByRole("textbox", { name: "Ask Union Ground Guide a question" })).toHaveValue("An unsent Compass question");
   });
 
   it("keeps the complete tablet rail usable in Spanish", async () => {
-    window.localStorage.setItem("sg-lang", "es");
+    window.localStorage.setItem("unionground-lang", "es");
     installResponsiveMatchMedia(820);
     render(<App />);
 
     expect(await screen.findByRole("navigation", { name: "Principal" })).toBeInTheDocument();
     const switcher = within(document.querySelector(".desktop-rail__hat-switcher"));
     expect(switcher.getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Trabajador", "Organizador", "Comité", "Liderazgo de campaña", "Asesor", "Administrador", "Presidencia de campaña",
+      "Trabajador", "Organizador", "Comité", "Líder de campaña", "Asesor/a", "Administrador/a", "Presidencia de campaña",
     ]);
     fireEvent.click(screen.getByRole("link", { name: "Mensajes" }));
     await waitFor(() => expect(window.location.pathname).toBe("/m/messages"));

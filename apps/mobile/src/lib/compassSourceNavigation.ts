@@ -1,4 +1,5 @@
 import type { CompassSource, CompassSourceDestination } from '../models/member';
+import type { NativeUiText } from './nativeUiCopy';
 import { appRouteFromRouterPath, isPublicAppRoute, parseAppRoute, routerPath } from './routes';
 
 type CompassSourcePayload = Omit<CompassSource, 'destination'>;
@@ -14,10 +15,18 @@ const RIGHTS_SOURCE_KINDS = new Set([
   'rights',
 ]);
 const CHAPTER_SOURCE_KINDS = new Set(['chapter-document', 'document', 'library-document']);
+// #16169: a figure read from the public union directory opens that union's page
+// in the app; a forms figure opens the listing that carries the forms.
+const DIRECTORY_SOURCE_KINDS = new Set(['union-directory', 'union-forms']);
 const PUBLIC_SOURCE_KINDS = new Set(['page', 'public', 'public-page']);
 
 function normalizedKind(kind: string): string {
   return kind.trim().toLocaleLowerCase().replace(/[\s_]+/g, '-');
+}
+
+function directoryDestination(id: string): CompassSourceDestination | null {
+  const route = appRouteFromRouterPath(`/public/unions/${id.replace(/^union(?:-forms)?:/u, '')}`);
+  return route?.kind === 'publicUnion' ? `/public/unions/${route.key}` : null;
 }
 
 function publicDestination(ref: string): CompassSourceDestination | null {
@@ -39,10 +48,11 @@ export function compassSourceDestination(
   source: Pick<CompassSourcePayload, 'id' | 'kind' | 'ref'>,
 ): CompassSourceDestination | null {
   const kind = normalizedKind(source.kind);
+  if (DIRECTORY_SOURCE_KINDS.has(kind)) return directoryDestination(source.id);
   if (PUBLIC_SOURCE_KINDS.has(kind)) return publicDestination(source.ref);
   // A kb: id is a knowledge-base article, which only the knowledge reader can
   // open (it matches kb:<slug>), even when its ref says "Chapter library"; the
-  // chapter reader matches only raw or doc: chapter-document ids (#7536 review).
+  // chapter reader matches only raw or doc: chapter-document ids (#7536).
   if (source.id.startsWith('kb:')) return `/feature/rights?source=${encodeURIComponent(source.id)}`;
   if (CHAPTER_SOURCE_KINDS.has(kind) || /^chapter library\s*·/iu.test(source.ref)) {
     return `/feature/chapter?source=${encodeURIComponent(source.id)}`;
@@ -87,11 +97,12 @@ export function activateCompassSource(
   source: CompassSource,
   navigate: (destination: CompassSourceDestination) => void,
   populate: (draft: string) => void,
+  t: NativeUiText,
 ): 'opened' | 'populated' {
   if (source.destination) {
     navigate(source.destination);
     return 'opened';
   }
-  populate(`Tell me more about ${source.title} (${source.ref}).`);
+  populate(t('Tell me more about {title} ({ref}).', { title: source.title, ref: source.ref }));
   return 'populated';
 }

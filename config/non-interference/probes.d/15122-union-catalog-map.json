@@ -1,0 +1,13 @@
+{
+  "note": "#15122: the public union map reads the active published catalog independently of tenant state.",
+  "functions": {
+    "get_union_catalog_map(p_layer text, p_after text, p_release text)": {
+      "reason": "#15122: the first U.S. page uses a valid layer and no continuation cursor. Its published pins and location counts must not change with the caller's organization, chapter, unit, or other tenants' records.",
+      "arguments": {
+        "p_layer": "us",
+        "p_after": null,
+        "p_release": null
+      }
+    }
+  }
+}

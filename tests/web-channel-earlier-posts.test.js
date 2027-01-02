@@ -43,7 +43,9 @@ function tableClient(tables) {
     };
     return builder;
   };
-  return { client: { from }, reads };
+  // Nobody is blocked (#15989).
+  const rpc = async () => ({ data: null, error: null });
+  return { client: { from, rpc }, reads };
 }
 
 describe('the shared silent-truncation guard', () => {
@@ -109,6 +111,13 @@ describe('earlier web channel posts', () => {
     expect(pages).toBe(3);
     expect(read).toEqual([...quiet].sort(newestFirst).reverse().map((row) => row.id));
     expect(reads.filter((entry) => entry.table === 'chapter_thread_posts').map((entry) => [entry.limit, entry.count])).toEqual([[201, 201], [201, 201], [201, 50]]);
+  });
+
+  // #15919: the page draws the removed post's place, without its actions.
+  it('carries a removed post of an earlier page as removed', async () => {
+    const { client } = tableClient({ chapter_thread_posts: [post('p-1', 'thread-1', at(1)), post('p-2', 'thread-1', at(2), { body: 'This post was removed.', removed_at: at(50) })] });
+    const page = await loadEarlierChannelPosts(client, { threadId: 'thread-1', before: { createdAt: at(5), id: '' } });
+    expect(page.posts.map((row) => [row.id, row.removed_at])).toEqual([['p-1', null], ['p-2', at(50)]]);
   });
 });
 

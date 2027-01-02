@@ -3,6 +3,10 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_STROKES, SignaturePad } from "../src/components/SignaturePad.jsx";
 
+// jsdom models one connected mouse. It does not retarget synthetic events, so
+// dispatch capture loss to the pad explicitly after asserting the request.
+const mouse = { pointerId: 1, pointerType: "mouse", isPrimary: true };
+
 function ControlledPad({ disabled = false, onChange = vi.fn(), strokeStatus, capStatus }) {
   const [value, setValue] = useState([]);
   return (
@@ -33,9 +37,9 @@ describe("SignaturePad", () => {
     const canvas = screen.getByLabelText("Draw your signature");
     box(canvas);
 
-    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 20, pointerId: 1 });
-    fireEvent.pointerMove(canvas, { clientX: 200, clientY: 100, pointerId: 1 });
-    fireEvent.pointerUp(canvas, { pointerId: 1 });
+    fireEvent.pointerDown(canvas, { ...mouse, clientX: 10, clientY: 20, buttons: 1 });
+    fireEvent.pointerMove(canvas, { ...mouse, clientX: 200, clientY: 100, buttons: 1 });
+    fireEvent.pointerUp(canvas, mouse);
 
     expect(changed).toHaveBeenLastCalledWith([[{ x: 50, y: 200 }, { x: 1000, y: 1000 }]]);
   });
@@ -62,6 +66,7 @@ describe("SignaturePad", () => {
   it("is inert and removes keyboard focus when disabled", () => {
     const changed = vi.fn();
     render(<ControlledPad disabled onChange={changed} />);
+    expect(screen.getByRole("button", { name: "Clear signature" })).toHaveAccessibleDescription("This signature is read-only.");
     const canvas = screen.getByLabelText("Draw your signature");
     expect(canvas).toHaveAttribute("aria-disabled", "true");
     expect(canvas).toHaveAttribute("tabindex", "-1");
@@ -142,14 +147,17 @@ describe("SignaturePad", () => {
     const canvas = screen.getByLabelText("Draw your signature");
     box(canvas);
 
-    fireEvent.pointerDown(canvas, { clientX: 20, clientY: 20, pointerId: 1 });
-    fireEvent.lostPointerCapture(canvas, { pointerId: 1 });
+    const capture = vi.spyOn(canvas, "setPointerCapture");
+    fireEvent.pointerDown(canvas, { ...mouse, clientX: 20, clientY: 20, buttons: 1 });
+    expect(capture).toHaveBeenCalledWith(mouse.pointerId);
+    capture.mockRestore();
+    fireEvent.lostPointerCapture(canvas, mouse);
     expect(changed).toHaveBeenLastCalledWith([[{ x: 100, y: 200 }, { x: 101, y: 200 }]]);
 
-    fireEvent.pointerDown(canvas, { clientX: 30, clientY: 30, pointerId: 2 });
-    fireEvent.pointerCancel(canvas, { pointerId: 2 });
+    fireEvent.pointerDown(canvas, { ...mouse, clientX: 30, clientY: 30, buttons: 1 });
+    fireEvent.pointerCancel(canvas, mouse);
     const callsAfterCancel = changed.mock.calls.length;
-    fireEvent.pointerMove(canvas, { clientX: 40, clientY: 40, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { ...mouse, clientX: 40, clientY: 40 });
     expect(changed).toHaveBeenCalledTimes(callsAfterCancel);
   });
 
@@ -204,27 +212,30 @@ describe("SignaturePad", () => {
       const canvas = screen.getByLabelText("Draw your signature");
       box(canvas);
 
-      fireEvent.pointerDown(canvas, { clientX: 10, clientY: 20, pointerId: 1 });
-      for (let x = 20; x <= 200; x += 20) fireEvent.pointerMove(canvas, { clientX: x, clientY: 50, pointerId: 1 });
-      fireEvent.pointerUp(canvas, { pointerId: 1 });
+      fireEvent.pointerDown(canvas, { ...mouse, clientX: 10, clientY: 20, buttons: 1 });
+      for (let x = 20; x <= 200; x += 20) fireEvent.pointerMove(canvas, { ...mouse, clientX: x, clientY: 50, buttons: 1 });
+      fireEvent.pointerUp(canvas, mouse);
       fireEvent.focus(canvas);
       fireEvent.keyDown(canvas, { key: " " });
       fireEvent.keyDown(canvas, { key: "ArrowRight" });
       fireEvent.keyDown(canvas, { key: " " });
 
-      expect(observers).toHaveLength(1);
-      expect(observers[0].observe).toHaveBeenCalledTimes(1);
-      expect(observers[0].observe).toHaveBeenCalledWith(canvas);
-      expect(observers[0].disconnect).not.toHaveBeenCalled();
+      // One for the drawing and one for the row above it, which keeps its room
+      // (#16297); drawing adds none.
+      expect(observers).toHaveLength(2);
+      const [drawing, ...others] = observers.filter((observer) => observer.observe.mock.calls.some(([node]) => node === canvas));
+      expect(others).toEqual([]);
+      expect(drawing.observe).toHaveBeenCalledTimes(1);
+      expect(drawing.disconnect).not.toHaveBeenCalled();
 
       context.beginPath.mockClear();
       context.arc.mockClear();
-      observers[0].callback([]);
+      drawing.callback([]);
       expect(context.beginPath).toHaveBeenCalledTimes(3);
       expect(context.arc).toHaveBeenCalledTimes(1);
 
       unmount();
-      expect(observers[0].disconnect).toHaveBeenCalledTimes(1);
+      for (const observer of observers) expect(observer.disconnect).toHaveBeenCalledTimes(1);
     } finally {
       getContext.mockRestore();
       globalThis.ResizeObserver = OriginalResizeObserver;

@@ -10,8 +10,9 @@ import {
   parallelStewardDeskWave, profileStewardDeskScale, scaleCounts, seedStewardDeskScale,
   stewardDeskDefinitionManifest,
 } from "../scripts/dev/steward-desk-scale-profile.mjs";
-import { concurrentSkipReason, loadScaledBudget, reportSamples } from "./helpers/db-load-budget.mjs";
+import { concurrentSkipReason, loadScaledBudget, reportSamples, waveCount } from "./helpers/db-load-budget.mjs";
 import { fnBody, loadMigrationSql } from "./helpers/migration.js";
+import { OPEN_ALL_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 // Fixtures are committed only on the disposable stack for independent peers;
 // each suite removes them in finally. Exercise balanced and observed tenant skew.
@@ -58,6 +59,27 @@ async function cleanupScaleWithUnitBackfill(client) {
   await cleanupStewardDeskScale(client);
 }
 
+// A failed beforeAll reaches the CI log as its message alone. Three runs said
+// only "canceling statement due to statement timeout" (#8477), so while the
+// fixture is set up every failure also names its statement and how long it ran.
+function nameFailedSetUpStatements(client) {
+  const query = client.query.bind(client);
+  client.query = async (...args) => {
+    const started = performance.now();
+    try {
+      return await query(...args);
+    } catch (error) {
+      const sql = String(args[0]?.text ?? args[0]).replace(/--[^\n]*/gu, " ").replace(/\s+/gu, " ").trim();
+      const inner = error.where ? `; inside: ${error.where.replace(/\s+/gu, " ").slice(0, 200)}` : "";
+      throw Object.assign(
+        new Error(`${error.message} (set-up statement, ${Math.round(performance.now() - started)} ms: ${sql.slice(0, 200)}${inner})`, { cause: error }),
+        { code: error.code },
+      );
+    }
+  };
+  return () => { delete client.query; };
+}
+
 async function broadcastIdSets(connection) {
   const { rows } = await connection.query(`
     with candidates as (
@@ -88,6 +110,7 @@ live.each([
       application_name: "steward-desk-scale-latency-proof",
     });
     await client.connect();
+    const stopNaming = nameFailedSetUpStatements(client);
     // Remove an interrupted predecessor first. The committed seed is needed
     // because independent connections cannot observe another transaction's
     // uncommitted writes; afterAll guarantees the inverse cleanup.
@@ -101,7 +124,8 @@ live.each([
     await client.query("set local statement_timeout = '90s'");
     const seedStart = performance.now();
     identities = await seedStewardDeskScale(client, distribution);
-    // The committed historical fixture retains broad reach.
+    await client.query(OPEN_ALL_STEWARD_READING_SQL);
+    // /-1750: the committed historical fixture retains broad reach.
     await migrateLegacyStewardFixtures(client);
     process.stdout.write(`DB SETUP steward desk seed and backfill, ${distribution}: ${Math.round(performance.now() - seedStart)} ms\n`);
     await client.query("commit");
@@ -117,6 +141,7 @@ live.each([
     await client.query("begin");
     await client.query("set local statement_timeout = '45s'");
     await client.query("set local track_functions = 'all'");
+    stopNaming();
   }, 240_000);
 
   afterAll(async () => {
@@ -263,14 +288,20 @@ live.each([
     // exercise 40 peers against the same committed fixture. Under CI the
     // runner is a shared 2-vCPU VM, and the wall-time bound below is already
     // capped under the 8 s statement_timeout, so extra runner headroom cannot
-    // help: with 40 peers a loaded runner hit a Postgres 57014, and four waves
-    // (20 peers) still failed on 2-vCPU runners. Every peer is read only and
-    // shares the CPU, so a wave lasts about fanOut x the five single reads /
-    // the runner's effective cores; nothing serializes. CI therefore runs two
-    // waves (10 peers). The row counts, the wall-time bound and the 57014
-    // failure are the same as locally.
-    const fanOut = process.env.CI ? 2 : 8;
-    // The wave budget scales by a calibration query
+    // help: on Main run 41936093645 the 40 peers on a loaded runner got a
+    // Postgres 57014. CI therefore ran four waves (20 peers, #7093), and on
+    // Nov 16, 2026 two 2-vCPU Depot runners failed with those too: 7,592 ms
+    // (run 43932115616) and a 57014 (run 43942375054). Every peer is read only
+    // and shares the CPU, so a wave lasts about fanOut x the five single reads
+    // (2.4 to 2.9 s there) / the runner's effective cores; nothing serializes.
+    // CI now runs two waves (10 peers, #8988): on a Spark database held to
+    // half a CPU, four waves failed 3 of 3 and two passed 3 of 3 at 3.5 to
+    // 5.7 s. The row counts, the wall-time bound and the 57014 failure are
+    // the same as locally. Since January 1, 2027 a CI machine that the
+    // calibration below finds slower than the reference opens one wave
+    // (waveCount): the bound cannot grow past the 8 s statement timeout.
+    const mostWaves = waveCount(0);
+    // Tooling ledger item 254: the wave budget scales by a calibration query
     // on a loaded machine, and stays capped under the 8 s statement_timeout.
     // The waves open fanOut x 5 connections at once, so the calibration is
     // also timed on that many at once: one connection under-reads the load
@@ -286,9 +317,10 @@ live.each([
       cap: 7_000,
       concurrent: concurrentSkipped
         ? undefined
-        : { createClient: () => new pg.Client({ connectionString: waveUrl, ssl: false }), peers: fanOut * rpcCalls.length },
+        : { createClient: () => new pg.Client({ connectionString: waveUrl, ssl: false }), peers: mostWaves * rpcCalls.length },
       concurrentSkipped,
     });
+    const fanOut = waveCount(calibrationMs);
     try {
       const batches = await Promise.all(Array.from({ length: fanOut }, () => parallelStewardDeskWave(waveUrl, identities, 1)));
       console.info("Concurrent desk timings", JSON.stringify({distribution, calibrationMs, budget, ms:batches.map(([wave])=>wave.wall_ms)}));

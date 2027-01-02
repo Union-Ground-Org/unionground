@@ -1,0 +1,32 @@
+/* A page's notice while a window is open (OpenWindowNotice.jsx): on the page it
+   keeps its own look; in a window it is a bar at the foot, below the part that
+   scrolls, with room of its own so it never lies over a control. */
+.open-window-notice-origin, .open-window-notice { display: contents; }
+:is(.app-dialog, .ug-modal) > .open-window-notice > * {
+  display: flex;
+  flex: 0 0 auto;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 10px 20px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: none;
+}
+:is(.app-dialog, .ug-modal) > .open-window-notice p { flex: 1 1 9rem; min-width: 0; margin: 0; color: inherit; font-size: var(--sg-font-size-base); overflow-wrap: break-word; }
+:is(.app-dialog, .ug-modal) > .open-window-notice button { flex: 0 0 auto; margin: 0; padding-inline: 16px; }
+/* The alternate shell's own window scrolls as a whole: the bar is its lower
+   edge, over the window's padding, and a field reached with the keyboard stops
+   above it. */
+.ug-modal > .open-window-notice > * { position: sticky; z-index: 3; bottom: -30px; margin: 16px -34px -30px; padding-inline: 34px; }
+.ug-modal:has(> .open-window-notice) { scroll-padding-bottom: 96px; }
+/* A failure message of the window itself follows the bar: no pull into the padding then. */
+.ug-modal:has(> .ug-alt-toast-host .ug-toast) > .open-window-notice > * { margin-bottom: 16px; }
+@media (max-width: 760px) {
+  .ug-modal > .open-window-notice > * { bottom: -22px; margin: 16px -22px -22px; padding-inline: 22px; }
+  /* The words and the button may stand on two lines here. */
+  .ug-modal:has(> .open-window-notice) { scroll-padding-bottom: 160px; }
+}

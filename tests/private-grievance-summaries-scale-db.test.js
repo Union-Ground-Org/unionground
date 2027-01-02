@@ -163,7 +163,7 @@ live("private grievance summaries at organization scale (#7209)", () => {
     });
     small = seeded.callers;
     // Stewards may not see grievances in chapter 4.
-    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values ('b7209000-ch-4',false)");
+    await db.query("insert into private.chapter_access_policies(chapter_id,steward_grievances) values ('b7209000-ch-4',false) on conflict (chapter_id) do update set steward_grievances=excluded.steward_grievances");
     const owner = (n) => id("b7209000", n); // member n sits in chapter ((n - 1) % 5) + 1
     smallCases = {
       chapterOne: await insertCase("b7209000", smallOrg, 1, owner(11), 1),
@@ -205,7 +205,7 @@ live("private grievance summaries at organization scale (#7209)", () => {
     await db.query("set local session_replication_role = origin");
     await sessions(small);
     await sessions(scale);
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
     // assignments; an organization grant reaches only chapters it has one in.
     await migrateLegacyStewardFixtures(db);
     await db.query(`analyze public.member_cases, private.case_identity_privacy, public.member_profiles, public.organization_memberships,

@@ -1,12 +1,14 @@
 // REQ-UG-AUTOMATION-RECIPE-DEFAULTS-20261001: client contract for the
 // restored default recipes, the stale_member_contact trigger and alert routing.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act as flush, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTOMATION_TRIGGER_METADATA, normalizeAutomationCapabilities, validateAutomationDefinitionSpec } from "../src/features/automation/capabilities.js";
 import {
-  normalizeAutomationControlRoom, normalizeAutomationDefinition, normalizeAutomationRoutingRules, validRoutingRuleDraft,
+  normalizeArchivedAutomationRoutingRules, normalizeAutomationControlRoom, normalizeAutomationDefinition, normalizeAutomationRoutingRules, validRoutingRuleDraft,
 } from "../src/features/automation/controlPlane.js";
 import { AutomationDefaultRecipes, AutomationRoutingRules } from "../src/features/automation/AutomationRoutingRules.jsx";
+import { ConnectedAutomationPages } from "../src/features/automation/ConnectedAutomationPages.jsx";
+import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { createAutomationRecipeDraft } from "../src/features/automation/recipes.js";
 import { createAutomationApi } from "../src/lib/mi1AutomationWiring.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -18,7 +20,7 @@ const DEFINITION = "50900000-0000-4000-8000-000000000101";
 const RULE = "50900000-0000-4000-8000-000000000201";
 
 const recipeRow = (overrides = {}) => ({
-  id: DEFINITION, name: "Follow up on quiet member contact", schemaVersion: 2, triggerKind: "stale_member_contact",
+  id: DEFINITION, name: "Follow up on quiet worker contact", schemaVersion: 2, triggerKind: "stale_member_contact",
   thresholdDays: 14, taskPriority: "medium", actionKind: "create_standard_task", conditions: {}, actionConfig: {},
   cadence: "daily", status: "active", version: 1, nextRunAt: null, lastRunAt: null, createdAt: null, updatedAt: null,
   reviewStatus: "approved", reviewVersion: 1, submittedBySelf: false, submittedAt: null, reviewedAt: null, reviewNote: null,
@@ -68,8 +70,8 @@ describe("default recipe definitions", () => {
   });
 
   it("preserves a plain review note and refuses a note with control characters", () => {
-    expect(normalizeAutomationDefinition(recipeRow({ reviewNote: "Ready for the chapter" }))).toMatchObject({ reviewNote: "Ready for the chapter" });
-    expect(normalizeAutomationDefinition(recipeRow({ reviewNote: "Ready\tfor the chapter" }))).toBeNull();
+    expect(normalizeAutomationDefinition(recipeRow({ reviewNote: "Ready for the campaign" }))).toMatchObject({ reviewNote: "Ready for the campaign" });
+    expect(normalizeAutomationDefinition(recipeRow({ reviewNote: "Ready\tfor the campaign" }))).toBeNull();
   });
 
   it("carries the default-recipe switches from the workspace and refuses a malformed block", () => {
@@ -87,7 +89,7 @@ describe("routing rules contract", () => {
     expect(normalizeAutomationRoutingRules({ enabled: true, canManage: true, rules: [ruleRow({ priorities: ["urgent"] })] })).toBeNull();
     expect(validRoutingRuleDraft({ name: "Quiet contact to stewards", eventKind: "stale_member_contact", routeTo: "chapter_stewards", enabled: true, priorities: null })).toBe(true);
     expect(validRoutingRuleDraft({ name: "No", eventKind: "stale_member_contact", routeTo: "chapter_stewards", enabled: true })).toBe(false);
-    expect(validRoutingRuleDraft({ name: "Wrong event", eventKind: "event_upcoming", routeTo: "coordinators", enabled: true })).toBe(false);
+    expect(validRoutingRuleDraft({ name: "Wrong meeting", eventKind: "event_upcoming", routeTo: "coordinators", enabled: true })).toBe(false);
   });
 
   it("preserves the routing name boundaries and priority validation", () => {
@@ -108,14 +110,43 @@ describe("routing rules contract", () => {
     expect(rpc).toHaveBeenCalledWith("mi1_save_automation_routing_rule", { p_rule: { name: "Quiet contact", eventKind: "stale_member_contact", routeTo: "coordinators", enabled: true, priorities: null, chapterId: null, sortOrder: 100 } });
     expect(await api.saveRoutingRule(session, { name: "x", eventKind: "overdue_task", routeTo: "coordinators", enabled: true })).toEqual({ ok: false, reason: "invalid_action" });
     expect(await api.deleteRoutingRule(session, "not-a-uuid")).toEqual({ ok: false, reason: "invalid_action" });
-    // A steward may read rules but the approver-only writer refuses before any RPC.
+    expect(await api.restoreRoutingRule(session, "not-a-uuid")).toEqual({ ok: false, reason: "invalid_action" });
+    expect(await api.listArchivedRoutingRules(session, { before: "2026-12-03T10:00:00Z", beforeId: null })).toEqual({ ok: false, reason: "invalid_action" });
+    // A steward may read active rules, but approver-only archive and restore refuse before any RPC.
     rpc.mockClear();
     expect(await api.saveRoutingRule({ ...session, role: "steward" }, { name: "Quiet contact", eventKind: "stale_member_contact", routeTo: "coordinators", enabled: true })).toMatchObject({ ok: false, reason: "role_denied" });
+    expect(await api.listArchivedRoutingRules({ ...session, role: "steward" })).toMatchObject({ ok: false, reason: "role_denied" });
+    expect(await api.restoreRoutingRule({ ...session, role: "steward" }, RULE)).toMatchObject({ ok: false, reason: "role_denied" });
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("normalizes archived routing rules and maps restore errors", async () => {
+    const archivedRow = { ...ruleRow({ enabled: false }), archivedAt: "2026-12-03T14:20:00.123456+00:00" };
+    expect(normalizeArchivedAutomationRoutingRules({ organizationId: ORG, rules: [archivedRow], hasMore: false })).toMatchObject({
+      hasMore: false, nextBefore: null, nextBeforeId: null,
+      rules: [expect.objectContaining({ id: RULE, enabled: false, archivedAt: archivedRow.archivedAt })],
+    });
+    expect(normalizeArchivedAutomationRoutingRules({ organizationId: ORG, rules: [{ ...ruleRow(), archivedAt: "not-a-date" }], hasMore: false })).toBeNull();
+    expect(normalizeArchivedAutomationRoutingRules({ organizationId: ORG, rules: [archivedRow], hasMore: true, nextBefore: null, nextBeforeId: null })).toBeNull();
+
+    const session = { authenticated: true, selectedOrganizationId: ORG, membershipStatus: "active", organizationStatus: "active", mfaSatisfied: true, role: "admin" };
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: { organizationId: ORG, rules: [archivedRow], hasMore: false, nextBefore: null, nextBeforeId: null }, error: null })
+      .mockResolvedValueOnce({ error: { code: "23505", message: 'duplicate key value violates unique constraint "organization_automation_routing_rules_name_idx"' } })
+      .mockResolvedValueOnce({ error: { code: "54000", message: "routing rule limit reached" } })
+      .mockResolvedValueOnce({ error: { code: "42501", message: "chapter unavailable" } })
+      .mockResolvedValueOnce({ data: { organizationId: ORG, ...ruleRow({ enabled: false }), restored: true }, error: null });
+    const api = createAutomationApi({ rpc });
+    expect(await api.listArchivedRoutingRules(session)).toMatchObject({ ok: true, data: { hasMore: false, rules: [expect.objectContaining({ id: RULE })] } });
+    expect(await api.restoreRoutingRule(session, RULE)).toEqual({ ok: false, reason: "routing_rule_duplicate_name" });
+    expect(await api.restoreRoutingRule(session, RULE)).toEqual({ ok: false, reason: "routing_rule_limit" });
+    expect(await api.restoreRoutingRule(session, RULE)).toEqual({ ok: false, reason: "routing_rule_chapter_unavailable" });
+    expect(await api.restoreRoutingRule(session, RULE)).toMatchObject({ ok: true, data: { restored: true, enabled: false } });
   });
 });
 
 describe("routing and default recipe panels", () => {
+  afterEach(() => { window.history.replaceState({}, "", "/"); });
   const control = (overrides = {}) => normalizeAutomationControlRoom({
     organizationId: ORG, capabilities, settings: { enabled: true, maxEffectsPerRun: 20 }, definitions: [recipeRow()], runs: [],
     defaultRecipes: { enabled: true, alertRoutingEnabled: true }, ...overrides,
@@ -129,14 +160,14 @@ describe("routing and default recipe panels", () => {
     },
   );
 
-  // A rule's Delete stays focusable while its owner's write runs,
-  // and refuses a second deletion.
-  it("keeps a rule's Delete focused while it is deleted, and deletes it once", async () => {
+  // Record 8435: a rule's Archive stays focusable while its owner's write runs,
+  // and refuses a second archive.
+  it("keeps a rule's Archive focused while it is archived, and archives it once", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     try {
       const api = { getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: normalizeAutomationRoutingRules({ organizationId: ORG, enabled: true, canManage: true, rules: [ruleRow()] }) }), deleteRoutingRule: vi.fn(async () => ({ ok: true, data: null })) };
       translated(<BusyTestHost>{(pending, run) => <AutomationRoutingRules api={api} session={{}} act={(work) => run(work)} busy={pending} revision={0} />}</BusyTestHost>);
-      const remove = await screen.findByRole("button", { name: /^Delete rule: Overdue task escalation/ });
+      const remove = await screen.findByRole("button", { name: /^Archive rule: Overdue task escalation/ });
       await expectHeldWriteFocus(api.deleteRoutingRule, remove);
       expect(api.deleteRoutingRule).toHaveBeenCalledExactlyOnceWith({}, RULE);
     } finally {
@@ -159,7 +190,7 @@ describe("routing and default recipe panels", () => {
     translated(<AutomationDefaultRecipes control={control()} open={open} />);
     expect(screen.getByRole("heading", { name: "Default recipes" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Feature switches and limits" })).toHaveAttribute("href", expect.stringContaining("/m/admin/configuration"));
-    fireEvent.click(screen.getByRole("button", { name: "Open default recipe: Follow up on quiet member contact" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open default recipe: Follow up on quiet worker contact" }));
     expect(open).toHaveBeenCalledWith("definition", { definition: DEFINITION });
   });
 
@@ -200,19 +231,25 @@ describe("routing and default recipe panels", () => {
     await waitFor(() => expect(name).toHaveValue(""));
   });
 
-  it("lets an approver toggle, delete and add rules", async () => {
+  it("lets an approver toggle, archive, restore and add rules", async () => {
+    const archivedRule = { ...ruleRow({ id: "50900000-0000-4000-8000-000000000202", name: "Old chapter routing", enabled: false }), archivedAt: "2026-12-03T14:20:00Z" };
     const api = {
       getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true, canManage: true, rules: [ruleRow()] } }),
+      listArchivedRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { rules: [archivedRule], hasMore: false, nextBefore: null, nextBeforeId: null } }),
       saveRoutingRule: vi.fn().mockResolvedValue({ ok: true, data: {} }),
       deleteRoutingRule: vi.fn().mockResolvedValue({ ok: true, data: {} }),
+      restoreRoutingRule: vi.fn().mockResolvedValue({ ok: true, data: { ...archivedRule, restored: true } }),
     };
     const act = vi.fn((work) => Promise.resolve(work()).then((result) => result.data));
     vi.spyOn(window, "confirm").mockReturnValue(true);
     translated(<AutomationRoutingRules api={api} session={{}} act={act} busy={false} revision={0} />);
     fireEvent.click(await screen.findByRole("button", { name: "Disable rule: Overdue task escalation to the assignee" }));
     expect(api.saveRoutingRule).toHaveBeenCalledWith({}, expect.objectContaining({ id: RULE, enabled: false, priorities: ["high"] }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete rule: Overdue task escalation to the assignee" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive rule: Overdue task escalation to the assignee" }));
     expect(api.deleteRoutingRule).toHaveBeenCalledWith({}, RULE);
+    fireEvent.click(screen.getByRole("button", { name: "Show archived rules" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore rule: Old chapter routing" }));
+    expect(api.restoreRoutingRule).toHaveBeenCalledWith({}, archivedRule.id);
     const save = screen.getByRole("button", { name: "Save routing rule" });
     expect(save).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(screen.getByLabelText("Rule name"), { target: { value: "Quiet contact to stewards" } });
@@ -222,11 +259,141 @@ describe("routing and default recipe panels", () => {
     await waitFor(() => expect(api.saveRoutingRule).toHaveBeenLastCalledWith({}, { name: "Quiet contact to stewards", eventKind: "stale_member_contact", routeTo: "chapter_stewards", enabled: true, priorities: null }));
   });
 
-  it("is read-only for authors who are not approvers and states a switched-off routing", async () => {
-    const api = { getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: false, canManage: false, rules: [ruleRow()] } }) };
+  it("is read-only for authors who are not approvers and hides archived rules", async () => {
+    const api = {
+      getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: false, canManage: false, rules: [ruleRow()] } }),
+      listArchivedRoutingRules: vi.fn(),
+    };
     translated(<AutomationRoutingRules api={api} session={{}} act={vi.fn()} busy={false} revision={0} />, "es");
-    expect(await screen.findByText("Solo la Administración o la Presidencia pueden cambiar las reglas de enrutamiento.")).toBeVisible();
+    expect(await screen.findByText("Solo quien tiene el rol de Administrador/a o la presidencia de campaña puede cambiar las reglas de enrutamiento.")).toBeVisible();
     expect(screen.getByText(/El enrutamiento de alertas está desactivado/)).toBeVisible();
     expect(screen.queryByRole("button", { name: /Desactivar regla/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ver reglas archivadas/ })).toBeNull();
+    expect(api.listArchivedRoutingRules).not.toHaveBeenCalled();
+  });
+
+  it("loads more archived rules and retries after unavailable errors", async () => {
+    const first = { ...ruleRow({ id: "50900000-0000-4000-8000-000000000301", name: "First archived", enabled: false }), archivedAt: "2026-12-03T14:20:00Z" };
+    const second = { ...ruleRow({ id: "50900000-0000-4000-8000-000000000302", name: "Second archived", enabled: false }), archivedAt: "2026-12-02T14:20:00Z" };
+    const api = {
+      getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true, canManage: true, rules: [] } }),
+      listArchivedRoutingRules: vi.fn()
+        .mockResolvedValueOnce({ ok: false })
+        .mockRejectedValueOnce(new Error("network"))
+        .mockResolvedValueOnce({ ok: true, data: { rules: [first], hasMore: true, nextBefore: first.archivedAt, nextBeforeId: first.id } })
+        .mockResolvedValueOnce({ ok: true, data: { rules: [second], hasMore: false, nextBefore: null, nextBeforeId: null } })
+        .mockResolvedValueOnce({ ok: true, data: { rules: [], hasMore: false, nextBefore: null, nextBeforeId: null } }),
+    };
+    translated(<AutomationRoutingRules api={api} session={{}} act={vi.fn()} busy={false} revision={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show archived rules" }));
+    expect(await screen.findByText("Archived routing rules could not be loaded.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Archived routing rules could not be loaded.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("First archived")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Load more archived rules" }));
+    expect(await screen.findByText("Second archived")).toBeVisible();
+    expect(api.listArchivedRoutingRules).toHaveBeenCalledWith({}, { before: first.archivedAt, beforeId: first.id });
+    fireEvent.click(screen.getByRole("button", { name: "Hide archived rules" }));
+    expect(screen.queryByText("Second archived")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show archived rules" }));
+    expect(await screen.findByText("No archived routing rules.")).toBeVisible();
+  });
+
+  it("shows restore and archive errors inline without dropping active rules", async () => {
+    const activeRule = ruleRow();
+    const archivedRule = { ...ruleRow({ id: "50900000-0000-4000-8000-000000000303", name: "Capped rule", enabled: false }), archivedAt: "2026-12-03T14:20:00Z" };
+    const api = {
+      getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true, canManage: true, rules: [activeRule] } }),
+      listArchivedRoutingRules: vi.fn()
+        .mockResolvedValueOnce({ ok: true, data: { rules: [archivedRule], hasMore: true, nextBefore: archivedRule.archivedAt, nextBeforeId: archivedRule.id } })
+        .mockResolvedValueOnce({ ok: false })
+        .mockResolvedValueOnce({ ok: true, data: { rules: [archivedRule], hasMore: true, nextBefore: archivedRule.archivedAt, nextBeforeId: archivedRule.id } })
+        .mockRejectedValueOnce(new Error("network")),
+      deleteRoutingRule: vi.fn().mockResolvedValue({ ok: false }),
+      restoreRoutingRule: vi.fn().mockResolvedValue({ ok: false }),
+    };
+    const act = vi.fn((work, _notice, options) => Promise.resolve(work()).then((res) => {
+      if (!res?.ok) { options?.onFormError?.("Too many routing rules."); return null; }
+      return res.data;
+    }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    translated(<AutomationRoutingRules api={api} session={{}} act={act} busy={false} revision={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Archive rule: Overdue task escalation to the assignee" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many routing rules.");
+    fireEvent.click(screen.getByRole("button", { name: "Show archived rules" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore rule: Capped rule" }));
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Load more archived rules" }));
+    expect(await screen.findByText("Archived routing rules could not be loaded.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load more archived rules" }));
+    expect(await screen.findByText("Archived routing rules could not be loaded.")).toBeVisible();
+  });
+
+  it("drops an old page when archived rules are reopened", async () => {
+    const first = ruleRow({ name: "First archived", enabled: false, archivedAt: "2026-12-03T14:20:00Z" });
+    const stale = ruleRow({ id: DEFINITION, name: "Old archive page", enabled: false });
+    const page = Promise.withResolvers();
+    const api = {
+      getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true, canManage: true, rules: [] } }),
+      listArchivedRoutingRules: vi.fn()
+        .mockResolvedValueOnce({ ok: true, data: { rules: [first], hasMore: true, nextBefore: first.archivedAt, nextBeforeId: first.id } })
+        .mockReturnValueOnce(page.promise)
+        .mockResolvedValueOnce({ ok: true, data: { rules: [], hasMore: false } }),
+    };
+    translated(<AutomationRoutingRules api={api} session={{}} act={vi.fn()} busy={false} revision={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show archived rules" }));
+    const more = await screen.findByRole("button", { name: "Load more archived rules" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("button", { name: "Hide archived rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show archived rules" }));
+    await screen.findByText("No archived routing rules.");
+    await flush(async () => page.resolve({ ok: true, data: { rules: [stale], hasMore: false } }));
+    expect(screen.queryByText("Old archive page")).toBeNull();
+  });
+
+  it.each([
+    ["en", "Rule name", "Save routing rule", "multi-factor authentication required", "Verify two-step sign-in and try again."],
+    ["es", "Nombre de la regla", "Guardar regla de enrutamiento", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo."],
+    ["en", "Rule name", "Save routing rule", "organization scope changed", "The automation change could not be completed."],
+    ["es", "Nombre de la regla", "Guardar regla de enrutamiento", "organization scope changed", "No se pudo completar el cambio de automatización."],
+  ])("keeps a refused routing rule in %s (%s, %s, %s)", async (lang, nameLabel, saveLabel, reason, message) => {
+    const session = { authenticated: true, selectedOrganizationId: ORG, membershipStatus: "active", organizationStatus: "active", mfaSatisfied: true, role: "admin" };
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: reason } })
+      .mockResolvedValueOnce({ data: { id: RULE } });
+    const getRoutingRules = vi.fn().mockResolvedValue({ ok: true, data: { enabled: false, canManage: true, rules: [] } });
+    const api = {
+      load: vi.fn().mockResolvedValue({ state: "ready", control: control({ settings: { enabled: false, maxEffectsPerRun: 20 } }) }),
+      getRoutingRules,
+      saveRoutingRule: createAutomationApi({ rpc }).saveRoutingRule,
+    };
+    const onNotice = vi.fn();
+    const path = "/m/automations/settings";
+    window.history.replaceState({}, "", path);
+    translated(<WorkspacePages view="automations" location={path} hat="admin" menu={false} navigate={vi.fn()}>
+      <ConnectedAutomationPages api={api} session={session} onNotice={onNotice} />
+    </WorkspacePages>, lang);
+
+    const name = await screen.findByRole("textbox", { name: nameLabel });
+    const form = within(name.closest("form"));
+    const save = form.getByRole("button", { name: saveLabel });
+    fireEvent.change(name, { target: { value: "Overdue tasks to owner" } });
+    fireEvent.click(save);
+    const alert = await form.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(name).toHaveValue("Overdue tasks to owner");
+    expect(getRoutingRules).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_save_automation_routing_rule", {
+      p_rule: { name: "Overdue tasks to owner", eventKind: "overdue_task", routeTo: "source_owner", enabled: true, priorities: null, chapterId: null, sortOrder: 100 },
+    });
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    await waitFor(() => expect(name).toHaveValue(""));
+    expect(form.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(getRoutingRules.mock.calls.length).toBeGreaterThan(1));
   });
 });

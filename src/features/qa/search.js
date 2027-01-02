@@ -1,4 +1,5 @@
 function haystack(question) {
+  if (question.removedAt) return "";
   const replies = Array.isArray(question.replies) ? question.replies : [];
   return [
     question.title,
@@ -30,7 +31,7 @@ export function compareQaQuestions(left, right, sort) {
 }
 
 export function searchQaHistory(questions, query) {
-  const visible = (questions ?? []).filter((question) => !question.deletedAt);
+  const visible = (questions ?? []).filter((question) => !question.deletedAt || (question.removedAt && question.authoredByMe));
   if (!query.query) {
     return visible
       .filter((question) => query.status === "all" || question.status === query.status)

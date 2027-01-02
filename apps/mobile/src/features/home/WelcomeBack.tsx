@@ -5,13 +5,18 @@
 
 import { useNativeUi } from '../../lib/useNativeUi';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useIsFocused, useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 
-import { Body, Button, Card, Heading } from '../../components/ui';
+import { Body, Card, Heading, Notice } from '../../components/ui';
+import { HomeAccountButton as Button } from '../HomeAccountButton';
+import { localizeActivityRow, noticeForChapter } from '../../lib/activityRows';
+import { nativeUiText } from '../../lib/nativeUiCopy';
+import { mobileShortDay } from '../../lib/organizationRegionalFormats';
 import { welcomeBackStepCopy, welcomeBackText } from '../../lib/welcomeBackCopy';
 import { resolveWelcomeBackStep } from '../../lib/welcomeBackShared';
+import { dashboardUnreadNotificationCount } from '../../models/member';
 import { dismissHomeReturn, homeReturnDecision, loadWelcomeBackExtras, recordMemberHomeReturn, type WelcomeBackExtras } from '../../services/memberHomeReturn';
 import { useApp } from '../../state/AppProvider';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -19,13 +24,15 @@ import { spacing } from '../../theme/tokens';
 
 // `decided` is false until this run's long-absence decision is known, so a
 // caller that must not act before the takeover is settled (the first-view
-// greeting) can wait (gate on #5056).
+// greeting) can wait (#5056).
 export function useNativeWelcomeBack(): { show: boolean; decided: boolean; dismiss: () => void } {
-  const { mode, session } = useApp();
-  const userID = mode === 'authenticated' ? session?.user.id ?? null : null;
-  const [decision, setDecision] = useState(() => (userID ? homeReturnDecision(userID) : null));
-  // BUG-UG-WELCOME-BACK-ACTIVITY-CACHE-20261002: every return to the
-  // foreground asks again; the service records at most once per day.
+  const { mode, session, sampleHat, locked, privacyCovered } = useApp();
+  const userID = mode === 'authenticated' && !sampleHat ? session?.user.id ?? null : null;
+  const focused = useIsFocused();
+  const visible = focused && !locked && !privacyCovered;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const [answer, setAnswer] = useState(() => ({ userID, decision: userID ? homeReturnDecision(userID) : null }));
   const [resumes, setResumes] = useState(0);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
@@ -33,45 +40,72 @@ export function useNativeWelcomeBack(): { show: boolean; decided: boolean; dismi
     });
     return () => subscription.remove();
   }, []);
+  // A retained tab, a refresh of the same session and a sleeping phone are
+  // not visits. Recheck visibility when the person's clock finishes loading.
   useEffect(() => {
-    if (!userID || !session) { setDecision(null); return undefined; }
+    const current = sessionRef.current;
+    if (!userID || !current || !visible || AppState.currentState !== 'active') return undefined;
     let active = true;
-    setDecision(homeReturnDecision(userID));
-    void recordMemberHomeReturn(session).then((next) => { if (active) setDecision(next); });
+    const stillHere = () => active && AppState.currentState === 'active';
+    setAnswer({ userID, decision: homeReturnDecision(userID) });
+    void recordMemberHomeReturn(current, { stillHere })
+      .catch((): 'welcome' | 'seen' => homeReturnDecision(userID) ?? 'seen')
+      .then((decision) => { if (active) setAnswer({ userID, decision }); });
     return () => { active = false; };
-  }, [userID, session, resumes]);
+  }, [userID, visible, resumes]);
+  const decision = answer.userID === userID ? answer.decision : null;
   return {
     show: decision === 'welcome',
-    decided: decision !== null,
-    dismiss: () => { if (userID) dismissHomeReturn(userID); setDecision('seen'); },
+    decided: !userID || decision !== null,
+    dismiss: () => { if (userID) dismissHomeReturn(userID); setAnswer({ userID, decision: 'seen' }); },
   };
 }
 
 export function WelcomeBackView({ onDismiss }: { onDismiss: () => void }) {
   const { language } = useNativeUi();
+  const t = nativeUiText(language);
   const tr = (key: Parameters<typeof welcomeBackText>[1], values?: Record<string, string | number>) => welcomeBackText(language, key, values);
   const router = useRouter();
   const theme = useTheme();
-  const { dashboard } = useApp();
-  const [extras, setExtras] = useState<WelcomeBackExtras>({ openPolls: [], events: [] });
+  const { dashboard, session, organizationID, chapterMemberships = [] } = useApp();
+  const userID = session?.user.id ?? null;
   const chapterID = dashboard?.member.chapterID ?? null;
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ userID: string | null; chapterID: string | null; attempt: number; extras: WelcomeBackExtras } | null>(null);
   useEffect(() => {
     let active = true;
-    void loadWelcomeBackExtras(chapterID).then((value) => { if (active) setExtras(value); }).catch(() => {});
+    const settle = (extras: WelcomeBackExtras) => { if (active) setRead({ userID, chapterID, attempt, extras }); };
+    void loadWelcomeBackExtras(chapterID).then(settle).catch(() => settle({ openPolls: null, events: null }));
     return () => { active = false; };
-  }, [chapterID]);
+  }, [userID, chapterID, attempt]);
   if (!dashboard) return null;
-  const unread = dashboard.notifications.filter((item) => !item.readAt);
+  const current = read?.userID === userID && read.chapterID === chapterID ? read : null;
+  const extras = current?.extras;
+  const extrasReady = Boolean(extras && extras.events !== null && extras.openPolls !== null);
+  const loadError = extras?.events === null
+    ? extras.openPolls === null ? t('We couldn’t load upcoming meetings or open votes.') : t('We couldn’t load upcoming meetings.')
+    : extras?.openPolls === null ? t('We couldn’t load open votes.') : null;
+  const unread = dashboardUnreadNotificationCount(dashboard);
+  const newest = dashboard.notifications.find((item) => !item.readAt);
+  // The same words as in Activity (#16124).
+  const newestUnread = newest ? noticeForChapter(newest, { chapterID, organizationID, memberships: chapterMemberships }) : undefined;
+  const newestUpdateTitle = newestUnread
+    ? localizeActivityRow({ ...newestUnread, notificationIDs: [newestUnread.id], oldestCreatedAt: newestUnread.createdAt }, language).title
+    : null;
   const step = resolveWelcomeBackStep({
-    unreadUpdates: unread.length,
-    newestUpdateTitle: unread[0]?.title ?? null,
-    openPolls: extras.openPolls,
-    events: extras.events,
+    unreadUpdates: unread,
+    newestUpdateTitle,
+    openPolls: extras?.openPolls ?? [],
+    events: extras?.events ?? [],
     activeCases: dashboard.cases.filter((item) => item.status.toLowerCase() === 'active'),
     now: new Date(),
   });
   const copy = welcomeBackStepCopy(step, language);
-  const nextEvent = extras.events[0] ?? null;
+  const nextEvent = extras?.events?.[0];
+  const nextPoll = extras?.openPolls?.[0];
+  // Known unread updates or an open vote still take priority. An unavailable read
+  // cannot establish that an event, case or resources should come first.
+  const showNextStep = extrasReady || step.kind === 'updates' || step.kind === 'poll';
   const name = dashboard.member.firstName.trim() || tr('welcomeBack.friend');
   return (
     <View style={styles.wrap}>
@@ -79,27 +113,33 @@ export function WelcomeBackView({ onDismiss }: { onDismiss: () => void }) {
       <Heading>{tr('welcomeBack.title', { name })}</Heading>
       <Body muted>{tr('welcomeBack.lede')}</Body>
       <Card>
-        <Heading level={3}>{tr(unread.length === 1 ? 'welcomeBack.factUpdatesOne' : 'welcomeBack.factUpdates', { count: unread.length })}</Heading>
-        <Body muted>{unread[0]?.title ? tr('welcomeBack.factUpdatesNewest', { title: unread[0].title }) : tr('welcomeBack.factUpdatesBody')}</Body>
+        <Heading level={3}>{tr(unread === 1 ? 'welcomeBack.factUpdatesOne' : 'welcomeBack.factUpdates', { count: unread })}</Heading>
+        <Body muted>{newestUpdateTitle ? tr('welcomeBack.factUpdatesNewest', { title: newestUpdateTitle }) : tr('welcomeBack.factUpdatesBody')}</Body>
       </Card>
-      <Card>
+      {loadError ? (
+        <View style={styles.readWarning}>
+          <Notice>{loadError}</Notice>
+          <Button label={t('Try again')} variant="secondary" busy={current?.attempt !== attempt} onPress={() => setAttempt((value) => value + 1)} />
+        </View>
+      ) : null}
+      {nextEvent || nextPoll || extrasReady ? <Card>
         <Heading level={3}>{tr(nextEvent ? 'welcomeBack.factActiveTitle' : 'welcomeBack.factMovingTitle')}</Heading>
         <Body muted>{nextEvent
-          ? tr('welcomeBack.factActiveEvent', { title: nextEvent.title, date: new Intl.DateTimeFormat(language === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric' }).format(new Date(nextEvent.startsAt)) })
-          : extras.openPolls[0] ? tr('welcomeBack.factActivePoll', { title: extras.openPolls[0].title }) : tr('welcomeBack.factMovingBody')}</Body>
-      </Card>
+          ? tr('welcomeBack.factActiveEvent', { title: nextEvent.title, date: mobileShortDay(new Date(nextEvent.startsAt), language === 'es' ? 'es-US' : 'en-US') })
+          : nextPoll ? tr('welcomeBack.factActivePoll', { title: nextPoll.title }) : tr('welcomeBack.factMovingBody')}</Body>
+      </Card> : null}
       <Card>
         <Heading level={3}>{tr('welcomeBack.factBenefitsTitle')}</Heading>
         <Body muted>{tr('welcomeBack.factBenefitsBody')}</Body>
       </Card>
-      <Card hero>
+      {showNextStep ? <Card hero>
         <View style={styles.stepHead}>
           <Ionicons name="sparkles-outline" size={18} color={theme.primary} accessibilityElementsHidden />
           <Heading level={3}>{tr('welcomeBack.stepTitle')}</Heading>
         </View>
         <Body>{copy.detail}</Body>
         <Button label={copy.label} onPress={() => { onDismiss(); router.push(copy.href as never); }} />
-      </Card>
+      </Card> : null}
       <Button label={tr('welcomeBack.showHome')} variant="secondary" onPress={onDismiss} />
     </View>
   );
@@ -107,5 +147,6 @@ export function WelcomeBackView({ onDismiss }: { onDismiss: () => void }) {
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.md },
+  readWarning: { gap: spacing.sm },
   stepHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
 });

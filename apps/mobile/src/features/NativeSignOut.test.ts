@@ -34,6 +34,7 @@ const accessibility = vi.hoisted(() => ({ platform: { OS: 'ios' }, queue: vi.fn(
 vi.mock('react', () => ({ useState: runtime.useState, useRef: runtime.useRef, useEffect: runtime.useEffect, useId: () => 'sign-out-test' }));
 vi.mock('react-native', () => ({ View: 'View', Platform: accessibility.platform }));
 vi.mock('../lib/announce', () => ({ queueAccessibilityAnnouncement: accessibility.queue }));
+vi.mock('./HomeAccountButton', () => ({ HomeAccountButton: 'Button' }));
 vi.mock('../components/ui', () => ({ Body: 'Body', Button: 'Button', Card: 'Card', Heading: 'Heading' }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => app }));
 const { NativeSignOut } = await import('./NativeSignOut');
@@ -96,12 +97,25 @@ describe('Account sign-out confirmation', () => {
     },
   );
 
-  it('keeps the entry before settings and resets it when the account changes', () => {
+  // #12821 (owner audit, Dec 7, 2026): Sign out ends Account, after every
+  // setting, as a plain secondary action rather than a red-orange fill.
+  it('keeps the entry last on Account, after every setting, and resets it when the account changes', () => {
     const account = readFileSync(new URL('../../app/(tabs)/account.tsx', import.meta.url), 'utf8');
-    expect(account.indexOf('<NativeSignOut')).toBeLessThan(account.indexOf('<ThemeSection />'));
+    for (const setting of ['<ThemeSection />', '<NativeAccountDeletion />', '<NativeShortcutsGuideCard />']) {
+      expect(account.indexOf('<NativeSignOut')).toBeGreaterThan(account.indexOf(setting));
+    }
+    expect(account.indexOf('<NativeSignOut')).toBeLessThan(account.indexOf('</Screen>'));
     expect(account).toContain('<NativeSignOut key={`sign-out:${session?.user.id ?? mode}`} />');
     expect(account).not.toContain('void signOut()');
     expect(account).toContain('<NativeSessionsCard />');
+  });
+
+  it('is a plain secondary action, never the red-orange destructive fill (#12821)', () => {
+    expect(button(render(), 'Sign out').props.variant).toBe('secondary');
+    press(render(), 'Sign out');
+    const confirm = nodes(render()).find((node) => node.type === 'Button' && node.props.testID === 'native-account-confirm-sign-out');
+    expect(confirm).toBeDefined();
+    expect(confirm!.props.variant).toBeUndefined();
   });
 
   it('asks before signing out and Cancel keeps the session', () => {
@@ -125,7 +139,8 @@ describe('Account sign-out confirmation', () => {
     expect(app.signOut.mock.calls).toEqual([[]]);
     const working = render();
     expect(button(working, 'Signing out…').props).toMatchObject({ busy: true, disabled: true });
-    expect(button(working, 'Cancel').props.disabled).toBe(true);
+    expect(button(working, 'Cancel').props).toMatchObject({ disabled: true, disabledReason: 'Signing out…' });
+    expect(button(working, 'Cancel').props.busy).not.toBe(true);
     finish();
     await Promise.resolve();
     button(render(), 'Sign out');
@@ -138,7 +153,11 @@ describe('Account sign-out confirmation', () => {
     press(render(), 'Sign out');
     app[key] = true;
     const busy = render();
-    expect(button(busy, 'Confirm sign out').props).toMatchObject({ busy: true, disabled: true });
+    const reason = key === 'signOutBusy' ? 'Signing out…' : 'Wait for the account change to finish.';
+    for (const label of ['Confirm sign out', 'Cancel']) {
+      expect(button(busy, label).props).toMatchObject({ disabled: true, disabledReason: reason });
+      expect(button(busy, label).props.busy).not.toBe(true);
+    }
     (button(busy, 'Confirm sign out').props.onPress as () => void)();
     expect(app.signOut).not.toHaveBeenCalled();
   });

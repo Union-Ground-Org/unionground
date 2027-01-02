@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
 const retired: Record<string, readonly string[]> = {
-  '../components/WorkWidgets.tsx': ['Changes stay in this preview session', 'Desk widgets for this hat'],
   '../features/HapticPreferencesCard.tsx': ['across accounts and PREVIEW'],
   '../components/ChapterRail.tsx': ['Search authorized campaigns', "'Authorized campaign'"],
   '../components/AttachmentPanel.tsx': [
@@ -33,12 +32,6 @@ describe('demo-path copy reads like a product (H2-H10)', () => {
   it.each(Object.entries(retired))('keeps the retired wording out of %s', (path, phrases) => {
     const source = read(path);
     for (const phrase of phrases) expect(source, phrase).not.toContain(phrase);
-  });
-
-  it('says the staff desk layout is fixed instead of offering a preview session', () => {
-    const widgets = read('../components/WorkWidgets.tsx');
-    expect(widgets).toContain('This desk layout is fixed for now, so changes made here are not kept.');
-    expect(widgets).toContain('Your desk widgets. The layout is fixed for now.');
   });
 
   it('keeps "protected activity", the labor-law term, in committee member Pulse', () => {

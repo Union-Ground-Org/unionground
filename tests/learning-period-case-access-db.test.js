@@ -17,6 +17,7 @@ import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs"
 import { helperFirst, parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
 import { stripComments } from "./helpers/migration.js";
 import { releaseLearningPeriodHold } from "./helpers/learningPeriodHold.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 const FILE = "20261104120000_learning_period_case_access_assignment.sql";
 const sql = readFileSync(`supabase/migrations/${FILE}`, "utf8");
@@ -138,6 +139,7 @@ live("learning period case access and assignment on a disposable database", () =
     const org = { id: randomUUID(), chapter: `learning-access-${randomUUID().slice(0, 8)}` };
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [org.id, org.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98319)", [org.chapter, org.id]);
+    await c.query(OPEN_STEWARD_READING_SQL, [[org.id]]);
     world = { org };
     world.admin = await person(org, ["admin"], "Proof admin");
     world.coordinator = await person(org, ["coordinator"], "Proof coordinator");
@@ -175,6 +177,23 @@ live("learning period case access and assignment on a disposable database", () =
     expect(after.length).toBeGreaterThan(before.length);
     expect(after.slice(0, before.length)).toEqual(before);
   };
+
+  // #15526: the form that names the review the person saw journals and audits a
+  // note once, and a refused save leaves no trace of itself.
+  it("journals a pattern note saved against the review the person saw, and nothing for a refused one", async () => {
+    await start();
+    const id = randomUUID();
+    await raw("insert into public.casework_retaliation_patterns(id,organization_id,chapter_id,fingerprint,subject_label,report_count) values ($1::uuid,$2,$3,$1::uuid::text,'Proof pattern',2)", [id, world.org.id, world.org.chapter]);
+    const save = (user, note) => call("select public.casework_review_retaliation_pattern($1,'investigating','Proof disposition',$2,null) as r", [id, note], user);
+    const trace = async () => (await c.query(`select
+        (select count(*)::int from public.casework_retaliation_pattern_notes where pattern_id = $1) as notes,
+        (select count(*)::int from public.casework_audit_events where entity_id = $1) as audits,
+        (select count(*)::int from private.learning_action_journal where organization_id = $2 and action_kind = 'retaliation_pattern_note') as journal`, [id, world.org.id])).rows[0];
+    expect(await save(world.coordinator, "Proof note")).toMatchObject({ ok: true });
+    expect(await trace()).toEqual({ notes: 1, audits: 1, journal: 1 });
+    expect(await save(world.otherCoordinator, "Lost note")).toMatchObject({ ok: false, code: "PT409", detail: "pattern_review_changed" });
+    expect(await trace()).toEqual({ notes: 1, audits: 1, journal: 1 });
+  });
 
   it("journals nothing while no learning period runs", async () => {
     const id = await newCase();
@@ -293,7 +312,7 @@ live("learning period case access and assignment on a disposable database", () =
     expect((await c.query("select count(*)::int as n from private.casework_record_versions where record_table = 'casework_access_grants' and record_id = $1", [grant.id])).rows[0].n).toBeGreaterThanOrEqual(3);
   });
 
-  // #7033 final round 2.
+  // #7033.
   it("undoes an own grant after undoing its revoke, both in the same period (S1)", async () => {
     const id = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: world.coordinator });
     await start();
@@ -313,6 +332,7 @@ live("learning period case access and assignment on a disposable database", () =
     const other = { id: randomUUID(), chapter: `learning-access-other-${randomUUID().slice(0, 8)}` };
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [other.id, other.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98321)", [other.chapter, other.id]);
+    await c.query(OPEN_STEWARD_READING_SQL, [[other.id]]);
     const visitor = await person(world.org, ["steward"], "Proof visiting coordinator");
     await c.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active')", [other.id, visitor.id]);
     await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active')", [visitor.id, other.chapter]);
@@ -321,9 +341,18 @@ live("learning period case access and assignment on a disposable database", () =
     await start();
     expect(await call("select public.casework_set_restriction($1, true, 'Witness statements are sensitive') as r", [id], world.admin)).toMatchObject({ ok: true });
     const [mine] = await entries("private.learning_case_restriction", id);
-    // The visitor's own selected organization runs no period: both changes are real and unjournalled.
-    expect(await call("select public.casework_set_restriction($1, false, null) as r", [id], visitor)).toMatchObject({ ok: true });
-    expect(await call("select public.casework_set_restriction($1, true, 'Witness statements are sensitive') as r", [id], visitor)).toMatchObject({ ok: true });
+    // #15200: the visitor, the case's coordinator
+    // but holding only a steward role and working in another organization,
+    // may not change the restriction any more.
+    expect(await call("select public.casework_set_restriction($1, false, null) as r", [id], visitor)).toMatchObject({ ok: false, code: "42501", detail: "casework_access_coordinator_only" });
+    // A path no learning period journals still lifts and reapplies it: the
+    // case row and its audit rows change with no journal entry.
+    for (const restricted of [false, true]) {
+      await c.query(`update public.member_cases set is_restricted = $2, restriction_reason = case when $2 then 'Witness statements are sensitive' end,
+        restricted_at = case when $2 then now() end, restricted_by = case when $2 then $3::uuid end where id = $1`, [id, restricted, visitor.id]);
+      await c.query(`insert into public.casework_audit_events(organization_id, chapter_id, case_id, actor_user_id, event_type, entity_type, entity_id, metadata)
+        values ($1, $2, $3, $4, 'restriction_changed', 'case', $3, jsonb_build_object('restricted', $5::boolean))`, [world.org.id, world.org.chapter, id, visitor.id, restricted]);
+    }
     expect(await entries("private.learning_case_restriction", id)).toHaveLength(1);
     expect(await undo(world.admin, mine.id)).toMatchObject({ ok: false, code: "PT409" });
     expect(await restriction(id)).toMatchObject({ is_restricted: true, restricted_by: visitor.id });
@@ -410,8 +439,8 @@ live("learning period case access and assignment on a disposable database", () =
     expect(await sees(world.otherCoordinator, id)).toBe(0);
   });
 
-  // #7033 round 1.
-  it("refuses to undo a revoke once someone else granted and revoked the access again through another grant row (r1s1)", async () => {
+  // #7033.
+  it("refuses to undo a revoke once someone else granted and revoked the access again through another grant row", async () => {
     const id = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: world.coordinator });
     expect(await call("select public.casework_grant_access($1, $2, 'Preparing the step 2 meeting') as r", [id, world.grantee.id], world.coordinator)).toMatchObject({ ok: true });
     await start();
@@ -427,7 +456,7 @@ live("learning period case access and assignment on a disposable database", () =
     expect(await sees(world.grantee, id)).toBe(0);
   });
 
-  it("refuses to undo a revoke once the same access was granted and revoked by someone no period journals (r1s1, r2s1)", async () => {
+  it("refuses to undo a revoke once the same access was granted and revoked by someone no period journals", async () => {
     const id = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: world.coordinator });
     expect(await call("select public.casework_grant_access($1, $2, 'Preparing the step 2 meeting') as r", [id, world.grantee.id], world.coordinator)).toMatchObject({ ok: true });
     await start();
@@ -448,8 +477,8 @@ live("learning period case access and assignment on a disposable database", () =
     expect(await sees(world.grantee, id)).toBe(0);
   });
 
-  // #7033 full final (r2s1).
-  it("undoes an own revoke after separately undoing the grant made after it (r2s1)", async () => {
+  // #7033 full final.
+  it("undoes an own revoke after separately undoing the grant made after it", async () => {
     const id = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: world.coordinator });
     expect(await call("select public.casework_grant_access($1, $2, 'Preparing the step 2 meeting') as r", [id, world.grantee.id], world.coordinator)).toMatchObject({ ok: true });
     await start();
@@ -465,7 +494,7 @@ live("learning period case access and assignment on a disposable database", () =
     expect((await grants(id)).filter((row) => row.active).map((row) => row.id)).toEqual([first.id]);
   });
 
-  it("undoes grant, revoke and grant again one by one, newest first (r2s1)", async () => {
+  it("undoes grant, revoke and grant again one by one, newest first", async () => {
     const id = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: world.coordinator });
     await start();
     expect(await call("select public.casework_grant_access($1, $2, 'Preparing the step 2 meeting') as r", [id, world.grantee.id], world.coordinator)).toMatchObject({ ok: true });
@@ -481,7 +510,7 @@ live("learning period case access and assignment on a disposable database", () =
     expect((await grants(id)).filter((row) => row.active)).toEqual([]);
   });
 
-  it("refuses to undo a revoke with PT409, not a duplicate grant, when an active grant has lost its granter (r1g2)", async () => {
+  it("refuses to undo a revoke with PT409, not a duplicate grant, when an active grant has lost its granter", async () => {
     const id = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: world.coordinator });
     expect(await call("select public.casework_grant_access($1, $2, 'Preparing the step 2 meeting') as r", [id, world.grantee.id], world.coordinator)).toMatchObject({ ok: true });
     await start();
@@ -495,10 +524,11 @@ live("learning period case access and assignment on a disposable database", () =
     expect((await grants(id)).filter((row) => row.active)).toHaveLength(1);
   });
 
-  it("does not journal a change to a case of another organization, so no entry is left that could never be undone (r1s2)", async () => {
+  it("does not journal a change to a case of another organization, so no entry is left that could never be undone", async () => {
     const other = { id: randomUUID(), chapter: `learning-access-other-${randomUUID().slice(0, 8)}` };
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [other.id, other.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98320)", [other.chapter, other.id]);
+    await c.query(OPEN_STEWARD_READING_SQL, [[other.id]]);
     const otherAdmin = await person(other, ["admin"], "Proof other admin");
     // A steward of this case's chapter who works in the other organization.
     const visitor = await person(world.org, ["steward"], "Proof visiting steward");
@@ -509,29 +539,52 @@ live("learning period case access and assignment on a disposable database", () =
     expect((await c.query("select private.current_mobile_staff_organization() as r")).rows[0].r).toBe(other.id);
     const id = await newCase({ steward: visitor, restricted: true, restrictedBy: world.coordinator });
     expect(await one("select public.start_organization_learning_period() as r", [], otherAdmin)).toMatchObject({ running: true });
-    expect(await call("select public.casework_set_restriction($1, false, null) as r", [id], visitor)).toMatchObject({ ok: true });
+    // #15200: lifting a restriction is a grievance
+    // coordinator action, so the visiting steward is refused by name before
+    // any write, and no entry is left.
+    expect(await call("select public.casework_set_restriction($1, false, null) as r", [id], visitor)).toMatchObject({ ok: false, code: "42501", detail: "casework_access_coordinator_only" });
     expect(await entries("private.learning_case_restriction", id)).toEqual([]);
-    expect(await restriction(id)).toMatchObject({ is_restricted: false });
+    expect(await restriction(id)).toMatchObject({ is_restricted: true });
   });
 
-  it("refuses to undo a claim that would lock the steward out of the case they restricted (r1g1)", async () => {
-    const id = await newCase();
+  it("refuses to undo a claim that would lock the steward out of the case restricted since", async () => {
+    const id = await newCase({ coordinator: world.coordinator });
     await start();
     expect(await call("select public.claim_member_case($1) as r", [id], world.steward)).toMatchObject({ ok: true });
-    expect(await call("select public.casework_set_restriction($1, true, 'Witness statements are sensitive') as r", [id], world.steward)).toMatchObject({ ok: true });
+    // #15200: the steward may not restrict the case;
+    // its grievance coordinator does.
+    expect(await call("select public.casework_set_restriction($1, true, 'Witness statements are sensitive') as r", [id], world.steward)).toMatchObject({ ok: false, code: "42501", detail: "casework_access_coordinator_only" });
+    expect(await call("select public.casework_set_restriction($1, true, 'Witness statements are sensitive') as r", [id], world.coordinator)).toMatchObject({ ok: true });
     const [claim] = await assignmentEntries(id);
     const audit = await assignmentAudit(id);
     expect(await undo(world.steward, claim.id)).toMatchObject({ ok: false, code: "22023", detail: "casework_restriction_self_lockout" });
     expect(await assignment(id)).toMatchObject({ steward_user_id: world.steward.id });
     expect(await assignmentAudit(id)).toEqual(audit);
-    // Undoing the restriction first, then the claim, works.
+    // Once the coordinator undoes the restriction, the steward's claim undo works.
     const [restricted] = await entries("private.learning_case_restriction", id);
-    expect(await one("select public.undo_my_learning_action($1, 1) as r", [restricted.id], world.steward)).toMatchObject({ status: "undone" });
+    expect(await one("select public.undo_my_learning_action($1, 1) as r", [restricted.id], world.coordinator)).toMatchObject({ status: "undone" });
     expect(await one("select public.undo_my_learning_action($1, 1) as r", [claim.id], world.steward)).toMatchObject({ status: "undone" });
     expect(await assignment(id)).toMatchObject({ steward_user_id: null });
   });
 
-  it("puts a restriction back under the person restoring it when its earlier author is gone (r1s3)", async () => {
+  // #15200: undoing a restriction change rechecks the
+  // coordinator rule, so someone who now reaches the case only as its steward
+  // cannot lift a restriction they set as its coordinator.
+  it("refuses to undo a restriction once its author reaches the case only as its steward (#15200)", async () => {
+    const dual = await person(world.org, ["steward", "coordinator"], "Proof steward and coordinator");
+    const id = await newCase({ steward: dual, coordinator: dual });
+    await start();
+    expect(await call("select public.casework_set_restriction($1, true, 'Witness statements are sensitive') as r", [id], dual)).toMatchObject({ ok: true });
+    const [restricted] = await entries("private.learning_case_restriction", id);
+    await c.query("delete from public.member_roles where user_id = $1 and role = 'coordinator'", [dual.id]);
+    await c.query("delete from public.organization_role_grants where user_id = $1 and role = 'coordinator'", [dual.id]);
+    await c.query("delete from public.member_role_chapters where user_id = $1 and role = 'coordinator'", [dual.id]);
+    expect(await sees(dual, id)).toBe(1);
+    expect(await undo(dual, restricted.id)).toMatchObject({ ok: false, code: "42501" });
+    expect(await restriction(id)).toMatchObject({ is_restricted: true });
+  });
+
+  it("puts a restriction back under the person restoring it when its earlier author is gone", async () => {
     const author = await person(world.org, ["coordinator"], "Proof departed coordinator");
     const detached = await newCase({ coordinator: world.coordinator, restricted: true, restrictedBy: author });
     await raw("update public.member_cases set restricted_by = null where id = $1", [detached]);
@@ -549,8 +602,8 @@ live("learning period case access and assignment on a disposable database", () =
     }
   });
 
-  // #7033 round 3 (r3s1).
-  it("refuses to undo a self-grant that would lock the coordinator out of the case they then restricted (r3s1)", async () => {
+  // #7033.
+  it("refuses to undo a self-grant that would lock the coordinator out of the case they then restricted", async () => {
     const id = await newCase();
     const coordinator = world.otherCoordinator;
     await start();

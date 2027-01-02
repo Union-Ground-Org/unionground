@@ -45,7 +45,9 @@ function tableClient(tables, refuse = []) {
     };
     return self;
   };
-  return { client: { from }, reads };
+  // Nobody is blocked (#15989).
+  const rpc = async () => ({ data: null, error: null });
+  return { client: { from, rpc }, reads };
 }
 
 const privateMessage = (id, minute) => ({ id, conversation_id: "conversation-1", user_id: "user-1", sender_kind: "steward", body: `Tamarack ${id}`, created_at: at(minute) });

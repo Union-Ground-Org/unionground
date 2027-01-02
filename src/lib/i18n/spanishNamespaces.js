@@ -5,6 +5,8 @@ export let chapterAccessCatalogueSpanish = {};
 export let workplaceRosterCatalogueSpanish = {};
 export let workloadConfigurationCatalogueSpanish = {};
 export let workloadConfigurationEditorCatalogueSpanish = {};
+export let eventDiscussionCatalogueSpanish = {};
+export let compassMemberStartersCatalogueSpanish = {};
 export let connectedWorkflowsCatalogueSpanish = {};
 export let welcomeBackCatalogueSpanish = {};
 export let seededLabelsCatalogueSpanish = {};
@@ -39,6 +41,7 @@ export let issueIntelligenceCatalogueSpanish = {};
 export let caseSignalsCatalogueSpanish = {};
 export let remindHereRoutingCatalogueSpanish = {};
 export let channelControlsCatalogueSpanish = {};
+export let channelModerationCatalogueSpanish = {};
 export let governanceCatalogueSpanish = {};
 export let navigationLinksCatalogueSpanish = {};
 export let compassAssistantCatalogueSpanish = {};
@@ -49,55 +52,60 @@ export let eventTypeCatalogueSpanish = {};
 export let learningContentCatalogueSpanish = {};
 export let LANDING_CHROME_COPYSpanish = {};
 
+// A table the load does not carry keeps what it has: a public page's Spanish
+// (esPublic.js) brings only the namespaces those pages read.
 export function registerSpanishNamespaces(tables) {
   ({
-    chapterFinanceCatalogueSpanish,
-    chapterAccessCatalogueSpanish,
-    workplaceRosterCatalogueSpanish,
-    workloadConfigurationCatalogueSpanish,
-    workloadConfigurationEditorCatalogueSpanish,
-    connectedWorkflowsCatalogueSpanish,
-    welcomeBackCatalogueSpanish,
-    seededLabelsCatalogueSpanish,
-    connectionSuggestionsCatalogueSpanish,
-    connectionProfilePublishCatalogueSpanish,
-    partnerOfficesCatalogueSpanish,
-    navUsageCatalogueSpanish,
-    messageReactionsCatalogueSpanish,
-    stewardHintCatalogueSpanish,
-    messageVisibilityCatalogueSpanish,
-    crossChapterPeersCatalogueSpanish,
-    rightsLibraryCatalogueSpanish,
-    glossaryCatalogueSpanish,
-    altShellCatalogueSpanish,
-    caseworkUlpCatalogueSpanish,
-    caseworkDeadlinesCatalogueSpanish,
-    stewardMatchCatalogueSpanish,
-    caseworkStrengthCatalogueSpanish,
-    automationRestoreCatalogueSpanish,
-    qaCatalogueSpanish,
-    homeTakeoverCatalogueSpanish,
-    unionCatalogCatalogueSpanish,
-    whatMattersNowCatalogueSpanish,
-    homeNudgesCatalogueSpanish,
-    guideEngineCatalogueSpanish,
-    openSignupCatalogueSpanish,
-    requestInviteCatalogueSpanish,
-    pricingCatalogueSpanish,
-    eventCheckInCatalogueSpanish,
-    boundedListsCatalogueSpanish,
-    issueIntelligenceCatalogueSpanish,
-    caseSignalsCatalogueSpanish,
-    remindHereRoutingCatalogueSpanish,
-    channelControlsCatalogueSpanish,
-    governanceCatalogueSpanish,
-    navigationLinksCatalogueSpanish,
-    compassAssistantCatalogueSpanish,
-    fieldNotesPacketCatalogueSpanish,
-    learningPeriodCatalogueSpanish,
-    eventModelCatalogueSpanish,
-    eventTypeCatalogueSpanish,
-    learningContentCatalogueSpanish,
-    LANDING_CHROME_COPYSpanish,
+    chapterFinanceCatalogueSpanish = chapterFinanceCatalogueSpanish,
+    chapterAccessCatalogueSpanish = chapterAccessCatalogueSpanish,
+    workplaceRosterCatalogueSpanish = workplaceRosterCatalogueSpanish,
+    workloadConfigurationCatalogueSpanish = workloadConfigurationCatalogueSpanish,
+    workloadConfigurationEditorCatalogueSpanish = workloadConfigurationEditorCatalogueSpanish,
+    eventDiscussionCatalogueSpanish = eventDiscussionCatalogueSpanish,
+    compassMemberStartersCatalogueSpanish = compassMemberStartersCatalogueSpanish,
+    connectedWorkflowsCatalogueSpanish = connectedWorkflowsCatalogueSpanish,
+    welcomeBackCatalogueSpanish = welcomeBackCatalogueSpanish,
+    seededLabelsCatalogueSpanish = seededLabelsCatalogueSpanish,
+    connectionSuggestionsCatalogueSpanish = connectionSuggestionsCatalogueSpanish,
+    connectionProfilePublishCatalogueSpanish = connectionProfilePublishCatalogueSpanish,
+    partnerOfficesCatalogueSpanish = partnerOfficesCatalogueSpanish,
+    navUsageCatalogueSpanish = navUsageCatalogueSpanish,
+    messageReactionsCatalogueSpanish = messageReactionsCatalogueSpanish,
+    stewardHintCatalogueSpanish = stewardHintCatalogueSpanish,
+    messageVisibilityCatalogueSpanish = messageVisibilityCatalogueSpanish,
+    crossChapterPeersCatalogueSpanish = crossChapterPeersCatalogueSpanish,
+    rightsLibraryCatalogueSpanish = rightsLibraryCatalogueSpanish,
+    glossaryCatalogueSpanish = glossaryCatalogueSpanish,
+    altShellCatalogueSpanish = altShellCatalogueSpanish,
+    caseworkUlpCatalogueSpanish = caseworkUlpCatalogueSpanish,
+    caseworkDeadlinesCatalogueSpanish = caseworkDeadlinesCatalogueSpanish,
+    stewardMatchCatalogueSpanish = stewardMatchCatalogueSpanish,
+    caseworkStrengthCatalogueSpanish = caseworkStrengthCatalogueSpanish,
+    automationRestoreCatalogueSpanish = automationRestoreCatalogueSpanish,
+    qaCatalogueSpanish = qaCatalogueSpanish,
+    homeTakeoverCatalogueSpanish = homeTakeoverCatalogueSpanish,
+    unionCatalogCatalogueSpanish = unionCatalogCatalogueSpanish,
+    whatMattersNowCatalogueSpanish = whatMattersNowCatalogueSpanish,
+    homeNudgesCatalogueSpanish = homeNudgesCatalogueSpanish,
+    guideEngineCatalogueSpanish = guideEngineCatalogueSpanish,
+    openSignupCatalogueSpanish = openSignupCatalogueSpanish,
+    requestInviteCatalogueSpanish = requestInviteCatalogueSpanish,
+    pricingCatalogueSpanish = pricingCatalogueSpanish,
+    eventCheckInCatalogueSpanish = eventCheckInCatalogueSpanish,
+    boundedListsCatalogueSpanish = boundedListsCatalogueSpanish,
+    issueIntelligenceCatalogueSpanish = issueIntelligenceCatalogueSpanish,
+    caseSignalsCatalogueSpanish = caseSignalsCatalogueSpanish,
+    remindHereRoutingCatalogueSpanish = remindHereRoutingCatalogueSpanish,
+    channelControlsCatalogueSpanish = channelControlsCatalogueSpanish,
+    channelModerationCatalogueSpanish = channelModerationCatalogueSpanish,
+    governanceCatalogueSpanish = governanceCatalogueSpanish,
+    navigationLinksCatalogueSpanish = navigationLinksCatalogueSpanish,
+    compassAssistantCatalogueSpanish = compassAssistantCatalogueSpanish,
+    fieldNotesPacketCatalogueSpanish = fieldNotesPacketCatalogueSpanish,
+    learningPeriodCatalogueSpanish = learningPeriodCatalogueSpanish,
+    eventModelCatalogueSpanish = eventModelCatalogueSpanish,
+    eventTypeCatalogueSpanish = eventTypeCatalogueSpanish,
+    learningContentCatalogueSpanish = learningContentCatalogueSpanish,
+    LANDING_CHROME_COPYSpanish = LANDING_CHROME_COPYSpanish,
   } = tables);
 }

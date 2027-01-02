@@ -1,8 +1,10 @@
 import { useBusinessOperation } from '../../lib/useBusinessWriter';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useIsFocused, useNavigation, useRouter } from 'expo-router';
+import { usePreventRemove } from 'expo-router/react-navigation';
 import { View } from 'react-native';
 import { Body, Button, Card, Heading, StateMessage, StatusPill } from '../../components/ui';
+import { useScreenBackInterceptor } from '../../lib/screenBack';
 import { useAccessibilityAnnouncementQueue } from '../../lib/announce';
 import {
   CONNECTION_PRESETS, CONNECTION_WEIGHT_KEYS, canReadConnections, connectionDraft, connectionScopeKey, connectionHandshakeOutcome,
@@ -24,6 +26,19 @@ import { ConnectionHandshakeRequest, type ConnectionHandshakeDraft, type Connect
 const staffHats = ['steward', 'coordinator', 'advisor', 'admin', 'vp'];
 
 type ConnectionPanelProps = { onHandshakeRequested?: (submission: ConnectionHandshakeSubmission) => void };
+
+// Only the Chapter handshakes host opens this panel as a second screen.
+export function ChapterConnectionsBack({ onClose }: { onClose: () => void }) {
+  const focused = useIsFocused();
+  const navigation = useNavigation();
+  const close = useCallback(() => { onClose(); return true; }, [onClose]);
+  useScreenBackInterceptor(focused ? close : null);
+  usePreventRemove(focused, ({ data }) => {
+    if (data.action.type === 'GO_BACK' || data.action.type === 'POP') close();
+    else navigation.dispatch(data.action);
+  });
+  return null;
+}
 
 export function ConnectionSuggestionsPanel({ onHandshakeRequested }: ConnectionPanelProps = {}) {
   const app = useApp();
@@ -72,6 +87,9 @@ export function ConnectionSession({ actor, mode, tr, onHandshakeRequested }: Con
   const preview = mode === 'preview';
   const allowed = (preview || mode === 'authenticated') && canReadConnections(actor);
   const [data, setData] = useState<ConnectionData | null>(null);
+  // The workspace reports the Admin grant the person holds; the request itself
+  // admits only the admin hat (#14886), so the offer follows the worn hat too (#14888).
+  const canRequest = data?.workspace.canRequestHandshake === true && actor.selectedHat === 'admin';
   const [state, setState] = useState<State>(allowed ? 'loading' : 'unauthorized');
   const [attempt, setAttempt] = useState(0);
   const [settings, setSettings] = useState(initialConnectionSettings);
@@ -210,7 +228,7 @@ export function ConnectionSession({ actor, mode, tr, onHandshakeRequested }: Con
   }, 'unhidden', 'unhideError');
   const requestHandshake = async (fields: ConnectionHandshakeDraft) => {
     const ticket = requests.capture();
-    if (!ticket.isCurrent() || !allowed || !requestTarget || !data?.workspace.chapterId || !data.workspace.canRequestHandshake
+    if (!ticket.isCurrent() || !allowed || !requestTarget || !data?.workspace.chapterId || !canRequest
       || (!preview && requestTarget.handshake?.eligible !== true)) throw new Error('handshake_not_authorized');
     const receipt = preview ? null : await adapter.requestHandshake(data.workspace.chapterId, requestTarget.id, fields);
     if (!ticket.isCurrent()) return;
@@ -232,7 +250,7 @@ export function ConnectionSession({ actor, mode, tr, onHandshakeRequested }: Con
     {state === 'ready' && data && <>
       {data.workspace.chapterName && <Body muted>{`${tr('ownChapter')}: ${data.workspace.chapterName}`}</Body>}
       {!data.workspace.chapterId ? <Body>{tr('noChapter')}</Body> : <>
-        <Card><Button label={tuning ? `${tr('collapse')}: ${tr('tuning')}` : tr('tuneOpen')} variant="secondary" selected={tuning} onPress={() => setTuning(!tuning)} />
+        <Card><Button fitWords keepPill label={tuning ? `${tr('collapse')}: ${tr('tuning')}` : tr('tuneOpen')} variant="secondary" selected={tuning} onPress={() => setTuning(!tuning)} />
           {tuning && <View style={connectionStyles.section}>
             <Body muted>{tr('preferences')}</Body>
             <ConnectionChoices label={tr('tuning')} value={Object.entries(CONNECTION_PRESETS).find(([, weights]) => CONNECTION_WEIGHT_KEYS.every((key) => settings.weights[key as keyof ConnectionWeights] === weights[key as keyof ConnectionWeights]))?.[0] ?? ''}
@@ -258,16 +276,16 @@ export function ConnectionSession({ actor, mode, tr, onHandshakeRequested }: Con
           {ranking.disabledDimensions.length > 0 && <Body muted>{`${tr('inactive')}: ${ranking.disabledDimensions.map(tr).join(', ')}`}</Body>}
           {ranking.results.length === 0 && <StateMessage title={tr(ranking.reason === 'needs_preferences' ? 'zero' : ranking.reason === 'insufficient_source_data' ? 'insufficient' : ranking.reason === 'reach_location_required' ? 'reachLocation' : ranking.reason === 'no_positive_match' ? 'noReason' : 'empty')} body="" />}
           {ranking.results.slice(0, resultLimit).map((match) => <ConnectionResult key={match.id} match={match} tr={tr} busy={Boolean(busy)}
-            onRequest={data.workspace.canRequestHandshake && (preview || match.handshake?.eligible === true) ? () => setRequestTarget(match) : undefined}
+            onRequest={canRequest && (preview || match.handshake?.eligible === true) ? () => setRequestTarget(match) : undefined}
             onHide={data.workspace.canPublish ? () => hide(match.id) : undefined} />)}
           {ranking.results.length > resultLimit && <Button label={tr('showMore')} variant="secondary" onPress={() => setResultLimit((value) => Math.min(100, value + 12))} />}
         </>}
-        {data.workspace.canPublish && data.workspace.hiddenChapterIds.length > 0 && <Button label={tr('unhide')} variant="secondary" busy={busy === 'restore'} disabled={Boolean(busy)} onPress={restore} />}
+        {data.workspace.canPublish && data.workspace.hiddenChapterIds.length > 0 && <Button label={tr('unhide')} variant="secondary" busy={busy === 'restore'} disabled={Boolean(busy)} disabledReason={tr('waitForAction')} onPress={restore} />}
         {data.workspace.canPublish ? <>
-          <Card><Button label={editing ? tr('close') : data.workspace.profile ? tr('edit') : tr('setup')} variant="secondary" selected={editing} disabled={Boolean(busy)} onPress={() => setEditing(!editing)} />
+          <Card><Button fitWords keepPill label={editing ? tr('close') : data.workspace.profile ? tr('edit') : tr('setup')} variant="secondary" selected={editing} disabled={Boolean(busy)} disabledReason={tr('waitForAction')} onPress={() => setEditing(!editing)} />
             {editing && <ConnectionProfileEditor workspace={data.workspace} busy={Boolean(busy)} onPublish={publish} onWithdraw={withdraw} tr={tr} />}
           </Card>
-          <Card><Button label={`${tr(reviewing ? 'collapse' : 'expand')}: ${tr('reviewTitle')}`} variant="secondary" selected={reviewing} disabled={Boolean(busy)} onPress={() => setReviewing(!reviewing)} />
+          <Card><Button fitWords keepPill label={`${tr(reviewing ? 'collapse' : 'expand')}: ${tr('reviewTitle')}`} variant="secondary" selected={reviewing} disabled={Boolean(busy)} disabledReason={tr('waitForAction')} onPress={() => setReviewing(!reviewing)} />
             {reviewing && <ConnectionSourceReview workspace={data.workspace} busy={Boolean(busy)} onReview={review} onFreeze={freeze} tr={tr} />}
           </Card>
         </> : data.workspace.profile && <Body muted>{tr('noPermission')}</Body>}
@@ -284,11 +302,11 @@ function ConnectionResult({ match, tr, busy, onHide, onRequest }: { match: Conne
     <Body>{`${tr('score')}: ${Math.round(match.score * 100)}% · ${tr('coverage')}: ${Math.round(match.coverage * 100)}%`}</Body>
     {match.sectorKeys.length > 0 && <Body>{match.sectorKeys.map(tr).join(', ')}</Body>}
     {match.diversityPenalty > 0 && <Body muted>{tr('diversityApplied')}</Body>}
-    <Button label={`${tr('why')}: ${match.displayName}`} variant="secondary" selected={expanded} onPress={() => setExpanded(!expanded)} />
+    <Button fitWords keepPill label={`${tr('why')}: ${match.displayName}`} variant="secondary" selected={expanded} onPress={() => setExpanded(!expanded)} />
     {expanded && <View style={connectionStyles.group}>{match.contributions.filter((item) => item.weight > 0).map((item) =>
       <Body key={item.dimension}>{`${tr(item.dimension)}: ${item.available ? `${Math.round((item.similarity ?? 0) * 100)}%` : tr('missing')}`}</Body>)}</View>}
-    {onHide && <Button label={`${tr('hide')}: ${match.displayName}`} variant="secondary" disabled={busy} onPress={onHide} />}
-    {onRequest && <Button label={`${tr('requestHandshake')}: ${match.displayName}`} disabled={busy} onPress={onRequest} />}
+    {onHide && <Button label={`${tr('hide')}: ${match.displayName}`} variant="secondary" disabled={busy} disabledReason={tr('waitForAction')} onPress={onHide} />}
+    {onRequest && <Button label={`${tr('requestHandshake')}: ${match.displayName}`} disabled={busy} disabledReason={tr('waitForAction')} onPress={onRequest} />}
     {!onRequest && match.handshake?.eligible === false && <Body muted>{tr('handshakeUnavailable')}</Body>}
   </Card>;
 }

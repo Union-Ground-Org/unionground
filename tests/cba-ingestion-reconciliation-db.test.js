@@ -301,7 +301,7 @@ databaseIt("stages an omitted published clause as a confirmed retirement instead
     `, [ids.article]);
     // 20260906029000. The candidate's TEXT is copied off the published article,
     // which is derived from ids.oldSource, so that is what its content
-    // provenance must name — the round-3 review found this row stamped with the
+    // provenance must name — this row was once stamped with the
     // REPLACEMENT source, which laundered the old source's language onto the
     // replacement once the old one lapsed. The replacement is the source of the
     // retirement DECISION and is recorded in its own column, which is also what

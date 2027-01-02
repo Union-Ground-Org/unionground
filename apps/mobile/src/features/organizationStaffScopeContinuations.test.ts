@@ -56,7 +56,7 @@ describe('confirmed census continuation families', () => {
     const held = deferred(); const requests = createRequestGeneration(); const clear = vi.fn(); const setData = vi.fn(); const sent = vi.fn();
     const hide = vi.fn(() => held.promise);
     const context = {
-      preview: false, requests, lifetime: { current: new AbortController() }, allowed: true, requestTarget: { id: 'target', handshake: { eligible: true } },
+      preview: false, requests, lifetime: { current: new AbortController() }, allowed: true, canRequest: true, requestTarget: { id: 'target', handshake: { eligible: true } },
       data: { workspace: { chapterId: 'chapter-A', canRequestHandshake: true, hiddenChapterIds: ['one', 'two'] } },
       adapter: { hide, reviewSource: () => held.promise, requestHandshake: () => held.promise }, setData, setNotice: vi.fn(),
       connectionHandshakeOutcome: () => 'sent', tr: (key: string) => key, onHandshakeRequested: sent,
@@ -71,13 +71,14 @@ describe('confirmed census continuation families', () => {
   });
 
   it.each(['current', 'unavailable', 'changed'])('operations distinguish accepted writes from %s continuation proof', async (proof) => {
-    const refresh = vi.fn(); const error = vi.fn();
+    const refresh = vi.fn(); const error = vi.fn(); const setNeedsRefresh = vi.fn();
     const run = callback('./mi1/OperationsHealthScreen.tsx', 'OperationsHealthScreen', 'remediate', {
       writer: { check: async () => proof, isCurrent: async () => proof === 'current' }, mounted: { current: true }, setBusyJobName: vi.fn(), setError: error,
-      acknowledgeMobileOperationsJob: async () => {}, refresh, isMfaRequiredRpcError: () => false,
+      acknowledgeMobileOperationsJob: async () => {}, refresh, setNeedsRefresh, isMfaRequiredRpcError: () => false,
     });
     await run('job', 'run', 'acknowledge');
     expect(refresh).toHaveBeenCalledTimes(proof === 'current' ? 1 : 0);
-    expect(error.mock.calls.some(([value]) => typeof value === 'string' && value.includes('saved'))).toBe(proof === 'unavailable');
+    expect(setNeedsRefresh).toHaveBeenCalledWith(true);
+    expect(error.mock.calls).toEqual([[null]]);
   });
 });

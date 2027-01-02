@@ -1,3 +1,4 @@
+import { searchFinds } from '../../../../src/lib/nameSearch.js';
 const HANDOFF_INITIATOR_HATS = Object.freeze([
   'steward',
   'coordinator',
@@ -81,12 +82,11 @@ export function searchPreviewHandoffPeople(
   query: string,
   directory: readonly PreviewHandoffDirectoryPerson[],
 ): HandoffPerson[] {
-  const normalized = query.trim().toLocaleLowerCase();
   return directory
     .filter((person) => kind === 'member' || (
       person.roles?.includes('steward') && person.switchablePreviewHat === true
     ))
-    .filter((person) => person.label.toLocaleLowerCase().includes(normalized))
+    .filter((person) => searchFinds(query, person.label))
     .map((person) => ({ userId: person.userId, displayName: person.label }));
 }
 

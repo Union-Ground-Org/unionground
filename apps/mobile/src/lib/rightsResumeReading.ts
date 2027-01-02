@@ -7,11 +7,13 @@
 
 export type RightsReadingScope = { backend: string; userID: string; organizationID: string; chapterID: string };
 export type RightsReadingLesson = { id: string; title: string; description: string; steps: string[]; script: string };
+export type RightsReadingEdition = RightsReadingLesson & { alternate?: RightsReadingLesson };
 export type RightsBookmark = { lessonID: string; anchor: string; revision: string };
 export type RightsReadingSection = { anchor: string; kind: 'steps' | 'paragraph'; text: string[] };
 export type RightsResume =
   | { kind: 'unavailable' }
   | { kind: 'resumed'; lessonID: string; anchor: string }
+  | { kind: 'languageUnmapped'; lessonID: string; anchor: null }
   | { kind: 'changed'; lessonID: string; anchor: string | null };
 
 const LESSON_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -89,13 +91,30 @@ export function parseRightsBookmark(raw: string | null): RightsBookmark | null {
  * Resolves a bookmark against lessons just reloaded under current
  * authorization. A missing lesson is unavailable (the caller clears it and
  * never names it); changed text keeps an anchor only when that exact section
- * is still present, otherwise the reader starts at the lesson top.
+ * is still present. An exact match to the alternate edition can also carry
+ * the single steps group or the only script paragraph into this language.
  */
-export function resolveRightsResume(bookmark: RightsBookmark, lessons: RightsReadingLesson[]): RightsResume {
+export function resolveRightsResume(bookmark: RightsBookmark, lessons: readonly RightsReadingEdition[]): RightsResume {
   const lesson = lessons.find((item) => item.id === bookmark.lessonID);
   if (!lesson) return { kind: 'unavailable' };
-  const present = rightsReadingSections(lesson).some((section) => section.anchor === bookmark.anchor);
+  const sections = rightsReadingSections(lesson);
+  const present = sections.some((section) => section.anchor === bookmark.anchor);
   if (rightsLessonRevision(lesson) === bookmark.revision && present) return { kind: 'resumed', lessonID: lesson.id, anchor: bookmark.anchor };
+  const alternate = lesson.alternate;
+  if (alternate?.id === lesson.id && rightsLessonRevision(alternate) === bookmark.revision) {
+    const previous = rightsReadingSections(alternate);
+    const saved = previous.find((section) => section.anchor === bookmark.anchor);
+    if (saved) {
+      const matches = sections.filter((section) => section.kind === saved.kind);
+      // A multi-paragraph translation can split or reorder paragraphs. A
+      // matching count alone does not prove a particular paragraph matches.
+      const comparable = saved.kind === 'steps'
+        ? alternate.steps.length === lesson.steps.length
+        : previous.filter((section) => section.kind === 'paragraph').length === 1;
+      const anchor = present ? bookmark.anchor : comparable && matches.length === 1 ? matches[0]?.anchor : undefined;
+      return anchor ? { kind: 'resumed', lessonID: lesson.id, anchor } : { kind: 'languageUnmapped', lessonID: lesson.id, anchor: null };
+    }
+  }
   return { kind: 'changed', lessonID: lesson.id, anchor: present ? bookmark.anchor : null };
 }
 
@@ -144,6 +163,7 @@ export const RIGHTS_RESUME_COPY = {
   resumed: 'Resumed at your saved place.',
   changedSection: 'This lesson changed since you saved your place. You are at the same section, which has not changed.',
   changedTop: 'This lesson changed since you saved your place, so it opens at the top.',
+  languageTop: 'This language uses different sections, so the lesson opens at the top. Your saved place was kept.',
   unavailable: 'Your saved place is no longer available. The lesson was removed or is no longer shared with you, so the saved place was cleared.',
   unavailableKept: 'Your saved place is no longer available, and it could not be cleared from this device. Try Clear saved place.',
 } as const;
@@ -156,7 +176,7 @@ export const RIGHTS_RESUME_COPY = {
 export async function resumeRightsReading(
   store: RightsBookmarkStore,
   scope: RightsReadingScope | null,
-  reload: () => Promise<RightsReadingLesson[]>,
+  reload: () => Promise<readonly RightsReadingEdition[]>,
 ): Promise<RightsResumeOutcome> {
   const bookmark = await store.read(scope);
   if (!bookmark) return { kind: 'none' };
@@ -170,5 +190,6 @@ export async function resumeRightsReading(
     }
   }
   if (resume.kind === 'resumed') return { kind: 'open', lessonID: resume.lessonID, anchor: resume.anchor, changed: false, message: RIGHTS_RESUME_COPY.resumed };
+  if (resume.kind === 'languageUnmapped') return { kind: 'open', lessonID: resume.lessonID, anchor: null, changed: true, message: RIGHTS_RESUME_COPY.languageTop };
   return { kind: 'open', lessonID: resume.lessonID, anchor: resume.anchor, changed: true, message: resume.anchor ? RIGHTS_RESUME_COPY.changedSection : RIGHTS_RESUME_COPY.changedTop };
 }

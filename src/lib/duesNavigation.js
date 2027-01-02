@@ -7,6 +7,17 @@ export async function loadOrganizationRunsDues() {
   return false;
 }
 
+// Union Ground has no dues switch to read: dues are off for every organization.
+export const DUES_SWITCH = "features.dues.enabled";
+
+export function duesSwitchedOff() {
+  return true;
+}
+
+export async function loadMemberDuesStanding() {
+  return { runsDues: false, nextDueOn: null };
+}
+
 // A definite "runs no dues" removes the entry; Union Ground's answer is always false.
 export function withoutDuesNav(items, runsDues = false) {
   return runsDues === false ? items.filter((item) => item?.key !== "dues") : items;

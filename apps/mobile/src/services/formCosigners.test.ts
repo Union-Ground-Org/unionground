@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 type Call = [string, ...unknown[]];
 const calls: Call[] = [];
 const tables: Record<string, { data: unknown; error: unknown }> = {};
-const rpcAnswers: Record<string, { data: unknown; error: unknown }> = {};
+const rpcAnswers: Record<string, { data: unknown; error: unknown; status?: number }> = {};
 const backend = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), auth: { getSession: vi.fn() }, pinned: vi.fn() }));
 vi.mock('./supabase', () => ({
   getSupabaseClient: () => backend,
@@ -46,7 +46,7 @@ describe('reading co-signing', () => {
       { id: 'c5', form_id: 'other-3', invited_email: 'pat@example.org', cosigner_user_id: 'user-1', status: 'declined', invited_at: '2026-11-10T09:00:00Z' },
       { id: 'c6', form_id: 'other-4', invited_email: 'someone@example.org', cosigner_user_id: 'user-9', status: 'invited', invited_at: '2026-11-10T09:00:00Z' },
     ], error: null };
-    tables.member_forms = { data: [{ id: 'other-2', template_key: 'alliance_grievance', template_version: 2, answers: { summary: 'Unsafe staffing', hours: 6 }, status: 'approved' }], error: null };
+    tables.member_forms = { data: [{ id: 'other-2', template_key: 'alliance_grievance', template_version: 2, template_scope: 'org-b', answers: { summary: 'Unsafe staffing', hours: 6 }, status: 'approved' }], error: null };
     backend.rpc.mockImplementation(async (name: string, args: { p_form_id: string }) => {
       calls.push(['rpc', name, args]);
       // Only the first preview issues a digest (#8730); the second stands for
@@ -60,13 +60,14 @@ describe('reading co-signing', () => {
     ] });
     expect(cosigning.requests).toEqual([
       { formID: 'other-1', status: 'invited', summary: 'Summary of other-1', filerName: 'Jordan R.', reviewDigest: 'a'.repeat(64), previewUnavailable: false, grievance: null },
-      { formID: 'other-2', status: 'accepted', summary: 'Summary of other-2', filerName: 'Jordan R.', reviewDigest: null, previewUnavailable: false, grievance: { templateKey: 'alliance_grievance', templateVersion: 2, answers: { summary: 'Unsafe staffing', hours: '6' }, status: 'approved' } },
+      { formID: 'other-2', status: 'accepted', summary: 'Summary of other-2', filerName: 'Jordan R.', reviewDigest: null, previewUnavailable: false, grievance: { templateKey: 'alliance_grievance', templateVersion: 2, templateScope: 'org-b', answers: { summary: 'Unsafe staffing', hours: '6' }, status: 'approved' } },
     ]);
     // Only the accepted grievance is read in full; the previews are the
     // summary-only definer reads.
     expect(calls).toContainEqual(['in', 'id', ['other-2']]);
-    // The accepted grievance's own status comes with it (gate stage 169, r3s1).
-    expect(calls).toContainEqual(['select', 'id,template_key,template_version,answers,status']);
+    // The accepted grievance's own status comes with it,
+    // and its template scope (#9300), so it opens under its exact template.
+    expect(calls).toContainEqual(['select', 'id,template_key,template_version,answers,status,template_scope']);
     expect(calls.filter((call) => call[1] === 'cosign_invite_preview').map((call) => call[2])).toEqual([{ p_form_id: 'other-1' }, { p_form_id: 'other-2' }]);
     expect(backend.pinned).toHaveBeenCalledWith('user-1');
   });
@@ -90,6 +91,40 @@ describe('co-signer writes', () => {
     expect(calls).toEqual([]);
   });
 
+  it('identifies an invitation stopped by the sign-in check before dispatch', async () => {
+    backend.auth.getSession.mockResolvedValueOnce(session('user-2'));
+    await expect(inviteCosigner('own-1', 'sam@example.org', 'user-1')).rejects.toMatchObject({ reason: 'not-sent' });
+    expect(calls).toEqual([]);
+  });
+
+  it.each<[number, string, string]>([
+    [401, 'PGRST301', 'sign-in'],
+    [401, 'PGRST302', 'sign-in'],
+    [401, 'PGRST303', 'sign-in'],
+    [502, 'PGRST301', 'failed'],
+  ])('classifies an invitation reply with HTTP %s and code %s', async (status, code, reason) => {
+    rpcAnswers.invite_cosigner = { data: null, error: { code, message: 'Sign-in could not be verified' }, status };
+    await expect(inviteCosigner('own-1', 'sam@example.org', 'user-1')).rejects.toMatchObject({ reason });
+    expect(calls).toEqual([['rpc', 'invite_cosigner', { p_form_id: 'own-1', p_email: 'sam@example.org' }]]);
+  });
+
+  it.each([
+    ['signed out', { data: { session: null } }],
+    ['on another account', session('user-2')],
+  ])('reports a definite sign-in refusal when the worker is %s at the follow-up check', async (_state, followUp) => {
+    backend.auth.getSession.mockClear().mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(followUp);
+    rpcAnswers.invite_cosigner = { data: null, error: { code: 'PGRST301', message: 'JWT expired' }, status: 401 };
+    await expect(inviteCosigner('own-1', 'sam@example.org', 'user-1')).rejects.toMatchObject({ reason: 'sign-in' });
+    expect(backend.auth.getSession).toHaveBeenCalledTimes(2);
+    expect(calls).toEqual([['rpc', 'invite_cosigner', { p_form_id: 'own-1', p_email: 'sam@example.org' }]]);
+  });
+
+  it('preserves an unconfirmed send when the sign-in check fails after dispatch', async () => {
+    backend.auth.getSession.mockResolvedValueOnce(session('user-1')).mockResolvedValueOnce(session('user-2'));
+    await expect(inviteCosigner('own-1', 'sam@example.org', 'user-1')).rejects.toMatchObject({ reason: 'session-changed' });
+    expect(calls).toEqual([['rpc', 'invite_cosigner', { p_form_id: 'own-1', p_email: 'sam@example.org' }]]);
+  });
+
   it('accepts only with a drawn signature and consent, declines with neither, and withdraws', async () => {
     await respondToCosign('other-1', true, STROKES, 'user-1');
     await respondToCosign('other-1', false, null, 'user-1');
@@ -107,7 +142,7 @@ describe('co-signer writes', () => {
   });
 });
 
-// Gate stage 169 (r3s1): a server refusal is the server's answer, never a
+// A server refusal is the server's answer, never a
 // connection problem.
 describe('co-signer refusals', () => {
   it('names the server’s refusals and keeps a request with no answer a failure', async () => {
@@ -131,7 +166,7 @@ describe('co-signer refusals', () => {
   });
 });
 
-// Gate stage 185 on #8738 (r1s1): only a preview the server answered makes a
+// #8738: only a preview the server answered makes a
 // request answerable. A failed or malformed one never becomes a request with
 // no digest, which would accept without the comparison.
 describe('a preview that did not load', () => {
@@ -180,7 +215,7 @@ describe('co-signing only the previewed version', () => {
     ]);
   });
 
-  it('stores and retries nothing when the grievance changed after the preview', async () => {
+  it('stores and retries nothing when the issue changed after the preview', async () => {
     rpcAnswers.respond_to_cosign = { data: null, error: { code: 'PT409', details: 'cosign_changed_since_preview', message: 'form changed since the co-sign preview' } };
     await expect(respondToCosign('other-1', true, STROKES, 'user-1', DIGEST)).rejects.toBeInstanceOf(CosignChangedSincePreview);
     expect(calls.filter(([kind]) => kind === 'rpc')).toHaveLength(1);

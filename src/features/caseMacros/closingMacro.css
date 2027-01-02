@@ -1,0 +1,33 @@
+/* What a case macro does, in the bulk bar and in the question before one closes cases. Tokens only. */
+.case-bulk .case-bulk__macros { align-items: stretch; gap: 12px; }
+.case-bulk__macro { display: grid; justify-items: start; gap: 4px; }
+.case-bulk__macro > .sg-button { height: auto; max-width: 100%; white-space: normal; text-align: start; }
+.macro-actions { margin: 0; padding-left: 24px; display: grid; gap: 4px; font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; white-space: pre-line; }
+.closing-macro__cases { margin: 0; padding: 0; display: grid; gap: 8px; list-style: none; line-height: 1.45; overflow-wrap: anywhere; }
+.closing-macro__cases ul { margin: 0; padding-left: 20px; }
+.closing-macro__past, .closing-macro__problem { color: var(--destructive); font-weight: 600; }
+.closing-macro__problem { margin: 0; line-height: 1.45; }
+.closing-macro__reason { display: grid; justify-items: start; gap: 8px; }
+.closing-macro__reason .dialog-secondary { width: auto; min-height: 48px; margin-top: 0; padding: 0 20px; }
+
+/* The portal includes the header's Close even while the question is loading.
+   The supported Safari 14 and Firefox 78 cannot select that header with :has(). */
+.closing-macro-question { display: contents; }
+.case-bulk__macro > button.sg-button:focus-visible,
+.closing-macro-question .app-dialog > header > button:focus-visible,
+.closing-macro-question .closing-macro__reason > button:focus-visible,
+.closing-macro-question .confirm-action__actions > button:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+@supports not selector(:focus-visible) {
+  .case-bulk__macro > button.sg-button:focus,
+  .closing-macro-question .app-dialog > header > button:focus,
+  .closing-macro-question .closing-macro__reason > button:focus,
+  .closing-macro-question .confirm-action__actions > button:focus {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}

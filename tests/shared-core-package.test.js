@@ -15,14 +15,16 @@ const sharedCore = join(root, "src/lib/shared-core");
 // (name, mark mode and official-service checks). Each module ships
 // with a type declaration so the native TypeScript build reads the same API.
 describe("shared-core helpers", () => {
-  it("holds exactly the five shared modules, each with its declaration, and no imports from outside", () => {
+  it("holds exactly the seven shared modules, each with its declaration, and no imports from outside", () => {
     const names = readdirSync(sharedCore).sort();
     expect(names).toEqual([
+      "bargaining.d.ts", "bargaining.js",
       "brand.d.ts", "brand.js",
       "customNavLinks.d.ts", "customNavLinks.js",
       "featureSwitches.d.ts", "featureSwitches.js",
       "posthogPrivacy.d.ts", "posthogPrivacy.js",
       "sentryPrivacy.d.ts", "sentryPrivacy.js",
+      "taskMessageLimit.d.ts", "taskMessageLimit.js",
     ]);
     for (const name of names.filter((entry) => entry.endsWith(".js"))) {
       const source = readFileSync(join(sharedCore, name), "utf8");

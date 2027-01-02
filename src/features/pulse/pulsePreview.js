@@ -5,15 +5,16 @@
 // withholds the one small unit as a whole the way the server does. It is never
 // written to any database.
 import { dateTimeFormatCore } from "../../lib/i18n/format.js";
-import { builderScopes, pulseChartFigures, pulseChartSpec, savedPulseChart } from "./pulseCharts.js";
+import { builderScopes, pulseChartFigures, pulseChartSpec, savedPulseChart, validSeries } from "./pulseCharts.js";
+import { goalValue, previewNotes, timelineAvailable, timelineScope } from "./pulseTimeline.js";
 
 export const PULSE_PREVIEW_ORGANIZATION = "Tamarack Valley Human Services";
 
 const UNITS = Object.freeze([
-  { id: "7a1c0b52-0d5e-4c1f-9a51-3f0c2d6b1a01", name: "Residential · Tamarack Valley chapter", current: true, scale: 0.5 },
-  { id: "7a1c0b52-0d5e-4c1f-9a51-3f0c2d6b1a02", name: "Day programs · Tamarack Valley chapter", current: true, scale: 0.35 },
+  { id: "7a1c0b52-0d5e-4c1f-9a51-3f0c2d6b1a01", name: "Residential · Tamarack Valley campaign", current: true, scale: 0.5 },
+  { id: "7a1c0b52-0d5e-4c1f-9a51-3f0c2d6b1a02", name: "Day programs · Tamarack Valley campaign", current: true, scale: 0.35 },
   // Five members: below the floor, so every chart narrowed to it is withheld.
-  { id: "7a1c0b52-0d5e-4c1f-9a51-3f0c2d6b1a03", name: "Crisis team · Tamarack Valley chapter", current: true, scale: 0 },
+  { id: "7a1c0b52-0d5e-4c1f-9a51-3f0c2d6b1a03", name: "Crisis team · Tamarack Valley campaign", current: true, scale: 0 },
 ]);
 
 const SERIES = Object.freeze({
@@ -52,7 +53,7 @@ function figures(spec, now) {
     return Math.round(value * local * (unit ? unit.scale : 1));
   };
   // As on the server, one aggregate cell under the floor withholds the whole
-  // chart; a protected count never becomes a literal zero (gate r1s3).
+  // chart; a protected count never becomes a literal zero.
   const release = (rows) => (!base.person && rows.some((row) => row.value > 0 && row.value < base.privacyFloor)
     ? { ...base, rows: [], withheld: true }
     : { ...base, withheld: false, rows });
@@ -61,8 +62,12 @@ function figures(spec, now) {
     return { ...base, rows: [], withheld: true };
   }
   if (spec.breakdown === "meeting") {
-    const labels = ["Membership meeting", "Stewards' council", "Bargaining update", "Contract town hall"];
-    return release(labels.map((label, index) => ({ label, value: scale([38, 41, 44, 46][index]) })));
+    // One fictional meeting per active month. Use the same check-ins and
+    // rolling window as the monthly view; a quiet month has no meeting.
+    const labels = ["Year-end meeting", null, "Benefits forum", "Membership meeting", null, "Safety workshop",
+      "Committee huddle", null, "Budget forum", "Bargaining update", null, "Contract town hall"];
+    return release(labels.flatMap((label, index) => label && index >= labels.length - length
+      ? [{ label, value: scale(SERIES.meeting_turnout[index]) }] : []));
   }
   const values = SERIES[spec.measure].slice(-length);
   return release(months(now, length).map((label, index) => ({ label, value: scale(values[index]) })));
@@ -76,19 +81,40 @@ function previewId() {
 
 export function createPreviewPulseApi({ now = () => new Date() } = {}) {
   let charts = [
-    { id: previewId(), title: "Chapter sign-ups", scope: "chapter", pinned: true, home: false,
+    { id: previewId(), title: "Campaign sign-ups", scope: "chapter", pinned: true, home: false,
       spec: { version: 1, measure: "published_actions", breakdown: "month", period: "6m", form: "line" } },
     { id: previewId(), title: "My sign-ups", scope: "personal", pinned: false, home: false,
       spec: { version: 1, measure: "my_actions", breakdown: "month", period: "12m", form: "bars" } },
   ];
   const removed = new Map();
-  const measuresFor = (hat) => (hat === "member" ? ["my_actions", "published_actions", "meeting_turnout"] : ["my_actions", "published_actions", "meeting_turnout", "visible_cases"]);
+  const restore = (id) => {
+    const chart = removed.get(id);
+    if (!chart) throw new Error("chart unavailable");
+    removed.delete(id);
+    charts = [...charts, chart];
+  };
+  // As the server, a Regional rep has no case measure and no saved charts.
+  const measuresFor = (hat) => (hat === "member" || hat === "regional_rep" ? ["my_actions", "published_actions", "meeting_turnout"] : ["my_actions", "published_actions", "meeting_turnout", "visible_cases"]);
+  function snapshot(chart) {
+    const saved = savedPulseChart({ ...chart, owned: true, figures: figures(chart.spec, now()) });
+    if (chart.series) saved.series = chart.series;
+    if (chart.goal && timelineAvailable(saved)) saved.goal = chart.goal;
+    return saved;
+  }
+  const notes = previewNotes((hat, id) => {
+    const chart = charts.find((row) => row.id === id);
+    if (!chart || !measuresFor(hat).includes(chart.spec.measure)) return null;
+    if ((chart.spec.unitID || chart.spec.breakdown === "unit") && hat !== "admin") return null;
+    if (chart.spec.level === "local" && ["member", "steward"].includes(hat)) return null;
+    return snapshot(chart);
+  });
   return {
     isPreview: true,
+    notes,
     async options(hat) {
       return {
         measures: measuresFor(hat),
-        levels: hat === "member" || hat === "steward" ? ["chapter"] : ["chapter", "local"],
+        levels: hat === "regional_rep" ? ["region"] : hat === "member" || hat === "steward" ? ["chapter"] : ["chapter", "local"],
         units: hat === "admin" ? UNITS.map(({ id, name, current }) => ({ id, name, current })) : [],
       };
     },
@@ -96,30 +122,53 @@ export function createPreviewPulseApi({ now = () => new Date() } = {}) {
       return pulseChartFigures(figures(spec, now()), spec);
     },
     async list(hat) {
+      if (hat === "regional_rep") return [];
       return charts
         .filter((chart) => measuresFor(hat).includes(chart.spec.measure))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned))
-        .map((chart) => savedPulseChart({ ...chart, owned: true, figures: figures(chart.spec, now()) }));
+        .map(snapshot);
+    },
+    async readForExport(hat, id) {
+      const chart = charts.find((item) => item.id === id);
+      if (!chart || !measuresFor(hat).includes(chart.spec.measure) || chart.scope === "personal" || chart.spec.measure === "my_actions") {
+        throw new Error("Chart unavailable.");
+      }
+      return snapshot(chart);
     },
     async save(hat, chart) {
       const spec = pulseChartSpec(chart.spec);
+      const previous = charts.find((row) => row.id === chart.id);
+      if ((chart.id && !previous) || !measuresFor(hat).includes(spec.measure)) throw new Error("Chart unavailable.");
       if (!builderScopes(hat, spec.measure).includes(chart.scope)) throw new Error("chart cannot be shared in that scope");
       const row = { id: chart.id ?? previewId(), title: String(chart.title).trim(), scope: chart.scope, spec, pinned: chart.pinned === true, home: chart.pinned === true && chart.home === true };
+      const changed = previous && timelineScope(previous.spec, previous.scope) !== timelineScope(spec, row.scope);
+      if (changed && notes.hasNotes(row.id)) throw new Error("Chart has notes.");
+      const goal = Object.hasOwn(chart, "goal") ? goalValue(chart.goal) : previous?.goal;
+      if (goal && (changed || !timelineAvailable(snapshot(row)))) throw new Error("Goal unavailable.");
+      if (goal) row.goal = goal;
+      const series = Object.hasOwn(chart, "series") ? chart.series : previous?.series;
+      if (series != null) {
+        if (!validSeries(series)) throw new Error("Invalid series color.");
+        row.series = series;
+      }
       charts = chart.id ? charts.map((item) => (item.id === chart.id ? row : item)) : [...charts, row];
       return row.id;
     },
-    async remove(id, undo = false) {
-      if (undo) {
-        const chart = removed.get(id);
-        if (!chart) throw new Error("chart unavailable or undo expired");
-        removed.delete(id);
-        charts = [...charts, chart];
-        return;
-      }
+    async archive(id) {
       const chart = charts.find((item) => item.id === id);
       if (!chart) throw new Error("chart unavailable");
-      removed.set(id, chart);
+      removed.set(id, { ...chart, archivedAt: now().toISOString() });
       charts = charts.filter((item) => item.id !== id);
+    },
+    async listArchived(_hat, before = null) {
+      return [...removed.values()]
+        .sort((a, b) => b.archivedAt.localeCompare(a.archivedAt) || b.id.localeCompare(a.id))
+        .filter(({ id, archivedAt }) => !before || archivedAt < before.archivedAt || (archivedAt === before.archivedAt && id < before.id))
+        .slice(0, 31)
+        .map(({ id, title, archivedAt }) => ({ id, title, archivedAt }));
+    },
+    async restore(id) {
+      restore(id);
     },
   };
 }

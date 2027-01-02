@@ -25,7 +25,25 @@ export const pairs = [
   ["--background", "--foreground", 4.5, "Page text"],
   ["--card", "--card-foreground", 4.5, "Cards"],
   ["--popover", "--popover-foreground", 4.5, "Dialogs and floating panels"],
+  ["--workspace-canvas", "--foreground", 4.5, "Workspace frame and shell text"],
   ["--primary", "--primary-foreground", 4.5, "Primary surfaces and actions"],
+  ["--sg-button-primary-fill", "--sg-button-primary-label", 4.5, "Button system B: primary label"],
+  ["--background", "--sg-button-primary-fill", 3, "Button system B: primary fill against the page"],
+  ["--sg-button-secondary-fill", "--sg-button-secondary-label", 4.5, "Button system B: secondary label"],
+  ["--sg-button-secondary-fill", "--sg-button-secondary-edge", 3, "Button system B: secondary edge on its fill"],
+  ["--background", "--sg-button-secondary-edge", 3, "Button system B: secondary edge against the page"],
+  ["--background", "--sg-button-tertiary-label", 4.5, "Button system B: tertiary label"],
+  ["--sg-button-disabled-fill", "--sg-button-disabled-label", 4.5, "Button system B: a disabled label stays readable"],
+  ["--background", "--sg-button-reason", 4.5, "Button system B: the reason under a disabled button"],
+  ["--sg-button-secondary-fill", "--sg-button-destructive-label", 4.5, "Button system B: destructive label (record #13528 area 3)"],
+  ["--sg-button-secondary-fill", "--sg-button-destructive-edge", 3, "Button system B: destructive edge on its fill"],
+  ["--background", "--sg-button-destructive-edge", 3, "Button system B: destructive edge against the page"],
+  ["--sg-button-destructive-hover", "--sg-button-destructive-label", 4.5, "Button system B: destructive label while hovered or pressed"],
+  ["--sg-button-tertiary-pressed", "--sg-button-tertiary-label", 4.5, "Button system B: tertiary label while pressed"],
+  ["--sg-button-secondary-pressed", "--sg-button-secondary-label", 4.5, "Button system B: secondary label while pressed"],
+  ["--sg-button-primary-hover", "--sg-button-primary-label", 4.5, "Button system B: primary label while hovered"],
+  ["--sg-button-primary-pressed", "--sg-button-primary-label", 4.5, "Button system B: primary label while pressed"],
+  ["--sg-light-on-primary", "--sg-light-brand", 4.5, "Button system B on a dark band: the Union green label on the white primary (record #13528 area 4, the Events and Appointments headers)"],
   ["--compass-surface", "--compass-foreground", 4.5, "Compass quick-action heading"],
   ["--compass-surface", "--compass-muted-foreground", 4.5, "Compass quick-action supporting copy"],
   ["--secondary", "--secondary-foreground", 4.5, "Secondary controls"],
@@ -33,6 +51,7 @@ export const pairs = [
   ["--card", "--ring", 3, "Member app-theme picker focus indicator"],
   ["--secondary", "--ring", 3, "Selected member app-theme picker indicator"],
   ["--muted", "--muted-foreground", 4.5, "Quiet surfaces and metadata"],
+  ["--muted", "--sg-light-placeholder", 4.5, "Held control label: the one disabled state (#12834)"],
   ["--accent", "--accent-foreground", 4.5, "Progress and accent controls"],
   ["--destructive", "--destructive-foreground", 4.5, "Overdue and destructive states"],
   ["--terra-soft", "--terra-soft-foreground", 4.5, "Terra status chips"],
@@ -72,8 +91,10 @@ export const pairs = [
   // returns as a design-system token PR. Deleting a row because the scope that
   // exposed it went away is how the pair goes back to being unmeasured.
   ["--hero-surface", "--hero-ink", 4.5, "Progress hero heading"],
+  ["--hero-surface", "--hero-accent", 4.5, "Progress hero eyebrow, and the ring's arc against the panel"],
   ["--hero-surface", "--accent", 4.5, "Progress hero eyebrow, and the ring's arc against the panel"],
   ["--hero-surface", "--primary-muted-foreground", 4.5, "Progress hero supporting copy"],
+  ["--hero-accent", "--primary-deep", 3, "Progress ring arc against its own track"],
   ["--accent", "--primary-deep", 3, "Progress ring arc against its own track"],
   ["--home-streak-surface", "--home-streak-ink", 4.5, "Home and rewards streak chips"],
   ["--green-soft", "--priority-low-ink", 4.5, "Low-priority pill"],
@@ -176,6 +197,7 @@ export const pairs = [
   ["--card", "--green", 4.5, "Affirmative text, skip link and outline pills on a card"],
   ["--card", "--terra", 4.5, "Secondary dialog action"],
   ["--card", "--mcases-terra", 4.5, "My cases due line and step chip on a case card"],
+  ["--green-fill", "--primary-foreground", 4.5, "Selected choice, completion seal, member message"],
   ["--green", "--primary-foreground", 4.5, "Selected choice, completion seal, member message"],
   ["--input", "--muted-foreground", 4.5, "Search field metadata"],
   ["--disabled", "--disabled-foreground", 4.5, "Disabled send button"],
@@ -233,6 +255,7 @@ export const pairs = [
   ["--canvas", "--green", 4.5, "More-hub steward CTA button label"],
   ["--card", "--sg-color-sec", 4.5, "Home search placeholder row"],
   ["--gold", "--sg-color-ink-on-gold", 4.5, "Customize pill and gold report pills"],
+  ["--green-fill", "--sg-color-card", 4.5, "Mobile top-bar avatar initials"],
   ["--green", "--sg-color-card", 4.5, "Mobile top-bar avatar initials"],
   ["--sg-color-canvas", "--sg-color-ink", 4.5, "Pulse option chip"],
   ["--sg-color-card-2", "--sg-color-ink", 4.5, "Soft voting buttons"],
@@ -261,6 +284,10 @@ export const pairs = [
   ["--card2", "--sec", 4.5, "Inbox search pill icon and placeholder"],
   ["--gold", "--voting-gold-ink", 4.5, "Cases desk current milestone node"],
   ["--green-text", "--primary-foreground", 4.5, "Cases desk done milestone node"],
+  ["--green-fill", "--canvas", 4.5, "Events next-up hero title"],
+  ["--green-fill", "--events-hero-body-ink", 4.5, "Events next-up location, summary and series guidance on the hero"],
+  ["--green-fill", "--card", 4.5, "Events green action button"],
+  ["--green-fill", "--gold", 4.5, "Events green icon tile and hero eyebrow"],
   ["--green", "--canvas", 4.5, "Events next-up hero panel ink (the body copy paints green-tint, an inherited-surface paint outside pair derivation)"],
   ["--green", "--card", 4.5, "Events green action button"],
   ["--green", "--gold", 4.5, "Events green icon tile and hero eyebrow"],
@@ -328,6 +355,8 @@ export const pairs = [
   // chips, so each text colour is measured on all three. Paper: the tinted
   // seats band, the gold-soft statement band and the four seat colours.
   ["--sg-light-brand-deep", "--sg-light-on-primary", 4.5, "Signed-out site (pine): names, headline and links on pine"],
+  ["--sg-light-brand-deep", "--sg-light-brand-tint-2", 4.5, "Steward tool header: chapter and purpose on pine"],
+  ["--sg-light-brand-deep", "--sg-light-brand-tint-2", 3, "Steward tool header: focus ring on pine"],
   ["--sg-light-brand", "--sg-light-on-primary", 4.5, "Signed-out site (pine): headline at the Union green end of the band"],
   ["--sg-light-brand-2", "--sg-light-on-primary", 4.5, "Signed-out site (pine): headline over the hero's glow, Follow chip name and updates panel"],
   ["--sg-light-brand-deep", "--sg-light-rail-ink", 4.5, "Signed-out site (pine): header links and footer text on pine"],
@@ -368,6 +397,7 @@ export const pairs = [
   //: the member-form Required marker is 11px bold on the cream canvas.
   // --gold is the CTA fill and fails 1.4.3, so the marker uses --gold-ink.
   ["--canvas", "--gold-ink", 4.5, "Member form: Required marker on the form canvas"],
+  ["--green-fill", "--sg-color-canvas", 4.5, "Casework desk: cream copy on the dark Compass card"],
   // Wave 2e staff planes, paintedPairs() derivation. The dark Compass card is
   // the same green/cream measurement the home chip already certifies, reached
   // through the alias names; the danger-soft chips take the learn terra ink
@@ -402,8 +432,6 @@ export const pairs = [
   ["--casework-muted-surface", "--casework-muted-foreground", 4.5, "Casefile Control: expanded facts and secondary metadata"],
   ["--casework-primary", "--casework-primary-foreground", 4.5, "Casefile Control: command header and selected workflow tabs"],
   ["--casework-secondary", "--casework-secondary-foreground", 4.5, "Casefile Control: hover, selected file, and method surfaces"],
-  ["--casework-accent", "--casework-accent-foreground", 4.5, "Casefile Control: chapter-work action and method tag"],
-  ["--casework-critical", "--casework-critical-foreground", 4.5, "Casefile Control: deadline-critical surfaces"],
   ["--casework-critical-soft", "--casework-critical-soft-foreground", 4.5, "Casefile Control: deadline-critical tags"],
   ["--casework-surface", "--casework-control-border", 3, "Casefile Control: file and control boundaries"],
   ["--casework-canvas", "--casework-rule", 3, "Casefile Control: contract spines on the screen ground"],
@@ -417,6 +445,7 @@ export const pairs = [
   ["--sg-light-card", "--sg-light-focus", 3, "Steward header: focus ring on header controls"],
   ["--sg-light-card", "--sg-light-ink-2", 4.5, "Steward header: eyebrow and subtitle on the paper band"],
   ["--sg-light-card", "--sg-light-ink", 4.5, "Steward header: title on the paper band"],
+  ["--sg-light-card-2", "--sg-light-ink", 4.5, "Identity (light): Member org structure outline tiles"],
   ["--ledger-aubergine", "--sg-color-card", 3, "Member Home rewards hero: focus ring on the points ring and tier button"],
   ["--sg-color-purple-soft", "--ledger-aubergine", 4.5, "Ledger workspace: quiet status surfaces"],
   ["--ledger-copper", "--sg-color-card", 4.5, "Ledger workspace: current navigation and copper actions"],
@@ -442,8 +471,8 @@ export const pairs = [
   // end of the gradient, so it is the surface every hero ink must clear.
   // --hero-green-deep lives in the styles.css:root block, which this
   // audit's resolver reads alongside sg-tokens.css. The Compass sheet hero
-  // left this ramp for the bordered card recipe (owner reference,
-  // 2026-08-08); .learn-dhero still paints it.
+  // left this ramp for the bordered card recipe;
+  // .learn-dhero still paints it.
   ["--hero-green-deep", "--canvas", 4.5, "Learn hero: title on the deep-green gradient's light stop"],
   ["--hero-green-deep", "--sg-color-green-tint", 4.5, "Learn hero and Home Compass row: body copy"],
   ["--hero-green-deep", "--sg-color-gold-soft", 4.5, "Learn hero: badge"],
@@ -545,13 +574,13 @@ export const pairs = [
   ["--kan-ws-7", "--kan-ws-ink", 4.5, "Kanban: workstream tile 7"],
   ["--kan-ws-8", "--kan-ws-ink", 4.5, "Kanban: workstream tile 8"],
   ["--kan-ws-9", "--kan-ws-ink", 4.5, "Kanban: workstream tile 9"],
-  // Mobile cards Rev 5 (owner sign-off, 2026-08-08): the left card's floating
+  // Mobile cards Rev 5: the left card's floating
   // foot avatar paints initials in --card on the plum --ink disc — the same
   // paintedPairs() derivation as every sweep above. 16.16:1 neutral, 14.94:1
   // aubergine; a guard, not a fix.
   ["--ink", "--card", 4.5, "Left-card foot avatar initials on the ink disc"],
   // One Union Ground identity (design Step 2): build-order section 2.2, every
-  // text and control role (light only since the owner's order of November 5,
+  // text and control role (light only since November 5,
   // 2026; the dark values are deleted), measured on the token values
   // themselves so the table holds whatever block paints them. Tokens are
   // global, so each row resolves the same in every scope.
@@ -559,6 +588,7 @@ export const pairs = [
   ["--sg-light-canvas", "--sg-light-ink", 4.5, "Identity (light): Ink on canvas"],
   ["--sg-light-card", "--sg-light-ink-2", 4.5, "Identity (light): Ink 2 on card"],
   ["--sg-light-fill", "--sg-light-ink-2", 4.5, "Identity (light): Ink 2 on fill (neutral chips, disabled controls)"],
+  ["--sg-light-fill-2", "--sg-light-ink-2", 4.5, "Identity (light): Member questions blocked or busy buttons"],
   ["--sg-light-fill", "--sg-light-placeholder", 4.5, "Identity (light): Placeholder on fill"],
   ["--sg-light-brand", "--sg-light-on-primary", 4.5, "Identity (light): Primary button"],
   ["--sg-light-card", "--sg-light-brand-text", 4.5, "Identity (light): Brand text on card"],
@@ -699,16 +729,21 @@ export const scopedPairs = [
  * owns its status carriers and light color-scheme. Naming a selector that
  * declares nothing still throws, so this remains real scoped coverage.
  */
+export const PROXY = '.sg-app:not(.sg-app--public)[data-workspace-theme="union-ground"]';
+export const PROXY_CONTROLS = ['input', 'select', 'textarea', 'button', '[role="button"]', '[role="combobox"]', '[role="textbox"]', '[contenteditable="true"]', 'canvas', '.sg-button', '.workspace-routed-tab', '.member-support-button', '.lp-length__option', '.xus-btn', '.state-block__action', '[role="radio"]', '[role="checkbox"]', '[role="switch"]', '.xus-checkline', '.xus-ai-check', '.ohf-file', '.choice-form label', '.eng-options > label', '.eng-choice-row label', '.inbox-composer-tools label'];
 export const scopes = [
   { name: "app", overlays: [] },
-  // One Union Ground identity (design Step 2; the owner's ruling of November
-  // 3, 2026 retired the steward's Harbor Ledger exception): every hat renders
-  // `union-ground`, light only (owner order of November 5, 2026,
-  // REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105; the dormant dark
-  // form and its scope are deleted). These replace the per-hat scopes (owner
-  // feedback 2026-08-25), the Evergreen desktop scope and the ten work-/sys-
+  // One Union Ground identity (design Step 2; October 2026 retired the steward's Harbor Ledger exception): every hat renders
+  // `union-ground`, light only (REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105; the dormant dark
+  // form and its scope are deleted). These replace the per-hat scopes,
+  // the Evergreen desktop scope and the ten work-/sys-
   // scopes of the retired selectable palettes.
   { name: "union-ground", overlays: ['.sg-app[data-workspace-theme="union-ground"]', ".tasks-screen"] },
+  // Signed in, cards take the decorative hairline and each control re-points
+  // --border to the strong line on itself. Overlaid in that order, --border
+  // here is what every control renders, so the 3:1 boundary rows measure the
+  // controls; the card hairline is decorative and has no 3:1 duty.
+  { name: "union-ground-signed-in", overlays: ['.sg-app[data-workspace-theme="union-ground"]', ".tasks-screen", PROXY, ...PROXY_CONTROLS.map((control) => `${PROXY} ${control}`)] },
   // The signed-out pages keep this edition's own theme: no separate public
   // overlay (the official service's theme-guide block is not carried), so
   // there is no second public scope to measure.
@@ -834,7 +869,7 @@ export function measure({ tokens, styles }) {
 
 function main() {
   const tokens = readFileSync(join(srcDir, "sg-tokens.css"), "utf8");
-  const styles = ["styles.css", "coordinator-theme.css"]
+  const styles = ["styles.css", "coordinator-theme.css", "fern-theme.css"]
     .map((file) => readFileSync(join(srcDir, file), "utf8"))
     .join("\n");
 

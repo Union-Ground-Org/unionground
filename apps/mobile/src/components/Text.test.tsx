@@ -20,7 +20,7 @@ vi.mock('react-native', () => ({
   },
 }));
 
-const { Text, TextInput } = await import('./Text');
+const { TEXT_LAYOUT_SLACK, Text, TextInput, withLayoutSlack } = await import('./Text');
 const { typeface } = await import('../theme/typeface');
 
 beforeEach(() => { drawn.length = 0; });
@@ -53,6 +53,21 @@ describe("the app's Text", () => {
     ]);
   });
 
+  // Record #15926, follow-up list: a line could end after the slash of a
+  // Spanish role name and the next one begin with a lone "a".
+  it('keeps the ending of a role name with its word, also in parts and beside another Text', () => {
+    const WJ = '\u2060';
+    const text = (...parts: ReactNode[]) => renderToStaticMarkup(h(Text, null, ...parts)).replace(/<[^>]*>/gu, '');
+    expect(text('Presidente/a, Encargado/a de la lista y Asesores/as')).toBe(`Presidente/${WJ}a, Encargado/${WJ}a de la lista y Asesores/${WJ}as`);
+    expect(text('Tu papel: ', 'Asesor/a', 2)).toBe(`Tu papel: Asesor/${WJ}a2`);
+    expect(text('Asesor/a ', h(Text, { style: { fontWeight: '700' } }, 'Administrador/a'))).toBe(`Asesor/${WJ}a Administrador/${WJ}a`);
+    for (const same of ['Comité', 'and/or', '1/2', 'example.org/calendar']) expect(text(same)).toBe(same);
+  });
+
+  it('leaves a text that can be copied as it was written', () => {
+    expect(renderToStaticMarkup(h(Text, { selectable: true }, 'miembro del comité'))).toBe('<span>miembro del comité</span>');
+  });
+
   it('leaves Georgia where a design set it', () => {
     renderToStaticMarkup(h(Text, { style: { fontFamily: 'Georgia', fontWeight: '600' } }, 'Union Ground'));
     expect(drawn[0]?.face).toEqual({ fontFamily: 'Georgia', fontWeight: '600' });
@@ -61,5 +76,19 @@ describe("the app's Text", () => {
   it('draws typed input in Public Sans', () => {
     renderToStaticMarkup(h(TextInput, { style: { fontSize: 16 } }));
     expect(drawn).toEqual([{ name: 'TextInput', face: { fontFamily: 'Public Sans' } }]);
+  });
+
+  // #12755: the Fern reward theme draws the same roles in Plus Jakarta Sans.
+  it('gives text a sliver of bottom slack unless its style pads the bottom itself', () => {
+    expect(TEXT_LAYOUT_SLACK).toBeGreaterThan(0);
+    expect(TEXT_LAYOUT_SLACK).toBeLessThan(1 / 3);
+    const body = { fontSize: 16, lineHeight: 23 };
+    expect(withLayoutSlack(body)).toEqual([{ paddingBottom: TEXT_LAYOUT_SLACK }, body]);
+    for (const padded of [{ paddingBottom: 4 }, { paddingVertical: 2 }, { padding: 8 }, [body, { paddingBottom: 0 }]]) {
+      expect(withLayoutSlack(padded)).toBe(padded);
+    }
+    // The caller's style comes after the slack, so it still wins.
+    renderToStaticMarkup(h(Text, { style: body }, 'Paragraph'));
+    expect(drawn[0]?.face).toEqual({ fontFamily: 'Public Sans' });
   });
 });

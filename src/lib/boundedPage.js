@@ -1,4 +1,4 @@
-// SILENT-TRUNCATION guard (owner decision, Nov 10, 2026: one shared guard per
+// SILENT-TRUNCATION guard (one shared guard per
 // recurring bug class). A capped list read asks for one row past its cap, so
 // it can tell "this is everything" from "more exists" instead of stopping at
 // the cap without a word. Callers show at most `cap` rows and must surface
@@ -7,7 +7,7 @@
 
 // The most rows one API response carries: supabase/config.toml [api]
 // max_rows = 1000. PostgREST cuts a longer answer to it with no error, so a
-// cap whose probe row would pass it can never see that row (#8144, Grok G7).
+// cap whose probe row would pass it can never see that row (#8144).
 export const POSTGREST_MAX_ROWS = 1000;
 
 /** The row count to ask the server for: one past the cap, within the ceiling. */

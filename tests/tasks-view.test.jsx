@@ -10,6 +10,7 @@ import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { chapterTaskFromRow, updateChapterTask } from "../src/lib/memberApi.js";
 import { TasksView } from "../src/views/TasksView.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 import { setKeyboardShortcutsEnabled } from "../src/lib/keyboardShortcuts.js";
 
@@ -130,9 +131,9 @@ function renderProps(overrides = {}) {
   };
 }
 
-function renderTasks(overrides = {}, lang = "en") {
+function renderTasks(overrides = {}, lang = "en", theme = IDENTITY_WORKSPACE_THEME) {
   const props = renderProps(overrides);
-  render(<LanguageProvider lang={lang}><TasksView {...props} /></LanguageProvider>);
+  render(<LanguageProvider lang={lang}><WorkspaceThemeContext.Provider value={theme}><TasksView {...props} /></WorkspaceThemeContext.Provider></LanguageProvider>);
   return props;
 }
 
@@ -394,7 +395,7 @@ describe("the plane header and its toolbar", () => {
     // number here is the only place "how much is still open" is printed.
     // Default scope is My work: 6 of the 8 fixture tasks, 1 of them done.
     expect(document.querySelectorAll("h1")).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Move the work together");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Tasks");
     expect(document.querySelector(".phead__sub")).toHaveTextContent("Harborview Care United · 5 open in this view");
     expect(document.querySelector(".phead.phead--toolbar")).toBeNull();
     expect(document.querySelector(".phead .wtk-actions")).toBeNull();
@@ -448,7 +449,7 @@ describe("the view pills", () => {
   it("keeps the Progress summary directly below the page heading", () => {
     renderTasks({ desktopShell: true });
     fireEvent.click(screen.getByRole("tab", { name: "Progress" }));
-    expect(screen.getByRole("heading", { level: 1, name: "Work" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Tasks" })).toBeInTheDocument();
     // #9990: the open tab's title is the second level, the summary the third.
     expect(screen.getByRole("heading", { level: 2, name: "Progress" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: /complete$/ })).toBeInTheDocument();
@@ -485,7 +486,7 @@ function progressTask(overrides = {}) {
     description: "",
     status: "in_progress",
     priority: "medium",
-    workstream: "Chapter",
+    workstream: "Campaign",
     assigneeId: null,
     assigneeName: "",
     assigneeNames: [],
@@ -502,6 +503,64 @@ function progressTask(overrides = {}) {
   };
 }
 
+it("intersects a private plan with task search across Board, Calendar and List", async () => {
+  const dueDate = new Date().toISOString().slice(0, 10);
+  const tasks = [progressTask({ title: "Listen on nights", dueDate }),
+    progressTask({ id: "other", taskNumber: 2, title: "Other work", dueDate })];
+  const rpc = vi.fn(async () => ({ data: { plans: [{ id: "one", title: "Schedules", tasks: tasks.slice(0, 1) }] } }));
+  renderTasks({ data: { ...structuredClone(fallbackData), tasks },
+    planAccess: { scope: "chapter", client: async () => ({ rpc }) } });
+  const filter = await screen.findByRole("combobox", { name: "Action plan" });
+  fireEvent.change(filter, { target: { value: "one" } });
+  for (const name of ["Board", "Calendar", "List"]) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(screen.getAllByText("Listen on nights").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Other work")).toBeNull();
+  }
+  fireEvent.change(screen.getByRole("textbox", { name: "Search tasks" }), { target: { value: "Other" } });
+  expect(screen.queryByText("Listen on nights")).toBeNull();
+  expect(screen.queryByText("Other work")).toBeNull();
+  fireEvent.change(filter, { target: { value: "" } });
+  expect(screen.getByText("Other work")).toBeVisible();
+});
+
+describe("Work List and Timeline empty states (#9596)", () => {
+  it.each([
+    { desktopShell: true, lang: "en", tabs: ["List", "Timeline"], message: "There are no campaign tasks to show yet." },
+    { desktopShell: false, lang: "es", tabs: ["Lista", "Cronograma"], message: "Aún no hay tareas de la campaña para mostrar." },
+  ])("explains an empty chapter in $lang even with a search entered", ({ desktopShell, lang, tabs, message }) => {
+    const data = { ...structuredClone(fallbackData), tasks: [] };
+    renderTasks({ data, desktopShell }, lang);
+    const search = lang === "en" ? "Search tasks" : "Buscar tareas";
+    fireEvent.change(screen.getByRole("textbox", { name: search }), { target: { value: "training" } });
+
+    for (const name of tabs) {
+      fireEvent.click(screen.getByRole(desktopShell ? "tab" : "button", { name }));
+      expect(screen.getByText(message)).toBeVisible();
+    }
+  });
+
+  it.each([
+    { desktopShell: true, lang: "en", tab: "Timeline", search: "Search tasks", note: "1 campaign task is hidden by these filters.", reset: "Show all campaign tasks" },
+    { desktopShell: true, lang: "es", tab: "Cronograma", search: "Buscar tareas", note: "Estos filtros ocultan 1 tarea de la campaña.", reset: "Mostrar todas las tareas de la campaña" },
+    { desktopShell: false, lang: "en", tab: "Timeline", search: "Search tasks", note: "1 campaign task is hidden by these filters.", reset: "Show all campaign tasks" },
+  ])("can recover a task hidden on Timeline in $lang (desktop: $desktopShell)", ({ desktopShell, lang, tab, search, note, reset }) => {
+    const task = progressTask({ title: "Prepare chapter training", dueDate: "2026-08-19" });
+    const data = { ...structuredClone(fallbackData), tasks: [task] };
+    renderTasks({ data, desktopShell }, lang);
+    fireEvent.click(screen.getByRole(desktopShell ? "tab" : "button", { name: tab }));
+    const searchBox = screen.getByRole("textbox", { name: search });
+    fireEvent.change(searchBox, { target: { value: "no matching title" } });
+    const panel = desktopShell ? within(screen.getByRole("tabpanel", { name: tab })) : screen;
+
+    expect(panel.getByText(note)).toBeVisible();
+    if (!desktopShell) expect(panel.queryByText("No tasks match these filters.")).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole("button", { name: reset }));
+    expect(searchBox).toHaveValue("");
+    for (const title of panel.getAllByText(task.title)) expect(title).toBeVisible();
+  });
+});
+
 function openProgress(tasks) {
   const data = structuredClone(fallbackData);
   data.tasks = tasks;
@@ -517,6 +576,40 @@ function assigneeWorkload() {
     count: Number.parseInt(row.querySelector("b").childNodes[0].textContent, 10),
   }));
 }
+
+it.each([
+  ["en", "List", "Progress", "1 / 2 complete", "Open + completed in the last 60 days", "Open tasks and tasks completed in the last 60 days."],
+  ["es", "Lista", "Progreso", "1 / 2 completadas", "Abiertas + completadas en los últimos 60 días", "Tareas abiertas y tareas completadas en los últimos 60 días."],
+])("names the same task window on List and Progress (%s)", (lang, list, progress, total, listScope, progressScope) => {
+  const tasks = [
+    progressTask({ id: "old", title: "Open since January", createdAt: "2026-01-01T12:00:00Z" }),
+    progressTask({ id: "new", taskNumber: 2, title: "Finished yesterday", status: "done", doneAt: "2026-08-14T12:00:00Z", progress: 100 }),
+  ];
+  renderTasks({ data: { ...structuredClone(fallbackData), tasks }, desktopShell: true }, lang);
+  fireEvent.click(screen.getByRole("tab", { name: list }));
+  const listPanel = within(screen.getByRole("tabpanel", { name: list }));
+  expect(listPanel.getByText("Open since January")).toBeVisible();
+  expect(listPanel.getByText(listScope)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: progress }));
+  const progressPanel = within(screen.getByRole("tabpanel", { name: progress }));
+  expect(progressPanel.getByRole("heading", { name: total })).toBeVisible();
+  expect(progressPanel.getByText(progressScope)).toBeVisible();
+});
+
+// BUG-UG-AUDIT-WEB-FACTS-THAT-CONTRADICT-20261207 (#12777, U05-80):
+// the ring averaged only open tasks, so it said 33% beside "4 / 20 complete".
+it("reads the overall progress ring over every task in view, a done task counting as finished", () => {
+  openProgress([
+    progressTask({ id: "done", title: "Done with a stale value", status: "done", doneAt: "2026-08-14T12:00:00Z", progress: 80 }),
+    progressTask({ id: "a", taskNumber: 2, title: "A", progress: 20 }),
+    progressTask({ id: "b", taskNumber: 3, title: "B", progress: 40 }),
+    progressTask({ id: "c", taskNumber: 4, title: "C", progress: 60 }),
+  ]);
+  expect(screen.getByRole("heading", { name: "1 / 4 complete" })).toBeVisible();
+  // (100 + 20 + 40 + 60) / 4, not the open-only 40.
+  expect(screen.getByRole("progressbar", { name: "Overall progress" })).toHaveAttribute("aria-valuenow", "55");
+});
 
 describe("the Progress assignee workload table", () => {
   it("counts a co-assigned active task for every assignee, including a person whose only work is shared", () => {
@@ -634,8 +727,8 @@ describe("the Board toolbar and empty columns (#9514)", () => {
     const columnOf = (name) => document.querySelector(`.kan-col[data-workstream="${name}"]`);
     expect(columnOf("Zeta outreach").querySelector("[data-task-id]")).toBeNull();
     expect(within(columnOf("Zeta outreach")).getAllByRole("button", { name: "New task" })).toHaveLength(1);
-    expect(columnOf("Chapter").querySelector("[data-task-id]")).not.toBeNull();
-    expect(within(columnOf("Chapter")).getAllByRole("button", { name: "New task" })).toHaveLength(2);
+    expect(columnOf("Campaign").querySelector("[data-task-id]")).not.toBeNull();
+    expect(within(columnOf("Campaign")).getAllByRole("button", { name: "New task" })).toHaveLength(2);
   });
 
   it("keeps the bottom New task box, its draft and focus when the column's last card leaves", async () => {
@@ -696,8 +789,10 @@ describe("the compact mobile toolbar", () => {
       expect(screen.getByRole("button", { name: "Hide more tools" })).toHaveAttribute("aria-expanded", "true");
       expect(secondary).toHaveAttribute("data-expanded", "true");
       expect(secondary).not.toHaveAttribute("inert");
-      expect(within(secondary).getByRole("button", { name: "Filter tasks" })).toBeInTheDocument();
-      expect(within(secondary).getByRole("button", { name: "Board view settings" })).toBeInTheDocument();
+      // #12945 (U05-90): each icon-only tool names itself for pointer users too.
+      for (const name of ["Filter tasks", "Board view settings"]) {
+        expect(within(secondary).getByRole("button", { name })).toHaveAttribute("title", name);
+      }
       expect(screen.getByText("Scroll horizontally to see every column")).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: priorWidth });
@@ -708,10 +803,10 @@ describe("the compact mobile toolbar", () => {
 describe("the live search", () => {
   it("filters cards as the member types", () => {
     renderTasks();
-    expect(screen.getByText("Review chapter newsletter")).toBeInTheDocument();
+    expect(screen.getByText("Review campaign newsletter")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("Search tasks"), { target: { value: "outreach" } });
     expect(screen.getByText("Coworker outreach calls")).toBeInTheDocument();
-    expect(screen.queryByText("Review chapter newsletter")).not.toBeInTheDocument();
+    expect(screen.queryByText("Review campaign newsletter")).not.toBeInTheDocument();
   });
 
   // A task key pasted out of a chat message ("wor-3") has to find its card:
@@ -969,6 +1064,41 @@ describe("the filter popover", () => {
   });
 });
 
+describe("Fern Work uses the current tasks", () => {
+  it("counts the visible cards after search and in a focused workstream", () => {
+    renderTasks({}, "en", IDENTITY_WORKSPACE_THEME);
+    const chapter = () => document.querySelector('[data-workstream="Campaign"]');
+    expect(within(chapter()).getByText("Tasks in this column: 1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: "All work 8" }));
+    expect(within(chapter()).getByText("Tasks in this column: 2")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search tasks" }), { target: { value: "Prepare August" } });
+    expect(within(chapter()).getByText("Tasks in this column: 1")).toBeInTheDocument();
+    fireEvent.click(within(chapter()).getByRole("button", { name: "Focus on Campaign" }));
+    expect(within(chapter()).getByText("Tasks in this column: 1")).toBeInTheDocument();
+    const done = document.querySelector('.kan-col[data-status="done"]');
+    expect(within(done).getByText("Tasks in this column: 0")).toBeInTheDocument();
+  });
+
+  it("keeps the saved watch state and updates priority on the open task", async () => {
+    const unwatch = vi.fn(async () => {});
+    const props = renderTasks({ onUnwatchTask: unwatch }, "en", IDENTITY_WORKSPACE_THEME);
+    fireEvent.click(screen.getByRole("button", { name: "Prepare August campaign meeting" }));
+    const modal = within(screen.getByRole("dialog"));
+    const watch = modal.getByRole("switch", { name: "Watch task" });
+    expect(watch).toHaveAttribute("aria-checked", "true");
+    expect(watch.querySelector(".fern-work-watch-icon")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(watch);
+    await waitFor(() => expect(unwatch).toHaveBeenCalledExactlyOnceWith("task-demo-1"));
+
+    fireEvent.click(modal.getByRole("button", { name: "Priority High" }));
+    fireEvent.click(modal.getByRole("option", { name: "Low" }));
+    await waitFor(() => expect(props.onUpdateTask).toHaveBeenCalledWith("task-demo-1", { priority: "low" }));
+    expect(await modal.findByRole("button", { name: "Priority Low" })).toBeInTheDocument();
+  });
+});
+
 describe("the view-settings popover", () => {
   it("holds the Display-done switch, which collapses the done group behind a count", () => {
     renderTasks();
@@ -1143,6 +1273,19 @@ describe("the create surface", () => {
     expect(onCreateTask).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Calendar item title" })).toHaveValue("No workstream draft");
     expect(screen.getByRole("textbox", { name: "Calendar item title" })).toHaveFocus();
+  });
+
+  it.each([
+    ["en", "New task", "Add a workstream below before creating your first task.", "Workstream name"],
+    ["es", "Nueva tarea", "Añade un frente de trabajo abajo antes de crear tu primera tarea.", "Nombre del frente de trabajo"],
+  ])("explains the first workstream prerequisite on an empty staff Board (%s)", (lang, label, reason, field) => {
+    const data = { ...structuredClone(fallbackData), tasks: [], workstreams: [] };
+    renderTasks({ data, staffAccess: true, onAddWorkstream: vi.fn() }, lang);
+    const board = document.querySelector('[data-view="board"]');
+    const newTask = within(board).getByRole("button", { name: label });
+    expect(newTask).toHaveAttribute("aria-disabled", "true");
+    expect(newTask).toHaveAccessibleDescription(reason);
+    expect(within(board).getByRole("textbox", { name: field })).toBeVisible();
   });
 
   // Record #9469 (W6-6): off the desktop shell too, an item that was not

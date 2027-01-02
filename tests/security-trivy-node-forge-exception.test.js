@@ -91,7 +91,7 @@ describe("Trivy node-forge build-tool classification", () => {
     const dependents = Object.entries(mobileLock.packages)
       .filter(([, value]) => value.dependencies?.["@expo/code-signing-certificates"])
       .map(([path]) => path).sort();
-    expect(dependents).toEqual(["node_modules/@expo/cli", "node_modules/expo-updates"]);
+    expect(dependents).toEqual([expoCliPath(mobileLock), "node_modules/expo-updates"].sort());
     // Every other production route stays cut in both copies.
     expect(lockfileReachableInProduction(mobileLock, "node-forge", ["@expo/cli"])).toBe(true);
     expect(lockfileReachableInProduction(mobileLock, "node-forge", ["@expo/cli", "@expo/code-signing-certificates"])).toBe(false);

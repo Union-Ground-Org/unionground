@@ -1,8 +1,8 @@
 // @vitest-environment node
 // REQ-UG-PEER-ROLE-CONTACT-ACROSS-CHAPTERS-20261109 (#7666): a chapter
 // lead reaches the chapter leads of the organization's other chapters one to
-// one (ruling in record comment 6766273827). Every fixture mutation is rolled
-// back.
+// one (ruling in record comment 6766273827). Fixtures are rolled back except
+// for the committed first attempt in the lost-reply proof, on a disposable DB.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
@@ -42,7 +42,7 @@ live("cross-chapter peer contact on an owned disposable database", () => {
   async function fixtures() {
     const org = randomUUID(), otherOrg = randomUUID();
     const main = `peer-main-${org}`, east = `peer-east-${org}`, west = `peer-west-${org}`, foreign = `peer-other-${otherOrg}`;
-    await db.query("insert into public.organizations(id,slug,name) values($1::uuid,$1::text,'Fictional Juniper'),($2::uuid,$2::text,'Fictional Copperline')", [org, otherOrg]);
+    await db.query("insert into public.organizations(id,slug,name) values($1::uuid,$1::text,$3),($2::uuid,$2::text,$4)", [org, otherOrg, `Fictional Juniper ${org}`, `Fictional Copperline ${otherOrg}`]);
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'Main',$1,$5,9971),($2,'East',$2,$5,9972),($3,'West',$3,$5,9973),($4,'Other',$4,$6,9974)", [main, east, west, foreign, org, otherOrg]);
     const people = {};
     for (const [name, home, organization, role, organizationRole] of [
@@ -127,6 +127,61 @@ live("cross-chapter peer contact on an owned disposable database", () => {
         await as(person);
         expect(await one("select public.list_cross_chapter_peers() v")).toMatchObject({ available: false, levels: [], peers: [] });
       }
+    } finally { await db.query("rollback"); }
+  }, 120_000);
+
+  it("returns a committed cross-chapter batch after a lost reply without notifying twice", async () => {
+    await db.query("begin");
+    try {
+      const f = await fixtures();
+      const { mainLead, eastLead, westLead } = f.people;
+      const recipients = [eastLead.id, westLead.id];
+      const body = "Joint meeting Thursday?";
+      const key = randomUUID();
+      const send = "select public.send_cross_chapter_peer_message($1::uuid[],$2,$3::uuid) v";
+      await as(mainLead);
+      const first = await one(send, [recipients, `  ${body}  `, key]);
+      expect(first.created).toBe(2);
+      await db.query("commit"); // Drop the response at the caller boundary after the write commits.
+
+      await db.query("begin");
+      await as(mainLead);
+      expect(await one(send, [recipients, body, key])).toEqual(first);
+      expect(await one(send, [[...recipients].reverse(), body, key])).toEqual({
+        created: 2, conversations: [...first.conversations].reverse(),
+      });
+      for (const args of [[recipients, "Different text", key], [[eastLead.id], body, key], [recipients, body, null]]) {
+        expect((await refused(send, args, "22023")).detail).toBe("cross_chapter_operation_mismatch");
+      }
+      expect(await writes(f)).toEqual({ requests: 2, conversations: 2, messages: 2 });
+      const notices = async () => (await db.query("select user_id from public.member_notifications where organization_id=$1 and copy_key='peer.message' order by user_id", [f.org])).rows.map((row) => row.user_id);
+      expect(await notices()).toEqual([...recipients].sort());
+
+      await as(eastLead);
+      const independent = await one(send, [[mainLead.id], body, key]);
+      expect(independent).toMatchObject({ created: 0, conversations: [{ id: first.conversations[0].id }] });
+      expect(independent.conversations[0].message.id).not.toBe(first.conversations[0].message.id);
+
+      await as(mainLead);
+      const second = await one(send, [recipients, body, randomUUID()]);
+      expect(second.created).toBe(0);
+      expect(second.conversations.map((row) => row.message.id)).not.toEqual(first.conversations.map((row) => row.message.id));
+      await as(westLead);
+      await one("select public.set_my_cross_chapter_peer_mute(true) v");
+      await as(mainLead);
+      expect((await refused(send, [recipients, body, key])).detail).toBe("cross_chapter_peer_unavailable");
+      expect(await writes(f)).toEqual({ requests: 2, conversations: 2, messages: 5 });
+      expect(await notices()).toEqual([mainLead.id, ...recipients, ...recipients].sort());
+
+      await as(westLead);
+      await one("select public.set_my_cross_chapter_peer_mute(false) v");
+      await owner();
+      await db.query("delete from public.member_peer_messages where id=$1", [first.conversations[1].message.id]);
+      await as(mainLead);
+      expect((await refused(send, [recipients, body, key], "22023")).detail).toBe("cross_chapter_operation_mismatch");
+      expect((await refused(send, [[eastLead.id], body, key], "22023")).detail).toBe("cross_chapter_operation_mismatch");
+      expect(await writes(f)).toEqual({ requests: 2, conversations: 2, messages: 4 });
+      expect(await notices()).toEqual([mainLead.id, ...recipients, ...recipients].sort());
     } finally { await db.query("rollback"); }
   }, 120_000);
 
@@ -226,7 +281,7 @@ live("cross-chapter peer contact on an owned disposable database", () => {
     } finally { await db.query("rollback"); }
   }, 120_000);
 
-  // 20261112-0032 / an owner decision: a committee-only
+  // A committee-only
   // steward grant is now refused before it exists. Keep every peer visibility
   // and send refusal after the failed atomic grant on either side.
   it("refuses committee-only steward grants and their peer access, on either side", async () => {
@@ -284,12 +339,11 @@ live("cross-chapter peer contact on an owned disposable database", () => {
     } finally { await db.query("rollback"); }
   }, 120_000);
 
-  // Sol early read B3: cross-chapter conversations have their own allowance and
+  // Cross-chapter conversations have their own allowance and
   // leave the three a day of the officer route and the code request alone.
 
   it("refuses a committee-only steward assignment on either side before it can reach a peer", async () => {
-    // 20261112-0032 / an owner decision:
-    // keep the mandatory-unit refusal, for expired and future committees alike.
+    // Keep the mandatory-unit refusal, for expired and future committees alike.
     await db.query("begin");
     try {
       const f = await fixtures();
@@ -330,14 +384,14 @@ live("cross-chapter peer contact on an owned disposable database", () => {
     } finally { await db.query("rollback"); }
   }, 120_000);
 
-  // Sol early read B2: every eligible person can be reached, past any page.
+  // Every eligible person can be reached, past any page.
   it("pages and searches past two hundred people so the last one can be reached", async () => {
     await db.query("begin");
     try {
       const f = await fixtures();
       const bulk = await addPeople(f, Array.from({ length: 201 }, (_, index) => [`bulk${String(index).padStart(3, "0")}`, f.east, "vp"]));
       await as(f.people.mainLead);
-      // Grok final P2 on #8095: every page holds at most p_limit people; the
+      // #8095: every page holds at most p_limit people; the
       // row read past the page only says whether there is another.
       const seen = [];
       const sizes = [];
@@ -360,6 +414,9 @@ live("cross-chapter peer contact on an owned disposable database", () => {
       const last = (await one("select public.list_cross_chapter_peers('bulk200',0,10) v")).peers;
       expect(last.map((peer) => peer.name)).toEqual(["Fictional bulk200"]);
       expect((await one("select public.list_cross_chapter_peers('wes',0,10) v")).peers.map((peer) => peer.id)).toEqual([f.people.westLead.id]);
+      // An accent typed by itself finds nobody; a blank search lists everybody (#16383).
+      for (const typed of ["\u0301", "\u0301 \u0301"]) expect((await one("select public.list_cross_chapter_peers($1,0,10) v", [typed])).peers, JSON.stringify(typed)).toEqual([]);
+      expect((await one("select public.list_cross_chapter_peers($1,0,10) v", [" "])).peers).toHaveLength(10);
       expect((await one("select public.send_cross_chapter_peer_message($1::uuid[],'Hello') v", [[last[0].id]])).created).toBe(1);
       for (const [query, offsetArg, limit] of [[null, -1, 10], [null, 0, 0], [null, 0, 101], ["x".repeat(81), 0, 10]]) {
         await refused("select public.list_cross_chapter_peers($1,$2,$3) v", [query, offsetArg, limit], "22023");
@@ -368,8 +425,8 @@ live("cross-chapter peer contact on an owned disposable database", () => {
   }, 180_000);
 
   // #8353: under a nested-loop plan the holders' per-person checks ran once per
-  // pair of candidates (164,024 calls and 3.5 s for one page of 203 leads on the
-  // DGX Spark; past 15 s on a CI runner). The plan follows table statistics, so
+  // pair of candidates (164,024 calls and 3.5 s for one page of 203 leads on a fast machine; past
+  // 15 s on a CI runner). The plan follows table statistics, so
   // this proof forces nested loops and counts the checks: one page must stay
   // linear in the number of holders.
   it("keeps one page linear in the number of holders under a nested-loop plan", async () => {
@@ -404,7 +461,7 @@ live("cross-chapter peer contact on an owned disposable database", () => {
     } finally { await db.query("rollback"); }
   }, 180_000);
 
-  // Sol final G6-8095-1: a lead who signs in with a security key only meets
+  // A lead who signs in with a security key only meets
   // staff two-step through their own live verified-key session, as
   // private.member_peer_staff_eligible allows; a lead with no second factor
   // does not.
@@ -454,10 +511,16 @@ live("cross-chapter peer contact on an owned disposable database", () => {
         { proname: "cross_chapter_reachable_peers", anon: false, authed: false },
         { proname: "list_cross_chapter_peers", anon: false, authed: true },
         { proname: "send_cross_chapter_peer_message", anon: false, authed: true },
+        { proname: "send_cross_chapter_peer_message", anon: false, authed: true },
         { proname: "set_my_cross_chapter_peer_mute", anon: false, authed: true },
+        { proname: "write_cross_chapter_peer_message", anon: false, authed: false },
       ]);
+      for (const signature of ["public.send_cross_chapter_peer_message(uuid[],text)", "public.send_cross_chapter_peer_message(uuid[],text,uuid)", "private.write_cross_chapter_peer_message(uuid[],text,uuid)"]) {
+        expect(await one("select has_function_privilege('service_role', $1, 'execute') v", [signature])).toBe(false);
+      }
       await db.query("set local role anon");
       await refused("select public.list_cross_chapter_peers() v", []);
+      await refused("select public.send_cross_chapter_peer_message($1::uuid[],$2,$3::uuid) v", [[f.people.eastLead.id], "Hello", randomUUID()]);
     } finally { await db.query("rollback"); }
   }, 120_000);
 });

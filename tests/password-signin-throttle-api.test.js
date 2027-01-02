@@ -11,6 +11,10 @@ import passwordHandler from "../api/auth-password-signin.js";
 import { requestClientAddress } from "../api/_lib/networkAddress.js";
 // The handler reaches only an approved backend (api/_lib/providerBoundary.js).
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
+import { pinnedSampleSupabaseOrigin } from "../src/lib/sampleBackend.js";
+// This edition pins no demo project, so the suite uses a fictional one.
+vi.mock("../src/lib/sampleBackend.js", async (importOriginal) =>
+  (await import("./helpers/b00-pinned-sample-backend.js")).pinnedSampleBackendModule(await importOriginal()));
 
 const SUPABASE = "https://project.supabase.co";
 const THROTTLE = `${SUPABASE}/rest/v1/rpc/reserve_password_signin_attempt`;
@@ -317,6 +321,110 @@ describe("client address forwarding to GoTrue", () => {
     expect(grant.headers.apikey).toBe("sb_secret_example");
     expect(grant.headers["Sb-Forwarded-For"]).toBe("203.0.113.9");
     expect(grant.headers).not.toHaveProperty("Authorization");
+  });
+
+  // Supabase answers 401 to a secret key presented by a browser-like caller.
+  describe("when Supabase refuses the secret key", () => {
+    const KEY_REFUSED = { message: "Forbidden use of secret API key in browser" };
+    const forwarded = { body: CREDENTIALS, headers: { "x-vercel-forwarded-for": "203.0.113.9" } };
+    // The forwarded grant gets one answer, the plain one another.
+    const answers = (first, second) => (call) => (call.headers.apikey === "sb_secret_example" ? first() : second());
+    const grants = (calls) => calls.filter((call) => call.url === GRANT);
+    let warn;
+    beforeEach(() => {
+      vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "sb_secret_example");
+      vi.stubEnv("SUPABASE_AUTH_FORWARD_CLIENT_IP", "1");
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    it("sends the same grant once more without forwarding, signs in and counts one attempt", async () => {
+      const calls = backend({ grant: answers(() => reply(KEY_REFUSED, 401), () => reply({ access_token: "a", refresh_token: "r" })) });
+      const out = await run(forwarded);
+      expect(out).toMatchObject({ status: 200, body: { accessToken: "a", refreshToken: "r" } });
+      expect(calls.map((call) => call.url)).toEqual([THROTTLE, GRANT, GRANT, REFUND]);
+      const [first, second] = grants(calls);
+      expect(first.headers["Sb-Forwarded-For"]).toBe("203.0.113.9");
+      expect(second.headers.apikey).toBe("publishable-key");
+      expect(second.headers).not.toHaveProperty("Sb-Forwarded-For");
+      expect(second.body).toEqual(first.body);
+      expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "password-grant-forwarding-refused", status: 401, surface: "saas", reason: "browser-like-caller" })]]);
+      expect(warn.mock.calls.flat().join(" ")).not.toMatch(/203\.0\.113\.9|example\.com|sb_secret|long-password/);
+    });
+
+    it.each([
+      ["names a code when the key itself is refused", reply({ error_code: "bad_jwt", msg: "secret words member@example.com" }, 401), "bad_jwt"],
+      ["names nothing it does not know", reply({ message: "Unregistered API key sb_secret_example" }, 401), null],
+      ["still signs in when the refusal cannot be read", { ok: false, status: 401, text: async () => { throw new Error("cut off"); } }, null],
+    ])("%s", async (_label, refusal, reason) => {
+      backend({ grant: answers(() => refusal, () => reply({ access_token: "a", refresh_token: "r" })) });
+      expect((await run(forwarded)).status).toBe(200);
+      expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "password-grant-forwarding-refused", status: 401, surface: "saas", reason })]]);
+    });
+
+    it("does the same on the demo site, with its own switch and keys", async () => {
+      // The server accepts only the pinned demo project; fetch is a stand-in here.
+      const SAMPLE = pinnedSampleSupabaseOrigin();
+      vi.stubEnv("SUPABASE_AUTH_FORWARD_CLIENT_IP", "");
+      vi.stubEnv("SAMPLE_SUPABASE_AUTH_FORWARD_CLIENT_IP", "1");
+      vi.stubEnv("SAMPLE_SUPABASE_URL", SAMPLE);
+      vi.stubEnv("SAMPLE_SUPABASE_PUBLISHABLE_KEY", "sample-publishable-key");
+      vi.stubEnv("SAMPLE_SUPABASE_SERVICE_ROLE_KEY", "sb_secret_sample");
+      const calls = [];
+      vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+        calls.push([String(url), init.headers]);
+        if (String(url).includes("/rpc/reserve_password_signin_attempt")) return reply({ allowed: true, reservation: RESERVATION });
+        if (String(url).includes("/rpc/")) return reply(true);
+        return init.headers.apikey === "sb_secret_sample" ? reply(KEY_REFUSED, 401) : reply({ access_token: "a", refresh_token: "r" });
+      }));
+      const out = await run({ body: CREDENTIALS, headers: { host: "unionground.invalid", origin: undefined, "x-vercel-forwarded-for": "203.0.113.9" } });
+      expect(out.status).toBe(200);
+      const sent = calls.filter(([url]) => url === `${SAMPLE}/auth/v1/token?grant_type=password`).map(([, headers]) => headers);
+      expect(sent.map((headers) => headers.apikey)).toEqual(["sb_secret_sample", "sample-publishable-key"]);
+      expect(sent[1]).not.toHaveProperty("Sb-Forwarded-For");
+      expect(warn.mock.calls.flat().join(" ")).toContain('"surface":"demo"');
+    });
+
+    it("records one failed sign-in when the password is wrong too", async () => {
+      const calls = backend({ grant: answers(() => reply(KEY_REFUSED, 401), () => reply({ error_code: "invalid_credentials" }, 400)) });
+      expect(await run(forwarded)).toMatchObject({ status: 401, body: { error: "sign-in-failed" } });
+      expect(grants(calls)).toHaveLength(2);
+      expect(calls.filter((call) => call.url === THROTTLE)).toHaveLength(1);
+      expect(calls.filter((call) => call.url.endsWith("/rpc/record_failed_login_attempt"))).toHaveLength(1);
+    });
+
+    it("never tries a third time", async () => {
+      const calls = backend({ grant: () => reply(KEY_REFUSED, 401) });
+      expect(await run(forwarded)).toMatchObject({ status: 401, body: { error: "sign-in-failed" } });
+      expect(grants(calls)).toHaveLength(2);
+    });
+
+    it.each([
+      ["a wrong password", () => reply({ error_code: "invalid_credentials" }, 400), 401],
+      ["a refused account", () => reply({ error_code: "user_banned" }, 403), 401],
+      ["Auth's own limit", () => reply({ error_code: "over_request_rate_limit" }, 429), 429],
+      ["an outage", () => reply({ msg: "upstream unavailable" }, 503), 401],
+      ["a timeout", () => { throw new DOMException("timed out", "TimeoutError"); }, 503],
+    ])("sends %s once", async (_label, answer, status) => {
+      const calls = backend({ grant: answer });
+      expect((await run(forwarded)).status).toBe(status);
+      expect(grants(calls)).toHaveLength(1);
+      expect(warn.mock.calls.flat().join(" ")).not.toContain("password-grant-forwarding-refused");
+    });
+
+    it("sends a 401 once while forwarding is off", async () => {
+      vi.stubEnv("SUPABASE_AUTH_FORWARD_CLIENT_IP", "");
+      const calls = backend({ grant: reply(KEY_REFUSED, 401) });
+      expect((await run(forwarded)).status).toBe(401);
+      expect(grants(calls)).toHaveLength(1);
+    });
+
+    it("gives both requests one time limit", async () => {
+      backend({ grant: () => reply(KEY_REFUSED, 401) });
+      await run(forwarded);
+      const signals = fetch.mock.calls.filter(([url]) => String(url) === GRANT).map(([, init]) => init.signal);
+      expect(signals).toHaveLength(2);
+      expect(signals[0]).toBe(signals[1]);
+    });
   });
 
   it("does not forward with a legacy service key or without a literal address", async () => {

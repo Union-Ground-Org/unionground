@@ -7,13 +7,14 @@ import { MemberRequestsPanel } from "../src/features/requests/MemberRequestsPane
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { OrganizationNameProvider } from "../src/lib/organizationName.js";
 import { AdminView } from "../src/views/AdminView.jsx";
+import { OperationsHealthView } from "../src/views/OperationsHealthView.jsx";
 import { SettingsView } from "../src/views/SettingsView.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 
 // UX-UG-PAGE-TITLE-PRINTED-TWICE-AND-ADMIN-PAGES-MISLABELLED-CHAPTER-TOOLS-20261122
 // (#9525), site audit of Nov 22, 2026: findings S-G and A-7 (an Admin page's
 // title printed again as its card or eyebrow heading), A-8 (every Admin page
-// labelled as one chapter's "Campaign admin tools"), A-33 and B-54 (Requests
+// labelled as one chapter's "Chapter Admin tools"), A-33 and B-54 (Requests
 // printed twice under a breadcrumb reading "Current page"; the President's
 // Worker directory printed twice).
 
@@ -79,9 +80,9 @@ describe("Admin pages name themselves once (S-G, A-7)", () => {
     ["/m/admin/invitations", "Invite a worker"],
     ["/m/admin/roster-import", "Invite a roster from CSV"],
     ["/m/admin/signin-recovery", "Sign-in help: new password or address"],
-    ["/m/admin/lifecycle", "Lifecycle controls"],
+    ["/m/admin/lifecycle", "Account and data"],
     ["/m/admin/leadership-reviews", "Campaign chair reviews"],
-    ["/m/admin/retention-engine", "Operational data retention"],
+    ["/m/admin/retention-engine", "Data retention"],
     ["/m/admin/setup-review", "Set up your organization"],
     ["/m/admin/people-waiting", "People waiting"],
   ])("%s", async (path, expected) => {
@@ -96,6 +97,24 @@ describe("Admin pages name themselves once (S-G, A-7)", () => {
     expectWholeOutline();
     const kept = screen.getByRole("heading", { level: 2, name: expected });
     expect(kept).toHaveClass("visually-hidden");
+  });
+
+  it.each([
+    ["en", "Organization audit ledger", "Organization audit log"],
+    ["es", "Registro de auditoría de la organización", "Registro de auditoría de la organización"],
+  ])("keeps the ledger title and card outline on the organization audit route (%s)", async (lang, title, ledgerTitle) => {
+    onPage("/m/admin/organization-audit", "admin", "admin", <AdminView
+      data={admin} api={adminApi()} onNotice={vi.fn()} demo
+      operationsHealth={<OperationsHealthView embedded client={null} session={{}} />}
+    />, lang);
+    const ledger = await vi.waitFor(() => {
+      const panel = document.getElementById("admin-organization-audit");
+      expect(panel).toBeInTheDocument();
+      return panel;
+    });
+    expect(await repeatsOf()).toEqual({ title, repeats: [] });
+    expect(within(ledger).getByRole("heading", { level: 2, name: ledgerTitle })).toBeInTheDocument();
+    expectWholeOutline();
   });
 
   it("keeps the configuration card named by its title for a screen reader", async () => {
@@ -127,7 +146,7 @@ describe("the Admin header names what its pages act on (A-8)", () => {
   }
 
   it.each([
-    ["en", "Organization admin tools", "Campaign admin tools"],
+    ["en", "Organization Admin tools", "Campaign Admin tools"],
     ["es", "Herramientas de administración de la organización", "Herramientas de administración de la campaña"],
   ])("an organization-wide Admin sees the organization, not one chapter (%s)", async (lang, organizationTools, chapterTools) => {
     const header = admin(lang, { organizationRoles: ["admin"] }, copy(fallbackData.adminDesk));
@@ -138,7 +157,7 @@ describe("the Admin header names what its pages act on (A-8)", () => {
   });
 
   it.each([
-    ["en", "Campaign admin tools"],
+    ["en", "Campaign Admin tools"],
     ["es", "Herramientas de administración de la campaña"],
   ])("a chapter Admin sees the chapter (%s)", async (lang, chapterTools) => {
     const desk = copy(fallbackData.adminDesk);
@@ -149,10 +168,26 @@ describe("the Admin header names what its pages act on (A-8)", () => {
     expect(header).not.toHaveTextContent("Tamarack Valley Human Services Union");
   });
 
+  it("shows the organization's name when it arrives after the page", async () => {
+    window.history.replaceState({}, "", "/m/admin/access");
+    const tree = (name) => <LanguageProvider lang="en"><OrganizationNameProvider value={name}>
+      <WorkspacePages view="admin" hat="admin" location={window.location.href} navigate={vi.fn()}>
+        <AdminView data={{ member: { initials: "AR", chapterName: "Service Coordination", organizationId: ORGANIZATION_ID, organizationRoles: ["admin"] } }} api={adminApi()} onNotice={vi.fn()} />
+      </WorkspacePages>
+    </OrganizationNameProvider></LanguageProvider>;
+    const view = render(tree(null));
+    const header = () => document.querySelector(".phead");
+    await vi.waitFor(() => expect(within(header()).getByText("Organization Admin tools")).toBeInTheDocument());
+    expect(header()).not.toHaveTextContent("Service Coordination");
+    view.rerender(tree("Tamarack Valley Human Services Union"));
+    expect(header()).toHaveTextContent("Tamarack Valley Human Services Union");
+    expect(header()).toHaveTextContent("Organization Admin tools");
+  });
+
 
   it.each([
-    ["an organization grant", { organizationRoles: ["admin"] }, "Organization admin tools", "Tamarack Valley Human Services Union"],
-    ["a chapter grant only", { organizationRoles: [], chapterRoles: ["admin"] }, "Campaign admin tools", "Service Coordination"],
+    ["an organization grant", { organizationRoles: ["admin"] }, "Organization Admin tools", "Tamarack Valley Human Services Union"],
+    ["a campaign grant only", { organizationRoles: [], chapterRoles: ["admin"] }, "Campaign Admin tools", "Service Coordination"],
   ])("reads the scope from %s before the desk answers", (_label, member, tools, eyebrow) => {
     const pending = new Proxy({}, { get: (_target, key) => (key === "then" ? undefined : vi.fn(() => new Promise(() => {}))) });
     window.history.replaceState({}, "", "/m/admin/access");
@@ -166,13 +201,19 @@ describe("the Admin header names what its pages act on (A-8)", () => {
     expect(header).toHaveTextContent(eyebrow);
   });
 
+  it("says the organization's tools without a name when none is known", async () => {
+    const header = admin("en", { organizationRoles: ["admin"] }, copy(fallbackData.adminDesk), null);
+    await vi.waitFor(() => expect(within(header).getByText("Organization Admin tools")).toBeInTheDocument());
+    expect(header).not.toHaveTextContent("Service Coordination");
+  });
+
 
 });
 
 describe("the President's Worker directory names itself once (B-54)", () => {
   it("/m/vp/member-directory", async () => {
     const client = { rpc: vi.fn(async (name) => {
-      if (name === "get_member_directory_access") return { data: { canRead: true, scope: "campaign", chapterId: "north" }, error: null };
+      if (name === "get_member_directory_access") return { data: { canRead: true, scope: "chapter", chapterId: "north" }, error: null };
       if (name === "get_admin_member_directory") return { data: { items: [{ userId: "u1", fullName: "Ada Stone", initials: "AS", chapterId: "north", chapterName: "North", roles: [] }], nextCursor: null, context: { organizationId: ORGANIZATION_ID, chapterId: "north" } }, error: null };
       throw new Error(`unexpected ${name}`);
     }) };

@@ -178,7 +178,7 @@ describe("the alternate shell as the A/B member default view", () => {
     expect(flagDecided()).toBe(false);
   }, runnerTimeout(30_000));
 
-  it("offers no Work tab to a staff account while it wears the Member hat (Codex finding on #6533)", async () => {
+  it("offers no Work tab to a staff account while it wears the Member hat (#6533)", async () => {
     // Under Member the Tasks route refuses (explicitHatAllowsView), so the tab
     // bar offers Work only while an authorized staff hat is worn.
     window.history.replaceState({}, "", "/m?shell=alt");
@@ -199,9 +199,20 @@ describe("the alternate shell as the A/B member default view", () => {
     // Classic Settings carries the switch to the new view.
     window.history.replaceState({}, "", "/m/settings?shell=classic");
     window.dispatchEvent(new PopStateEvent("popstate"));
-    fireEvent.click(await screen.findByRole("button", { name: "Try the new view" }, { timeout: runnerTimeout(10_000) }));
+    const next = await screen.findByRole("button", { name: "Try the new view" }, { timeout: runnerTimeout(10_000) });
+    expect(next).not.toHaveFocus();
+    act(() => next.focus());
+    fireEvent.click(next);
     await waitFor(() => expect(appRoot()).toHaveAttribute("data-shell", "alt"));
     expect(localStorage.getItem(PREFERENCE_KEY)).toBe("alt");
     expect(new URLSearchParams(window.location.search).has("shell")).toBe(false);
+    const siteView = await screen.findByRole("region", { name: "Site view" });
+    const back = within(siteView).getByRole("button", { name: "Switch to classic view" });
+    expect(back).toHaveFocus();
+    expect(back).toHaveAccessibleDescription(/You are using the new Union Ground view/);
+    fireEvent.click(back);
+    const classicSwitch = await screen.findByRole("button", { name: "Try the new view" });
+    expect(classicSwitch).toHaveFocus();
+    expect(classicSwitch).toHaveAccessibleDescription(/You are using the classic view/);
   }, runnerTimeout(30_000));
 });

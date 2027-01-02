@@ -37,7 +37,7 @@ describe("Recent admin activity lists organization role grants (static)", () => 
     expect(body).toContain("limit cap");
   });
 
-  // Gate round 1 (stage 191): a chapter-role undo writes the same ledger
+  // A chapter-role undo writes the same ledger
   // events with a chapterId; only the chapter arm lists it. A target with no
   // profile gets no name, so the client's translated wording shows.
   it("leaves out ledger events that name a chapter and fakes no English name for a removed target", () => {

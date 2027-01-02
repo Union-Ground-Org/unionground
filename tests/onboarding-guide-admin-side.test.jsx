@@ -27,6 +27,9 @@ import {
   stepMove,
 } from "../src/features/onboardingGuideEngine/adminSide.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 vi.mock("../src/lib/sensitiveContentApi.js", () => ({ sensitiveContentRpc: (client, name, args) => client.rpc(name, args) }));
 
 // Monday, October 19, 2026, 9:00 AM Eastern.
@@ -328,7 +331,9 @@ function workspace(program = [step(1), step(2), step(3)]) {
 
 function clientFor({ program, oversight = oversightPayload(), failSaves = [] } = {}) {
   let saves = 0;
-  return { rpc: vi.fn(async (name) => {
+  // #15730: a change reads the stored steps first.
+  const steps = { eq: async () => ({ data: structuredClone(workspace(program).onboardingProgram), error: null }) };
+  return { from: () => ({ select: () => steps }), rpc: vi.fn(async (name) => {
     if (name === "get_member_support_workspace") return { data: workspace(program), error: null };
     if (name === "save_organization_onboarding_step") {
       saves += 1;
@@ -344,7 +349,7 @@ async function openDesk(client, guideSwitches = SWITCHES_ON) {
   render(<MemberSupportView actor={steward} client={client} guideSwitches={guideSwitches} />);
   await screen.findByRole("heading", { name: "Emergency rights checklist" });
   fireEvent.click(screen.getByRole("button", { name: "Onboarding" }));
-  fireEvent.click(screen.getByText("Manage program and oversight"));
+  fireEvent.click(screen.getByText("Manage onboarding"));
 }
 
 const workspaceReads = (client) => client.rpc.mock.calls.filter(([name]) => name === "get_member_support_workspace").length;
@@ -437,7 +442,7 @@ describe("Preview as worker on the desk", () => {
     fireEvent.click(within(preview).getByRole("button", { name: "In progress" }));
     expect(within(preview).getByRole("heading", { name: "Keep the momentum going" })).toBeInTheDocument();
     fireEvent.click(within(preview).getByRole("button", { name: "Open onboarding" }));
-    expect(within(preview).getByRole("status")).toHaveTextContent("For a worker, this opens Worker support.");
+    expect(within(preview).getByText(SPOKEN)).toHaveTextContent("For a worker, this opens Worker support.");
     fireEvent.click(within(preview).getByRole("button", { name: "Complete" }));
     expect(within(preview).getAllByText("Done")).toHaveLength(3);
     // Never another member's data: no roster name reaches the preview.

@@ -126,7 +126,7 @@ describe('accessibility announcement campaign lead', () => {
   it('drops a queued checkout notice when the Dues screen unmounts before the flush', () => {
     const { announce, coordinator, flush } = announcementHarness();
 
-    const cancelUnmountedScreen = coordinator.enqueue('Secure payment opened. Your ledger will update only after the provider confirms settlement.');
+    const cancelUnmountedScreen = coordinator.enqueue('Secure payment opened. Your balance will update after the payment goes through.');
     cancelUnmountedScreen();
     flush();
 
@@ -269,6 +269,14 @@ describe('Q19 VoiceOver: sign-in and MFA failure announcements', () => {
   const mfa = read('../../app/mfa-challenge.tsx');
   const announce = read('./announce.ts');
 
+  it('says refused codes of the two-step page the same way', () => {
+    expect(mfa).toContain('useOutcomeAnnouncement(drawn && message?.failed ? message.text : null, `press:${message?.press}`)');
+    expect(mfa).toContain("if (!failed && Platform.OS === 'ios') announceForAccessibility(translated)");
+    expect(mfa).toContain("accessibilityLiveRegion={message.failed ? undefined : 'polite'}");
+    expect(mfa).toContain('accessibilityRole="alert"');
+  });
+
+
   it('announces sign-in failures once: iOS helper, Android live region', () => {
     expect(signIn).toContain("import { announceForAccessibility } from '../src/lib/announce'");
     expect(signIn).toContain("if (Platform.OS === 'ios') announceForAccessibility(text)");
@@ -279,19 +287,11 @@ describe('Q19 VoiceOver: sign-in and MFA failure announcements', () => {
     expect(announce).toContain('export function announceForAccessibility(message: string): void {');
   });
 
+
   it('announces the AppProvider sign-in error the same way', () => {
     expect(signIn).toContain('if (error && !message && Platform.OS === \'ios\') announceForAccessibility(error)');
     expect(signIn).toContain('accessibilityLiveRegion="polite"');
     expect(signIn).toContain('<Body accessibilityRole="alert" style={{ color: theme.destructive }}>{error}</Body>');
-  });
-
-  it('speaks MFA verification failures the same way', () => {
-    expect(mfa).toContain("import { announceForAccessibility } from '../src/lib/announce'");
-    expect(mfa).toContain('const translated = catalogLabel(text);');
-    expect(mfa).toContain("if (Platform.OS === 'ios') announceForAccessibility(translated)");
-    expect(mfa).not.toMatch(/^\s*announceForAccessibility\(translated\);/m);
-    expect(mfa).toContain('accessibilityLiveRegion="polite"');
-    expect(mfa).toContain('accessibilityRole="alert"');
   });
 });
 
@@ -300,33 +300,46 @@ describe('Shared state feedback VoiceOver announcements', () => {
   const shareIntake = read('../../app/share-intake.tsx');
   const coordinator = read('./announce.ts');
 
-  it('announces shared Notice and StateMessage changes on iOS while retaining Android live regions', () => {
-    // The shared Button's disabled reason  also takes the per-owner queue.
-    expect(ui).toContain("import { queueAccessibilityAnnouncement, useAccessibilityAnnouncementQueue } from '../lib/announce'");
-    expect(ui).toMatch(/export function Notice[\s\S]*?return queueAccessibilityAnnouncement\([\s\S]*?children,[\s\S]*?announcementOwner[\s\S]*?\}, \[announcementOwner, children\]\);/);
-    expect(ui).toMatch(/export function StateMessage[\s\S]*?return queueAccessibilityAnnouncement\([\s\S]*?announcement,[\s\S]*?announcementOwner[\s\S]*?\}, \[announcement, announcementOwner\]\);/);
-    expect(ui.match(/accessibilityLiveRegion="polite"/g)?.length).toBeGreaterThanOrEqual(2);
+  // #10918: a live region on a view mounted with its text already set is
+  // dropped by Fabric on Android, so Notice and StateMessage now queue their
+  // words on both platforms and carry no live region.
+  it('announces shared Notice and StateMessage changes on iOS and Android through the queue alone', () => {
+    // The shared Button's disabled reason (#9458) also takes the per-owner queue.
+    expect(ui).toContain("import { useAccessibilityAnnouncementQueue } from '../lib/announce'");
+    expect(ui).toContain("import { useOutcomeAnnouncement } from '../lib/outcomeAnnouncement'");
+    const outcome = read('./outcomeAnnouncement.ts');
+    expect(outcome).toContain('useContext(NoticeAnnouncementsDeferred)');
+    expect(outcome).toContain("useContext(AppCoverContext) === 'covered'");
+    expect(outcome).toContain('!message || covered || done()');
+    expect(outcome).toMatch(/queueAccessibilityAnnouncement\(\s*words,[\s\S]*?announcementOwner[\s\S]*?useSaidInFront\(enqueue, message,[\s\S]*?dispatched\.current = \{ said, attempt \};/);
+    expect(outcome).toContain('if (!navigation) return send();');
+    expect(outcome).toContain('offFocus(); offBlur(); blur();');
+    expect(ui).toMatch(/export function Notice[\s\S]*?announce = true[\s\S]*?useOutcomeAnnouncement\(announce \? spoken \?\? children : null,/);
+    expect(ui).toContain('useOutcomeAnnouncement(spoken ?? `${title}. ${body}`,');
+    const notice = ui.slice(ui.indexOf('export function Notice'), ui.indexOf('export function Avatar'));
+    expect(notice).not.toContain('accessibilityLiveRegion');
+    expect(notice).not.toContain("Platform.OS === 'ios'");
     expect(coordinator).toContain('const sharedAnnouncementCoordinator = createAnnouncementCoordinator({');
     expect(coordinator).toContain("schedule = (flush) => { setTimeout(flush, 0); }");
   });
 
   it('owns every direct source queue call with cleanup and a distinct attempt identity', () => {
     const srcDirectory = fileURLToPath(new URL('../', import.meta.url));
-    const queueCallsites = sourceFilesUnder(srcDirectory).flatMap((path) => {
+    // The shared way itself is a plain module, so it is named beside the screens.
+    const queueCallsites = [...sourceFilesUnder(srcDirectory), join(srcDirectory, 'lib/outcomeAnnouncement.ts')].flatMap((path) => {
       const source = readFileSync(path, 'utf8');
-      const calls = source.match(/return queueAccessibilityAnnouncement\([\s\S]*?\);/g) ?? [];
+      const calls = source.match(/(?:return|=>) queueAccessibilityAnnouncement\([\s\S]*?\);/g) ?? [];
       return calls.map((call) => ({ call, path: relative(srcDirectory, path) }));
     });
 
     expect(queueCallsites.map(({ path }) => path)).toEqual([
       'components/RootErrorBoundary.tsx',
       'components/TransactionalAction.tsx',
-      'components/ui.tsx',
-      'components/ui.tsx',
       'features/MemberSupportScreen.tsx',
       'features/NativeDeletionCompletion.tsx',
       'features/NativeSignOut.tsx',
       'features/NativeSignOut.tsx',
+      'lib/outcomeAnnouncement.ts',
     ]);
     for (const { call, path } of queueCallsites) {
       expect(call, `${path} must bind the queued item to an attempt`).toMatch(/,[\s\S]*(?:[aA]ttempt|announcementOwner|messageAttempt|visibleNoticeAttempt)/);
@@ -335,57 +348,74 @@ describe('Shared state feedback VoiceOver announcements', () => {
       const source = readFileSync(path, 'utf8');
       return source.includes('announceForAccessibility(') ? [relative(srcDirectory, path)] : [];
     })).toEqual([]);
+    // #14562: route screens too. Three Archive and Remove outcomes in the
+    // conversation screen called the platform directly, unowned, beside a
+    // live region that repeated them on Android.
+    const appDirectory = fileURLToPath(new URL('../../app/', import.meta.url));
+    expect(sourceFilesUnder(appDirectory).flatMap((path) => (
+      readFileSync(path, 'utf8').includes('AccessibilityInfo.announceForAccessibility') ? [relative(appDirectory, path)] : []
+    ))).toEqual([]);
     expect(coordinator).toContain('`${ownerIdentity}:${++attempt.current}`');
   });
 
   it('does not double-announce share-intake feedback now owned by StateMessage', () => {
     expect(shareIntake.match(/queueAccessibilityAnnouncement\([^)]*\)/g)).toEqual([
       'queueAccessibilityAnnouncement(message)',
-      'queueAccessibilityAnnouncement(cleanupMessage)',
+      // The first closing bracket ends the match; #15531 speaks the reader's language.
+      'queueAccessibilityAnnouncement(nativeCatalogLabel(language, cleanupMessage)',
     ]);
-    expect(shareIntake).toContain("const message = 'Shared attachment uploaded securely.';\n    queueAccessibilityAnnouncement(message);");
-    expect(shareIntake).toContain('<StateMessage compact title="Attachment needs attention" body={uploadErrorBody} />');
+    expect(shareIntake).toContain("const message = t('Shared attachment uploaded securely.');\n    queueAccessibilityAnnouncement(message);");
+    expect(shareIntake).toContain("<StateMessage compact title={t('Attachment needs attention')} body={uploadErrorBody} />");
   });
 
   it('re-announces an identical cleanup failure on both platforms only after the visible StateMessage already owns it', () => {
-    expect(shareIntake).toMatch(/if \(loadingError === cleanupMessage\) \{\s*queueAccessibilityAnnouncement\(cleanupMessage\);\s*\}\s*setLoadingError\(cleanupMessage\);/);
-    expect(shareIntake).toContain('}, [busy, loadingError, router, setCurrentPending]);');
+    expect(shareIntake).toMatch(/if \(loadingError === cleanupMessage\) \{\s*queueAccessibilityAnnouncement\(nativeCatalogLabel\(language, cleanupMessage\)\);\s*\}\s*setLoadingError\(cleanupMessage\);/);
+    expect(shareIntake).toContain('}, [busy, language, loadingError, router, setCurrentPending]);');
   });
 
   it('speaks repeated upload guidance once while preserving distinct recovery guidance', () => {
     expect(shareIntake).toContain('withDistinctGuidance,');
-    expect(shareIntake).toContain('const uploadErrorBody = uploadError ? withDistinctGuidance(uploadError, uploadErrorGuidance) : null;');
+    expect(shareIntake).toContain('withDistinctGuidance(registrationReason, t(RESHARE_UPLOAD_GUIDANCE))');
+    expect(shareIntake).toContain('withDistinctGuidance(uploadErrorText, uploadErrorGuidance)');
+    expect(shareIntake).toContain('withDistinctGuidance(registrationReason, checkUploadGuidance)');
   });
 
   it('keeps picker-visible upload errors compact without giving up the shared announcement', () => {
     expect(ui).toContain('compact?: boolean');
     expect(ui).toContain('? [styles.stateCompact, elevation.level1, { backgroundColor: theme.card, borderColor: theme.border }]');
     expect(ui).toContain("stateCompact: { borderRadius: radii.lg, borderWidth: StyleSheet.hairlineWidth, padding: spacing.lg, gap: spacing.sm }");
-    expect(shareIntake).toContain('<StateMessage compact title="Attachment needs attention" body={uploadErrorBody} />');
+    expect(shareIntake).toContain("<StateMessage compact title={t('Attachment needs attention')} body={uploadErrorBody} />");
   });
 });
 
 describe('Worker Support outcome announcements', () => {
   const memberSupport = read('../features/MemberSupportScreen.tsx');
 
-  it('speaks every Worker Support outcome on iOS and keeps one Android live region', () => {
+  it('speaks every Worker Support outcome on iOS, those at a button on Android too, and keeps one Android live region', () => {
     // The screen held one notice string exposed only through
     // `accessibilityLiveRegion`, which React Native documents as Android-only:
     // no Member Support success or failure reached VoiceOver.
     expect(memberSupport).toMatch(/import \{[^}]*\bqueueAccessibilityAnnouncement\b[^}]*\} from '\.\.\/lib\/announce'/);
-    expect(memberSupport).toMatch(/useEffect\(\(\) => \{[\s\S]{0,200}?if \(notice\.message && notice\.tone !== 'error' && Platform\.OS === 'ios'\) \{\s*return queueAccessibilityAnnouncement\(notice\.message, `member-support:\$\{notice\.attempt\}`\);/);
+    expect(memberSupport).toMatch(/if \(noticeMessage && \(savedAtButton \|\| announcedOnce \|\| \(notice\.tone !== 'error' && Platform\.OS === 'ios'\)\)\) \{\s*return queueAccessibilityAnnouncement\(noticeMessage, `member-support:\$\{notice\.attempt\}`\);/);
+    expect(memberSupport).toMatch(/const noticeMessage = notice\.alertBy\s+\? `\$\{t\('Your alert was not sent\.'\)\} \$\{t\(ALERT_LIMIT, .*\}`\s+: withPageAge\(catalogLabel\(notice\.message\), notice\.unread\);/);
     // Android already hears the live region; the helper's Android path would
-    // say the same sentence a second time.
+    // say the same sentence a second time. An answer told at its button has
+    // none: it appears together with its words, and TalkBack drops that (#15918).
+    expect(memberSupport).toContain('const told = savedAtButton ? <Body style={{ color: theme.primary }}>{noticeMessage}</Body>');
     expect(memberSupport.match(/accessibilityLiveRegion=/g)).toHaveLength(1);
-    expect(memberSupport).toContain('<Text accessibilityLiveRegion="polite">{notice.message === BUSINESS_SAVED_STALE ? t(BUSINESS_SAVED_STALE) : notice.message}</Text>');
+    expect(memberSupport).toContain('<Text accessibilityLiveRegion="polite">{noticeMessage}</Text>');
   });
 
   it('routes every worker panel and the staff handoff panel through the one announced setter', () => {
-    expect(memberSupport).toContain("const [notice, setNotice] = useBusinessDraftState<{ message: string; tone: MemberSupportNoticeTone; attempt: number }>({ message: '', tone: 'success', attempt: 0 });");
-    expect(memberSupport).toMatch(/const publishNotice = useCallback\(\(next: MemberSupportNotice\) => \{\s*setNotice\(\(current\) => \(\{ message: next\?\.message \?\? '', tone: next\?\.tone \?\? 'success', attempt: current\.attempt \+ 1 \}\)\);\s*\}, \[setNotice\]\);/);
-    expect(memberSupport).toContain('setBusy(true); publishNotice(null);');
-    expect(memberSupport).toContain("publishNotice(settled.ok && proof === 'unavailable' ? { tone: 'success', message: t(BUSINESS_SAVED_STALE) } : settled.notice);");
+    expect(memberSupport).toContain("const [notice, setNotice] = useBusinessDraftState<{ message: string; tone: MemberSupportNoticeTone; alertBy?: string; attempt: number; placement: SavePlacement | null; unread?: boolean }>({ message: '', tone: 'success', attempt: 0, placement: null });");
+    expect(memberSupport).toMatch(/const publishNotice = useCallback\(\(next: MemberSupportNotice, placement: SavePlacement \| null = null\) => \{\s*setNotice\(\(current\) => \(\{ message: next\?\.message \?\? '', tone: next\?\.tone \?\? 'success', alertBy: next\?\.alertBy, unread: next\?\.unread, attempt: current\.attempt \+ 1, placement \}\)\);\s*\}, \[setNotice\]\);/);
+    expect(memberSupport).toContain('(alert ? setAlerting : setBusy)(true); publishNotice(null);');
+    expect(memberSupport).toContain("say(settled.ok && !alert && proof === 'unavailable' ? { tone: 'success', message: BUSINESS_SAVED_STALE } : told, settled.ok && (failurePlacement === 'hr-directory' || failurePlacement?.startsWith('checklist:')) && proof !== 'unavailable' ? failurePlacement : settled.ok || settled.staleResolve ? null : failurePlacement);");
     expect(read('../features/memberSupportNotice.ts')).toContain("export const MEMBER_SUPPORT_COMMIT_FAILURE = 'That change was not confirmed. Try again.';");
+    expect(memberSupport).toContain("<Notice key={notice.attempt} announce={!announcedOnce} tone={notice.message === ALERT_SENT_UNSHOWN ? 'good' : 'bad'}>{noticeMessage}</Notice>");
+    expect(memberSupport).toContain('notice.placement === null ? errorNotice : null');
+    expect(memberSupport).toContain("renderSaveFailure?.('contact')");
+    expect(memberSupport).toContain('renderSaveFailure?.(`checklist:${scenario.id}`)');
     expect(memberSupport).toContain('onNotice={publishNotice}');
     // A raw setter reaching the notice would skip the attempt increment, and
     // an identical repeat would go silent again: publishNotice owns the only
@@ -446,7 +476,7 @@ describe('Q19 VoiceOver: Messages and Activity filter chips', () => {
 
   it('gives Messages chips an iOS-conveyed role and puts the count in accessibilityValue', () => {
     expect(messages).toMatch(/MESSAGE_FILTERS\.map\([\s\S]*?accessibilityRole="button"/);
-    expect(messages).toContain('accessibilityValue={{ text: copy.filterCount(');
+    expect(messages).toContain('accessibilityValue={known ? { text: copy.filterCount(');
     expect(messages).toContain('accessibilityLabel={copy.filters[key]}');
     expect(messages).toContain('accessibilityState={{ selected }}');
     expect(messages).not.toContain('accessibilityRole="tab"');
@@ -471,38 +501,48 @@ describe('Q19 VoiceOver: conversation bubbles and composers', () => {
 
   it('does not hide bubble children behind a fixed Message actions label', () => {
     expect(actions).not.toMatch(/<Pressable accessibilityRole="button" accessibilityLabel="Message actions"/);
-    expect(actions).toContain("accessibilityActions={[{ name: 'activate', label: t('Message actions')");
-    expect(actions).toContain("accessibilityLabel={t('Open message actions')}");
+    expect(actions).toContain("accessibilityActions: [{ name: 'activate', label: t('Message actions')");
+    // Record #13584: every action stays a named action, reachable without press and hold.
+    expect(actions).toContain("...(offerReply ? [{ name: 'reply', label: t('Reply') }] : []), { name: 'react', label: t('React') },");
     expect(actions).toContain('accessibilityLabel={accessibilityLabel}');
-    expect(actions).toContain('{children}');
+    // The message (or, for a two-person conversation, its render-prop, #13576) is the body.
+    expect(actions).toContain('{shown}');
   });
 
-  it('names every conversation row as sender then body, including grouped messages', () => {
-    expect(conversation).toContain('const rowName = `${message.senderName}: ${bodyText}`;');
+  it('names every conversation row as sender, time, then body, including grouped messages', () => {
+    // #11607: the sender is named through stewardSenderLabel (the fixed steward name in the language on screen).
+    expect(conversation).toContain('const senderLabel = stewardSenderLabel(message.senderName, message.senderKind, t);');
+    // #13576: the time shows once per group on screen, but every message is
+    // read with its sender, time and text, then what it replies to, Edited,
+    // its replies and its reactions.
+    expect(conversation).toContain("const rowName = spokenMessage([`${senderLabel}, ${time}: ${bodyText}`, quoteHeading, message.editedAt ? t('Edited') : null, replies > 0 ? replyCountLabel(replies, t) : null, reactionWords]);");
     expect(conversation).toContain('accessibilityLabel={rowName}');
-    expect(conversation).toContain('const sameSender = previous?.senderKind === message.senderKind');
-    expect(conversation).toContain('if (sendError && Platform.OS === \'ios\') announceForAccessibility(nativeCatalogLabel(language, sendError))');
-    expect(conversation).toContain('sendError ? <View accessibilityLiveRegion="polite">');
+    // #12620 (#14468): grouped from the rows shown after the archive window.
+    expect(conversation).toContain('conversationGroups(visibleMessages,');
+    expect(conversation).toContain('useAlertAnnouncement(sendError ? nativeCatalogLabel(language, sendError) : null);');
+    expect(conversation).toContain('{sendError ? <View style={styles.sendFailure}>');
     expect(conversation).toContain('<Body accessibilityRole="alert" style={{ color: theme.destructive }}>{catalogLabel(sendError)}</Body>');
   });
 
   it('hides leading sender metadata so VoiceOver names each incoming row once', () => {
-    expect(conversation).toMatch(
-      /!mine && !sameSender \? \(\s*<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">\s*<Avatar initials=\{initialsFor\(message\.senderName\)\}/,
-    );
+    // #13576: the person's picture floats in the top chrome; the group's
+    // time line and any sender line are hidden, the row's name carries them.
+    expect(conversation).not.toContain('<Avatar');
+    expect(conversation).toMatch(/<View style=\{styles\.dayRow\} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">/);
     expect(conversation).toContain('style={styles.senderRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"');
     expect(conversation).toContain('accessibilityLabel={rowName}');
     expect(conversation).toContain('<WorkflowMessageActions');
-    expect(actions).toContain("accessibilityLabel={t('Open message actions')}");
+    expect(actions).toContain('<MessageHoldMenu anchor={holdAnchor} message={shown}');
   });
 
   // A11Y-UG-MOBILE-CHANNEL-AND-REPLY-ROW-NAMES-OMIT-SENDER-20260915: the
   // conversation screen's `sender: body` name, on the two message surfaces that
   // still named their rows from the body alone.
   it('names every channel post as sender then body on both the live and the preview row', () => {
-    expect(channel).toContain('const rowName = `${message.author}: ${message.body}`;');
-    expect(channel).toContain('accessibilityLabel={rowName} onConfirmed=');
-    expect(channel).toContain('<View accessible accessibilityLabel={rowName}><Body>{message.body}</Body></View>');
+    expect(channel).toContain('const spoken = shownChannelPostText(message, language);');
+    expect(channel).toContain('const rowName = `${author}: ${messageWords(spoken, t)}`;');
+    expect(channel).toContain('accessibilityLabel={rowName} separateName={chartReference(spoken) !== null} onConfirmed=');
+    expect(channel).toContain('<View accessible accessibilityLabel={rowName}><Body>{spoken}</Body></View>');
     expect(channel).not.toMatch(/onCompose=\{\(\) => \{ setReplyTo\(message\.id\); setDraft\(''\); \}\}><Body>\{message\.body\}<\/Body><\/NativeMessageActions> : <Body>/);
   });
 
@@ -514,21 +554,24 @@ describe('Q19 VoiceOver: conversation bubbles and composers', () => {
     // (which hides the elements *contained within* one) cannot remove the leaf
     // author node by itself: accessible={false} is what takes it out of the iOS
     // tree, and the other two props keep Android's NO_HIDE_DESCENDANTS.
-    expect(channel).toContain('<Text accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.author, { color: theme.foreground }]}>{message.author}</Text>');
+    expect(channel).toContain('<Text accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.author, { color: theme.foreground }]}>{author}</Text>');
     expect(channel).not.toMatch(/<Text accessibilityElementsHidden[^>]*styles\.author/);
     // The role chip and the time are not in the row name, so they stay audible.
-    expect(channel).toContain('<Text style={[styles.time, { color: theme.mutedForeground }]}>{message.time}</Text>');
+    expect(channel).toContain("<Text style={[styles.time, { color: theme.mutedForeground }]}>{formatMoment(message.createdAt) ?? t('Time unavailable')}</Text>");
   });
 
   it('names every reply as sender then body and says the sender once', () => {
-    expect(replies).toContain('accessibilityLabel={`${row.author_name}: ${bodyText}`}');
-    expect(replies).toContain("const bodyText = row.redacted_at ? t('Message removed.') : row.body;");
-    expect(replies).toContain('<Text accessibilityLabel={meta} style={{ color: theme.mutedForeground }}>{row.author_name} · {meta}</Text>');
-    expect(replies).not.toContain('<Text style={{ color: theme.mutedForeground }}>{row.author_name} ·');
+    expect(replies).toContain('accessibilityLabel={`${postAuthorName(row.author_name, t)}: ${messageWords(bodyText, t)}`}');
+    // #13574: a reply reads in the reader's language when its Spanish version exists.
+    expect(replies).toContain('const bodyText = channelRemoved');
+    expect(replies).toContain("? shownChannelPostText({ removedAt: localRemoval?.removedAt ?? row.removed_at ?? row.created_at }, language)");
+    expect(replies).toContain(": row.redacted_at ? t('Message removed.') : language === 'es' && row.body_es?.trim() ? row.body_es : row.body;");
+    expect(replies).toContain('<Text accessibilityLabel={meta} style={{ color: theme.mutedForeground }}>{postAuthorName(row.author_name, t)} · {meta}</Text>');
+    expect(replies).not.toContain('<Text style={{ color: theme.mutedForeground }}>{postAuthorName(row.author_name, t)} ·');
   });
 
   it('does not set a reply accessibilityLabel that differs from the placeholder', () => {
-    expect(conversation).toContain("placeholder={t('Conversation reply')}");
+    expect(conversation).toContain("placeholder={fontScale >= STACKED_HEAD_TEXT_SCALE ? t('Reply') : t('Conversation reply')}");
     expect(conversation).toContain("accessibilityLabel={Platform.OS === 'ios' ? undefined : t('Conversation reply')}");
     expect(conversation).not.toContain('placeholder="Message"');
     expect(conversation).not.toContain('accessibilityLabel="Conversation reply"');
@@ -552,7 +595,7 @@ describe('Q19 VoiceOver: conversation bubbles and composers', () => {
   it('uses the placeholder as the iOS name of the mentions and mention-picker search fields and retains the Android labels', () => {
     const mentions = read('../../app/mentions.tsx');
     const channelControls = read('../components/ChannelControls.tsx');
-    expect(mentions).toContain("placeholder=\"Search your mentions\" accessibilityLabel={Platform.OS === 'ios' ? undefined : 'Search your mentions'}");
+    expect(mentions).toContain("placeholder={copy.search} accessibilityLabel={Platform.OS === 'ios' ? undefined : copy.search}");
     expect(mentions).not.toContain('accessibilityLabel="Search your mentions"');
     expect(channelControls).toContain("placeholder={t('Find a person to mention')} accessibilityLabel={Platform.OS === 'ios' ? undefined : t('Find a person to mention')}");
     expect(channelControls).not.toContain('accessibilityLabel="Find a person to mention"');
@@ -565,7 +608,7 @@ describe('Q19 VoiceOver: Guide pause', () => {
   it('announces the governance pause and reports the composer dimmed', () => {
     expect(compass).toContain("import { useAccessibilityAnnouncementQueue } from '../lib/announce'");
     expect(compass).toContain("if (Platform.OS === 'ios') queueAnnouncement(catalogLabel(pauseMessage))");
-    expect(compass).toContain("const pauseMessage = 'The Guide is paused by an administrator.';");
+    expect(compass).toContain("const pauseMessage = 'The Guide is paused by your organization’s Admin or by Union Ground.';");
     expect(compass).toContain('accessibilityLiveRegion="assertive"');
     expect(compass).toContain('editable={historyReady && !paused && pendingSave === null}');
     expect(compass).toContain('accessibilityState={{ disabled: !historyReady || paused || pendingSave !== null }}');
@@ -577,9 +620,9 @@ describe('Q19 VoiceOver: My campaign rows and Activity unread state', () => {
   const notifications = read('../../app/notifications.tsx');
 
   it('composes the resource description into each destination row and marks the section caption as a heading', () => {
-    expect(union).toContain('accessibilityLabel={`${item.title}, ${item.body}`}');
-    expect(union).toContain('accessibilityRole="header" style={[styles.sectionLabel, { color: theme.mutedForeground }]}>Campaign tools</Text>');
-    expect(union).toContain('accessibilityRole="header" style={[styles.sectionLabel, { color: theme.mutedForeground }]}>Path to a first contract</Text>');
+    expect(union).toContain('accessibilityLabel={`${catalogLabel(item.title)}, ${catalogLabel(item.body)}`}');
+    expect(union).toContain('accessibilityRole="header" style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t(\'Campaign tools\')}</Text>');
+    expect(union).toContain('accessibilityRole="header" style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t(\'Path to a first contract\')}</Text>');
     expect(union).not.toContain('accessibilityLabel={item.title}');
   });
 
@@ -600,12 +643,11 @@ describe('Q19 VoiceOver: My campaign rows and Activity unread state', () => {
 
 describe('Q19 VoiceOver: Account controls', () => {
   const account = read('../../app/(tabs)/account.tsx');
-  const picker = read('../components/MessageWorkflowPicker.tsx');
 
   it('hides the decorative SettingRow glyph without hiding the row text or controls', () => {
     const settingRow = account.slice(account.indexOf('function SettingRow('), account.indexOf('const styles ='));
     expect(settingRow).toContain('<Ionicons name={icon} size={24} color={theme.primary} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />');
-    expect(settingRow).toContain('<View style={[styles.setting, { borderColor: theme.border }]}>');
+    expect(settingRow).toContain('<View style={[styles.setting, { borderColor: theme.border }, divider ? null : styles.settingAlone]}>');
     expect(settingRow).toContain('{title}</Text><Body muted>{body}</Body>');
     expect(settingRow).toContain('{children}');
   });
@@ -620,28 +662,35 @@ describe('Q19 VoiceOver: Account controls', () => {
   });
 
   it('names the private-notifications control and reports on or off from state', () => {
-    expect(account).toContain('const notificationsOn = mode === \'preview\' ? nativePush.enabled : nativePush.registered;');
+    expect(account).toContain("const notificationsOn = mode === 'preview' ? nativePush?.enabled === true : nativePush?.registered === true;");
     expect(account).toContain('accessibilityRole="switch"');
     expect(account).toContain('accessibilityLabel={notificationCopy.title}');
-    expect(account).toContain('accessibilityState={{ checked: notificationsOn, busy, disabled: notificationDisabled }}');
+    expect(account).toContain('accessibilityState={{ checked: notificationsOn, busy: changingPush, disabled: notificationDisabled }}');
     expect(account).not.toContain('accessibilityLabel={notificationAction}');
   });
 
   it('reports the biometric switch dimmed from the availability flag', () => {
-    expect(account).toContain('accessibilityState={{ disabled: !biometricAvailable }}');
-    expect(account).toContain("accessibilityLabel={biometricAvailable ? t(\"Biometric re-lock\") : t(\"Biometric re-lock, Unavailable: this phone has no Face ID, Touch ID or fingerprint set up.\")}");
-    expect(account).toContain('disabled={!biometricAvailable}');
+    // #12839: the switch is SwitchControl, whose 48pt Pressable carries the
+    // disabled state VoiceOver reads; the drawn native Switch is hidden.
+    expect(account).toMatch(/<SwitchControl[^>]*disabled=\{!biometricRowOperable\}/u);
+    expect(read('../components/SwitchControl.tsx')).toContain('accessibilityState={{ checked: value, disabled: inert, busy }}');
+    expect(account).toContain("accessibilityLabel={biometricRowOperable ? t(\"Biometric re-lock\") : biometricUnavailableLabel}");
+    expect(account).toContain('disabled={!biometricRowOperable}');
   });
 
   it('uses the selected trait for Account radio groups', () => {
-    expect(picker).toContain('accessibilityRole="radio"');
-    expect(picker).toContain('accessibilityState={{ selected }}');
-    expect(picker).not.toContain('checked: selected');
-    // The App theme section is no longer a radio group: Union Ground is the
+    // #13639: the Messages layout that replaced the Account workflow picker is
+    // chosen in the shared Display sheet, whose choices carry the selected
+    // state VoiceOver reads; no radio menu is left on the Messages page.
+    const messages = read('../../app/messages.tsx');
+    expect(messages).toContain('<DisplaySheet');
+    expect(messages).not.toContain('accessibilityRole="radio"');
+    expect(read('../components/DisplaySheet.tsx')).toContain('accessibilityState={{ selected: isSelected, disabled: Boolean(disabledReason) }}');
+    // The App theme section is no longer a radio group: Union green is the
     // only theme (Nov 3, 2026), so it reads as one text element instead.
     expect(account).not.toContain('busyTheme');
     expect(read('../components/LanguageSettingsCard.tsx')).toContain('selected={language === value}');
-    expect(read('../components/ui.tsx')).toContain("accessibilityRole={selected === undefined ? 'button' : 'radio'}");
+    expect(read('../components/ui.tsx')).toContain("const role = accessibilityRole ?? (selected === undefined ? 'button' : 'radio');");
   });
 });
 
@@ -741,7 +790,9 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
 
   it('makes the stretched slot, not the text, the heading element', () => {
     expect(header).toContain("import { controlSlotTop, echoesScreenName, pinnedHeaderLayout } from '../lib/pinnedHeaderOrder'");
-    expect(header).toContain('const heading = title ?? screenName;');
+    // #13576: a two-person conversation's heading is the person's name and role.
+    expect(header).toContain('const heading = person ? conversationPersonLabel(person) : title ?? screenName;');
+    expect(header).toMatch(/<View\s+pointerEvents="none"\s+accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"\s+testID="conversation-person"/);
     expect(header).toContain('accessible={Boolean(heading)}');
     expect(header).toContain("accessibilityRole={heading ? 'header' : undefined}");
     expect(header).toContain('accessibilityLabel={heading}');
@@ -751,9 +802,23 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
     // (UX-UG-NATIVE-TITLE-BESIDE-BACK-CONTROL-20261115) is a separate,
     // touch-transparent copy that leaves the tree on both platforms, or
     // TalkBack and VoiceOver would read the title a second time after Back.
-    expect(header.match(/<Text\b/g) ?? []).toHaveLength(1);
-    expect(header).toMatch(/<View\s+pointerEvents="none"\s+accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"\s+style=\{\[styles\.titleRow/);
-    expect(header.indexOf('style={[styles.titleSlot')).toBeLessThan(header.indexOf('style={[styles.titleRow'));
+    // The history capsule and the in-page title both leave the heading slot
+    // as the only element that announces the title.
+    const paintedTitle = read('../components/PinnedHeaderTitle.tsx');
+    expect(header).toMatch(/<View\s+pointerEvents="none"\s+accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"\s+style=\{\[styles\.historyTitleSlot/);
+    // Painted copies only: the history capsule and, for a two-person
+    // conversation (#13576), the person's initials and name capsule, all in
+    // hidden slots.
+    expect(header.match(/<Text\b/g) ?? []).toHaveLength(3);
+    expect(header).not.toContain('styles.titleRow');
+    expect(paintedTitle.match(/<Text\b/g) ?? []).toHaveLength(1);
+    expect(paintedTitle).toMatch(/<View\s+pointerEvents="none"\s+accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"\s+style=\{\[styles\.titleRow/);
+    // The page's painted copy is hidden; the slot is the single heading
+    // before the back control in the accessibility tree.
+    expect(header.indexOf('style={[styles.titleSlot')).toBeGreaterThan(-1);
+    expect(header.indexOf('style={[styles.titleSlot')).toBeLessThan(header.indexOf('style={[styles.leading'));
+    const host = header.slice(header.indexOf('export function PinnedHeaderScreen('));
+    expect(host.indexOf('{children}')).toBeLessThan(host.indexOf('<PinnedHeader\n'));
     expect(read('../components/ui.tsx')).not.toContain('PageTitle');
     // The heading frame overlaps the chevron, so the chevron stays the
     // front-most view in its own square for taps and explore-by-touch. Anchor
@@ -763,13 +828,17 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
     expect(styleBlock('leading')).toContain('zIndex: 1');
   });
 
-  // This edition's five-tab dock (Home, Work, Guide, Campaign, Account) and its
-  // pushed screens: twenty surfaces carry the pinned header.
-  it('names all 20 pinned-header surfaces, so every one of them has a heading to read first', () => {
+  // The four-tab contract moves Pulse/Work into tabs and Compass/Union/Account
+  // into the parent stack. With the two-person conversation screen and the
+  // Write to an officer screen (#9162), seniority (#11244), a task's own
+  // screen (#13580), Catch up (#13572), Later (#13582), Threads (#13574), a
+  // workplace issue's own screen (#14666), the Component Kit (#13242), and
+  // Reported posts (#16430), the app has 30 named pushed surfaces.
+  it('names all 26 pinned-header surfaces, so every one of them has a heading to read first', () => {
     const appDirectory = fileURLToPath(new URL('../../app', import.meta.url));
     const hosts = sourceFilesUnder(appDirectory)
       .filter((file) => readFileSync(file, 'utf8').includes('<PinnedHeaderScreen'));
-    expect(hosts.length).toBe(20);
+    expect(hosts.length).toBe(26);
     for (const file of hosts) {
       const tags = readFileSync(file, 'utf8').match(/<PinnedHeaderScreen[^>]*/g) ?? [];
       expect(tags.length, `${file} must render the pinned header`).toBeGreaterThan(0);
@@ -788,7 +857,7 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
     expect(echoesScreenName(undefined, 'Activity')).toBe(false);
     expect(echoesScreenName('Activity', null)).toBe(false);
     expect(header).toContain('export function useScreenNameAlreadySpoken(text: unknown): ScreenNameEcho {');
-    expect(header).toContain('<PinnedHeaderNameContext.Provider value={title ?? screenName ?? null}>');
+    expect(header).toContain('<PinnedHeaderNameContext.Provider value={person ? conversationPersonLabel(person) : title ?? screenName ?? null}>');
     expect(header).toContain('accessibilityElementsHidden: true');
     expect(header).toContain("importantForAccessibility: 'no-hide-descendants'");
     // Every scene that painted the words its own row now paints and announces.
@@ -797,7 +866,6 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
       ['app/notifications.tsx', read('../../app/notifications.tsx')],
       ['features/PulseScreen.tsx', read('../features/PulseScreen.tsx')],
       ['app/channel/[id].tsx', read('../../app/channel/[id].tsx')],
-      ['app/conversation/[id].tsx', read('../../app/conversation/[id].tsx')],
     ];
     for (const [name, source] of scenes) {
       expect(source, `${name} must not announce the screen name a second time`)
@@ -806,8 +874,21 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
     expect(read('../components/ui.tsx')).toContain('if (echo.duplicate) return null;');
     expect(read('../../app/channel/[id].tsx')).toContain('if (echo.duplicate) return null;');
     expect(read('../../app/notifications.tsx')).toContain('{bandEcho.duplicate ? null : (');
-    expect(read('../../app/conversation/[id].tsx')).toContain('{contactEcho.duplicate ? null : (');
+    // #13576: the conversation paints the person only in the top chrome,
+    // so its scene has no copy of the name to leave out.
+    expect(read('../../app/conversation/[id].tsx')).not.toContain('styles.contactName');
   });
+
+  it('scopes tab-bar minimize to sighted iOS tab roots (#13568) and pins per-trigger position labels', () => {
+    expect(tabs).toContain("import { useScreenReader } from '../../src/lib/screenReader'");
+    expect(tabs).toContain("minimizeBehavior={screenReader || currentTab === null || restoringTabBar ? 'never' : 'onScrollDown'}");
+    expect([...tabs.matchAll(/<NativeTabs.Trigger name="[^"]+" accessibilityLabel=\{t\("([^"]+)"\)\}/g)]
+      .map((match) => match[1])).toEqual(['Home, 1 of 5', 'My work, 2 of 5', 'Guide, 3 of 5', 'Campaign, 4 of 5', 'Account, 5 of 5']);
+    for (const name of ['messages', 'pulse', 'union']) expect(tabs).not.toContain(`<NativeTabs.Trigger name="${name}"`);
+    expect(runbook).toContain('It does **not** accept');
+    expect(runbook).toContain('an accessibility role or value');
+  });
+
 
   it('keeps the public campaign directory and public meeting pages out of the app', () => {
     // Private worker activity stays off the public front door (PRODUCT.md
@@ -815,17 +896,6 @@ describe('Q19 VoiceOver: pinned header order and native tabs', () => {
     for (const file of ['../../app/public/chapters.tsx', '../../app/public/events/[id].tsx', '../features/mi1/PublicDiscoveryScreen.tsx']) {
       expect(existsSync(fileURLToPath(new URL(file, import.meta.url))), file).toBe(false);
     }
-  });
-
-  it('scopes tab-bar minimize to sighted iOS Home and pins per-trigger position labels', () => {
-    expect(tabs).toContain("import { useScreenReader } from '../../src/lib/screenReader'");
-    expect(tabs).toContain("minimizeBehavior={screenReader || pathname !== '/home' || restoringTabBar ? 'never' : 'onScrollDown'}");
-    expect([...tabs.matchAll(/<NativeTabs.Trigger name="[^"]+" accessibilityLabel=\{t\("([^"]+)"\)\}/g)]
-      .map((match) => match[1])).toEqual(['Home, 1 of 5', 'Work, 2 of 5', 'Guide, 3 of 5', 'Campaign, 4 of 5', 'Account, 5 of 5']);
-    for (const name of ['messages', 'pulse', 'union']) expect(tabs).not.toContain(`<NativeTabs.Trigger name="${name}"`);
-    expect(runbook).toContain('Native tab VoiceOver (expo-router');
-    expect(runbook).toContain('It does **not** accept');
-    expect(runbook).toContain('an accessibility role or value');
   });
 });
 
@@ -852,68 +922,78 @@ describe('Q19 VoiceOver: Worker Q&A failure announcements', () => {
   });
 
   it('keeps the failure sentence in the Notice after the announcement and leaves success announcements intact', () => {
-    expect((qa.match(/\{error \? <Notice>\{error\}<\/Notice> : null\}/g) ?? []).length).toBe(2);
-    expect(qa).toContain(noticeMarkup);
+    expect((qa.match(/(?:detailError|listError) = error \? <Notice>\{error\}<\/Notice> : null/g) ?? []).length).toBe(2);
+    expect(qa).toContain(noticeMarkup.slice(1, -1));
     expect(qa).toContain('if (notice) return queueAnnouncement(notice);');
     expect(qa).toContain('}, [notice, noticeVersion, queueAnnouncement]);');
     expect(qa).toContain('accessibilityLiveRegion="polite"');
     expect(qa).toContain('setLoading(true);\n    setError(null);');
     expect(qa).toMatch(/setBusy\(true\);\s*setError\(null\);/);
-    expect(qa).toContain("setNotice(null);\n        setError(qaFailureText(language, result, null, 'writeUnconfirmed'));");
+    expect(qa).toContain("setNotice(null);\n          setError(qaFailureText(language, result, null, 'writeUnconfirmed'));");
   });
 });
 
 describe('Power map and Digital Picket Line notice announcements (A11Y-UG-MOBILE-ORGANIZATION-AND-ACTION-NOTICES-NOT-ANNOUNCED-20260920)', () => {
   const screens = read('../features/mi1/OrganizationIntelligenceScreens.tsx');
   const section = (start: string, end: string) => screens.slice(screens.indexOf(start), end ? screens.indexOf(end) : undefined);
-  const organizationMap = section('export function OrganizationIntelligenceScreen()', 'export function CollectiveActionsScreen()');
-  const picketLine = section('export function CollectiveActionsScreen()', '');
-  const announcesNotice = /useEffect\(\(\) => \{\s*if \(notice\) return queueAnnouncement\(notice\);\s*return undefined;\s*\}, \[notice, queueAnnouncement\]\);/;
+  const organizationMap = section('export function OrganizationIntelligenceScreen()', 'export function CollectiveActionsScreen(');
+  const picketLine = section('export function CollectiveActionsScreen(', '');
 
-  it('routes every truthy notice through the owned announcement queue on both screens', () => {
-    expect(screens).toContain("import { useAccessibilityAnnouncementQueue } from '../../lib/announce'");
-    expect(organizationMap).toContain('useAccessibilityAnnouncementQueue(`organization-map:');
-    expect(picketLine).toContain('useAccessibilityAnnouncementQueue(`digital-picket-line:');
-    expect(organizationMap).toMatch(announcesNotice);
-    expect(picketLine).toMatch(announcesNotice);
+  it('says every truthy notice in the shared way on both screens', () => {
+    expect(screens).toContain("import { useSpokenResult, type PlainSentence } from '../../lib/spokenResult'");
+    expect(organizationMap).toContain('const press = useSpokenResult(shownNotice);');
+    expect(picketLine).toContain("const press = useSpokenResult(outcome && plainAction(outcome));");
     expect(screens).not.toContain('announceForAccessibility(');
   });
 
   it('speaks the save outcomes and operation failures that the pill shows', () => {
-    expect(organizationMap).toContain("setNotice('Saved.');");
-    expect(organizationMap).toContain("setNotice('The change could not be saved.');");
-    expect(picketLine).toContain("setNotice(t('The action could not be completed.'));");
-    // Each attempt clears the notice first, so a repeated identical outcome changes the effect dependency.
+    expect(organizationMap).toContain("tell('Saved.');");
+    expect(organizationMap).toContain("tell('The change could not be saved.');");
+    // #13789: the shared setter now chooses a translated reason by refusal
+    // code; the key it sets is both drawn and said.
+    expect(picketLine).toContain("'This action is no longer available.' : 'The action could not be completed.');");
+    expect(picketLine).toContain("? 'This action isn’t accepting participation right now.'");
+    // Each press clears the notice first and answers for itself.
     expect(organizationMap).toContain("await operate(true, async () => {");
     expect(picketLine).toContain("await operate(key, async () => {");
-    expect(organizationMap).toMatch(/setNotice\(''\);\s*try \{\s*await operation\(\)/);
-    expect(picketLine).toMatch(/setNotice\(''\);\s*try \{\s*await operation\(current\)/);
+    expect(organizationMap).toMatch(/const answer = press\(\);[^\n]*\n[^\n]*answer\(next, \(\) => \{ setNotice\(next\); \}\);[^\n]*\n\s*setNotice\(null\);\s*try \{\s*await operation\(\)/);
+    expect(picketLine).toMatch(/const answer = press\(\);[^\n]*setNotice\(null\);\s*try \{\s*await operation\(current, tell\)/);
   });
 
   it('keeps the notice visible in the status pill', () => {
-    expect(organizationMap).toContain('{notice ? <StatusPill label={notice} /> : null}');
+    expect(organizationMap).toContain('{shownNotice ? <StatusPill label={t(shownNotice)} /> : null}');
     expect(picketLine).toContain('{notice ? <StatusPill label={notice} /> : null}');
   });
 });
 
 describe('Q19 VoiceOver: remaining role and state gaps', () => {
   const work = read('../features/WorkScreen.tsx');
-  const pulse = read('../features/PulseScreen.tsx');
+  // #13570: My work's List and Board choice moved into the Display sheet.
+  const display = read('../components/DisplaySheet.tsx');
   const support = read('../features/MemberSupportScreen.tsx');
   const intelligence = read('../features/mi1/OrganizationIntelligenceScreens.tsx');
-  const feature = read('../features/FeatureScreen.tsx');
+  // Record 12818: the organization map's sections and Org structure's chart
+  // kinds are the shared equal-segment switch, drawn through SectionBeside,
+  // which renders that same switch.
+  const sectionBeside = read('../components/SectionBeside.tsx');
+  const sectionSwitch = read('../components/SectionSwitch.tsx');
+  const orgStructure = read('../features/OrgStructureScreen.tsx');
+  const feature = (read('../features/PreviewFeatureScreen.tsx') + read('../features/FeatureScreen.tsx'));
   const livedIn = read('../features/LiveLivedInScreens.tsx');
 
   it('gives filter chips an iOS-conveyed button role with selected state', () => {
-    expect(work).toMatch(/accessibilityRole="button"\s+accessibilityState=\{\{ selected \}\}/);
-    expect(pulse).toMatch(/accessibilityRole="button"\s+accessibilityState=\{\{ selected \}\}/);
+    expect(display).toMatch(/accessibilityRole="button"\s+accessibilityState=\{\{ selected: isSelected, disabled: Boolean\(disabledReason\) \}\}/);
     expect(support).toContain('accessibilityRole="button"');
     expect(support).toContain('accessibilityState={{ selected: tab === item.id }}');
-    expect(intelligence).toContain('accessibilityRole="button" accessibilityState={{ selected }}');
+    expect(intelligence).toContain('<SectionBeside');
+    expect(orgStructure).toContain('<SectionBeside');
+    expect(sectionBeside).toContain('<SectionSwitch');
+    expect(sectionSwitch).toMatch(/accessibilityRole="button"\s+accessibilityState=\{\{ selected: on \}\}/);
     expect(work).not.toContain('accessibilityRole="tab"');
-    expect(pulse).not.toContain('accessibilityRole="tab"');
     expect(support).not.toContain('accessibilityRole="tab"');
     expect(intelligence).not.toContain('accessibilityRole="tab"');
+    expect(sectionSwitch).not.toContain('accessibilityRole="tab"');
+    expect(orgStructure).not.toContain('accessibilityRole="tab"');
   });
 
   it('speaks the committee member scan outcome through the owned announcement queue', () => {
@@ -922,12 +1002,15 @@ describe('Q19 VoiceOver: remaining role and state gaps', () => {
     // speak over the one the steward is reading.
     expect(livedIn).toContain("import { useAccessibilityAnnouncementQueue } from '../lib/announce'");
     expect(livedIn).toContain("const queueScanAnnouncement = useAccessibilityAnnouncementQueue(staffDesk ? 'events-desk-scan' : 'events-scan');");
-    expect(livedIn).toContain("if (Platform.OS === 'ios') queueScanAnnouncement(copy);");
+    expect(livedIn).toContain("queueScanAnnouncement(scanResultCopy({ ...result, memberName: '' }, t, language));");
     expect(livedIn).not.toContain('announceForAccessibility(');
   });
 
   it('uses the selected trait for remaining radio groups', () => {
-    expect(feature).toContain('accessibilityState={{ selected: checked }}');
+    // Multiple choices are checkboxes on both platforms. Single-choice
+    // radios announce checked on TalkBack and selected on VoiceOver (#10918).
+    expect(feature).toContain("accessibilityRole={many ? 'checkbox' : 'radio'}");
+    expect(feature).toContain("accessibilityState={many ? { checked } : Platform.OS === 'android' ? { checked } : { selected: checked }}");
     expect(feature).toContain('accessibilityState={{ selected: attentionLevel === level }}');
     // The Native App Reads The Web Surveys: The survey
     // radio rows moved to the shared-model form; same selected trait.

@@ -23,8 +23,8 @@ function setup() {
     setDeletionCleanup: vi.fn(),
     beginSessionGeneration: vi.fn(value => events.push(['clear', value])),
     setSession: vi.fn(), setLoading: vi.fn(), setDeletionAuditPendingNotice: vi.fn(), tr: value => value,
-    clearCapturedAppSessionLocally: vi.fn(async () => true), appAuthStorageSessionLineage: () => null,
-    deleteSnapshot: vi.fn(async () => undefined), purgeSensitiveEntries: vi.fn(async () => undefined),
+    clearCapturedAppSessionLocally: vi.fn(async (_session, options) => { options.onMatched(); return true; }), appAuthStorageSessionLineage: () => null,
+    deleteSnapshot: vi.fn(async () => undefined), purgeSensitiveEntries: vi.fn(async () => undefined), clearPayMarksForUser: vi.fn(),
     supabase: { realtime: { setAuth: vi.fn(async () => undefined) } },
   };
   return { state, events, run: runInNewContext(`(${handler})`, state) };
@@ -42,6 +42,7 @@ describe('web deletion completion across session teardown', () => {
     expect(f.state.setSession).toHaveBeenCalledWith(null);
     expect(f.state.clearCapturedAppSessionLocally).toHaveBeenCalledOnce();
     expect(f.state.purgeSensitiveEntries).toHaveBeenCalledWith({}, 'deleted-user');
+    expect(f.state.clearPayMarksForUser).toHaveBeenCalledWith('deleted-user');
     expect(f.state.setDeletionCleanup).toHaveBeenLastCalledWith('done');
     expect(f.state.setDeletionHold).toHaveBeenLastCalledWith(true);
   });
@@ -131,7 +132,7 @@ describe('web deletion completion across session teardown', () => {
     const f = setup();
     await f.run('DELETE MY ACCOUNT');
     expect(f.state.sessionRef.current).toBeNull();
-    const deps = '  }, [assistantOpen, demoActive, loaderFor, session?.user?.id]);';
+    const deps = '  }, [assistantOpen, demoActive, loaderFor, session?.user?.id, sessionRestricted]);';
     const end = source.indexOf(deps);
     const start = source.lastIndexOf('  useEffect(() => {', end);
     expect(end).toBeGreaterThan(-1);
@@ -168,7 +169,7 @@ describe('web deletion completion across session teardown', () => {
     });
     await f.run('DELETE MY ACCOUNT');
     expect(f.state.setSession).toHaveBeenCalledWith(null);
-    expect(f.state.clearCapturedAppSessionLocally).toHaveBeenCalledWith(lateSession, { explicitSignOut: true });
+    expect(f.state.clearCapturedAppSessionLocally).toHaveBeenCalledWith(lateSession, { explicitSignOut: true, onMatched: expect.any(Function) });
     expect(f.state.setDeletionCleanup).toHaveBeenLastCalledWith('done');
     expect(f.state.setDeletionOutcome).not.toHaveBeenCalledWith(null);
   });
@@ -305,7 +306,7 @@ describe("the member's own language", () => {
     const view = render(<AccountDeletionCompletion outcome={{ audited: true }} lang="es" cleanup="pending" onContinue={onContinue} />);
     const title = screen.getByRole('heading').textContent;
     expect(title).not.toBe('Your account has been deleted');
-    expect(screen.getByRole('button')).toBeDisabled();
+    expect(screen.getByRole('button')).toHaveAttribute('aria-disabled', 'true');
     view.rerender(<AccountDeletionCompletion outcome={{ audited: true }} lang="es" cleanup="done" onContinue={onContinue} />);
     expect(screen.getByRole('heading').textContent).toBe(title);
     fireEvent.click(screen.getByRole('button'));
@@ -320,7 +321,7 @@ describe('accessible terminal screen', () => {
     expect(screen.getByRole('heading')).toHaveFocus();
     expect(screen.queryByRole('main')).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Your account has been deleted' })).toBeInTheDocument();
-    expect(screen.getByRole('button')).toBeDisabled();
+    expect(screen.getByRole('button')).toHaveAttribute('aria-busy', 'true');
     view.rerender(<AccountDeletionCompletion outcome={{ audited: true }} cleanup="done" onContinue={onContinue} sample />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue to SAMPLE demo' }));
     expect(onContinue).toHaveBeenCalledOnce();

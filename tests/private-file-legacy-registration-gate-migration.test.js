@@ -94,18 +94,26 @@ describe("legacy registration gate migration", () => {
     }
   });
 
-  it("re-pins every replaced function in the database contract", () => {
-    for (const rpc of [...GATED, ...UNGATED]) {
+  it("re-pins every replaced function still live in the database contract", () => {
+    // The two gated one-step registrations could never pass their own gate and
+    // were dropped by #12749 (20261206095030); the contract records them as absent.
+    for (const rpc of GATED) {
+      expect(contract.functions.find((candidate) => candidate.sig.startsWith(`${rpc}(`)), `${rpc} is retired`).toBeUndefined();
+      const absent = contract.functionsAbsent.find((candidate) => candidate.sig.startsWith(`${rpc}(`));
+      expect(absent?.droppedBy).toBe("20261206095030_retire_never_answering_functions");
+    }
+    for (const rpc of UNGATED) {
       const entry = contract.functions.find((candidate) => candidate.sig.startsWith(`${rpc}(`));
       expect(entry, `${rpc} must stay contracted`).toBeTruthy();
       expect(entry.secdef).toBe(true);
       expect(entry.bodyMd5, `${rpc} md5 must be refreshed from the live database`).toMatch(/^[0-9a-f]{32}$/);
-      expect(entry.bodyForbids).toContain("image/heic");
       expect(entry.exec).toContain("authenticated");
-    }
-    for (const rpc of GATED) {
-      const entry = contract.functions.find((candidate) => candidate.sig.startsWith(`${rpc}(`));
-      expect(entry.bodyContains).toContain("private.private_upload_is_current(inserted.bucket_id, inserted.object_name)");
+      // Since #15394 the case upload RPC hands off to one private
+      // implementation, which then holds the type list and its pin.
+      const handOff = (entry.bodyContains ?? []).find((text) => /^private\.[a-z_]+_implementation\($/.test(text));
+      const holder = handOff ? contract.functions.find((candidate) => candidate.sig.startsWith(handOff)) : entry;
+      expect(holder, `${rpc} hand-off must be contracted`).toBeTruthy();
+      expect(holder.bodyForbids, `${holder.sig} must pin the narrowing`).toContain("image/heic");
     }
   });
 });

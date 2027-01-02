@@ -30,6 +30,32 @@ function leadWorkspace(overrides = {}) {
 
 describe("unit settings editor: chapter lead", () => {
 
+  it("sets chapter defaults and delegation, edits categories and templates, and saves them together", async () => {
+    const api = { loadEditor: vi.fn().mockResolvedValue(leadWorkspace()), saveChapter: vi.fn().mockResolvedValue(leadWorkspace({ chapterVersion: 4 })) };
+    mount(<UnitSettingsPanel api={api} chapterId="chapter" />);
+    const workload = await screen.findByRole("group", { name: "Workload categories" });
+    expect(screen.getByText(/North ·/)).toBeInTheDocument();
+    expect(screen.getByText(/Campaign settings ·/)).toBeInTheDocument();
+    fireEvent.click(within(workload).getByLabelText("Allow unit committee members to customize these settings"));
+    const names = within(workload).getAllByLabelText("Category name");
+    expect(names[0]).toHaveValue("Priority");
+    fireEvent.change(names[1], { target: { value: "Waiting" } });
+    fireEvent.click(within(workload).getAllByLabelText("Shown")[0]);
+    fireEvent.click(within(workload).getByRole("button", { name: "Move Waiting up" }));
+    expect(within(workload).getAllByLabelText("Category name")[0]).toHaveValue("Waiting");
+    const templates = screen.getByRole("group", { name: "Task templates" });
+    expect(within(templates).getByText("Issue or incident")).toBeInTheDocument();
+    fireEvent.click(within(templates).getAllByRole("checkbox")[1]);
+    fireEvent.click(within(templates).getByRole("button", { name: "Use organization settings" }));
+    expect(within(templates).queryByRole("button", { name: "Use organization settings" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Officer permissions" })).getByText(/Unit overrides can only reduce/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveChapter).toHaveBeenCalledWith("chapter",
+      { workload: [{ key: "pending", label: "Waiting", visible: true }, { key: "priority", label: "workload.cat.priority", visible: false }] },
+      { forms: true, workload: true }, 3, "lead"));
+    expect(await screen.findByRole("status")).toHaveTextContent("Settings saved");
+  });
+
   it("reports a refused save without losing the edit, and pages through many units", async () => {
     const api = {
       loadEditor: vi.fn().mockImplementation(async (_chapter, _unit, offset = 0) => leadWorkspace({ nextUnitOffset: offset ? null : 30, units: offset ? [{ id: "z", name: "Zeta" }] : units })),
@@ -39,7 +65,7 @@ describe("unit settings editor: chapter lead", () => {
     const forms = await screen.findByRole("group", { name: "Forms" });
     fireEvent.click(within(forms).getByRole("checkbox", { name: /Grievance intake/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Settings or access may have changed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("These settings changed since you opened them");
     fireEvent.click(screen.getByRole("button", { name: "Next units" }));
     await screen.findByRole("option", { name: "Zeta" });
     expect(api.loadEditor).toHaveBeenLastCalledWith("chapter", null, 30);
@@ -61,6 +87,31 @@ describe("unit settings editor: loading and access", () => {
     const hidden = mount(<UnitSettingsPanel api={refused} chapterId="chapter" />);
     await waitFor(() => expect(refused.loadEditor).toHaveBeenCalled());
     await waitFor(() => expect(hidden.container).toBeEmptyDOMElement());
+  });
+
+  it("shows a member's own entry only when they can manage a unit, and opens their only unit directly", async () => {
+    const one = [{ id: "a", name: "North" }];
+    const unitWorkspace = { ...leadWorkspace({ canSetChapter: false, units: one, unitCount: 1 }), unitId: "a", unitName: "North",
+      allowed: { capabilities: true }, defaults: { ...leadWorkspace().defaults, capabilities: { "secretary:records": true, "steward:documents": false } }, overrides: {}, unitVersion: 1 };
+    const api = {
+      load: vi.fn().mockResolvedValueOnce({ canManage: false }).mockResolvedValue({ canManage: true }),
+      loadEditor: vi.fn().mockImplementation(async (_chapter, unit) => (unit ? unitWorkspace : { ...unitWorkspace, unitId: null })),
+      saveUnit: vi.fn().mockResolvedValue(unitWorkspace),
+    };
+    const first = mount(<UnitSettingsPanel api={api} chapterId="chapter" memberScope />);
+    await waitFor(() => expect(api.load).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(first.container).toBeEmptyDOMElement());
+    expect(api.loadEditor).not.toHaveBeenCalled();
+    first.unmount();
+    mount(<UnitSettingsPanel api={api} chapterId="chapter" memberScope scopeKey="member-2" />);
+    const permissions = await screen.findByRole("group", { name: "Officer permissions" });
+    expect(api.loadEditor).toHaveBeenLastCalledWith("chapter", "a");
+    fireEvent.click(within(permissions).getByLabelText("Use campaign settings"));
+    const narrowed = within(permissions).getByRole("checkbox", { name: /Secretary/ });
+    expect(within(permissions).getByRole("checkbox", { name: /Committee member/ })).toBeDisabled();
+    fireEvent.click(narrowed);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveUnit).toHaveBeenCalledWith("chapter", "a", { capabilities: { "secretary:records": false, "steward:documents": false } }, 1, "lead"));
   });
 
 });
@@ -111,7 +162,7 @@ describe("workload history by unit", () => {
     const view = mount(<WorkloadConfiguredHistory entries={entries} onSave={vi.fn()} unitContext={null} requireUnitContext />);
     expect(screen.getAllByText("North").length).toBeGreaterThan(0);
     expect(screen.queryByText("Chapter settings")).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Edit entry" }).every((button) => button.disabled)).toBe(true);
+    expect(screen.getAllByRole("button", { name: "Edit entry" }).every((button) => button.getAttribute("aria-disabled") === "true")).toBe(true);
     view.rerender(<LanguageProvider lang="en"><WorkloadConfiguredHistory entries={entries} onSave={vi.fn()} unitContext={unitContext} requireUnitContext /></LanguageProvider>);
     const [boundEdit, oldEdit] = screen.getAllByRole("button", { name: "Edit entry" });
     fireEvent.click(oldEdit);
@@ -122,7 +173,7 @@ describe("workload history by unit", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
-  it("saves a unit-bound entry through the ordinary save while there is no unit context (held; gate stage 184 r3s4)", async () => {
+  it("saves a unit-bound entry through the ordinary save while there is no unit context (held)", async () => {
     const onSave = vi.fn().mockResolvedValue({ updated: true });
     mount(<WorkloadConfiguredHistory entries={[entry("bound", { unitId: "north", unitName: "North", settingsRevision: "north-1" })]} onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit entry" }));

@@ -49,6 +49,10 @@ export async function startCalendarOAuth(client, provider, fetcher = fetch) {
   if (response.status === 409) {
     return { ok: false, error: "activation_unset", provider };
   }
+  // Connecting one's own calendar in the shared demo is practice.
+  if (payload?.hint === "shared-demo-practice-only") {
+    return { ok: false, error: payload.error, code: "42501", hint: payload.hint };
+  }
   if (!response.ok || !payload?.ok) {
     return { ok: false, error: payload?.error || "catalog_unavailable" };
   }

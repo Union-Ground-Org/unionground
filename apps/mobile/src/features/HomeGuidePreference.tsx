@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '../components/Text';
-import { Body, Button } from '../components/ui';
+import { Body } from '../components/ui';
+import { HomeAccountButton as Button } from './HomeAccountButton';
 import { useNativeUi } from '../lib/useNativeUi';
 import { useApp } from '../state/AppProvider';
 import { useTheme } from '../theme/ThemeProvider';
@@ -38,7 +39,7 @@ function HomeGuideRow() {
     </Pressable>
     {expanded ? <View style={styles.details}>
       <Body>{t("See your next step and what's new.")}</Body>
-      <Body>{t('Ask the committee for help with a problem at work.')}</Body>
+      <Body>{t('Ask the committee member for help with a problem at work.')}</Body>
       <Body>{t("Never post a coworker's health, discipline or personal details.")}</Body>
       <View style={styles.actions}>
         <Button label={t("See what's next")} onPress={() => { close(true); router.push('/(tabs)/home'); }} />

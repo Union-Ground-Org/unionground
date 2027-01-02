@@ -58,6 +58,7 @@ export async function castChannelPollVote(client, pollId, optionId) {
   if (error) {
     const refusal = new MemberApiError("Channel poll vote", error);
     if (error.code === "22023" && error.message === "poll closed") refusal.reason = "poll_closed";
+    if (error.code === "22023" && error.message === "poll unavailable") refusal.reason = "poll_unavailable";
     throw refusal;
   }
   return normalizeTally(data);

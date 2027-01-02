@@ -6,6 +6,7 @@ import { formatEasternInstant } from "../../lib/easternTime.js";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { settingLabel } from "../../lib/organizationSettingsAdmin.js";
 import { RELEASE_REASON_MAX, createReleaseCalendarApi, oneLineReason, releaseState } from "./releaseCalendar.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // Release calendar (#9039): every switch with a release time and its state,
 // the database clock and the newest release audit rows, for a stepped-up
@@ -153,7 +154,7 @@ export function ReleaseCalendarPanel({ client, api: injectedApi = null }) {
 
       {calendar.state === "loading" && <div className="xus-cardbody"><p className="xus-note">{t("operations.releaseCalendar.loading")}</p></div>}
       {calendar.state === "error" && <div className="xus-cardbody xus-inline"><p className="xus-note" role="alert">{t("operations.releaseCalendar.error")}</p>{retry}</div>}
-      {calendar.state === "refused" && <div className="xus-cardbody xus-inline"><p className="xus-note" role="status">{t("operations.releaseCalendar.refused")}</p>{retry}</div>}
+      {calendar.state === "refused" && <div className="xus-cardbody xus-inline"><SpokenMessage className="xus-note">{t("operations.releaseCalendar.refused")}</SpokenMessage>{retry}</div>}
       {calendar.state === "unavailable" && <div className="xus-cardbody"><p className="xus-note">{t("operations.releaseCalendar.unavailable")}</p></div>}
       {calendar.state === "empty" && <div className="xus-cardbody"><p className="xus-note">{t("operations.releaseCalendar.empty")}</p></div>}
 
@@ -234,6 +235,7 @@ export function ReleaseCalendarPanel({ client, api: injectedApi = null }) {
           busy={saving}
           busyLabel={t("operations.releaseCalendar.confirm.saving")}
           confirmDisabled={!reason.trim()}
+          confirmHint={t("operations.releaseCalendar.confirm.reasonNeeded")}
           onConfirm={() => void confirm()}
           onClose={close}
         >

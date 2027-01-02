@@ -1,0 +1,20 @@
+{
+  "note": "#8359 batch 5: functions that need a peer, a role or a running period the proof did not hold. Each probe gives the arguments a permitted persona needs to reach the body.",
+  "functions": {
+    "send_cross_chapter_peer_message(p_recipient_ids uuid[], p_body text)": {
+      "reason": "A steward writes to the steward of another chapter of their own organization.",
+      "arguments": {
+        "p_recipient_ids": "@b8359p__peers",
+        "p_body": "Fictional batch 5 cross-chapter note"
+      }
+    },
+    "send_cross_chapter_peer_message(p_recipient_ids uuid[], p_body text, p_operation_id uuid)": {
+      "reason": "A steward writes to the steward of another chapter of their own organization, under an operation key.",
+      "arguments": {
+        "p_recipient_ids": "@b8359p__peers",
+        "p_body": "Fictional batch 5 cross-chapter note",
+        "p_operation_id": "b8359066-0000-4000-8000-000000000906"
+      }
+    }
+  }
+}

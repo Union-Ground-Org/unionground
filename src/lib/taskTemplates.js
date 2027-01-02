@@ -20,14 +20,14 @@ export const DEMO_TASK_TEMPLATES = Object.freeze([
     key: "meeting_event",
     label: localized("Meeting or Event", "Reunión o evento"),
     description: localized(
-      "Plan a chapter meeting or event without storing venue or participant details.",
-      "Planifica una reunión o evento del capítulo sin guardar detalles del lugar ni de participantes.",
+      "Plan a campaign meeting or event without storing venue or participant details.",
+      "Planifica una reunión o evento de la campaña sin guardar detalles del lugar ni de participantes.",
     ),
     defaultStatus: "to_do",
     defaultPriority: "medium",
     fields: [
       field("scheduled_on", "date", true, "Scheduled date", "Fecha programada"),
-      field("starts_at", "time", false, "Start time", "Hora de inicio", [], "Use the chapter local time.", "Usa la hora local del capítulo."),
+      field("starts_at", "time", false, "Start time", "Hora de inicio", [], "Use the campaign's local time.", "Usa la hora local de la campaña."),
       field("ends_at", "time", false, "End time", "Hora de finalización", [], "Must be after the start time.", "Debe ser posterior a la hora de inicio."),
       field("venue_mode", "enum", true, "Venue mode", "Modalidad", ["in_person", "phone", "video", "hybrid"], "Keep exact venue and joining details in an authorized link.", "Guarda el lugar exacto y los datos de acceso en un enlace autorizado."),
     ],
@@ -56,7 +56,7 @@ export const DEMO_TASK_TEMPLATES = Object.freeze([
     defaultPriority: "medium",
     fields: [
       field("review_kind", "enum", true, "Review kind", "Tipo de revisión", ["document", "publication", "decision", "other"]),
-      field("reviewer_id", "member", false, "Reviewer", "Persona revisora", [], "Optional same-chapter staff reviewer.", "Personal revisor opcional del mismo capítulo."),
+      field("reviewer_id", "member", false, "Reviewer", "Persona revisora", [], "Optional staff reviewer from the same campaign.", "Revisor opcional del personal de la misma campaña."),
     ],
     flow: [
       step("prepare", "Prepare", "Preparar", [], "to_do"),

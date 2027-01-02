@@ -4,15 +4,30 @@ import { Text } from './Text';
 import { Body, Button } from './ui';
 import { spacing } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
-// One register and one model with the web SourceLine, without the catalogue:
-// sourceLine.* is a namespace chunk of src/lib/i18n.js and src/lib/sourceLine.js
-// is catalogue-free (PERF-UG-MOBILE-QA-BUNDLES-FULL-WEB-CATALOGUE-20260917).
-import { sourceLineT } from '../../../../src/lib/i18n/sourceLine.js';
+// The native copy stays bounded and is checked against every web source-line
+// string. The provenance model itself is shared, without a web catalogue.
+import { nativeUiText, type NativeUiKey } from '../lib/nativeUiCopy';
 import { sourceLineModel, type SourceLineEntry } from '../../../../src/lib/sourceLine.js';
 
 type Language = 'en' | 'es';
 
-// REQ-UG-PROVENANCE-CONTRACT-20261012: the native source line,
+const sourceLineKeys = {
+  "sourceLine.label": "Source:",
+  "sourceLine.retrieved": "retrieved {date}",
+  "sourceLine.opensNewTab": "{publisher}, opens in a new tab",
+  "sourceLine.opensBrowser": "{publisher}, opens in your browser",
+  "sourceLine.inputs": "Inputs ({count})",
+  "sourceLine.hideInputs": "Hide inputs",
+  "sourceLine.inputReference": "Record {reference}",
+  "sourceLine.unavailable": "Source record missing. This item cannot be traced to its source.",
+  "sourceLine.openFailed": "The source could not be opened."
+} satisfies Record<string, NativeUiKey>;
+function sourceLineT(language: Language, key: keyof typeof sourceLineKeys, vars: Record<string, string | number>): string {
+  return nativeUiText(language)(sourceLineKeys[key], vars);
+}
+
+
+// REQ-UNIONGROUND-PROVENANCE-CONTRACT-20261012: the native source line,
 // "Source: <publisher>, retrieved <date ET>", the publisher opening the
 // captured URL, and for a computed or authored item a toggle that lists its
 // inputs. A record that cannot be shown says so. docs/conventions/provenance.md.

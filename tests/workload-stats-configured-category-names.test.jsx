@@ -67,6 +67,23 @@ describe("configured category names and visibility", () => {
     expect(withConfiguredWorkloadCategories([{ key: "pending" }], null)).toEqual([{ key: "pending" }]);
   });
 
+  it("dates the standalone adjustment on both staff desks, without a category or trend", async () => {
+    const adjusted = { comparable: false, submittersBand: "25-49", timeZone: "America/Los_Angeles",
+      startsAt: "2027-02-01T00:00Z", endsAt: "2027-02-08T08:00Z" };
+    const data = { member: { initials: "CL" }, workload: { configuration: configuration() } };
+    const advisor = render(<LanguageProvider lang="en"><AdvisorView data={data} api={{ loadDesk: async () =>
+      ({ overview: {}, workload: { enoughData: false, reason: "adjusted_period", adjusted }, stewards: [] }) }} /></LanguageProvider>);
+    await screen.findByText(/Adjusted period:.*Jan 31.*Feb 8.*25-49/);
+    expect(document.querySelector("#advisor-workload .ach-bars")).toBeNull();
+    advisor.unmount();
+    const api = { loadDesk: async () => ({ queue: [], threads: [], broadcasts: [], formsInbox: [], kpis: {},
+      workloadIntelligence: { available: false, reason: "history_unavailable", adjusted, categories: [] } }) };
+    render(<LanguageProvider lang="es"><StewardView data={data} api={api} onNotice={() => {}} /></LanguageProvider>);
+    await screen.findByText(/Período ajustado:.*25-49/);
+    expect(screen.getByText(t("es", "workload.historyUnavailable"))).toBeInTheDocument();
+    expect(document.querySelector(".cwk-workload__trend")).toBeNull();
+  });
+
   it("advisor workload card uses the configured names and hides hidden categories", async () => {
     const workload = { enoughData: true, period: "2026-Q2", submittersBand: "25-49", categories: WORKLOAD_CATEGORY_KEYS.map((key, index) => ({ key, avg: index + 10 })), tiles: {} };
     render(

@@ -857,8 +857,9 @@ live("union catalog read boundary, loader and activation", () => {
         const refused = await callAs("anon", text);
         expect(refused, text).toMatchObject({ ok: false, code: "42501" });
       }
+      // Nor may a signed-in person since 20261221067045: a withheld address stays with the catalog's operators.
       const member = await callAs("authenticated", "select sources from public.union_orgs where id = $1", [ID], { sub: "99999999-9999-4999-8999-999999999993" });
-      expect(member, member.message).toMatchObject({ ok: true });
+      expect(member, member.message).toMatchObject({ ok: false, code: "42501" });
     } finally {
       await client.query("rollback to savepoint registry_links");
       await client.query("release savepoint registry_links");

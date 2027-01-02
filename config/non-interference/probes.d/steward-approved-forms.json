@@ -1,0 +1,9 @@
+{
+  "note": "#16025: tests/non-interference-db.test.js seeds one approved form per member, so a steward's list has a line in their own world. A neighbouring organization's approved form cannot change it; tests/steward-approved-forms-db.test.js names each person who may and may not see a line.",
+  "functions": {
+    "list_approved_member_forms(p_search text, p_before_approved timestamp with time zone, p_before_id uuid, p_limit integer)": {
+      "reason": "The first page without a search, as the desk opens it. Generic arguments would name a page that ends before the seeded form.",
+      "arguments": { "p_search": null, "p_before_approved": null, "p_before_id": null, "p_limit": 50 }
+    }
+  }
+}

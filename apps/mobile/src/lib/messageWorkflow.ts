@@ -1,17 +1,88 @@
+import type { DisplaySpec } from './displaySettings';
 import type { MessageInboxItem } from './messageInbox';
+import { isChannelPostUnread } from './messagingShared';
 import type { MemberConversation } from '../models/member';
 
-export const messageWorkflowDefault = 'people-spaces-work' as const;
-export const messageWorkflowKeys = ['attention', messageWorkflowDefault, 'workstreams'] as const;
-export type MessageWorkflow = (typeof messageWorkflowKeys)[number];
+// REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209
+// (#13571, "C. Sections to start, with Newest first as a switch"). The three
+// workflows (To-do inbox; People, Spaces, Work; Workstream Threads), their
+// first-visit sheet and the Account setting are retired. Messages opens in
+// sections (Unread, Mentions, Direct messages, Channels, each with a count),
+// and Newest first is the one other layout. A stored workflow from before, or
+// any other value, reads as Sections.
+export const messageLayoutDefault = 'sections' as const;
+export const messageLayoutKeys = [messageLayoutDefault, 'newest'] as const;
+export type MessageLayout = (typeof messageLayoutKeys)[number];
 
-export type MessageWorkflowGroup = {
-  key: 'needs-you' | 'waiting' | 'later' | 'people' | 'spaces' | 'work' | 'inbox' | 'cases-tasks' | 'campaigns-meetings' | 'resources';
-  items: MessageInboxItem[];
+export function normalizeMessageLayout(value: string | null | undefined): MessageLayout {
+  return messageLayoutKeys.includes(value as MessageLayout) ? value as MessageLayout : messageLayoutDefault;
+}
+
+// REQ-UNIONGROUND-MESSAGES-LAYOUT-IN-DISPLAY-SHEET-20261209 (#13639): the
+// layout is chosen only in the shared Display sheet (standards 3.5, W7 and
+// W9), opened from the Display button beside the Messages title. Messages has
+// one grouping and one order of its own, no done items and no row details to
+// choose, so the sheet shows only View (one choice is not drawn, W1).
+export const messageDisplaySpec: DisplaySpec<MessageLayout, 'inbox', 'inbox', never> = {
+  views: messageLayoutKeys,
+  groupings: ['inbox'],
+  orderings: ['inbox'],
+  properties: [],
+  hasDone: false,
+  defaults: { view: messageLayoutDefault, grouping: 'inbox', ordering: 'inbox', showDone: true, properties: [] },
 };
 
-export function normalizeMessageWorkflow(value: string | null | undefined): MessageWorkflow {
-  return messageWorkflowKeys.includes(value as MessageWorkflow) ? value as MessageWorkflow : messageWorkflowDefault;
+export type MessageSectionKey = 'unread' | 'mentions' | 'direct' | 'channels';
+export const messageSectionKeys: readonly MessageSectionKey[] = ['unread', 'mentions', 'direct', 'channels'];
+export type MessageSection = { key: MessageSectionKey; items: MessageInboxItem[] };
+
+/**
+ * Each conversation sits in one section. A channel with an unread mention goes
+ * to Mentions (only channels with an unread mention, once read it returns to
+ * Channels), other unread conversations to Unread, and the rest to Direct
+ * messages or Channels; the sections show in the fixed order Unread, Mentions,
+ * Direct messages, Channels. The person's steward conversation leads whichever
+ * section holds it. `mentionedAt` maps a channel to the times the person was
+ * mentioned in it; a mention counts only when it is newer than the channel's
+ * read marker, so a mention read long ago never pulls the channel back into
+ * Mentions for a newer post that does not mention them (#13639; #13604).
+ * It is null while mentions are unknown (off, loading
+ * or failed): nothing is guessed. A section with nothing in it is left out
+ * (W1); the screen still shows a section that failed to load, with its retry.
+ */
+/**
+ * Shared unread-mention rule (#13639, #13762): a channel belongs in Mentions
+ * only while it still has unread posts and at least one recorded mention is
+ * newer than the channel's read marker, so read channels and later unrelated
+ * unread posts never pull an older mention back into Mentions.
+ */
+export function hasUnreadChannelMention(
+  item: MessageInboxItem,
+  mentionedAt: ReadonlyMap<string, readonly string[]> | null,
+): boolean {
+  return item.kind === 'channel'
+    && item.unread > 0
+    && (mentionedAt?.get(item.id) ?? []).some((createdAt) => isChannelPostUnread({ createdAt }, item.readCursor ?? null));
+}
+
+export function buildMessageSections(
+  items: readonly MessageInboxItem[],
+  { mentionedAt, stewardConversationID }: { mentionedAt: ReadonlyMap<string, readonly string[]> | null; stewardConversationID: string | null },
+): MessageSection[] {
+  const byKey: Record<MessageSectionKey, MessageInboxItem[]> = { unread: [], mentions: [], direct: [], channels: [] };
+  for (const item of items) {
+    if (hasUnreadChannelMention(item, mentionedAt)) byKey.mentions.push(item);
+    else if (item.unread > 0) byKey.unread.push(item);
+    else if (item.kind === 'direct') byKey.direct.push(item);
+    else byKey.channels.push(item);
+  }
+  const stewardFirst = (list: MessageInboxItem[]) => {
+    const index = stewardConversationID ? list.findIndex((item) => item.kind === 'direct' && !item.peer && item.id === stewardConversationID) : -1;
+    return index > 0 ? [list[index]!, ...list.slice(0, index), ...list.slice(index + 1)] : list;
+  };
+  return messageSectionKeys
+    .map((key) => ({ key, items: key === 'unread' || key === 'direct' ? stewardFirst(byKey[key]) : byKey[key] }))
+    .filter((section) => section.items.length > 0);
 }
 
 // The general steward actions (no selection: the urgent-help action on My
@@ -19,14 +90,24 @@ export function normalizeMessageWorkflow(value: string | null | undefined): Mess
 // opened from a selected steward's card coexists with it and is never picked
 // there. With a steward selected (REQ-UG-MEMBER-FIND-MY-STEWARD-HOME-ENTRY-20260922)
 // the only acceptable answer is the thread bound to THAT steward.
+// #15989: the answer stays inside the union the member has open, because only
+// that union's Stewards read the conversation (useStewardUnions). `prefers`
+// names one recorded there; `allows` one that may belong there.
+export type OpenUnionConversations = {
+  prefers: (conversation: MemberConversation) => boolean;
+  allows: (conversation: MemberConversation) => boolean;
+};
+
 export function findNativeStewardConversation(
   conversations: readonly MemberConversation[],
   stewardUserId?: string | null,
+  opens?: OpenUnionConversations,
 ): MemberConversation | null {
-  if (stewardUserId != null && stewardUserId !== '') {
-    return conversations.find((conversation) => conversation.stewardUserId === stewardUserId) ?? null;
-  }
-  return conversations.find((conversation) => conversation.counterpartRole === 'steward' && conversation.stewardUserId == null) ?? null;
+  const rows = conversations.filter((conversation) => (stewardUserId != null && stewardUserId !== ''
+    ? conversation.stewardUserId === stewardUserId
+    : conversation.counterpartRole === 'steward' && conversation.stewardUserId == null));
+  if (!opens) return rows[0] ?? null;
+  return rows.find(opens.prefers) ?? rows.find(opens.allows) ?? null;
 }
 
 export type NativeStewardContactRoute =
@@ -40,57 +121,25 @@ export type NativeStewardContactRoute =
 export function nativeStewardContactRoute(
   conversations: readonly MemberConversation[],
   stewardUserID?: string | null,
+  opens?: OpenUnionConversations,
 ): NativeStewardContactRoute {
-  const conversation = findNativeStewardConversation(conversations, stewardUserID);
+  const conversation = findNativeStewardConversation(conversations, stewardUserID, opens);
   return conversation ? { kind: 'conversation', conversationID: conversation.id } : { kind: 'start' };
 }
 
-export function groupNativeMessageItems(items: readonly MessageInboxItem[], workflow: MessageWorkflow): MessageWorkflowGroup[] {
-  const unassigned = [...items];
-  const definitions: Array<[MessageWorkflowGroup['key'], (item: MessageInboxItem) => boolean]> = workflow === 'attention'
-    ? [
-      ['needs-you', (item) => item.unread > 0],
-      ['waiting', (item) => item.kind === 'direct'],
-      ['later', () => true],
-    ]
-    : workflow === 'workstreams'
-      ? [
-        ['inbox', (item) => item.kind === 'direct'],
-        ['campaigns-meetings', (item) => item.kind === 'channel'],
-        ['cases-tasks', () => false],
-        ['resources', () => true],
-      ]
-      : [
-        ['people', (item) => item.kind === 'direct'],
-        ['spaces', (item) => item.kind === 'channel'],
-        ['work', () => true],
-      ];
-
-  return definitions.map(([key, accepts]) => {
-    const groupItems = unassigned.filter(accepts);
-    for (const item of groupItems) unassigned.splice(unassigned.indexOf(item), 1);
-    return { key, items: groupItems };
-  }).filter((group) => group.items.length > 0);
-}
-
-type WorkflowCopy = {
-  choiceLabel: string;
-  onboardingEyebrow: string;
-  onboardingTitle: string;
-  onboardingBody: string;
-  useChoice: string;
-  skip: string;
-  /** The organize sheet's close control and its scrim: the same result as Skip. */
-  close: string;
-  defaultBadge: string;
-  proLabel: string;
-  conLabel: string;
-  settingsTitle: string;
-  settingsBody: string;
-  saved: string;
-  saveFailed: string;
-  workflow: Record<MessageWorkflow, { title: string; summary: string; pro: string; con: string }>;
-  groups: Record<MessageWorkflowGroup['key'], string>;
+type MessagesHomeCopy = {
+  /** The layouts, named in the Display sheet's View section (#13639). */
+  layouts: Record<MessageLayout, string>;
+  sections: Record<MessageSectionKey, string>;
+  sectionCount: (title: string, count: number) => string;
+  expandSection: (title: string) => string;
+  collapseSection: (title: string) => string;
+  sectionFailed: Record<MessageSectionKey, string>;
+  retry: string;
+  /** The first Direct messages row for a member with no steward conversation yet. */
+  stewardStartTitle: string;
+  stewardStartHint: string;
+  allMentions: string;
   briefing: {
     title: string;
     expand: string;
@@ -107,28 +156,23 @@ type WorkflowCopy = {
   };
 };
 
-export const messageWorkflowCopy: Record<'en' | 'es', WorkflowCopy> = {
+export const messagesHomeCopy: Record<'en' | 'es', MessagesHomeCopy> = {
   en: {
-    choiceLabel: 'Messaging workflow',
-    onboardingEyebrow: 'Choose how Messages is organized',
-    onboardingTitle: 'Start with the view that fits your day',
-    onboardingBody: 'Each view holds the same messages. Only how they are grouped changes, and you can switch later in Settings.',
-    useChoice: 'Use this workflow',
-    skip: 'Skip and use the default',
-    close: 'Close and use the default',
-    defaultBadge: 'Default',
-    proLabel: 'Best for',
-    conLabel: 'Keep in mind',
-    settingsTitle: 'Messaging workflow',
-    settingsBody: 'Choose how Messages groups your conversations. Nothing else about them changes.',
-    saved: 'Messaging workflow saved.',
-    saveFailed: 'Your choice could not be saved on this phone. It will be asked again next time.',
-    workflow: {
-      attention: { title: 'To-do inbox', summary: 'Needs you, Waiting, and Later', pro: 'Fast daily triage.', con: 'Conversation types are less prominent.' },
-      'people-spaces-work': { title: 'People / Spaces / Work', summary: 'People, shared spaces, and trackable work', pro: 'The clearest all-purpose model.', con: 'Urgent work spans three groups.' },
-      workstreams: { title: 'Workstream Threads', summary: 'Inbox, issues and tasks, campaigns and meetings, resources', pro: 'Staff coordinating several contexts.', con: 'More structure for occasional use.' },
+    layouts: { sections: 'Sections', newest: 'Newest first' },
+    sections: { unread: 'Unread', mentions: 'Mentions', direct: 'Direct messages', channels: 'Channels' },
+    sectionCount: (title, count) => `${title}, ${count}`,
+    expandSection: (title) => `Show ${title}`,
+    collapseSection: (title) => `Hide ${title}`,
+    sectionFailed: {
+      unread: 'Unread conversations could not load.',
+      mentions: 'Your mentions could not load.',
+      direct: 'Direct messages could not load.',
+      channels: 'Channels could not load.',
     },
-    groups: { 'needs-you': 'Needs you', waiting: 'Waiting', later: 'Later', people: 'People', spaces: 'Spaces', work: 'Work', inbox: 'Inbox', 'cases-tasks': 'Issues and tasks', 'campaigns-meetings': 'Campaigns and meetings', resources: 'Resources' },
+    retry: 'Retry',
+    stewardStartTitle: 'The committee',
+    stewardStartHint: 'Write your first message to the committee',
+    allMentions: 'All your mentions',
     briefing: {
       title: 'Guide briefing', expand: 'Expand Guide briefing', collapse: 'Collapse Guide briefing',
       body: 'Built from the messages on this screen. Open a message before acting on it.',
@@ -140,26 +184,21 @@ export const messageWorkflowCopy: Record<'en' | 'es', WorkflowCopy> = {
     },
   },
   es: {
-    choiceLabel: 'Flujo de mensajes',
-    onboardingEyebrow: 'Elige cómo funcionan los Mensajes',
-    onboardingTitle: 'Empieza con la vista que encaje con tu día',
-    onboardingBody: 'Cada vista contiene los mismos mensajes autorizados. Solo cambia cómo se agrupan y puedes cambiarla después en Configuración.',
-    useChoice: 'Usar este flujo',
-    skip: 'Omitir y usar el predeterminado',
-    close: 'Cerrar y usar el predeterminado',
-    defaultBadge: 'Predeterminado',
-    proLabel: 'Ideal para',
-    conLabel: 'Consideración',
-    settingsTitle: 'Flujo de mensajes',
-    settingsBody: 'Elige cómo Mensajes agrupa las mismas conversaciones autorizadas. La elección solo cambia la presentación.',
-    saved: 'Flujo de mensajes guardado.',
-    saveFailed: 'No se pudo guardar tu elección en este teléfono. Se volverá a preguntar la próxima vez.',
-    workflow: {
-      attention: { title: 'Bandeja de pendientes', summary: 'Te necesita, En espera y Más tarde', pro: 'Clasificar rápidamente.', con: 'Los tipos son menos visibles.' },
-      'people-spaces-work': { title: 'Personas / Espacios / Trabajo', summary: 'Personas, espacios compartidos y trabajo rastreable', pro: 'El modelo general más claro.', con: 'Lo urgente abarca tres grupos.' },
-      workstreams: { title: 'Hilos de trabajo', summary: 'Bandeja, asuntos y tareas, campañas y reuniones, recursos', pro: 'Personal que coordina varios contextos.', con: 'Más estructura para uso ocasional.' },
+    layouts: { sections: 'Secciones', newest: 'Lo más reciente primero' },
+    sections: { unread: 'Sin leer', mentions: 'Menciones', direct: 'Mensajes directos', channels: 'Canales' },
+    sectionCount: (title, count) => `${title}, ${count}`,
+    expandSection: (title) => `Mostrar ${title}`,
+    collapseSection: (title) => `Ocultar ${title}`,
+    sectionFailed: {
+      unread: 'No se pudieron cargar las conversaciones sin leer.',
+      mentions: 'No se pudieron cargar tus menciones.',
+      direct: 'No se pudieron cargar los mensajes directos.',
+      channels: 'No se pudieron cargar los canales.',
     },
-    groups: { 'needs-you': 'Te necesita', waiting: 'En espera', later: 'Más tarde', people: 'Personas', spaces: 'Espacios', work: 'Trabajo', inbox: 'Bandeja', 'cases-tasks': 'Asuntos y tareas', 'campaigns-meetings': 'Campañas y reuniones', resources: 'Recursos' },
+    retry: 'Reintentar',
+    stewardStartTitle: 'El comité',
+    stewardStartHint: 'Escribe tu primer mensaje al comité',
+    allMentions: 'Todas tus menciones',
     briefing: {
       title: 'Resumen de la Guía', expand: 'Expandir resumen de la Guía', collapse: 'Contraer resumen de la Guía',
       body: 'Creado con metadatos de mensajes autorizados en esta pantalla. Abre la fuente antes de actuar.',
@@ -171,9 +210,3 @@ export const messageWorkflowCopy: Record<'en' | 'es', WorkflowCopy> = {
     },
   },
 };
-
-export const messageWorkflowOptions = messageWorkflowKeys.map((key, index) => ({
-  key,
-  number: index + 1,
-  recommended: key === messageWorkflowDefault,
-}));

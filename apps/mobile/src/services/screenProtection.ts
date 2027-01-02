@@ -37,10 +37,25 @@ export async function disableAuthenticatedScreenProtection(): Promise<void> {
   });
 }
 
-export function startAuthenticatedScreenProtection(): () => void {
+export function startAuthenticatedScreenProtection(onScreenshot?: () => void): () => void {
   let disposed = false;
   let retryUsed = false;
   let retrySubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+  let screenshotSubscription: ReturnType<typeof ScreenCapture.addScreenshotListener> | null = null;
+
+  const enableAndListen = async () => {
+    const enabled = await enableAuthenticatedScreenProtection();
+    // Android already explains the blocked capture at the system level.
+    if (!enabled || disposed || Platform.OS !== 'ios' || !onScreenshot) return enabled;
+    try {
+      screenshotSubscription = ScreenCapture.addScreenshotListener(() => {
+        if (!disposed) onScreenshot();
+      });
+    } catch {
+      // Feedback is optional if the native listener is unavailable. Keep protection on.
+    }
+    return enabled;
+  };
 
   const scheduleRetry = () => {
     if (disposed || retryUsed || retrySubscription) return;
@@ -49,16 +64,17 @@ export function startAuthenticatedScreenProtection(): () => void {
       retryUsed = true;
       retrySubscription?.remove();
       retrySubscription = null;
-      void enableAuthenticatedScreenProtection().catch(() => undefined);
+      void enableAndListen().catch(() => undefined);
     });
   };
 
-  void enableAuthenticatedScreenProtection().then((enabled) => {
+  void enableAndListen().then((enabled) => {
     if (!enabled) scheduleRetry();
   }, scheduleRetry);
 
   return () => {
     disposed = true;
+    screenshotSubscription?.remove();
     retrySubscription?.remove();
     retrySubscription = null;
     void disableAuthenticatedScreenProtection().catch(() => undefined);

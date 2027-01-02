@@ -6,6 +6,9 @@ import { t } from "../src/lib/i18n.js";
 import { WorkloadView } from "../src/views/WorkloadView.jsx";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const RECEIPT_CODE = "ABC123";
 
 const workload = {
@@ -81,9 +84,9 @@ describe("workload Submit tab onLogWork contract", () => {
 
     await toggleStaffingFlagsAndSubmit(onLogWork);
 
-    const status = await screen.findByRole("status");
+    const status = await screen.findByText(SPOKEN);
     expect(status).toHaveTextContent(t("en", "workload.receipt", { code: RECEIPT_CODE }));
-    expect(status).toHaveTextContent(t("en", "workload.logAnother", { remaining: 2 }));
+    expect(screen.getByText(t("en", "workload.logAnother", { remaining: 2 }))).toBeVisible();
     expect(screen.queryByText(t("en", "toast.workLogged"))).toBeNull();
   });
 
@@ -93,7 +96,7 @@ describe("workload Submit tab onLogWork contract", () => {
 
     await toggleStaffingFlagsAndSubmit(onLogWork);
 
-    const status = await screen.findByRole("status");
+    const status = await screen.findByText(SPOKEN);
     expect(status).toHaveTextContent(t("en", "toast.workLogged"));
     expect(screen.queryByText(RECEIPT_CODE)).toBeNull();
     expect(screen.queryByText(t("en", "workload.receipt", { code: RECEIPT_CODE }))).toBeNull();
@@ -104,7 +107,7 @@ describe("workload Submit tab onLogWork contract", () => {
     renderView(onLogWork);
 
     await toggleStaffingFlagsAndSubmit(onLogWork);
-    await screen.findByRole("status");
+    await screen.findByText(SPOKEN);
 
     expect(noIntakeRow()).toHaveAttribute("aria-pressed", "false");
     expect(halfDayRow()).toHaveAttribute("aria-pressed", "false");
@@ -119,7 +122,7 @@ describe("workload Submit tab onLogWork contract", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(t("en", "workload.submitFailed"));
     expect(noIntakeRow()).toHaveAttribute("aria-pressed", "true");
     expect(halfDayRow()).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(SPOKEN)).toBeNull();
   });
 
   // BUG-UG-WEB-WORKLOAD-DAILY-LIMIT-GENERIC-ERROR-20261003: the fourth

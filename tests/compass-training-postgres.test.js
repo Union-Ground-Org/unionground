@@ -23,6 +23,23 @@ const financeExport = read("20261102014446_chapter_treasurer_financial_duties");
 // #7663 re-emits the export with steward unit assignments and the carry-over flag.
 const stewardUnitsExport = read(readdirSync(new URL("../supabase/migrations/", import.meta.url)).find((name) => name.endsWith("_stewards_require_unit_with_carry_over.sql")).replace(/\.sql$/, ""));
 const pulseLayoutExport = read("20261113148000_pulse_layout_store");
+const messageArchiveExport = read("20261210140100_member_message_archive_states");
+const appFeedbackExport = read(readdirSync(new URL("../supabase/migrations/", import.meta.url)).find((name) => name.endsWith("_app_feedback_operator_list.sql")).replace(/\.sql$/, ""));
+// #13235 appends only the caller's own Component Kit slot choices.
+const kitSlotChoicesExport = read("20261211110000_component_kit_slot_settings");
+const organizingExport = read("20261211151500_coordinator_people_lifecycle");
+// #13573 appends only the caller's own unexpired unsent message drafts.
+const weeklyExport = read("20261214122000_weekly_checkin_privacy");
+const fightExploitationExport = read("20261214221500_fight_exploitation_rights_and_casework");
+const messageDraftsExport = read("20261211160500_message_drafts_scheduled_changes_and_sent_list");
+const hoursLogExport = read("20261216120400_task_history_and_service_updates_part4");
+const chapterPhotoExport = read("20261218180000_chapter_profile_photos");
+const workplaceIssuesExport = read("20261218289000_member_export_lists_workplace_issues_naming_them");
+const hatLayoutExport = read("20261221015000_pulse_layouts_per_hat");
+const webBoardExport = read("20261221021000_pulse_web_board_layout");
+const homeSwitchesExport = readdirSync(new URL("../supabase/migrations/", import.meta.url)).filter((name) => name.endsWith("_home_switches_saved_to_account.sql")).map((name) => read(name.slice(0, -4)))[0];
+const placementsExport = readdirSync(new URL("../supabase/migrations/", import.meta.url)).filter((name) => name.endsWith("_group_placements_and_settings_screen.sql")).map((name) => read(name.slice(0, -4)))[0];
+const stewardPlansExport = read("20261218172000_steward_action_plans");
 const referralPayoutsExport = read('20261113134500_referral_over_weekly_cap_waits_for_a_later_week');
 const triggerInventory = read("20260929034500_account_lifecycle_trigger_inventory_tokens");
 const quotaScope = read("20261002135600_restore_review_hotfixes");
@@ -39,8 +56,17 @@ const privacyNavigationPins = read("20261031000500_privacy_1_3_1_navigation_pins
 const privacyOfficerExport = read("20261031020000_officer_member_directory_and_export");
 // The first legal release re-pins the validator last (privacy 1.4.0).
 const legalPackRelease = read("20261113125500_legal_pack_release");
+// The second legal release (Dec 6, 2026) re-pins the validator once more.
+const secondLegalPackRelease = read("20261206050000_legal_pack_release");
+// The third legal release (Dec 10, 2026) re-pins it again.
+const thirdLegalPackRelease = read("20261210140000_legal_pack_release");
 // #8605 re-emits the purge so it picks its expired rows once.
 const boundedCleanups = read("20261113123500_bounded_cleanups_pick_rows_once");
+// #12677 moves the retention entry's refusals ahead of the case-graph gate.
+// The newest body: nothing of a shared demo person is kept (#16388).
+const demoPractice = read(readdirSync(new URL("../supabase/migrations/", import.meta.url)).find((name) => name.endsWith("_shared_demo_typed_calls_are_practice.sql")).replace(/\.sql$/, ""));
+const readAdmission = read("20261018022908_concurrent_lifecycle_read_admission");
+const sharedCompassReads = read("20261206104160_compass_reads_shared_case_graph_admission");
 // The chart cache disclosure follows the same nonmaterial sequence at 1.3.3.
 const privacyPulseCharts = savedChartExport.slice(savedChartExport.indexOf('do $pulse_disclosure_pack$'), savedChartExport.indexOf('notify pgrst'));
 const body = (source, signature) => source.slice(source.indexOf(signature), source.indexOf("$function$;", source.indexOf(signature)) + 11);
@@ -143,6 +169,57 @@ describe.skipIf(!postgresBin)("Compass training retention in isolated PostgreSQL
     // #8927 adds only owner layout metadata to this same current exporter.
     await db.client.query('create table private.pulse_layouts(owner_id uuid, organization_id uuid, chapter_id text, entries jsonb)');
     await db.client.query(pulseLayoutExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // #12620 appends only the caller's own direct-message archive states.
+    await db.client.query('create table private.member_message_archive_states(viewer_id uuid, message_id uuid, state text, changed_at timestamptz)');
+    await db.client.query(messageArchiveExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // #13905 adds the caller's own app feedback. Use the current wrapper with
+    // an unrelated-domain stub, just as the earlier export generations above.
+    await db.client.query("create function private.account_lifecycle_export_app_feedback(uuid) returns jsonb language sql as $$ select '[]'::jsonb $$");
+    await db.client.query(appFeedbackExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    await db.client.query('create table private.member_kit_slot_choices(user_id uuid, slot_id text, version_id text, updated_at timestamptz)');
+    await db.client.query(kitSlotChoicesExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // #13238 appends the subject's organizing domains. Keep them unrelated
+    // domain stubs here; their real schema and ownership have separate proofs.
+    await db.client.query("create function private.account_lifecycle_export_coordinator_people_current(uuid) returns jsonb language sql as $$ select '[]'::jsonb $$");
+    await db.client.query("create function private.account_lifecycle_export_coordinator_people_history(uuid) returns jsonb language sql as $$ select '[]'::jsonb $$");
+    await db.client.query(body(organizingExport, "create or replace function private.account_lifecycle_export_additional_domains("));
+    // #13573 appends only the caller's own unsent message drafts.
+    await db.client.query('create table private.member_message_drafts(owner_id uuid, place_kind text, place_id uuid, organization_id uuid, body text, created_at timestamptz, updated_at timestamptz)');
+    await db.client.query(messageDraftsExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    await db.client.query('create table private.weekly_period(id uuid, closes timestamptz); create table private.weekly_response(period_id uuid, author_id uuid, workload text, safety text)');
+    await db.client.query(weeklyExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // The migration adds evidence first, then replaces the exporter again for filing states.
+    for (const domain of ["member_evidence_log_entries", "member_evidence_log_files", "case_filing_states"]) {
+      await db.client.query("create function private.account_lifecycle_export_" + domain + "(uuid) returns jsonb language sql as $$ select '[]'::jsonb $$");
+    }
+    const exporters = [...fightExploitationExport.matchAll(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/g)];
+    await db.client.query(exporters.at(-1)[0]);
+    // Ledger 1749 replaces the exporter last, after weekly, evidence and filing;
+    // the other domains have their own database proofs, so only Compass has real data here.
+    await db.client.query("create table private.platform_work_sessions(id uuid, user_id uuid, entered_as text, work_day date, started_at timestamptz, ended_at timestamptz, typed_minutes integer, note text, removed_at timestamptz)");
+    await db.client.query(hoursLogExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // #14473 (20261218172000) re-emits it once more with the author-only steward plans domain.
+    await db.client.query("create table private.steward_action_plans(id uuid, author_id uuid, organization_id uuid, chapter_id text, title text, answers jsonb, updated_at timestamptz)");
+    await db.client.query(stewardPlansExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // #14450 re-emits it once more with the caller's own chapter photos.
+    await db.client.query("create table private.chapter_profile_photos(user_id uuid, organization_id uuid, chapter_id text, pixels bytea)");
+    await db.client.query(chapterPhotoExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    // #14666 S5 re-emits it once more with the workplace issues naming the caller;
+    // that domain has its own database proof, so its helper is a stub here.
+    await db.client.query("create function private.account_lifecycle_export_workplace_issues(uuid) returns jsonb language sql as $$ select '[]'::jsonb $$");
+    await db.client.query(workplaceIssuesExport.match(/CREATE OR REPLACE FUNCTION private\.account_lifecycle_export_additional_domains[\s\S]*?\n\$function\$/)[0]);
+    await db.client.query("alter table private.pulse_layouts add column hat text not null");
+    await db.client.query(body(hatLayoutExport, "CREATE OR REPLACE FUNCTION private.account_lifecycle_export_additional_domains("));
+    // #14614 re-emits it once more with each hat's website board and share mark.
+    await db.client.query("alter table private.pulse_layouts add column board jsonb, add column share_id uuid, add column shared_at timestamptz");
+    await db.client.query(body(webBoardExport, "CREATE OR REPLACE FUNCTION private.account_lifecycle_export_additional_domains("));
+    // #13235 re-emits it once more with the two Home switches on the slot choices.
+    await db.client.query("alter table private.member_kit_slot_choices add column home_glass boolean, add column home_motion_reset boolean");
+    await db.client.query(body(homeSwitchesExport, "CREATE OR REPLACE FUNCTION private.account_lifecycle_export_additional_domains("));
+    // #9491 re-emits it once more with where the caller sits in the organization's groups.
+    await db.client.query("create table private.organization_groups(id uuid, organization_id uuid, name text, kind text)");
+    await db.client.query("create table private.organization_group_members(organization_id uuid, group_id uuid, user_id uuid, chapter_id text, created_at timestamptz)");
+    await db.client.query(body(placementsExport, "CREATE OR REPLACE FUNCTION private.account_lifecycle_export_additional_domains("));
     await db.client.query(privacyAnalytics);
     await db.client.query(privacyHeatmaps);
     await db.client.query(body(privacyAnnouncements, "create or replace function private.legal_acceptance_versions("));
@@ -150,8 +227,20 @@ describe.skipIf(!postgresBin)("Compass training retention in isolated PostgreSQL
     await db.client.query(body(privacyOfficerExport, "create or replace function private.legal_acceptance_versions("));
     await db.client.query(privacyPulseCharts);
     await db.client.query(body(legalPackRelease, "create or replace function private.legal_acceptance_versions("));
+    await db.client.query(body(secondLegalPackRelease, "create or replace function private.legal_acceptance_versions("));
+    await db.client.query(body(thirdLegalPackRelease, "create or replace function private.legal_acceptance_versions("));
     const purgeStart = boundedCleanups.indexOf("create or replace function private.purge_expired_compass_training_samples(");
     await db.client.query(boundedCleanups.slice(purgeStart, boundedCleanups.indexOf("\n$$;", purgeStart) + 4));
+    // #12677 re-emits the retention entry with its refusals ahead of the graph
+    // gate; the contract pins that generation.
+    await db.client.query("create function private.is_shared_demo_persona_user(uuid) returns boolean language sql stable as $$ select false $$");
+    const retainStart = demoPractice.indexOf("create or replace function public.retain_compass_training_pair(");
+    await db.client.query(demoPractice.slice(retainStart, demoPractice.indexOf("\n$$;", retainStart) + 4));
+    // #12895 area 2 re-emits the caller's export on the shared read admission;
+    // install that gate (20261018022908) and the contract's generation.
+    await db.client.query(body(readAdmission, "create function private.lock_case_graph_read("));
+    const exportStart = sharedCompassReads.indexOf("create or replace function public.get_my_compass_training_export(");
+    await db.client.query(sharedCompassReads.slice(exportStart, sharedCompassReads.indexOf("\n$$;", exportStart) + 4));
     trainingForeignKeys = (await db.client.query(foreignKeyCatalogueSql)).rows.map(normalizeForeignKeyRow)
       .filter(row => row.child.startsWith("private.compass_training_"));
     {

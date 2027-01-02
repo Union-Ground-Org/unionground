@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { emailAuthExitHref, emailAuthExitStep } from './emailAuthExit';
 
-// Gate rounds on #5036 (Grok r1g1, Sol final): the callback must not leave
+// #5036: the callback must not leave
 // for sign-in while a member is still signed in, must not lose a successful
 // sign-out that settles in the same commit as the signedOut mode, and must
 // start the sign-out once a cold boot restores a live session.

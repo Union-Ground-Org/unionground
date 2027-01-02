@@ -10,7 +10,11 @@ import pg from "pg";
 import { expect, it, vi } from "vitest";
 import handler from "../api/private-files.js";
 import { privateFileScannerPolicy, scanPrivateFileWithClamd } from "../api/_lib/privateFileScanner.js";
-import { CANARY_CLEAN, CANARY_EICAR, SCANNER_CLIENT_IDENTITIES, scannerProofDirectoryPattern } from "../scripts/prepare-private-file-scanner-proof.mjs";
+import { CANARY_CLEAN, CANARY_EICAR, SCANNER_CLIENT_IDENTITIES, scannerProofDirectoryPattern,
+  readProofScannerVersion, verifyProofSignature } from "../scripts/prepare-private-file-scanner-proof.mjs";
+import {
+  observePrivateFilePublisher, readPrivateFileSignatureObservation, recordPrivateFileSignatureObservation,
+} from "../api/_lib/privateFileSignaturePolicy.js";
 import { pinnedSampleSupabaseOrigin } from "../src/lib/sampleBackend.js";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 
@@ -36,6 +40,19 @@ databaseIt("scans owned SaaS bytes through real Auth, authorization, inspection 
   // exercises host/backend selection without ever contacting a hosted database.
   const sampleOrigin = pinnedSampleSupabaseOrigin();
   const localFetch = globalThis.fetch;
+  const scannerBackend = { url: api.origin, serviceRoleKey: status.SERVICE_ROLE_KEY };
+  const getSignatureObservation = (options) => readPrivateFileSignatureObservation(scannerBackend, options);
+  // The job's earlier preflight leaves no authorization behind. This owned
+  // stack gets its own database-timed observation immediately before the proof.
+  const signatureProof = await verifyProofSignature(await readProofScannerVersion(), {
+    observe: async () => {
+      const { now: startedAt } = await getSignatureObservation();
+      const observation = await observePrivateFilePublisher({ fetchAnswer: localFetch });
+      const lease = await recordPrivateFileSignatureObservation(scannerBackend, startedAt, observation);
+      return { ...lease, reason: observation.reason };
+    },
+  });
+  expect(signatureProof.fresh, JSON.stringify(signatureProof)).toBe(true);
   const sampleRequests = [];
   const localRequests = [];
   vi.stubGlobal("fetch", (input, init) => {
@@ -258,9 +275,9 @@ databaseIt("scans owned SaaS bytes through real Auth, authorization, inspection 
     ]) {
       const policy = privateFileScannerPolicy(process.env, surface);
       expect(policy.port, surface).toBe(port);
-      const clean = await scanPrivateFileWithClamd(CANARY_CLEAN, { config: policy, timeoutMs: 20000 });
+      const clean = await scanPrivateFileWithClamd(CANARY_CLEAN, { config: policy, timeoutMs: 20000, getSignatureObservation });
       expect(clean.verdict, `${surface}/clean`).toBe("clean");
-      const blocked = await scanPrivateFileWithClamd(CANARY_EICAR, { config: policy, timeoutMs: 20000 });
+      const blocked = await scanPrivateFileWithClamd(CANARY_EICAR, { config: policy, timeoutMs: 20000, getSignatureObservation });
       expect(blocked.verdict, `${surface}/eicar`).toBe("blocked");
       // One server keypair, so one pin serves both surfaces — which is exactly
       // why a per-surface SPKI would be the wrong answer here.
@@ -282,7 +299,9 @@ databaseIt("scans owned SaaS bytes through real Auth, authorization, inspection 
     authorizedClients.delete(SCANNER_CLIENT_IDENTITIES.sample);
     await expect(scanPrivateFileWithClamd(CANARY_CLEAN, { config: privateFileScannerPolicy(process.env, "demo"), timeoutMs: 20000 }))
       .rejects.toThrow("private-file-scanner-unavailable");
-    expect((await scanPrivateFileWithClamd(CANARY_CLEAN, { config: privateFileScannerPolicy(process.env, "saas"), timeoutMs: 20000 })).verdict)
+    expect((await scanPrivateFileWithClamd(CANARY_CLEAN, {
+      config: privateFileScannerPolicy(process.env, "saas"), timeoutMs: 20000, getSignatureObservation,
+    })).verdict)
       .toBe("clean");
   } catch (error) { proofFailure = error; } finally {
     vi.unstubAllEnvs();
@@ -309,6 +328,6 @@ databaseIt("scans owned SaaS bytes through real Auth, authorization, inspection 
   if (proofFailure) throw proofFailure;
   if (process.env.PRIVATE_FILE_PIPELINE_ARTIFACT) writeFileSync(process.env.PRIVATE_FILE_PIPELINE_ARTIFACT,
     JSON.stringify({ status: "passed", scope: "real local SaaS Auth/Storage/feature RPC/worker/mTLS/ClamAV pipeline; unprovisioned demo refused; synthetic fixtures only", verifiedAt: new Date().toISOString(),
-      cleanup: { storedBytesRemoved: true, proxyClosed: true, disposableResetRequired: true, organizationId: ids.org, userId }, results, demoRefusals, surfaces,
+      cleanup: { storedBytesRemoved: true, proxyClosed: true, disposableResetRequired: true, organizationId: ids.org, userId }, results, demoRefusals, surfaces, signatureProof,
       identityProof: { foreignCertificatesRejected: 2, sampleRevocationIsolated: true, apiSurfaceConnectionsChecked: 8, disabledDemoRefusals: 8 } }, null, 2) + "\n");
 }, 180000);

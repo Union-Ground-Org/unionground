@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "format": "legacy-plus-dropins-v1",
+  "legacy_last_version": "20261221067087",
+  "legacy_extra_versions": [
+    "20261222010000",
+    "20261222020000"
+  ]
+}

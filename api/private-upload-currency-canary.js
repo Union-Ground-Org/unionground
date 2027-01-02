@@ -6,7 +6,7 @@ import { json, methodGuard, supabaseRpc } from "./_lib/http.js";
 //
 // docs/security/private-upload-activation-plan.md §6.4 and
 // docs/security/private-upload-inspection.md §8 both name the quiet failure of
-// this design: `clean_until = least(now() + 24h, signature_updated_at + 48h)`.
+// this design: a clean verdict and the scanner signature policy expire independently.
 // When signature refresh stops, or a clock drifts, or the arithmetic is wrong,
 // the scanner stays up and answers every probe while clean verdicts expire one
 // at a time and downloads start failing for files that worked yesterday — with
@@ -26,7 +26,7 @@ import { json, methodGuard, supabaseRpc } from "./_lib/http.js";
 // Read-only: the RPC is `stable`, service-only, and returns a bucket id, three
 // timestamps and two counts — never an object name, file id or path.
 const RPC_TIMEOUT_MS = 10_000;
-// The 48-hour freshness rule and `clean_until` are both wall-clock arithmetic,
+// The signature window and `clean_until` are both wall-clock arithmetic,
 // so a minute of disagreement between the API region and the database is
 // already worth a page. The scanner host's watchdog applies the same bound to
 // the scanner's own clock.
@@ -75,9 +75,13 @@ export function assessCurrencyCanary(result, nowMs, { maxSkewMs = MAX_CLOCK_SKEW
   const skewMs = Math.abs(databaseNow - nowMs);
   const liveCleanObjects = result.liveCleanObjects;
   const expiredCleanObjects = result.expiredCleanObjects;
+  const signaturePolicyWithheld = result.signaturePolicyWithheld ?? 0;
+  const publishingGapObjects = result.publishingGapObjects ?? 0;
   if (typeof result.checked !== "boolean"
       || !Number.isSafeInteger(liveCleanObjects) || liveCleanObjects < 0
       || !Number.isSafeInteger(expiredCleanObjects) || expiredCleanObjects < 0
+    || !Number.isSafeInteger(signaturePolicyWithheld) || signaturePolicyWithheld < 0
+    || !Number.isSafeInteger(publishingGapObjects) || publishingGapObjects < 0 || publishingGapObjects > liveCleanObjects
       || (result.checked ? liveCleanObjects < 1 : liveCleanObjects !== 0)) {
     return { status: 503, body: { ok: false, error: "currency_canary_unreadable" } };
   }
@@ -86,6 +90,13 @@ export function assessCurrencyCanary(result, nowMs, { maxSkewMs = MAX_CLOCK_SKEW
     skewMs,
     liveCleanObjects,
     expiredCleanObjects,
+    ...(result.signatureObservation && {
+      signaturePolicyWithheld,
+      publishingGapObjects,
+      publisherVersion: result.signatureObservation.version ?? null,
+      publisherLeaseExpiresAt: result.signatureObservation.expiresAt ?? null,
+      pendingPublisherVersion: result.signatureObservation.pendingVersion ?? null,
+    }),
   };
   // Clock disagreement is checked first and independently of the predicate: a
   // drifted clock can make the predicate answer correctly today and wrongly
@@ -95,6 +106,12 @@ export function assessCurrencyCanary(result, nowMs, { maxSkewMs = MAX_CLOCK_SKEW
   }
   // An empty or deleted ledger is unavailable coverage, never a manufactured
   // pass; this read-only endpoint never creates a person or object.
+  if (signaturePolicyWithheld > 0 && !observed.publisherVersion) {
+    return { status: 503, body: { ok: false, ...observed, error: "currency_canary_publisher_unavailable" } };
+  }
+  if (!observed.checked && signaturePolicyWithheld > 0) {
+    return { status: 200, body: { ok: true, ...observed, coverage: "reinspection-required" } };
+  }
   if (!observed.checked && expiredCleanObjects === 0) {
     return { status: 503, body: { ok: false, ...observed, error: "currency_canary_no_witness" } };
   }
@@ -123,6 +140,7 @@ export function assessCurrencyCanary(result, nowMs, { maxSkewMs = MAX_CLOCK_SKEW
       bucketId: String(result.bucketId || ""),
       cleanUntil: String(result.cleanUntil || ""),
       signatureUpdatedAt: String(result.signatureUpdatedAt || ""),
+      ...(Number.isSafeInteger(result.signatureVersion) && { signatureVersion: result.signatureVersion }),
     },
   };
 }
@@ -155,6 +173,15 @@ export default async function handler(request, response) {
     }
     surfaces[backend.surface] = assessment.body;
     if (!assessment.body.ok) noteOutcome(assessment.body.error);
+    if (assessment.body.publishingGapObjects > 0) {
+      console.info("[private-upload-currency-canary]", {
+        surface: backend.surface,
+        outcome: "publisher_gap_active",
+        signatures: assessment.body.publisherVersion,
+        objects: assessment.body.publishingGapObjects,
+        leaseExpiresAt: assessment.body.publisherLeaseExpiresAt,
+      });
+    }
     // A decided fault stays visible even if the other backend is unavailable.
     if (assessment.status === 500 || (assessment.status === 503 && status === 200)) status = assessment.status;
   }

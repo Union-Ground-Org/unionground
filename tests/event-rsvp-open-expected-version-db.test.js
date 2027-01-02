@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
-// REQ-UG-LEARNING-PERIOD-EVENTS-20261103 (#6944), gate finding r4s1
-// on #7029. The edit form saves the fields, then switches RSVP collection in a
+// REQ-UG-LEARNING-PERIOD-EVENTS-20261103 (#6944, #7029).
+// The edit form saves the fields, then switches RSVP collection in a
 // second request. A switch already on its way when an undo landed used to
 // commit anyway and put back the value the undo took away. 20261106120000
 // gives the switch an expected version with the agenda setter's semantics.

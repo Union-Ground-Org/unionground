@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { PREVIEW_ORGANIZATION_ID } from '../../data/preview';
-import { canOpenFeature, FEATURE_KEYS } from '../../lib/featureCatalog';
+import { canOpenFeature, canOpenPreviewFeature, FEATURE_KEYS } from '../../lib/featureCatalog';
 import {
   authorizePay,
   buildNativePayActor,
@@ -32,8 +32,8 @@ describe('MI1 pay native wiring', () => {
   it('registers the Expo pay destination as a worker feature', () => {
     expect(FEATURE_KEYS).toContain('pay');
     expect(FEATURE_KEYS).toContain('qa');
-    expect(canOpenFeature('preview', 'pay', 'member')).toBe(true);
-    expect(canOpenFeature('authenticated', 'pay', null)).toBe(true);
+    expect(canOpenPreviewFeature('pay', 'member')).toBe(true);
+    expect(canOpenFeature('authenticated', 'pay')).toBe(true);
     expect(parseAppRoute('unionground://feature/pay')).toEqual({ kind: 'feature', key: 'pay' });
   });
 
@@ -83,6 +83,17 @@ describe('MI1 pay native wiring', () => {
     expect(pay).toContain("api.upsertGrade!(actor");
     expect(pay).toContain("api.upsertStep!(actor");
     expect(pay).toContain('Publish pay-scale records');
+    // #13103 (ios-advisor-353): step 2 starts a section below step 1's button,
+    // not the 8 pt a field label gets.
+    expect(pay).toContain("<View style={styles.stepStart}><Heading level={3}>{t('2. Publish an effective rate')}</Heading></View>");
+    // #12839 (ios-member-317): each Pay tools card title is a section heading
+    // (19pt), a step above the bold 15pt field labels it leads; the publish
+    // steps stay one level below their card.
+    for (const title of ['{catalogTitle}', "{t('Pay-scale comparison')}", "{t('Wage and back-pay calculator')}", "{t('Publish pay-scale records')}"]) {
+      expect(pay).toContain(`<Heading level={2}>${title}</Heading>`);
+      expect(pay).not.toContain(`<Heading level={3}>${title}</Heading>`);
+    }
+    expect(pay).toContain("<Heading level={3}>{t('1. Publish a grade')}</Heading>");
     expect(pay).not.toContain('through the authorized onboarding workflow');
     expect(pay).not.toContain('hourlyRateCents: 2500');
     expect(pay).toContain('Pay-scale comparison');
@@ -115,7 +126,7 @@ describe('MI1 pay native wiring', () => {
       expect(pay).toContain(field);
     }
     expect(feature).toContain("if (featureKey === 'pay')");
-    expect(feature).toContain('<PayToolsRoute />');
+    expect(feature).toContain('<PayToolsRoute key={partnerScope} />');
     expect(pay).toContain('organizationRoles');
     expect(pay).toContain('roles: organizationRoles');
     expect(pay).not.toContain('authorizedRoles');
@@ -357,7 +368,8 @@ describe('MI1 pay native wiring', () => {
     expect(pay.match(/<StatusPill[^>]*\/>/g) ?? []).toEqual([
       '<StatusPill label={label ?? catalogLabel(payStatusPillLabel(state))} state={payStatusPillState(state)} />',
     ]);
-    expect((pay.match(/<PayStatusPill[^>]*\/>/g) ?? []).length).toBe(4);
+    // Pay-scale tables carries none.
+    expect((pay.match(/<PayStatusPill[^>]*\/>/g) ?? []).length).toBe(3);
   });
 
   it('shows worker copy, never a raw view-state key, in every pay status pill', () => {
@@ -377,5 +389,27 @@ describe('MI1 pay native wiring', () => {
     // The publish form names its own outcome instead of the calculator's "Done".
     const pay = source('./PayToolsScreen.tsx');
     expect(pay).toContain("<PayStatusPill state={status.state} label={status.state === 'success' ? t('Published') : t('Not published')} />");
+  });
+});
+
+describe('pay tools field guidance (#12809)', () => {
+  const screen = readFileSync(fileURLToPath(new URL('./PayToolsScreen.tsx', import.meta.url)), 'utf8');
+  it('starts the second publishing step a section below the first step button (#13103)', () => {
+    const shared = readFileSync(fileURLToPath(new URL('./mi1Styles.ts', import.meta.url)), 'utf8');
+    expect(shared).toContain('  stack: { gap: spacing.sm },');
+    expect(shared).toContain('  stepStart: { marginTop: spacing.lg },');
+    expect(shared).toContain('marginTop: spacing.sm },');
+  });
+  it('gives every field an example or a rule instead of an instruction or "Optional" placeholder', () => {
+    for (const vague of ["placeholder={t('Optional')}", "placeholder={t('Required')}", "t('Enter the contract rule')", "t('Enter the contract rule if used')", "t('Optional, 1–99')"]) {
+      expect(screen, vague).not.toContain(vague);
+    }
+    expect(screen).toContain("t('{label} (optional)', { label: t('Raise percent') })");
+  });
+  it('shows the unit beside money, percent and hour fields and folds the optional groups', () => {
+    expect(screen.match(/<UnitInput unit="money">/g)?.length).toBe(4);
+    expect(screen).toContain('<UnitInput unit="percent">');
+    expect(screen).toContain("openLabel={t('Add overtime, night, weekend or standby hours')}");
+    expect(screen).toContain("openLabel={t('Add back pay or a raise')}");
   });
 });

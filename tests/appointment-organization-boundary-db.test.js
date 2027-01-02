@@ -69,6 +69,12 @@ live('chapter-null organization boundary holds through roster, slots, and bookin
     await c.query("insert into public.organization_memberships(organization_id,user_id,status,revoked_at) values ($1,$2,'revoked',now())",[org,steward]);
     await denied(); // revoked/inactive (the only non-active vocabulary)
     await c.query("update public.organization_memberships set status='active',revoked_at=null where user_id=$1",[steward]);
+    await c.query("update public.organizations set time_zone = 'Europe/Berlin' where id = $1", [org]);
+    await c.query("update public.chapters set time_zone = 'America/Los_Angeles' where id = $1", [chapter]);
+    await c.query("update public.platform_setting_definitions set release_at = null where key = 'features.governance.group_time_zones'");
+    await c.query(`insert into public.organization_setting_values(organization_id, setting_key, value)
+      values ($1, 'features.governance.group_time_zones', 'true'::jsonb)
+      on conflict (organization_id, setting_key) do update set value = excluded.value`, [org]);
     const allowed=async()=>{
       if (home) expect(await home()).toEqual([expect.objectContaining({id:steward, acceptsAppointments:true, contact:{conversation:true,email:null,phone:null}})]);
       expect(await roster()).toEqual([expect.objectContaining({id:steward})]);
@@ -76,7 +82,11 @@ live('chapter-null organization boundary holds through roster, slots, and bookin
       expect((await slots(null)).slots.length).toBeGreaterThan(0);
       for(const id of [steward,null]) {
         await c.query('savepoint booked');
-        expect(await book(id)).toEqual(expect.objectContaining({stewardId:steward}));
+        const booked = await book(id);
+        expect(booked).toEqual(expect.objectContaining({stewardId:steward}));
+        expect(await rpc('select public.get_my_appointments() r')).toEqual([
+          expect.objectContaining({ id: booked.id, place: 'Synthetic local proof', timeZone: 'America/Los_Angeles' }),
+        ]);
         expect((await c.query('select count(*)::int n from public.member_appointments where user_id=$1 and steward_id=$2',[caller,steward])).rows[0].n).toBe(1);
         await c.query('rollback to savepoint booked'); await c.query('release savepoint booked');
       }

@@ -14,6 +14,13 @@ const repoRoot = new URL("..", import.meta.url).pathname;
 const scriptPath = join(repoRoot, ".github/actions/watcher-red/watcher-red.sh");
 
 describe("watcher-red issue scope", () => {
+  it("keeps the watcher-red issue outside the worklist guard's scope", () => {
+    const action = readFileSync(join(repoRoot, ".github/actions/watcher-red/action.yml"), "utf8");
+    const script = readFileSync(scriptPath, "utf8");
+    expect(script).toContain("label=watcher-red");
+    expect(`${action}\n${script}`).not.toMatch(/labels\[\]=worklist|worklist-record:v1/u);
+  });
+
   it("files one labelled watcher-red issue and calls no webhook", () => {
     const action = readFileSync(join(repoRoot, ".github/actions/watcher-red/action.yml"), "utf8");
     const script = readFileSync(scriptPath, "utf8");

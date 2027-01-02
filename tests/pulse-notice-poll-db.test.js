@@ -8,6 +8,7 @@ import {assertDisposableProofUrl} from '../scripts/run-required-db-proofs.mjs';
 
 it('can rehearse the complete migration through the hosted transaction parser',()=>{
   expect(sourceTransactionProblem(readFileSync('supabase/migrations/20261121035100_pulse_notice_poll_reads.sql','utf8'))).toBeNull();
+  expect(sourceTransactionProblem(readFileSync('supabase/migrations/20261203001700_pulse_layout_notice_reach_meeting_night.sql','utf8'))).toBeNull();
 });
 
 const live=process.env.SUPABASE_DB_URL?describe:describe.skip;
@@ -96,6 +97,36 @@ live('Pulse Notice reach and meeting poll on an owned rollback database',()=>{
     expect(await reach(people[0])).toEqual({state:'unavailable',notices:[]});
     expect(await reach()).toEqual({state:'missing',notices:[]});
     expect(await tally()).toEqual({state:'missing'});
+  });
+  it('saves ready charts in order with private pins and refuses a chart the caller cannot open',async()=>{
+    const layout=(user,hat='member',selected=chapter)=>as(user,'select public.get_pulse_layout($1,$2) v',[selected,hat]);
+    const save=(user,entries,hat='member')=>as(user,'select public.save_pulse_layout($1,$2,$3) v',[chapter,JSON.stringify(entries),hat]);
+    const reachKey='ready:notice-reach',pollKey='ready:meeting-night-poll';
+    const entries=[{key:pollKey,pinned:false},{key:reachKey,pinned:true}];
+    expect((await layout(admin,'admin')).options).toEqual(expect.arrayContaining([reachKey,pollKey]));
+    await save(admin,entries,'admin');
+    expect(await layout(admin,'admin')).toMatchObject({customized:true,entries});
+
+    const memberLayout=await layout(people[0]);
+    expect(memberLayout).toMatchObject({customized:false,entries:[]});
+    expect(memberLayout.options).toContain(pollKey);
+    expect(memberLayout.options).not.toContain(reachKey);
+    await expect(save(people[0],entries)).rejects.toMatchObject({code:'42501'});
+    await save(people[0],[{key:pollKey,pinned:true}]);
+    expect((await layout(people[0])).entries).toEqual([{key:pollKey,pinned:true}]);
+    expect((await layout(admin,'admin')).entries).toEqual(entries);
+    await expect(layout(foreign,'member',chapter)).rejects.toMatchObject({code:'42501'});
+    // Losing access hides the saved card as well as its option. The only
+    // channel left for this member is private (or in a different chapter).
+    // With no card left, the Pulse is the standard one (#15500); the saved list
+    // stays stored and returns with the access.
+    await fixture('update public.chapter_spaces set archived_at=now() where id=$1',[space]);
+    const filtered=await layout(people[0]);
+    expect(filtered).toMatchObject({customized:false,entries:[]});
+    expect(filtered.options).not.toContain(pollKey);
+    await expect(save(people[0],[{key:pollKey,pinned:true}])).rejects.toMatchObject({code:'42501'});
+    await fixture('update public.chapter_spaces set archived_at=null where id=$1',[space]);
+    expect((await layout(people[0])).entries).toEqual([{key:pollKey,pinned:true}]);
   });
   it('floors distinct current audience/read/unread groups at the floor and one below it',async()=>{
     const id=await notice({readers:people.slice(0,24)});withheld(await reach());

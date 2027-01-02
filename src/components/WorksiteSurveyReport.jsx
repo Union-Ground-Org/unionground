@@ -31,7 +31,7 @@ export function WorksiteSurveyReport({ surveyId, client }) {
     }
   }
   return <section className="eng-report worksite-report" aria-label={t("roster.surveyTitle")}>
-    <button type="button" className="eng-btn eng-btn--quiet" onClick={load} disabled={state === "loading"}>{t("roster.surveyTitle")}</button>
+    <button type="button" className="eng-btn eng-btn--quiet" onClick={load} disabled={state === "loading"} aria-busy={state === "loading"}>{t("roster.surveyTitle")}</button>
     {state && <p role={state === "error" ? "alert" : "status"}>{t(`roster.survey.${state}`)}</p>}
     {report && <>
       <p>{t("roster.surveyHelp", { minimum: report.privacyMinResponses })}</p>

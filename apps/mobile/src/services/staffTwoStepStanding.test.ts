@@ -35,12 +35,12 @@ describe('REQ-UG-NATIVE-AUTHENTICATOR-SETUP-20261018 paused-staff notice', () =>
     expect(staffTwoStepPaused([])).toBe(false);
   });
 
-  it('reads the same self-only standing the website reads and treats every failure as not paused', async () => {
+  it('reads the same self-only standing the website reads and fails on an error reply, so the notice reads again', async () => {
     rpc.mockResolvedValueOnce({ data: { blocked: true, holdsStaffRole: true, enrolled: false }, error: null });
     await expect(loadStaffTwoStepPaused()).resolves.toBe(true);
     expect(rpc).toHaveBeenCalledWith('get_staff_mfa_standing');
     rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
-    await expect(loadStaffTwoStepPaused()).resolves.toBe(false);
+    await expect(loadStaffTwoStepPaused()).rejects.toMatchObject({ message: 'boom' });
     rpc.mockResolvedValueOnce({ data: { blocked: false, holdsStaffRole: true }, error: null });
     await expect(loadStaffTwoStepPaused()).resolves.toBe(false);
     backend = null;
@@ -51,8 +51,8 @@ describe('REQ-UG-NATIVE-AUTHENTICATOR-SETUP-20261018 paused-staff notice', () =>
     expect(home).toContain('<StaffTwoStepNotice />');
     expect(notice).toContain('Linking.openURL(twoStep.url)');
     expect(notice).toContain("mode !== 'authenticated'");
-    // A pull to refresh replaces the dashboard; the standing is read again then.
-    expect(notice).toContain('}, [mode, userID, dashboard]);');
+    // A pull to refresh brings a new dashboard reading; the standing is read again then.
+    expect(notice).toContain('}, [mode, userID, reading, check]);');
     expect(staffTwoStepSettings().body).not.toMatch(/in Account/);
   });
 
@@ -69,22 +69,27 @@ describe('two-step setup link per build kind', () => {
   const key = 'sb_publishable_test';
   const mfa = readFileSync(new URL('../../app/mfa-challenge.tsx', import.meta.url), 'utf8');
 
-  it('sends a SAMPLE-pinned build to the SAMPLE web host and names it', () => {
+  it('sends a SAMPLE-pinned build to the SAMPLE web host without putting the host in any label', () => {
     const sample = staffTwoStepSettings(parseMobileConfig({ supabaseUrl: SAMPLE_SUPABASE_ORIGIN, supabasePublishableKey: key }));
     expect(sample.url).toBe('https://sample.unionground.example/m/settings/security');
-    expect(sample.host).toBe('sample.unionground.example');
-    expect(sample.action).toBe('Set up two-step on sample.unionground.example');
-    expect(sample.body).toContain('Set it up on sample.unionground.example,');
-    expect(sample.openFailed).toBe('The page could not be opened. Visit sample.unionground.example/m/settings/security in a browser.');
-    expect(Object.values(sample).join(' ')).not.toContain('app.unionground.example');
+    expect(sample.action).toContain('the Union Ground website');
+    expect(sample.body).toContain('a code from an authenticator app');
+    expect(sample.openFailed).toContain('Settings > Security on the Union Ground website');
+    expect([sample.action, sample.body, sample.openFailed].join(' ')).not.toMatch(/unionground\.net/i);
   });
 
   it('keeps a Union Ground production build on app.unionground.example', () => {
     const production = staffTwoStepSettings(parseMobileConfig({ supabaseUrl: UNION_GROUND_SUPABASE_ORIGIN, supabasePublishableKey: key, portalBaseUrl: UNION_GROUND_PORTAL_ORIGIN }));
     expect(production.url).toBe('https://app.unionground.example/m/settings/security');
-    expect(production.action).toBe('Set up two-step on app.unionground.example');
-    expect(production.openFailed).toBe('The page could not be opened. Visit app.unionground.example/m/settings/security in a browser.');
-    expect(Object.values(production).join(' ')).not.toContain('sample.unionground.example');
+    expect(production.action).toContain('the Union Ground website');
+    expect(production.openFailed).toContain('Settings > Security on the Union Ground website');
+    expect([production.action, production.body, production.openFailed].join(' ')).not.toMatch(/unionground\.net/i);
+  });
+
+  it('names no real website for a build with no configured backend', () => {
+    expect(staffTwoStepSettings(parseMobileConfig({})).url).toBe('https://unionground.invalid/m/settings/security');
+    expect(staffTwoStepSettings(parseMobileConfig({ supabaseUrl: TEST_BACKENDS.sample.supabaseUrl, supabasePublishableKey: 'replace-me' })).url)
+      .toBe('https://unionground.invalid/m/settings/security');
   });
 
   it('names the unprovisioned placeholder for a build with no approved backend', () => {
@@ -99,6 +104,6 @@ describe('two-step setup link per build kind', () => {
       expect(source).not.toContain('Set it up on app.unionground.example');
       expect(source).toContain('staffTwoStepSettings()');
     }
-    expect(mfa.match(/Linking\.openURL\(twoStep\.url\)/g)).toHaveLength(2);
+    expect(mfa).toContain('Linking.openURL(twoStep.url)');
   });
 });

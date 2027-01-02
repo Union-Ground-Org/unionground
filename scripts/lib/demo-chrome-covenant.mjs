@@ -209,14 +209,15 @@ export function chapterIdentityEvidence(chapterNames, expectedNames = DEMO_CHROM
 
 // Explicit identities/routes from App's DEMO_HATS and staffPlanes. Floors
 // retain the shipped full rail, including Compass/profile/collapse controls;
-// Member/Steward 24, Coordinator/Advisor 20, Admin 25, President 23.
+// Member/Steward 24, Coordinator/Advisor 20, Regional rep 10, Admin 25, President 23.
 export const DEMO_CHROME_COVENANT_HATS = Object.freeze([
   { key: "member", route: "/m", labels: { en: "Member", es: "Miembro" }, minControls: 24 },
-  { key: "steward", route: "/m/steward", labels: { en: "Steward", es: "Delegado" }, minControls: 24 },
-  { key: "coordinator", route: "/m/coordinator", labels: { en: "Coordinator", es: "Coordinador" }, minControls: 20 },
-  { key: "advisor", route: "/m/advisor", labels: { en: "Advisor", es: "Asesor" }, minControls: 20 },
-  { key: "admin", route: "/m/admin", labels: { en: "Admin", es: "Administrador" }, minControls: 25 },
-  { key: "vp", route: "/m/vp", labels: { en: "President", es: "Presidente" }, minControls: 23 },
+  { key: "steward", route: "/m/steward", labels: { en: "Steward", es: "Delegado/a" }, minControls: 24 },
+  { key: "coordinator", route: "/m/coordinator", labels: { en: "Grievance coordinator", es: "Coordinador/a de quejas" }, minControls: 20 },
+  { key: "regional_rep", route: "/m/regional-rep", labels: { en: "Regional rep", es: "Representante regional" }, minControls: 10 },
+  { key: "advisor", route: "/m/advisor", labels: { en: "Advisor", es: "Asesor/a" }, minControls: 20 },
+  { key: "admin", route: "/m/admin", labels: { en: "Admin", es: "Administrador/a" }, minControls: 25 },
+  { key: "vp", route: "/m/vp", labels: { en: "President", es: "Presidente/a" }, minControls: 23 },
 ].map((hat) => Object.freeze({ ...hat, labels: Object.freeze(hat.labels) })));
 
 // Work label fitting has its own required surface; it never substitutes for
@@ -301,14 +302,15 @@ export function renderCovenantFailureLines(report) {
 }
 
 // BUG-UNION-GROUND-DEMO-HAT-INTRO-WELCOME-20260902: the first-visit intro must
-// present Member plus the five staff hats, in this exact identity set. Counting
-// six labels was not enough — six duplicate "Member" entries, or five staff
+// present Member plus the six staff hats, in this exact identity set. Counting
+// the labels was not enough — duplicate "Member" entries, or five staff
 // hats with a wrong sixth, both satisfied a length check while failing the
 // record. The identities are the English demo hat labels the sequence renders.
 export const DEMO_CHROME_EXPECTED_HAT_LABELS = Object.freeze([
   "Member",
   "Steward",
-  "Coordinator",
+  "Grievance coordinator",
+  "Regional rep",
   "Advisor",
   "Admin",
   "President",
@@ -343,10 +345,10 @@ export const DEMO_CHROME_STEWARD_REQUIRED_DESTINATIONS = Object.freeze([
   "/m/steward/messages",
   "/m/steward/checkins",
   "/m/steward/broadcasts",
-  "/m/steward/qa",
   "/m/steward/email-intake",
   "/m/steward/workload",
   "/m/steward/casework-hub",
+  "/m/qa-queue",
 ]);
 // PR1815 made these existing controls addressable pages. Preserve the full
 // bilingual label-fit obligation and also require each real destination once.
@@ -723,11 +725,11 @@ export function classifyWelcomeSequence(observation, context = {}) {
     findings.push(finding(
       DEMO_CHROME_COVENANT_RULES.HAT_OPTIONS_INCOMPLETE,
       context,
-      `the intro offered ${optionLabels.length} hats, not the ${expectedHats.length} of Member plus five staff hats: ${JSON.stringify(optionLabels)}`,
+      `the intro offered ${optionLabels.length} hats, not the ${expectedHats.length} of Member plus six staff hats: ${JSON.stringify(optionLabels)}`,
       { optionLabels, expected: [...expectedHats] },
     ));
   } else {
-    // Cardinality is not identity. Six duplicate "Member" hats, or five staff
+    // Cardinality is not identity. Duplicate "Member" hats, or five staff
     // hats with a wrong sixth, both satisfy a length check while failing the
     // record. Require the exact ordered identity set the intro must present.
     const identityMatches = expectedHats.every((label, index) => optionLabels[index] === label);

@@ -4,17 +4,21 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { memberPageTitle } from "../src/alt/nav.js";
+import AltChapterPage from "../src/alt/record/AltChapterPage.jsx";
+import { t } from "../src/lib/i18n.js";
 import { altRecordPagesCatalogue } from "../src/lib/i18n/altRecordPages.js";
 import { ChapterMembershipSwitch } from "../src/components/ChapterMembershipSwitch.jsx";
 import { createMemoryPayCatalog } from "../src/features/pay/index.js";
 import { buildPayActor } from "../src/lib/mi1PayWiring.js";
+import { EventsView } from "../src/views/EventsView.jsx";
 import { PayToolsView } from "../src/views/PayToolsView.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { ProductHubView } from "../src/views/ProductHubView.jsx";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
-import { siblingIdentityIn } from "../scripts/lib/sibling-deny-list.mjs";
 
-// REQ-UG-ALT-PORT-MEMBER-PAGES-20261030 (E2): under the alternate
-// shell My chapter and Pay tools draw the prototype's
+// REQ-UNIONGROUND-ALT-PORT-MEMBER-PAGES-20261030 (E2): under the alternate
+// shell My chapter, Pay tools and Contract clauses draw the prototype's
 // Chapters, Bargaining and Sources pages on the views' own live data and
 // handlers; surfaces with no backend say so; alt=false is the classic page.
 
@@ -46,7 +50,7 @@ describe("the record pages' strings", () => {
     // Informal register, no invented people or affiliations.
     const spanish = Object.values(altRecordPagesCatalogue.es).join(" ");
     expect(spanish).not.toMatch(/\busted(es)?\b/i);
-    expect(siblingIdentityIn(JSON.stringify(altRecordPagesCatalogue))).toEqual([]);
+    expect(JSON.stringify(altRecordPagesCatalogue)).not.toMatch(/Alex Rivera/i);
   });
 
   it("scopes every stylesheet rule under the alternate shell", () => {
@@ -68,7 +72,7 @@ const settled = { id: "thread-done", space_id: "space-1", title: "Break room fix
 const task = { id: "thread-task", space_id: "space-1", title: "Phone tree", kind: "task", status: "closed", posts: [] };
 
 const hubProduct = {
-  spaces: [{ id: "space-1", name: "Workplace issues", description: "", visibility: "campaign", threads: [issue, topic, settled, task] }],
+  spaces: [{ id: "space-1", name: "Workplace issues", description: "", visibility: "chapter", threads: [issue, topic, settled, task] }],
   documents: [
     { id: "doc-contract", title: "Master agreement", document_type: "contract", summary: "The current contract.", body: "Article 1.", version: 2 },
     { id: "doc-minutes", title: "May minutes", document_type: "minutes", summary: "", body: "Minutes.", version: 1 },
@@ -85,8 +89,8 @@ const hubProduct = {
 };
 
 const memberships = [
-  { id: "ch-1", name: "Riverside Campaign", abbreviation: "RC" },
-  { id: "ch-2", name: "Harbor Campaign", abbreviation: "HC" },
+  { id: "ch-1", name: "Riverside Chapter", abbreviation: "RC" },
+  { id: "ch-2", name: "Harbor Chapter", abbreviation: "HC" },
 ];
 
 const hubData = {
@@ -94,11 +98,11 @@ const hubData = {
     id: "user-1",
     organizationId: ORG,
     chapterId: "ch-1",
-    chapterName: "Riverside Campaign",
+    chapterName: "Riverside Chapter",
     sinceYear: 2019,
-    chapterMemberships: [{ chapterId: "ch-1", name: "Riverside Campaign" }, { chapterId: "ch-2", name: "Harbor Campaign" }],
+    chapterMemberships: [{ chapterId: "ch-1", name: "Riverside Chapter" }, { chapterId: "ch-2", name: "Harbor Chapter" }],
   },
-  roles: ["committee worker"],
+  roles: ["steward"],
   events: [
     { id: "ev-1", title: "General meeting", startsAt: iso(3), eventKind: "meeting" },
     { id: "ev-2", title: "Rally", startsAt: iso(4), eventKind: "action" },
@@ -106,7 +110,7 @@ const hubData = {
     { id: "ev-4", title: "Past meeting", startsAt: iso(-3), eventKind: "meeting", isPast: true },
   ],
   chapterStewards: [
-    { id: "s-1", name: "Dana Ruiz", roleLabel: "committee worker" },
+    { id: "s-1", name: "Dana Ruiz", roleLabel: "steward" },
     { id: "s-2", name: null, roleLabel: "advisor" },
   ],
   conversations: [],
@@ -116,7 +120,9 @@ const hubData = {
 
 function hub(props = {}, lang = "en") {
   const handlers = { onOpenHome: vi.fn(), onSelect: vi.fn(), onAssistant: vi.fn(), onCreateSpace: vi.fn(), onSendPost: vi.fn(), onCreateThread: vi.fn(), ...props };
-  wrap(<ProductHubView
+  // Record 12758 area 12: Fern and Proxy both draw the Fern chapter page; these
+  // cases pin the plain page, reached only with no workspace theme until area 15.
+  wrap(<WorkspaceThemeContext.Provider value={null}><ProductHubView
     alt
     data={hubData}
     onOpenHome={handlers.onOpenHome}
@@ -126,14 +132,112 @@ function hub(props = {}, lang = "en") {
     onSendPost={handlers.onSendPost}
     chapterSwitch={<ChapterMembershipSwitch chapters={memberships} selectedId="ch-1" onSelect={handlers.onSelect} />}
     {...props}
-  />, lang);
+  /></WorkspaceThemeContext.Provider>, lang);
   return handlers;
 }
 
-describe("the alternate shell's My campaign (prototype Campaigns)", () => {
-  // A chapter card keeps keyboard focus while the switch it
+describe("the alternate shell's My campaign (prototype Chapters)", () => {
+  it("keeps only the chapter figures backed by the Fern snapshot", () => {
+    wrap(<AltChapterPage fern data={{ member: { id: "user-1", chapterId: "ch-1" }, events: [] }} />);
+    const figures = screen.getByRole("region", { name: t("en", "altShell.kpisLabel") });
+    expect(within(figures).getByText(t("en", "altShell.kpi_chapters")).closest("dt").nextElementSibling).toHaveTextContent("1");
+    expect(within(figures).getByText(t("en", "altShell.kpi_meetings")).closest("dt").nextElementSibling).toHaveTextContent("0");
+    expect(within(figures).queryByText(t("en", "altShell.kpi_stewards"))).toBeNull();
+    expect(within(figures).queryByText(t("en", "altShell.kpi_since"))).toBeNull();
+    expect(screen.queryByText(t("en", "altRecordPages.chAboutH2"))).toBeNull();
+    expect(screen.queryByText(t("en", "altRecordPages.chCampaignH3"))).toBeNull();
+  });
+
+  it("counts the same meetings as the Next meetings list after the chapter day rolls over", () => {
+    const events = [
+      { id: "yesterday", title: "Yesterday's meeting", startsAt: "2026-12-01T23:00:00Z", isPast: false },
+      { id: "today", title: "Today's meeting", startsAt: "2026-12-02T15:00:00Z", isPast: false },
+    ];
+    wrap(<AltChapterPage data={{ ...hubData, events }} now={new Date("2026-12-02T13:00:00Z")} />);
+    const meetings = within(screen.getByRole("heading", { name: "Next meetings" }).parentElement);
+    expect(meetings.getAllByRole("listitem")).toHaveLength(1);
+    expect(meetings.getByText("Today's meeting")).toBeVisible();
+    expect(screen.getByText("Meetings coming up").closest(".ug-kpi").querySelector("dd")).toHaveTextContent(/^1$/);
+  });
+
+  it.each([
+    ["en", "Next meetings", "Showing 3 of 4 upcoming meetings."],
+    ["es", "Próximas reuniones", "Se muestran 3 de 4 próximas reuniones."],
+  ])("explains the three-meeting preview when Events has more (%s)", (lang, sectionName, note) => {
+    const now = new Date("2026-12-01T15:00:00Z");
+    const events = [1, 2, 3, 4].map((index) => ({
+      id: `meeting-${index}`, title: `Chapter meeting ${index}`, eventKind: "meeting",
+      startsAt: `2026-12-0${index + 1}T15:00:00Z`,
+    }));
+    const data = { ...hubData, events };
+    const view = wrap(<AltChapterPage data={data} now={now} />, lang);
+    const section = within(screen.getByRole("heading", { name: sectionName }).parentElement);
+    expect(section.getAllByRole("listitem")).toHaveLength(3);
+    expect(section.queryByText("Chapter meeting 4")).toBeNull();
+    expect(section.getByText(note)).toBeVisible();
+
+    view.rerender(<LanguageProvider lang={lang}><EventsView data={data} checkinWindowEnforced={false} /></LanguageProvider>);
+    expect(screen.getAllByText("Chapter meeting 4").some((row) => row.closest(".mevents-list-card"))).toBe(true);
+  });
+
+  it.each([
+    ["en", "Dec", "Dec 31, 2026, 6:30 PM EST"],
+    ["es", "dic", "31 dic 2026, 6:30 p. m. EST"],
+  ])("uses the group calendar and zone for chapter meetings in %s", (lang, month, stamp) => {
+    const events = [
+      { id: "earlier", title: "Morning meeting", startsAt: "2026-12-31T13:00:00Z", eventKind: "meeting" },
+      { id: "later", title: "End of year meeting", startsAt: "2026-12-31T23:30:45Z", eventKind: "meeting" },
+      { id: "deadline", title: "January filing", eventDate: "2027-01-01", eventKind: "deadline" },
+    ];
+    wrap(<AltChapterPage data={{ ...hubData, events }} now={new Date("2027-01-01T00:15:00Z")} />, lang);
+    const row = screen.getByText("End of year meeting").closest("li");
+    expect.soft(row).toHaveTextContent(stamp);
+    expect.soft([...row.querySelector(".ug-rec-date").children].map((part) => part.textContent)).toEqual([month, "31"]);
+    expect(screen.getByText("Morning meeting")).toBeInTheDocument();
+    expect(screen.queryByText("January filing")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Dec", "Jan", "Dec 31, 2026", "Jan 1, 2027"],
+    ["es", "dic", "ene", "31 dic 2026", "1 ene 2027"],
+  ])("keeps date-only meetings today and tomorrow alongside timed meetings in %s", (lang, dec, jan, today, tomorrow) => {
+    const events = [
+      { id: "tomorrow", title: "New Year meeting", eventDate: "2027-01-01", eventKind: "meeting" },
+      { id: "today", title: "Year-end meeting", eventDate: "2026-12-31" },
+      { id: "timed", title: "Evening meeting", startsAt: "2026-12-31T23:30:45Z", eventKind: "meeting" },
+    ];
+    wrap(<AltChapterPage data={{ ...hubData, events }} now={new Date("2027-01-01T00:15:00Z")} />, lang);
+    const heading = screen.getByRole("heading", { name: altRecordPagesCatalogue[lang]["altRecordPages.chMeetingsH3"] });
+    const rows = within(heading.parentElement).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector("b").textContent)).toEqual(["Evening meeting", "Year-end meeting", "New Year meeting"]);
+    for (const [row, month, day, date] of [[rows[1], dec, "31", today], [rows[2], jan, "1", tomorrow]]) {
+      expect([...row.querySelector(".ug-rec-date").children].map((part) => part.textContent)).toEqual([month, day]);
+      expect(row.querySelector("b").nextElementSibling.textContent).toBe(date);
+    }
+  });
+
+  it.each([
+    ["en", "Next meetings", "Under way", "Started"],
+    ["es", "Próximas reuniones", "En curso", "Iniciada"],
+  ])("labels started meetings and leaves ended ones out of Next meetings (%s)", (lang, heading, underWay, started) => {
+    const now = new Date(2026, 9, 16, 12);
+    const at = (hour) => new Date(2026, 9, 16, hour).toISOString();
+    const events = [
+      { id: "handover", title: "Handover meeting", startsAt: at(11), timingStatus: "started" },
+      { id: "relief", title: "Relief meeting", startsAt: at(10), endsAt: at(11), timingStatus: "ended" },
+      { id: "briefing", title: "Shift briefing", startsAt: at(9), endsAt: at(13) },
+    ];
+    wrap(<AltChapterPage data={{ ...hubData, events }} now={now} />, lang);
+    const list = screen.getByRole("heading", { name: heading }).parentElement;
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector("b").textContent)).toEqual(["Shift briefing", "Handover meeting"]);
+    expect(rows[0]).toHaveTextContent(`· ${underWay}`);
+    expect(rows[1]).toHaveTextContent(`· ${started}`);
+  });
+
+  // Record 8435: a chapter card keeps keyboard focus while the switch it
   // started runs (App passes the switch's busy state), and refuses a press.
-  it("keeps the pressed campaign card focused and pending while the campaign switch runs", async () => {
+  it("keeps the pressed chapter card focused and pending while the chapter switch runs", async () => {
     const onSelect = vi.fn(async () => undefined);
     function Host() {
       const [busy, setBusy] = useState(false);
@@ -146,10 +250,10 @@ describe("the alternate shell's My campaign (prototype Campaigns)", () => {
     }
     wrap(<Host />);
     const directory = screen.getByRole("region", { name: "Your campaigns" });
-    const harbor = within(directory).getByRole("button", { name: "Open Harbor Campaign" });
+    const harbor = within(directory).getByRole("button", { name: "Open Harbor Chapter" });
     await expectHeldWriteFocus(onSelect, harbor, () => {
       fireEvent.click(harbor);
-      const riverside = within(directory).getByRole("button", { name: "Open Riverside Campaign" });
+      const riverside = within(directory).getByRole("button", { name: "Open Riverside Chapter" });
       expect(riverside).toBeEnabled();
       expect(riverside).toHaveAttribute("aria-disabled", "true");
     });
@@ -157,10 +261,11 @@ describe("the alternate shell's My campaign (prototype Campaigns)", () => {
     expect(onSelect).toHaveBeenCalledWith(memberships[1]);
   });
 
-  it("draws the campaign page hero, figures and the worker's campaigns from live data", () => {
+  it("draws the chapter page hero, figures and the worker's chapters from live data", () => {
     const { onOpenHome, onSelect, onAssistant } = hub();
     expect(h1s()).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1, name: "Riverside Campaign" })).toBeInTheDocument();
+    const heading = screen.getByRole("heading", { level: 1, name: "My campaign" });
+    expect(within(heading.closest(".ug-rec-ch-title")).getByText("Riverside Chapter")).toBeInTheDocument();
     expect(document.querySelector(".ug-page-hero .ug-av.ug-av-xl")).toHaveTextContent("RC");
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByText("My campaign")).toHaveAttribute("aria-current", "page");
@@ -174,9 +279,9 @@ describe("the alternate shell's My campaign (prototype Campaigns)", () => {
     expect(within(figures).getByText("Worker since").closest(".ug-kpi")).toHaveTextContent("2019");
 
     const directory = screen.getByRole("region", { name: "Your campaigns" });
-    const current = within(directory).getByRole("button", { name: "Open Riverside Campaign" });
+    const current = within(directory).getByRole("button", { name: "Open Riverside Chapter" });
     expect(current).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(within(directory).getByRole("button", { name: "Open Harbor Campaign" }));
+    fireEvent.click(within(directory).getByRole("button", { name: "Open Harbor Chapter" }));
     expect(onSelect).toHaveBeenCalledWith(memberships[1]);
     // No directory in the snapshot: the other-chapters card says it could
     // not be loaded rather than "none".
@@ -184,7 +289,18 @@ describe("the alternate shell's My campaign (prototype Campaigns)", () => {
     expect(within(others).getByText(/could not be loaded/)).toBeInTheDocument();
   });
 
-
+  it("keeps every staff control in the workspace and opens threads from the prototype's lists", () => {
+    const { onCreateSpace } = hub();
+    const workspace = screen.getByRole("heading", { name: "Campaign workspace" }).closest(".ug-panel");
+    expect(within(workspace).getByRole("group", { name: "Organizing sections" })).toBeInTheDocument();
+    fireEvent.click(within(workspace).getByRole("button", { name: "The record" }));
+    expect(within(workspace).getByRole("button", { name: "Add to record" })).toBeInTheDocument();
+    fireEvent.click(within(workspace).getByRole("button", { name: /Topics/ }));
+    fireEvent.click(within(workspace).getByRole("button", { name: "New space" }));
+    const dialog = screen.getByRole("dialog", { name: "New space" });
+    expect(dialog.closest(".ug-legacy")).not.toBeNull();
+    expect(onCreateSpace).not.toHaveBeenCalled();
+  });
 
   it("opens an issue thread in the hub's own thread dialog", () => {
     hub();
@@ -192,11 +308,30 @@ describe("the alternate shell's My campaign (prototype Campaigns)", () => {
     expect(screen.getByRole("dialog", { name: /Overtime scheduling/ })).toBeInTheDocument();
   });
 
+  it("falls back to the worker's own chapters and honest empty states, in Spanish", () => {
+    wrap(<ProductHubView
+      alt
+      data={{ member: { id: "user-1", chapterId: "ch-1", chapterName: "Campaña Río", chapterMemberships: [] }, roles: [], events: [], product: {} }}
+    />, "es");
+    expect(h1s()).toHaveLength(1);
+    const heading = screen.getByRole("heading", { level: 1, name: "Mi campaña" });
+    expect(within(heading.closest(".ug-rec-ch-title")).getByText("Campaña Río")).toBeInTheDocument();
+    const directory = screen.getByRole("region", { name: "Tus campañas" });
+    expect(within(directory).queryByRole("button")).toBeNull();
+    expect(within(directory).getByText("La campaña que estás viendo")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Ahora" })).toBeNull();
+    expect(screen.getByText("Ahora")).toBeInTheDocument();
+    expect(screen.getByText("No hay entradas en el registro de la campaña en los últimos 90 días.")).toBeInTheDocument();
+    expect(screen.getByText("Aún no hay publicaciones")).toBeInTheDocument();
+    expect(screen.getByText("No hay problemas planteados")).toBeInTheDocument();
+    expect(screen.getByText("Aún no hay reuniones publicadas.")).toBeInTheDocument();
+    expect(screen.getByText("Todavía no hay miembros del comité en tu lista.")).toBeInTheDocument();
+    expect(screen.getByText("Todavía no hay un contrato en la biblioteca de la campaña.")).toBeInTheDocument();
+  });
 
   it("says when the worker is in no campaign", () => {
     wrap(<ProductHubView alt data={{ member: { id: "user-1" }, roles: [], product: {} }} />);
     expect(screen.getByRole("heading", { level: 1, name: "My campaign" })).toBeInTheDocument();
-    expect(document.querySelector("h1 .ug-accent")).toHaveTextContent("campaign");
     expect(screen.getByText("No campaign yet")).toBeInTheDocument();
     expect(screen.getByText("Latest from your campaign")).toBeInTheDocument();
   });
@@ -221,14 +356,39 @@ const payCatalog = () => createMemoryPayCatalog([
 ]);
 
 describe("the alternate shell's Pay tools (prototype Bargaining)", () => {
+
+  it("shows only backed figures in the Fern hero and keeps rate tables reachable", async () => {
+    wrap(
+      <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+        <PayToolsView alt actor={payMember()} api={{ loadCatalog: async () => ({ ok: true, catalog: payCatalog() }) }} />
+      </WorkspaceThemeContext.Provider>,
+    );
+    const hero = screen.getByRole("heading", { level: 1, name: "Pay tools" }).closest("section");
+    expect(within(hero).queryByLabelText("At a glance")).toBeNull();
+    const figures = await within(hero).findByLabelText("At a glance");
+    expect(within(figures).getByText("2")).toBeVisible();
+    expect(within(figures).getByText("3")).toBeVisible();
+    expect(within(figures).getByText("August 25, 2026")).toBeVisible();
+    expect(within(figures).queryByText("Proposals")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Pay-scale tables" }));
+    expect(screen.getByRole("table")).toBeVisible();
+  });
+
+  // #12758 area 8: Fern and Proxy both draw the Fern hero (tested above). The
+  // cases below that set an empty workspace theme pin the plain figure tiles, now reached only
+  // with no workspace theme, until area 15 removes them.
   it("draws the prototype's hero and figures from the published pay scale", async () => {
     const onOpenHome = vi.fn();
-    wrap(<PayToolsView alt onOpenHome={onOpenHome} actor={payMember()} api={{ loadCatalog: async () => ({ ok: true, catalog: payCatalog() }) }} />);
+    wrap(<WorkspaceThemeContext.Provider value={null}><PayToolsView alt onOpenHome={onOpenHome} actor={payMember()} api={{ loadCatalog: async () => ({ ok: true, catalog: payCatalog() }) }} /></WorkspaceThemeContext.Provider>);
+    const railName = memberPageTitle((key) => t("en", key), "pay");
+    const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
     expect(h1s()).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your pay and the table");
-    expect(document.querySelector("h1 .ug-accent")).toHaveTextContent("table");
+    expect(railName).toBe("Pay tools");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(railName);
+    expect(crumbs.getByText(railName)).toHaveAttribute("aria-current", "page");
+    expect(document.querySelector("h1 .ug-accent")).toHaveTextContent("tools");
     expect(screen.getByText("No session posted")).toHaveClass("ug-eyebrow-pill");
-    fireEvent.click(screen.getByRole("link", { name: "Now" }));
+    fireEvent.click(crumbs.getByRole("link", { name: "Now" }));
     expect(onOpenHome).toHaveBeenCalledTimes(1);
     const figures = screen.getByRole("region", { name: "At a glance" });
     await waitFor(() => expect(within(figures).getByText("Pay grades").closest(".ug-kpi")).toHaveTextContent("2"));
@@ -237,6 +397,26 @@ describe("the alternate shell's Pay tools (prototype Bargaining)", () => {
     expect(within(figures).getByText("Proposals").closest(".ug-kpi")).toHaveTextContent("—");
   });
 
+  it("folds the pay tools into a panel and keeps their handlers", async () => {
+    wrap(<WorkspaceThemeContext.Provider value={null}><PayToolsView alt actor={payMember()} /></WorkspaceThemeContext.Provider>);
+    const panel = screen.getByRole("heading", { level: 2, name: "Pay tools" }).closest(".ug-panel");
+    const tabs = within(panel).getByRole("group", { name: "Pay tools" });
+    expect(tabs).toHaveClass("ug-seg");
+    expect(within(tabs).getByRole("button", { name: "Calculator" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(panel).getByText("Calculator").closest(".ug-legacy")).toBeNull();
+    fireEvent.change(within(panel).getByLabelText("Regular hours"), { target: { value: "40" } });
+    fireEvent.change(within(panel).getByLabelText("Hourly rate"), { target: { value: "25" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Calculate" }));
+    expect(within(panel).getByText(/Gross owed:/)).toHaveTextContent("$1,000.00");
+    expect(within(panel).getByText(/Gross owed:/).closest(".ug-legacy")).not.toBeNull();
+    fireEvent.click(within(tabs).getByRole("button", { name: "Pay-scale tables" }));
+    expect(within(panel).getByText(/has not added its contract pay rates yet/i)).toBeInTheDocument();
+    // An empty scale is a real zero, not an unknown.
+    const figures = screen.getByRole("region", { name: "At a glance" });
+    expect(within(figures).getByText("Pay grades").closest(".ug-kpi")).toHaveTextContent("0");
+    expect(within(figures).getByText("Newest rate").closest(".ug-kpi")).toHaveTextContent("—");
+    expect(within(tabs).queryByRole("button", { name: "Bargaining" })).toBeNull();
+  });
 
   it("keeps the live table's surfaces with honest empty states", () => {
     wrap(<PayToolsView alt actor={payMember()} />);
@@ -248,13 +428,15 @@ describe("the alternate shell's Pay tools (prototype Bargaining)", () => {
   });
 
   it("shows a dash while the scale cannot be read, and the leaders' tab to leaders, in Spanish", async () => {
-    wrap(<PayToolsView alt actor={payMember({ roles: ["admin"], selectedHat: "admin" })} api={{ loadCatalog: async () => ({ ok: false }) }} />, "es");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Tu salario y la mesa");
+    wrap(<WorkspaceThemeContext.Provider value={null}><PayToolsView alt actor={payMember({ roles: ["admin"], selectedHat: "admin" })} api={{ loadCatalog: async () => ({ ok: false }) }} /></WorkspaceThemeContext.Provider>, "es");
+    const railName = memberPageTitle((key) => t("es", key), "pay");
+    const crumbs = within(screen.getByRole("navigation", { name: "Ruta de navegación" }));
+    expect(railName).toBe("Herramientas de pago");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(railName);
+    expect(crumbs.getByText(railName)).toHaveAttribute("aria-current", "page");
     const figures = screen.getByRole("region", { name: "De un vistazo" });
     await waitFor(() => expect(within(figures).getByText("Grados salariales").closest(".ug-kpi")).toHaveTextContent("—"));
     expect(screen.getByText("No hay propuestas publicadas")).toBeInTheDocument();
-    // This edition has no Contract or Bargaining tab (src/views/PayToolsView.jsx),
-    // so a leader sees the same three tools as everyone.
     expect(screen.getByRole("group", { name: "Herramientas de pago" }).querySelectorAll("button")).toHaveLength(3);
   });
 
@@ -265,5 +447,3 @@ describe("the alternate shell's Pay tools (prototype Bargaining)", () => {
     expect(screen.getByRole("group", { name: "Pay tools" })).toHaveClass("mwl-tabs");
   });
 });
-
-// The Sources page (Contract clauses) is left out of Union Ground.

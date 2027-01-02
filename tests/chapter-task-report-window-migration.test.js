@@ -32,15 +32,15 @@ describe("chapter_task_report window admits undated work and late finishers", ()
   it("no longer stands the due_date bound alone, and admits undated plus in-window finishers", () => {
     expect(latest.body).not.toMatch(/and\s+t\.due_date\s*>=\s*range_from/);
     expect(latest.body).toContain("t.due_date is null");
-    expect(latest.body).toContain("private.eastern_day(t.done_at) between range_from and range_to");
+    expect(latest.body).toContain("private.local_day(v_zone, t.done_at) between range_from and range_to");
     expect(latest.body).toContain(
-      "(t.due_date is null or private.eastern_day(t.done_at) between range_from and range_to or t.due_date >= range_from)",
+      "(t.due_date is null or private.local_day(v_zone, t.done_at) between range_from and range_to or t.due_date >= range_from)",
     );
   });
 
   it("bounds every completion by the named end date, not only the undated arm", () => {
     expect(latest.body).toContain(
-      "(t.done_at is null or private.eastern_day(t.done_at) between range_from and range_to)",
+      "(t.done_at is null or private.local_day(v_zone, t.done_at) between range_from and range_to)",
     );
     expect(latest.body).not.toMatch(
       /t\.done_at is null or t\.done_at::date >= range_from/,
@@ -50,20 +50,24 @@ describe("chapter_task_report window admits undated work and late finishers", ()
     );
   });
 
-  it("reads every day through private.eastern_day, never an inline zone or the session day", () => {
-    expect(latest.name >= "20261113122500_eastern_day_helper.sql").toBe(true);
+  // #9446 part 4b: every day in the report is the caller's chapter's day.
+  it("reads every day on the chapter's zone, never an inline zone, New York's or the session day", () => {
+    expect(latest.name >= "20261202042836_case_deadline_zones_remaining_readers.sql").toBe(true);
     expect(latest.body).not.toMatch(/at time zone/i);
+    expect(latest.body).not.toMatch(/eastern_day/);
+    expect(latest.body).toContain("v_zone := private.record_time_zone((select ch.organization_id from public.chapters ch where ch.id = caller_chapter), caller_chapter, null);");
+    expect(latest.body).toContain("today := private.local_day(v_zone);");
     for (const column of ["done_at", "created_at", "deleted_at"]) {
-      expect(latest.body).toContain(`private.eastern_day(t.${column})`);
+      expect(latest.body).toContain(`private.local_day(v_zone, t.${column})`);
     }
-    expect(latest.body).toContain("pg_catalog.to_char(private.eastern_day(done_at), 'YYYY-MM')");
+    expect(latest.body).toContain("pg_catalog.to_char(private.local_day(v_zone, done_at), 'YYYY-MM')");
   });
 
   it("counts NULL due_date toward neither done_late nor overdue", () => {
     expect(latest.body).toContain(
       "done_at is not null and due_date is not null and done_on > due_date",
     );
-    // #8563: the overdue cut is today's Eastern date, never the session day.
+    // #8563: the overdue cut is the chapter's today (#9446 part 4b), never the session day.
     const overdue = [...latest.body.matchAll(
       /status <> 'done' and due_date is not null and due_date < today/g,
     )];
@@ -95,9 +99,9 @@ describe("chapter_task_report window admits undated work and late finishers", ()
       "if caller is null or not private.mfa_satisfied() then",
       "member_has_role(array['steward', 'coordinator', 'advisor', 'admin', 'vp'])",
       "t.deleted_at is null",
-      "(t.done_at is null or private.eastern_day(t.done_at) between range_from and range_to)",
-      "(t.due_date is null or private.eastern_day(t.done_at) between range_from and range_to or t.due_date >= range_from)",
-      "today date := private.eastern_day();",
+      "(t.done_at is null or private.local_day(v_zone, t.done_at) between range_from and range_to)",
+      "(t.due_date is null or private.local_day(v_zone, t.done_at) between range_from and range_to or t.due_date >= range_from)",
+      "today := private.local_day(v_zone);",
       "range_to := coalesce(p_to, today);",
       "private.chapter_belongs_to_platform(caller_chapter)",
     ]);

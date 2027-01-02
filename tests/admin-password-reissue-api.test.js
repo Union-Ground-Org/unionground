@@ -50,6 +50,31 @@ describe("admin emailed-password reissue", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("answers the existing not-permitted 403 when the database refuses a higher-ranked Admin target (#15208)", async () => {
+    // PostgREST answers 42501 from begin_member_password_reissue with 403.
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes("begin_member_password_reissue")) {
+        return upstream({ code: "42501", message: "password reissue unavailable" }, 403);
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await run()).toEqual({ status: 403, headers: expect.any(Object), body: { error: "not-permitted" } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["never answers", () => { throw new Error("offline"); }, 503, "service-unavailable"],
+    ["fails", () => upstream({ code: "57014" }, 500), 503, "service-unavailable"],
+    ["refuses because another attempt is running", () => upstream({ code: "P0001" }, 400), 409, "reissue-unavailable"],
+  ])("answers a start that %s and touches no account", async (_label, begin, status, error) => {
+    const fetchMock = vi.fn(async () => begin());
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await run()).toMatchObject({ status, body: { error } });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("records a retryable failure when the first Auth read throws", async () => {
     const calls = [];
     vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
@@ -69,10 +94,24 @@ describe("admin emailed-password reissue", () => {
     });
   });
 
+  it("stops before staging if Auth has no initial recipient to compare", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(upstream({ accepted: true, adminRank: "checked", operationId: OPERATION_ID }))
+      .mockResolvedValueOnce(upstream({ id: USER_ID }))
+      .mockResolvedValueOnce(upstream({ completed: false }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await run()).toMatchObject({ status: 502, body: { error: "reissue-incomplete" } });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const [url, init] = fetchMock.mock.calls[2];
+    expect(url).toBe(`${SUPABASE}/rest/v1/rpc/fail_member_password_reissue`);
+    expect(JSON.parse(init.body)).toEqual({ p_operation_id: OPERATION_ID, p_failure_code: "auth_mismatch" });
+  });
+
   it("stages the password under a ban, emails it, activates it, and finalizes without returning it", async () => {
     const calls = [];
     const baseUser = {
-      id: USER_ID, email: "member@example.com", banned_until: null,
+      id: USER_ID, email: "Member@Example.com", banned_until: null,
       user_metadata: { language: "en" }, app_metadata: { union_ground_provisioning: "active" },
     };
     vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
@@ -94,7 +133,7 @@ describe("admin emailed-password reissue", () => {
       }
       if (String(url).endsWith("/rpc/end_member_auth_sessions")) return upstream({ ended: true });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.password) {
-        return upstream({ id: USER_ID, banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
+        return upstream({ id: USER_ID, email: "member@example.com", banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
       }
       if (String(url) === "https://api.resend.com/emails") return upstream({ id: "email-1" });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT"
@@ -125,6 +164,7 @@ describe("admin emailed-password reissue", () => {
       union_ground_password_reissue_operation_id: OPERATION_ID,
       member_signin_recovery_operation_id: OPERATION_ID,
     });
+    expect(calls[5].body.to).toEqual(["member@example.com"]);
     expect(calls[5].body.text).toContain("Temporary password:");
     expect(calls[5].body.text).toContain(calls[4].body.password);
     expect(calls[5].headers["Idempotency-Key"]).toMatch(new RegExp(`^ug-password-${OPERATION_ID}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`));
@@ -145,7 +185,12 @@ describe("admin emailed-password reissue", () => {
     expect(JSON.stringify(out)).not.toMatch(/member@example|password|operation/i);
   });
 
-  it("keeps the staged credential provider-banned and records failure when delivery fails", async () => {
+  it.each([
+    ["delivery fails", "member@example.com", "provider_unavailable"],
+    ["the staged address changed", "changed@example.invalid", "auth_mismatch"],
+    ["the staged address is missing", undefined, "auth_mismatch"],
+    ["the staged address is invalid", "invalid", "auth_mismatch"],
+  ])("keeps the staged credential banned and records failure when %s", async (_, stagedEmail, failureCode) => {
     const calls = [];
     vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
       const body = init.body ? JSON.parse(init.body) : null;
@@ -160,15 +205,20 @@ describe("admin emailed-password reissue", () => {
       }
       if (String(url).endsWith("/rpc/end_member_auth_sessions")) return upstream({ ended: true });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.password) {
-        return upstream({ id: USER_ID, banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
+        return upstream({ id: USER_ID, email: stagedEmail, banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
       }
       if (String(url) === "https://api.resend.com/emails") return upstream({ error: "down" }, 503);
       if (String(url).includes("fail_member_password_reissue")) return upstream({ completed: false });
       throw new Error(`unexpected ${url}`);
     }));
     expect(await run()).toMatchObject({ status: 502, body: { error: "reissue-incomplete" } });
-    expect(calls.at(-1).body).toEqual({ p_operation_id: OPERATION_ID, p_failure_code: "provider_unavailable" });
-    expect(calls.findIndex((call) => call.body?.password)).toBeLessThan(calls.findIndex((call) => call.url === "https://api.resend.com/emails"));
+    expect(calls.at(-1).url).toBe(`${SUPABASE}/rest/v1/rpc/fail_member_password_reissue`);
+    expect(calls.at(-1).body).toEqual({ p_operation_id: OPERATION_ID, p_failure_code: failureCode });
+    const stage = calls.findIndex((call) => call.body?.password);
+    expect(stage).toBeGreaterThan(-1);
+    const delivery = calls.findIndex((call) => call.url === "https://api.resend.com/emails");
+    if (failureCode === "auth_mismatch") expect(delivery).toBe(-1);
+    else expect(delivery).toBeGreaterThan(stage);
     expect(calls.some((call) => call.body?.ban_duration === "none")).toBe(false);
     expect(calls.some((call) => call.url.includes("finalize_member_password_reissue"))).toBe(false);
   });
@@ -269,7 +319,7 @@ describe("admin emailed-password reissue", () => {
       }
       if (String(url).endsWith("/rpc/end_member_auth_sessions")) return upstream({ ended: true });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.password) {
-        return upstream({ id: USER_ID, banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
+        return upstream({ id: USER_ID, email: "member@example.com", banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
       }
       if (String(url) === "https://api.resend.com/emails") return upstream({ id: "email-3" });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.ban_duration === "none") {
@@ -308,7 +358,7 @@ describe("admin emailed-password reissue", () => {
       }
       if (String(url).endsWith("/rpc/end_member_auth_sessions")) return upstream({ ended: true });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.password) {
-        return upstream({ id: USER_ID, banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
+        return upstream({ id: USER_ID, email: "member@example.com", banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
       }
       if (String(url) === "https://api.resend.com/emails") return upstream({ id: "email-4" });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.ban_duration === "none") {
@@ -371,7 +421,7 @@ describe("admin emailed-password reissue", () => {
       }
       if (String(url).endsWith("/rpc/end_member_auth_sessions")) return upstream({ ended: true });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT" && body?.password) {
-        return upstream({ id: USER_ID, banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
+        return upstream({ id: USER_ID, email: "member@example.com", banned_until: "2126-08-21T00:00:00Z", app_metadata: body.app_metadata });
       }
       if (String(url) === "https://api.resend.com/emails") return upstream({ id: "email-stale" });
       if (String(url) === `${SUPABASE}/auth/v1/admin/users/${USER_ID}` && init.method === "PUT"

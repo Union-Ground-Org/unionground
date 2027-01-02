@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { requestAccountDeletion } from '../../../../src/lib/accountLifecycleApi';
+import { FetchError } from '../../node_modules/expo/src/winter/fetch/FetchErrors';
 import { createNativeAuthGate } from '../lib/nativeAuthGate';
 
 const source = readFileSync(new URL('./AppProvider.tsx', import.meta.url), 'utf8');
@@ -25,7 +27,7 @@ function fixture() {
     sessionBootstrapDeadline: { current: 10_000 }, SESSION_BOOTSTRAP_DEADLINE_MS: 10_000,
     sessionRetryOwner: { current: null }, setSessionRetryInFlight: vi.fn(),
     Error, mode: 'authenticated', session, mobileConfig: {}, sampleHatForSession: () => null,
-    sessionRestricted: false, memberLanguage: 'en', deletedSessionID: { current: null }, sessionIDFromAccessToken: () => null, deletedUserID: { current: null as string | null }, deletionSession: { current: null }, deletionReceipt: { current: false },
+    sessionRestricted: false, lowData: { signals: { connected: true as boolean | null } }, memberLanguage: 'en', deletedSessionID: { current: null }, sessionIDFromAccessToken: () => null, deletedUserID: { current: null as string | null }, deletionSession: { current: null }, deletionReceipt: { current: false },
     signOutInFlight: { current: false }, deletionCleanupAction: { current: async () => {} },
     observedAuthIdentity: { current: { userID: 'departing', accessToken: 'token' } as { userID: string; accessToken: string } | null },
     deleteMobileAccount: vi.fn(async () => ({ deleted: true, audited: true })), accessTokensShareSessionLineage: () => false,
@@ -68,6 +70,46 @@ describe('native account deletion lifecycle', () => {
     const f = fixture(); f.env.deleteMobileAccount.mockRejectedValue(new Error('account-delete-indeterminate'));
     await f.run('DELETE MY ACCOUNT');
     expect(f.env.setDeletionOutcome).toHaveBeenCalledWith({ audited: false, uncertain: true, language: 'en' });
+  });
+  // Expo's own errors, which both phones' fetch throws, through the real client.
+  it.each<[string, Error]>([
+    ['the connection was cut', FetchError.createFromError(new Error('java.net.SocketException: Connection reset'))],
+    ['the time limit ended', new FetchError('The operation was aborted.')],
+    ['an unknown error came', new Error('something new')],
+  ])('shows that the deletion is not confirmed when %s, clears the phone and sends nothing again', async (_what, error) => {
+    const f = fixture(); const send = vi.fn<typeof fetch>().mockRejectedValue(error);
+    f.env.deleteMobileAccount.mockImplementation(async () => requestAccountDeletion({ access_token: 'token' }, 'DELETE MY ACCOUNT', send) as Promise<{ deleted: boolean; audited: boolean }>);
+    await f.run('DELETE MY ACCOUNT');
+    expect(f.env.setDeletionOutcome).toHaveBeenCalledWith({ audited: false, uncertain: true, language: 'en' });
+    expect(f.env.clearProtectedState).toHaveBeenCalledOnce();
+    expect(f.env.setMode).toHaveBeenLastCalledWith('signedOut');
+    await expect(f.run('DELETE MY ACCOUNT')).rejects.toThrow('not-permitted');
+    expect(send).toHaveBeenCalledOnce();
+  });
+  it('does not say that the account stays on a second try after the app was closed in the middle', async () => {
+    const gone = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ error: 'unauthenticated' }), { status: 401 }));
+    // A new start of the app: the session is still stored, nothing else is remembered.
+    const f = fixture();
+    f.env.deleteMobileAccount.mockImplementation(async () => requestAccountDeletion({ access_token: 'token' }, 'DELETE MY ACCOUNT', gone) as Promise<{ deleted: boolean; audited: boolean }>);
+    await f.run('DELETE MY ACCOUNT');
+    expect(f.env.setDeletionOutcome).toHaveBeenCalledWith({ audited: false, uncertain: true, language: 'en' });
+    expect(f.env.setMode).toHaveBeenLastCalledWith('signedOut');
+    await expect(f.run('DELETE MY ACCOUNT')).rejects.toThrow('not-permitted');
+    expect(gone).toHaveBeenCalledOnce();
+  });
+  it('sends nothing, signs nobody out and clears nothing while the phone knows that it has no connection', async () => {
+    const f = fixture(); const send = vi.fn<typeof fetch>().mockRejectedValue(FetchError.createFromError(new Error('The Internet connection appears to be offline.')));
+    f.env.lowData.signals.connected = false;
+    f.env.deleteMobileAccount.mockImplementation(async () => requestAccountDeletion({ access_token: 'token' }, 'DELETE MY ACCOUNT', send) as Promise<{ deleted: boolean; audited: boolean }>);
+    await expect(f.run('DELETE MY ACCOUNT')).rejects.toThrow('account-lifecycle-unavailable');
+    expect(send).not.toHaveBeenCalled();
+    expect(f.env.setDeletionOutcome).not.toHaveBeenCalled();
+    expect(f.env.clearProtectedState).not.toHaveBeenCalled();
+    expect(f.env.accountLocalTeardown.request).not.toHaveBeenCalled();
+    // With a connection again, or when the phone cannot tell, it is sent.
+    f.env.lowData.signals.connected = null;
+    await f.run('DELETE MY ACCOUNT');
+    expect(send).toHaveBeenCalledOnce();
   });
   it('does not clear a replacement account or publish stale completion', async () => {
     const f = fixture(); f.env.deleteMobileAccount.mockImplementation(async () => {

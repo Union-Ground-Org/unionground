@@ -5,6 +5,7 @@ import { featuredUnionForKey, resolveUnionProfileKey } from "../unionCatalog/uni
 import { unionNetworkCopy } from "../unionCatalog/unionNetworkCopy.js";
 import { PlacementBadge } from "../unionCatalog/PlacementBadge.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 export function unionBuildContext(search) {
   const params = new URLSearchParams(search);
@@ -84,12 +85,12 @@ export function UnionBuildPlacement({ context, client, api, organizationId, offl
   return <section className="xus-cardbody xus-form" aria-label={tr("parentTitle")}>
     <h3 className="xus-etitle">{tr("parentTitle")}</h3><p className="xus-note">{tr("parentHelp")}</p>
     {state === "loading" && <p role="status">{tr("parentLoading")}</p>}
-    {state === "error" && <><p role="status">{tr("parentUnavailable")}</p><button className="xus-btn" onClick={() => setAttempt((value) => value + 1)}>{tr("parentRetry")}</button></>}
+    {state === "error" && <><SpokenMessage>{tr("parentUnavailable")}</SpokenMessage><button className="xus-btn" onClick={() => setAttempt((value) => value + 1)}>{tr("parentRetry")}</button></>}
     {parent && <><p><strong lang="en">{parent.name}</strong>{confirmed && <> <PlacementBadge state={placement.verificationStatus} /></>}</p>
       <p className="xus-note">{tr("parentExisting")}</p>
       {placement && !confirmed && <p>{placement.parentName || placement.unlistedParentName} <PlacementBadge state={placement.verificationStatus} /></p>}
-      {confirmed ? <p role="status" className="xus-note xus-note--success">{tr("parentSaved")}</p>
-        : <BusyButton className="xus-btn xus-btn--go" pending={busy} disabled={offline || !organizationId} onClick={confirm}>{tr("useParent")}</BusyButton>}
+      {confirmed ? <SpokenMessage className="xus-note xus-note--success">{tr("parentSaved")}</SpokenMessage>
+        : <BusyButton className="xus-btn xus-btn--go" pending={busy} disabled={offline || !organizationId} disabledReason={tr(offline ? "parentUnavailable" : "organizationNeeded")} onClick={confirm}>{tr("useParent")}</BusyButton>}
     </>}
     {failed && <p role="alert" className="xus-note xus-note--error">{tr("placementFailed")}</p>}
     <BusyButton className="xus-btn" pending={busy} onClick={onStartOver}>{tr("ownStructure")}</BusyButton>

@@ -20,8 +20,10 @@
   overflow: hidden;
   isolation: isolate;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56 * var(--u)), transparent), linear-gradient(to right, transparent var(--over), #000 calc(var(--over) + var(--fade)), #000 calc(100% - var(--over) - var(--fade)), transparent calc(100% - var(--over)));
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 56 * var(--u)), transparent), linear-gradient(to right, transparent var(--over), #000 calc(var(--over) + var(--fade)), #000 calc(100% - var(--over) - var(--fade)), transparent calc(100% - var(--over)));
+  /* A long soft fade at the drawing's lower edge, not a
+     short one that reads as a hard cut along the globe's equator. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 168 * var(--u)), transparent calc(100% - 8 * var(--u))), linear-gradient(to right, transparent var(--over), #000 calc(var(--over) + var(--fade)), #000 calc(100% - var(--over) - var(--fade)), transparent calc(100% - var(--over)));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 168 * var(--u)), transparent calc(100% - 8 * var(--u))), linear-gradient(to right, transparent var(--over), #000 calc(var(--over) + var(--fade)), #000 calc(100% - var(--over) - var(--fade)), transparent calc(100% - var(--over)));
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
 }
@@ -53,7 +55,9 @@
   transform-origin: bottom center;
   /* The resting place, so a stopped orbit keeps every tile on its ring. */
   transform: rotate(var(--sgauth-orbit-start));
-  animation: sgauth-orbit-cw var(--sgauth-orbit-seconds) linear infinite;
+  animation:
+    var(--sgauth-orbit-turn, sgauth-orbit-cw) var(--sgauth-orbit-seconds) linear infinite,
+    sgauth-orbit-tile-visibility var(--sgauth-orbit-seconds) linear var(--sgauth-orbit-fade-delay) infinite;
 }
 .sgauth-orbit__tile {
   position: relative;
@@ -79,7 +83,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.sgauth-orbit__ring[data-direction="counterclockwise"] .sgauth-orbit__arm { animation-name: sgauth-orbit-ccw; }
+.sgauth-orbit__ring[data-direction="counterclockwise"] { --sgauth-orbit-turn: sgauth-orbit-ccw; }
 .sgauth-orbit__ring[data-direction="counterclockwise"] .sgauth-orbit__tile { animation-name: sgauth-orbit-counter-ccw; }
 .sgauth-orbit__globe[data-paused="true"] :is(.sgauth-orbit__arm, .sgauth-orbit__tile) { animation-play-state: paused; }
 @keyframes sgauth-orbit-cw {
@@ -98,26 +102,47 @@
   from { transform: rotate(var(--sgauth-orbit-counter)); }
   to { transform: rotate(calc(var(--sgauth-orbit-counter) + 360deg)); }
 }
+/* The illustration fades below its equator. Let each whole tile fade out
+   before its lower edge reaches that boundary, at about 83 degrees. */
+@keyframes sgauth-orbit-tile-visibility {
+  0%, 21%, 79%, 100% { opacity: 1; }
+  23%, 77% { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .sgauth-orbit__arm,
   .sgauth-orbit__tile { animation: none; }
+  /* Match the moving fade's 21% and 23% boundaries at the resting angle.
+     The global reduced-motion rule disables even paused animations. */
+  .sgauth-orbit__arm {
+    opacity: clamp(0, calc((cos(var(--sgauth-orbit-start)) - cos(82.8deg)) / (cos(75.6deg) - cos(82.8deg))), 1);
+  }
 }
 .sgauth-orbit__motion {
   position: absolute;
   bottom: 0;
   left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 48px;
   min-height: 48px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--sg-light-ink-2);
+  padding: 0 18px 0 14px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
   transform: translateX(-50%);
   cursor: pointer;
 }
-.sgauth-orbit__motion:hover { background: var(--sg-light-fill); color: var(--sg-light-ink); }
+.sgauth-orbit__motion[hidden] { display: none; }
+.sgauth-orbit__motion-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.sgauth-orbit__motion:hover { background: var(--sg-button-secondary-hover); }
+/* In the pine look the button is an outline on the dark story side;
+   its colours and focus ring are authStory.css's. */
+/* Button system B: it keeps the white edge on hover too. */
+:root[data-site-look="pine"] .sg-app--public > .sgauth-shell .sgauth-orbit__motion { border-color: var(--sg-button-on-dark-edge); }
+:root[data-site-look="pine"] .sg-app--public > .sgauth-shell .sgauth-orbit__motion:not(:hover) { background: transparent; }
 .sgauth-orbit__motion:focus-visible { outline: 2px solid var(--sg-light-focus); outline-offset: 2px; }

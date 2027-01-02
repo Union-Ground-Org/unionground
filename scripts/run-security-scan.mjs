@@ -13,10 +13,10 @@
 // `self-test` proves the gate on synthetic fixtures before the gate is trusted:
 // each scanner must report its own fixture, and must not report the safe one.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -300,16 +300,57 @@ export function reportScannerFailure(
   }
 }
 
-export function runDocker(args, { execute = execFileSync, label = null, report = reportScannerFailure } = {}) {
-  let failure;
-  try {
-    return execute("docker", args, {
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
+const DOCKER_MAX_BUFFER = 256 * 1024 * 1024;
+
+/**
+ * Starts one docker run and answers how it ended, without judging it:
+ * { stdout } for exit zero, otherwise { error } carrying the same status,
+ * signal, code, stdout and stderr as an execFileSync failure. Never rejects,
+ * so a scan running beside another is always waited for.
+ */
+export function startDocker(args, { command = "docker", maxBuffer = DOCKER_MAX_BUFFER } = {}) {
+  return new Promise((settle) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const output = { stdout: [], stderr: [] };
+    let code;
+    for (const name of ["stdout", "stderr"]) {
+      let bytes = 0;
+      child[name].on("data", (chunk) => {
+        bytes += chunk.length;
+        if (bytes <= maxBuffer) output[name].push(chunk);
+        else if (code === undefined) {
+          // A cut-off report is never complete: end the run as a failure.
+          code = "ENOBUFS";
+          child.kill("SIGTERM");
+        }
+      });
+    }
+    // An error with no exit (docker is missing) also closes the child.
+    child.on("error", (error) => { code ??= error.code ?? "UNKNOWN"; });
+    child.on("close", (status, signal) => {
+      const [stdout, stderr] = [output.stdout, output.stderr].map((chunks) => Buffer.concat(chunks).toString("utf8"));
+      if (status === 0 && code === undefined) settle({ stdout });
+      else settle({ error: Object.assign(new Error("docker run failed"), { status: code === undefined ? status : null, signal, code, stdout, stderr }) });
     });
-  } catch (error) {
-    failure = error;
+  });
+}
+
+export function runDocker(args, { execute = execFileSync, label = null, report = reportScannerFailure, maxAttempts = 1, retryArgs } = {}) {
+  let command = args;
+  let failure;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return execute("docker", command, {
+        encoding: "utf8",
+        maxBuffer: DOCKER_MAX_BUFFER,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      failure = error;
+      if (attempt === maxAttempts) break;
+      command = retryArgs?.(failure, attempt);
+      if (!command) break;
+    }
   }
   // Findings use exit zero. Nonzero means an incomplete/failed scan. The
   // thrown error never carries child-process messages, stdout, stderr or
@@ -431,15 +472,26 @@ export function gitleaksArguments(
   return [...base, "--no-git"];
 }
 
-export function trivyArguments(policy, { target = "/repo" } = {}) {
+const TRIVY_DB_REPOSITORIES = [
+  "ghcr.io/aquasecurity/trivy-db:2",
+  "mirror.gcr.io/aquasec/trivy-db:2",
+  "public.ecr.aws/aquasecurity/trivy-db:2",
+];
+const TRIVY_MAX_ATTEMPTS = 3;
+
+export function trivyArguments(policy, { target = "/repo", dbDirectory = null, firstRepository = 0 } = {}) {
   const scanner = policy.scanners.trivy;
   const skips = (scanner.exclude ?? []).flatMap((entry) => ["--skip-dirs", entry]);
+  const repositories = [...TRIVY_DB_REPOSITORIES.slice(firstRepository), ...TRIVY_DB_REPOSITORIES.slice(0, firstRepository)];
   return [
     "run", "--rm", ...SCANNER_PLAIN_OUTPUT_ENV,
     "--volume", `${REPOSITORY_ROOT}:/repo:ro`,
+    ...(dbDirectory ? ["--volume", `${dbDirectory}:/trivy-cache/db`] : []),
     "--workdir", "/repo",
     imageReference(scanner),
     "filesystem",
+    ...(dbDirectory ? ["--cache-dir", "/trivy-cache"] : []),
+    ...repositories.flatMap((repository) => ["--db-repository", repository]),
     "--scanners", (scanner.enabled_scanners ?? ["vuln"]).join(","),
     ...skips,
     "--format", "json",
@@ -449,37 +501,95 @@ export function trivyArguments(policy, { target = "/repo" } = {}) {
   ];
 }
 
-const LANES = Object.freeze({
-  semgrep: (policy) => ({
-    scanner: "semgrep",
-    report: parseJson("semgrep", runDocker(semgrepArguments(policy), { label: "semgrep" })),
-  }),
+// RUNNER_TEMP belongs to one Actions job. Share just the DB files with the
+// fixture scan, without a cross-run cache or disabling Trivy's refresh check.
+function trivyJobDbDirectory(env) {
+  if (env.GITHUB_ACTIONS !== "true" || !isAbsolute(env.RUNNER_TEMP ?? "")) return null;
+  const directory = join(env.RUNNER_TEMP, "trivy-db-v2");
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    return lstatSync(directory).isDirectory() ? directory : null;
+  } catch {
+    return null; // A cache is optional; a complete scan is not.
+  }
+}
+
+export function runTrivy(policy, { target = "/repo", env = process.env, execute, report, log = console.log } = {}) {
+  const dbDirectory = trivyJobDbDirectory(env);
+  const args = (firstRepository = 0) => trivyArguments(policy, { target, dbDirectory, firstRepository });
+  return parseJson("trivy", runDocker(args(), {
+    execute,
+    report,
+    label: "trivy",
+    maxAttempts: TRIVY_MAX_ATTEMPTS,
+    retryArgs(failure, attempt) {
+      if (!/failed to download vulnerability DB\b/i.test(String(failure.stderr ?? ""))) return null;
+      // Trivy only falls back internally for certain registry errors. Rotate
+      // which mirror it starts with even when it aborts on the first one.
+      log(`trivy: vulnerability database download failed; trying another mirror (attempt ${attempt + 1}/${TRIVY_MAX_ATTEMPTS})`);
+      return args(attempt % TRIVY_DB_REPOSITORIES.length);
+    },
+  }));
+}
+
+// The tree scans that need no network and share nothing but the read-only
+// checkout. They run side by side; every other lane runs in its turn.
+const SIDE_BY_SIDE = Object.freeze({
+  semgrep: (policy) => ({ args: semgrepArguments(policy) }),
   gitleaks: (policy) => {
     const excludedDirectories = gitleaksTreeExclusions(policy);
-    return {
-      scanner: "gitleaks",
-      excludedDirectories,
-      report: parseJson("gitleaks", runDocker(gitleaksArguments(policy, { excludedDirectories }), { label: "gitleaks" })),
-    };
+    return { args: gitleaksArguments(policy, { excludedDirectories }), excludedDirectories };
   },
+});
+
+/**
+ * Runs the requested side-by-side scans together and waits for all of them.
+ * Nothing is reported here: each lane reads its own outcome in its turn
+ * through runDocker, so the log, the first failure named and the exit status
+ * are those of one scan after another, whichever finished first.
+ */
+async function runSideBySide(policy, laneNames) {
+  const names = laneNames.filter((name, index) => Object.hasOwn(SIDE_BY_SIDE, name) && laneNames.indexOf(name) === index);
+  return Object.fromEntries(await Promise.all(names.map(async (name) => {
+    const { args, excludedDirectories } = SIDE_BY_SIDE[name](policy);
+    const outcome = await startDocker(args);
+    const execute = () => {
+      if (outcome.error) throw outcome.error;
+      return outcome.stdout;
+    };
+    return [name, { args, excludedDirectories, execute }];
+  })));
+}
+
+const LANES = Object.freeze({
+  semgrep: (_policy, { semgrep: { args, execute } }) => ({
+    scanner: "semgrep",
+    report: parseJson("semgrep", runDocker(args, { execute, label: "semgrep" })),
+  }),
+  gitleaks: (_policy, { gitleaks: { args, execute, excludedDirectories } }) => ({
+    scanner: "gitleaks",
+    excludedDirectories,
+    report: parseJson("gitleaks", runDocker(args, { execute, label: "gitleaks" })),
+  }),
   "gitleaks-history": (policy) => ({
     scanner: "gitleaks",
     report: runHistory(policy),
   }),
   trivy: (policy) => ({
     scanner: "trivy",
-    report: parseJson("trivy", runDocker(trivyArguments(policy), { label: "trivy" })),
+    report: runTrivy(policy),
   }),
 });
 
-function runLanes(policy, laneNames) {
+async function runLanes(policy, laneNames) {
   const findings = [];
   const scanners = new Set();
   const excludedDirectories = [];
+  const sideBySide = await runSideBySide(policy, laneNames);
   for (const name of laneNames) {
     const lane = LANES[name];
     if (!lane) throw new Error(`unknown security lane ${name}`);
-    const { scanner, report, excludedDirectories: skipped = [] } = lane(policy);
+    const { scanner, report, excludedDirectories: skipped = [] } = lane(policy, sideBySide);
     scanners.add(scanner);
     excludedDirectories.push(...skipped);
     if (skipped.length > 0) console.log(`${name}: pull-request scan skips ${skipped.join(", ")}`);
@@ -584,9 +694,7 @@ function selfTest(policy) {
   if (gitleaksSafe.length > 0) problems.push("gitleaks reported its safe fixture");
 
 
-  const trivyReport = parseJson("trivy", runDocker(trivyArguments(policy, {
-    target: `/repo/${FIXTURE_ROOT}/trivy`,
-  }), { label: "trivy" }));
+  const trivyReport = runTrivy(policy, { target: `/repo/${FIXTURE_ROOT}/trivy` });
   const trivyFindings = NORMALIZERS.trivy(trivyReport);
   const trivyBlocking = trivyFindings.filter((finding) =>
     policy.scanners.trivy.blocking_severities.includes(finding.severity));
@@ -603,7 +711,7 @@ function selfTest(policy) {
   return problems;
 }
 
-function main() {
+async function main() {
   const requested = process.argv[2] ?? "all";
   let policy;
   try {
@@ -647,7 +755,7 @@ function main() {
 
   let result;
   try {
-    result = runLanes(policy, laneNames);
+    result = await runLanes(policy, laneNames);
   } catch (error) {
     console.error(`SECURITY_SCAN_FAIL: ${error.message}`);
     process.exitCode = 1;
@@ -707,5 +815,5 @@ function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  main();
+  await main();
 }

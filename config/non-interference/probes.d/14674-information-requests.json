@@ -1,0 +1,28 @@
+{
+  "note": "#14674: the information requests to the employer on a case. Each probe runs as staff who may work the variant's member case (filesAndInvitationFor seeds one open request on it); another world's case or request must be refused \"not found\" as a missing one is.",
+  "functions": {
+    "casework_log_information_request(p_case_id uuid, p_asked text, p_sent_on date, p_due_on date)": {
+      "reason": "Generic arguments pass no text and no days, so every call was refused for a field before any write. The probe logs a request sent two days ago and due in five on the variant's member case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_asked": "Fictional seniority list",
+        "p_sent_on": "$now-2d",
+        "p_due_on": "$now+5d"
+      }
+    },
+    "casework_record_information_response(p_request_id uuid, p_answered_on date, p_response_note text, p_file_ids uuid[])": {
+      "reason": "Generic arguments name no request and no day. The probe answers the seeded open request yesterday with a note and no documents.",
+      "arguments": {
+        "p_request_id": "@casework_information_requests",
+        "p_answered_on": "$now-1d",
+        "p_response_note": "Fictional answer"
+      }
+    },
+    "casework_withdraw_information_request(p_request_id uuid)": {
+      "reason": "Generic arguments name no request. The probe withdraws the seeded open request.",
+      "arguments": {
+        "p_request_id": "@casework_information_requests"
+      }
+    }
+  }
+}

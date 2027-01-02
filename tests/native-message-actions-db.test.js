@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { migrateLegacyStewardFixtures, scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, it } from 'vitest';
@@ -18,21 +19,24 @@ live('native actions enforce ownership, latest eligibility, source boundaries an
     await c.query('insert into auth.users(id,email) values ($1,$2)', [user, `${user}@example.invalid`]);
     await c.query('insert into public.organizations(id,slug,name) values ($1,$2,$2)', [org, chapter]);
     await c.query("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,9900)", [chapter, org]);
+    // #14837: steward writes follow the steward read rule (#14648); this proof's subject is not that default, so its chapters open steward reading as before.
+    await c.query(OPEN_STEWARD_READING_SQL, [[org]]);
     await c.query('update public.member_profiles set chapter_id=$2 where id=$1', [user, chapter]);
     await c.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active') on conflict do nothing", [org, user]);
     await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active') on conflict do nothing", [user, chapter]);
     await c.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal2',now(),now())", [session, user]);
-    // 20261006030000 refuses a member message nobody could read; an
-    // organization-wide steward in the fixture organization reads these.
+    // The general thread needs a steward assigned to the sender’s unit.
     const reader = randomUUID();
     await c.query('insert into auth.users(id,email) values ($1,$2)', [reader, `${reader}@example.invalid`]);
     await c.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active')", [org, reader]);
-    await c.query("insert into public.organization_role_grants(organization_id,user_id,role) values ($1,$2,'steward')", [org, reader]);
     // The read policy takes the steward's organization from their own active
     // profile chapter and needs a staff second factor, so give them both.
     await c.query("update public.member_profiles set chapter_id=(select id from public.chapters where organization_id=$1 order by id limit 1) where id=$2", [org, reader]);
     await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) select id, chapter_id, 'active' from public.member_profiles where id=$1 on conflict do nothing", [reader]);
     await c.query("insert into auth.mfa_factors(id,user_id,factor_type,status,created_at,updated_at) values (gen_random_uuid(),$1,'totp','verified',now(),now())", [reader]);
+    await c.query("insert into public.member_roles(user_id,role,chapter_id) values ($1,'steward',$2)", [reader, chapter]);
+    await c.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'steward',$2)", [reader, chapter]);
+    await scopeFixtureSteward(c, reader, chapter);
     await c.query("insert into public.member_conversations(id,user_id,title) values ($1,$2,'Actions proof'),($3,$2,'Other thread')", [conversation, user, other]);
     await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: user, role: 'authenticated', aal: 'aal2', session_id: session })]);
     await c.query('set local role authenticated');
@@ -125,6 +129,8 @@ for (const stewardName of ['Personal Steward Name', '']) live(`steward reply pat
     const chapter = `steward-reply-${org}`;
     await c.query('insert into public.organizations(id,slug,name) values ($1,$2,$2)', [org, chapter]);
     await c.query("insert into public.chapters(id,name,slug,region,organization_id,order_index) values ($1,$1,$1,'proof',$2,9900)", [chapter, org]);
+    // #14837: steward writes follow the steward read rule (#14648); this proof's subject is not that default, so its chapters open steward reading as before.
+    await c.query(OPEN_STEWARD_READING_SQL, [[org]]);
     for (const user of [member, steward]) {
       await c.query('insert into auth.users(id,email) values ($1,$2)', [user, `${user}@example.invalid`]);
       await c.query('update public.member_profiles set chapter_id=$2 where id=$1', [user, chapter]);

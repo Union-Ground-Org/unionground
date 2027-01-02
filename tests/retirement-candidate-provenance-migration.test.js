@@ -238,7 +238,7 @@ describe("retirement candidate provenance migration", () => {
     expect(header).toContain("EVERY LEGACY RETIREMENT-SHAPED CANDIDATE IS WITHHELD");
     expect(header).toContain("EVERY REMAINING VERSION-ZERO ROW IS WITHHELD ON THE SAME TERMS.");
     expect(header).toContain("THE WRITER INSERTED p_source_id'S OWN");
-    // The in-place edit is a controller ruling, not an accident, and the reason
+    // The in-place edit is on purpose, not an accident, and the reason
     // a follow-on 030000 was refused is written where the operator reads it.
     expect(header).toContain("ROUND-4 EDITED THIS FILE IN PLACE.");
     expect(header).toContain("applied to no database");

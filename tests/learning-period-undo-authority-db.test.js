@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { localMigrations, repoOnlyOrderingFailures } from "../scripts/verify-migration-history.mjs";
 import { releaseLearningPeriodHold } from "./helpers/learningPeriodHold.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 describe("learning undo forward-authority migration order", () => {
   const version = "20261105181500";
@@ -108,6 +109,7 @@ live("learning undo current forward authority on a disposable database", () => {
     world = { org: { id: randomUUID(), chapter: `undo-auth-${randomUUID().slice(0, 8)}` } };
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [world.org.id, world.org.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98319)", [world.org.chapter, world.org.id]);
+    await c.query(OPEN_STEWARD_READING_SQL, [[world.org.id]]);
     world.admin = await person(["admin"]);
     world.member = await person();
     world.actor = await person(["steward", "advisor"]);
@@ -328,7 +330,7 @@ live("learning undo current forward authority on a disposable database", () => {
     expect((await row("select count(*)::int n from private.learning_action_journal where id=any($1::uuid[]) and state='undone'", [[original.id, changed.id]])).n).toBe(2);
   });
 
-  // Doubled gate r1g1: retain the explicit same-chapter join independently
+  // Retain the explicit same-chapter join independently
   // of the profile-read helper; both paths already refused on the reviewed head.
   it.each(["task", "case"])("refuses %s intake restoration after the caller selects another chapter", async (target) => {
     await start();
@@ -336,12 +338,33 @@ live("learning undo current forward authority on a disposable database", () => {
     const other = `${world.org.chapter}-other`;
     await c.query("select set_config('request.jwt.claims','',true)");
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98320)", [other, world.org.id]);
+    await c.query(OPEN_STEWARD_READING_SQL, [[world.org.id]]);
     await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active')", [world.actor.id, other]);
     await c.query("update public.member_profiles set chapter_id=$2 where id=$1", [world.actor.id, other]);
     await refused(made.entry);
     expect((await row("select task_id,case_id from public.member_intake_reports where id=$1", [made.report]))[`${target}_id`]).toBe(made.target);
     await c.query("select set_config('request.jwt.claims','',true)");
     await c.query("update public.member_profiles set chapter_id=$2 where id=$1", [world.actor.id, world.org.chapter]);
+    await allowed(made.entry);
+  });
+
+  // #12830: the undo rechecks convert's current predicate, now with the unit scope.
+  it.each(["task", "case"])("refuses %s intake restoration once the caller's unit scope no longer covers the reporter", async (target) => {
+    await start();
+    const made = await intake(target);
+    // The actor becomes a steward limited to a unit the reporter is not in.
+    const unit = randomUUID();
+    await c.query("select set_config('request.jwt.claims','',true)");
+    await c.query("insert into private.chapter_units(id,organization_id,chapter_id,name) values ($1,$2,$3,'Proof unit')", [unit, world.org.id, world.org.chapter]);
+    await c.query("delete from public.organization_role_grants where user_id=$1 and role='steward'", [world.actor.id]);
+    await c.query("delete from private.organization_steward_unit_assignments where user_id=$1", [world.actor.id]);
+    await c.query("delete from private.chapter_role_scopes where user_id=$1", [world.actor.id]);
+    await c.query("insert into private.chapter_role_scopes(user_id,chapter_id,role,unit_id) values ($1,$2,'steward',$3)", [world.actor.id, world.org.chapter, unit]);
+    await refused(made.entry);
+    expect((await row("select task_id,case_id from public.member_intake_reports where id=$1", [made.report]))[`${target}_id`]).toBe(made.target);
+    // The reporter joins that unit: the scope covers the report again.
+    await c.query("select set_config('request.jwt.claims','',true)");
+    await c.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values ($1,$2,$3)", [unit, world.org.chapter, world.member.id]);
     await allowed(made.entry);
   });
 
@@ -370,7 +393,7 @@ live("learning undo current forward authority on a disposable database", () => {
     return { unit, form, caseId, journal: await entry("case_create", caseId) };
   }
 
-  // Doubled gate r2s1: linked-case access must not substitute for the scope
+  // Linked-case access must not substitute for the scope
   // needed to open the form before that case existed.
   it.each(["coordinator", "advisor"])("refuses form undo after steward grievance-scope loss with retained %s authority", async (retainedRole) => {
     const made = await scopedForm({ cosigner: false, retainedRole });
@@ -379,7 +402,9 @@ live("learning undo current forward authority on a disposable database", () => {
     await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: world.actor.id, role: "authenticated", session_id: world.actor.session, aal: "aal2" })]);
     expect(await row(`select private.member_form_scope_and_identity_allowed(f) as linked,
       private.member_form_scope_and_identity_allowed(jsonb_populate_record(f,'{"case_id":null}'::jsonb)) as unlinked
-      from public.member_forms f where f.id=$1`, [made.form])).toEqual({ linked: retainedRole === "coordinator", unlinked: false });
+      from public.member_forms f where f.id=$1`, [made.form])).toEqual({ linked: true, unlinked: false });
+    // #15837: whoever opened the case is its Steward, so the case itself still
+    // opens the form to them. That reading does not stand in for the scope.
     await refused(made.journal.id);
     expect((await row("select case_id from public.member_forms where id=$1", [made.form])).case_id).toBe(made.caseId);
     // Remove/restore the member's unit scope, preserving the refusal.
@@ -388,9 +413,9 @@ live("learning undo current forward authority on a disposable database", () => {
     expect((await row("select case_id from public.member_forms where id=$1", [made.form])).case_id).toBeNull();
   });
 
-  // r1s1/r2g1/r2s2: opening a co-signed alliance form needs its own form
+  // Opening a co-signed alliance form needs its own form
   // authority, without the unrelated ordinary grievance-intake requirement.
-  // an owner decision replaces the retired committee-only fixture.
+  // This replaces the retired committee-only fixture.
   it("allows an accepted co-signer's form undo through a supported unit assignment", async () => {
     const made = await scopedForm({ cosigner: true, retainedRole: "advisor" });
     await c.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: world.actor.id, role: "authenticated", session_id: world.actor.session, aal: "aal2" })]);

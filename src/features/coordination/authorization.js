@@ -66,6 +66,13 @@ export function coordinationScopeIsAuthoritative(actor) {
   return normalizeCoordinationActor(actor).sessionScope === "resolved";
 }
 
+export function canRecordChapterlessOutreach(actor) {
+  const current = normalizeCoordinationActor(actor);
+  return !current.chapterId && current.selectedHat === "admin"
+    && coordinationScopeIsAuthoritative(current)
+    && canPerformCoordinationIntent(current, "outreach");
+}
+
 export function visibleCoordinationTabs(actor) {
   const staff = canManageCoordination(actor);
   return COORDINATION_TABS.filter((tab) => !tab.staffOnly || staff);

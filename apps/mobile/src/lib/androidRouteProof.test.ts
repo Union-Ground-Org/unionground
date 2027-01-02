@@ -24,7 +24,7 @@ describe('Android physical route proof contract', () => {
   });
 
   it('asserts the organizing-tool denial copy that the native authorization gate renders', () => {
-    const hats = 'Organizer, Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.';
+    const hats = 'Committee, Campaign lead, Advisor, Admin, and Campaign chair hats open it.';
     expect(driver).toContain(`['Campaign agreements is an organizing tool', '${hats}']`);
     expect(driver).toContain(`['Organization analytics is an organizing tool', '${hats}']`);
     expect(driver).toContain(`['Power map is an organizing tool', '${hats}']`);
@@ -47,9 +47,8 @@ describe('Android physical route proof contract', () => {
     expect(driver).not.toMatch(/unionground:\/\/(union|case\/|feature\/dues)|Compass/);
   });
 
-  it('asserts the backed collective-action screen heading rather than its catalog label', () => {
-    expect(driver).toContain("['actions', 'Digital Picket Line']");
-    expect(driver).not.toContain("['actions', 'Collective actions']");
+  it('asserts the shared Collective actions destination name', () => {
+    expect(driver).toContain("['actions', 'Collective actions']");
   });
 
   it('keeps leadership health separate from the all-hat campaign catalog', () => {

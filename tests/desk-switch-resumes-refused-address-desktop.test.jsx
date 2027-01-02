@@ -5,7 +5,7 @@ import { primeDemoData } from "../src/data/demoData.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 
 // UX-UG-STAFF-LINKS-FROM-WRONG-DESK-LAND-ON-HOME-OR-OVERVIEW-20261111,
-// G7 P1 on #8285: on the desktop rail, clicking the desk the refusal named
+// #8285: on the desktop rail, clicking the desk the refusal named
 // opened that desk's overview and dropped the query, while the phone Desks
 // button opened the refused address. Only the desktop breakpoint matches here.
 const realMatchMedia = window.matchMedia;
@@ -27,6 +27,12 @@ afterEach(() => {
 });
 
 const primaryRail = async () => within(await screen.findByRole("navigation", { name: "Primary" }));
+// Since REQ-UNIONGROUND-RAIL-ONE-DESK-AT-A-TIME-20261205 (#12489) the desks
+// are chosen from the "Working as" menu under the name, not a Desks group.
+const chooseDesk = async (name) => {
+  fireEvent.click((await primaryRail()).getByRole("button", { name: /^Working as / }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Desks" })).getByRole("menuitemradio", { name }));
+};
 
 describe("the desktop rail after a refused address", () => {
   it("opens the refused address, query included, when the person clicks the desk the notice named", async () => {
@@ -34,7 +40,7 @@ describe("the desktop rail after a refused address", () => {
     window.history.replaceState({}, "", "/m/tasks?view=list");
     render(<App />);
     await waitFor(() => expect(window.location.pathname).toBe("/m"));
-    fireEvent.click((await primaryRail()).getByRole("link", { name: "Campaign chair" }));
+    await chooseDesk("Campaign chair");
     await waitFor(() => expect(window.location.pathname).toBe("/m/tasks"));
     expect(window.location.search).toBe("?view=list");
     expect(await screen.findByRole("heading", { name: "Board" })).toBeInTheDocument();
@@ -45,13 +51,13 @@ describe("the desktop rail after a refused address", () => {
     window.history.replaceState({}, "", "/m/tasks");
     render(<App />);
     await waitFor(() => expect(window.location.pathname).toBe("/m"));
-    fireEvent.click((await primaryRail()).getByRole("link", { name: "Campaign chair" }));
+    await chooseDesk("Campaign chair");
     await waitFor(() => expect(window.location.pathname).toBe("/m/tasks"));
     act(() => {
       window.history.pushState({}, "", "/m");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    fireEvent.click((await primaryRail()).getByRole("link", { name: "Campaign chair" }));
+    await chooseDesk("Campaign chair");
     await waitFor(() => expect(window.location.pathname).toBe("/m/vp"));
   });
 });

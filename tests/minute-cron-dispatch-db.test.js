@@ -127,14 +127,30 @@ live("one cron backend executes isolated minute tasks", () => {
     expect(rows.slice(1).every((r) => r.status === "completed")).toBe(true);
   }, 20_000);
 
-  it("catches a task lock timeout and releases it before the next task", async () => {
+  it("records a task lock timeout as a skipped lock_busy deferral and releases it before the next task", async () => {
+    // Ledger 1141: a lock held past the 3 s lock_timeout (a planned migration
+    // apply) defers the task to the next minute instead of failing it.
+    await instrument();
+    await blocker.query("select pg_advisory_lock(690069, 69)");
+    await setBody(0, "insert into pg_temp.minute_probe values ('must roll back'); perform pg_advisory_xact_lock(690069, 69)");
+    await client.query(command);
+    expect((await client.query("select step from pg_temp.minute_probe")).rows.map((r) => r.step)).toEqual(tasks.slice(1, -1));
+    const rows = await outcomes();
+    expect(rows.map((r) => r.job_name)).toEqual(tasks);
+    expect(rows[0]).toMatchObject({ status: "skipped", failure_code: "lock_busy", redacted_summary: null });
+    expect(rows.slice(1).every((r) => r.status === "completed")).toBe(true);
+  }, 15_000);
+
+  it("still records a task's other errors as failed while a lock is busy elsewhere", async () => {
     await instrument();
     await blocker.query("select pg_advisory_lock(690069, 69)");
     await setBody(0, "perform pg_advisory_xact_lock(690069, 69)");
+    await setBody(1, "perform 1/0");
     await client.query(command);
     const rows = await outcomes();
-    expect(rows[0]).toMatchObject({ status: "failed", failure_code: "cron_failed" });
-    expect(rows.slice(1).every((r) => r.status === "completed")).toBe(true);
+    expect(rows[0]).toMatchObject({ status: "skipped", failure_code: "lock_busy" });
+    expect(rows[1]).toMatchObject({ status: "failed", failure_code: "cron_failed", redacted_summary: "Scheduled command failed." });
+    expect(rows.slice(2).every((r) => r.status === "completed")).toBe(true);
   }, 15_000);
 
   it("continues task work if health recording fails without inventing completed runs", async () => {

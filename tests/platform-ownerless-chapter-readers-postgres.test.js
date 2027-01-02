@@ -32,12 +32,13 @@ const easternDesks = loadMigrationSql("deadlines_and_desks_eastern_day");
 // each case's deadline on its own zone; the contract digests pin that generation.
 const caseZones = loadMigrationSql("case_deadline_time_zones");
 const advisorActiveChapterMembers = loadMigrationSql("advisor_overview_active_chapter_members");
+// #9533 walk row 87 counts only active chapter members as the chapter's stewards.
+const advisorChapterStewards = loadMigrationSql("advisor_overview_stewards_active_chapter_members");
 // #6809 and #7180 change the workload cohort predicate. Exercise and digest the same
 // installed generation as the database contract, preserving its SQL comments.
 const workloadConfiguration = loadMigrationSql("20261106215000_");
 // #7665 swaps the workload reader's chapter role helper for the staff-grant one;
 // the contract digest pins that generation.
-const unitStewards = loadMigrationSql("20261109060229_");
 const caller = "11111111-1111-4111-8111-111111111111";
 const platformOrg = "22222222-2222-4222-8222-222222222222";
 const unionOrg = "33333333-3333-4333-8333-333333333333";
@@ -346,7 +347,27 @@ describe("platform boundary keeps ownerless legacy chapters working", () => {
     for (const name of ["public.get_advisor_overview", "public.get_coordinator_kpis"]) await db.query(fnBody(easternDesks, name));
     for (const name of ["public.get_advisor_overview", "public.get_coordinator_kpis"]) await db.query(fnBody(caseZones, name));
     await db.query(fnBody(advisorActiveChapterMembers, "public.get_advisor_overview"));
-    await db.query(fnBody(unitStewards, "public.get_steward_workload_intelligence"));
+    await db.query(fnBody(advisorChapterStewards, "public.get_advisor_overview"));
+    await db.query(fnBody(loadMigrationSql("ballot_multi_pick"), "public.get_advisor_overview"));
+    await db.query(fnBody(loadMigrationSql("ballot_turnout_spanish_title"), "public.get_advisor_overview"));
+    await db.query(fnBody(loadMigrationSql("task_history_and_service_updates_part4"), "public.get_steward_workload_intelligence"));
+    // #14781: the steward workload read takes the shared case-graph gate.
+    await db.query(fnBody(loadMigrationSql("steward_workload_read_shared_case_graph_admission"), "public.get_steward_workload_intelligence"));
+    await db.query(fnBody(loadMigrationSql("coordinator_case_reads_reuse_scope_and_mfa"), "public.get_coordinator_kpis"));
+    // #13913: the counts are floored on the server.
+    await db.query(fnBody(loadMigrationSql("coordinator_kpis_floor"), "public.get_coordinator_kpis"));
+    // #13932: each count goes through the partition-D guard.
+    await db.query(fnBody(loadMigrationSql("coordinator_kpis_change_guard"), "public.get_coordinator_kpis"));
+    // #14597: member_cases is read once, in a step joined to nothing.
+    await db.query(fnBody(loadMigrationSql("coordinator_kpis_scan_cases_once"), "public.get_coordinator_kpis"));
+    // #14655: an Advisor hat no longer clears a restriction on the Coordinator desk.
+    await db.query(fnBody(loadMigrationSql("advisor_restricted_cases_counts_only"), "public.get_coordinator_kpis"));
+    // #15888: overdue and due this week by the case's next deadline.
+    for (const name of ["public.get_advisor_overview", "public.get_coordinator_kpis"]) await db.query(fnBody(loadMigrationSql("desk_counts_follow_the_next_deadline"), name));
+    // #16328: it names the chapter it counted, and the latest vote is the one that closed last.
+    await db.query(fnBody(loadMigrationSql("counted_chapter_form_case_type_and_regional_notice"), "public.get_advisor_overview"));
+    // #16112: a case is the coordinator's by its own chapter.
+    await db.query(fnBody(loadMigrationSql("moved_member_case_counted_shared_and_restricted"), "public.get_coordinator_kpis"));
     const installed = [];
     for (const entry of pinned) {
       const name = entry.sig.slice(0, entry.sig.indexOf("("));

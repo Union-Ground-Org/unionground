@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import axe from "axe-core";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CreateOrganizationGate } from "../src/features/openSignup/CreateOrganizationGate.jsx";
+import { loadLanguage, t } from "../src/lib/i18n.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { createMyOrganization, newIdempotencyKey, normalizeOrganizationName, organizationNameProblem } from "../src/lib/openSignup.js";
+import { createMyOrganization, normalizeOrganizationName, organizationNameProblem } from "../src/lib/openSignup.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
+beforeAll(() => loadLanguage("es"));
 afterEach(() => vi.restoreAllMocks());
 
 const CREATED = {
@@ -38,8 +40,10 @@ describe("CreateOrganizationGate", () => {
     expect(screen.getByText(/starts unverified/)).toBeInTheDocument();
     expect([...container.querySelectorAll("input")].map((input) => input.name)).toEqual(["unionSearch", "organizationName"]);
     expect(container.querySelector('input[name="firstChapterName"]')).toBeNull();
-    expect(screen.getByText("Expected to join an existing organization? Ask its administrator for an invitation.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create organization" })).toBeDisabled();
+    expect(screen.getByText("Expected to join an existing organization? Ask its Admin for an invitation.")).toBeInTheDocument();
+    // Record #13656: held, it says why (honesty rule a) and stays focusable.
+    expect(screen.getByRole("button", { name: "Create organization" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Create organization" })).toHaveAccessibleDescription("Enter your organization's name to continue.");
   });
 
   it("creates the organization with a stable idempotency key and hands off to two-step sign-in", async () => {
@@ -52,10 +56,11 @@ describe("CreateOrganizationGate", () => {
       p_idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     expect(screen.getByRole("status")).toHaveTextContent("Organization created. Next, set up two-step sign-in.");
-    expect(screen.getByRole("button", { name: "Create organization" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create organization" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Create organization" })).toHaveAccessibleDescription("Your organization is already created, so there is nothing more to send here.");
   });
 
-  it("reuses the same key across a retry", async () => {
+  it("sends another name under a key of its own after a refusal", async () => {
     const rpc = vi.fn()
       .mockResolvedValueOnce({ data: { status: "name_unavailable" }, error: null })
       .mockResolvedValueOnce(CREATED);
@@ -64,7 +69,7 @@ describe("CreateOrganizationGate", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("That name is already in use. Choose a different name.");
     submitName(container, "Example Transit Local 2");
     await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
-    expect(rpc.mock.calls[0][1].p_idempotency_key).toBe(rpc.mock.calls[1][1].p_idempotency_key);
+    expect(rpc.mock.calls[1][1].p_idempotency_key).not.toBe(rpc.mock.calls[0][1].p_idempotency_key);
     expect(Object.keys(rpc.mock.calls[0][1]).sort()).toEqual(["p_idempotency_key", "p_name"]);
   });
 
@@ -75,6 +80,7 @@ describe("CreateOrganizationGate", () => {
     [{ data: null, error: { code: "PGRST202", message: "Could not find the function" } }, "Creating organizations isn't available right now."],
     [{ data: null, error: { code: "42883", message: "function does not exist" } }, "Creating organizations isn't available right now."],
     [{ data: null, error: { code: "42501", message: "mfa required" } }, "This session can't create an organization."],
+    ...["PGRST301", "PGRST302", "PGRST303"].map((code) => [{ data: null, error: { code, message: "JWT expired" } }, "This session can't create an organization. Sign out, sign in again and retry."]),
     [{ data: null, error: { code: "22023", message: "organization membership exists" } }, "Your account already belongs to an organization."],
     [{ data: null, error: { code: "22023", message: "invalid organization" } }, "Names can't include email addresses, web links or phone numbers."],
     [{ data: null, error: { code: "22023", message: "invalid chapter" } }, "Something went wrong. Try again."],
@@ -90,10 +96,104 @@ describe("CreateOrganizationGate", () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
-  it("maps a thrown network failure to fixed copy", async () => {
-    const { container } = renderGate({ rpc: vi.fn().mockRejectedValue(new Error("offline")) });
-    submitName(container);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
+  // The server as its own tests hold it: one organization for an account, the
+  // same key answers with it, another key is refused
+  // (tests/open-signup-organization-db.test.js, cases 2 and 7).
+  function server() {
+    const made = [];
+    const rpc = vi.fn(async (_name, { p_name: name, p_idempotency_key: key }) => {
+      const kind = rpc.lose.shift();
+      if (kind === "before") throw new TypeError("Failed to fetch");
+      let answer;
+      const known = made.find((item) => item.key === key);
+      if (known) answer = { data: { ...CREATED.data, idempotent: true }, error: null };
+      else if (made.length) answer = { data: null, error: { code: "22023", message: "organization membership exists" } };
+      else { made.push({ name, key }); answer = CREATED; }
+      if (kind === "after") throw new TypeError("Failed to fetch");
+      if (kind === "gateway") return { data: null, error: { message: "Bad gateway" } };
+      return answer;
+    });
+    rpc.lose = [];
+    return { rpc, made };
+  }
+  const en = (key, vars) => t("en", key, vars);
+
+  it.each([["the connection", "after"], ["a gateway", "gateway"]])("says that it cannot tell after %s lost the answer, and the same name finds the organization", async (_name, how) => {
+    const { rpc, made } = server();
+    rpc.lose = [how];
+    const { container, onCreated } = renderGate({ rpc });
+    submitName(container, "First Local");
+    expect(await screen.findByRole("alert")).toHaveTextContent(en("createOrg.unanswered"));
+    submitName(container, "First Local");
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(rpc.mock.calls[1][1].p_idempotency_key).toBe(rpc.mock.calls[0][1].p_idempotency_key);
+    expect(made.map(({ name }) => name)).toEqual(["First Local"]);
+  });
+
+  it.each(["en", "es"])("names the first organization when its request had arrived and the name was changed since (%s)", async (lang) => {
+    const { rpc, made } = server();
+    rpc.lose = ["after"];
+    const { container, onCreated } = renderGate({ rpc, lang });
+    submitName(container, "First Local");
+    await screen.findByRole("alert");
+    submitName(container, "Better Name");
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(t(lang, "createOrg.existing", { name: "First Local" }));
+    expect(status).toHaveTextContent(t(lang, "createOrg.existingUnused", { name: "Better Name" }));
+    await waitFor(() => expect(status).toHaveFocus());
+    expect(container.querySelector('input[name="organizationName"]')).toBeNull();
+    expect([made.map(({ name }) => name), onCreated.mock.calls.length]).toEqual([["First Local"], 0]);
+    expect((await axe.run(container, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] }, rules: { "color-contrast": { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "createOrg.existingOpen") }));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "created" }), null);
+  });
+
+  it("takes a name that differs only in spaces for the same one, and asks nothing once it shows the organization that exists", async () => {
+    const { rpc, made } = server();
+    rpc.lose = ["after"];
+    const { container, onCreated } = renderGate({ rpc });
+    const reloadAsks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    submitName(container, "First Local");
+    await screen.findByRole("alert");
+    submitName(container, " First   Local ");
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0]);
+    expect(made.map(({ name }) => name)).toEqual(["First Local"]);
+    cleanup();
+
+    const next = server();
+    next.rpc.lose = ["after"];
+    const again = renderGate({ rpc: next.rpc });
+    submitName(again.container, "First Local");
+    await screen.findByRole("alert");
+    expect(reloadAsks()).toBe(true);
+    submitName(again.container, "Better Name");
+    expect(await screen.findByRole("status")).toHaveTextContent("An earlier request had arrived");
+    expect(reloadAsks()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: en("createOrg.signOut") }));
+    expect(again.onSignOut).toHaveBeenCalledOnce();
+  });
+
+  it("makes the organization under the changed name when the first request never arrived", async () => {
+    const { rpc, made } = server();
+    rpc.lose = ["before"];
+    const { container, onCreated } = renderGate({ rpc });
+    submitName(container, "First Local");
+    await screen.findByRole("alert");
+    submitName(container, "Better Name");
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(made.map(({ name }) => name)).toEqual(["Better Name"]);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("never asks for an earlier name before the server said that an organization exists", async () => {
+    const rpc = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({ data: { status: "name_unavailable" }, error: null });
+    const { container } = renderGate({ rpc });
+    submitName(container, "First Local");
+    await screen.findByRole("alert");
+    submitName(container, "Taken Name");
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(en("createOrg.nameUnavailable")));
+    expect(rpc.mock.calls.map(([, args]) => args.p_name)).toEqual(["First Local", "Taken Name"]);
   });
 
   it.each([
@@ -143,9 +243,7 @@ describe("create_my_organization client helpers", () => {
       .toEqual({ status: "error" });
   });
 
-  it("generates UUID idempotency keys and mirrors the database name rule", () => {
-    expect(newIdempotencyKey({ randomUUID: () => "fixed" })).toBe("fixed");
-    expect(newIdempotencyKey()).toMatch(/^[0-9a-f-]{36}$/);
+  it("mirrors the database name rule", () => {
     expect(organizationNameProblem("Example Workers Local 1")).toBeNull();
     expect(organizationNameProblem(undefined)).toBe("length");
   });

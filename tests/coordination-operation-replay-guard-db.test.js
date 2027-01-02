@@ -42,7 +42,7 @@ describe('coordination replay predecessor preflight', () => {
     for (const source of predecessors) {
       expect(pins.find(pin => pin.name === source.name)?.hash, source.name).toBe(md5(source.body));
     }
-    console.info('C305 MAIN PREDECESSORS ' + JSON.stringify(predecessors.map(source => ({
+    console.info('MAIN PREDECESSORS ' + JSON.stringify(predecessors.map(source => ({
       name:source.name,file:source.file,sourceMd5:md5(source.body),
     }))));
   });
@@ -85,7 +85,7 @@ live('coordination replay preflight on PostgreSQL', () => {
     let failure;
     try {
       await db.query(temporaryDefinition({...source,sql:source.sql.replace(source.body,
-        source.body + '\n-- C305 proof: changed predecessor.\n')}));
+        source.body + '\n-- Proof: changed predecessor.\n')}));
       await db.query(temporaryGuard);
     } catch (error) { failure = error; }
     await db.query('rollback to savepoint changed_predecessor');

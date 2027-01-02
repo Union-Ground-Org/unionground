@@ -121,7 +121,7 @@ const refusedCallbackLinks = [
   'unionground://auth/callback?error=access_denied&redirect_to=https%3A%2F%2Fattacker.example',
   'unionground://auth/callback?error_description=private-detail',
   // An error fragment that also carries a session or any other key, a marker
-  // with a value, or a marker alone, stays bare (r1s1 and r2s1 of #9062 round 1).
+  // with a value, or a marker alone, stays bare (#9062).
   'unionground://auth/callback?error=access_denied#error=access_denied&refresh_token=private-refresh',
   'unionground://auth/callback#error=access_denied&access_token=header.payload.signature',
   'unionground://auth/callback?error=access_denied&error_code=otp_expired#state=private-state',
@@ -162,7 +162,7 @@ describe('a sign-in link the app turns away shows "Sign-in link unavailable"', (
   // used to strip them, so the screen still said "incomplete".
   // Supabase's PKCE error redirect writes the error to the query and the
   // fragment, the fragment ending with its bare `sb` marker; the implicit flow
-  // writes it to the fragment alone (r1s1 and r2s1 of #9062 round 1).
+  // writes it to the fragment alone (#9062).
   const expiredError = 'error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired';
   it.each([
     'unionground://auth/callback?error=access_denied&error_code=otp_expired',

@@ -2,8 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FreeCosmetics } from "../src/components/FreeCosmetics.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { catalogue } from "../src/lib/i18n.js";
-import { rewardsGrantChipCopy, rewardsGrantChipFor } from "../src/lib/rewardsGrantChipCopy.js";
+import { catalogue, t } from "../src/lib/i18n.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -34,12 +33,10 @@ describe("free cosmetics controls", () => {
 });
 
 describe("rewards grant chip", () => {
-  it("reads as plain copy in both languages, outside the locale barrels", () => {
-    expect(rewardsGrantChipCopy.en).toBe("Rewards are granted by your chapter admin");
-    expect(rewardsGrantChipCopy.es).toBe("Las recompensas las otorga el administrador de tu capítulo");
-    for (const lang of ["en", "es"]) expect(rewardsGrantChipCopy[lang]).not.toMatch(/tier-gated|por nivel/i);
-    expect(rewardsGrantChipFor("fr")).toBe(rewardsGrantChipCopy.en);
-    // The barrel key is untouched (the release guard), and the view no longer reads it.
+  it("keeps plain wording and leaves the retired grant chip key unread", () => {
+    expect(t("en", "rewards.chapterAdminGrant")).toBe("Contributions are granted by your campaign Admin");
+    expect(t("es", "rewards.chapterAdminGrant")).toBe("Las contribuciones las otorga tu Administrador/a de la campaña");
+    expect(t("fr", "rewards.chapterAdminGrant")).toBe(t("en", "rewards.chapterAdminGrant"));
     expect(catalogue.en["rewards.grantChip"]).toBe("Granted by your campaign admin");
     expect(catalogue.es["rewards.grantChip"]).toBe("Otorgado por tu administrador de la campaña");
     expect(readFileSync(resolve(process.cwd(), "src/views/RewardsView.jsx"), "utf8")).not.toContain("rewards.grantChip");

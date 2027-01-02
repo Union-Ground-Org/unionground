@@ -24,13 +24,16 @@ const lines = (body) => stripComments(body).split("\n").map((line) => line.trim(
 
 describe("member PIN switch-before-two-step migration (offline)", () => {
   const sql = loadMigrationSql(MIGRATION);
-  const body = stripComments(latestFnBody(FUNCTION));
+  const body = stripComments(fnBody(sql, FUNCTION));
 
-  it("is one atomic migration and the newest definition of the eligibility read", () => {
+  it("is atomic and the current eligibility read only substitutes effective chapter roles", () => {
     const code = stripComments(sql).trim();
     expect(code.startsWith("begin;")).toBe(true);
     expect(code.endsWith("commit;")).toBe(true);
-    expect(stripComments(fnBody(sql, FUNCTION))).toBe(body);
+    const current = stripComments(latestFnBody(FUNCTION));
+    expect(current).toMatch(/stable security definer\s+set search_path to ''/i);
+    expect(current.split("$function$")[1]).toBe(body.split("$function$")[1]
+      .replaceAll("public.member_role_chapters", "private.effective_chapter_roles"));
     expect(code).toContain("revoke all on function private.member_pin_ineligibility(uuid) from public, anon, authenticated, service_role;");
     expect(code).not.toMatch(/\bgrant\b/);
   });

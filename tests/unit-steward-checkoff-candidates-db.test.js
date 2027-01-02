@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl, PROOF_FILES } from "../scripts/run-required-db-proofs.mjs";
 import { sourceTransactionProblem } from "../scripts/hosted-migration-apply-runner.mjs";
 import { codeOnly, helperFirst } from "../scripts/account-case-graph-inventory.mjs";
+import { callSql, compareWorlds, observe, readList } from "../scripts/lib/non-interference.mjs";
 import { fnBody, loadMigrationSql, migrationFiles } from "./helpers/migration.js";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
 import { releaseCalendarHolds } from "./helpers/release-calendar-holds.js";
@@ -14,6 +15,10 @@ import { offlinePostgres } from "./tamarack-postgres-helper.mjs";
 
 const STEM = "unit_steward_checkoff_candidates_per_member";
 const NAME = "public.list_task_checkoff_candidates";
+const CANDIDATE_FUNCTION = "list_task_checkoff_candidates";
+const CANDIDATE_SIGNATURE = `${CANDIDATE_FUNCTION}(p_task_id uuid)`;
+const LISTS = new URL("../config/non-interference/", import.meta.url);
+const candidateProbe = readList(new URL("probes.json", LISTS)).functions[CANDIDATE_SIGNATURE];
 const predecessor = fnBody(loadMigrationSql("integrations_wallet_calendar_drive_checkoff"), NAME);
 const PAYLOAD = "private.task_checkoff_payload";
 const GETTER = "public.get_task_checkoff_list";
@@ -27,6 +32,15 @@ const originals = {
 };
 const signatures = { [NAME]: "uuid", [PAYLOAD]: "uuid,uuid", [GETTER]: "uuid", [CREATOR]: "uuid,text,uuid[],uuid[],jsonb" };
 const source = (sql) => sql.split("$function$")[1];
+// #9446 part 4c restates the creator and the actor check only to read their
+// committee windows on the committee's own chapter's day; the contract pins
+// those restated bodies.
+const zoned = loadMigrationSql("committee_mentorship_group_zones");
+const ZONED = new Set([CREATOR, ACTOR]);
+// #9491 S3 restates both once more, each with the Steward group anchor arm beside
+// the carry-over arm, and 10A asks that arm for a Coordinator's or President's
+// group assignment as well; the contract pins those newest bodies.
+const anchored = loadMigrationSql("officer_reach_and_settings_follow_group_chain");
 const md5 = (text) => createHash("md5").update(text).digest("hex");
 const filter = `      and (
         broad_roster
@@ -44,7 +58,7 @@ describe("check-off candidate member boundary (static)", () => {
       .replace("  visible_members uuid[];\n", "").replace(broadSetup, "")
       .replace(/ {2}if not broad_roster then\n[\s\S]*? {2}end if;\n/, "")).toBe(source(predecessor));
     expect(source(replacement)).toContain(filter);
-    // #9454 round 1 (r1s2): every staff role's canonical set, as the payload
+    // #9454: every staff role's canonical set, as the payload
     // and creator use; no task-chapter grant gate drops another chapter's role.
     expect(replacement).toContain("from pg_catalog.unnest(array['steward','coordinator','advisor','admin','vp']) held(role)\n    ) admitted;");
     expect(replacement).not.toMatch(/member_has_chapter_staff_grant|has_organization_role\(scope\.organization_id/);
@@ -54,7 +68,7 @@ describe("check-off candidate member boundary (static)", () => {
       .toBe(predecessor.split("as $function$")[0]);
   });
 
-  it("pins the newest Main predecessor, keeps the refusal entry and registers the proof", () => {
+  it("pins the newest Main predecessor and replaces refusal-only coverage with a valid task probe", () => {
     const files = migrationFiles().filter(({ sql }) => new RegExp(`create (?:or replace )?function ${NAME.replaceAll(".", "\\.")}\\(`, "i").test(sql));
     expect(files.map(({ name }) => name)).toEqual([
       "20261003053000_integrations_wallet_calendar_drive_checkoff.sql",
@@ -71,9 +85,12 @@ describe("check-off candidate member boundary (static)", () => {
     const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
     expect(contract.functions.find(({ sig }) => sig === `${NAME}(p_task_id uuid)`).sourceMd5)
       .toBe(md5(source(fnBody(migration, NAME))));
-    const unreachable = JSON.parse(readFileSync(new URL("../config/non-interference/unreachable.json", import.meta.url), "utf8"));
-    expect(unreachable.functions["list_task_checkoff_candidates(p_task_id uuid)"].authenticated)
-      .toEqual(["42501 not authorized", "55000 member check-off lists are turned off"]);
+    const unreachable = readList(new URL("unreachable.json", LISTS));
+    expect(unreachable.functions).not.toHaveProperty(CANDIDATE_SIGNATURE);
+    expect(candidateProbe).toMatchObject({
+      arguments: { p_task_id: "@b28__task" },
+      release: "features.tasks.coop_checkoff_lists",
+    });
     expect(PROOF_FILES).toContain("tests/unit-steward-checkoff-candidates-db.test.js");
   });
 
@@ -123,7 +140,8 @@ describe("check-off candidate member boundary (static)", () => {
       expect(migration).toContain(md5(source(original)));
       expect(migration).toContain(`pg_catalog.to_regprocedure('${name}(${signatures[name]})')`);
       const entry = contract.functions.find(({ sig }) => sig.startsWith(`${name}(`));
-      expect(entry.sourceMd5).toBe(md5(source(name === GETTER ? original : fnBody(migration, name))));
+      const pinned = ZONED.has(name) ? fnBody(anchored, name) : name === GETTER ? original : fnBody(migration, name);
+      expect(entry.sourceMd5).toBe(md5(source(pinned)));
     }
   });
 
@@ -137,7 +155,7 @@ describe("check-off candidate member boundary (static)", () => {
     const actor = fnBody(sql, ACTOR);
     expect(actor).toMatch(/stable\nsecurity definer\nset search_path = ''/);
     expect(source(actor)).not.toMatch(/auth\.uid|set_config|current_member_organization/);
-    // #9454 round 1 (r1s1/r2s1): carry-over scopes count, as in the canonical
+    // #9454: carry-over scopes count, as in the canonical
     // chapter_scoped_member_ids, in both the helper and the creator's cache.
     expect(actor).toContain("and (assignment.legacy_chapter_coverage");
     expect(actor).not.toMatch(/not assignment\.legacy_chapter_coverage/);
@@ -146,7 +164,13 @@ describe("check-off candidate member boundary (static)", () => {
     expect(actor).toContain("target_context.organization_id = chapter.organization_id");
     expect(actor).toContain("scope_chapter.organization_id = chapter.organization_id");
     const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
-    expect(contract.functions.find(({ sig }) => sig.startsWith(`${ACTOR}(`))).toMatchObject({ exec: "", secdef: true, sourceMd5: md5(source(actor)) });
+    const zonedActor = fnBody(zoned, ACTOR);
+    expect(source(zonedActor)).toContain("committee.starts_on <= private.chapter_local_day(committee.chapter_id)");
+    expect(source(zonedActor)).not.toMatch(/eastern_day|America\/New_York/);
+    const anchoredActor = source(fnBody(anchored, ACTOR));
+    expect(anchoredActor).toContain(source(zonedActor).slice(0, source(zonedActor).indexOf("\n          ))\n        )\n    );")));
+    expect(anchoredActor).toContain("private.group_anchor_covers(p_actor, held.role, anchor.chapter_id, p_member)");
+    expect(contract.functions.find(({ sig }) => sig.startsWith(`${ACTOR}(`))).toMatchObject({ exec: "", secdef: true, sourceMd5: md5(anchoredActor) });
     const creator = source(fnBody(sql, CREATOR));
     expect(creator.indexOf("checkoff:assignment_scope")).toBeLessThan(creator.indexOf("insert into private.task_checkoff_lists"));
     expect(creator).toContain("assignment_counts[candidate.position::integer]");
@@ -313,6 +337,7 @@ live("check-off candidates with real caller scopes on an owned disposable databa
     // Broad staff previously included active secondary chapter memberships;
     // the per-member oracle follows the selected profile chapter instead.
     const secondChapter = `secondary-${f.org}`;
+    f.secondChapter = secondChapter;
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,$1,$1,$2,9972)", [secondChapter, f.org]);
     await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [f.secondary, secondChapter]);
     await db.query("update public.member_profiles set chapter_id=$2 where id=$1", [f.secondary, secondChapter]);
@@ -355,20 +380,114 @@ live("check-off candidates with real caller scopes on an owned disposable databa
     await owner();
   });
 
-  it("reproduces the original unit-steward leak with the same fixtures before the repaired answer", async () => {
-    const after = await candidates("unitSteward");
-    await db.query("savepoint original_unit_answer");
+  async function requestAlertRecipients(member) {
+    const notices = async () => (await db.query(
+      "select id, user_id from public.member_notifications where copy_key = 'steward.request.new'",
+    )).rows;
+    const prior = new Set((await notices()).map(({ id }) => id));
+    await as(member);
+    await db.query("insert into public.member_steward_requests(user_id) values($1)", [f[member]]);
+    await owner();
+    return (await notices()).filter(({ id }) => !prior.has(id)).map(({ user_id }) => user_id).sort();
+  }
+
+  it("sends steward request alerts only to stewards who cover the requesting member", async () => {
+    await db.query("savepoint steward_request_alert_scope");
     try {
-      await db.query(predecessor.replace("create function", "create or replace function"));
-      const before = await candidates("unitSteward");
-      expect(keys(before)).toEqual(people.filter((person) => person !== "foreign").sort());
-      expect(keys(before)).toContain("other");
+      expect(await requestAlertRecipients("own")).toEqual([f.unitSteward, f.wide].sort());
+      expect(await requestAlertRecipients("other")).toEqual([f.wide]);
     } finally {
+      await db.query("rollback to savepoint steward_request_alert_scope");
       await owner();
-      await db.query("rollback to savepoint original_unit_answer");
-      await db.query("release savepoint original_unit_answer");
     }
-    expect(keys(after)).toEqual(["own", "unitSteward"]);
+  });
+
+  it("sends a covered request to a steward who uses a security key without TOTP", async () => {
+    await db.query("savepoint steward_request_alert_key");
+    try {
+      expect((await db.query("select private.staff_mfa_required($1) required", [f.org])).rows[0].required).toBe(true);
+      await db.query("update private.verified_key_policy set enabled=true, allow_staff=true where singleton");
+      await db.query("delete from auth.mfa_factors where user_id=$1", [f.unitSteward]);
+      const session = randomUUID();
+      await db.query("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values ($1,$2,'aal1',clock_timestamp(),clock_timestamp())", [session, f.unitSteward]);
+      await db.query("insert into auth.mfa_amr_claims(id,session_id,authentication_method,created_at,updated_at) values ($1,$2,'passkey',now(),now())", [randomUUID(), session]);
+      const digest = () => randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+      await db.query("insert into private.verified_key_sessions(session_id,user_id,challenge_sha256,assertion_sha256,backup_eligible,backed_up) values ($1,$2,$3,$4,false,false)", [session, f.unitSteward, digest(), digest()]);
+      expect((await db.query("select private.verified_key_session($1,$2) verified", [f.unitSteward, session])).rows[0].verified).toBe(true);
+      expect(await requestAlertRecipients("own")).toEqual([f.unitSteward, f.wide].sort());
+    } finally {
+      await db.query("rollback to savepoint steward_request_alert_key");
+      await owner();
+    }
+  });
+
+  it("sends a request when the steward covers the member through a second chapter", async () => {
+    await db.query("savepoint steward_request_alert_second_chapter");
+    try {
+      const unit = randomUUID();
+      await db.query("insert into private.chapter_units(id,organization_id,chapter_id,name) values($1,$2,$3,'Second chapter shop')", [unit, f.org, f.secondChapter]);
+      await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$3,'active'),($2,$3,'active')", [f.unitSteward, f.other, f.secondChapter]);
+      await as("admin");
+      for (const person of [f.unitSteward, f.other]) {
+        await db.query("select public.set_chapter_access_member($1,$2,$3,null,true)", [f.secondChapter, person, unit]);
+      }
+      await db.query("select public.set_member_access_role($1,$2,'steward',true,$3,null)", [f.unitSteward, f.secondChapter, unit]);
+      await owner();
+      expect(await requestAlertRecipients("other")).toEqual([f.unitSteward, f.wide].sort());
+    } finally {
+      await db.query("rollback to savepoint steward_request_alert_second_chapter");
+      await owner();
+    }
+  });
+
+  it.each(["unit", "chapter", "org"])("keeps the full candidate probe stable with a populated %s neighbour", async (pair) => {
+    const fn = { name: CANDIDATE_FUNCTION, sig: "p_task_id uuid", nargs: 1, ndefaults: 0,
+      argnames: ["p_task_id"], argtypes: ["uuid"] };
+    const sql = callSql(fn, "own", {}, { b28__task: task }, { probe: candidateProbe });
+    const read = async (key) => {
+      await as(key);
+      const { rows: [{ v }] } = await db.query(sql);
+      await owner();
+      const members = v[0][CANDIDATE_FUNCTION].members;
+      expect(members.length).toBeLessThan(500);
+      return { output: v, members };
+    };
+    const map = (output) => new Map([[`${pair}|unitSteward|function:${CANDIDATE_SIGNATURE}|own`, observe({ value: output })]]);
+    const base = await read("unitSteward");
+    expect(keys(base.members)).toEqual(["own", "unitSteward"]);
+    const wide = await read("wide");
+    expect(keys(wide.members)).toEqual(people.filter((key) => key !== "foreign").sort());
+    const neighbour = randomUUID();
+    const neighbourName = `Fictional extra ${pair} member`;
+    const neighbourChapter = { unit: chapter, chapter: f.secondChapter, org: foreignChapter }[pair];
+    const neighbourOrg = pair === "org" ? f.foreignOrg : f.org;
+
+    await db.query("savepoint checkoff_neighbour");
+    let withNeighbour;
+    try {
+      await db.query("insert into auth.users(id,email) values($1,$2)", [neighbour, `${neighbour}@example.invalid`]);
+      await db.query("update public.member_profiles set chapter_id=$2,full_name=$3 where id=$1", [neighbour, neighbourChapter, neighbourName]);
+      await db.query("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')", [neighbourOrg, neighbour]);
+      await db.query("insert into public.member_chapter_memberships(chapter_id,user_id,status) values($1,$2,'active')", [neighbourChapter, neighbour]);
+      if (pair === "unit") {
+        await db.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values($1,$2,$3)", [f.unitB, chapter, neighbour]);
+      }
+      withNeighbour = await read("unitSteward");
+      const broad = await read("wide");
+      if (pair === "unit") {
+        expect(broad.members).toContainEqual({ id: neighbour, name: neighbourName, steward: false });
+        expect(broad.members.filter(({ id }) => id !== neighbour)).toEqual(wide.members);
+      } else {
+        expect(broad.output).toEqual(wide.output);
+      }
+    } finally {
+      await db.query("rollback to savepoint checkoff_neighbour");
+      await db.query("release savepoint checkoff_neighbour");
+    }
+    const control = await read("unitSteward");
+    const compared = compareWorlds({ base: map(base.output), withNeighbour: map(withNeighbour.output), control: map(control.output) });
+    for (const key of ["diffs", "unstable", "inconclusive", "truncated", "notProven"]) expect(compared[key]).toEqual([]);
+    expect((await read("wide")).output).toEqual(wide.output);
   });
 
   it.each(["wide", "coordinator", "advisor", "chapterAdmin", "admin", "vp"])("preserves %s's exact predecessor answer", async (key) => {
@@ -656,7 +775,7 @@ live("check-off candidates with real caller scopes on an owned disposable databa
     }
   });
 
-  // #9454 round 1: the creator and the scalar helper once shared an omission,
+  // #9454: the creator and the scalar helper once shared an omission,
   // so every pair is also compared with the canonical set itself:
   // private.staff_visible_member_ids for the actor (claims only, owner role),
   // the set the actor's own getter filters by, plus self.
@@ -712,7 +831,7 @@ live("check-off candidates with real caller scopes on an owned disposable databa
             await db.query("select public.set_chapter_access_member($1,$2,null,$3,true)", [chapter, f.own, committee]);
             await db.query("select public.set_member_access_role($1,$2,'coordinator',true,null,$3)", [actor, chapter, committee]);
           } else if (variant === "carry-over in another chapter") {
-            // r1s1/r2s1: unit A in the task chapter plus a migrated carry-over
+            // Unit A in the task chapter plus a migrated carry-over
             // steward grant in a second chapter of the same organization, where
             // "other" (unit B, task chapter selected) is also an active member.
             await owner();
@@ -723,7 +842,7 @@ live("check-off candidates with real caller scopes on an owned disposable databa
               .toEqual([{ legacy_chapter_coverage: true }]);
             expect(await canonicalVisible(actorKey, f.other)).toBe(true);
           } else if (variant === "role in another chapter") {
-            // r1s2: a chapter-wide coordinator grant in secondary's selected chapter.
+            // A chapter-wide coordinator grant in secondary's selected chapter.
             await owner();
             await db.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [actor, secondChapter]);
             await db.query("insert into public.member_roles(user_id,role,chapter_id) values($1,'coordinator',$2)", [actor, secondChapter]);
@@ -864,7 +983,7 @@ live("check-off candidates with real caller scopes on an owned disposable databa
       const target = await newTask();
       await assignedList("manual", [f.secondary], [f.unitSteward], { [f.secondary]: f.unitSteward }, target);
       expect(listedKeys(await getList("unitSteward", target))).toEqual(["secondary"]);
-      // r1s2: the builder offers the same member the creator accepts.
+      // The builder offers the same member the creator accepts.
       expect(keys(await candidates("unitSteward"))).toContain("secondary");
     } finally {
       await owner(); await db.query("rollback to savepoint other_chapter_authority"); await db.query("release savepoint other_chapter_authority");

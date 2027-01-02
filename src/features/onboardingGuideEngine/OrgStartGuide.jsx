@@ -15,17 +15,19 @@ import { newlyDoneMilestones } from "./orgStart.js";
 import { OrgStartGuideCard } from "./OrgStartGuideCard.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const ROLE_KEYS = { admin: "guideEngine.role.admin", vp: "guideEngine.role.vpOrg", coordinator: "guideEngine.role.coordinator", advisor: "guideEngine.role.advisor", steward: "guideEngine.role.steward" };
 
 function Announcer({ text }) {
   const [said, setSaid] = useState("");
   useEffect(() => {
-    if (!text) return undefined;
+    if (!text) { setSaid(""); return undefined; }
     const timer = window.setTimeout(() => setSaid(text), 50);
     return () => window.clearTimeout(timer);
   }, [text]);
-  return <span className="sr-only" role="status" aria-live="polite">{said}</span>;
+  // A div: Orca drops the second of two changes within 0.1 s, except in a live div.
+  return <SpokenMessage as="div" className="sr-only">{said}</SpokenMessage>;
 }
 
 function StateLabel({ milestone, r }) {
@@ -34,11 +36,14 @@ function StateLabel({ milestone, r }) {
   return <span className={`org-start__state${milestone.state === "next" ? " org-start__state--next" : ""}`}>{r({ key: milestone.state === "next" ? "guideEngine.orgPage.state.next" : "guideEngine.orgPage.state.notYet" })}</span>;
 }
 
-function ContactsForm({ view, onSave, r }) {
+// `say` hands a result to the one Announcer: a saved step can finish a milestone
+// in the same moment, and Orca may say only one of two lines.
+function ContactsForm({ view, onSave, say, r }) {
   const id = useId();
   const [backup, setBackup] = useState(view.contacts.backupUserId ?? "");
   const [spokes, setSpokes] = useState(() => new Set(view.contacts.spokespersonUserIds));
-  const [status, setStatus] = useState("");
+  const [status, setShownStatus] = useState("");
+  const setStatus = (text) => { setShownStatus(text); say(text); };
   const [busy, setBusy] = useState(false);
   // Record 8435: the contacts save is locked synchronously, before busy commits.
   const busyWriteRef = useRef(new Set());
@@ -82,14 +87,15 @@ function ContactsForm({ view, onSave, r }) {
         ))}
       </fieldset>
       <BusyButton type="submit" className="member-guide-card__primary" pending={busy}>{r({ key: "guideEngine.setup.save" })}</BusyButton>
-      <p className="org-start__status" role="status">{status}</p>
+      <p className="org-start__status">{status}</p>
     </form>
   );
 }
 
-function Milestone({ milestone, view, open, onToggle, onOpen, onReviewSwitches, onSaveContacts, r }) {
+function Milestone({ milestone, view, open, onToggle, onOpen, onReviewSwitches, onSaveContacts, say, r }) {
   const id = useId();
-  const [reviewStatus, setReviewStatus] = useState("");
+  const [reviewStatus, setShownReview] = useState("");
+  const setReviewStatus = (text) => { setShownReview(text); say(text); };
   const title = r(milestone.title);
   const switchesOpen = milestone.checks.some((check) => check.id === "switchesReviewed" && !check.done);
   return (
@@ -123,12 +129,13 @@ function Milestone({ milestone, view, open, onToggle, onOpen, onReviewSwitches, 
             {milestone.open && <button type="button" className="member-guide-card__primary" onClick={() => onOpen(milestone.open)}>{r(milestone.open.label)}</button>}
             {switchesOpen && view.canReviewSwitches && (
               <button type="button" className="member-guide-card__quiet" onClick={async () => {
+                say("");
                 try { await onReviewSwitches(); setReviewStatus(r({ key: "guideEngine.setup.switchesReviewed" })); } catch { setReviewStatus(r({ key: "guideEngine.orgPage.contacts.failed" })); }
               }}>{r({ key: "guideEngine.setup.switchesSave" })}</button>
             )}
           </div>
-          {reviewStatus && <p className="org-start__status" role="status">{reviewStatus}</p>}
-          {milestone.id === "backups" && view.canNameContacts && <ContactsForm view={view} onSave={onSaveContacts} r={r} />}
+          {reviewStatus && <p className="org-start__status">{reviewStatus}</p>}
+          {milestone.id === "backups" && view.canNameContacts && <ContactsForm view={view} onSave={onSaveContacts} say={say} r={r} />}
         </div>
       )}
     </li>
@@ -146,10 +153,15 @@ export function OrgStartGuide({ guide, onOpen, onReviewSwitches, onSaveContacts,
   const [expanded, setExpanded] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [announcement, setAnnouncement] = useState("");
+  const [result, setResult] = useState("");
+  const saidAt = useRef(0);
+  const say = (text) => { saidAt.current = Date.now(); setResult(text); if (!text) setAnnouncement(""); };
   const previous = useRef(null);
   useEffect(() => {
     const done = newlyDoneMilestones(previous.current, view);
     if (done.length) {
+      // A milestone that finishes later, by itself, is not said with an old result.
+      if (Date.now() - saidAt.current > 2000) setResult("");
       setAnnouncement(done.map((milestone) => renderGuideCopy(lang, { key: "guideEngine.announce.milestone", params: { n: milestone.number, title: milestone.title } }, t)).join(" "));
       // A milestone the server just reported done: a small burst
       // (REQ-UG-MILESTONE-CONFETTI-CELEBRATIONS-20261102).
@@ -203,6 +215,7 @@ export function OrgStartGuide({ guide, onOpen, onReviewSwitches, onSaveContacts,
                 onOpen={onOpen}
                 onReviewSwitches={onReviewSwitches}
                 onSaveContacts={onSaveContacts}
+                say={say}
                 r={r}
               />
             ))}
@@ -227,7 +240,7 @@ export function OrgStartGuide({ guide, onOpen, onReviewSwitches, onSaveContacts,
           </aside>
         </div>
       )}
-      <Announcer text={live ? r(view.title) : announcement} />
+      <Announcer text={live ? r(view.title) : [result, announcement].filter(Boolean).join(" ")} />
     </OrgStartGuideCard>
   );
 }

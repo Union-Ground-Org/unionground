@@ -1,0 +1,223 @@
+{
+  "note": "#8359 area D (messages, channels and notices). Each probe gives the arguments a permitted persona needs to get past the function's checks, so the sweep reaches its body and compares the neighbour variants.",
+  "functions": {
+    "authorize_analytics_usage_digest_ai(p_selected_hat text, p_digest_id uuid)": {
+      "reason": "Organization staff wearing the administrator hat ask to word their organization's stored weekly usage digest, which has data and may take Compass wording.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_digest_id": "@b8359d__usageDigest"
+      }
+    },
+    "create_channel_here_reminder(p_space_id uuid, p_remind_at timestamp with time zone, p_note text)": {
+      "reason": "Chapter staff remind the staff of a chapter channel they read, four days from now.",
+      "arguments": {
+        "p_space_id": "@chapter_spaces",
+        "p_remind_at": "@private_controls__remind_at",
+        "p_note": "Fictional area D channel reminder"
+      }
+    },
+    "edit_member_message(p_message_id uuid, p_body text)": {
+      "reason": "A member edits the latest message they sent in their conversation with their steward, inside the edit window.",
+      "arguments": {
+        "p_message_id": "@b8359d__editableMessage",
+        "p_body": "Fictional area D edited message"
+      }
+    },
+    "hide_organization_platform_announcement(p_id uuid)": {
+      "reason": "An organization administrator hides a platform update in their own organization's followed feed.",
+      "arguments": {
+        "p_id": "@b8359d__platformPost"
+      }
+    },
+    "persist_compass_message_briefing(p_source_kind text, p_target_id uuid, p_summary text, p_action_items jsonb, p_source_revision text)": {
+      "reason": "A member saves a Compass briefing of their own conversation with their steward, opened in their organization, at the conversation's current revision.",
+      "arguments": {
+        "p_source_kind": "private",
+        "p_target_id": "@b8359d__briefingConversation",
+        "p_summary": "Fictional area D briefing summary",
+        "p_action_items": "[]",
+        "p_source_revision": "@b8359d__briefingRevision"
+      }
+    },
+    "platform_announcement_request(p_organization_id uuid, p_action text, p_args jsonb)": {
+      "reason": "An organization administrator reads their own organization's platform update follow settings through the request entry point.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_action": "get_platform_announcement_follow_settings",
+        "p_args": "{}"
+      }
+    },
+    "publish_chapter_office_notice(p_chapter text, p_title text, p_body text, p_locale text, p_unit uuid, p_committee uuid, p_idempotency_key uuid)": {
+      "reason": "Whoever may publish a notice to their own whole chapter retries a chapter notice under the operation key of a first try that stored its receipt, and gets that try's notice back.",
+      "arguments": {
+        "p_chapter": "$chapterId",
+        "p_title": "Fictional area D notice",
+        "p_body": "Fictional area D notice body",
+        "p_locale": "en",
+        "p_unit": null,
+        "p_committee": null,
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000241"
+      }
+    },
+    "publish_member_broadcast(p_title text, p_body text, p_locale text, p_audience_scope text, p_idempotency_key uuid)": {
+      "reason": "Whoever may publish a notice to their own whole chapter retries a chapter notice under the operation key of a first try that stored its receipt, and gets that try's notice back.",
+      "arguments": {
+        "p_title": "Fictional area D notice",
+        "p_body": "Fictional area D notice body",
+        "p_locale": "en",
+        "p_audience_scope": "chapter",
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000241"
+      }
+    },
+    "queue_due_welcome_messages(p_idempotency_key uuid)": {
+      "reason": "An organization administrator queues their organization's due welcome messages (one enrollment is due) under a new operation key.",
+      "arguments": {
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000201"
+      }
+    },
+    "queue_dues_reminder(p_obligation_id uuid, p_channel text, p_idempotency_key text, p_selected_hat text)": {
+      "reason": "An organization administrator with the selected dues financial identity queues an in-app reminder for an obligation of their organization.",
+      "arguments": {
+        "p_obligation_id": "@b8359d__obligation",
+        "p_channel": "in_app",
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000391",
+        "p_selected_hat": "admin"
+      }
+    },
+    "reply_member_qa_follow_up(p_question_id uuid, p_body text, p_idempotency_key uuid)": {
+      "reason": "The author of a chapter Q&A question retries the follow-up they already sent under the same operation key, and gets the question back.",
+      "arguments": {
+        "p_question_id": "@b8359d__followUpQuestion",
+        "p_body": "Fictional area D follow-up",
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000212"
+      }
+    },
+    "reply_member_qa_official(p_question_id uuid, p_body text, p_idempotency_key uuid)": {
+      "reason": "A chapter officer retries the official reply the chapter steward already sent to a chapter Q&A question under the same operation key, and gets the question back.",
+      "arguments": {
+        "p_question_id": "@b8359d__question",
+        "p_body": "Fictional area D official reply",
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000211"
+      }
+    },
+    "reply_to_member_message(p_source_kind text, p_message_id uuid, p_body text)": {
+      "reason": "A member replies to a message in their own conversation with their steward.",
+      "arguments": {
+        "p_source_kind": "private",
+        "p_message_id": "@member_messages",
+        "p_body": "Fictional area D reply"
+      }
+    },
+    "resolve_announcement_draft(p_draft_id uuid, p_state text)": {
+      "reason": "A chapter steward dismisses an announcement draft of their own chapter.",
+      "arguments": {
+        "p_draft_id": "@b8359d__draft",
+        "p_state": "dismissed"
+      }
+    },
+    "save_analytics_usage_digest_ai(p_selected_hat text, p_digest_id uuid, p_summary text, p_highlights text[], p_caution text, p_model text)": {
+      "reason": "Organization staff wearing the administrator hat save Compass wording for their organization's stored weekly usage digest.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_digest_id": "@b8359d__usageDigest",
+        "p_summary": "Fictional area D usage summary for the proof.",
+        "p_highlights": [
+          "Fictional highlight"
+        ],
+        "p_caution": "Fictional caution",
+        "p_model": "fictional-model"
+      }
+    },
+    "save_connected_workflow_reminder(p_kind text, p_id text, p_remind_at timestamp with time zone, p_note text, p_chapter_id text, p_organization_id uuid)": {
+      "reason": "A chapter member sets a reminder on a live task of their own chapter, four days from now.",
+      "arguments": {
+        "p_kind": "task",
+        "p_id": "@chapter_tasks",
+        "p_remind_at": "@private_controls__remind_at",
+        "p_note": "Fictional area D task reminder",
+        "p_chapter_id": null,
+        "p_organization_id": null
+      }
+    },
+    "save_issue_intelligence_digest_ai(p_selected_hat text, p_digest_id uuid, p_summary text, p_recommendations text[], p_caution text, p_model text)": {
+      "reason": "Organization staff wearing the administrator hat save a Compass summary for their organization's stored weekly issue digest, with its held summary switch released for the call.",
+      "arguments": {
+        "p_selected_hat": "admin",
+        "p_digest_id": "@b8359d__issueDigest",
+        "p_summary": "Fictional area D digest summary for the proof.",
+        "p_recommendations": [
+          "Fictional next step"
+        ],
+        "p_caution": "Fictional caution",
+        "p_model": "fictional-model"
+      },
+      "release": "features.intelligence.weekly_digest_ai"
+    },
+    "schedule_member_message(p_conversation_id uuid, p_body text, p_scheduled_for timestamp with time zone)": {
+      "reason": "A member schedules a message in their own conversation with their steward, four days from now.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_body": "Fictional area D scheduled message",
+        "p_scheduled_for": "@private_controls__remind_at"
+      }
+    },
+    "send_member_message(p_conversation_id uuid, p_body text)": {
+      "reason": "A member sends a message in their own conversation with their chapter's stewards.",
+      "arguments": {
+        "p_conversation_id": "@member_conversations",
+        "p_body": "Fictional area D message"
+      }
+    },
+    "send_member_onboarding_reminder(p_plan_id uuid, p_idempotency_key uuid)": {
+      "reason": "Organization staff remind a member of their organization whose onboarding has stalled.",
+      "arguments": {
+        "p_plan_id": "@b8359d__stalledPlan",
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000221"
+      }
+    },
+    "send_reward_peer_message(p_conversation_id uuid, p_body text)": {
+      "reason": "A member sends a message in an open one-to-one conversation they take part in.",
+      "arguments": {
+        "p_conversation_id": "@b8359d__officerConversation",
+        "p_body": "Fictional area D peer message"
+      }
+    },
+    "send_reward_peer_message(p_conversation_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "A member retries the message they already sent in an open one-to-one conversation under the same operation key, and gets it back.",
+      "arguments": {
+        "p_conversation_id": "@b8359d__officerConversation",
+        "p_body": "Fictional area D sent peer message",
+        "p_operation_id": "b8359d00-0000-4000-8000-000000000231"
+      }
+    },
+    "set_platform_announcement_follow(p_enabled boolean, p_expected_generation bigint, p_consent_version text)": {
+      "reason": "An organization administrator stops their organization's active follow of the platform's updates.",
+      "arguments": {
+        "p_enabled": false,
+        "p_expected_generation": 1,
+        "p_consent_version": null
+      }
+    },
+    "start_member_conversation(p_body text)": {
+      "reason": "A chapter member with no direct conversation yet starts one with their chapter's stewards.",
+      "arguments": {
+        "p_body": "Fictional area D first message"
+      }
+    },
+    "start_officer_conversation(p_officer_user_id uuid, p_body text)": {
+      "reason": "A chapter member messages their organization's administrator, an officer they may contact.",
+      "arguments": {
+        "p_officer_user_id": "@b8359d__officer",
+        "p_body": "Fictional area D officer message"
+      }
+    },
+    "start_officer_conversation(p_officer_user_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "A chapter member retries the first message they already sent their organization's administrator under the same operation key, and gets it back.",
+      "arguments": {
+        "p_officer_user_id": "@b8359d__officer",
+        "p_body": "Fictional area D sent officer message",
+        "p_operation_id": "b8359d00-0000-4000-8000-000000000232"
+      }
+    }
+  }
+}

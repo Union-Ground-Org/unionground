@@ -7,8 +7,7 @@ import { engagementApi } from "../src/features/engagement/api.js";
 // BUG-UG-WEB-ENGAGEMENT-CHANNEL-CARDS-OMIT-CHAPTER-20261002.
 //
 // Every chapter has the same four spaces, so the Channels tab drew about 80
-// identical settings cards and staff could not tell which chapter a control
-// changes. The snapshot now names each space's chapter: the cards are grouped
+// identical cards and staff could not tell the chapters apart. The snapshot now names each space's chapter: the cards are grouped
 // by chapter and every card names its chapter.
 
 const client = {};
@@ -23,8 +22,8 @@ const space = (chapterId, chapterName, name, index) => ({
 });
 const NAMES = ["Actions & turnout", "Contract talk", "General", "Organizing"];
 const channels = [
-  ...NAMES.map((name, index) => space("worcester", "Harborview Care United", name, index)),
-  ...NAMES.map((name, index) => space("boston", "Boston DMH", name, index)),
+  ...NAMES.map((name, index) => space("harborview", "Harborview Care United", name, index)),
+  ...NAMES.map((name, index) => space("boston", "Eastgate Dispatch", name, index)),
 ];
 
 async function renderChannels(snapshotChannels, lang = "en") {
@@ -36,43 +35,47 @@ async function renderChannels(snapshotChannels, lang = "en") {
 
 beforeEach(() => {
   vi.spyOn(engagementApi, "loadOrganizationSwitches").mockResolvedValue({ switches: {} });
-  vi.spyOn(engagementApi, "setChannelControls").mockResolvedValue({});
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("engagement channel cards name their chapter", () => {
+  it.each(["en", "es"])("uses distinct package week and poll icons in %s", async (lang) => {
+    await renderChannels([], lang);
+    const tabs = document.querySelector(".eng-tabs");
+    const weekly = within(tabs).getByRole("button", { name: lang === "es" ? "Preguntas semanales" : "Weekly pool" });
+    const polls = within(tabs).getByRole("button", { name: lang === "es" ? "Votaciones en vivo" : "Live polls" });
+    expect(weekly.querySelector('[data-rail-icon="week"]')).not.toBeNull();
+    expect(polls.querySelector('[data-rail-icon="poll"]')).not.toBeNull();
+    expect(new Set([...tabs.querySelectorAll("svg")].map((icon) => icon.innerHTML)).size).toBe(6);
+  });
   it("labels two same-named spaces with their chapters so they are distinguishable", async () => {
     await renderChannels(channels);
-    const worcester = screen.getByRole("article", { name: "Actions & turnout, Harborview Care United" });
-    const boston = screen.getByRole("article", { name: "Actions & turnout, Boston DMH" });
-    expect(worcester).not.toBe(boston);
-    expect(within(worcester).getByText("Campaign: Harborview Care United")).toBeInTheDocument();
-    expect(within(boston).getByText("Campaign: Boston DMH")).toBeInTheDocument();
+    const harborview = screen.getByRole("article", { name: "Actions & turnout, Harborview Care United" });
+    const boston = screen.getByRole("article", { name: "Actions & turnout, Eastgate Dispatch" });
+    expect(harborview).not.toBe(boston);
+    expect(within(harborview).getByText("Campaign: Harborview Care United")).toBeInTheDocument();
+    expect(within(boston).getByText("Campaign: Eastgate Dispatch")).toBeInTheDocument();
     expect(screen.getAllByRole("article", { name: /^Actions & turnout, / })).toHaveLength(2);
   });
 
   it("groups the cards by chapter, the first group open and the rest collapsed", async () => {
     await renderChannels(channels);
     const groups = [...document.querySelectorAll("details.eng-channel-group")];
-    expect(groups.map((group) => group.querySelector("summary").textContent)).toEqual(["Harborview Care United (4)", "Boston DMH (4)"]);
+    expect(groups.map((group) => group.querySelector("summary").getAttribute("aria-label"))).toEqual(["Harborview Care United (4)", "Eastgate Dispatch (4)"]);
+    for (const group of groups) {
+      const header = group.querySelector("summary");
+      expect(within(header).getByText("4")).toHaveClass("sg-chip");
+      expect(header.lastElementChild).toHaveAttribute("data-rail-icon", "chev-right");
+    }
     expect(groups.map((group) => group.open)).toEqual([true, false]);
-    for (const [group, chapter] of [[groups[0], "Harborview Care United"], [groups[1], "Boston DMH"]]) {
+    for (const [group, chapter] of [[groups[0], "Harborview Care United"], [groups[1], "Eastgate Dispatch"]]) {
       const cards = within(group).getAllByRole("article");
       expect(cards).toHaveLength(4);
       expect(cards.every((card) => card.getAttribute("aria-label").endsWith(`, ${chapter}`))).toBe(true);
     }
-    expect(screen.getByRole("article", { name: "General, Boston DMH" })).not.toBeVisible();
-    fireEvent.click(within(groups[1]).getByText("Boston DMH (4)"));
-    expect(screen.getByRole("article", { name: "General, Boston DMH" })).toBeVisible();
-  });
-
-  it("changes the control of the chapter whose card was used", async () => {
-    await renderChannels(channels);
-    const boston = screen.getByRole("article", { name: "Actions & turnout, Boston DMH" });
-    fireEvent.change(within(boston).getByLabelText("Posting"), { target: { value: "staff_only" } });
-    await waitFor(() => expect(engagementApi.setChannelControls).toHaveBeenCalledTimes(1));
-    expect(engagementApi.setChannelControls.mock.calls[0][1]).toBe("boston-0");
-    expect(engagementApi.setChannelControls.mock.calls[0][2].postingMode).toBe("staff_only");
+    expect(screen.getByRole("article", { name: "General, Eastgate Dispatch" })).not.toBeVisible();
+    fireEvent.click(groups[1].querySelector("summary"));
+    expect(screen.getByRole("article", { name: "General, Eastgate Dispatch" })).toBeVisible();
   });
 
   it("keeps the flat list for a snapshot that carries no chapter", async () => {
@@ -84,7 +87,7 @@ describe("engagement channel cards name their chapter", () => {
 
   it("names the chapter in Spanish", async () => {
     await renderChannels(channels, "es");
-    expect(screen.getByRole("article", { name: "General, Boston DMH" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "General, Eastgate Dispatch" })).toBeInTheDocument();
     expect(screen.getAllByText("Campaña: Harborview Care United")).toHaveLength(4);
   });
 });

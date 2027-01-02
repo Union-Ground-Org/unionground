@@ -10,6 +10,6 @@ afterEach(resetIngestBackend);
 it("does not begin an authorization or privileged read after its operation budget expires", async () => {
   const calls = installIngestBackend();
   vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(49_600);
-  expect(await ingest()).toMatchObject({ statusCode: 403, body: { error: "not authorized" } });
+  expect(await ingest()).toMatchObject({ statusCode: 503, body: { error: "knowledge ingestion is unavailable right now; try again later" } });
   expect(calls).toEqual([]);
 });

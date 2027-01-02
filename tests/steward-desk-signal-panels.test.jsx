@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StewardView } from "../src/views/StewardView.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 // The steward desk mounts its issue-signal and case-signal panels only when
 // App hands them a client; both arms are pinned here, beside the dated-note
@@ -25,6 +26,42 @@ function api(extra = {}) {
 }
 
 describe("committee worker desk signal panels and deadline list", () => {
+  it.each([
+    ["en", "That issue is outside the loaded issue list.", "Open issue GR-A"],
+    ["es", "Ese asunto está fuera de los asuntos cargados.", "Abrir asunto GR-A"],
+  ])("explains unavailable case actions beside both %s signal rows", async (lang, explanation, openName) => {
+    const target = { id: "case-a", subjectUserId: "member-a", memberName: "Case member", reference: "GR-A", title: "A loaded case", status: "active", step: "Intake", updates: [] };
+    const accessActor = { userId: "steward-a" };
+    const recordAccess = vi.fn().mockResolvedValue({ ok: true });
+    const rpc = vi.fn(async (name) => ({ error: null, data: name === "get_case_queue_next_actions"
+      ? { enabled: true, items: [
+        { id: "loaded", kind: "missing_owner", caseId: target.id, reference: target.reference },
+        { id: "missing", kind: "missing_owner", caseId: "missing-case", reference: "GR-MISSING" },
+      ] }
+      : { enabled: true, members: [{ memberId: "member-b", memberName: "Outside member", caseId: "missing-case", reasons: ["open_case"] }] } }));
+    render(<LanguageProvider lang={lang}>
+      <StewardView data={{ member: {} }} accessActor={accessActor} api={api({ loadDesk: vi.fn().mockResolvedValue({ ...desk, caseload: [target] }), recordAccess })}
+        onNotice={vi.fn()} caseSignals={{ client: { rpc }, scopeKey: "signal-cases" }} />
+    </LanguageProvider>);
+
+    const next = within(await screen.findByTestId("next-actions-panel"));
+    const openButton = await next.findByRole("button", { name: openName });
+    const rows = [
+      next.getByText(/GR-MISSING/).closest("li"),
+      (await within(await screen.findByTestId("attention-panel")).findByText("Outside member")).closest("li"),
+    ];
+    for (const row of rows) {
+      expect.soft(within(row).queryByText(explanation)).toBeVisible();
+      expect.soft(within(row).queryByRole("button")).not.toBeInTheDocument();
+    }
+    expect(recordAccess).not.toHaveBeenCalled();
+    fireEvent.click(openButton);
+    expect(await screen.findByRole("dialog", { name: "GR-A — A loaded case" })).toBeVisible();
+    expect(recordAccess).toHaveBeenCalledExactlyOnceWith(accessActor, {
+      subjectUserId: "member-a", action: "viewed_case", entityType: "case", entityId: target.id,
+    });
+  });
+
   it("mounts the issue and issue signal panels when their clients are present", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: { enabled: false, digests: [], signals: [] }, error: null });
     render(<StewardView data={{ member: { initials: "SO" } }} api={api()} onNotice={() => {}}
@@ -72,7 +109,7 @@ describe("committee worker desk signal panels and deadline list", () => {
     const deadlineReads = listCaseDeadlines.mock.calls.length;
     fireEvent.change(within(dialog).getByLabelText("Note"), { target: { value: "Called HR" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save note" }));
-    await waitFor(() => expect(addStewardCaseNote).toHaveBeenCalledWith("case-1", "Called HR", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)));
+    await waitFor(() => expect(addStewardCaseNote).toHaveBeenCalledWith("case-1", "Called HR", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), expect.any(String)));
     await waitFor(() => expect(loadCaseHistory.mock.calls.length).toBeGreaterThan(historyReads));
     await waitFor(() => expect(listCaseDeadlines.mock.calls.length).toBeGreaterThan(deadlineReads));
   });

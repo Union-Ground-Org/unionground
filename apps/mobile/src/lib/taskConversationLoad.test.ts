@@ -147,7 +147,7 @@ describe('task conversation access', () => {
   it('the screen draws one refusal state for every failure', () => {
     const screen = readFileSync(fileURLToPath(new URL('../../app/task-conversation/[id].tsx', import.meta.url)), 'utf8');
     expect(screen).toContain('loadTaskConversation(taskConversationSource(), { taskID, messageID, userID, limit })');
-    expect(screen.match(/<StateMessage title="Conversation unavailable"/g)).toHaveLength(1);
+    expect(screen.match(/<StateMessage title=\{t\('Conversation unavailable'\)\}/g)).toHaveLength(1);
     // #8769: only a refusal or a failed first load clears the conversation;
     // conversationRefresh.screen.test.tsx executes the screen.
     expect(screen).toContain('if (isTaskConversationRefusal(reason) || !loaded) { loaded = false; setMessages(null); setCanReply(false); setStale(false); setError(true); } else setStale(true);');
@@ -170,7 +170,7 @@ describe('task conversation access', () => {
       await reason(loadTaskConversation(failing({ message: async () => ({ data: null, error: new Error('fetch failed') }) }), { taskID, messageID: 'a1', userID: member, limit: 50 })),
     ];
     for (const error of failures) expect(isTaskConversationRefusal(error)).toBe(false);
-    // Review P1-1 on #8798: a permission error or a refused session is a refusal.
+    // #8798: a permission error or a refused session is a refusal.
     const refusedReads = [
       await reason(loadTaskConversation(failing({ context: async () => { throw Object.assign(new Error('not_authorized'), { code: 'not_authorized', sqlState: '42501' }); } }), { taskID, userID: member, limit: 50 })),
       await reason(loadTaskConversation(failing({ messages: async () => ({ data: null, error: { code: '42501', message: 'permission denied' } }) }), { taskID, userID: member, limit: 50 })),

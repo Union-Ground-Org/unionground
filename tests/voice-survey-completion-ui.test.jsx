@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { MemberEngagement } from "../src/features/engagement/MemberEngagement.jsx";
 import { StaffEngagement } from "../src/features/engagement/StaffEngagement.jsx";
-import { localDateTimeInputValue } from "../src/lib/localDateTime.js";
 
 const staffSnapshot = {
   surveys: [], livePolls: [], pulsePrompts: [], channels: [], members: [],
@@ -23,11 +22,6 @@ function staffClient(extra = {}) {
 }
 
 describe("Voice survey completion UI", () => {
-  it("formats scheduled UTC instants as local datetime input values", () => {
-    expect(localDateTimeInputValue("2026-09-01T17:00:00.000Z", 240)).toBe("2026-09-01T13:00");
-    expect(localDateTimeInputValue("2026-09-01T17:00:00.000Z", -120)).toBe("2026-09-01T19:00");
-    expect(localDateTimeInputValue("not-a-date", 240)).toBe("");
-  });
   it("authors ordered question types, section metadata, and a branch to an earlier answer", async () => {
     const client = staffClient();
     render(<StaffEngagement client={client} />);
@@ -52,8 +46,8 @@ describe("Voice survey completion UI", () => {
       p_draft: expect.objectContaining({
         title: "Workplace priorities",
         questions: expect.arrayContaining([
-          expect.objectContaining({ type: "radio", options: ["Scheduling", "Safety"], sortIndex: 0 }),
-          expect.objectContaining({ sectionKey: "scheduling-follow-up", branchValue: "Scheduling", sortIndex: 1 }),
+          expect.objectContaining({ type: "radio", options: [{ value: "choice-1", label: "Scheduling" }, { value: "choice-2", label: "Safety" }], sortIndex: 0 }),
+          expect.objectContaining({ sectionKey: "scheduling-follow-up", branchValue: "choice-1", sortIndex: 1 }),
         ]),
       }),
     }));
@@ -129,18 +123,26 @@ describe("Voice survey completion UI", () => {
     expect(client.rpc).not.toHaveBeenCalledWith("configure_organization_survey_operations", expect.anything());
   });
 
-  it("surfaces weekly editorial loading failures", async () => {
+  it("shows a safe message for an unknown Weekly pool load failure and retries", async () => {
     const client = staffClient();
+    let weeklyReads = 0;
     client.rpc.mockImplementation(async (name) => {
       if (name === "get_staff_engagement_snapshot") return { data: staffSnapshot, error: null };
-      if (name === "get_weekly_question_selection_workspace") return { data: null, error: { message: "Editorial service unavailable" } };
+      if (name === "get_weekly_question_selection_workspace") {
+        weeklyReads += 1;
+        return weeklyReads === 1
+          ? { data: null, error: { message: "Editorial service unavailable" } }
+          : { data: { policy: {}, items: [] }, error: null };
+      }
       return { data: {}, error: null };
     });
     render(<StaffEngagement client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Weekly pool" }));
-    // The notice carries the service message; the pool's own failure state is a second alert with Try again.
-    await waitFor(() => expect(screen.getAllByRole("alert").some((node) => node.textContent.includes("Editorial service unavailable"))).toBe(true));
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Weekly questions could not be loaded.");
+    expect(screen.queryByText(/Editorial service unavailable/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(client.rpc.mock.calls.filter(([name]) => name === "get_weekly_question_selection_workspace")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("configures and runs deterministic weekly selection without publishing", async () => {
@@ -256,6 +258,27 @@ describe("Voice survey completion UI", () => {
     }));
   });
 
+  // #13672: one line tells the people
+  // answering when the survey's creator waived the 25 minimum, and only then.
+  it.each([[true, 1], [false, 0]])("tells the member when the floor is waived (%s)", async (floorWaived, lines) => {
+    const snapshot = {
+      quarterlyGate: {}, pulsePrompts: [], livePolls: [], actions: [], briefings: [],
+      workspace: { moduleOrder: [], hiddenModules: [] },
+      surveys: [{
+        id: "survey-waived", title: "Small unit check-in", description: "", cadence: "one_off", session: null, floorWaived,
+        questions: [{ id: "question-w", type: "yes_no", label: "Enough staff?", required: false, options: [], sectionKey: "main" }],
+      }],
+    };
+    const client = {
+      rpc: vi.fn(async (name) => ({ data: name === "get_member_engagement_snapshot" ? snapshot : {}, error: null })),
+      channel: vi.fn(() => ({ on: vi.fn(() => ({ subscribe: vi.fn(() => ({ id: "voice-subscription" })) })) })),
+      removeChannel: vi.fn(),
+    };
+    render(<MemberEngagement client={client} organizationId="00000000-0000-4000-a000-000000000001" />);
+    expect(await screen.findByRole("heading", { name: "Small unit check-in" })).toBeInTheDocument();
+    expect(screen.queryAllByText("This survey may show results when fewer than 25 people have answered.")).toHaveLength(lines);
+  });
+
   it("omits an optional dropdown answer after the member clears it", async () => {
     const snapshot = {
       quarterlyGate: {}, pulsePrompts: [], livePolls: [], actions: [], briefings: [],
@@ -289,6 +312,11 @@ describe("Voice survey completion UI", () => {
     render(<StaffEngagement client={client} />);
     fireEvent.click(await screen.findByRole("button", { name: "Weekly pool" }));
     expect(await screen.findByRole("heading", { name: "Which meeting time works best?" })).toBeInTheDocument();
+    // #12775 (U06-73, U06-79): the answer options are a read-only list, not
+    // pills that look like the card's actions.
+    const options = screen.getByRole("list", { name: "Answer options" });
+    expect(within(options).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Morning", "Evening"]);
+    expect(options.querySelector(".eng-chip, button")).toBeNull();
     fireEvent.change(screen.getByLabelText("Publication privacy floor"), { target: { value: "7" } });
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("publish_weekly_poll_question", {

@@ -141,11 +141,13 @@ describe("case child-row restriction gate migration", () => {
       ["member_case_outcomes", "member_case_outcomes_select"],
     ]) {
       const entry = contract.policies.find((row) => row.table === table && row.name === name);
-      const coordinator = `(staff_can_see_user(user_id, 'coordinator'::text) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE (c.id = ${table}.case_id))))`;
+      // #15854: the coordinator of the case, not whoever may see the member.
+      const coordinator = `(private.coordinator_covers_case_id(case_id) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE (c.id = ${table}.case_id))))`;
       // Article updates retain this full coordinator restriction as one
       // branch, alongside the existing scoped staff editor predicate.
+      // #16131: that branch also asks who can open the case; the reason beside the change is typed.
       const expected = table === "coordinator_case_audit"
-        ? `(${coordinator} OR ((action = 'case_updated'::text) AND (before_value ? 'articles'::text) AND (after_value ? 'articles'::text) AND ((before_value -> 'articles'::text) IS DISTINCT FROM (after_value -> 'articles'::text)) AND (NOT ((before_value - 'articles'::text) IS DISTINCT FROM (after_value - 'articles'::text))) AND private.casework_staff_can_access(case_id)))`
+        ? `(${coordinator} OR ((action = 'case_updated'::text) AND (before_value ? 'articles'::text) AND (after_value ? 'articles'::text) AND ((before_value -> 'articles'::text) IS DISTINCT FROM (after_value -> 'articles'::text)) AND (NOT ((before_value - 'articles'::text) IS DISTINCT FROM (after_value - 'articles'::text))) AND private.casework_staff_can_access(case_id) AND private.case_words_open(case_id)))`
         : table === "member_case_outcomes"
           ? `(((user_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE ((c.id = member_case_outcomes.case_id) AND (c.user_id = ( SELECT auth.uid() AS uid)))))) OR ${coordinator})`
           : coordinator;
@@ -322,7 +324,7 @@ live("a restricted case's notes, attachments and bytes follow the case row", () 
       );
     }
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -394,9 +396,10 @@ live("a restricted case's notes, attachments and bytes follow the case row", () 
     expect(await bytes(id.owner, id.ownerSession, `${id.restrictedCase}/evidence.txt`)).toBe(true);
   });
 
-  it("leaves an organization advisor's unconditional casework audit read intact", async () => {
-    // advisor/admin/vp are a member_cases restriction bypass and hold no
-    // member_cases read of their own, so the split branch must not gate them.
+  it("gives an organization advisor the audit rows of a case it may see, never of a hidden restricted one", async () => {
+    // An Advisor holds no member_cases read of its own. Since #14655
+    // (restricted cases are counts only for an Advisor) its audit read keeps
+    // every unrestricted case's rows and loses a restricted case's.
     await client.query("reset role");
     await client.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,'{}')", [id.advisor, `${id.advisor}@example.invalid`]);
     await client.query("insert into auth.sessions(id,user_id,created_at,updated_at,aal) values($1,$2,now(),now(),'aal2')", [id.advisorSession, id.advisor]);
@@ -408,7 +411,8 @@ live("a restricted case's notes, attachments and bytes follow the case row", () 
 
     await act(id.advisor, id.advisorSession);
     expect(await cases()).toEqual([]);
-    expect(await caseworkEvents(id.restrictedCase)).toEqual(["restriction_changed"]);
+    expect(await caseworkEvents(id.restrictedCase)).toEqual([]);
+    expect(await caseworkEvents(id.openCase)).toEqual(["step_advanced"]);
   });
 
   it("leaves the assigned steward's own caseload intact", async () => {

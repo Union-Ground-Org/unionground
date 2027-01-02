@@ -2,7 +2,7 @@
 //
 // REQ-UG-OFFICER-BUDGET-AND-MEETING-AGENDA-20261006 (partial delivery)
 //
-// Owner decision, October 8, 2026 (question 8, option A): a meeting gets an
+// A meeting gets an
 // agenda field, minutes attach to the meeting, and the officer budget is held.
 // 20261008121000 adds member_events.agenda (staff only, no member column
 // grant), set_member_event_agenda, chapter_records.event_id and

@@ -1,7 +1,5 @@
 import { caseSignalsCatalogueSpanish } from "./locales/es/namespaces/caseSignals.js";
-// Case queue next actions and the steward attention queue
-// (REQ-UG-CASE-QUEUE-SIGNALS-AND-NEXT-ACTION-20261001,
-// REQ-UG-STEWARD-ATTENTION-TREND-20261001). Copy restored from the old
+// Case queue next actions and the steward attention queue. Copy restored from the old
 // lib/crm/next-action-digest.ts, workflow-queues.ts and lib/attention/*.
 import { lookup } from "./runtime.js";
 
@@ -14,7 +12,7 @@ export const caseSignalsCatalogue = {
     "caseSignals.openCaseFor": "Open issue {reference}",
     "caseSignals.caseFallback": "Issue",
     "caseSignals.memberFallback": "Worker",
-    "caseSignals.caseNotLoaded": "That issue is outside the loaded issue list. Find it in the issue list.",
+    "caseSignals.caseNotLoaded": "That issue is outside the loaded issue list.",
     "caseSignals.nextTitle": "What to do next",
     "caseSignals.nextIntro": "Deadlines, owner gaps, stale worker contact, missing evidence and weak issues across every issue you can open, most urgent first.",
     "caseSignals.nextSummary": "{total} next actions · {urgent}",
@@ -24,8 +22,12 @@ export const caseSignalsCatalogue = {
     "caseSignals.nextUrgent": "{count} urgent",
     "caseSignals.nextUrgent.one": "1 urgent",
     "caseSignals.nextEmpty": "Nothing needs action right now.",
-    "caseSignals.nextScopeOrganization": "This role covers the whole organization, so this list looks for next actions across all campaigns. The Active issues, Upcoming deadlines and Escalation funnel pages show the open campaign, and any issue from another campaign this role was granted.",
-    "caseSignals.caseOutsideChapterQueue": "That issue is not in the issue queue loaded for the open campaign. It may belong to another campaign of the organization, or come after the issues loaded here.",
+    "caseSignals.nextScopeOrganization": "This list looks for next actions on issues you can access across the organization. Active issues and Upcoming deadlines include issues from the campaigns covered by your issue queue, plus issues shared with you.",
+    "caseSignals.caseOutsideChapterQueue": "These issues are not among the issues loaded in the issue queue. They may come after the issues loaded here, or be issues the queue does not list for you.",
+    "caseSignals.nextOutside": "Not loaded in your issue queue",
+    "caseSignals.nextEmptyHere": "None of the actions below is for an issue loaded in your issue queue.",
+    "caseSignals.nextMore": "Show more ({count} remaining)",
+    "caseSignals.nextMoreOutside": "Show more from this list ({count} remaining)",
     "caseSignals.severity.critical": "Critical",
     "caseSignals.severity.high": "High",
     "caseSignals.severity.medium": "Medium",
@@ -40,9 +42,7 @@ export const caseSignalsCatalogue = {
     "caseSignals.title.missing_owner": "Issue {reference} needs an owner",
     "caseSignals.title.stale_contact": "{name} needs a contact update",
     "caseSignals.title.missing_evidence": "Issue {reference} has no evidence and is {due}",
-    // BUG-UG-WHAT-TO-DO-NEXT-OVERDUE-ITEMS-SAY-ACT-BEFORE-DEADLINE-20261110
-    // and BUG-UG-CASE-DEADLINE-MEMBER-AND-STAFF-READ-DIFFERENT-DATES-20261110:
-    // which deadline a dated item is about and its date, without "is due".
+    // Which deadline a dated item is about and its date, without "is due".
     // The member's My cases card and Home read the same wording.
     "caseSignals.title.deadline_named": "Issue {reference}: {deadline}",
     "caseSignals.title.missing_evidence_named": "Issue {reference} has no evidence: {deadline}",
@@ -57,6 +57,7 @@ export const caseSignalsCatalogue = {
     "caseSignals.deadline.today": "today",
     "caseSignals.deadline.inOne": "in 1 day",
     "caseSignals.deadline.inDays": "in {count} days",
+    "caseSignals.title.no_deadline": "Issue {reference} has no deadline recorded",
     "caseSignals.title.weak_strength": "Issue {reference} strength is {score}/100",
     "caseSignals.reason.deadline_risk": "Act before the deadline passes.",
     "caseSignals.reason.missing_owner": "Assign an owner before the next follow-up.",
@@ -72,6 +73,24 @@ export const caseSignalsCatalogue = {
     // step of src/lib/memberApi.js); a row without it is an upload that has
     // not finished and is shown on no screen, so it is not evidence.
     "caseSignals.deadlineNoEvidence": "This issue has no evidence yet.",
+    "caseSignals.caseChapter": "Campaign: {name}",
+    "caseSignals.reason.no_deadline": "A time limit may be running. Record its date on the issue, or say that none applies.",
+    "caseSignals.noDeadline.say": "No deadline applies",
+    "caseSignals.noDeadline.sayFor": "No deadline applies to issue {reference}",
+    "caseSignals.noDeadline.saving": "Saving…",
+    "caseSignals.noDeadline.checking": "Checking the issue…",
+    "caseSignals.noDeadline.waiting": "Waiting for the deadline decision…",
+    "caseSignals.noDeadline.unread": "We couldn’t check the deadline decision for issue {reference}. Nothing was sent. Check your connection and try again.",
+    "caseSignals.noDeadline.review": "Issue {reference} changed. Review its deadline before deciding.",
+    "caseSignals.noDeadline.saved": "Issue {reference} left this list: you said that no deadline applies.",
+    "caseSignals.noDeadline.undone": "Issue {reference} is on this list again.",
+    "caseSignals.noDeadline.saveConfirmed": "We saved your answer for issue {reference}: no deadline applies at this step.",
+    "caseSignals.noDeadline.undoConfirmed": "You took back your answer about the deadline for issue {reference}.",
+    "caseSignals.noDeadline.undo": "Undo",
+    "caseSignals.noDeadline.stands": "Somebody said that no deadline applies. The issue history says who and when.",
+    "caseSignals.noDeadline.takeBack": "A deadline does apply",
+    "caseSignals.noDeadline.changed": "Issue {reference} changed meanwhile, so nothing was saved. The list shows how it is now.",
+    "caseSignals.noDeadline.failed": "We couldn’t confirm the change for issue {reference}. Check the current step and deadline before trying again.",
     "caseSignals.reason.weak_strength": "Strengthen this issue before advancing a step.",
     "caseSignals.attention.title": "Workers who need attention",
     "caseSignals.attention.unavailable": "The attention queue could not be loaded.",

@@ -201,7 +201,7 @@ live("remind here and steward email routing on a disposable database", () => {
     await q("select set_config('request.jwt.claims', '', true)");
     await q("insert into public.chapter_space_members(space_id,user_id) values($1,$2),($1,$3)", [ID.spacePrivate, ID.stewardA, ID.memberA]);
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -276,6 +276,9 @@ live("remind here and steward email routing on a disposable database", () => {
         const rows = await hereNotices(ID[key]);
         expect(rows, key).toEqual([{ title: `Proof stewardA ${HERE_TITLE_SUFFIX}`, body: "Open Messages, then Reminders, to read it.", kind: "messages" }]);
       }
+      // #15601: nobody is signed in when it runs, and each notice still knows whom it names.
+      const named = (await q("select distinct s.account_id, s.title from private.member_notification_named_accounts s join public.member_notifications n on n.id = s.notification_id where n.title like $1", [`%${HERE_TITLE_SUFFIX}`])).rows;
+      expect(named).toEqual([{ account_id: ID.stewardA, title: `Deleted account ${HERE_TITLE_SUFFIX}` }]);
       // Not a member, not staff without the required two-step, not another tenant.
       for (const key of ["memberA", "memberTwo", "stewardNoFactor", "stewardB", "memberB"]) expect(await hereNotices(ID[key]), key).toEqual([]);
       // The note never left its row.
@@ -405,10 +408,10 @@ live("remind here and steward email routing on a disposable database", () => {
     let caseRestricted;
     let caseB;
     let sequence = 0;
-    const ingest = async (from, subject, text, chapter = CHAPTER_A, authenticated = true) => {
+    const ingest = async (from, subject, text, chapter = CHAPTER_A, authenticated = true, receivedAt = null) => {
       sequence += 1;
       const digest = (await q("select encode(extensions.digest($1, 'sha256'), 'hex') d", [`l8-proof-${sequence}-${randomUUID()}`])).rows[0].d;
-      const result = await asService(async () => (await q("select public.ingest_steward_email($1,$2,$3,$4,$5,now(),$6) r", [digest, chapter, from, subject, text, authenticated])).rows[0].r);
+      const result = await asService(async () => (await q("select public.ingest_steward_email($1,$2,$3,$4,$5,coalesce($6::timestamptz,now()),$7) r", [digest, chapter, from, subject, text, receivedAt, authenticated])).rows[0].r);
       const row = (await q("select * from public.steward_email_intakes where provider_message_digest=$1", [digest])).rows[0];
       return { result, row };
     };
@@ -515,6 +518,56 @@ live("remind here and steward email routing on a disposable database", () => {
       const { row: held } = await ingest(emailOf("memberA"), "Tip", "knowledge base idea");
       expect(held).toMatchObject({ status: "pending", knowledge_article_id: null, auto_route_hold: "sender_not_steward" });
     });
+
+    it.each([false, true])("dates new drafts at receipt in the intake chapter (group clocks released: %s)", async (released) => {
+      await q("savepoint receipt_dates");
+      try {
+        await setSwitch(ID.orgA, "features.messaging.steward_email_auto_route_knowledge", true);
+        // Only simulate the release answer for this tenant inside the fixture.
+        if (released) await q(`create or replace function private.group_time_zones_released(p_organization_id uuid)
+          returns boolean language sql stable security definer set search_path=''
+          as $$ select p_organization_id='${ID.orgA}'::uuid $$`);
+        await q("update public.organizations set time_zone='Europe/Berlin' where id=$1", [ID.orgA]);
+        await q("set local time zone 'Pacific/Honolulu'");
+        const draft = async (id) => (await q(`select a.id, a.slug, a.title, a.article_ref, a.order_index, a.status,
+          a.verified_at, a.content_origin, a.chapter_id, a.version, r.article_ref revision_ref,
+          r.title revision_title, r.content_origin revision_origin, r.knowledge_source_id
+          from public.member_kb_articles a join public.member_kb_article_revisions r
+            on r.article_id=a.id and r.version=1 where a.id=$1`, [id])).rows;
+        for (const [zone, at, local, eastern] of [
+          ["Asia/Tokyo", "2026-03-08T14:59:59Z", "2026-03-08", "2026-03-08"],
+          ["Asia/Tokyo", "2026-03-08T15:00:00Z", "2026-03-09", "2026-03-08"],
+          ["America/Los_Angeles", "2026-11-01T06:30:00Z", "2026-10-31", "2026-11-01"],
+          ["America/Los_Angeles", "2026-11-01T07:00:00Z", "2026-11-01", "2026-11-01"],
+          [null, "2026-03-29T22:00:00Z", "2026-03-30", "2026-03-29"],
+        ]) {
+          await q("update public.chapters set time_zone=$1 where id=$2", [zone, CHAPTER_A]);
+          const ref = `Steward email ${released ? local : eastern}`;
+          const create = async (subject) => (await ingest(emailOf("stewardA"), subject, "#knowledge Acción", CHAPTER_A, true, at)).row;
+          const blank = await create(" ");
+          expect(blank).toMatchObject({ status: "accepted", auto_route_hold: null, routed_case_id: null });
+          const first = await draft(blank.knowledge_article_id);
+          expect(first).toEqual([{
+            id: blank.knowledge_article_id, slug: `chapter-kb-${blank.knowledge_article_id.replaceAll("-", "")}`,
+            title: ref, article_ref: ref, order_index: expect.any(Number), status: "draft", verified_at: null,
+            chapter_id: CHAPTER_A, version: 1, content_origin: "authored", revision_ref: ref,
+            revision_title: ref, revision_origin: "authored", knowledge_source_id: null,
+          }]);
+          const named = await create("Acción de mañana");
+          expect(named.knowledge_article_id).not.toBe(blank.knowledge_article_id);
+          expect(await draft(named.knowledge_article_id)).toMatchObject([{
+            title: "Acción de mañana", revision_title: "Acción de mañana", article_ref: ref,
+            revision_ref: ref, order_index: first[0].order_index + 1,
+          }]);
+          // A replay on a different calendar cannot re-date a saved revision.
+          await q("update public.chapters set time_zone='America/Phoenix' where id=$1", [CHAPTER_A]);
+          const replay = await asService(() => q(`select public.ingest_steward_email(
+            $1,$2,$3,'Changed','#knowledge',now(),true) result`, [blank.provider_message_digest, CHAPTER_A, emailOf("stewardA")]));
+          expect(replay.rows[0].result).toEqual({ accepted: true, duplicate: true });
+          expect(await draft(blank.knowledge_article_id)).toEqual(first);
+        }
+      } finally { await q("rollback to savepoint receipt_dates"); }
+    }, 30000);
 
     it("keeps replay control: a re-delivered email is a duplicate and is not routed again", async () => {
       const digest = (await q("select encode(extensions.digest('l8-replay', 'sha256'), 'hex') d")).rows[0].d;

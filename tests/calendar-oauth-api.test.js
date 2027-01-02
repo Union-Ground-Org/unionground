@@ -48,6 +48,20 @@ afterEach(() => {
 });
 
 describe("calendar OAuth API", () => {
+  it("answers a rejected session as unauthorized and an auth outage as unavailable, and starts nothing", async () => {
+    for (const [reply, status, error] of [
+      [{ ok: false, status: 401, json: async () => ({}) }, 401, "unauthorized"],
+      [{ ok: false, status: 503, json: async () => ({}) }, 503, "calendar_unavailable"],
+    ]) {
+      global.fetch = vi.fn().mockResolvedValueOnce(reply);
+      const response = responseRecorder();
+      await handler({ method: "POST", headers: { authorization: "Bearer member-token", host: "unionground.org" }, body: { provider: "google" } }, response);
+      expect(response.statusCode).toBe(status);
+      expect(jsonBody(response)).toMatchObject({ ok: false, error });
+      expect(global.fetch).toHaveBeenCalledOnce();
+    }
+  });
+
   it("reports unset providers without leaking secrets", async () => {
     global.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -290,7 +304,7 @@ describe("calendar OAuth API", () => {
     });
   });
 
-  it("does not mint OAuth state or a binding cookie when the member RPC denies the caller", async () => {
+  it("does not mint OAuth state or a binding cookie when the worker RPC denies the caller", async () => {
     vi.stubEnv("GOOGLE_CALENDAR_OAUTH_CLIENT_ID", "chapter.apps.googleusercontent.com");
     vi.stubEnv("GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET", "chapter-secret-value-16");
     vi.stubEnv("CALENDAR_OAUTH_TOKEN_WRAP_KEY", "wrap-key-value-32-characters-long!");

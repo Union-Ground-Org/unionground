@@ -8,14 +8,32 @@ import { BusyTestHost, expectHeldWriteFocus } from "./helpers/busyWriteFocus.js"
 import { StewardView } from "../src/views/StewardView.jsx";
 import { CoordinatorView } from "../src/views/CoordinatorView.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
-import { quorumProgress, quorumProgressText } from "../src/lib/quorumProgress.js";
+import { quorumMark, quorumProgress, quorumProgressText } from "../src/lib/quorumProgress.js";
 import { t as translate } from "../src/lib/i18n.js";
 import { composeAnalyticsWorkspace, createPreviewAnalyticsViewer } from "../src/features/analytics/index.js";
 import { createPreviewPulseApi } from "../src/features/pulse/pulsePreview.js";
+import { AdminView } from "../src/views/AdminView.jsx";
 
-// REQ-UG-LOVABLE-AUDIT-WEBAPP-FIXES-20261103: the Oct 18-19 Lovable
+const ORGANIZATION_ID = "a1b2c3d4-0000-4000-8000-000000000001";
+function renderAdmin({ demo = false, organizationRoles = [] } = {}) {
+  const api = {
+    loadDesk: vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(fallbackData.adminDesk))),
+    getOrganizationCatalogVerification: vi.fn(() => new Promise(() => {})),
+    listLeadershipClaims: vi.fn(() => new Promise(() => {})),
+  };
+  render(
+    <LanguageProvider lang="en">
+      <AdminView api={api} demo={demo} onNotice={vi.fn()} data={{ member: { id: "staff-ar", initials: "AR", organizationId: ORGANIZATION_ID, organizationRoles, chapterRoles: ["admin"] } }} />
+    </LanguageProvider>,
+  );
+}
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
+// REQ-UNIONGROUND-LOVABLE-AUDIT-WEBAPP-FIXES-20261103: the Oct 18-19 Lovable
 // audit's web-app findings, ported from Batch A's fix patterns. Status states
-// for pages that cannot show their content (P0 APP-STEWARD-06, -12; APP-ADMIN-
+// for pages that cannot show their content (APP-STEWARD-06, -12; APP-ADMIN-
 // 11 to -13; APP-ADVISOR-03) and the steward broadcast's confirmation with its
 // bilingual step (APP-STEWARD-11).
 
@@ -25,11 +43,12 @@ afterEach(() => {
 });
 
 describe("the unavailable status state", () => {
-  it("is announced as a status with a heading, the reason, links and who can fix it", () => {
+  it("is announced politely with a heading, the reason, links and who can fix it", () => {
     render(<StateBlock kind="unavailable" title="Not here" body="Because." hint="Who can fix this: an admin." links={[{ label: "Go", href: "/m/go" }, { label: "Back", href: "/m/back" }]} />);
-    const state = screen.getByRole("status");
+    const reason = screen.getByText(SPOKEN);
+    expect(reason).toHaveTextContent(/^Because\.$/);
+    const state = reason.closest("section");
     expect(within(state).getByRole("heading", { level: 2, name: "Not here" })).toBeInTheDocument();
-    expect(within(state).getByText("Because.")).toBeInTheDocument();
     expect(within(state).getByRole("link", { name: "Go" })).toHaveClass("state-block__action--primary");
     expect(within(state).getByRole("link", { name: "Back" })).not.toHaveClass("state-block__action--primary");
     expect(within(state).getByText("Who can fix this: an admin.")).toBeInTheDocument();
@@ -109,11 +128,13 @@ describe("publishing a committee worker broadcast", () => {
     expect(form.elements.title.value).toBe("Contract vote Thursday");
   });
 
-  // #7664: a refused audience asks for a new choice; any other failure keeps
-  // the server's own message.
+  // A refused audience asks for a new choice and the daily cap names when
+  // the steward can publish again.
   it.each([
     ["an unavailable notice audience", Object.assign(new Error("Revoked"), { code: "notice_audience_unavailable" }), translate("en", "notices.audienceUnavailable")],
-    ["any other publish failure", new Error("broadcast limit reached: 5 per committee worker per day"), "broadcast limit reached: 5 per committee worker per day"],
+    ["the daily broadcast limit", Object.assign(new Error("Notice was not published"), {
+      code: "54000", cause: { message: "broadcast limit reached: 5 per steward per day" },
+    }), "You reached your limit of 5 broadcasts today. You can publish another on a later day."],
   ])("reports %s and keeps the draft", async (_name, failure, message) => {
     const { onNotice } = renderSteward("en", { publish: vi.fn().mockRejectedValue(failure) });
     const form = await draftBroadcast();
@@ -183,6 +204,13 @@ describe("votes against a vote's quorum", () => {
     expect(quorumProgressText(t, short)).toBe("213 of 300 votes needed for quorum");
   });
 
+  it("marks where quorum fell inside a bar that is past 100%", () => {
+    expect(quorumMark(quorumProgress(828, 602))).toBe(72.71);
+    expect(quorumMark(quorumProgress(602, 602))).toBeNull();
+    expect(quorumMark(quorumProgress(213, 300))).toBeNull();
+    expect(quorumMark(null)).toBeNull();
+  });
+
   it("gives no share without a quorum target", () => {
     expect(quorumProgress(40, 0)).toBeNull();
     expect(quorumProgress(40, null)).toBeNull();
@@ -200,7 +228,7 @@ describe("the campaign lead issue work hub", () => {
     render(<LanguageProvider lang="en"><CoordinatorView data={{ roles: ["coordinator"], member: { initials: "JP" } }} api={api} onNotice={() => {}} onProfile={() => {}} /></LanguageProvider>);
     const heading = await screen.findByRole("heading", { name: "This issue work hub isn't connected to a campaign yet" });
     const state = heading.closest("[data-state-block]");
-    expect(within(state).getByRole("link", { name: "Open the Issue queue" })).toHaveAttribute("href", "/m/coordinator");
+    expect(within(state).getByRole("link", { name: "Open the issue queue" })).toHaveAttribute("href", "/m/coordinator");
     expect(within(state).getByRole("link", { name: "Open active issues" })).toHaveAttribute("href", "/m/coordinator/cases");
   });
 });
@@ -292,7 +320,7 @@ describe("an owed bilingual pair belongs to the broadcast it came from", () => {
     expect(within(dialog).getByRole("button", { name: "Publish in Spanish" })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole("radio", { name: "Publish in Spanish now and write the English version next" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Publish in Spanish" }));
-    await waitFor(() => expect(api.publish).toHaveBeenLastCalledWith("Estacionamiento cerrado", "El lote B cierra el lunes.", "es", undefined, expect.any(String)));
+    await waitFor(() => expect(api.publish).toHaveBeenLastCalledWith("Estacionamiento cerrado", "El lote B cierra el lunes.", "es", undefined, expect.any(String), null, "draft-parking"));
     expect(onNotice).not.toHaveBeenCalledWith("Both versions are published.");
   });
 
@@ -315,5 +343,28 @@ describe("an owed bilingual pair belongs to the broadcast it came from", () => {
     dialog = await screen.findByTestId("broadcast-publish-confirm");
     expect(within(dialog).getByText(/“Contract vote Thursday” is already published in English/)).toBeInTheDocument();
     expect(onNotice).not.toHaveBeenCalledWith("Both versions are published.");
+  });
+});
+
+describe("Admin pages that used to render blank", () => {
+  it("explains member operations in the preview and routes to the member directory", async () => {
+    renderAdmin({ demo: true, organizationRoles: ["admin"] });
+    const heading = await screen.findByRole("heading", { name: "Worker operations isn't connected here" });
+    const state = heading.closest("[data-state-block]");
+    expect(within(state).getByText(/this fictional preview can't show the directory/)).toBeInTheDocument();
+    expect(within(state).getByRole("link", { name: "Open the worker directory" })).toHaveAttribute("href", "/m/admin/member-directory");
+    expect(within(state).getByRole("link", { name: "Back to Campaign admin" })).toHaveAttribute("href", "/m/admin");
+  });
+
+  it("says member operations is not connected when a live desk has no client", async () => {
+    renderAdmin({ organizationRoles: ["admin"] });
+    const heading = await screen.findByRole("heading", { name: "Worker operations isn't connected here" });
+    expect(within(heading.closest("[data-state-block]")).getByText(/couldn't connect to your organization's worker records/)).toBeInTheDocument();
+  });
+
+  it("names the role retention needs instead of a blank page", async () => {
+    renderAdmin({ organizationRoles: [] });
+    const heading = await screen.findByRole("heading", { name: "Data retention is set by organization Admins" });
+    expect(within(heading.closest("[data-state-block]")).getByText(/This account is not an organization Admin/)).toBeInTheDocument();
   });
 });

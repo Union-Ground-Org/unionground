@@ -47,6 +47,7 @@ export function BusyButton({ pending = false, disabled = false, disabledReason =
   }
   const described = [reason && reasonId, describedBy].filter(Boolean).join(" ") || undefined;
   return <>
+    {/* blocked-control: BusyButton renders the caller’s disabledReason in the described busy-reason span below. */}
     <button {...props} data-busy-control="" data-blocked-reason={reason ? "" : undefined} disabled={nativeDisabled} aria-disabled={blocked || undefined} aria-busy={busy ? true : ariaBusy} aria-describedby={described}
       onKeyDownCapture={event => { if (blocked && ["Enter", " "].includes(event.key)) refuseBlocked(event); else onKeyDownCapture?.(event); }}
       onClickCapture={event => { if (blocked) refuseBlocked(event); else onClickCapture?.(event); }} onClick={click} />

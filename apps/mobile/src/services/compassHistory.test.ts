@@ -116,18 +116,28 @@ describe('mobile Guide history compaction', () => {
     expect(raw).not.toMatch(/assistant-unique-body-\d+/);
   });
 
+  // #15763: the codes come beside the answer, on an answer without a source too.
+  it('passes on the known codes about where it searched, and none for an answer without them', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ answer: 'ok', sources: [], scope_notices: ['other_organization', 'new_code', 'library_unavailable'] }) });
+    expect(await askCompass(testWriter, 'A question', [])).toEqual({ answer: 'ok', sources: [], scopeCodes: ['other_organization', 'library_unavailable'] });
+    expect(await askCompass(testWriter, 'A question', [])).toEqual({ answer: 'ok', sources: [], scopeCodes: [] });
+    // #16169: an answer whose language the server names carries its notes in it.
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ answer: 'Hola.', answer_language: 'es', sources: [], scope_notices: ['other_organization'] }) });
+    const spanish = await askCompass(testWriter, '¿Una pregunta?', []);
+    expect(spanish).toMatchObject({ answerLanguage: 'es', scopeCodes: [] });
+    expect(spanish.answer).toMatch(/^Hola\.\n.*organización/u);
+  });
+
   // The web client stopped forwarding history and api/guide.js discards any
   // client history (older native builds included), because saved conversations
   // carry no organization binding. The bounded member-only payload above is
   // therefore never forwarded to a model.
-  // PHASE-2-WEB-PARITY: compares with the web Guide client, which is synced
-  // from Union Ground in the web phase. Re-enable with that change.
-  it.skip('relies on the server discarding client history, as the web client does', () => {
+  it('relies on the server discarding client history, as the web client does', () => {
     const web = readRepositorySource('src/lib/guideApi.js');
     expect(web).not.toContain('compactHistory');
     expect(web).not.toMatch(/\bhistory:/);
     const server = readRepositorySource('api/guide.js');
-    expect(server).toContain('buildGuideMessages(question, portalContext, [], grounded, reader)');
+    expect(server).toContain('buildGuideMessages(question, portalContext, [], grounded, reader, { stewardAvailable })');
     expect(server).not.toContain('request.body?.history');
   });
 });

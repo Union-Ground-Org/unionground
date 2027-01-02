@@ -16,8 +16,8 @@ const backend = vi.hoisted(() => {
     state.calls.push(resource);
     const fail = state.fail === resource;
     const data = resource === "table:member_profiles"
-      ? { id: "member-1", first_name: "Model", full_name: "Model Member", initials: "MM", language: "en", chapter_id: "chapter-1" }
-      : (typeof state.rows[resource] === "function" ? state.rows[resource]() : state.rows[resource]) ?? (resource.startsWith("rpc:") ? null : []);
+      ? { id: "member-1", first_name: "Model", full_name: "Model Member", initials: "MM", language: state.language, chapter_id: "chapter-1" }
+      : (typeof state.rows[resource] === "function" ? state.rows[resource]() : state.rows[resource]) ?? (resource === "rpc:get_my_channel_blocks" ? { people: [], official: [] } : resource.startsWith("rpc:") ? null : []);
     const result = fail ? { data: null, error: { message: "lookup unavailable", code: "08006" } } : { data: structuredClone(data), error: null };
     return state.hold?.resource === resource ? state.hold.promise.then(() => result) : Promise.resolve(result);
   };
@@ -53,7 +53,7 @@ vi.mock("../src/lib/supabase.js", async (original) => ({
 const STRUCTURE = {
   organizationId: "org-1", chapterId: "chapter-1", generatedAt: "2026-10-07T00:00:00.000Z",
   charts: [{ chartKind: "union", nodes: [
-    { id: "officer-1", parentId: null, chapterId: "chapter-1", nodeKind: "person", label: "Dolores Whitcombe", subtitle: "President", sortOrder: 1 },
+    { id: "officer-1", parentId: null, chapterId: "chapter-1", nodeKind: "person", label: "Dolores Whitcombe", subtitle: "Campaign chair", sortOrder: 1 },
   ], edges: [] }],
 };
 
@@ -65,7 +65,7 @@ beforeEach(() => {
   window.scrollTo = vi.fn(); window.history.replaceState({}, "", "/m");
   Object.assign(backend.state, {
     session: { user: { id: "member-1", email: "member-1@example.test" }, access_token: "token" },
-    calls: [], fail: null, hold: null, live: {},
+    calls: [], fail: null, hold: null, live: {}, language: "en",
     rows: {
       "rpc:get_my_chapter_memberships": [{ chapterId: "chapter-1", organizationId: "org-1", name: "Chapter one", selected: true, roles: [], organizationRoles: [], chapterRoles: [] }],
       "rpc:get_member_organization_structure": STRUCTURE,
@@ -82,12 +82,12 @@ const structureReads = () => backend.state.calls.filter((call) => call === "rpc:
 // App keys the palette by session generation, so a keypress that lands while
 // the session is still settling can be remounted away. Press again until the
 // dialog stays open.
-async function openPalette() {
+async function openPalette(name = "Command palette") {
   await waitFor(() => {
-    if (!screen.queryByRole("dialog", { name: "Command palette" })) fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    if (!screen.queryByRole("dialog", { name })) fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.getByRole("dialog", { name })).toBeInTheDocument();
   }, SLOW);
-  return screen.getByRole("dialog", { name: "Command palette" });
+  return screen.getByRole("dialog", { name });
 }
 
 it("finds a member-visible officer from Ctrl/Cmd+K and opens the chart on that officer", { timeout: 60000 }, async () => {
@@ -127,7 +127,25 @@ it("keeps the palette's other results when the officer lookup fails", { timeout:
   await waitFor(() => expect(within(palette).queryByRole("option", { name: /^Contract clauses/ })).toBeNull(), SLOW);
 });
 
-// The palette awaited the chart before committing
+// #16465: search shows no channel post, so the list of blocked people may fail; a read it does show may not.
+it.each([
+  ["the list of blocked people", "rpc:get_my_channel_blocks", false], ["the recognition rules", "table:member_recognition_rules", true],
+])("says that search could not refresh only for a read it shows: %s", { timeout: 60000 }, async (_what, resource, said) => {
+  backend.state.fail = resource;
+  render(<App />);
+  await screen.findByRole("navigation", { name: "Primary" }, SLOW);
+  const palette = await openPalette();
+  await waitFor(() => expect(backend.state.calls).toContain(resource), SLOW);
+  if (said) {
+    expect(await within(palette).findByRole("alert", {}, SLOW)).toHaveTextContent("Search results could not refresh.");
+    return;
+  }
+  fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "dolores" } });
+  expect(await within(palette).findByRole("option", { name: /Dolores Whitcombe/ }, SLOW)).toBeVisible();
+  expect(within(palette).queryByRole("alert")).toBeNull();
+});
+
+// #4048: the palette awaited the chart before committing
 // its search snapshot, so a notification that arrived during that call was
 // written back over with the older rows. The snapshot now lands first.
 it("keeps a notification that arrives while the officer lookup is running", { timeout: 60000 }, async () => {
@@ -178,7 +196,38 @@ it("refetches the chart after the same member signs out and back in, so a rename
   // The next palette open reads the chart again instead of the held copy.
   palette = await openPalette();
   await waitFor(() => expect(structureReads()).toBe(2), SLOW);
-  fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "president" } });
+  fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "chair" } });
   expect(await within(palette).findByRole("option", { name: /Rosa Lindqvist/ }, SLOW)).toBeVisible();
   expect(within(palette).queryByRole("option", { name: /Dolores Whitcombe/ })).toBeNull();
+});
+
+// PERF-UNIONGROUND-FIRST-PAINT-TRIM-PDF-LEGAL-DIRECTORY-SETBACK-COPY-20261218
+// (#14628): notice wording (setback notices included) is no longer in the
+// member shell; the palette loads it as it opens. A notice result appears in
+// the reader's language once it has loaded and is never listed in its stored
+// wording first, and the load raises no alert.
+it("lists a stored English setback notice only in the reader's Spanish, with no alert", { timeout: 60000 }, async () => {
+  backend.state.language = "es";
+  backend.state.rows["table:member_notifications"] = [{
+    id: "notification-setback", user_id: "member-1", kind: "general", copy_key: "requests.access.declined",
+    title: "Role request not approved",
+    body: "Your request for a staff role in Quillfeather Local was not approved. Check Requests or ask a committee member what you can do next.",
+    created_at: new Date().toISOString(), read_at: null,
+  }];
+  render(<App />);
+  await screen.findByRole("navigation", { name: "Principal" }, SLOW);
+  const seen = new Set();
+  const observer = new MutationObserver(() => {
+    for (const option of document.querySelectorAll('[role="option"]')) seen.add(option.textContent);
+  });
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  try {
+    const palette = await openPalette("Paleta de comandos");
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "quillfeather" } });
+    expect(await within(palette).findByRole("option", { name: /Solicitud de rol no aprobada/ }, SLOW)).toBeVisible();
+    expect(within(palette).queryByRole("alert")).toBeNull();
+  } finally {
+    observer.disconnect();
+  }
+  expect([...seen].some((text) => text.includes("Role request not approved"))).toBe(false);
 });

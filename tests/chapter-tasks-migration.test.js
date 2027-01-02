@@ -150,7 +150,7 @@ describe("chapter task storage origin migration 20260727002423", () => {
     expect(grants).toContain("milestone");
   });
 
-  it("indexes board order and calendar due dates inside each chapter", () => {
+  it("indexes board order and calendar due dates inside each campaign", () => {
     expect(originSql).toContain("on public.chapter_tasks (chapter_id, status, order_index, created_at)");
     expect(originSql).toContain("on public.chapter_tasks (chapter_id, due_date, status)");
   });

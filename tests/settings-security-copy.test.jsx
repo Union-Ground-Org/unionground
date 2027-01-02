@@ -81,4 +81,40 @@ describe("security settings copy", () => {
     expect(catalogue.en["auth.passwordChangeReauth"]).toMatch(/sign out, sign in again/);
     expect(catalogue.es["auth.passwordChangeReauth"]).toMatch(/cierra sesión, vuelve a iniciar sesión/);
   });
+
+it("keeps key-by-key two-step entry, leading zeros, and correction in order", async () => {
+  const client = enrollClient();
+  render(<LanguageProvider lang="en"><MfaSettings client={client} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Turn on two-step sign-in" }));
+  const input = await screen.findByLabelText("Code from your app");
+  for (const digit of "012345") {
+    fireEvent.keyDown(input, { key: digit });
+    fireEvent.input(input, { target: { value: input.value + digit }, inputType: "insertText", data: digit });
+    fireEvent.keyUp(input, { key: digit });
+  }
+  expect(input).toHaveValue("012345");
+  fireEvent.input(input, { target: { value: input.value.slice(0, -1) }, inputType: "deleteContentBackward" });
+  fireEvent.input(input, { target: { value: input.value + "6" }, inputType: "insertText", data: "6" });
+  expect(input).toHaveValue("012346");
+  fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+  await waitFor(() => expect(client.auth.mfa.verify).toHaveBeenCalledWith(expect.objectContaining({ code: "012346" })));
+  expect(input).toHaveValue("012346");
+  expect(input).toHaveAttribute("dir", "ltr");
+});
+
+it("brings the QR instructions into view when enrollment opens", async () => {
+  const scroll = vi.fn();
+  const previous = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scroll;
+  try {
+    render(<LanguageProvider lang="en"><MfaSettings client={enrollClient()} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on two-step sign-in" }));
+    await screen.findByLabelText("Code from your app");
+    // The field can commit before the passive enrollment effect runs. Wait
+    // for its scroll before checking the same panel's focus and identity.
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "start" })));
+    expect(scroll.mock.instances.at(-1)).toHaveClass("mfa-enroll");
+    expect(scroll.mock.instances.at(-1)).toHaveFocus();
+  } finally { Element.prototype.scrollIntoView = previous; }
+});
 });

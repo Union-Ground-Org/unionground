@@ -2,10 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConversationLegalHoldControls } from "../src/components/ConversationLegalHoldControls.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones } from "../src/lib/groupTimeZones.js";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 
-function setup({ held = false, canManage = true, lang = "en", overrides = {} } = {}) {
-  let status = { held, canManage, reasonCode: held && canManage ? "arbitration" : null };
+function setup({ held = false, canManage = true, lang = "en", placedAt = null, zones = null, overrides = {} } = {}) {
+  let status = { held, canManage, reasonCode: held && canManage ? "arbitration" : null, placedAt };
   const api = {
     loadLegalHold: vi.fn(async () => status),
     placeLegalHold: vi.fn(async (_, reasonCode) => { status = { ...status, held: true, reasonCode }; return { held: true }; }),
@@ -13,7 +14,9 @@ function setup({ held = false, canManage = true, lang = "en", overrides = {} } =
     ...overrides,
   };
   const onNotice = vi.fn(); const onChange = vi.fn();
-  render(<LanguageProvider lang={lang}><ConversationLegalHoldControls conversationId="conversation-1" api={api} onNotice={onNotice} onChange={onChange} /></LanguageProvider>);
+  render(<LanguageProvider lang={lang}><GroupTimeZonesProvider value={{ zones }}>
+    <ConversationLegalHoldControls conversationId="conversation-1" api={api} onNotice={onNotice} onChange={onChange} />
+  </GroupTimeZonesProvider></LanguageProvider>);
   return { api, onNotice, onChange };
 }
 
@@ -43,6 +46,21 @@ describe("conversation legal hold controls", () => {
     expect(await screen.findByTestId("legal-hold-marker")).toHaveTextContent("Under legal hold");
     expect(screen.queryByRole("button", { name: /legal hold/i })).not.toBeInTheDocument();
     expect(api.releaseLegalHold).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["en", "Arbitration, since Jan 4, 2026, 7:17 PM PST"],
+    ["es", "Arbitraje, desde 4 ene 2026, 7:17 p. m. PST"],
+  ])("shows the placement instant in the organization clock (%s)", async (lang, expected) => {
+    const zones = normalizeGroupTimeZones({ released: true, organization: { timeZone: "America/Los_Angeles" } });
+    setup({ held: true, lang, zones, placedAt: "2026-01-05T03:17:43Z" });
+    expect(await screen.findByTestId("legal-hold-marker")).toHaveTextContent(expected);
+  });
+  it.each([
+    ["en", "Under legal hold (Arbitration)", null],
+    ["es", "Bajo retención legal (Arbitraje)", "invalid"],
+  ])("keeps a known reason without printing an unavailable placement time (%s)", async (lang, expected, placedAt) => {
+    setup({ held: true, lang, placedAt });
+    expect(await screen.findByTestId("legal-hold-marker")).toHaveTextContent(expected);
   });
   it("fails closed on status errors and retries", async () => {
     setup({ overrides: { loadLegalHold: vi.fn().mockRejectedValueOnce(new Error("private server detail")).mockResolvedValue({ held: false, canManage: true }) } });

@@ -1,4 +1,4 @@
-// Form workplace autofill (REQ-UG-FORMS-OFFER-WORKPLACE-AUTOFILL-20261030):
+// Form workplace autofill:
 // the question a form asks, the mark on a filled field and the Settings
 // choice. This file is the ONLY declaration of every `formAutofill.` key.
 //
@@ -24,7 +24,7 @@ export const formAutofillCatalogue = {
     "formAutofill.kind.classification": "Classification",
     "formAutofill.kind.chapter": "Campaign",
     "formAutofill.settingTitle": "Filling forms from your profile",
-    "formAutofill.disclosure": "When a form asks for your workplace, it can fill in your campaign and your organization's employer, and your job title, worksite, shift and classification only if you share them with administrators. It never fills anyone else's details. A filled form marks those fields and keeps a note of which ones you accepted.",
+    "formAutofill.disclosure": "When a form asks for your workplace, it can fill in your campaign and your organization's employer, and your job title, worksite, shift and classification only if you share them with Admins and campaign officers. It never fills anyone else's details. A filled form marks those fields and keeps a note of which ones you accepted.",
     "formAutofill.settingLabel": "When a form has workplace fields",
     "formAutofill.prefAsk": "Ask me each time",
     "formAutofill.prefAlways": "Always fill them in",
@@ -40,10 +40,10 @@ export const formAutofillCatalogue = {
     "formAutofill.no": "No, dejarlos en blanco",
     "formAutofill.note": "Puedes cambiar cualquiera antes de enviar el formulario. No se llena nada a menos que digas que sí.",
     "formAutofill.filled": "Se llenaron {n} campos con tu perfil. Puedes cambiar cualquiera.",
-    "formAutofill.filledAlways": "Se llenaron {n} campos con tu perfil, como pide tu Configuración. Puedes cambiar cualquiera.",
+    "formAutofill.filledAlways": "Se llenaron {n} campos con tu perfil, según tus preferencias. Puedes cambiar cualquiera.",
     "formAutofill.mark": "De tu perfil",
     "formAutofill.recordFailed": "Tu formulario no pudo anotar qué campos vinieron de tu perfil. Inténtalo de nuevo.",
-    "formAutofill.unsharedHint": "Tu puesto, lugar de trabajo, turno y clasificación no se comparten con tu organización, así que los formularios no pueden llenarlos. Puedes compartirlos en Configuración, en Datos de trabajo y contacto.",
+    "formAutofill.unsharedHint": "Tu puesto, lugar de trabajo, turno y clasificación no se comparten con tu organización, así que los formularios no pueden llenarlos. Puedes compartirlos en Ajustes, en Datos de trabajo y contacto.",
     "formAutofill.kind.employer": "Empleador",
     "formAutofill.kind.worksite": "Lugar de trabajo",
     "formAutofill.kind.unit": "Unidad",
@@ -52,7 +52,7 @@ export const formAutofillCatalogue = {
     "formAutofill.kind.classification": "Clasificación",
     "formAutofill.kind.chapter": "Campaña",
     "formAutofill.settingTitle": "Llenar formularios con tu perfil",
-    "formAutofill.disclosure": "Cuando un formulario pide tu lugar de trabajo, puede llenar tu campaña y el empleador de tu organización, y tu puesto, lugar de trabajo, turno y clasificación solo si los compartes con los administradores. Nunca llena los datos de otra persona. Un formulario llenado marca esos campos y guarda una nota de cuáles aceptaste.",
+    "formAutofill.disclosure": "Cuando un formulario pide tu lugar de trabajo, puede llenar tu campaña y el empleador de tu organización, y tu puesto, lugar de trabajo, turno y clasificación solo si los compartes con Administradores/as y dirigentes de la campaña. Nunca llena los datos de otra persona. Un formulario llenado marca esos campos y guarda una nota de cuáles aceptaste.",
     "formAutofill.settingLabel": "Cuando un formulario tiene campos de trabajo",
     "formAutofill.prefAsk": "Preguntarme cada vez",
     "formAutofill.prefAlways": "Llenarlos siempre",

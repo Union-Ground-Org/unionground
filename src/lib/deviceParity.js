@@ -51,12 +51,17 @@ export function useDeviceParityState(key, initialState, { acceptApplied } = {}) 
   const [value, setValue] = useState(() => state.has(key) ? state.get(key) : fallbacksRef.current.get(key));
   const valueRef = useRef(value);
   valueRef.current = value;
+  // The key this screen itself has set. A screen it replaces in the same step
+  // drops the shared value after that, and the fallback would undo it.
+  const setHereRef = useRef(/** @type {string|null} */ (null));
   const acceptAppliedRef = useRef(acceptApplied);
   acceptAppliedRef.current = acceptApplied;
 
   useEffect(() => {
     if (!validKey(key)) return undefined;
     consumers.set(key, (consumers.get(key) || 0) + 1);
+    if (setHereRef.current !== key) setHereRef.current = null;
+    if (!state.has(key) && setHereRef.current === key) state.set(key, valueRef.current);
     const next = state.has(key) ? state.get(key) : fallbacksRef.current.get(key);
     valueRef.current = next;
     setValue(next);
@@ -94,6 +99,7 @@ export function useDeviceParityState(key, initialState, { acceptApplied } = {}) 
     if (!validKey(key)) return;
     const next = typeof nextValue === "function" ? nextValue(valueRef.current) : nextValue;
     valueRef.current = next;
+    setHereRef.current = key;
     state.set(key, next);
     setValue(next);
     dispatch(APPLY_EVENT, { key, value: next });

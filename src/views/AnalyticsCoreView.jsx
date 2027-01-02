@@ -16,7 +16,10 @@ const USAGE_DIGEST_HATS = new Set(["steward", "coordinator", "advisor", "admin",
 const LOAD_DEADLINE_BACKSTOP_MS = 250;
 
 export function AnalyticsCoreView({ viewer, client, preview = false, api = null, loadDeadlineMs = SHELL_LOAD_DEADLINE_MS, session = null, onOpenPulse = null }) {
-  const scopedViewer = useMi1AnalyticsActor(client, viewer);
+  const [scopeRetryKey, setScopeRetryKey] = useState(0);
+  const scopedViewer = useMi1AnalyticsActor(client, viewer, {
+    requireScope: !preview && Boolean(client?.rpc), deadlineMs: loadDeadlineMs, retryKey: scopeRetryKey,
+  });
   const scopedViewerKey = JSON.stringify(scopedViewer);
   // App builds its actor from current session primitives on every render.
   // Keep an equal projection referentially stable so unrelated shell renders
@@ -36,6 +39,13 @@ export function AnalyticsCoreView({ viewer, client, preview = false, api = null,
   const requestSequence = useRef(0);
   const mounted = useRef(true);
   const organizationScope = stableScopedViewer.organizationId || null;
+  // A change of person, hat, role or chapter inside the same
+  // organization is a new access scope too, so the previous role's figures
+  // (and Export's copy of them) must not stay painted while the next read runs.
+  const accessScope = JSON.stringify([
+    stableScopedViewer.userId ?? null, organizationScope, stableScopedViewer.chapterId ?? null, stableScopedViewer.selectedHat ?? null,
+    stableScopedViewer.roles ?? [], stableScopedViewer.organizationRoles ?? [], stableScopedViewer.chapterRoles ?? [],
+  ]);
 
   // Deliberate cross-tenant guard: a discovered organization that differs from
   // the prop-carried one must clear the painted model before the next snapshot
@@ -45,11 +55,15 @@ export function AnalyticsCoreView({ viewer, client, preview = false, api = null,
     requestSequence.current += 1;
     setModel(null);
     setStatus("loading");
-  }, [organizationScope]);
+  }, [accessScope]);
 
   const load = useCallback(async () => {
     const requestId = ++requestSequence.current;
     setStatus("loading");
+    if (stableScopedViewer.scopeStatus && stableScopedViewer.scopeStatus !== "ready") {
+      setModel(null);
+      return;
+    }
     try {
       // The adapter puts the deadline on each read; this outer one only
       // backstops an adapter that ignores it, and says the page timed out.
@@ -93,13 +107,19 @@ export function AnalyticsCoreView({ viewer, client, preview = false, api = null,
     [client, digestHat, preview, session],
   );
 
+  const scopePending = stableScopedViewer.scopeStatus === "pending";
+  const scopeFailed = ["unavailable", "timed_out"].includes(stableScopedViewer.scopeStatus);
+  const shownModel = scopePending ? { state: "loading", reason: "scope_pending" }
+    : scopeFailed ? { state: "error", reason: stableScopedViewer.scopeStatus === "timed_out" ? "timed_out" : "scope_unavailable" }
+      : model;
+
   return (
     <div data-mi1-surface="analytics-core">
       <AnalyticsCoreDesk
-        model={model}
+        model={shownModel}
         viewer={stableScopedViewer}
         status={status}
-        onRetry={load}
+        onRetry={scopeFailed ? () => setScopeRetryKey((previous) => previous + 1) : load}
         onExport={(options) => adapter.exportDesk(model, stableScopedViewer, options)}
         onSaveLayout={async (input) => {
           const result = await adapter.saveLayout(input);
@@ -111,6 +131,12 @@ export function AnalyticsCoreView({ viewer, client, preview = false, api = null,
           if (result.ok) await load();
           return result;
         }}
+        onListArchivedLayouts={adapter.listArchivedLayouts ? (input) => adapter.listArchivedLayouts(input) : null}
+        onRestoreLayout={adapter.restoreLayout ? async (input) => {
+          const result = await adapter.restoreLayout(input);
+          if (result.ok) await load();
+          return result;
+        } : null}
         onLoadUsageDigests={onLoadUsageDigests}
         onRequestUsageDigestWording={onRequestUsageDigestWording}
         pulseApi={pulseApi}

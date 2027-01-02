@@ -54,10 +54,13 @@ describe("task type conversion migration (offline)", () => {
   it("validates the template fields with the very text template creation uses, reviewer lookup included", () => {
     // The live definition of template creation, whichever migration holds it.
     const create = latestFnBody("public.create_chapter_task_from_template");
-    expect(validationBlock(stripComments(convert))).toBe(validationBlock(create));
+    const liveConvert = latestFnBody("public.convert_chapter_task_to_template");
+    expect(validationBlock(liveConvert)).toBe(validationBlock(create));
+    expect(reviewerLookup(validationBlock(liveConvert)).rest).toBe(reviewerLookup(validationBlock(stripComments(convert))).rest);
+    expect(reviewerLookup(validationBlock(liveConvert)).lookup).toContain("join private.active_acting_officers live on live.id=t.id");
   });
 
-  // Gate round 4 (r4s2): grantMemberRole writes organization grants only, and
+  // grantMemberRole writes organization grants only, and
   // member_has_role accepts them, so neither the caller nor the reviewer may
   // need a legacy member_roles row.
   it("holds an organization or chapter grant for the caller and the reviewer, and accepts a reviewer as the offered roster does", () => {
@@ -94,7 +97,7 @@ describe("task type conversion migration (offline)", () => {
     expect(off).toBeGreaterThan(update);
   });
 
-  // Gate round 1 (r2s3): filling each missing date on its own could pair a
+  // Filling each missing date on its own could pair a
   // template date with a kept date on the wrong side of it.
   it("fills a missing date only when it stays ordered against the date the task keeps", () => {
     expect(convert).not.toContain("coalesce(t.start_date, task_start)");

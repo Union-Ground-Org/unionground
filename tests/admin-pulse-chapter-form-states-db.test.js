@@ -21,7 +21,7 @@ const FILE = readdirSync("supabase/migrations").filter((name) => name.endsWith("
 const code = stripComments(readFileSync(`supabase/migrations/${FILE}`, "utf8"));
 // The live definition is the newest migration that (re)defines the function.
 const LATEST = readdirSync("supabase/migrations").filter((name) => name.endsWith(".sql")).sort()
-  .filter((name) => /function public\.get_admin_chapter_form_states\(p_chapter_id text\)/.test(readFileSync(`supabase/migrations/${name}`, "utf8"))).at(-1);
+  .filter((name) => /function public\.get_admin_chapter_form_states\(p_chapter_id text\)/i.test(readFileSync(`supabase/migrations/${name}`, "utf8"))).at(-1);
 const latestCode = stripComments(readFileSync(`supabase/migrations/${LATEST}`, "utf8"));
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 

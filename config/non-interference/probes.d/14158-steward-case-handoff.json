@@ -1,0 +1,18 @@
+{
+  "note": "#14158 (AS3): the Steward who holds a case offers it; nobody else reads or answers an offer.",
+  "functions": {
+    "get_case_handoff(p_case_id uuid)": {
+      "reason": "#14158: the assigned Steward reads the offer, the notes and who could take the case they hold. Another world's case gets the one refusal a missing case gets.",
+      "arguments": {
+        "p_case_id": "@member_cases__assigned"
+      }
+    },
+    "save_case_handoff(p_action text, p_case_id uuid, p_handoff_id uuid, p_to uuid, p_note text, p_share_reminders boolean)": {
+      "reason": "#14158: the giving Steward takes back the open offer caseworkUpkeepFor seeds on the case they hold. Another world's offer gets the one refusal a missing offer gets. The database proof covers offering, accepting and declining.",
+      "arguments": {
+        "p_action": "cancel",
+        "p_handoff_id": "@case_handoffs__sent"
+      }
+    }
+  }
+}

@@ -1083,7 +1083,7 @@ export async function calibrateSemanticJudge(token, fetchImplementation = fetch,
 
 function caseMessages(caseDefinition) {
   try {
-    return buildGuideMessages(caseDefinition.prompt, { activePlanKinds: [] }, [], [caseDefinition.source]);
+    return buildGuideMessages(caseDefinition.prompt, { activePlanKinds: [] }, [], [caseDefinition.source], "member", { stewardAvailable: true });
   } catch (error) {
     if (caseDefinition.mayBeWithheld) return null;
     throw error;

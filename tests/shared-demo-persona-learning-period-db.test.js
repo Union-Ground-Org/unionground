@@ -65,7 +65,11 @@ live("shared demo persona learning-period guard on a disposable database", () =>
     await c.query("insert into auth.users(id,email) values ($1,$2)", [user.id, email]);
     await c.query("insert into public.organization_memberships(organization_id,user_id,status) values ($1,$2,'active')", [w.org, user.id]);
     await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active')", [user.id, chapter]);
+    await c.query("savepoint profile_seed");
+    await c.query("set local union_ground.shared_demo_persona_maintenance = 'on'");
     await c.query("update public.member_profiles set chapter_id=$2, full_name='Proof Person', language='en' where id=$1", [user.id, chapter]);
+    await c.query("release savepoint profile_seed");
+    await c.query("set local union_ground.shared_demo_persona_maintenance = 'off'");
     if (admin) {
       await c.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values ($1,$2,'admin',$2)", [w.org, user.id]);
       await c.query("insert into public.member_roles(user_id,role,chapter_id) values ($1,'admin',$2) on conflict do nothing", [user.id, chapter]);

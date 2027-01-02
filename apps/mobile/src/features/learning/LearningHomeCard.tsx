@@ -1,7 +1,7 @@
 // REQ-UG-QUOTES-MINI-LESSONS-20260928: the one compact learning card
 // on Home. It renders a single item from the day's stable order, re-checks the
 // publication window and locale at every render, and shows nothing at all when
-// the policy is unknown, disabled or hidden, or when nothing is published in
+// the policy is disabled or hidden, or when nothing is published in
 // the member's language. Next is an explicit, local, unanimated step; hiding is
 // the member's durable server preference, reversed from Know your rights.
 
@@ -11,11 +11,14 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 
-import { Body, Button, Card, Heading } from '../../components/ui';
+import { Body, Card, Heading, Notice } from '../../components/ui';
+import { HomeAccountButton as Button } from '../HomeAccountButton';
+import { button } from '../../theme/buttonSystem';
 import { useTheme } from '../../theme/ThemeProvider';
 import { spacing } from '../../theme/tokens';
 import { LearningLinkButton } from './LearningControls';
 import { LearningItemView } from './LearningItemView';
+import { LearningPreferenceError } from './LearningPreferenceError';
 import { useLearningCopy, useLearningHome, useLearningLocale } from './useLearningContent';
 
 import { typeface } from '../../theme/typeface';
@@ -55,6 +58,16 @@ export function LearningHomeCard({ heading = 'heading' }: {
     );
   }
 
+  if (controller && snapshot.status === 'unavailable') {
+    return <View style={styles.section}>
+      {title}
+      <Card>
+        <Notice>{copy.homeReadFailed}</Notice>
+        <Button label={copy.retry} variant="secondary" onPress={() => { void controller.refreshPolicy(); }} />
+      </Card>
+    </View>;
+  }
+
   if (!controller || !view?.current) return null;
   const item = view.current;
   const lesson = item.kind === 'mini_lesson';
@@ -71,17 +84,22 @@ export function LearningHomeCard({ heading = 'heading' }: {
             onPress={() => setExpanded((current) => !current)}
           />
         ) : null}
-        {snapshot.hideError ? <Text accessibilityLiveRegion="polite" style={[styles.error, { color: theme.destructive }]}>{copy.hideError}</Text> : null}
+        {snapshot.hideError ? <LearningPreferenceError reason={snapshot.hideError} /> : null}
         <View style={styles.footer}>
           <Text style={[styles.position, { color: theme.mutedForeground }]}>{copy.position(view.position, view.total)}</Text>
           <View style={styles.actions}>
-            <Button
-              label={copy.next}
-              variant="secondary"
-              disabled={view.total <= 1 || snapshot.hiding}
-              icon={<Ionicons name="arrow-forward" size={18} color={view.total <= 1 || snapshot.hiding ? theme.mutedForeground : theme.secondaryForeground} accessibilityElementsHidden />}
-              onPress={() => controller.next()}
-            />
+            <View style={styles.next}>
+              <Button
+                label={copy.next}
+                variant="secondary"
+                disabled={view.total <= 1 || snapshot.hiding}
+                disabledReason={snapshot.hiding
+                  ? locale === 'es' ? 'Espera a que se oculte la tarjeta.' : 'Wait for the card to be hidden.'
+                  : locale === 'es' ? 'Podrás avanzar cuando haya otra lección o cita.' : 'You can move on when another lesson or quote is available.'}
+                icon={<Ionicons name="arrow-forward" size={18} color={view.total <= 1 || snapshot.hiding ? button.disabled.label : button.secondary.label} accessibilityElementsHidden />}
+                onPress={() => controller.next()}
+              />
+            </View>
             <Button
               label={copy.hide}
               variant="secondary"
@@ -100,6 +118,6 @@ const styles = StyleSheet.create({
   eyebrowHeading: { fontSize: 11, ...typeface.controlStrong, letterSpacing: 1.5, marginHorizontal: 4 },
   footer: { gap: spacing.sm, marginTop: spacing.xs },
   position: { fontSize: 14, lineHeight: 19, ...typeface.control, fontVariant: ['tabular-nums'] },
+  next: { maxWidth: '100%', gap: spacing.xs },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  error: { fontSize: 14, lineHeight: 19, ...typeface.control },
 });

@@ -5,6 +5,7 @@ import { EventsView } from "../src/views/EventsView.jsx";
 import { TodayView } from "../src/views/TodayView.jsx";
 import { EventAuthoringCard } from "../src/components/EventAuthoringCard.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider, normalizeGroupTimeZones } from "../src/lib/groupTimeZones.js";
 import { buildIcsCalendar } from "../src/lib/ics.js";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import AltNowPage from "../src/alt/AltNowPage.jsx";
@@ -12,7 +13,7 @@ import AltNowPage from "../src/alt/AltNowPage.jsx";
 const winter = {
   id: "nov18", title: "November meeting", startsAt: "2026-11-18T18:00:00Z", endsAt: "2026-11-18T18:45:00Z",
   startsLabel: "Wrong cached label", dateLabel: "Wrong cached date", timeLabel: "3:00 AM",
-  location: "Fixture hall", chapterName: "Fixture chapter", rsvpStatus: null, checkedIn: false,
+  location: "Fixture hall", chapterName: "Fixture campaign", rsvpStatus: null, checkedIn: false,
 };
 const wrap = (node, lang) => <LanguageProvider lang={lang}>{node}</LanguageProvider>;
 // The pages under test hide past events by the clock, so the clock is pinned
@@ -46,10 +47,46 @@ describe("event labels describe Eastern instants", () => {
 
   it.each(["en", "es"])("reformats the existing start-only cached shape and Eastern badge in %s", (lang) => {
     const item = { ...winter, startsAt: "2026-11-19T01:30:00Z", endsAt: null };
-    const member = render(wrap(<EventsView data={{ events: [item] }} onRsvp={vi.fn()} onCheckIn={vi.fn()} />, lang));
+    // A second, listed copy carries the row's day tile: the Next up meeting has
+    // no list row (#12882).
+    const member = render(wrap(<EventsView data={{ events: [item, { ...item, id: `${item.id}-listed`, title: "Listed copy" }] }} onRsvp={vi.fn()} onCheckIn={vi.fn()} />, lang));
     expect(member.container.textContent).toMatch(/8:30.*EST/);
     expect(member.container.textContent).toMatch(lang === "es" ? /mié.*18 nov/ : /Wed.*Nov 18/);
     expect(member.container.querySelector(".mevents-date__day")).toHaveTextContent("18");
+  });
+
+  it.each(["en", "es"])("shows Home readers both group clocks across midnight in %s", (lang) => {
+    const zones = normalizeGroupTimeZones({
+      released: true, organization: { timeZone: "America/New_York" },
+      chapters: [{ chapterId: "home", timeZone: "America/Los_Angeles" }, { chapterId: "host", timeZone: "Asia/Kathmandu" }],
+      memberClock: { chapterId: "home", timeZone: "America/Denver" },
+    });
+    const event = { ...winter, startsAt: "2026-11-19T06:30:00Z", endsAt: null, chapterId: "host", isPublicAcrossAgencies: true };
+    const dateOnly = { id: "day", title: "Calendar date", eventDate: "2026-11-19", eventKind: "deadline", chapterId: "home" };
+    const own = { ...event, id: "own", title: "Chapter meeting", chapterId: "home" };
+    const data = { ...fallbackData, member: { ...fallbackData.member, chapterId: "home" }, events: [event, dateOnly, own] };
+    const assertLabels = (node, selector) => {
+      const page = render(wrap(<GroupTimeZonesProvider value={{ zones }}>{node}</GroupTimeZonesProvider>, lang));
+      const cards = [...page.container.querySelectorAll(selector)];
+      const crossChapter = cards.find((row) => row.textContent.includes(event.title));
+      expect(crossChapter).toHaveTextContent(/11:30.*MST.*12:15.*GMT\+5:45/);
+      const chapter = cards.find((row) => row.textContent.includes(own.title));
+      expect(chapter).toHaveTextContent(/11:30.*MST.*10:30.*PST/);
+      const calendar = cards.find((row) => row.textContent.includes(dateOnly.title));
+      expect(calendar).toHaveTextContent(lang === "en" ? /Nov 19/ : /19 nov/);
+      expect(calendar).not.toHaveTextContent(/MST|PST|EST|GMT/);
+      if (selector === ".home-event") {
+        expect(crossChapter.querySelector(".home-event__badge b")).toHaveTextContent("18");
+        expect(calendar.querySelector(".home-event__badge b")).toHaveTextContent("19");
+      }
+      if (selector === ".ug-ev") {
+        expect(page.container.querySelector(".ug-ch-note")).toHaveTextContent(/11:30.*MST.*12:15.*GMT\+5:45/);
+      }
+      page.unmount();
+    };
+    assertLabels(<TodayView data={data} desktop />, ".home-event");
+    assertLabels(<TodayView data={data} />, ".home-row");
+    assertLabels(<AltNowPage data={data} fern />, ".ug-ev");
   });
 
   it.each(["en", "es"])("keeps summer offsets, a multi-day range, and each DST endpoint's zone in %s", (lang) => {

@@ -40,6 +40,9 @@ describe.each(["en", "es"])("auth support styles (%s)", (lang) => {
       await page.addStyleTag({ content: css });
       // Measure the pressed state without following Back to sign in or mailto.
       await page.evaluate(() => document.addEventListener("click", (event) => event.preventDefault()));
+      // The reset screens keep the locked-out help behind one "Locked out?"
+      // disclosure (#12792, g2-037); open it so its support link is measured too.
+      await page.evaluate(() => document.querySelectorAll(".auth-card details").forEach((node) => { node.open = true; }));
       const links = page.locator('.auth-card a:not(.auth-submit)');
       // With no operator support contact configured, the two-step challenge and
       // the failed or expired link states carry no product link besides the

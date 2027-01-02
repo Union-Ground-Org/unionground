@@ -39,7 +39,7 @@ export const MANAGEMENT_CATEGORY_KEY = "lists.casework.management_behavior_categ
 export const MANAGEMENT_WINDOW_KEY = "limits.casework.management_behavior_window_days";
 // Old supabase/migrations/0022_features_all.sql:456 and 0024_tier1_polish.sql:51.
 // "Weingarten denial" stays as a STORED value so existing entries and the
-// shared database default keep matching (owner decision on PR #8). Workers
+// shared database default keep matching (#8). Workers
 // never read it: its catalogue label is organizing language ("Denied right to
 // act together"), because Weingarten rights belong to a recognized union.
 // "Retaliation" stays as it is: it is central to organizing.

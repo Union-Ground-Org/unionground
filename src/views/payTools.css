@@ -1,0 +1,157 @@
+/* The pay-scale table had styles only in the workspace layout (fern-member-economics.css), so
+   in this theme it drew at browser defaults: 300px wide in a 1,080px card, columns
+   jammed together, no padding and no rules. These rules hold in every look,
+   and the workspace layout's own rules still refine them. Rows are ruled, the
+   header stays in view, rates line up on the right, and a long scale scrolls
+   inside the card (3.3: long lists are capped). */
+.mi1-pay__table-scroll {
+  min-width: 0;
+  max-block-size: min(36rem, 70vh);
+  margin-block: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.mi1-pay__table-scroll:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.mi1-pay__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--sg-type-size-body);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.mi1-pay__table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--sec);
+  font-size: var(--sg-type-size-meta);
+  font-weight: 700;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.mi1-pay__table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink);
+}
+
+.mi1-pay__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.mi1-pay__table :is(th, td).mi1-pay__num {
+  text-align: end;
+}
+
+/* Related comparison fields share a wide row.
+   Scope above the generic the workspace layout form rule; a narrow form remains one column. */
+.mi1-pay__calculation:has(> .mi1-pay__compare-form) { container-type: inline-size; }
+.sg-app[data-fern-layout] .mi1-pay__calculation > form.mi1-pay__compare-form,
+.mi1-pay__calculation > form.mi1-pay__compare-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
+  align-items: start;
+}
+@container (min-width: 41rem) {
+  .sg-app[data-fern-layout] .mi1-pay__calculation > form.mi1-pay__compare-form,
+  .mi1-pay__calculation > form.mi1-pay__compare-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 65rem) {
+  .sg-app[data-fern-layout] .mi1-pay__calculation > form.mi1-pay__compare-form,
+  .mi1-pay__calculation > form.mi1-pay__compare-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.mi1-pay__compare-form > .xus-field { min-width: 0; }
+.mi1-pay__compare-form .xus-input { min-width: 0; width: 100%; }
+.mi1-pay__compare-form > button[type="submit"] { grid-column: 1 / -1; justify-self: start; }
+
+/* Each publishing form ends in the shared primary
+   sized to its label at the start edge, not a bar across the card. */
+.xus-form > .pay-publish-submit { align-self: flex-start; }
+/* On the scale table, Grade and Step take only the width
+   they need, so the date and money columns get the room. */
+.mi1-pay__table-scroll > .mi1-pay__table th:is(:nth-child(1), :nth-child(2)) {
+  width: 1%;
+}
+
+/* Grade and Year choices above a long pay scale. */
+.mi1-pay__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+  margin-block: 8px;
+}
+
+.mi1-pay__filters label {
+  display: grid;
+  gap: 4px;
+  min-width: min(100%, 12rem);
+  font-weight: 600;
+}
+
+.mi1-pay__filters select {
+  min-height: 44px;
+}
+
+.mi1-pay__filter-count {
+  margin: 0 0 10px;
+  color: var(--sec);
+}
+
+/* Separate the publishing card from the reading card. */
+.mi1-pay__publishing { margin-block-start: var(--sg-space-s16); }
+
+/* "My pay" leads the pay-scale card, ruled off from the published
+   rates; its controls and the one on each rate are 48px targets. */
+.mi1-pay__mine {
+  display: grid;
+  gap: 8px;
+  border-block-end: 1px solid var(--divider);
+}
+
+.mi1-pay__mine > :is(h2, p) { margin: 0; }
+.mi1-pay__mine > p { overflow-wrap: anywhere; }
+
+.mi1-pay__mine-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+}
+
+.mi1-pay__mine-form label {
+  display: grid;
+  gap: 4px;
+  min-width: min(100%, 12rem);
+  font-weight: 600;
+}
+
+.mi1-pay__mine :is(select, .xus-btn) { min-height: 48px; }
+/* The words stay whole in a narrow table, which scrolls sideways instead. */
+.mi1-pay__table-scroll > .mi1-pay__table td.mi1-pay__mark,
+.mi1-pay__table-scroll > .mi1-pay__table td.mi1-pay__mark > .xus-btn { white-space: nowrap; }
+.mi1-pay__table-scroll > .mi1-pay__table td.mi1-pay__mark > .xus-btn { min-height: 48px; }
+.mi1-pay__mark > .xus-note { display: block; max-width: 16rem; white-space: normal; }
+.mi1-pay__is-mine {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  color: var(--green-text);
+}
+
+:is(.mi1-pay__mine h2, .mi1-pay__is-mine):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

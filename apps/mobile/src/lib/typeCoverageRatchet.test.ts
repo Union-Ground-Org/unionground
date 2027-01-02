@@ -1,13 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
+import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { runnerTimeout } from '../../../../scripts/lib/runner-timeout.mjs';
 import {
+  BASE_TREE_PATHS,
   BASELINE_PATH,
   DEFAULT_NEW_FILE_FLOOR,
   EXCLUDED_PATTERNS,
@@ -17,10 +20,12 @@ import {
   aggregateBaseCommit,
   compare,
   evaluate,
+  extractCommitPaths,
   isMeasured,
   loadBaseline,
   measure,
   measureAtCommit,
+  measureInChild,
   parseArguments,
   perFileFailures,
   validateBaseline,
@@ -29,12 +34,16 @@ import {
 const FIXTURE_ROOT = new URL('../../scripts/fixtures/type-coverage', import.meta.url).pathname;
 const FIXTURE_ROOTS = ['safe', 'unsafe'] as const;
 const REPOSITORY_ROOT = join(MOBILE_ROOT, '../..');
+// One measurement of the whole app. Three of them took 141 to 321 s on two ordinary cores. The limit is
+// CI's nine minutes on every machine: runnerTimeout() knows only CI's own runners, so the cloud sandboxes
+// and our own computers, which run this beside the whole suite, kept 180 s and stopped here with no case run.
+const WHOLE_APP_TIMEOUT = 540_000;
 
 type NodeRun = { status: number | null; stdout: string; stderr: string };
 
 function runNode(args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
   return new Promise<NodeRun>((resolveRun) => {
-    const child = spawn(process.execPath, args, { cwd, env });
+    const child = spawn(process.execPath, ['--max-old-space-size=4096', ...args], { cwd, env });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
@@ -44,39 +53,53 @@ function runNode(args: string[], cwd: string, env: NodeJS.ProcessEnv = process.e
   });
 }
 
-// Each of the three measurements of the real application below rebuilds the
-// whole TypeScript program, which takes seconds and grows with host load
-// (OPS-UG-TESTS-HOLD-UNDER-HOST-LOAD-20261030). The two that need their own
-// process start here, before the in-process measurement, so all three run at
-// once; the tests that read them await the results.
 const RATCHET_SCRIPT = join(MOBILE_ROOT, 'scripts/type-coverage-ratchet.mjs');
 const HEAD = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: MOBILE_ROOT, encoding: 'utf8' }).stdout.trim();
-// The enforce command CI runs, started from the repository root.
-const rootRun = runNode(
-  [RATCHET_SCRIPT, '--baseline', BASELINE_PATH],
-  REPOSITORY_ROOT,
-  { ...process.env, GITHUB_ACTIONS: 'false', TYPE_COVERAGE_BASE_SHA: 'none' },
-);
-// measureAtCommit(HEAD), the exported function itself, in a child process. The
-// commit is argv[1], so the script's own command-line entry point stays idle.
-const headRun = runNode([
-  '--input-type=module',
-  '-e',
-  [
-    "import { pathToFileURL } from 'node:url';",
-    'const [commit, script] = process.argv.slice(1);',
-    'const { measureAtCommit } = await import(pathToFileURL(script).href);',
-    'const measured = measureAtCommit(commit);',
-    'process.stdout.write(JSON.stringify(measured && { coveragePercent: measured.coveragePercent }));',
-  ].join('\n'),
-  HEAD,
-  RATCHET_SCRIPT,
-], MOBILE_ROOT);
+
+function measureCommitInChild(commit: string) {
+  return runNode([
+    '--input-type=module', '-e',
+    [
+      "import { pathToFileURL } from 'node:url';",
+      'const [commit, script] = process.argv.slice(1);',
+      'const { measureAtCommit } = await import(pathToFileURL(script).href);',
+      'const measured = measureAtCommit(commit);',
+      'process.stdout.write(JSON.stringify(measured && { coveragePercent: measured.coveragePercent }));',
+    ].join('\n'),
+    // Keep the script path out of argv[1] so importing it does not run its CLI.
+    commit, RATCHET_SCRIPT,
+  ], MOBILE_ROOT);
+}
 
 const fixtureMeasurement = measure({ projectRoot: FIXTURE_ROOT, roots: FIXTURE_ROOTS });
-// Measuring the maintained program builds a full TypeScript program, so it is
-// done once and shared by every test that needs the real application numbers.
-const applicationMeasurement = measure();
+let applicationMeasurement: ReturnType<typeof measure>;
+let applicationRun: NodeRun;
+
+// A whole application program can exceed the Vitest fork's default heap, and
+// building one takes most of a minute on CI. The command CI runs measures the
+// working tree once, here, from the repository root; the tests share that run
+// and the measurement it wrote. The historical proof starts its own process
+// when its test runs, so only one full TypeScript program from this file lives
+// at a time on the 8 GB CI runner.
+beforeAll(async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'type-coverage-application-'));
+  try {
+    const measurementPath = join(folder, 'measurement.json');
+    applicationRun = await runNode(
+      [RATCHET_SCRIPT, '--baseline', BASELINE_PATH, '--measurement', measurementPath],
+      REPOSITORY_ROOT,
+      { ...process.env, GITHUB_ACTIONS: 'false', TYPE_COVERAGE_BASE_SHA: 'none' },
+    );
+    // A ratchet that does not hold still wrote its measurement: the tests below
+    // name the rule. Only a run that measured nothing stops the file here.
+    if (!existsSync(measurementPath)) {
+      throw new Error(`Application type coverage probe failed (exit ${applicationRun.status}): ${applicationRun.stderr}`);
+    }
+    applicationMeasurement = JSON.parse(readFileSync(measurementPath, 'utf8'));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, WHOLE_APP_TIMEOUT);
 
 function fixtureFile(path: string) {
   const file = fixtureMeasurement.files.find((candidate) => candidate.path === path);
@@ -99,6 +122,37 @@ describe('type-coverage measurement scope', () => {
     ['README.md', false],
   ])('classifies %s as measured=%s', (path, expected) => {
     expect(isMeasured(path)).toBe(expected);
+  });
+
+  // #8477: the commit measure extracts only BASE_TREE_PATHS. A phone import
+  // from any other folder resolves to nothing there and measures as `any`, so
+  // a commit read from its own tree came out lower than the same checkout.
+  it('extracts every folder outside apps/mobile that a measured file imports from', () => {
+    const outside: string[] = [];
+    const walk = (folder: string): void => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== 'node_modules' && entry.name !== 'fixtures') walk(path);
+          continue;
+        }
+        if (!/\.(?:[cm]?[jt]sx?)$/.test(entry.name) || !isMeasured(relative(MOBILE_ROOT, path))) continue;
+        // The compiler's own scan, so a quoted path inside a string is not an import.
+        const imports = ts.preProcessFile(readFileSync(path, 'utf8'), true, true).importedFiles;
+        for (const imported of imports) {
+          const specifier = imported.fileName;
+          if (!specifier.startsWith('.')) continue;
+          const target = relative(REPOSITORY_ROOT, resolve(dirname(path), specifier)).split('\\').join('/');
+          if (target.startsWith('apps/mobile/')) continue;
+          if (!BASE_TREE_PATHS.some((root) => target === root || target.startsWith(`${root}/`))) {
+            outside.push(`${relative(MOBILE_ROOT, path)} -> ${target}`);
+          }
+        }
+      }
+    };
+    for (const root of ['app', 'src', 'scripts']) walk(join(MOBILE_ROOT, root));
+    expect(outside).toEqual([]);
+    expect(BASE_TREE_PATHS).toContain('config');
   });
 
   it('excludes only generated and ambient declarations', () => {
@@ -142,6 +196,39 @@ describe('type-coverage fixtures', () => {
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.join('\n')).toMatch(/aggregate type coverage fell/);
   });
+});
+
+describe('measuring in a process of its own', () => {
+  it('gives every file the same figures however many files share a type checker', () => {
+    expect(fixtureMeasurement.fileCount).toBeGreaterThan(2);
+    for (const filesPerChecker of [1, 2]) {
+      expect(measure({ projectRoot: FIXTURE_ROOT, roots: FIXTURE_ROOTS, filesPerChecker })).toEqual(fixtureMeasurement);
+    }
+  }, 60_000);
+
+  it('returns exactly what the same measurement returns in this process', () => {
+    expect(measureInChild({ projectRoot: FIXTURE_ROOT, roots: FIXTURE_ROOTS })).toEqual(fixtureMeasurement);
+  }, 60_000);
+
+  it('raises the error the measurement raised, with its own message', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'type-coverage-unreadable-'));
+    try {
+      writeFileSync(join(scratch, 'tsconfig.json'), '{ "compilerOptions": ');
+      const messageOf = (run: () => unknown): string => {
+        try {
+          run();
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+        return 'did not throw';
+      };
+      const message = messageOf(() => measure({ projectRoot: scratch }));
+      expect(message).toContain('TYPE_COVERAGE_FAIL: tsconfig.json is unreadable');
+      expect(messageOf(() => measureInChild({ projectRoot: scratch }))).toBe(message);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('baseline contract', () => {
@@ -303,14 +390,14 @@ describe('aggregate floor from the comparison base', () => {
 
   it('measures a commit from its own tree, and returns null for one it cannot read', async () => {
     const clean = spawnSync('git', ['status', '--porcelain', '--', '.'], { cwd: MOBILE_ROOT, encoding: 'utf8' }).stdout === '';
-    const result = await headRun;
+    const result = await measureCommitInChild(HEAD);
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     const atHead = JSON.parse(result.stdout) as { coveragePercent: number } | null;
     expect(atHead).not.toBeNull();
     if (clean) expect(atHead?.coveragePercent).toBe(applicationMeasurement.coveragePercent);
     expect(measureAtCommit('0'.repeat(40))).toBeNull();
-  }, 180_000);
+  }, WHOLE_APP_TIMEOUT);
 });
 
 describe('reviewed bypass regressions', () => {
@@ -412,16 +499,18 @@ describe('reviewed bypass regressions', () => {
 describe('argument parsing', () => {
   it('defaults to the committed baseline', () => {
     expect(parseArguments([]).baselinePath).toBe(BASELINE_PATH);
-    expect(parseArguments([])).toMatchObject({ report: false, update: false, acceptRegression: false });
+    expect(parseArguments([])).toMatchObject({ report: false, update: false, acceptRegression: false, measurementPath: null });
   });
 
   it('accepts an explicit baseline for diagnostics', () => {
     expect(parseArguments(['--baseline', '/tmp/other.json']).baselinePath).toBe('/tmp/other.json');
+    expect(parseArguments(['--measurement', '/tmp/measured.json']))
+      .toMatchObject({ baselinePath: BASELINE_PATH, measurementPath: '/tmp/measured.json' });
   });
 
-  it('refuses a --baseline without a path', () => {
-    expect(() => parseArguments(['--baseline'])).toThrow(/--baseline needs a path/);
-    expect(() => parseArguments(['--baseline', '--report'])).toThrow(/--baseline needs a path/);
+  it.each(['--baseline', '--measurement'])('refuses a %s without a path', (option) => {
+    expect(() => parseArguments([option])).toThrow(`${option} needs a path`);
+    expect(() => parseArguments([option, '--report'])).toThrow(`${option} needs a path`);
   });
 });
 
@@ -432,7 +521,7 @@ describe('the command CI runs', () => {
   // narrower rule set than the exported one. Every run rebuilds its TypeScript
   // program, which costs seconds for the maintained application and grows with
   // host load (OPS-UG-TESTS-HOLD-UNDER-HOST-LOAD-20261030), so the
-  // application is run once (`rootRun` above). The doctored-baseline runs drive
+  // application is run once, in this file's beforeAll. The doctored-baseline runs drive
   // a byte-identical copy of the script inside a small Git repository that
   // mirrors the apps/mobile layout around the fixture program: the copy resolves
   // its project, default baseline and Git history from its own location, so
@@ -440,6 +529,7 @@ describe('the command CI runs', () => {
   // a program that builds in well under a second.
   const scratch = mkdtempSync(join(tmpdir(), 'type-coverage-ratchet-'));
   const mirror = realpathSync(mkdtempSync(join(tmpdir(), 'type-coverage-mirror-')));
+  const ambient = realpathSync(mkdtempSync(join(tmpdir(), 'type-coverage-ambient-')));
   const mirrorMobile = join(mirror, 'apps/mobile');
   const mirrorBaselinePath = join(mirrorMobile, 'type-coverage-baseline.json');
   // Inherited GIT_* variables (a hook's GIT_DIR, for one) would point these Git
@@ -449,15 +539,18 @@ describe('the command CI runs', () => {
   afterAll(() => {
     rmSync(scratch, { recursive: true, force: true });
     rmSync(mirror, { recursive: true, force: true });
+    rmSync(ambient, { recursive: true, force: true });
   });
 
-  function git(...args: string[]) {
+  function gitIn(repository: string, ...args: string[]) {
     const result = spawnSync('git', [
       '-c', 'user.name=Type coverage fixture', '-c', 'user.email=fixture@example.invalid',
       '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args,
-    ], { cwd: mirror, encoding: 'utf8', env: isolatedEnv });
-    if (result.status !== 0) throw new Error(`git ${args[0]} failed in the mirror: ${result.stderr}`);
+    ], { cwd: repository, encoding: 'utf8', env: isolatedEnv });
+    if (result.status !== 0) throw new Error(`git ${args[0]} failed in ${repository}: ${result.stderr}`);
+    return result.stdout.trim();
   }
+  const git = (...args: string[]) => gitIn(mirror, ...args);
 
   beforeAll(() => {
     mkdirSync(join(mirrorMobile, 'scripts'), { recursive: true });
@@ -484,6 +577,7 @@ describe('the command CI runs', () => {
     git('init', '-q');
     git('add', 'apps/mobile/tsconfig.json', 'apps/mobile/src', 'apps/mobile/type-coverage-baseline.json');
     git('commit', '-q', '-m', 'fixture baseline');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   });
 
   function runMirror(...args: string[]) {
@@ -492,20 +586,85 @@ describe('the command CI runs', () => {
     });
   }
 
-  it('holds against the committed baseline from the repository root, measuring the same ambient types as the mobile directory', async () => {
-    const result = await rootRun;
-    expect(result.stderr).toBe('');
-    expect(result.status).toBe(0);
-    // The in-process program is built from Vitest's working directory, which
-    // `npm run test` sets to apps/mobile; the run above starts at the root.
+  it('holds against the committed baseline from the repository root', () => {
+    expect(applicationRun.stderr).toBe('');
+    expect(applicationRun.status).toBe(0);
     const measurement = applicationMeasurement;
-    expect(result.stdout.split('\n')[0]).toBe(
+    expect(applicationRun.stdout.split('\n')[0]).toBe(
       `type coverage: ${measurement.coveragePercent}% over ${measurement.fileCount} maintained files `
         + `(${measurement.anyIdentifiers} of ${measurement.totalIdentifiers} identifiers are any); `
         + `suppressions ${JSON.stringify(measurement.suppressions)}`,
     );
-    expect(result.stdout).toContain('ratchet holds');
-  }, 180_000);
+    expect(applicationRun.stdout).toContain('ratchet holds');
+  });
+
+  // CI starts the command in apps/mobile and this file starts it at the
+  // repository root; the two folders hold different installs, so a program that
+  // took its ambient types from the working directory would measure differently
+  // in each. A small Git repository makes that visible: its two node_modules
+  // declare one ambient name differently (any at the root, string beside the
+  // app), and its working tree differs from its commit, so a commit measured
+  // from the working tree shows too.
+  it('measures the working tree and a commit the same from the repository root and from apps/mobile', async () => {
+    const ambientMobile = join(ambient, 'apps/mobile');
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(ambient, path)), { recursive: true });
+      writeFileSync(join(ambient, path), text);
+    };
+    const script = 'apps/mobile/scripts/type-coverage-ratchet.mjs';
+    put(script, readFileSync(RATCHET_SCRIPT, 'utf8'));
+    symlinkSync(join(REPOSITORY_ROOT, 'scripts'), join(ambient, 'scripts'), 'junction');
+    for (const [folder, type] of [['', 'any'], ['apps/mobile/', 'string']]) {
+      put(`${folder}node_modules/@types/ambient-probe/package.json`, '{"name":"@types/ambient-probe","version":"1.0.0","types":"index.d.ts"}');
+      put(`${folder}node_modules/@types/ambient-probe/index.d.ts`, `declare const ambientProbe: ${type};\n`);
+    }
+    symlinkSync(join(MOBILE_ROOT, 'node_modules/typescript'), join(ambientMobile, 'node_modules/typescript'), 'junction');
+    put('apps/mobile/tsconfig.json', JSON.stringify({
+      compilerOptions: { strict: true, noEmit: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', resolveJsonModule: true, skipLibCheck: true, types: ['ambient-probe'] },
+      include: ['src'],
+    }));
+    put('config/outside.json', '{"count":1}');
+    put('apps/mobile/src/ambient.ts', 'export const probed = ambientProbe;\n');
+    put('apps/mobile/src/outside.ts', "import outside from '../../../config/outside.json';\nexport const count = outside.count;\n");
+    put('apps/mobile/src/changing.ts', 'export const typed: string = "committed";\n');
+    gitIn(ambient, 'init', '-q');
+    gitIn(ambient, 'add', 'apps/mobile/tsconfig.json', 'apps/mobile/src', 'config');
+    gitIn(ambient, 'commit', '-q', '-m', 'committed contents');
+    const commit = gitIn(ambient, 'rev-parse', 'HEAD');
+
+    const measureFrom = async (cwd: string) => {
+      const result = await runNode([
+        '--input-type=module', '-e',
+        [
+          "import { pathToFileURL } from 'node:url';",
+          'const [commit, script] = process.argv.slice(1);',
+          'const { measure, measureAtCommit } = await import(pathToFileURL(script).href);',
+          'process.stdout.write(JSON.stringify({ tree: measure(), commit: measureAtCommit(commit) }));',
+        ].join('\n'),
+        commit, join(ambient, script),
+      ], cwd, isolatedEnv);
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout) as { tree: ReturnType<typeof measure>; commit: ReturnType<typeof measure> };
+    };
+
+    const clean = await measureFrom(ambientMobile);
+    expect(clean.tree.files.map((file) => file.path)).toEqual(['src/ambient.ts', 'src/changing.ts', 'src/outside.ts']);
+    // The app's own declaration, and the file outside apps/mobile, both typed.
+    expect(clean.tree.coveragePercent).toBe(100);
+    expect(clean.commit).toEqual(clean.tree);
+
+    put('apps/mobile/src/changing.ts', 'export const loose: any = "working tree";\nexport const looser = loose;\n');
+    put('apps/mobile/src/uncommitted.ts', 'export const added: any = 1;\n');
+    for (const cwd of [ambient, ambientMobile]) {
+      const dirty = await measureFrom(cwd);
+      expect(dirty.commit, cwd).toEqual(clean.tree);
+      expect(dirty.tree.files.find((file) => file.path === 'src/ambient.ts'), cwd)
+        .toEqual(clean.tree.files.find((file) => file.path === 'src/ambient.ts'));
+      expect(dirty.tree.files.map((file) => [file.path, file.any]), cwd)
+        .toEqual([['src/ambient.ts', 0], ['src/changing.ts', 3], ['src/outside.ts', 0], ['src/uncommitted.ts', 1]]);
+    }
+  }, runnerTimeout(60_000));
 
   it('runs a byte-identical copy of the command over the fixture mirror, which holds against its committed baseline', () => {
     expect(readFileSync(join(mirrorMobile, 'scripts/type-coverage-ratchet.mjs'), 'utf8'))
@@ -516,6 +675,66 @@ describe('the command CI runs', () => {
     expect(result.stdout).toContain(`over ${fixtureMeasurement.fileCount} maintained files`);
     expect(result.stdout).toContain('ratchet holds');
   }, 60_000);
+
+  // An enforcing run needs two whole programs, this tree's and the comparison
+  // base's. The preload below logs each measuring process as it starts and ends.
+  function runMirrorAgainstBase(preload: string) {
+    const base = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: mirror, encoding: 'utf8', env: isolatedEnv }).stdout.trim();
+    const hook = join(scratch, 'measuring-processes.cjs');
+    const log = join(scratch, 'measuring-processes.log');
+    writeFileSync(log, '');
+    writeFileSync(hook, [
+      "const { appendFileSync } = require('node:fs');",
+      "const at = process.argv.indexOf('--measure-program');",
+      'if (at !== -1) {',
+      "  const tree = JSON.parse(process.argv[at + 1]).projectRoot.includes('type-coverage-base-') ? 'base' : 'current';",
+      `  const log = (event) => appendFileSync(${JSON.stringify(log)}, \`\${tree} \${event}\\n\`);`,
+      "  log('start');",
+      "  process.on('exit', () => log('end'));",
+      `  ${preload}`,
+      '}',
+    ].join('\n'));
+    const result = spawnSync(process.execPath, ['scripts/type-coverage-ratchet.mjs'], {
+      cwd: mirrorMobile,
+      encoding: 'utf8',
+      env: { ...isolatedEnv, TYPE_COVERAGE_BASE_SHA: base, NODE_OPTIONS: `--require=${hook}` },
+    });
+    return { ...result, base: base.slice(0, 12), events: readFileSync(log, 'utf8').trim().split('\n') };
+  }
+
+  it('measures the tree and the comparison base in two processes, one after the other', () => {
+    const result = runMirrorAgainstBase('');
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(result.events).toEqual(['current start', 'current end', 'base start', 'base end']);
+    expect(result.stdout).toContain(
+      `type coverage at the comparison base ${result.base}: ${fixtureMeasurement.coveragePercent}% (the aggregate floor for this run)`,
+    );
+    expect(result.stdout).toContain('aggregate measured at the comparison base.');
+  }, 60_000);
+
+  it.each(['current', 'base'])('fails when the %s measurement is killed, never falling back to the committed floor', (tree) => {
+    const result = runMirrorAgainstBase(`if (tree === '${tree}') process.kill(process.pid, 'SIGKILL');`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('TYPE_COVERAGE_FAIL');
+    expect(result.stderr).toContain('stopped before it reported (signal SIGKILL)');
+    expect(result.stdout).not.toContain('using the committed aggregate floor');
+    expect(result.stdout).not.toContain('ratchet holds');
+  }, 60_000);
+
+  it('extracts only the named paths of a commit, and throws when git cannot supply them', () => {
+    const destination = join(scratch, 'extracted');
+    mkdirSync(destination);
+    const extract = (commit: string, path: string) => extractCommitPaths(commit, [path], destination, {
+      repositoryRoot: mirror, env: isolatedEnv,
+    });
+    extract('HEAD', 'apps/mobile/src');
+    expect(readdirSync(join(destination, 'apps/mobile'))).toEqual(['src']);
+    const source = 'src/safe/typedBoundary.ts';
+    expect(readFileSync(join(destination, 'apps/mobile', source), 'utf8')).toBe(readFileSync(join(mirrorMobile, source), 'utf8'));
+    expect(() => extract('0'.repeat(40), 'apps/mobile/src')).toThrow();
+    expect(() => extract('HEAD', 'apps/absent')).toThrow();
+  });
 
   it('refuses an update that deletes a historical entry, even with accept-regression', () => {
     const baseline = loadBaseline(mirrorBaselinePath);
@@ -622,10 +841,52 @@ describe('the command CI runs', () => {
 describe('CI wiring', () => {
   const manifest = JSON.parse(
     readFileSync(join(MOBILE_ROOT, 'package.json'), 'utf8'),
-  ) as { scripts: { 'type-coverage': string; check: string } };
+  ) as { scripts: { 'type-coverage': string; typecheck: string; 'typecheck:tsc': string; check: string; 'check:ci': string } };
+
+  // The typecheck runs TypeScript's native compiler, which reports what tsc
+  // reports in about a sixth of the time
+  // (PERF-UNIONGROUND-PHONE-TYPECHECK-NATIVE-COMPILER-20261219). It is a Go
+  // binary, so Node's heap limit does not apply to it.
+  it('runs the typecheck on the native compiler in both check lanes', () => {
+    expect(manifest.scripts.typecheck).toBe('tsgo --noEmit');
+    for (const lane of [manifest.scripts.check, manifest.scripts['check:ci']]) {
+      expect(lane.split('&&').map((part) => part.trim())).toContain('npm run typecheck');
+    }
+  });
+
+  // tsc --noEmit over the phone app ends near 2.4 GB of heap; Node 22's default
+  // on the 8 GB runners is about 2 GB, so without the option the Mobile check
+  // failed by chance (merge group of #10078, Nov 25, 2026).
+  it('gives the tsc fallback the same heap headroom', () => {
+    expect(manifest.scripts['typecheck:tsc']).toBe('node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit');
+  });
 
   it('runs the ratchet with no argument, so the committed baseline is enforced', () => {
-    expect(manifest.scripts['type-coverage']).toBe('node scripts/type-coverage-ratchet.mjs');
+    // The one Node option gives the TypeScript program heap headroom on the
+    // 8 GB CI runners (BUG-UNIONGROUND-MOBILE-TYPECHECK-RUNS-OUT-OF-HEAP-ON-CI-20261125).
+    expect(manifest.scripts['type-coverage']).toBe('node --max-old-space-size=4096 scripts/type-coverage-ratchet.mjs');
+  });
+
+  // This file's whole-application process and the 10,000-row case queue would
+  // leave the 8 GB runner little room together, so the order keeps them apart.
+  it('runs two files at a time in processes, this one among the smaller half', async () => {
+    const mobile = await import('../../vitest.config.mjs');
+    expect(mobile.default.test?.maxWorkers).toBe(2);
+    expect(mobile.default.test?.pool).toBeUndefined();
+    expect(mobile.default.test?.sequence?.sequencer).toBe(mobile.MemoryAwareSequencer);
+    // Vitest's own order on a runner with no earlier results: larger files first.
+    const root = join(MOBILE_ROOT, 'src');
+    const largestFirst = readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((path) => /\.test\.tsx?$/.test(path))
+      .map((path) => ({ moduleId: join(root, path), size: statSync(join(root, path)).size }))
+      .sort((left, right) => right.size - left.size);
+    const order = mobile.ratchetHalfway(largestFirst);
+    expect(new Set(order)).toEqual(new Set(largestFirst));
+    expect(order).toHaveLength(largestFirst.length);
+    const turn = (name: string) => order.findIndex((file) => file.moduleId === join(root, name)) / order.length;
+    expect(turn('features/caseQueueActiveCases.screen.test.tsx')).toBeGreaterThanOrEqual(0);
+    expect(turn('features/caseQueueActiveCases.screen.test.tsx')).toBeLessThan(0.1);
+    expect(turn('lib/typeCoverageRatchet.test.ts')).toBeCloseTo(0.5, 1);
   });
 
   it('runs the ratchet inside the check lane the mobile CI job executes', () => {

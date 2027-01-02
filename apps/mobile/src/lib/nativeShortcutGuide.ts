@@ -1,4 +1,5 @@
 import type { NativeQuickActionID } from '../services/nativeQuickActionRoutes';
+import { functionName } from './functionMap';
 
 // REQ-UG-APP-SHORTCUTS-SIRI-PHRASES-20261029: the Account guide reads
 // these entries, and nativeShortcutGuide.test.ts holds them equal to the iOS
@@ -20,23 +21,23 @@ export type NativeShortcutGuideEntry = {
 export const NATIVE_SHORTCUT_GUIDE: readonly NativeShortcutGuideEntry[] = [
   {
     id: 'home',
-    title: 'Home',
+    title: functionName('home'),
     siriPhraseTemplates: ['Open Home in ${applicationName}', 'Open ${applicationName} Home', 'Go to Home in ${applicationName}'],
   },
   {
     id: 'compass',
-    title: 'Guide',
+    title: functionName('compass'),
     siriPhraseTemplates: ['Open Guide in ${applicationName}', 'Open ${applicationName} Guide', 'Go to Guide in ${applicationName}'],
   },
   {
     id: 'messages',
-    title: 'Messages',
+    title: functionName('messages'),
     siriPhraseTemplates: ['Open Messages in ${applicationName}', 'Go to Messages in ${applicationName}'],
   },
   {
     id: 'work',
-    title: 'Work',
-    siriPhraseTemplates: ['Open ${applicationName} Work', 'Go to Work in ${applicationName}'],
+    title: functionName('my-work'),
+    siriPhraseTemplates: ['Open ${applicationName} My work', 'Go to My work in ${applicationName}'],
   },
 ];
 

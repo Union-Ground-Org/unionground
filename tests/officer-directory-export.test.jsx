@@ -10,8 +10,8 @@ import { exportMemberDirectoryCsv, loadAdminMemberDirectory, loadMemberDirectory
 import { buildSiteGuide } from "../src/lib/siteGuide.js";
 import { STAFF_ROLE_NAVIGATION } from "../src/lib/staffNavigation.js";
 
-// REQ-UG-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030, owner ruling of
-// October 30, 2026 (item 4): the export is the directory's own fields for the
+// REQ-UG-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030:
+// the export is the directory's own fields for the
 // rows the requester sees, built by the server; chapter Presidents and
 // Secretary-Treasurers read and export their chapter through the office.
 
@@ -86,7 +86,7 @@ describe("worker directory CSV export", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(t("en", "admin.command.directoryError"));
     expect(screen.queryByText("Ada Stone")).not.toBeInTheDocument();
     expect(screen.queryByText("Zed South")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Export as CSV" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export as CSV" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("appends a later page read under the same context and keeps the export bound to it", async () => {
@@ -104,7 +104,7 @@ describe("worker directory CSV export", () => {
   it("offers no export until a directory page names its context", () => {
     const api = { loadMemberDirectory: vi.fn(), exportMemberDirectory: vi.fn() };
     wrap(<DirectoryCard initial={{ items: PEOPLE, nextCursor: null }} api={api} />);
-    expect(screen.getByRole("button", { name: "Export as CSV" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export as CSV" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("offers an officer the directory and export without the admin desk links", () => {
@@ -142,12 +142,59 @@ describe("officer access to the directory", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("shows a Campaign chair or Secretary-Treasurer their campaign's directory with the export", async () => {
-    const backend = client({ data: { canRead: true, scope: "chapter", chapterId: "north" }, error: null });
+  it("shows a Campaign chair their campaign's directory with the export", async () => {
+    const backend = client({ data: { canRead: true, canExport: true, scope: "chapter", chapterId: "north" }, error: null });
     wrap(<OfficerMemberDirectory client={backend} />);
     expect(await screen.findByText("Ada Stone")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Export as CSV" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Invite a roster from CSV" })).not.toBeInTheDocument();
+  });
+
+  // #14657: the Secretary-Treasurer budget office reads the
+  // directory but is offered no export.
+  it("shows the Secretary-Treasurer the directory without an export control", async () => {
+    const backend = client({ data: { canRead: true, canExport: false, scope: "chapter", chapterId: "north" }, error: null });
+    wrap(<OfficerMemberDirectory client={backend} />);
+    expect(await screen.findByText("Ada Stone")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export as CSV" })).not.toBeInTheDocument();
+    expect(screen.queryByText(t("en", "admin.command.directoryExportNote"))).not.toBeInTheDocument();
+  });
+
+  // #14875 line 2: the roster officer is named only once its switch is
+  // released (held means invisible); until then admins and the President.
+  it.each([
+    ["en", false, "admin.command.directoryExportNotForBudgetOfficeHeld"],
+    ["es", false, "admin.command.directoryExportNotForBudgetOfficeHeld"],
+    ["en", true, "admin.command.directoryExportNotForBudgetOffice"],
+    ["es", true, "admin.command.directoryExportNotForBudgetOffice"],
+  ])("names who can export when the server refuses the budget office (%s, roster office released: %s)", async (lang, rosterOffice, key) => {
+    stubDownloads();
+    const api = { loadMemberDirectory: vi.fn(), exportMemberDirectory: vi.fn().mockRejectedValue(Object.assign(new Error("refused"), {
+      code: "42501", hint: "directory-export-not-for-budget-office",
+    })) };
+    wrap(<DirectoryCard initial={{ items: PEOPLE, nextCursor: null, context: CONTEXT }} api={api} officer rosterOffice={rosterOffice} />, lang);
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "admin.command.directoryExport") }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(t(lang, key));
+    if (!rosterOffice) expect(alert.textContent).not.toMatch(/roster officer|encargada de la lista/);
+  });
+
+  it("passes the roster office switch from every directory caller", () => {
+    // #14875: the admin desk's own configuration read has no switches map, so the
+    // admin view passes the workspace switch in, as the VP and hub directories do.
+    expect(read("src/views/AdminView.jsx")).toContain("rosterOffice={rosterOfficeEnabled(data.organizationConfiguration)}");
+    expect(read("src/components/AdminCommandCenter.jsx")).toContain("<DirectoryCard initial={directory} api={api} reload={reload} rosterOffice={rosterOffice}");
+    expect(read("src/components/AdminCommandCenter.jsx")).not.toContain("rosterOfficeEnabled(configuration)");
+    expect(read("src/views/ProductHubView.jsx")).toContain("rosterOffice={rosterOfficeEnabled(data.organizationConfiguration)}");
+    expect(read("src/views/VpView.jsx")).toContain("rosterOffice={rosterOfficeEnabled(data?.organizationConfiguration)}");
+  });
+
+  // #14875 line 3: the export-less card API is built once per access answer,
+  // not on every render, so the card's page loader keeps its identity.
+  it("memoizes the officer directory's export-less card API", () => {
+    const source = read("src/components/OfficerMemberDirectory.jsx");
+    expect(source).toContain("const cardApi = useMemo(() => (api && !state.canExport ? { loadMemberDirectory: api.loadMemberDirectory } : api), [api, state.canExport]);");
+    expect(source).not.toContain("const cardApi = state.canExport ? api :");
   });
 
   it("offers Retry when the first directory page fails, and loads it on retry", async () => {
@@ -191,7 +238,7 @@ describe("officer access to the directory", () => {
       const guide = buildSiteGuide({ t: (key, values) => t(lang, key, values), roles: ["vp"] });
       const vp = guide.sections.find((section) => section.key === "vp");
       expect(vp.destinations.map((item) => item.path)).toContain("/m/vp/member-directory");
-      expect(vp.body).toContain(t(lang, "admin.command.directoryTitle"));
+      expect(vp.body.toLocaleLowerCase(lang)).toContain(t(lang, "admin.command.directoryTitle").toLocaleLowerCase(lang));
     }
     const routes = JSON.parse(read("vercel.json")).rewrites;
     expect(routes).toContainEqual({ source: "/m/vp/member-directory", destination: "/index.html" });
@@ -199,9 +246,9 @@ describe("officer access to the directory", () => {
 
   it("puts the officer directory beside the budget in the record tab and on the Campaign chair desk", () => {
     const hub = read("src/views/ProductHubView.jsx");
-    expect(hub).toContain("<OfficerMemberDirectory key={`directory:${channelScope}`} client={institutionalClient} />");
+    expect(hub).toContain("<OfficerMemberDirectory key={`directory:${channelScope}`} client={institutionalClient} rosterOffice={rosterOfficeEnabled(data.organizationConfiguration)} />");
     const vp = read("src/views/VpView.jsx");
-    expect(vp).toContain('<WorkspaceSection name="vp-member-directory"><OfficerMemberDirectory client={directoryClient} sectionName="vp-member-directory" /></WorkspaceSection>');
+    expect(vp).toContain('<WorkspaceSection name="vp-member-directory"><OfficerMemberDirectory client={directoryClient} sectionName="vp-member-directory" rosterOffice={rosterOfficeEnabled(data?.organizationConfiguration)} /></WorkspaceSection>');
   });
 });
 
@@ -231,9 +278,12 @@ describe("worker directory export client", () => {
   });
 
   it("reads access as a boolean and a known scope only", async () => {
+    // A server without canExport keeps offering the export it always did.
     await expect(loadMemberDirectoryAccess({ rpc: vi.fn().mockResolvedValue({ data: { canRead: true, scope: "chapter" }, error: null }) }))
-      .resolves.toEqual({ canRead: true, scope: "chapter" });
+      .resolves.toEqual({ canRead: true, canExport: true, scope: "chapter" });
+    await expect(loadMemberDirectoryAccess({ rpc: vi.fn().mockResolvedValue({ data: { canRead: true, canExport: false, scope: "chapter" }, error: null }) }))
+      .resolves.toEqual({ canRead: true, canExport: false, scope: "chapter" });
     await expect(loadMemberDirectoryAccess({ rpc: vi.fn().mockResolvedValue({ data: { canRead: "yes", scope: "everything" }, error: null }) }))
-      .resolves.toEqual({ canRead: false, scope: null });
+      .resolves.toEqual({ canRead: false, canExport: false, scope: null });
   });
 });

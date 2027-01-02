@@ -27,20 +27,10 @@ const WEAK_SECRET = ["cron", "fixture", "value"].join("-");
 // Ground has no SAMPLE dispatch, so this must authorize nothing anywhere.
 const SAMPLE_SECRET = ["sample", "notification", "dispatch", "secret", "value"].join("-");
 
-// The claim size the budget arithmetic yields on a fresh invocation, restated
-// here so the test fails loudly if the model changes rather than tracking it:
-//   push row worst   = ceil(20/5) * (10_000 + 8_000)
-//                    + ceil(10/5) * 3_000 + 10_000            =  88_000 ms
-//   email row worst  = 20_000 + 3_000                           =  23_000 ms
-//   record reserve   = 20_000 * 2 + 5_000                       =  45_000 ms
-//   email share      = 230_000 - 23_000 - 5_000 - 88_000 - 45_000 = 69_000 ms
-//   usable           = 69_000 - 45_000                          =  24_000 ms
-//   waves of 23_000  = floor(24_000 / 23_000)                   =       1
-//   rows             = 1 wave * EMAIL_CONCURRENCY (cap 60)      =       8
-const EMAIL_FULL_BUDGET_LIMIT = 8;
-//   push budget      = 230_000 - 45_000                         = 185_000 ms
-//   rows             = floor(185_000 / 88_000) (cap 25)         =       2
-const PUSH_FULL_BUDGET_LIMIT = 2;
+// The claim size a fresh invocation can finish under DISPATCH_BUDGETS, written
+// out here so the test fails loudly if the budget changes.
+const EMAIL_FULL_BUDGET_LIMIT = 48;
+const PUSH_FULL_BUDGET_LIMIT = 4;
 const VAPID_PUBLIC = "B".repeat(87);
 const NATIVE_TOKEN = "fcm-token-" + "x".repeat(64);
 const NATIVE_HASH = "a".repeat(64);
@@ -62,7 +52,7 @@ function makeSampleRequest(method = "POST", token = SAMPLE_SECRET, extraHeaders 
   return {
     method,
     headers: {
-      host: "demo.unionground.invalid",
+      host: "unionground.invalid",
       ...(token === null ? {} : { authorization: `Bearer ${token}` }),
       ...extraHeaders,
     },
@@ -149,7 +139,7 @@ function deleteResponse(count) {
   };
 }
 
-function installFetch({ emailClaims = [], pushClaims = [], resend, eventEmail, recordFails = false, expireFails = false, pruneStatus, pruneCount = 1, nativeAuthorize = true, nativePrune = true, stalePruned = 0, stalePruneFails = false, fcm, health } = {}) {
+function installFetch({ accountNotices = [], emailClaims = [], pushClaims = [], resend, eventEmail, recordFails = false, expireFails = false, contractRemindersFail = false, linkQueueFails = false, pruneStatus, pruneCount = 1, nativeAuthorize = true, nativePrune = true, stalePruned = 0, stalePruneFails = false, fcm, health, onRpc, sendCheck = "send" } = {}) {
   const calls = { rpc: [], resend: [], deletes: [], oauth: [], fcm: [] };
   let emailIndex = 0;
   let pushIndex = 0;
@@ -160,6 +150,31 @@ function installFetch({ emailClaims = [], pushClaims = [], resend, eventEmail, r
       const name = target.split("/rest/v1/rpc/")[1];
       const body = JSON.parse(init.body);
       calls.rpc.push({ name, body, target });
+      const override = onRpc?.(name, body);
+      if (name === "drain_collective_action_notices") {
+        return override ?? { ok: true, status: 200, text: async () => "0" };
+      }
+      if (name === "drain_waiting_notification_deliveries") {
+        return override ?? { ok: true, status: 200, text: async () => "0" };
+      }
+      if (name === "queue_contract_expiry_reminders") {
+        if (contractRemindersFail) return { ok: false, status: 500, text: async () => "" };
+        return { ok: true, status: 200, text: async () => JSON.stringify({ profiles: 0, queued: 0 }) };
+      }
+      if (name === "claim_account_notice_mail") {
+        if (accountNotices instanceof Error) return { ok: false, status: 503, text: async () => "" };
+        return { ok: true, status: 200, text: async () => JSON.stringify(body.p_limit === 0 ? [] : accountNotices) };
+      }
+      if (name === "queue_sign_in_method_linked_notices") {
+        if (linkQueueFails) return { ok: false, status: 503, text: async () => "" };
+        return { ok: true, status: 200, text: async () => "0" };
+      }
+      if (name === "prepare_account_notice_mail") {
+        return { ok: true, status: 200, text: async () => JSON.stringify(body.p_request) };
+      }
+      if (name === "complete_account_notice_mail") {
+        return { ok: true, status: 200, text: async () => "true" };
+      }
       if (name === "expire_notification_deliveries") {
         if (expireFails) return { ok: false, status: 500, text: async () => "" };
         return { ok: true, status: 200, text: async () => JSON.stringify({ expired: 0, exhausted: 0, ineligible: 0 }) };
@@ -167,7 +182,10 @@ function installFetch({ emailClaims = [], pushClaims = [], resend, eventEmail, r
       if (name === "claim_notification_deliveries") {
         const queue = body.p_channel === "email" ? emailClaims : pushClaims;
         const index = body.p_channel === "email" ? emailIndex++ : pushIndex++;
-        return { ok: true, status: 200, text: async () => JSON.stringify(queue[index] ?? []) };
+        // A function entry builds its rows from the requested limit, so a test
+        // can hand back exactly a full claim without restating the arithmetic.
+        const rows = typeof queue[index] === "function" ? queue[index](body.p_limit) : queue[index];
+        return { ok: true, status: 200, text: async () => JSON.stringify(rows ?? []) };
       }
       if (name === "get_event_notification_email") {
         if (typeof eventEmail === "function") return eventEmail(body);
@@ -183,6 +201,10 @@ function installFetch({ emailClaims = [], pushClaims = [], resend, eventEmail, r
       if (name === "prune_stale_native_push_installations") {
         if (stalePruneFails) return { ok: false, status: 503, text: async () => "" };
         return { ok: true, status: 200, text: async () => JSON.stringify(stalePruned) };
+      }
+      if (name === "check_notification_send") {
+        if (typeof sendCheck === "function") return sendCheck(body);
+        return { ok: true, status: 200, text: async () => JSON.stringify(sendCheck) };
       }
       if (name === "authorize_native_push_dispatch") {
         if (typeof nativeAuthorize === "function") return nativeAuthorize(body);
@@ -236,6 +258,19 @@ async function run(request = makeRequest()) {
   return response.out;
 }
 
+// Email sends are paced (DISPATCH_BUDGETS.emailRequestsPerSecond), so a test
+// with more than a handful of sends runs the pacing sleeps on fake timers.
+async function runPaced(request = makeRequest()) {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  try {
+    const pending = run(request);
+    await vi.runAllTimersAsync();
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 const rpcNames = (calls) => calls.rpc.map((c) => c.name);
 const recordBody = (calls) => calls.rpc.find((c) => c.name === "record_notification_delivery_results").body.p_results;
 
@@ -283,19 +318,26 @@ describe("event email authorization boundary", () => {
     vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
   };
 
-  it("rechecks the exact lease/address and renders live Spanish source copy with escaped HTML", async () => {
+  it.each([
+    ["en", "Event rescheduled", "October 10, 2026", "Open your Union Ground notifications to read the update."],
+    ["es", "Evento reprogramado", "10 de octubre de 2026", "Abre tus notificaciones de Union Ground para leer el aviso."],
+  ])("opens Notifications for an authorized event email in %s", async (lang, change, date, directions) => {
     enableEmail();
-    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "events" })]], eventEmail: (body) => reply(body, { lang: "es" }) });
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "events" })]], eventEmail: (body) => reply(body, { lang }) });
     await run();
     const authorization = calls.rpc.find((call) => call.name === "get_event_notification_email");
     expect(authorization.body).toEqual({ p_delivery_id: "d1", p_attempt: 1, p_lease_epoch: 1, p_email: "member@example.com" });
     expect(calls.resend).toHaveLength(1);
     const payload = calls.resend[0].payload;
-    expect(payload.subject).toBe("Evento reprogramado: <img src=x> & 'Member meeting'");
-    expect(payload.text).toContain("10 de octubre de 2026");
-    expect(payload.html).toContain('<html lang="es">');
+    expect(payload.subject).toBe(`${change}: <img src=x> & 'Member meeting'`);
+    expect(payload.text).toContain(date);
+    expect(payload.html).toContain(`<html lang="${lang}">`);
     expect(payload.html).toContain("&lt;img src=x&gt; &amp; &#39;Member meeting&#39;");
     expect(payload.html).not.toContain("<img src=x>");
+    expect(payload.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(payload.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(payload.html).toContain(directions);
+    expect(payload.text).toContain(directions);
     expect(JSON.stringify(payload)).not.toContain(SECRET_TITLE);
     expect(JSON.stringify(payload)).not.toContain(SECRET_BODY);
     expect(recordBody(calls)[0].status).toBe("sent");
@@ -350,13 +392,20 @@ describe("event email authorization boundary", () => {
     expect(calls.rpc.filter((call) => call.name === "get_event_notification_email").map((call) => call.body.p_lease_epoch)).toEqual([1, 2]);
   });
 
-  it("keeps legacy event copy generic even if a generic RPC reply contains a forged title", async () => {
+  it.each([
+    ["en", "Event update", "Open your Union Ground notifications to read the update."],
+    ["es", "Novedades sobre un evento", "Abre tus notificaciones de Union Ground para leer el aviso."],
+  ])("opens Notifications from an authorized generic event email (%s)", async (lang, subject, directions) => {
     enableEmail();
-    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "events", eventTitle: SECRET_TITLE })]], eventEmail: (body) => reply(body, { status: "generic", title: SECRET_TITLE }) });
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "events", eventTitle: SECRET_TITLE })]], eventEmail: (body) => reply(body, { status: "generic", lang, title: SECRET_TITLE }) });
     await run();
     expect(calls.resend).toHaveLength(1);
-    expect(calls.resend[0].payload.subject).toBe(TEMPLATES.events.en.subject);
-    expect(JSON.stringify(calls.resend[0].payload)).not.toContain(SECRET_TITLE);
+    const mail = calls.resend[0].payload;
+    expect(mail.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(mail.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(mail.subject).toBe(subject);
+    expect(mail.text).toContain(directions);
+    expect(JSON.stringify(mail)).not.toContain(SECRET_TITLE);
   });
 
   it("never requests event details for other email kinds or any push", async () => {
@@ -370,6 +419,167 @@ describe("event email authorization boundary", () => {
     expect(calls.resend[0].payload.subject).toBe(TEMPLATES.cases.en.subject);
     expect(pushMock.sendNotification).toHaveBeenCalled();
     expect(JSON.stringify(pushMock.sendNotification.mock.calls)).not.toContain(SECRET_TITLE);
+  });
+
+  const NOTICE_ID = "30000000-0000-4000-8000-000000000003";
+
+  it("runs the normal channels first, then sends a due recovery notice once under its row's key and marks it sent", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    const calls = installFetch({ accountNotices: [{ id: NOTICE_ID, notice: "recovery_code_used", attempt: 2, email: "member@example.invalid", lang: "es" }] });
+    const out = await run();
+    expect(out.status).toBe(200);
+    const names = rpcNames(calls);
+    expect(names.indexOf("claim_account_notice_mail")).toBeGreaterThan(names.lastIndexOf("claim_notification_deliveries"));
+    expect(calls.rpc.filter((c) => c.name === "claim_account_notice_mail").map((c) => c.body)).toEqual([{ p_user_id: null, p_limit: 0 }, { p_user_id: null, p_limit: 10 }]);
+    // #12460: recorded sign-in method links join the queue after retention and before the claim that sends,
+    // at most one claim's worth a tick (ledger 1164).
+    const accountCalls = calls.rpc.filter((c) => ["claim_account_notice_mail", "queue_sign_in_method_linked_notices"].includes(c.name)).map((c) => [c.name, c.body.p_limit]);
+    expect(accountCalls).toEqual([["claim_account_notice_mail", 0], ["queue_sign_in_method_linked_notices", 10], ["claim_account_notice_mail", 10]]);
+    expect(calls.resend).toHaveLength(1);
+    expect(calls.resend[0].init.headers["Idempotency-Key"]).toBe(`account-notice-${NOTICE_ID}`);
+    expect(calls.resend[0].payload.to).toEqual(["member@example.invalid"]);
+    expect(calls.resend[0].payload.subject).toBe("Se usó un código de recuperación en tu cuenta de Union Ground");
+    expect(calls.rpc.find((c) => c.name === "complete_account_notice_mail").body).toEqual({ p_id: NOTICE_ID, p_attempt: 2, p_sent: true });
+  });
+
+  // Ledger 1164: a link queue call that fails is seen before its links leave the two-day window.
+  it("raises the private account-mail alert when the link queue call fails, and still sends due notices", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const calls = installFetch({
+      accountNotices: [{ id: NOTICE_ID, notice: "recovery_code_used", attempt: 1, email: "member@example.invalid", lang: "en" }],
+      linkQueueFails: true,
+    });
+    await run();
+    const warnings = warn.mock.calls.flat().join("\n");
+    expect(warnings).toContain('"kind":"sign_in_link_queue_failed"');
+    expect(warnings).not.toContain('"kind":"recovery_notice_send_failed"');
+    expect(calls.resend.filter((c) => String(c.init.headers["Idempotency-Key"]).startsWith("account-notice-"))).toHaveLength(1);
+  });
+
+  it("raises no link queue alert when the queue call goes through", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    installFetch();
+    await run();
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("sign_in_link_queue_failed");
+  });
+
+  it("releases a row whose send the provider refused, for the next tick under the same key, and raises the alert", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const calls = installFetch({
+      accountNotices: [{ id: NOTICE_ID, notice: "recovery_code_used", attempt: 3, email: "member@example.invalid", lang: "en" }],
+      resend: { ok: false, status: 500, text: async () => "{}" },
+    });
+    await run();
+    expect(calls.resend[0].init.headers["Idempotency-Key"]).toBe(`account-notice-${NOTICE_ID}`);
+    expect(calls.rpc.find((c) => c.name === "complete_account_notice_mail").body).toEqual({ p_id: NOTICE_ID, p_attempt: 3, p_sent: false });
+    expect(warn.mock.calls.flat().join("\n")).toContain('"kind":"recovery_notice_send_failed"');
+  });
+
+  // #9076: a push batch that runs to the end of the shared budget
+  // cannot shrink the sweep below its reserved window.
+  it("still claims and sends due notices after a push batch that used the whole invocation budget", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    let now = 7_000_000;
+    const started = now;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const calls = installFetch({ accountNotices: [{ id: NOTICE_ID, notice: "recovery_code_used", attempt: 1, email: "member@example.invalid", lang: "en" }] });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const answer = await inner(url, init);
+      // The last channel claim returns as the shared budget ends.
+      if (String(url).endsWith("/claim_notification_deliveries")) now = started + DISPATCH_BUDGETS.invocationMs - 1_000;
+      return answer;
+    }));
+    await run();
+    expect(calls.rpc.filter((c) => c.name === "claim_account_notice_mail").map((c) => c.body.p_limit)).toEqual([0, 10]);
+    expect(calls.resend.filter((c) => String(c.init.headers["Idempotency-Key"]).startsWith("account-notice-"))).toHaveLength(1);
+    // Purge, link queue and claim (8 s each) plus one worst-case row (24 s) end by 278 s, inside maxDuration 300 s.
+    expect(DISPATCH_BUDGETS.accountNoticeReserveMs).toBe(48_000);
+    expect(DISPATCH_BUDGETS.invocationMs + DISPATCH_BUDGETS.accountNoticeReserveMs).toBeLessThanOrEqual(278_000);
+  });
+
+  // #9076: the purge never waits on the delivery time check.
+  it("runs the seven-day purge even when no time is left for a claim", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    let now = 9_000_000;
+    const started = now;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const calls = installFetch({ accountNotices: [{ id: NOTICE_ID, notice: "recovery_code_used", attempt: 1, email: "member@example.invalid", lang: "en" }] });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const answer = await inner(url, init);
+      if (String(url).endsWith("/claim_notification_deliveries")) {
+        now = started + DISPATCH_BUDGETS.invocationMs + DISPATCH_BUDGETS.accountNoticeReserveMs - 1_000;
+      }
+      return answer;
+    }));
+    await run();
+    expect(calls.rpc.filter((c) => c.name === "claim_account_notice_mail").map((c) => c.body)).toEqual([{ p_user_id: null, p_limit: 0 }]);
+    expect(calls.resend).toEqual([]);
+  });
+
+  // #9076: retention runs every tick, provider or not.
+  it("still runs the seven-day purge, claiming and sending nothing, when no mail provider is configured", async () => {
+    const calls = installFetch({ accountNotices: [{ id: NOTICE_ID, notice: "recovery_code_used", attempt: 1, email: "member@example.invalid", lang: "en" }] });
+    await run();
+    expect(calls.rpc.filter((c) => c.name === "claim_account_notice_mail").map((c) => c.body)).toEqual([{ p_user_id: null, p_limit: 0 }]);
+    expect(calls.resend).toEqual([]);
+  });
+
+  // #9076: a claim that cannot be made is a mail failure too.
+  it("raises the alert when the account-notice claim cannot be made", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    installFetch({ accountNotices: new Error("fake outage") });
+    await run();
+    expect(warn.mock.calls.flat().join("\n")).toContain('"kind":"recovery_notice_send_failed"');
+  });
+
+  // #9076: a mail outage that makes every account-notice
+  // send take its full timeout neither starves email or push nor runs past
+  // the sweep's own share.
+  it("bounds the sweep to its share after the channels, so slow account-notice sends cannot starve email", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@example.invalid>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://app.unionground.test/m");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let now = 5_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const notices = Array.from({ length: 10 }, (_, index) => ({ id: `30000000-0000-4000-8000-0000000000${String(index).padStart(2, "0")}`, notice: "recovery_code_used", attempt: 1, email: "member@example.invalid", lang: "en" }));
+    const calls = installFetch({
+      accountNotices: notices,
+      emailClaims: [[claimedEmailRow()]],
+      resend: (index) => {
+        if (String(calls.resend[index].init.headers["Idempotency-Key"]).startsWith("account-notice-")) {
+          now += 8_000;
+          return { ok: false, status: 504, text: async () => "{}" };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: "re-1" }) };
+      },
+    });
+    const started = now;
+    await run();
+    const names = rpcNames(calls);
+    expect(names.lastIndexOf("claim_notification_deliveries")).toBeLessThan(names.indexOf("claim_account_notice_mail"));
+    expect(calls.resend.filter((c) => !String(c.init.headers["Idempotency-Key"]).startsWith("account-notice-"))).toHaveLength(1);
+    const noticeSends = calls.resend.filter((c) => String(c.init.headers["Idempotency-Key"]).startsWith("account-notice-"));
+    // Each row's worst case is store + send + record (24 s) inside a 48 s share: rows start at +0, +8, +16, +24.
+    expect(noticeSends).toHaveLength(4);
+    expect(now - started).toBeLessThanOrEqual(DISPATCH_BUDGETS.accountNoticeMs);
   });
 });
 
@@ -418,10 +628,20 @@ describe("authorization gates", () => {
     const out = await run();
     expect(out.status).toBe(200);
     expect(out.body.disabled).toBe(true);
-    // The switch holds delivery, not retention: only the account-notice
-    // retention purge runs.
-    expect(calls.rpc).toHaveLength(1);
-    expect(calls.rpc[0].name).toBe("claim_account_notice_mail");
+    expect(calls.rpc.map((call) => [call.name, call.body])).toEqual([
+      ["drain_collective_action_notices", {}], ["claim_account_notice_mail", { p_user_id: null, p_limit: 0 }],
+    ]);
+    expect(calls.rpc.every(call => call.target.startsWith(`${SUPABASE_URL}/`))).toBe(true);
+    expect(calls.resend).toHaveLength(0);
+  });
+
+  it("keeps the fail-safe answer without a database call when the database is not configured", async () => {
+    vi.stubEnv("NOTIFY_KILL_SWITCH", "1");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", undefined);
+    const calls = installFetch();
+    const out = await run();
+    expect(out).toMatchObject({ status: 200, body: { disabled: true } });
+    expect(calls.rpc).toHaveLength(0);
   });
 
   it("ignores an undocumented kill-switch value instead of silently disabling delivery", async () => {
@@ -495,6 +715,233 @@ describe("expiry sweep", () => {
   });
 });
 
+describe("collective action inbox batches", () => {
+  it.each([["PGRST202", 200], ["42883", 200], ["unknown", 500]])("tolerates only an absent RPC during rollout (%s)", async (code, status) => {
+    vi.stubEnv("RESEND_API_KEY", "resend-value");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@unionground.test>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+    installFetch({ onRpc(name) {
+      if (name === "drain_collective_action_notices") return { ok: false, status: 404, text: async () => JSON.stringify({ code }) };
+    } });
+    expect((await run()).status).toBe(status);
+  });
+
+  it("drains a thousand keys and continues past partial batches before claiming deliveries", async () => {
+    vi.stubEnv("RESEND_API_KEY", "resend-value");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@unionground.test>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+    const replies = [12, ...Array(39).fill(25), 13, 0];
+    const calls = installFetch({ onRpc(name) {
+      if (name === "drain_collective_action_notices") return { ok: true, status: 200, text: async () => String(replies.shift()) };
+    } });
+    await run();
+    const names = rpcNames(calls);
+    expect(names.filter(name => name === "drain_collective_action_notices")).toHaveLength(42);
+    expect(names.lastIndexOf("drain_collective_action_notices")).toBeLessThan(names.indexOf("claim_notification_deliveries"));
+  });
+
+  it("reaches live keys behind 300 stale and 25 deferred keys in one tick, then stops on empty", async () => {
+    vi.stubEnv("NOTIFY_KILL_SWITCH", "1");
+    const batches = [...Array(12).fill("retired"), "deferred", "live"];
+    const processed = [];
+    const calls = installFetch({ onRpc(name) {
+      if (name !== "drain_collective_action_notices") return;
+      const batch = batches.shift();
+      if (batch) processed.push(batch);
+      return { ok: true, status: 200, text: async () => batch ? "25" : "0" };
+    } });
+    expect(await run()).toMatchObject({ status: 200, body: { disabled: true } });
+    expect(processed.at(-1)).toBe("live");
+    expect(rpcNames(calls).filter(name => name === "drain_collective_action_notices")).toHaveLength(15);
+    expect(rpcNames(calls)).not.toContain("claim_notification_deliveries");
+  });
+
+  it("leaves time for delivery when new inbox work keeps arriving", async () => {
+    vi.stubEnv("RESEND_API_KEY", "resend-value");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@unionground.test>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+    let now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const calls = installFetch({ onRpc(name) {
+      if (name === "drain_collective_action_notices") {
+        now += 8_000;
+        return { ok: true, status: 200, text: async () => "25" };
+      }
+    } });
+    await run();
+    expect(rpcNames(calls).filter(name => name === "drain_collective_action_notices")).toHaveLength(3);
+    expect(rpcNames(calls)).toContain("claim_notification_deliveries");
+  });
+
+  it("reports a failed drain without sending while outbound is off", async () => {
+    vi.stubEnv("NOTIFY_KILL_SWITCH", "1");
+    const calls = installFetch({ onRpc(name) {
+      if (name === "drain_collective_action_notices") return { ok: true, status: 200, text: async () => "null" };
+    } });
+    const out = await run();
+    expect(out).toMatchObject({ status: 500, body: { disabled: true, error: "drain_collective_action_notices-failed" } });
+    expect(rpcNames(calls)).not.toContain("claim_notification_deliveries");
+    expect(rpcNames(calls)).toContain("claim_account_notice_mail");
+  });
+
+  it("reports a lost batch reply without retrying or blocking unrelated mail", async () => {
+    vi.stubEnv("RESEND_API_KEY", "resend-value");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@unionground.test>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+    const calls = installFetch({ emailClaims: [[claimedEmailRow()]], onRpc(name) {
+      if (name === "drain_collective_action_notices") throw new Error("lost reply");
+    } });
+    expect(await run()).toMatchObject({ status: 500, body: { error: "drain_collective_action_notices-failed" } });
+    expect(rpcNames(calls).filter(name => name === "drain_collective_action_notices")).toHaveLength(1);
+    expect(calls.resend).toHaveLength(1);
+  });
+});
+
+// #14781: a large send leaves its email and push in a list. The run makes them
+// 200 lines at a time and must not take a short claim for the end of the work.
+describe("deliveries that are still to be made", () => {
+  const LIST = "drain_waiting_notification_deliveries";
+  const reply = (value) => ({ ok: true, status: 200, text: async () => JSON.stringify(value) });
+  // A list of `lines` people, one in twenty with email switched on.
+  function installList({ lines, cost = 0, clock = null }) {
+    const state = { lines, queue: 0, sent: 0, calls: 0 };
+    const calls = installFetch({ onRpc(name) {
+      if (name !== LIST) return undefined;
+      state.calls += 1;
+      const taken = Math.min(200, state.lines);
+      state.lines -= taken;
+      state.queue += Math.floor(taken / 20);
+      if (clock) clock.now += cost;
+      return reply(taken);
+    }, emailClaims: new Proxy([], { get: () => (limit) => {
+      const rows = Math.min(limit, state.queue);
+      state.queue -= rows;
+      return Array.from({ length: rows }, () => claimedEmailRow({ deliveryId: `list-${state.sent += 1}` }));
+    } }) });
+    return { state, calls };
+  }
+  const configureEmail = () => {
+    vi.stubEnv("RESEND_API_KEY", "resend-value");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@unionground.test>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+  };
+  const configurePush = () => {
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", VAPID_PUBLIC);
+    vi.stubEnv("VAPID_PRIVATE_KEY", "private-value");
+    vi.stubEnv("VAPID_CONTACT", "mailto:alerts@example.org");
+  };
+
+  it("makes and sends a whole list of 5,000 in one run although every claim comes back short", async () => {
+    configureEmail();
+    configurePush();
+    const { state, calls } = installList({ lines: 5000 });
+    const out = await runPaced();
+    expect(out.status).toBe(200);
+    expect(state).toMatchObject({ lines: 0, queue: 0 });
+    expect(calls.resend).toHaveLength(250);
+    expect(out.body.email).toMatchObject({ claimed: 250, sent: 250 });
+  });
+
+  it("ends at once when the list is empty: one claim a channel and nothing more", async () => {
+    configureEmail();
+    configurePush();
+    const { state, calls } = installList({ lines: 0 });
+    expect((await run()).status).toBe(200);
+    expect(rpcNames(calls).filter((name) => name === "claim_notification_deliveries")).toHaveLength(2);
+    expect(state.calls).toBeLessThanOrEqual(2);
+  });
+
+  it.each([["PGRST202", 200, 1], ["42883", 200, 1], ["unknown", 500, 1]])("runs as before while the function does not exist (%s)", async (code, status, sent) => {
+    configureEmail();
+    const calls = installFetch({ emailClaims: [[claimedEmailRow()]], onRpc(name) {
+      if (name === LIST) return { ok: false, status: 404, text: async () => JSON.stringify({ code }) };
+      return undefined;
+    } });
+    expect((await run()).status).toBe(status);
+    expect(calls.resend).toHaveLength(sent);
+    expect(rpcNames(calls).filter((name) => name === LIST)).toHaveLength(1);
+  });
+
+  it("stops while there is still time to finish when the list never ends", async () => {
+    configureEmail();
+    const clock = { now: 0 };
+    vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+    const { state } = installList({ lines: 1_000_000, cost: 1_000, clock });
+    const out = await runPaced();
+    expect(out.status).toBe(200);
+    expect(state.lines).toBeGreaterThan(0);
+    // The email channel keeps the end of the run for sending and recording.
+    expect(clock.now).toBeGreaterThan(60_000);
+    expect(clock.now).toBeLessThan(DISPATCH_BUDGETS.invocationMs - DISPATCH_BUDGETS.emailRowWorstCaseMs);
+  });
+
+  it("leaves the save queue free as long as the last call held it, and never calls twice at once", async () => {
+    configureEmail();
+    configurePush();
+    let open = 0;
+    let most = 0;
+    const gaps = [];
+    let ended = null;
+    let left = 3;
+    installFetch({ onRpc(name) {
+      if (name !== LIST) return undefined;
+      open += 1;
+      most = Math.max(most, open);
+      if (ended !== null) gaps.push(performance.now() - ended);
+      return { ok: true, status: 200, text: async () => {
+        await new Promise((resolve) => { setTimeout(resolve, 60); });
+        open -= 1;
+        ended = performance.now();
+        return left-- > 0 ? "200" : "0";
+      } };
+    } });
+    expect((await run()).status).toBe(200);
+    expect(most).toBe(1);
+    expect(gaps.length).toBeGreaterThanOrEqual(3);
+    for (const gap of gaps.slice(0, 3)) expect(gap).toBeGreaterThanOrEqual(50);
+  });
+});
+
+// #9507: the contract-end reminders are queued before delivery, so the same
+// run sends them, and a failed queue is a failed run.
+describe("contract-end reminders", () => {
+  it("queues them every run, before any delivery is claimed", async () => {
+    const calls = installFetch();
+    const out = await run();
+    const names = rpcNames(calls);
+    expect(names.filter((name) => name === "queue_contract_expiry_reminders")).toHaveLength(1);
+    const queuedAt = names.indexOf("queue_contract_expiry_reminders");
+    expect(queuedAt).toBeGreaterThan(names.indexOf("expire_notification_deliveries"));
+    const claimedAt = names.indexOf("claim_notification_deliveries");
+    if (claimedAt >= 0) expect(queuedAt).toBeLessThan(claimedAt);
+    expect(calls.rpc[queuedAt].body).toEqual({});
+    expect(out.body.contractReminders).toEqual({ profiles: 0, queued: 0 });
+  });
+
+  it("reports a failed queue as non-2xx and still delivers what is already due", async () => {
+    vi.stubEnv("RESEND_API_KEY", "resend-value");
+    vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <alerts@unionground.test>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+    const calls = installFetch({ contractRemindersFail: true, emailClaims: [[claimedEmailRow()], []] });
+    const out = await run();
+    expect(out.status).toBe(500);
+    expect(out.body.error).toContain("queue_contract_expiry_reminders");
+    expect(calls.resend).toHaveLength(1);
+  });
+
+  it.each([
+    ["contract.expiry.180", "en", "Your contract ends within six months"],
+    ["contract.expiry.60", "es", "Tu contrato vence en menos de dos meses"],
+  ])("emails a %s reminder in %s with its own subject and pushes only the generic text", (copyKey, lang, subject) => {
+    const email = templateFor("general", lang, { copyKey });
+    expect(email.subject).toBe(subject);
+    expect(email.body).toMatch(lang === "es" ? /Perfil de la campaña/ : /Campaign profile/);
+    expect(pushTemplateFor("general", lang, { copyKey }).subject)
+      .toBe(lang === "es" ? "Algo requiere tu atención" : "Something needs your attention");
+    expect(templateFor("general", lang, { copyKey, source: "peer" })).toBeNull();
+  });
+});
+
 describe("email channel", () => {
   beforeEach(() => {
     vi.stubEnv("RESEND_API_KEY", "resend-value");
@@ -525,7 +972,8 @@ describe("email channel", () => {
     await run();
     const payload = calls.resend[0].payload;
     expect(payload.text).toContain("https://unionground.example.org/m");
-    expect(payload.headers["List-Unsubscribe"]).toContain("https://unionground.example.org/m");
+    // The settings page is not a one-click unsubscribe, so no header claims it is.
+    expect(payload.headers?.["List-Unsubscribe"]).toBeUndefined();
     expect(JSON.stringify(payload)).not.toMatch(/unionground\.net/i);
     expect(siblingIdentityIn(JSON.stringify(payload))).toEqual([]);
   });
@@ -539,20 +987,341 @@ describe("email channel", () => {
     const message = calls.resend[0].payload;
     expect(message.subject).toBe(TEMPLATES.cases.en.subject);
     expect(message.to).toEqual(["member@example.com"]);
-    // Review mutation proof: deleting the html and headers blocks from the
-    // payload left this suite green. The rendered shell and the unsubscribe
-    // header are the deliverables of F1 — pin them at the wire.
     expect(message.text).toContain(TEMPLATES.cases.en.body);
     expect(message.html).toContain("ISSUE UPDATE");
-    expect(message.headers["List-Unsubscribe"]).toMatch(/^<https?:\/\/.+\/settings>$/);
+    expect(message.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(message.text).toContain("Open Union Ground: https://unionground.example.org/m?notifications=1");
+    expect(message.html).toContain('href="https://unionground.example.org/m/settings/notifications"');
+    expect(message.html).toContain('src="https://unionground.example.org/design/email-logo.png"');
     expect(recordBody(calls)).toEqual([
       { deliveryId: "d1", attempt: 1, leaseEpoch: 1, status: "sent", providerMessageId: "re-1", error: null },
     ]);
   });
 
-  // Union Ground leaves dues out (owner decision, 2026-10-13). A dues row
-  // that reaches the queue anyway fails closed as unsendable: skipped, never
-  // mailed, and never sent under a generic fallback.
+  it.each([
+    ["en", "Open your Union Ground notifications to read it."],
+    ["es", "Abre tus notificaciones de Union Ground para leer el aviso."],
+  ])("sends a case update to Notifications without assuming which hat is open (%s)", async (lang, directions) => {
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "cases", lang })], []] });
+    expect((await run()).status).toBe(200);
+    const message = calls.resend[0].payload;
+    expect(message.text).toContain(directions);
+    expect(message.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(message.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(message.text).not.toContain("https://unionground.example.org/m/cases");
+  });
+
+  it.each([
+    ["en", "Notification settings"],
+    ["es", "Ajustes de notificaciones"],
+  ])("links to notification settings without advertising an unsubscribe action in %s", async (lang, label) => {
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ lang })], []] });
+    expect((await run()).status).toBe(200);
+    const mail = calls.resend[0].payload;
+    expect(mail.html).toContain('href="https://unionground.example.org/m/settings/notifications"');
+    expect(mail.html).toContain(`>${label}</a>`);
+    expect(mail.text).toContain(`${label}: https://unionground.example.org/m/settings/notifications`);
+    expect(mail.headers?.["List-Unsubscribe"]).toBeUndefined();
+    expect(mail.headers?.["List-Unsubscribe-Post"]).toBeUndefined();
+  });
+
+  it.each([
+    ["deadlines", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["cases", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["forms", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["votes", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["events", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["tasks", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["appointments", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["messages", "/m?notifications=1", "/m?notifications=1", "notifications"],
+    ["workload", "/m/workload", "/m?notifications=1", "notifications"],
+  ])("puts a usable destination on %s email, web push and FCM", async (kind, emailPath, webPath, nativeScreen) => {
+    configureFcm();
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", VAPID_PUBLIC);
+    vi.stubEnv("VAPID_PRIVATE_KEY", "private-vapid-key");
+    vi.stubEnv("VAPID_CONTACT", "mailto:push@example.invalid");
+    const delivery = { kind, event: kind === "workload" ? "reminder" : null };
+    const pushRow = claimedPushRow({ ...delivery, nativeInstallations: [claimedNativeInstallation()] });
+    const calls = installFetch({
+      emailClaims: [[claimedEmailRow(delivery)], []],
+      pushClaims: [[pushRow], []],
+    });
+    expect((await run()).status).toBe(200);
+    const message = calls.resend[0].payload;
+    expect(message.html).toContain(`href="https://unionground.example.org${emailPath}"`);
+    expect(message.text).toContain(`Open Union Ground: https://unionground.example.org${emailPath}`);
+    expect(JSON.parse(pushMock.sendNotification.mock.calls[0][1]).url).toBe(webPath);
+    expect(calls.fcm[0].payload.message.data).toEqual({
+      screen: nativeScreen,
+      ...(kind === "messages" ? { channel_delivery_id: pushRow.deliveryId } : {}),
+    });
+  });
+
+  it.each([
+    ["en", "Your workplace log receipt is #a3f81c92."],
+    ["es", "Tu comprobante del registro del lugar de trabajo es #a3f81c92."],
+  ])("opens Workload history from a receipt email (%s)", async (lang, receipt) => {
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({
+      kind: "workload", event: "receipt", receiptCode: "a3f81c92", lang,
+    })], []] });
+    expect((await run()).status).toBe(200);
+    const mail = calls.resend[0].payload;
+    expect(mail.html).toContain('href="https://unionground.example.org/m/workload/history"');
+    expect(mail.text).toContain("https://unionground.example.org/m/workload/history");
+    expect(mail.text).toContain(receipt);
+  });
+
+  it.each([
+    ["en", "A deadline needs your attention", "One of your Union Ground deadlines needs attention. Open the app to review it."],
+    ["es", "Un plazo requiere tu atención", "Uno de tus plazos en Union Ground requiere atención. Abre la app para revisarlo."],
+  ])("opens Activity from a deadline push without a known recipient role (%s)", async (lang, title, body) => {
+    configureFcm();
+    const calls = installFetch({ pushClaims: [[claimedPushRow({
+      kind: "deadlines", copyKey: null, lang, subscriptions: [], nativeInstallations: [claimedNativeInstallation()],
+    })], []] });
+    expect((await run()).status).toBe(200);
+    expect(calls.fcm).toHaveLength(1);
+    const { notification, data } = calls.fcm[0].payload.message;
+    expect(notification).toEqual({ title, body });
+    expect(data).toEqual({ screen: "notifications" });
+  });
+
+  it.each([
+    ["en", "An update about a form", "Open your Union Ground notifications to read the update."],
+    ["es", "Novedades sobre un formulario", "Abre tus notificaciones de Union Ground para leer el aviso."],
+  ])("opens Notifications from form email without assuming the recipient owns the form (%s)", async (lang, subject, directions) => {
+    // The same claim kind covers form updates and invitations to co-sign.
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "forms", lang })], []] });
+    expect((await run()).status).toBe(200);
+    const mail = calls.resend[0].payload;
+    expect(mail.subject).toBe(subject);
+    expect(mail.text).toContain(directions);
+    expect(mail.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(mail.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(mail.text).not.toContain("https://unionground.example.org/m/forms");
+  });
+
+  it.each([
+    ["en", "There’s an update about a one-on-one in Union Ground. Open your notifications to read it."],
+    ["es", "Hay novedades sobre una reunión individual en Union Ground. Abre tus notificaciones para leer el aviso."],
+  ])("opens Notifications from appointment email with no recipient role on the claim (%s)", async (lang, body) => {
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "appointments", copyKey: null, lang })], []] });
+    expect((await run()).status).toBe(200);
+    const mail = calls.resend[0].payload;
+    expect(mail.html).toContain(body);
+    expect(mail.text).toContain(body);
+    expect(mail.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(mail.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(mail.html).not.toMatch(/(?<![\w.-])unionground\.net\/m\/appointments/);
+    expect(mail.text).not.toMatch(/(?<![\w.-])unionground\.net\/m\/appointments/);
+    expect(JSON.stringify(mail)).not.toContain(SECRET_TITLE);
+    expect(JSON.stringify(mail)).not.toContain(SECRET_BODY);
+  });
+
+  it.each([
+    ["en", "An update on your campaign work", "There’s an update about a task in Union Ground. Open Notifications to read it.",
+      "There’s an update about a task in Union Ground. Open the app to read it."],
+    ["es", "Novedades en tu trabajo de la campaña", "Hay novedades sobre una tarea en Union Ground. Abre tus notificaciones para leer el aviso.",
+      "Hay novedades sobre una tarea en Union Ground. Abre la app para leer el aviso."],
+  ])("does not assume a task list changed in task email or push (%s)", async (lang, subject, mailBody, pushBody) => {
+    configureFcm();
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", VAPID_PUBLIC);
+    vi.stubEnv("VAPID_PRIVATE_KEY", "private-vapid-key");
+    vi.stubEnv("VAPID_CONTACT", "mailto:push@example.invalid");
+    const task = { kind: "tasks", copyKey: null, lang };
+    const calls = installFetch({
+      emailClaims: [[claimedEmailRow(task)], []],
+      pushClaims: [[claimedPushRow({ ...task, nativeInstallations: [claimedNativeInstallation()] })], []],
+    });
+    expect((await run()).status).toBe(200);
+    const mail = calls.resend[0].payload;
+    expect(mail.subject).toBe(subject);
+    expect(mail.html).toContain(mailBody);
+    expect(mail.text).toContain(mailBody);
+    expect(mail.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(mail.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(JSON.stringify(mail)).not.toContain(SECRET_TITLE);
+    expect(JSON.stringify(mail)).not.toContain(SECRET_BODY);
+    expect(JSON.parse(pushMock.sendNotification.mock.calls[0][1])).toEqual({
+      title: subject, body: pushBody, url: "/m?notifications=1",
+    });
+    expect(calls.fcm[0].payload.message.notification).toEqual({ title: subject, body: pushBody });
+    expect(calls.fcm[0].payload.message.data).toEqual({ screen: "notifications" });
+  });
+
+  it.each([
+    ["en", "Open Union Ground to read the notice."],
+    ["es", "Abre Union Ground para leer el aviso."],
+  ])("opens the notice list from channel and private-message pushes in %s", async (lang, body) => {
+    configureFcm();
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", VAPID_PUBLIC);
+    vi.stubEnv("VAPID_PRIVATE_KEY", "private-vapid-key");
+    vi.stubEnv("VAPID_CONTACT", "mailto:push@example.invalid");
+    const nativeInstallations = [claimedNativeInstallation()];
+    // As in the live claim, no channel copy key or chapter reference is sent.
+    const calls = installFetch({ pushClaims: [[
+      claimedPushRow({ deliveryId: "channel", kind: "messages", lang, source: null, nativeInstallations }),
+      claimedPushRow({ deliveryId: "peer", kind: "messages", lang, source: "peer", nativeInstallations }),
+    ], []] });
+    expect((await run()).status).toBe(200);
+    const web = pushMock.sendNotification.mock.calls.map(([, payload]) => JSON.parse(payload));
+    expect(web).toEqual([
+      { title: TEMPLATES.messages[lang].subject, body, url: "/m?notifications=1" },
+      expect.objectContaining({ url: "/m?notifications=1" }),
+    ]);
+    const native = calls.fcm.map(({ payload }) => payload.message);
+    expect(native).toEqual([
+      expect.objectContaining({ notification: { title: TEMPLATES.messages[lang].subject, body }, data: { screen: "notifications", channel_delivery_id: "channel" } }),
+      expect.objectContaining({ data: { screen: "notifications" } }),
+    ]);
+  });
+
+  it.each([
+    ["en", "POLL", "VOTE", "VOTE OR POLL", "Open your Union Ground notifications to read the update.",
+      "Open your Union Ground notifications to read the ballot update."],
+    ["es", "ENCUESTA", "VOTACIÓN", "VOTACIÓN O ENCUESTA", "Abre tus notificaciones de Union Ground para leer el aviso.",
+      "Abre tus notificaciones de Union Ground para leer el aviso sobre la votación."],
+  ])("opens Notifications from ballot or poll email without assuming the reader's chapter in %s", async (lang, pollLabel, voteLabel, genericLabel, pollBody, ballotBody) => {
+    const copyKeys = ["poll.results", "vote.opened", "vote.closing", "vote.results", null];
+    const calls = installFetch({ emailClaims: [copyKeys.map((copyKey, index) => (
+      claimedEmailRow({ deliveryId: `vote-${index}`, kind: "votes", lang, copyKey })
+    )), []] });
+    expect((await run()).status).toBe(200);
+    const [poll, ...otherMail] = calls.resend.map(({ payload }) => payload);
+    expect(otherMail).toHaveLength(4);
+    expect(poll.html).toContain(`>${pollLabel}</span>`);
+    expect(poll.html).toContain(pollBody);
+    expect(poll.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(poll.text).toContain(pollBody);
+    expect(poll.text).toContain("https://unionground.example.org/m?notifications=1");
+    for (const ballot of otherMail.slice(0, 3)) {
+      expect(ballot.html).toContain(`>${voteLabel}</span>`);
+      expect(ballot.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+      expect(ballot.text).toContain("https://unionground.example.org/m?notifications=1");
+      expect(ballot.html).toContain(ballotBody);
+      expect(ballot.text).toContain(ballotBody);
+    }
+    const unclassified = otherMail[3];
+    expect(unclassified.html).toContain(`>${genericLabel}</span>`);
+    expect(unclassified.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(unclassified.text).toContain("https://unionground.example.org/m?notifications=1");
+  });
+
+  it.each([
+    ["votes", "en", "An update about a vote or poll", "There’s an update about a vote or poll in Union Ground. Open the app for details."],
+    ["votes", "es", "Novedades sobre una votación o encuesta", "Hay novedades sobre una votación o encuesta en Union Ground. Abre la app para ver los detalles."],
+    ["messages", "en", "An update from a campaign channel", "Open your Union Ground notifications to read the update."],
+    ["messages", "es", "Novedades en un canal de la campaña", "Abre tus notificaciones de Union Ground para leer el aviso."],
+  ])("sends neutral %s copy in %s", async (kind, lang, subject, body) => {
+    // With no validated copy key, the template cannot assume a specific event.
+    const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind, lang })], []] });
+    expect((await run()).status).toBe(200);
+    expect(calls.resend[0].payload).toMatchObject({ subject, text: expect.stringContaining(body) });
+  });
+
+  it.each([
+    ["en", "Open your Union Ground notifications to read the update.", "Open your Union Ground notifications to read the reminder."],
+    ["es", "Abre tus notificaciones de Union Ground para leer el aviso.", "Abre tus notificaciones de Union Ground para leer el recordatorio."],
+  ])("opens Notifications from chapter-channel email in %s, even without a selected chapter", async (lang, body, reminderBody) => {
+    const copyKeys = ["channel.post", "channel.mention", "channel.here", "channel.keyword", null, "channel.unknown"];
+    const calls = installFetch({ emailClaims: [[
+      ...copyKeys.map((copyKey) => claimedEmailRow({ deliveryId: copyKey ?? "legacy", kind: "messages", lang, copyKey })),
+      claimedEmailRow({ deliveryId: "reminder.here", kind: "messages", lang, copyKey: "reminder.here" }),
+      claimedEmailRow({ deliveryId: "peer", kind: "messages", lang, source: "peer", copyKey: "channel.post" }),
+    ], []] });
+    expect((await run()).status).toBe(200);
+    const mail = calls.resend.map(({ payload }) => payload);
+    expect(mail).toHaveLength(copyKeys.length + 2);
+    for (const channel of mail.slice(0, copyKeys.length)) {
+      expect(channel.html).toContain(body);
+      expect(channel.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+      expect(channel.text).toContain(body);
+      expect(channel.text).toContain("https://unionground.example.org/m?notifications=1");
+    }
+    const [reminder, peer] = mail.slice(copyKeys.length);
+    expect(reminder.html).toContain(reminderBody);
+    expect(reminder.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+    expect(reminder.text).toContain(reminderBody);
+    expect(reminder.text).toContain("https://unionground.example.org/m?notifications=1");
+    expect(reminder.text).not.toContain("/m/messages?filter=reminder");
+    expect(peer.html).toContain('href="https://unionground.example.org/m?notifications=1"');
+  });
+
+  it.each([
+    ["en", "A reminder you set is due", "REMINDER", { title: "Something needs your attention", body: "Open Union Ground to see what's new." }],
+    ["es", "Tienes un recordatorio pendiente", "RECORDATORIO", { title: "Algo requiere tu atención", body: "Abre Union Ground para ver las novedades." }],
+  ])("opens Reminders from task and event reminder emails and browser pushes in %s", async (lang, subject, eyebrow, banner) => {
+    configureFcm();
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", VAPID_PUBLIC);
+    vi.stubEnv("VAPID_PRIVATE_KEY", "private-vapid-key");
+    vi.stubEnv("VAPID_CONTACT", "mailto:push@example.invalid");
+    const deliveries = ["workflow.reminder.task", "workflow.reminder.event"].map((copyKey) => ({
+      deliveryId: copyKey, kind: "general", copyKey, lang,
+    }));
+    const calls = installFetch({
+      emailClaims: [deliveries.map(claimedEmailRow), []],
+      pushClaims: [[
+        ...deliveries.map((row) => claimedPushRow({ ...row, nativeInstallations: [claimedNativeInstallation()] })),
+        claimedPushRow({ deliveryId: "leadership", kind: "general", copyKey: "governance.leadership_claim.submitted", lang }),
+      ], []],
+    });
+    expect((await run()).status).toBe(200);
+    expect(calls.resend).toHaveLength(2);
+    for (const { payload: mail } of calls.resend) {
+      expect(mail.subject).toBe(subject);
+      expect(mail.html).toContain(eyebrow);
+      expect(mail.html).toContain('href="https://unionground.example.org/m/messages?filter=reminder"');
+      expect(JSON.stringify(mail)).not.toContain(SECRET_TITLE);
+      expect(JSON.stringify(mail)).not.toContain(SECRET_BODY);
+    }
+    expect(pushMock.sendNotification.mock.calls.map(([, payload]) => JSON.parse(payload))).toEqual([
+      { ...banner, url: "/m/messages?filter=reminder" },
+      { ...banner, url: "/m/messages?filter=reminder" },
+      { ...banner, url: "/m?notifications=1" },
+    ]);
+    expect(calls.fcm.map(({ payload }) => payload.message)).toEqual([
+      expect.objectContaining({ notification: banner, data: { screen: "notifications" } }),
+      expect.objectContaining({ notification: banner, data: { screen: "notifications" } }),
+    ]);
+    expect(rpcNames(calls)).not.toContain("get_event_notification_email");
+  });
+
+  it("selects fixed, kind-matched email variants without letting them change push or peer privacy", () => {
+    expect(templateFor("votes", "en", { copyKey: "vote.results" }).subject).toBe("Ballot results are available");
+    expect(templateFor("messages", "es", { copyKey: "channel.mention" }).subject).toBe("Alguien te mencionó en un canal de la campaña");
+    expect(templateFor("messages", "en", { copyKey: "vote.results" })).toEqual(TEMPLATES.messages.en);
+    expect(templateFor("messages", "en", { copyKey: "channel.mention", source: "peer" }).subject).toBe("Something needs your attention");
+    expect(pushTemplateFor("messages", "en", { copyKey: "channel.mention" })).toEqual(pushTemplateFor("messages", "en"));
+    expect(pushTemplateFor("votes", "en", { copyKey: "vote.results" }).subject).toBe("Something needs your attention");
+    expect(templateFor("general", "en", { copyKey: "workflow.reminder.personal" })).toBeNull();
+    expect(pushTemplateFor("general", "en", { copyKey: "mfa.enrolled" })).toBeNull();
+    for (const copyKey of ["bid.results.posted", "bid.results.corrected"]) {
+      expect(pushTemplateFor("general", "es", { copyKey }).subject).toBe("Algo requiere tu atención");
+      expect(templateFor("general", "en", { copyKey })).toBeNull();
+    }
+  });
+
+  it.each(["en", "es"])("keeps signed-in setbacks out of %s pushes", (lang) => {
+    for (const copyKey of [
+      "requests.access.declined", "requests.suggestion.declined", "governance.leadership_claim.rejected",
+      "governance.leadership_claim.lapsed", "poll.low_participation",
+    ]) {
+      expect(pushTemplateFor("general", lang, { copyKey })).toBeNull();
+    }
+    expect(pushTemplateFor("forms", lang, { copyKey: "cosign.withdrew" })).toEqual(lang === "es"
+      ? { subject: "Algo requiere tu atención", body: "Abre Union Ground para ver las novedades." }
+      : { subject: "Something needs your attention", body: "Open Union Ground to see what's new." });
+  });
+
+  it.each(["member_support.steward_changed", "member_qa.official_reply", "digital_action.published"])("allows only generic push copy and no email for %s", (copyKey) => {
+    for (const lang of ["en", "es"]) {
+      expect(pushTemplateFor("general", lang, { copyKey })).toEqual(pushTemplateFor("cases", lang));
+      expect(templateFor("general", lang, { copyKey })).toBeNull();
+      expect(pushTemplateFor("general", lang, { copyKey, source: "peer" })).toBeNull();
+    }
+    expect(pushTemplateFor("general", "en", { copyKey: copyKey + ".unknown" })).toBeNull();
+  });
+
   it("fails closed on a Dues delivery instead of mailing it", async () => {
     const calls = installFetch({ emailClaims: [[claimedEmailRow({ kind: "dues" })], []] });
     const out = await run();
@@ -653,38 +1422,49 @@ describe("email channel", () => {
   });
 
   it("clears a failed full batch when a later email batch reaches the provider", async () => {
-    const firstBatch = Array.from({ length: DISPATCH_BUDGETS.emailConcurrency }, (_, index) =>
-      claimedEmailRow({ deliveryId: `d${index + 1}`, email: `member${index + 1}@example.com` }));
+    let firstLimit = 0;
+    const firstBatch = (limit) => {
+      firstLimit = limit;
+      return Array.from({ length: limit }, (_, index) =>
+        claimedEmailRow({ deliveryId: `d${index + 1}`, email: `member${index + 1}@example.com` }));
+    };
     installFetch({
       emailClaims: [firstBatch, [claimedEmailRow({ deliveryId: "tail", email: "tail@example.com" })], []],
-      resend: (index) => (index < firstBatch.length
+      resend: (index) => (index < firstLimit
         ? { ok: false, status: 503, text: async () => "" }
         : { ok: true, status: 200, text: async () => JSON.stringify({ id: "re-3" }) }),
     });
-    const out = await run();
-    expect(out.body.email.providerAttemptedRows).toBe(DISPATCH_BUDGETS.emailConcurrency + 1);
-    expect(out.body.email.providerFailedRows).toBe(DISPATCH_BUDGETS.emailConcurrency);
+    const out = await runPaced();
+    expect(firstLimit).toBeGreaterThan(DISPATCH_BUDGETS.emailConcurrency);
+    expect(out.body.email.providerAttemptedRows).toBe(firstLimit + 1);
+    expect(out.body.email.providerFailedRows).toBe(firstLimit);
     expect(out.body.email.providerDown).toBe(false);
     expect(out.status).toBe(200);
   });
 
   it("does not count budget-deferred email rows as provider attempts", async () => {
-    const firstBatch = Array.from({ length: DISPATCH_BUDGETS.emailConcurrency }, (_, index) =>
-      claimedEmailRow({ deliveryId: `failed-${index + 1}`, email: `failed${index + 1}@example.com` }));
-    const deferredBatch = Array.from({ length: DISPATCH_BUDGETS.emailConcurrency }, (_, index) =>
-      claimedEmailRow({ deliveryId: `deferred-${index + 1}`, email: `deferred${index + 1}@example.com` }));
-    let clockReads = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => {
-      clockReads += 1;
-      return clockReads <= 11 ? 0 : DISPATCH_BUDGETS.emailMs;
-    });
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    let firstLimit = 0;
+    const firstBatch = (limit) => {
+      firstLimit = limit;
+      return Array.from({ length: limit }, (_, index) =>
+        claimedEmailRow({ deliveryId: `failed-${index + 1}`, email: `failed${index + 1}@example.com` }));
+    };
+    // The second claim answers only after the window for starting a worst-case
+    // email has closed, so every row it returns goes back untouched.
+    const deferredBatch = () => {
+      clock = DISPATCH_BUDGETS.invocationMs - DISPATCH_BUDGETS.emailRowWorstCaseMs - DISPATCH_BUDGETS.recordReserveMs + 1;
+      return Array.from({ length: DISPATCH_BUDGETS.emailConcurrency }, (_, index) =>
+        claimedEmailRow({ deliveryId: `deferred-${index + 1}`, email: `deferred${index + 1}@example.com` }));
+    };
     installFetch({
       emailClaims: [firstBatch, deferredBatch],
       resend: { ok: false, status: 503, text: async () => "" },
     });
-    const out = await run();
-    expect(out.body.email.providerAttemptedRows).toBe(DISPATCH_BUDGETS.emailConcurrency);
-    expect(out.body.email.providerFailedRows).toBe(DISPATCH_BUDGETS.emailConcurrency);
+    const out = await runPaced();
+    expect(out.body.email.providerAttemptedRows).toBe(firstLimit);
+    expect(out.body.email.providerFailedRows).toBe(firstLimit);
     expect(out.body.email.deferred).toBe(DISPATCH_BUDGETS.emailConcurrency);
     expect(out.body.email.providerDown).toBe(true);
     expect(out.status).toBe(502);
@@ -732,15 +1512,14 @@ describe("email channel", () => {
   });
 
   it("keeps claiming while a full batch comes back, then stops", async () => {
-    // One worst-case time slice buys one complete concurrency wave. Returning
-    // exactly that limit proves another claim is attempted; the empty second
-    // claim stops the loop.
-    const full = Array.from({ length: DISPATCH_BUDGETS.emailConcurrency }, (_, index) =>
+    // Returning exactly the requested limit proves another claim is
+    // attempted; the empty second claim stops the loop.
+    const full = (limit) => Array.from({ length: limit }, (_, index) =>
       claimedEmailRow({ deliveryId: `d${index + 1}` }));
     const calls = installFetch({
       emailClaims: [full, []],
     });
-    await run();
+    await runPaced();
     const claims = calls.rpc.filter((c) => c.name === "claim_notification_deliveries" && c.body.p_channel === "email");
     expect(claims).toHaveLength(2);
   });
@@ -761,42 +1540,110 @@ describe("email channel", () => {
     expect(claim.body.p_limit).toBe(EMAIL_FULL_BUDGET_LIMIT);
   });
 
-  it("reserves an in-flight email, handoff slack, one push row, and recording before giving time to email", () => {
-    expect(DISPATCH_BUDGETS.emailMs).toBeGreaterThan(0);
-    expect(DISPATCH_BUDGETS.emailConcurrency).toBeGreaterThan(1);
-    expect(DISPATCH_BUDGETS.emailMs
-      + DISPATCH_BUDGETS.emailRowWorstCaseMs
-      + DISPATCH_BUDGETS.channelHandoffSlackMs
-      + DISPATCH_BUDGETS.pushRowWorstCaseMs
-      + DISPATCH_BUDGETS.recordReserveMs).toBe(DISPATCH_BUDGETS.invocationMs);
+  it("paces mail at half the Resend team rate", () => {
+    expect(DISPATCH_BUDGETS.emailRequestsPerSecond).toBe(DISPATCH_BUDGETS.resendTeamRequestsPerSecond / 2);
+    expect(Number.isInteger(DISPATCH_BUDGETS.emailRequestsPerSecond)).toBe(true);
   });
 
-  it("treats the reserved email share as healthy throttling after successful sends", async () => {
-    vi.spyOn(Date, "now")
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(0)
-      .mockReturnValue(DISPATCH_BUDGETS.emailMs);
+  it("starts mail after slow housekeeping calls, because email has the whole invocation budget", async () => {
+    // The old sequential email share left about one second in which a send
+    // could start; two slow housekeeping calls used it all and sent nothing.
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
     const calls = installFetch({
-      emailClaims: [[
-        claimedEmailRow(),
-        claimedEmailRow({ deliveryId: "d2" }),
-      ]],
+      emailClaims: [[claimedEmailRow()], []],
+      onRpc: (name) => {
+        if (name === "expire_notification_deliveries" || name === "queue_contract_expiry_reminders") clock += 10_000;
+      },
+    });
+    const out = await run();
+    expect(calls.resend).toHaveLength(1);
+    expect(out.body.email.sent).toBe(1);
+    expect(out.status).toBe(200);
+  });
+
+  it("paces Resend sends and hands back those whose slot comes too late to finish", async () => {
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    // The claim answers when exactly one worst-case email still fits, so a
+    // send may wait at most that less the send and the question before it.
+    const remainingAtStart = DISPATCH_BUDGETS.emailRowWorstCaseMs + DISPATCH_BUDGETS.recordReserveMs;
+    const slackMs = DISPATCH_BUDGETS.emailRowWorstCaseMs - DISPATCH_BUDGETS.emailSendTimeoutMs - DISPATCH_BUDGETS.sendCheckTimeoutMs;
+    const slots = Math.floor((slackMs * DISPATCH_BUDGETS.emailRequestsPerSecond) / 1_000) + 1;
+    const claimed = slots + 4;
+    const calls = installFetch({
+      emailClaims: [() => {
+        clock = DISPATCH_BUDGETS.invocationMs - remainingAtStart;
+        return Array.from({ length: claimed }, (_, index) =>
+          claimedEmailRow({ deliveryId: `d${index + 1}`, email: `member${index + 1}@example.com` }));
+      }],
+    });
+    const out = await runPaced();
+    expect(calls.resend).toHaveLength(slots);
+    expect(out.body.email.sent).toBe(slots);
+    expect(out.body.email.deferred).toBe(claimed - slots);
+    expect(out.body.email.providerAttemptedRows).toBe(slots);
+    expect(recordBody(calls).filter((r) => r.status === "deferred"))
+      .toEqual(Array.from({ length: claimed - slots }, () => expect.objectContaining({ error: "deferred: email channel budget" })));
+    expect(out.body.email.deadlineReached).toBeUndefined();
+    expect(out.status).toBe(200);
+  });
+
+  it("runs email and push side by side, so neither channel waits for the other", async () => {
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", VAPID_PUBLIC);
+    vi.stubEnv("VAPID_PRIVATE_KEY", "private-value");
+    vi.stubEnv("VAPID_CONTACT", "mailto:alerts@example.org");
+    // The email send cannot finish until the push send has started. Run one
+    // channel after the other and neither would ever complete.
+    let pushStarted;
+    const pushStartedPromise = new Promise((resolve) => { pushStarted = resolve; });
+    pushMock.sendNotification.mockImplementation(async () => {
+      pushStarted();
+      return { statusCode: 201 };
+    });
+    const calls = installFetch({
+      emailClaims: [[claimedEmailRow()], []],
+      pushClaims: [[claimedPushRow()], []],
+      resend: async () => {
+        await pushStartedPromise;
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: "re-1" }) };
+      },
+    });
+    const out = await run();
+    expect(calls.resend).toHaveLength(1);
+    expect(out.body.email.sent).toBe(1);
+    expect(out.body.push.sent).toBe(1);
+    expect(out.status).toBe(200);
+  });
+
+  it("treats the end of the email window as healthy throttling after successful sends", async () => {
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const calls = installFetch({
+      emailClaims: [() => {
+        // Exactly one worst-case email still fits: these two send, and no
+        // further claim is made.
+        clock = DISPATCH_BUDGETS.invocationMs - DISPATCH_BUDGETS.emailRowWorstCaseMs - DISPATCH_BUDGETS.recordReserveMs;
+        return [claimedEmailRow(), claimedEmailRow({ deliveryId: "d2" })];
+      }],
     });
     const out = await run();
     expect(calls.resend).toHaveLength(2);
+    expect(calls.rpc.filter((c) => c.name === "claim_notification_deliveries" && c.body.p_channel === "email")).toHaveLength(1);
     expect(out.body.email.sent).toBe(2);
     expect(out.body.email.deadlineReached).toBeUndefined();
     expect(out.status).toBe(200);
   });
 
-  it("returns a claimed email row to pending instead of consuming the push reserve", async () => {
-    vi.spyOn(Date, "now")
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(0)
-      .mockReturnValue(DISPATCH_BUDGETS.emailMs);
-    const calls = installFetch({ emailClaims: [[claimedEmailRow()]] });
+  it("returns a claimed email row to pending when it could no longer finish and be recorded", async () => {
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const calls = installFetch({
+      emailClaims: [() => {
+        clock = DISPATCH_BUDGETS.invocationMs - DISPATCH_BUDGETS.emailRowWorstCaseMs - DISPATCH_BUDGETS.recordReserveMs + 1;
+        return [claimedEmailRow()];
+      }],
+    });
     const out = await run();
     expect(calls.resend).toHaveLength(0);
     expect(recordBody(calls)[0]).toMatchObject({
@@ -805,6 +1652,213 @@ describe("email channel", () => {
     });
     expect(out.body.email.deferred).toBe(1);
     expect(out.body.email.deadlineReached).toBeUndefined();
+  });
+
+  it("claims nothing when the claim call itself could use up the time to start a row", async () => {
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const boundary = DISPATCH_BUDGETS.claimTimeoutMs + DISPATCH_BUDGETS.recordReserveMs + DISPATCH_BUDGETS.emailRowWorstCaseMs;
+    const claimsAt = async (remainingMs) => {
+      clock = 0;
+      const calls = installFetch({
+        emailClaims: [[], []],
+        onRpc: (name) => {
+          if (name === "queue_contract_expiry_reminders") clock = DISPATCH_BUDGETS.invocationMs - remainingMs;
+        },
+      });
+      await run();
+      return calls.rpc.filter((c) => c.name === "claim_notification_deliveries" && c.body.p_channel === "email");
+    };
+    expect(await claimsAt(boundary - 1)).toHaveLength(0);
+    const [claim] = await claimsAt(boundary);
+    expect(claim.body.p_limit).toBeGreaterThan(0);
+  });
+});
+
+// #16228: whoever switches a kind off between the claim and the send no longer gets that one.
+describe("the last question before an email or a browser push", () => {
+  const say = (value) => ({ ok: true, status: 200, text: async () => JSON.stringify(value) });
+  const refuse = (status, code) => ({ ok: false, status, text: async () => JSON.stringify({ code }) });
+  const asked = (calls) => calls.rpc.filter(({ name }) => name === "check_notification_send").map(({ body }) => body);
+  const email = { claims: { emailClaims: [[claimedEmailRow({ sendCheck: true }), claimedEmailRow({ deliveryId: "d2", leaseEpoch: 7, sendCheck: true })]] }, sent: (calls) => calls.resend.length };
+  const push = { claims: { pushClaims: [[claimedPushRow({ deliveryId: "d1", sendCheck: true }), claimedPushRow({ deliveryId: "d2", leaseEpoch: 7, sendCheck: true, subscriptions: [claimedWebSubscription({ endpoint: "https://fcm.googleapis.com/x/2" })] })]] },
+    sent: () => pushMock.sendNotification.mock.calls.length };
+  beforeEach(() => {
+    vi.stubEnv("RESEND_API_KEY", "re-key"); vi.stubEnv("NOTIFY_FROM_ADDRESS", "Union Ground <notify@example.com>");
+    vi.stubEnv("NOTIFY_APP_URL", "https://unionground.example.org/m");
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", "public"); vi.stubEnv("VAPID_PRIVATE_KEY", "private");
+    vi.stubEnv("VAPID_CONTACT", "mailto:alerts@example.org");
+  });
+
+  for (const [channel, { claims, sent }] of Object.entries({ email, push })) {
+    it(`asks for each ${channel} with its own live lease, before it goes`, async () => {
+      const calls = installFetch({ ...claims, sendCheck: () => { expect(sent(calls)).toBeLessThan(2); return say("send"); } });
+      await runPaced();
+      expect(asked(calls)).toHaveLength(2);
+      expect(asked(calls)).toEqual(expect.arrayContaining([{ p_delivery_id: "d1", p_attempt: 1, p_lease_epoch: 1 }, { p_delivery_id: "d2", p_attempt: 1, p_lease_epoch: 7 }]));
+      expect(sent(calls)).toBe(2);
+    });
+
+    it.each([["stop", "skipped"], ["wait", "deferred"]])(`sends no ${channel} after "%s", marks it %s, and still sends the other`, async (answer, status) => {
+      const calls = installFetch({ ...claims, sendCheck: ({ p_delivery_id: id }) => say(id === "d1" ? answer : "send") });
+      const out = await runPaced();
+      expect(sent(calls)).toBe(1);
+      expect(Object.fromEntries(recordBody(calls).map((row) => [row.deliveryId, row.status]))).toEqual({ d1: status, d2: "sent" });
+      // The person's own choice is no fault of the run.
+      expect(out.status).toBe(200);
+    });
+
+    it.each([["an error", () => refuse(500, "XX000")], ["a refused call", () => refuse(403, "42501")], ["a route that is not there", () => refuse(404, null)],
+      ["a function the schema cache misses", () => refuse(404, "PGRST202")], ["an undefined function, perhaps inside this one", () => refuse(404, "42883")],
+      ["another answer", () => say(true)], ["no answer", () => { throw new Error("timeout"); }]])(`sends no ${channel} on %s, keeps it for later and says so`, async (_label, sendCheck) => {
+      const calls = installFetch({ ...claims, sendCheck });
+      const out = await runPaced();
+      expect(sent(calls)).toBe(0);
+      expect(recordBody(calls).map((row) => row.status)).toEqual(["deferred", "deferred"]);
+      expect(out.status).not.toBe(200);
+      expect(JSON.stringify(out.body)).toContain("send-check");
+    });
+
+    it(`sends the ${channel} as before, and asks nothing, when the claim comes from the database without the question`, async () => {
+      const plain = Object.fromEntries(Object.entries(claims).map(([name, [rows]]) => [name, [rows.map(({ sendCheck: _mark, ...row }) => row)]]));
+      const calls = installFetch({ ...plain, sendCheck: () => refuse(404, "PGRST202") });
+      const out = await runPaced();
+      expect(asked(calls)).toEqual([]);
+      expect(sent(calls)).toBe(2);
+      expect(out.status).toBe(200);
+    });
+  }
+
+  // One lookup fails, before or after a good answer: that message stays, the other one goes.
+  describe.each(Object.entries({
+    email: { first: (id) => claimedEmailRow({ deliveryId: id, sendCheck: true }), queue: "emailClaims", sent: email.sent },
+    push: { first: (id) => claimedPushRow({ deliveryId: id, sendCheck: true, subscriptions: [claimedWebSubscription({ endpoint: `https://fcm.googleapis.com/x/${id}` })] }), queue: "pushClaims", sent: push.sent },
+  }))("one failed lookup by %s", (_channel, { first: made, queue, sent }) => {
+    const failures = { "schema cache": () => refuse(404, "PGRST202"), "undefined function": () => refuse(404, "42883"), "server error": () => refuse(500, "XX000"), "no answer": () => { throw new Error("timeout"); } };
+    const cases = Object.keys(failures).flatMap((failure) => [["before", failure], ["after", failure]]);
+
+    it.each(cases)("%s a good answer in the same batch (%s)", async (order, failure) => {
+      const failing = order === "before" ? "m1" : "m2";
+      const calls = installFetch({ [queue]: [[made("m1"), made("m2"), made("m3")]], sendCheck: ({ p_delivery_id: id }) => (id === failing ? failures[failure]() : say("send")) });
+      const out = await runPaced();
+      expect(asked(calls).map((body) => body.p_delivery_id).sort()).toEqual(["m1", "m2", "m3"]);
+      expect(sent(calls)).toBe(2);
+      expect(Object.fromEntries(recordBody(calls).map((row) => [row.deliveryId, row.status]))).toEqual({ m1: "sent", m2: "sent", m3: "sent", [failing]: "deferred" });
+      expect(out.status).toBe(502);
+    });
+
+    it("does not hold back the next batch, which is asked about too", async () => {
+      let batch = 0;
+      const full = (limit) => { batch += 1; const name = `b${batch}`; return Array.from({ length: batch === 1 ? limit : 2 }, (_, index) => made(`${name}-${index}`)); };
+      const calls = installFetch({ [queue]: [full, full], sendCheck: ({ p_delivery_id: id }) => (id === "b1-0" ? refuse(404, "PGRST202") : say(id === "b2-1" ? "stop" : "send")) });
+      await runPaced();
+      const ids = asked(calls).map((body) => body.p_delivery_id);
+      expect(ids).toEqual(expect.arrayContaining(["b1-0", "b2-0", "b2-1"]));
+      const written = Object.fromEntries(calls.rpc.filter(({ name }) => name === "record_notification_delivery_results").flatMap(({ body }) => body.p_results).map((row) => [row.deliveryId, row.status]));
+      expect(written).toMatchObject({ "b1-0": "deferred", "b1-1": "sent", "b2-0": "sent", "b2-1": "skipped" });
+      expect(sent(calls)).toBe(ids.length - 2);
+    });
+  });
+
+  it.each(["PGRST202", "42883"])("asks for every later row and the other channel after one lookup failed (%s)", async (code) => {
+    const ids = ["e1", "e2", "e3"];
+    let answered = 0;
+    const calls = installFetch({ emailClaims: [ids.map((deliveryId) => claimedEmailRow({ deliveryId, sendCheck: true }))], pushClaims: [[claimedPushRow({ sendCheck: true })]],
+      sendCheck: ({ p_delivery_id: id }) => { if (id === "p1") return refuse(404, code); answered += 1; return answered === 2 ? refuse(404, code) : say(answered === 1 ? "send" : "stop"); } });
+    const out = await runPaced();
+    expect(asked(calls).map((body) => body.p_delivery_id).sort()).toEqual([...ids, "p1"]);
+    expect(calls.resend).toHaveLength(1);
+    expect(pushMock.sendNotification).not.toHaveBeenCalled();
+    const written = calls.rpc.filter(({ name }) => name === "record_notification_delivery_results").flatMap(({ body }) => body.p_results);
+    expect(Object.fromEntries(written.map((row) => [row.deliveryId, row.status]))).toEqual({ e1: "sent", e2: "deferred", e3: "skipped", p1: "deferred" });
+    expect(out.status).toBe(502);
+  });
+
+  // The time of each question and of each email, with answers that take as long as given.
+  async function timed(count, takes, answer = () => "send") {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const asks = [], sends = [];
+    try {
+      installFetch({ emailClaims: [Array.from({ length: count }, (_, index) => claimedEmailRow({ deliveryId: `t${index}`, sendCheck: true }))],
+        resend: () => { sends.push(Date.now()); return { ok: true, status: 200, text: async () => JSON.stringify({ id: "re" }) }; },
+        sendCheck: async () => { const at = asks.length; asks.push(Date.now()); await new Promise((done) => { setTimeout(done, takes(at)); }); return say(answer(sends)); } });
+      const pending = run();
+      await vi.runAllTimersAsync();
+      await pending;
+    } finally { vi.useRealTimers(); }
+    return { asks, sends };
+  }
+
+  it("asks when the email's turn has come: a switch turned off during the wait still counts", async () => {
+    // Eight emails are under way together. The switch goes off when the third has started.
+    const { asks, sends } = await timed(8, () => 0, (started) => (started.length >= 3 ? "stop" : "send"));
+    expect(asks).toHaveLength(8);
+    expect(sends).toHaveLength(3);
+  });
+
+  it("starts each email at its answer, and never two closer than the rate allows, however long the answers take", async () => {
+    const takes = [900, 0, 0, 40, 600, 0, 10, 0, 300, 0, 0, 0];
+    const { asks, sends } = await timed(takes.length, (at) => takes[at]);
+    expect(sends).toHaveLength(takes.length);
+    expect(sends.map((time, index) => time - asks[index])).toEqual(takes);
+    for (let index = 1; index < sends.length; index += 1) expect(sends[index] - sends[index - 1]).toBeGreaterThanOrEqual(1_000 / DISPATCH_BUDGETS.emailRequestsPerSecond);
+  });
+
+  // #17088: a run with `windowMs` left to start emails in, more mail waiting than it can send,
+  // and answers that take `askMs`. What it picked up, sent and handed back.
+  async function endOfRun(windowMs, askMs, { marked = true, claimMs = 0 } = {}) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const startedAt = Date.now();
+    const after = (ms, value) => new Promise((done) => { setTimeout(() => done(value), ms); });
+    let made = 0;
+    const claim = (limit) => {
+      vi.setSystemTime(Date.now() + claimMs);
+      return Array.from({ length: limit }, () => claimedEmailRow({ deliveryId: `w${made += 1}`, ...(marked ? { sendCheck: true } : {}) }));
+    };
+    try {
+      const left = windowMs + DISPATCH_BUDGETS.claimTimeoutMs + DISPATCH_BUDGETS.recordReserveMs + DISPATCH_BUDGETS.emailRowWorstCaseMs;
+      installFetch({
+        emailClaims: Array.from({ length: 50 }, () => claim),
+        onRpc: (name) => { if (name === "queue_contract_expiry_reminders") vi.setSystemTime(startedAt + DISPATCH_BUDGETS.invocationMs - left); },
+        resend: () => after(150, { ok: true, status: 200, text: async () => JSON.stringify({ id: "re" }) }),
+        sendCheck: () => after(askMs, say("send")),
+      });
+      const pending = run();
+      await vi.runAllTimersAsync();
+      const { claimed, sent, deferred } = (await pending).body.email;
+      return { claimed, sent, deferred };
+    } finally { vi.useRealTimers(); }
+  }
+
+  it.each([0, 3, 10, 30, 60, 145].flatMap((seconds) => [[seconds, 2_900, 0], [seconds, 2_900, 9_900], [seconds, 900, 0], [seconds, 900, 9_900]]))(
+    "picks up no email it cannot ask about and send: %i s left, answers in %i ms, a claim in %i ms", async (seconds, askMs, claimMs) => {
+      const { claimed, sent, deferred } = await endOfRun(seconds * 1_000, askMs, { claimMs });
+      expect(claimed).toBeGreaterThan(0);
+      expect({ sent, deferred }).toEqual({ sent: claimed, deferred: 0 });
+    });
+
+  // One slot is 200 ms. The run stays busy to the end of its window, as before the question was counted.
+  it.each([3, 10, 30, 60, 145].flatMap((seconds) => [[seconds, 20, true], [seconds, 0, false]]))(
+    "keeps the full rate to the end when answers are quick or nothing is asked: %i s left, %i ms, asked %s", async (seconds, askMs, marked) => {
+      const { claimed, sent, deferred } = await endOfRun(seconds * 1_000, askMs, { marked });
+      expect(sent).toBeGreaterThanOrEqual((seconds * 1_000) / (1_000 / DISPATCH_BUDGETS.emailRequestsPerSecond + askMs));
+      expect({ sent, deferred }).toEqual({ sent: claimed, deferred: 0 });
+    });
+
+  it("keeps a browser the push has reached when another one has to wait", async () => {
+    const targets = [claimedWebSubscription(), claimedWebSubscription({ endpoint: "https://fcm.googleapis.com/x/2" })];
+    let turn = 0;
+    const calls = installFetch({ pushClaims: [[claimedPushRow({ subscriptions: targets, sendCheck: true })]], sendCheck: () => say(turn++ ? "wait" : "send") });
+    await runPaced();
+    expect(recordBody(calls)).toEqual([expect.objectContaining({ status: "deferred", deliveredTargetKeys: [targets[0].targetKey] })]);
+  });
+
+  it("leaves phones to their own question", async () => {
+    configureFcm();
+    const calls = installFetch({ pushClaims: [[claimedPushRow({ subscriptions: [], nativeInstallations: [claimedNativeInstallation()], sendCheck: true })]] });
+    await runPaced();
+    expect(asked(calls)).toEqual([]);
+    expect(calls.fcm).toHaveLength(1);
   });
 });
 
@@ -917,7 +1971,7 @@ describe("push channel", () => {
     expect(refreshed.authorization).not.toBe(first.authorization);
   });
 
-  it("cancels only a timed-out APNs stream and leaves a healthy sibling on the shared session", async () => {
+  it("sends an APNs destination and cancels only a timed-out sibling on the shared session", async () => {
     vi.useFakeTimers();
     const requests = [];
     const client = Object.assign(new EventEmitter(), {
@@ -954,8 +2008,12 @@ describe("push channel", () => {
     }), template);
     const healthy = sendOneApns(configuration, claimedNativeInstallation({
       provider: "apns", environment: "sandbox", token: "c".repeat(80),
-    }), template);
+    }), template, "messages");
 
+    expect(JSON.parse(requests[1].end.mock.calls[0][0])).toMatchObject({
+      screen: "messages",
+      aps: { alert: { title: template.subject, body: template.body } },
+    });
     requests[1].emit("response", { [http2Constants.HTTP2_HEADER_STATUS]: 200 });
     requests[1].emit("end");
     await expect(healthy).resolves.toEqual({ ok: true });
@@ -1092,10 +2150,61 @@ describe("push channel", () => {
       title: "Something needs your attention",
       body: "Open Union Ground to see what's new.",
     });
-    expect(wire.data).toEqual({ screen: "home" });
+    expect(wire.data).toEqual({ screen: "notifications" });
     expect(JSON.stringify(wire)).not.toContain(SECRET_TITLE);
     expect(JSON.stringify(wire)).not.toContain(SECRET_BODY);
     expect(recordBody(calls)[0]).toMatchObject({ status: "sent" });
+  });
+
+  // #16228: a deadline alert switched off after the claim waits; it is not dropped as a dead phone.
+  it.each([
+    ["general", "member_qa.official_reply"], ["general", "digital_action.published"],
+    ["deadlines", undefined], ["general", "contract.expiry.60"], ["general", "bid.results.posted"],
+  ])("defers %s %s when native authorization changes after claim", async (kind, copyKey) => {
+    configureFcm();
+    const row = claimedPushRow({ kind, copyKey, subscriptions: [], nativeInstallations: [claimedNativeInstallation()] });
+    const calls = installFetch({ nativeAuthorize: false, pushClaims: [[row], []] });
+    expect((await run()).status).toBe(200);
+    expect(calls.fcm).toHaveLength(0);
+    expect(recordBody(calls)[0]).toMatchObject({ status: "deferred" });
+  });
+
+  it("still drops another push whose phone is refused, and keeps the phones a waiting deadline alert has reached", async () => {
+    configureFcm();
+    const lost = claimedPushRow({ kind: "cases", subscriptions: [], nativeInstallations: [claimedNativeInstallation()] });
+    const dropped = installFetch({ nativeAuthorize: false, pushClaims: [[lost], []] });
+    await run();
+    expect(recordBody(dropped)[0]).toMatchObject({ status: "skipped" });
+    const both = claimedPushRow({ kind: "deadlines", nativeInstallations: [claimedNativeInstallation()] });
+    const calls = installFetch({ nativeAuthorize: false, pushClaims: [[both], []] });
+    await run();
+    expect(recordBody(calls)[0]).toMatchObject({ status: "deferred", deliveredTargetKeys: both.subscriptions.map((entry) => entry.targetKey) });
+  });
+
+  it.each(["member_qa.official_reply", "digital_action.published"])("opens only Notifications for %s without sending an identifier", async (copyKey) => {
+    configureFcm();
+    const row = claimedPushRow({ kind: "general", copyKey, lang: "es", nativeInstallations: [claimedNativeInstallation()] });
+    const calls = installFetch({ pushClaims: [[row], []] });
+    await run();
+    const message = calls.fcm[0].payload.message;
+    expect(message.notification).toEqual({ title: "Algo requiere tu atención", body: "Abre Union Ground para ver las novedades." });
+    expect(message.data).toEqual({ screen: "notifications" });
+    const payload = JSON.parse(pushMock.sendNotification.mock.calls[0][1]);
+    expect(payload).toEqual({ ...message.notification, url: "/m?notifications=1" });
+  });
+
+  it.each(["bid.results.posted", "bid.results.corrected"])("sends %s with generic text and an opaque delivery reference", async (copyKey) => {
+    configureFcm();
+    const deliveryId = "12345678-1234-4234-8234-123456789abc";
+    const row = claimedPushRow({ deliveryId, kind: "general", copyKey, lang: "es", subscriptions: [], nativeInstallations: [claimedNativeInstallation()] });
+    const calls = installFetch({ pushClaims: [[row], []] });
+    await run();
+
+    expect(calls.fcm).toHaveLength(1);
+    const message = calls.fcm[0].payload.message;
+    expect(message.notification.title).toBe("Algo requiere tu atención");
+    expect(message.data).toEqual({ screen: "notifications", delivery_id: deliveryId });
+    expect(JSON.stringify(message)).not.toContain(SECRET_BODY);
   });
 
   it("prunes a terminal FCM token only with its exact non-secret identity", async () => {
@@ -1261,13 +2370,18 @@ describe("push channel", () => {
     expect(out.body.error).toContain("stale-token cleanup");
   });
 
-  it("sends the generic template and records against the lease", async () => {
-    const calls = installFetch({ pushClaims: [[claimedPushRow()], []] });
+  it.each(["en", "es"])("opens the notice list from a generic event push in %s", async (lang) => {
+    configureFcm();
+    const nativeInstallations = [claimedNativeInstallation()];
+    const calls = installFetch({ pushClaims: [[claimedPushRow({ lang, nativeInstallations })], []] });
     const out = await run();
     expect(out.status).toBe(200);
     expect(pushMock.sendNotification).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(pushMock.sendNotification.mock.calls[0][1]);
-    expect(payload).toEqual({ title: TEMPLATES.events.en.subject, body: TEMPLATES.events.en.body, url: "/m" });
+    const { subject: title, body } = TEMPLATES.events[lang];
+    expect(payload).toEqual({ title, body, url: "/m?notifications=1" });
+    expect(calls.fcm[0].payload.message.notification).toEqual({ title, body });
+    expect(calls.fcm[0].payload.message.data).toEqual({ screen: "notifications" });
     expect(JSON.stringify(payload)).not.toContain(SECRET_TITLE);
     expect(recordBody(calls)[0]).toMatchObject({ deliveryId: "p1", attempt: 1, status: "sent" });
   });
@@ -1281,6 +2395,7 @@ describe("push channel", () => {
     const payload = JSON.parse(pushMock.sendNotification.mock.calls[0][1]);
     expect(payload.title).toBe("Something needs your attention");
     expect(payload.title).not.toBe(TEMPLATES.cases.en.subject);
+    expect(payload.url).toBe("/m?notifications=1");
     expect(JSON.stringify(payload)).not.toMatch(/case|form|vote/i);
   });
 
@@ -1409,27 +2524,52 @@ describe("push channel", () => {
   });
 
   it("clears a failed full batch when a later push batch reaches a provider", async () => {
-    const firstBatch = [
-      claimedPushRow(),
-      claimedPushRow({
-        deliveryId: "p2",
-        subscriptions: [claimedWebSubscription({ endpoint: "https://fcm.googleapis.com/x/2" })],
-      }),
-    ];
-    pushMock.sendNotification
-      .mockRejectedValueOnce(Object.assign(new Error("down"), { statusCode: 503 }))
-      .mockRejectedValueOnce(Object.assign(new Error("down"), { statusCode: 503 }))
-      .mockResolvedValue({ statusCode: 201 });
+    let firstLimit = 0;
+    const firstBatch = (limit) => {
+      firstLimit = limit;
+      return Array.from({ length: limit }, (_, index) => claimedPushRow({
+        deliveryId: `p${index + 1}`,
+        subscriptions: [claimedWebSubscription({ endpoint: `https://fcm.googleapis.com/x/${index + 1}` })],
+      }));
+    };
+    pushMock.sendNotification.mockImplementation(async ({ endpoint }) => {
+      if (endpoint.endsWith("/tail")) return { statusCode: 201 };
+      throw Object.assign(new Error("down"), { statusCode: 503 });
+    });
     installFetch({
       pushClaims: [firstBatch, [claimedPushRow({
-        deliveryId: "p3",
-        subscriptions: [claimedWebSubscription({ endpoint: "https://fcm.googleapis.com/x/3" })],
+        deliveryId: "tail",
+        subscriptions: [claimedWebSubscription({ endpoint: "https://fcm.googleapis.com/x/tail" })],
       })], []],
     });
     const out = await run();
-    expect(out.body.push.providerAttemptedRows).toBe(3);
-    expect(out.body.push.providerFailedRows).toBe(2);
+    // Rows of one claim run DISPATCH_BUDGETS.pushRowConcurrency at a time.
+    expect(firstLimit).toBe(DISPATCH_BUDGETS.pushRowConcurrency);
+    expect(out.body.push.providerAttemptedRows).toBe(firstLimit + 1);
+    expect(out.body.push.providerFailedRows).toBe(firstLimit);
     expect(out.body.push.providerDown).toBe(false);
+    expect(out.status).toBe(200);
+  });
+
+  it("runs the rows of one push claim side by side, never more than the row concurrency", async () => {
+    let open = 0;
+    let peak = 0;
+    pushMock.sendNotification.mockImplementation(async () => {
+      open += 1;
+      peak = Math.max(peak, open);
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      open -= 1;
+      return { statusCode: 201 };
+    });
+    installFetch({
+      pushClaims: [(limit) => Array.from({ length: limit }, (_, index) => claimedPushRow({
+        deliveryId: `p${index + 1}`,
+        subscriptions: [claimedWebSubscription({ endpoint: `https://fcm.googleapis.com/x/${index + 1}` })],
+      })), []],
+    });
+    const out = await run();
+    expect(peak).toBe(DISPATCH_BUDGETS.pushRowConcurrency);
+    expect(out.body.push.sent).toBe(DISPATCH_BUDGETS.pushRowConcurrency);
     expect(out.status).toBe(200);
   });
 
@@ -1664,9 +2804,18 @@ describe("templateFor", () => {
       subject: "Workplace log received",
       body: "Your workplace log receipt is #a3f81c92. Keep this code for your records.",
     });
-    expect(templateFor("workload", "es", { event: "reminder", receiptCode: null })).toEqual({
+    const reminder = { event: "reminder", receiptCode: null };
+    expect(templateFor("workload", "en", reminder)).toEqual({
+      subject: "Workplace log reminder",
+      body: "You scheduled this reminder to update your workplace log. Open the workplace log to add an entry.",
+    });
+    expect(templateFor("workload", "es", reminder)).toEqual({
       subject: "Recordatorio del registro del lugar de trabajo",
-      body: "Es hora de actualizar tu registro del lugar de trabajo en Union Ground. Abre la aplicación cuando puedas.",
+      body: "Programaste este recordatorio para actualizar tu registro del centro de trabajo. Ábrelo para añadir una entrada.",
+    });
+    expect(pushTemplateFor("workload", "en", reminder)).toEqual({
+      subject: "Something needs your attention",
+      body: "Open Union Ground to see what's new.",
     });
   });
 

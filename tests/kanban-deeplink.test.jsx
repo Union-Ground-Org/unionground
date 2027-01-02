@@ -5,6 +5,9 @@ import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { TasksView } from "../src/views/TasksView.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 // Task keys (WOR-3) exist so a card can be PASTED INTO A MESSAGE and land on
 // the right screen for whoever opens it. That makes the deep link a data
 // contract, not a convenience, and this suite guards the ways it breaks.
@@ -107,7 +110,7 @@ describe("kanban deep link", () => {
   it("announces an unknown key politely and opens nothing", async () => {
     renderTasks("?task=wor-999");
 
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("That task is not on this board"));
+    await waitFor(() => expect(screen.getByText(SPOKEN)).toHaveTextContent("That task is not on this board"));
     // Opening the nearest card, or the first one, would be worse than nothing:
     // the member would edit a task they never asked for.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

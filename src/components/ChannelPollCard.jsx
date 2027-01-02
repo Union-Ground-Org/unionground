@@ -2,20 +2,29 @@ import { useEffect, useRef, useState } from "react";
 import { BusyButton } from "./BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { useLang } from "../lib/LanguageContext.jsx";
-import { dateTimeFormat } from "../lib/i18n.js";
+import { lookup } from "../lib/i18n/runtime.js";
+import { formatGroupMoment } from "../lib/i18n/zonedDates.js";
+import { useViewerTimeZone } from "../lib/groupTimeZones.js";
 import { channelPollIsClosed } from "../features/messaging/channelPollsApi.js";
 import { messageActionFailureKey } from "../features/messaging/messageActionFailure.js";
 
 const plural = (key, count) => `${key}.${count === 1 ? "one" : "many"}`;
-const CLOSES_FORMAT = Object.freeze({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+const voteFailureCopy = {
+  en: { "channelPoll.unavailableVote": "That poll or choice is unavailable. Reopen this thread before voting again." },
+  es: { "channelPoll.unavailableVote": "Esa encuesta o esa opción no está disponible. Vuelve a abrir el hilo antes de votar de nuevo." },
+};
 
 // One chapter channel poll inside the thread dialog. An open poll offers one
 // button per option; pressing the member's current choice takes the vote back,
 // as on the phone app. A closed poll shows the results only. The server
 // decides eligibility and refuses a vote after closing; its answer is the tally
 // shown next.
-export function ChannelPollCard({ poll, onVote }) {
+// timeZone: the clock of the page around it (the open chapter's); without one,
+// the reader's own group's.
+export function ChannelPollCard({ poll, onVote, timeZone = undefined }) {
   const { t, lang } = useLang();
+  const viewerZone = useViewerTimeZone();
   const [current, setCurrent] = useState(poll);
   const [busy, setBusy] = useState(false);
   // Synchronous write lock (#8435): refuses a second activation before
@@ -56,13 +65,14 @@ export function ChannelPollCard({ poll, onVote }) {
       if (next) setCurrent((previous) => previous.pollId === pollId ? { ...previous, ...next } : previous);
     } catch (error) {
       const key = error?.reason === "poll_closed" ? "channelPoll.closed"
-        : messageActionFailureKey(error, "inbox.actionNotConfirmed");
+        : error?.reason === "poll_unavailable" ? "channelPoll.unavailableVote"
+          : messageActionFailureKey(error, "inbox.actionNotConfirmed");
       setFailure({ pollId, key });
     } finally {
       setBusy(false);
     }
   }
-  const closesLabel = current.closesAt ? dateTimeFormat(lang, CLOSES_FORMAT).format(new Date(current.closesAt)) : "";
+  const closesLabel = formatGroupMoment(current.closesAt, lang, timeZone ?? viewerZone);
   return (
     <section className="channel-poll" aria-label={t("channelPoll.aria", { question: current.question })}>
       <strong className="channel-poll__question">{current.question}</strong>
@@ -80,7 +90,7 @@ export function ChannelPollCard({ poll, onVote }) {
           : `${withheld ? t("channelPoll.withheld") : t(plural("channelPoll.soFar", total), { count: total })} ${closesLabel ? t("channelPoll.openUntil", { when: closesLabel }) : t("channelPoll.open")}`}
         {!closed && current.mine ? ` ${t("channelPoll.changeHint")}` : ""}
       </small>
-      {failureKey && <p className="form-error" role="alert">{t(failureKey)}</p>}
+      {failureKey && <p className="form-error" role="alert">{failureKey === "channelPoll.unavailableVote" ? lookup(voteFailureCopy, lang, failureKey) : t(failureKey)}</p>}
     </section>
   );
 }

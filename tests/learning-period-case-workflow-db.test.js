@@ -14,8 +14,9 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
-import { stripComments } from "./helpers/migration.js";
+import { filesStandingOn, findMigrationName, loadMigrationSql, stripComments } from "./helpers/migration.js";
 import { releaseLearningPeriodHold } from "./helpers/learningPeriodHold.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 const FILE = "20261104123000_learning_period_case_workflow.sql";
 const code = stripComments(readFileSync(`supabase/migrations/${FILE}`, "utf8"));
@@ -120,6 +121,7 @@ live("learning period case workflow on a disposable database", () => {
     const org = { id: randomUUID(), chapter: `learning-flow-${randomUUID().slice(0, 8)}` };
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [org.id, org.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98319)", [org.chapter, org.id]);
+    await c.query(OPEN_STEWARD_READING_SQL, [[org.id]]);
     world = { org, admin: await person(org, "admin"), coordinator: await person(org, "coordinator"),
       other: await person(org, "coordinator"), member: await person(org, "member") };
     world.case = randomUUID();
@@ -221,6 +223,46 @@ live("learning period case workflow on a disposable database", () => {
     expect(await count("casework_deadline_extensions", "id = $1", [extension])).toBe(0);
   });
 
+  it.each(["requested", "approved"])("replays an extension with status %s without repeating its audit or Learning Period history", async (status) => {
+    await start();
+    const deadline = await one("select (public.casework_create_deadline($1, 'filing', 'File response', now() + interval '3 days')).id as r", [world.case], world.coordinator);
+    const request = "select to_jsonb(e) from public.casework_request_deadline_extension($1, now() + $2::interval, 'Waiting for records', $3) e";
+    const args = [deadline, "10 days", randomUUID()];
+    const history = () => row(
+      `select
+         (select count(*)::int from public.casework_deadline_extensions where deadline_id = $1) as extensions,
+         (select count(*)::int from public.casework_audit_events
+          where case_id = $2 and event_type = 'deadline_requested') as audit,
+         (select count(*)::int from private.learning_action_journal
+          where organization_id = $3 and action_kind = 'casework_extension_request') as actions,
+         (select count(*)::int from private.learning_action_journal j
+          join private.learning_action_journal p on p.id = j.parent_entry_id
+          where p.organization_id = $3 and p.action_kind = 'casework_extension_request') as changes`,
+      [deadline, world.case, world.org.id],
+    );
+
+    const first = await one(request, args, world.coordinator);
+    expect(first).toMatchObject({ deadline_id: deadline, status: "requested" });
+    expect(await history()).toEqual({ extensions: 1, audit: 1, actions: 1, changes: 1 });
+
+    const receipt = status === "approved"
+      ? await one("select to_jsonb(e) from public.casework_decide_deadline_extension($1, 'approved') e", [first.id], world.other)
+      : first;
+    expect(receipt).toMatchObject({ id: first.id, status });
+    expect(await one(request, args, world.coordinator)).toEqual(receipt);
+    expect(await history()).toEqual({ extensions: 1, audit: 1, actions: 1, changes: 1 });
+
+    const outsider = await person(world.org, "member");
+    expect(await call(request, args, outsider)).toMatchObject({ ok: false, code: "P0002", message: "deadline not found" });
+    expect(await history()).toEqual({ extensions: 1, audit: 1, actions: 1, changes: 1 });
+    const staleDate = status === "approved" ? args[1] : "2 days";
+    expect(await call(request, [deadline, staleDate, randomUUID()], world.coordinator)).toMatchObject({ ok: false, code: "22023" });
+
+    const distinct = await one(request, [deadline, "12 days", randomUUID()], world.coordinator);
+    expect(distinct.id).not.toBe(first.id);
+    expect(await history()).toEqual({ extensions: 2, audit: 2, actions: 2, changes: 2 });
+  });
+
   it("undoes a checklist item check-off", async () => {
     await one("select public.casework_save_procedure(null, null, null, 'Proof procedure', $1, null) as r", [JSON.stringify(steps)], world.admin);
     await one("select public.casework_create_checklist_template($1, 'Grievance', 'review', 'Evidence', '[{\"label\":\"Collect evidence\",\"required\":true}]') as r", [world.org.chapter], world.admin);
@@ -253,6 +295,89 @@ live("learning period case workflow on a disposable database", () => {
     expect((await row("select status from public.casework_reminders where id = $1", [reminder])).status).toBe("scheduled");
     await undone(world.member, created.parent);
     expect(await count("casework_reminders")).toBe(0);
+  });
+
+  // #15900: six casework tables gain save_operation_id. A practice entry is undone only
+  // while its row still has the hash the journal kept, so the column may not count.
+  describe("over the retry-key column of deadlines and reminders", () => {
+    const SLUG = "president_reviews_and_casework_retry_keys";
+    const inTransaction = (sql) => sql.replace(/^begin;$/mu, "").replace(/^commit;$/mu, "");
+    const run = async (sql) => {
+      await c.query("set constraints all immediate");
+      await c.query("savepoint file");
+      try {
+        await c.query(inTransaction(sql));
+        await c.query("release savepoint file");
+        return true;
+      } catch (error) {
+        if (error.code !== "55000") throw error;
+        await c.query("rollback to savepoint file");
+        return false;
+      } finally {
+        await c.query("reset search_path");
+      }
+    };
+    // Its undo refuses beneath a newer file that replaced one of its functions, so those
+    // go off before it, newest first, and on again after it.
+    const files = [findMigrationName(SLUG), ...filesStandingOn(findMigrationName(SLUG))];
+    const putOn = async () => {
+      for (const name of files) expect([name, await run(loadMigrationSql(name))]).toEqual([name, true]);
+    };
+    const takeOff = async () => {
+      for (const name of [...files].reverse()) {
+        expect([name, await run(readFileSync(new URL(`../supabase/rollback/${name}`, import.meta.url), "utf8"))]).toEqual([name, true]);
+      }
+    };
+    const keyed = async () => (await row("select count(*)::int as n from information_schema.columns where table_schema = 'public' and column_name = 'save_operation_id' and table_name in ('casework_deadlines', 'casework_reminders')")).n;
+    const practise = async (withKey) => {
+      const key = () => (withKey ? [randomUUID()] : []);
+      const last = withKey ? ", $2::uuid" : "";
+      await one(`select (public.casework_create_deadline($1, 'filing', 'Practice deadline', now() + interval '3 days'${withKey ? ", null" : ""}${last})).id as r`, [world.case, ...key()], world.coordinator);
+      const deadline = await action("casework_deadline_create");
+      await one(`select (public.create_my_case_reminder($1, 'Practice reminder', now() + interval '1 day'${withKey ? ", 'none'" : ""}${last})).id as r`, [world.case, ...key()], world.member);
+      const reminder = await action("casework_reminder_create");
+      expect([await count("casework_deadlines"), await count("casework_reminders")]).toEqual([1, 1]);
+      return { deadline, reminder };
+    };
+    const undoBoth = async ({ deadline, reminder }) => {
+      for (const [user, entry] of [[world.coordinator, deadline], [world.member, reminder]]) {
+        const result = await undo(user, entry.parent);
+        expect(result, JSON.stringify(result)).toMatchObject({ ok: true, rows: [{ r: { status: "undone" } }] });
+      }
+      expect([await count("casework_deadlines"), await count("casework_reminders")]).toEqual([0, 0]);
+    };
+
+    it("undoes a practice deadline and reminder made before the file, after it", async () => {
+      await takeOff();
+      expect(await keyed()).toBe(0);
+      await start();
+      const made = await practise(false);
+      await putOn();
+      expect(await keyed()).toBe(2);
+      await undoBoth(made);
+    });
+
+    it("undoes a practice deadline and reminder made with a key, after the file was taken off", async () => {
+      await start();
+      const made = await practise(true);
+      expect((await row("select count(save_operation_id)::int as n from public.casework_deadlines where case_id = $1", [world.case])).n).toBe(1);
+      await takeOff();
+      expect(await keyed()).toBe(0);
+      await undoBoth(made);
+    });
+
+    it.each([["with a key", true], ["without one", false]])("undoes two steps on one row, made %s, after the file was taken off", async (_how, withKey) => {
+      await start();
+      const made = await practise(withKey);
+      const idIn = async (table) => (await row(`select id from public.${table} where case_id = $1`, [world.case])).id;
+      await one("select (public.casework_set_deadline_status($1, 'met')).id as r", [await idIn("casework_deadlines")], world.coordinator);
+      await one("select (public.casework_set_reminder_status($1, 'completed', null)).id as r", [await idIn("casework_reminders")], world.member);
+      const stored = async () => (await row("select count(*)::int as n from private.casework_record_versions where case_id = $1 and (old_row ? 'save_operation_id' or new_row ? 'save_operation_id')", [world.case])).n;
+      expect(await stored()).toBeGreaterThanOrEqual(4);
+      await takeOff();
+      await undoBoth(made);
+      expect(await stored()).toBe(0);
+    });
   });
 
   it("undoes a new intake draft and a draft revision", async () => {
@@ -292,7 +417,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await row("select name, active from public.casework_macros where id = $1", [macro])).toEqual({ name: "Call log", active: false });
   });
 
-  // #7036 r1s4: a task conversion puts its report back too, unless someone triaged it since.
+  // #7036: a task conversion puts its report back too, unless someone triaged it since.
   it("restores an intake report converted into a task, and refuses once it was triaged since", async () => {
     const steward = await person(world.org, "steward");
     await c.query("insert into public.chapter_workstreams(chapter_id,name,created_by) values ($1,'General',$2)", [world.org.chapter, world.admin.id]);
@@ -319,7 +444,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await undo(steward, conversion.parent)).toMatchObject({ ok: false, code: "PT409" });
   });
 
-  // #7036 r1g3: a member-profile import writes no case, so it offers no Undo.
+  // #7036: a member-profile import writes no case, so it offers no Undo.
   it("journals nothing for a member-profile import", async () => {
     await start();
     const staged = await one("select public.stage_member_operations_import('member', 'members.csv', $1, $2, $3) as r",
@@ -330,7 +455,7 @@ live("learning period case workflow on a disposable database", () => {
     expect((await row("select count(*)::int as n from private.learning_action_journal where action_kind = 'case_operations_import'")).n).toBe(0);
   });
 
-  // #7036 Codex r4468649924 / r1s1: a row with no case is judged by its writer's role today.
+  // #7036: a row with no case is judged by its writer's role today.
   it("refuses to undo a draft once its writer lost the staff role, though still a member", async () => {
     await start();
     const draft = await one("select (public.casework_save_intake_draft(null, $1, $2, null, '{\"facts\":\"first\"}', null)).id as r", [world.org.chapter, world.member.id], world.coordinator);
@@ -342,7 +467,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await count("casework_intake_drafts", "id = $1", [draft])).toBe(1);
   });
 
-  // #7036 r2s3: a draft attached to the writer's own case still needs the drafting role.
+  // #7036: a draft attached to the writer's own case still needs the drafting role.
   it("refuses to undo a draft attached to the writer's own case once they lost the staff role", async () => {
     const own = randomUUID();
     await c.query(`insert into public.member_cases(id,user_id,organization_id,chapter_id,reference,title,case_type,step,status)
@@ -357,7 +482,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await count("casework_intake_drafts", "id = $1", [draft])).toBe(1);
   });
 
-  // #7036 r2s2: a reminder is undone under its own rule (owner, current case read), not case write access.
+  // #7036: a reminder is undone under its own rule (owner, current case read), not case write access.
   it("lets an unassigned steward who can read the case undo their own reminder", async () => {
     const steward = await person(world.org, "steward");
     await start();
@@ -369,7 +494,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await count("casework_reminders", "id = $1", [reminder])).toBe(0);
   });
 
-  // #7036 r2s1: two moves in a row by the same person undo together, judged on the projected step.
+  // #7036: two moves in a row by the same person undo together, judged on the projected step.
   it("undoes two consecutive procedure moves by the same person", async () => {
     await one("select public.casework_save_procedure(null, null, null, 'Proof procedure', $1, null) as r", [JSON.stringify(steps)], world.admin);
     await start();
@@ -379,7 +504,7 @@ live("learning period case workflow on a disposable database", () => {
     await undone(world.coordinator, first.parent);
     expect((await row("select step from public.member_cases where id = $1", [world.case])).step).toBe("intake");
     expect(await count("casework_deadlines")).toBe(0);
-    // #7036 r3g1: each move is reversed from the step the newer undo left,
+    // #7036: each move is reversed from the step the newer undo left,
     // newest first, so the history holds exactly one reverse per forward move.
     expect((await c.query("select from_step, to_step from public.casework_step_transitions where case_id = $1 order by from_step, to_step", [world.case])).rows)
       .toEqual([{ from_step: "finish", to_step: "review" }, { from_step: "intake", to_step: "review" },
@@ -387,7 +512,7 @@ live("learning period case workflow on a disposable database", () => {
     expect((await row("select count(*)::int as n from private.learning_action_journal where action_kind = 'casework_step_advance' and state = 'undone'")).n).toBe(2);
   });
 
-  // #7036 r3s1: a staff-only change is undone only by staff who can still work on the case,
+  // #7036: a staff-only change is undone only by staff who can still work on the case,
   // even when the person also owns the case.
   it("refuses a case owner's undo of a staff-only change once they lost staff access", async () => {
     const own = randomUUID();
@@ -405,7 +530,7 @@ live("learning period case workflow on a disposable database", () => {
     expect((await row("select status from public.casework_deadlines where id = $1", [deadline])).status).toBe("met");
   });
 
-  // #7036 r4s1 (ledgered P2, by design): a recurring reminder whose schedule the sweep
+  // #7036: a recurring reminder whose schedule the sweep
   // advanced has really changed, so its undo is refused and nothing is sent again.
   it("refuses to undo a recurring reminder once the sweep advanced its schedule", async () => {
     await start();
@@ -419,7 +544,7 @@ live("learning period case workflow on a disposable database", () => {
     expect((await row("select count(*)::int as n from public.member_notifications where user_id = $1", [world.member.id])).n).toBe(sent);
   });
 
-  // #7036 r4s2: a deadline whose notice the sweep sent can still be undone, and the notice stamps are kept.
+  // #7036: a deadline whose notice the sweep sent can still be undone, and the notice stamps are kept.
   it("undoes a deadline and its status change after the deadline notice was sent", async () => {
     await start();
     const deadline = await one("select (public.casework_create_deadline($1, 'filing', 'File response', now() + interval '3 days', now() - interval '1 minute')).id as r", [world.case], world.coordinator);
@@ -436,7 +561,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await count("casework_deadlines", "id = $1", [deadline])).toBe(0);
   });
 
-  // #7036 r3s2: a reminder the sweep has already sent can still be undone, and the send is not recalled or repeated.
+  // #7036: a reminder the sweep has already sent can still be undone, and the send is not recalled or repeated.
   it("undoes a reminder after the delivery sweep sent it", async () => {
     await start();
     const reminder = await one("select (public.create_my_case_reminder($1, 'Call the steward', now() - interval '5 minutes')).id as r", [world.case], world.member);
@@ -450,7 +575,7 @@ live("learning period case workflow on a disposable database", () => {
     expect((await row("select count(*)::int as n from public.member_notifications where user_id = $1", [world.member.id])).n).toBe(sent);
   });
 
-  // #7036 Codex r4468649934: a deadline someone asked to extend is not taken away.
+  // #7036: a deadline someone asked to extend is not taken away.
   it("refuses to undo a deadline's creation once an extension was requested on it", async () => {
     await start();
     const deadline = await one("select (public.casework_create_deadline($1, 'filing', 'File response', now() + interval '3 days')).id as r", [world.case], world.coordinator);
@@ -461,7 +586,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await call("select (public.casework_decide_deadline_extension($1, 'approved')).id as r", [extension], world.coordinator)).toMatchObject({ ok: true });
   });
 
-  // #7036 r1s3: a removal has a state ({"absent": true}) to journal and compare,
+  // #7036: a removal has a state ({"absent": true}) to journal and compare,
   // so an action that removes a covered row journals it and its undo puts the row back.
   it("journals a removed row and puts it back on undo", async () => {
     const deadline = await one("select (public.casework_create_deadline($1, 'filing', 'Removed', now() + interval '3 days')).id as r", [world.case], world.coordinator);
@@ -505,7 +630,7 @@ live("learning period case workflow on a disposable database", () => {
     const caseId = (await row("select case_id from public.member_intake_reports where id = $1", [report])).case_id;
     await undone(steward, conversion.parent);
     expect((await row("select learning_undone_at is not null as undone from public.member_cases where id = $1", [caseId])).undone).toBe(true);
-    // The report is back as it stood and free to be converted again (#7036 r1s4).
+    // The report is back as it stood and free to be converted again (#7036).
     expect(await row("select status, assigned_to, case_id, task_id from public.member_intake_reports where id = $1", [report]))
       .toEqual({ status: "new", assigned_to: null, case_id: null, task_id: null });
     const again = await call("select public.convert_member_intake_report($1, 'case') as r", [report], steward);
@@ -525,7 +650,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await count("member_cases", "reference = any($1) and learning_undone_at is null", [["IMP-1", "IMP-2"]])).toBe(0);
   });
 
-  it("frees the form a case was opened from when that case's creation is undone (#7000 r1s3)", async () => {
+  it("frees the form a case was opened from when that case's creation is undone (#7000)", async () => {
     const steward = await person(world.org, "steward");
     const form = randomUUID();
     await c.query(`insert into public.member_forms(id,user_id,template_key,status,answers,organization_id)
@@ -540,7 +665,7 @@ live("learning period case workflow on a disposable database", () => {
     expect(await call("select public.open_form_as_case($1) as r", [form], steward)).toMatchObject({ ok: true });
   });
 
-  it("keeps the status change of an outcome kept for its size, so the action is refused whole (#7000 r3s4)", async () => {
+  it("keeps the status change of an outcome kept for its size, so the action is refused whole (#7000)", async () => {
     const wide = `A${"\u0001".repeat(3998)}A`;
     await one("select public.coordinator_record_case_outcome($1, 'other', $2) as r", [world.case, wide], world.coordinator);
     await start();

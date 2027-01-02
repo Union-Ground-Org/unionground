@@ -70,7 +70,7 @@ describe("Union Ground account-deletion dispositions (D1)", () => {
         expect(helper).not.toContain(`'${identity}'`);
       }
     }
-    expect(verifier).toContain("const EXPECTED_TRANSITIVE_RESTRICTIVE_FK_REVIEWS = 29;");
+    expect(verifier).toContain("const EXPECTED_TRANSITIVE_RESTRICTIVE_FK_REVIEWS = 31;");
     expect(verifier).not.toContain("unmanaged until the owner decides");
   });
 

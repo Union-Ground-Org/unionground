@@ -169,6 +169,11 @@ describe.skipIf(!live)("starter templates on disposable PostgreSQL", () => {
     });
 
     it("produces real procedure deadlines when a case advances", async () => {
+      // Only who works a case moves it (#16125), so this Admin also coordinates it.
+      await query("reset role");
+      await query("set local session_replication_role = replica");
+      await query("update public.member_cases set coordinator_user_id = $1 where id = $2", [ids.admin, ids.case]);
+      await query("set local session_replication_role = origin");
       await actor("admin");
       await query("select public.load_casework_starter_procedure(null, 'en')");
       const transition = (await query("select (public.casework_advance_step($1, 'filing', 'step_1', 'Filed with management', $2)).*", [ids.case, randomUUID()]))[0];
@@ -279,7 +284,9 @@ describe.skipIf(!live)("starter templates on disposable PostgreSQL", () => {
       const rows = await starterRows(ids.joiner);
       expect(rows.tasks).toEqual([{ chapter_id: "l15-a", title: "Get started", description: "- [ ] Read the contract summary\n- [ ] Meet your steward", status: "to_do", priority: "medium", assignee_id: ids.joiner, created_by: ids.joiner, task_type: "general" }]);
       expect(rows.issued[0].starter_items_issued_at).not.toBeNull();
-      expect(await notifications(ids.inviter)).toEqual([{ title: "Pair Nadia Joiner with a mentor", body: "Nadia Joiner joined Starter A. Open Member support, then Mentorship, to pair them with a mentor.", kind: "general" }]);
+      expect(await notifications(ids.inviter)).toEqual([{ title: "Pair Nadia Joiner with a mentor", body: "Nadia Joiner joined Starter A. Open Worker support, then Mentorship, to pair them with a mentor.", kind: "general" }]);
+      // #15601: the notice names the new member, not whoever is signed in.
+      expect(await query("select s.account_id, s.title from private.member_notification_named_accounts s join public.member_notifications n on n.id = s.notification_id where n.user_id = $1", [ids.inviter])).toEqual([{ account_id: ids.joiner, title: "Pair Deleted account with a mentor" }]);
       // Nothing is invented for the member: no notice, no other task.
       expect(await notifications(ids.joiner)).toEqual([]);
       // The service identity is restored after the task insert.
@@ -306,7 +313,7 @@ describe.skipIf(!live)("starter templates on disposable PostgreSQL", () => {
       const invitation = await invitedAccount(ids.joinerEs, "l15-joiner-es@example.invalid", "Lucía Nueva", "l15-a", "es");
       await accept(invitation, ids.joinerEs);
       expect((await starterRows(ids.joinerEs)).tasks.map((task) => task.title)).toEqual(["Primeros pasos"]);
-      expect(await notifications(ids.inviter)).toEqual([{ title: "Asigna un mentor a Lucía Nueva", body: "Lucía Nueva se unió a Starter A. Abre Apoyo a miembros y luego Mentoría para asignarle un mentor.", kind: "general" }]);
+      expect(await notifications(ids.inviter)).toEqual([{ title: "Asigna un mentor a Lucía Nueva", body: "Lucía Nueva se unió a Starter A. Abre Apoyo para trabajadores y luego Mentoría para asignarle un mentor.", kind: "general" }]);
     });
 
     it("prompts only an adder who is still an active member and keeps an empty checklist when none is configured", async () => {

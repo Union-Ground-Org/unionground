@@ -1,3 +1,11 @@
+import { TASK_MESSAGE_MAX, taskMessageLength } from '../../../../src/lib/shared-core/taskMessageLimit.js';
+import { ReasonedPressable } from './ReasonedPressable';
+import { nativeUiText } from '../lib/nativeUiCopy';
+import { useSheetTurn } from '../lib/useSheetTurn';
+import { platformTextWrap } from '../lib/lineBreaks';
+import { useWordFit } from './useWordFit';
+import { eventHasPassed } from '../../../../src/lib/eventModel.js';
+import { DemoMessageEchoes } from './DemoMessageEchoes';
 import { useApp } from '../state/AppProvider';
 import { useRequestGeneration } from '../lib/useRequestGeneration';
 // Native connected-record action sheet: one trigger plus a shared modal sheet
@@ -6,7 +14,8 @@ import { useRequestGeneration } from '../lib/useRequestGeneration';
 // under an explicit staff identity and never select or change a hat.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Modal } from './AdaptiveModal';
 import { Text, TextInput } from './Text';
 import type {
   ConnectedPerson,
@@ -26,7 +35,9 @@ import { nativeTaskRoute, nativeWorkflowRoute } from '../lib/connectedWorkflowRo
 import { clearUnsentDraft, keepUnsentDraft, readUnsentDraft } from '../lib/connectedDrafts';
 import { readResumeDraft, resumeDraftIsCurrent, resumeDraftScopeIsActive, retireResumeDraft, settleResumeDraft, useResumeDraft, writeResumeDraft, type ContactResumeDraft, type ReminderResumeDraft, type ResumeDraftEntry, type ResumeDraftKey, type WorkflowResumeDraft } from '../lib/resumeDraftHolder';
 import { isAuthoritativeReadRefusal } from '../lib/readRefusal';
+import { useReduceMotion } from '../lib/reduceMotion';
 import { withReadDeadline } from '../lib/readDeadline';
+import { STACKED_HEAD_TEXT_SCALE, useTextScale } from '../lib/textScale';
 import {
   type ConnectedLanguage,
   connectedActionsCopy,
@@ -34,7 +45,7 @@ import {
   connectedTaskEditorCopy,
 } from '../lib/connectedWorkflowsCopy';
 import { useTheme } from '../theme/ThemeProvider';
-import { elevation } from '../theme/elevation';
+import { elevation, overlayDim } from '../theme/elevation';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
 import { ConnectedTaskEditor } from './ConnectedTaskEditor';
 import { EventDiscussionReader } from './EventDiscussionReader';
@@ -42,6 +53,7 @@ import { ReminderPicker } from './ReminderPicker';
 
 import { typeface } from '../theme/typeface';
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
+import { needsStepUp } from '../lib/sessionRestriction';
 // Failure families where the shared facade (or its server contract) means the
 // action must stop: drop the composer, drop cached context, show the failure
 // copy. Mirrors the web ConnectedRecordActions run() handler.
@@ -57,6 +69,7 @@ const FATAL_CODES = [
 ] as const;
 
 function fatalFailure(failure: unknown): boolean {
+  if (needsStepUp(failure)) return false; // the access is there once the password is (#15526)
   const code = (failure as { code?: string; reason?: string } | null);
   const token = code?.code ?? code?.reason;
   return isAuthoritativeReadRefusal(failure) || Boolean(token && (FATAL_CODES as readonly string[]).includes(token));
@@ -75,6 +88,7 @@ type Props = {
   contactKey?: ResumeDraftKey<'workflowContact'> | null;
   contactSendKey?: ResumeDraftKey<'workflowContactSend'> | null;
   reference: ConnectedSourceRef;
+  eventSchedule?: Parameters<typeof eventHasPassed>[0];
   scopeKey?: string;
   staffAccess: boolean;
   language: ConnectedLanguage;
@@ -84,6 +98,19 @@ type Props = {
   /** Controlled open state; omit for the internal toggle (cards, triggers). */
   visible?: boolean;
   onVisibleChange?: (open: boolean) => void;
+  /** Told once a window is up; a phone can refuse one (#16015). */
+  onShown?: () => void;
+  /**
+   * false on a page under another one. Two pages can hold the same record and
+   * share its reminder; only the one in use may say a window did not open.
+   */
+  inUse?: boolean;
+  /**
+   * Told when a task linked to this record is made or saved here (tooling
+   * ledger 1484 (c)): a host that shows the linked task reads it again then,
+   * so a save that lands after the sheet closed still shows.
+   */
+  onTaskChanged?: () => void;
   /** false renders no trigger (host already provides one). */
   renderTrigger?: boolean;
   onNavigate?: (nativeRoute: string) => void;
@@ -92,22 +119,38 @@ type Props = {
 };
 
 export function ConnectedRecordActions(props: Props) {
-  const { session } = useApp();
-  const held = useResumeDraft(props.resumeKey ?? null, true);
+  const { session, sharedDemoVisit } = useApp();
+  const messageProps = sharedDemoVisit ? { resumeKey: null, sendKey: null } : {};
+  const held = useResumeDraft(sharedDemoVisit ? null : props.resumeKey ?? null, true);
   const reminder = useResumeDraft(props.reminderKey ?? null, true);
   const contact = useResumeDraft(props.contactKey ?? null, true);
   const [internalOpen, setInternalOpen] = useState(false);
   const open = (props.visible ?? internalOpen) || held?.value.open === true || reminder?.value.open === true || contact?.value.open === true;
-  return <RecordActionSheet key={JSON.stringify([session?.user.id, props.resumeKey?.id, props.scopeKey, props.reference, props.staffAccess, open])} {...props} visible={open} onVisibleChange={(value) => { setInternalOpen(value); props.onVisibleChange?.(value); }} />;
+  // A held reminder can have the window up before the host asks for it: the
+  // host is told then too, or it would wait for a window that is there.
+  const { visible, onShown } = props;
+  const up = useRef(false);
+  useEffect(() => { if (!open) up.current = false; }, [open]);
+  useEffect(() => { if (visible && up.current) onShown?.(); }, [visible, onShown]);
+  return <RecordActionSheet key={JSON.stringify([session?.user.id, props.resumeKey?.id, props.scopeKey, props.reference, props.staffAccess, open])} {...props} {...messageProps} visible={open} onShown={onShown ? () => { up.current = true; onShown(); } : undefined} onVisibleChange={(value) => { setInternalOpen(value); props.onVisibleChange?.(value); }} />;
 }
 
 function RecordActionSheet(props: Props) {
   const theme = useTheme();
+  const reduceMotion = useReduceMotion();
   const language = props.language;
   const copy = connectedActionsCopy[language];
   const taskCopy = connectedTaskEditorCopy[language];
-  const { session } = useApp();
-  const messageLimit = props.reference.kind === 'task' ? 2000 : CONNECTED_MESSAGE_LIMITS.maxBody;
+  const { session, sharedDemoVisit } = useApp();
+  const practiceTarget = `connected:${props.reference.kind}:${props.reference.id}`;
+  // A task thread holds the web's task message bound (char_length(btrim(body))
+  // up to 2000, counted in code points of the trimmed text it sends); other
+  // records keep the connected facade's trimmed UTF-16 check. The counter,
+  // the Send reason and the send guard all read this one count, and no
+  // maxLength cuts a paste off: past the limit the text stays and Send says
+  // how to fix it.
+  const messageLimit = props.reference.kind === 'task' ? TASK_MESSAGE_MAX : CONNECTED_MESSAGE_LIMITS.maxBody;
+  const messageLength = (value: string) => (props.reference.kind === 'task' ? taskMessageLength(value) : value.trim().length);
   const fill = (text: string, values: Record<string, number>) => text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
   const [internalOpen, setInternalOpen] = useState(false);
   const open = props.visible ?? internalOpen;
@@ -132,7 +175,7 @@ function RecordActionSheet(props: Props) {
   const busy = localBusy || heldSendEntry?.pending === true || reminderSend?.pending === true || contactSend?.pending === true;
   const [error, showError] = useState('');
   // Which kind of run (or, between runs, the last one) set the failure line,
-  // so a queued restore keeps only an action's failure (gate stage 472).
+  // so a queued restore keeps only an action's failure.
   const runKind = useRef<'action' | 'restore'>('action');
   const errorFrom = useRef<'action' | 'restore'>('action');
   const setError = (message: string) => { errorFrom.current = runKind.current; showError(message); };
@@ -141,7 +184,7 @@ function RecordActionSheet(props: Props) {
   const [compose, setCompose] = useState<ComposeMode>(null);
   // This owner's live compose mode, for a restore that outlives its render:
   // another owner's Cancel writes open=false on the shared entry, but an
-  // owner still composing here has not cancelled anything (gate stage 494).
+  // owner still composing here has not cancelled anything.
   const composeRef = useRef<ComposeMode>(null);
   composeRef.current = compose;
   const [body, setBody] = useState('');
@@ -202,14 +245,44 @@ function RecordActionSheet(props: Props) {
     // Follows the shared entry only; local edits write that entry first.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heldMessage, heldScopeActive, compose]);
-  useEffect(() => {
-    if (!sourceFresh || !reminderSend?.value.saved || reminderSend.pending) return;
-    if (!resumeDraftIsCurrent(reminderSend, true)) return;
+  const sentHere = useRef(false);
+  const sayReminderSaved = () => {
+    sentHere.current = false;
     setOpen(true); retireResumeDraft(props.reminderKey ?? null); retireResumeDraft(props.reminderSendKey ?? null);
     setCompose(null); setNotice(copy.reminderSet);
+  };
+  useEffect(() => {
+    // Two pages can hold the same record; the one in use says it was saved, or
+    // the one that sent it: its window stays up when another page comes under it.
+    if ((props.inUse === false && !sentHere.current) || !sourceFresh || !reminderSend?.value.saved || reminderSend.pending) return;
+    if (!resumeDraftIsCurrent(reminderSend, true)) return;
+    sayReminderSaved();
     // The exact receipt is consumed once under fresh access, even after remount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceFresh, reminderSend, copy.reminderSet]);
+  }, [sourceFresh, reminderSend, copy.reminderSet, props.inUse]);
+  const reminderVisible = compose === 'remind' && !eventHasPassed(props.eventSchedule) && sourceFresh && context?.canRemind === true;
+  // #16015: this window and the reminder picker take turns on an iPhone, which
+  // refuses the one that is asked for while the other still leaves.
+  const appeared = useRef(false);
+  const turn = useSheetTurn(open ? reminderVisible ? 'reminder' : 'actions' : null, (key) => {
+    // The host tells the person when the first window never came up.
+    if (!api || (props.onShown && !appeared.current)) return;
+    if (key === 'reminder') closeReminder(); else close();
+    const words = nativeUiText(props.language);
+    Alert.alert(words('“{label}” did not open', { label: key === 'reminder' ? words('Set reminder') : copy.actions }),
+      key === 'reminder' ? words('No reminder was set. Try again.') : notice || undefined, [{ text: words('OK') }]);
+  }, props.inUse);
+  const title = props.recordTitle ? `${copy.actions}: ${props.recordTitle}` : copy.actions;
+  const titleFit = useWordFit(true, title, styles.title, 'heading');
+  const largerText = useTextScale() >= STACKED_HEAD_TEXT_SCALE;
+  const sheetBody = useRef<ScrollView>(null);
+  // At a large text size the heading can fill the window, so what became of an
+  // action is brought into view below it.
+  const intoView = (event: LayoutChangeEvent) => {
+    const { y } = event.nativeEvent.layout;
+    if (largerText) requestAnimationFrame(() => sheetBody.current?.scrollTo({ y, animated: !reduceMotion }));
+  };
+  const windowShown = () => { appeared.current = true; turn.shown(); props.onShown?.(); };
   if (!api || !props.reference?.id) return null;
 
   const closeComposer = () => {
@@ -238,7 +311,7 @@ function RecordActionSheet(props: Props) {
   };
 
   const keepMessage = (patch: Partial<WorkflowResumeDraft>) => {
-    if (unknownAttempt()) return;
+    if (sharedDemoVisit || unknownAttempt()) return;
     if (props.resumeKey) writeResumeDraft(props.resumeKey, { body, selected, open: true, attempt: requestId.current, ...patch });
     else if (patch.body !== undefined) keepUnsentDraft(props.scopeKey, props.reference, patch.body);
   };
@@ -259,8 +332,8 @@ function RecordActionSheet(props: Props) {
   // Ledger 635 and 630 (a): a restore queued by a token change runs as the
   // run it waited for ends, so it keeps the lines a person-started action
   // owes (Message sent, the removed-reminder line, its failure) instead of
-  // clearing them in the same tick; a failure line a restore set is cleared
-  // (gate stage 472). A failure of its own replaces a kept failure line and
+  // clearing them in the same tick; a failure line a restore set is cleared.
+  // A failure of its own replaces a kept failure line and
   // otherwise adds its one alert below the kept line, which is still true.
   const run = async (work: () => Promise<unknown>, restore = false, queued = false) => {
     if (working.current) return;
@@ -295,7 +368,7 @@ function RecordActionSheet(props: Props) {
     try { current = await withReadDeadline(api.context(props.reference)); }
     catch (failure) {
       if (alive.current && props.resumeKey) { setAccessReady(false); setContext(null); }
-      if (alive.current && isAuthoritativeReadRefusal(failure)) retireUnsentEditors();
+      if (alive.current && isAuthoritativeReadRefusal(failure) && !needsStepUp(failure)) retireUnsentEditors();
       throw failure;
     }
     if (!alive.current) return null;
@@ -306,6 +379,7 @@ function RecordActionSheet(props: Props) {
       setError(copy.unavailable);
       return null;
     }
+    if (eventHasPassed(props.eventSchedule)) current = { ...current, canRemind: false };
     if (!current.canRemind && retireUnsentReminder()) preflightRetiredReminder.current = true;
     return current;
   };
@@ -322,7 +396,7 @@ function RecordActionSheet(props: Props) {
     const current = await checked();
     if (!alive.current || !current) return;
     const held = readResumeDraft(props.resumeKey ?? null);
-    // Gate stage 494: open=false can be the other owner's Cancel on the
+    // open=false can be the other owner's Cancel on the
     // shared entry. An owner still composing here still needs the recipient
     // pages its followed selection names, or its Send re-queues this restore
     // forever and never sends. This owner's own Cancel clears its compose
@@ -362,7 +436,7 @@ function RecordActionSheet(props: Props) {
     if (!props.onNavigate) { setError(copy.unmapped); return; }
     // #9080: a screen the worn role cannot open is named, not "Action not confirmed".
     if (props.canNavigate && !props.canNavigate(route)) { setError(copy.roleClosed); return; }
-    // Gate stage 449 r1s1: a check in this run retired a held reminder, so the
+    // A check in this run retired a held reminder, so the
     // sheet stays for this run to show its one reminderRemoved line; the same
     // action, pressed again, opens the screen.
     if (preflightRetiredReminder.current) return;
@@ -390,7 +464,7 @@ function RecordActionSheet(props: Props) {
         requestId.current = held?.value.attempt ?? null;
         setRecipients(page.items);
         setNextCursor(page.nextCursor);
-        const body = props.resumeKey ? held?.value.body ?? '' : readUnsentDraft(props.scopeKey, props.reference);
+        const body = sharedDemoVisit ? '' : props.resumeKey ? held?.value.body ?? '' : readUnsentDraft(props.scopeKey, props.reference);
         const selected = retainRecipients(held?.value.selected ?? [], page.items);
         setSelected(selected);
         setBody(body);
@@ -441,6 +515,9 @@ function RecordActionSheet(props: Props) {
       // it at once for the title, the person and the due date.
       if (action === 'createTask') {
         const result = await api.createTask(props.reference);
+        // Before the sheet's own lifetime check: a task made here still shows
+        // after the sheet closed; the host's account and thread scope guard it.
+        if (result.created) props.onTaskChanged?.();
         if (!alive.current) return;
         setContext({ ...current, linkedTask: result.task });
         closeComposer();
@@ -457,7 +534,7 @@ function RecordActionSheet(props: Props) {
     // A retry sends that exact body and audience, never a current projection.
     const original = replay ? JSON.parse(replay.payload) as [string[], string] : null;
     const text = original?.[1] ?? body.trim();
-    if (!text || text.length > messageLimit || (original?.[0] ?? selected).length === 0) return;
+    if (!text || messageLength(text) > messageLimit || (original?.[0] ?? selected).length === 0) return;
     if (readResumeDraft(props.sendKey ?? null)?.pending) return;
     const composing = readResumeDraft(props.resumeKey ?? null);
     // Ledger 612: with no held message there is nothing of this composer's to
@@ -465,6 +542,7 @@ function RecordActionSheet(props: Props) {
     if (props.resumeKey && !composing) return;
     void run(async () => {
       let pending: ResumeDraftEntry<'workflowSend'> | null = null;
+      let dispatchedDraft: ResumeDraftEntry<'workflow'> | null = null;
       try {
         const current = await checked();
         // BUG-UG-NATIVE-RECORD-SHEET-CLOSE-DURING-SEND-CHECK-DELETES-DRAFT-20261115
@@ -482,6 +560,11 @@ function RecordActionSheet(props: Props) {
         // part of the list and never discard; read the pages, then Send again.
         if (!original && ids.length < selected.length) { queuedAccess.current = () => { void run(restoreComposer, true, true); }; return; }
         if (ids.length === 0) { discardOrConceal(); setError(copy.unavailable); return; }
+        if (sharedDemoVisit) {
+          sharedDemoVisit.writeMessage(practiceTarget, text);
+          closeComposer();
+          return;
+        }
         const payload = JSON.stringify([[...ids].sort(), text]);
         if (replay) requestId.current = replay;
         else if (requestId.current?.payload !== payload) requestId.current = { payload, id: newConnectedRequestId() };
@@ -490,7 +573,7 @@ function RecordActionSheet(props: Props) {
         pending = props.sendKey ? writeResumeDraft(props.sendKey, { failed: false }, true) : null;
         if (props.sendKey && !pending) return;
         const held = readResumeDraft(props.resumeKey ?? null);
-        if (held) writeResumeDraft(held.key, { ...held.value, attempt: requestId.current });
+        if (held) dispatchedDraft = writeResumeDraft(held.key, { ...held.value, attempt: requestId.current });
         await api.send(props.reference, ids, text, requestId.current.id);
         if (pending) {
           if (!settleResumeDraft(pending, null)) return;
@@ -501,6 +584,19 @@ function RecordActionSheet(props: Props) {
         closeComposer();
         setNotice(copy.sent);
       } catch (failure) {
+        // A first dispatch refused for its recipients sent nothing. Keep the
+        // text, but require fresh source and recipient reads and a new choice.
+        // This cannot unlock an earlier attempt whose outcome is still unknown.
+        if (alive.current && pending && dispatchedDraft && resumeDraftIsCurrent(dispatchedDraft, true)
+          && !replay && failure && typeof failure === 'object'
+          && 'code' in failure && failure.code === 'recipient_unavailable') {
+          if (!settleResumeDraft(pending, null)) return;
+          if (!settleResumeDraft(dispatchedDraft, { ...dispatchedDraft.value, selected: [], attempt: null })) return;
+          setAccessReady(false); setContext(null); setSelected([]); setRecipients([]); setNextCursor(null);
+          requestId.current = null;
+          setError(copy.recipientUnavailable);
+          return;
+        }
         if (pending) {
           if (fatalFailure(failure) && !replay) {
             if (settleResumeDraft(pending, null)) retireResumeDraft(props.resumeKey ?? null);
@@ -513,7 +609,11 @@ function RecordActionSheet(props: Props) {
 
   const confirmReminder = async (result: { iso: string; note: string } | null) => {
     if (!result) { closeComposer(); return; }
-    if (readResumeDraft(props.reminderSendKey ?? null)?.pending) return;
+    // A saved one waits only to be said; it is never sent twice. A window built
+    // again over a page not in use still stands there: its button says it.
+    const sent = readResumeDraft(props.reminderSendKey ?? null);
+    if (sent?.pending) return;
+    if (sent?.value.saved) { if (resumeDraftIsCurrent(sent, true)) sayReminderSaved(); return; }
     const draft = readResumeDraft(props.reminderKey ?? null);
     // A refusal may retire the only held-open editor. Keep its sheet owner
     // mounted long enough to explain the result of this explicit Set action.
@@ -528,12 +628,14 @@ function RecordActionSheet(props: Props) {
         if (draft && !resumeDraftIsCurrent(draft, true)) return;
         pending = props.reminderSendKey ? writeResumeDraft(props.reminderSendKey, { failed: false, saved: false }, true) : null;
         if (props.reminderSendKey && !pending) return;
+        sentHere.current = true;
         await api.remind(props.reference, result.iso, result.note);
         if (pending) { settleResumeDraft(pending, { failed: false, saved: true }); return; }
         if (!alive.current) return;
         closeComposer();
         setNotice(copy.reminderSet);
       } catch (failure) {
+        sentHere.current = false;
         if (pending) settleResumeDraft(pending, { failed: true, saved: false });
         throw failure;
       }
@@ -587,48 +689,90 @@ function RecordActionSheet(props: Props) {
     setOpen(false); closeComposer(); setNotice(''); setReminderRemoved(false);
   };
 
-  const choices = context ? recordActions(context, { staffAccess: props.staffAccess }) : [];
+  const reminderAvailable = !eventHasPassed(props.eventSchedule);
+  const choices = context ? recordActions(context, { staffAccess: props.staffAccess }).filter((action) => reminderAvailable || action.id !== 'remind') : [];
   const editedTaskRoute = compose === 'task' && context ? linkedTaskRoute(context) : null;
   const openEditedTask = editedTaskRoute && props.onNavigate && (props.canNavigate?.(editedTaskRoute) ?? true)
     ? () => navigate(editedTaskRoute) : undefined;
+  // Shown and spoken alike (#16033): the shared list's own label is English.
+  const choiceWords = (action: (typeof choices)[number]) => (copy as Record<string, string>)[action.id] ?? action.label;
   const actionName = props.reference.kind === 'event' ? copy.eventActions : copy.taskActions;
   const label = props.label ?? (props.recordTitle ? `${actionName}: ${props.recordTitle}` : actionName);
-  const reminderVisible = compose === 'remind' && sourceFresh && context?.canRemind === true;
   const sheetAlert = Boolean(error || sendEntry?.value.failed || reminderSend?.value.failed || contactSend?.value.failed);
 
-  // #9959: the first unmet condition of Send's unchanged disabled test, in words.
+  // #9959: the first unmet condition of Send, in words; Send is disabled exactly while it is set.
   const sendReason = selected.length === 0 ? copy.sendNeedsRecipient
-    : body.trim().length === 0 ? copy.sendNeedsMessage
-      : body.trim().length > messageLimit ? fill(copy.sendTooLong, { max: messageLimit }) : '';
+    : messageLength(body) === 0 ? copy.sendNeedsMessage
+      : messageLength(body) > messageLimit ? fill(copy.sendTooLong, { max: messageLimit }) : '';
   // While an unknown attempt is held, or while a send or a More recipients
   // read runs (busy), the rows and the field refuse changes, so no line tells
   // the person to choose, remove or write anything.
   const attemptHeld = Boolean(unknownAttempt());
   const linesPaused = busy || attemptHeld;
+  const t = nativeUiText(language);
+  const wait = t('Wait for the current action to finish.');
+  const messageWait = busy || heldSendEntry?.pending ? wait : t('The send was not confirmed. Retry or discard the message first.');
   const limitText = recipients.length > 0
     ? fill(selected.length >= CONNECTED_MESSAGE_LIMITS.maxRecipients ? copy.recipientLimitReached : copy.recipientLimit, { max: CONNECTED_MESSAGE_LIMITS.maxRecipients, count: selected.length })
     : '';
   const limitLine = linesPaused ? '' : limitText;
   const reasonLine = linesPaused ? '' : sendReason;
+  const head = (
+    <View style={[styles.sheetHead, largerText ? styles.sheetHeadStacked : null]}>
+      <Text accessibilityRole="header" {...platformTextWrap(Platform.OS)} onLayout={titleFit.onLayout} allowFontScaling={titleFit.allowFontScaling} style={[styles.title, largerText ? styles.titleStacked : null, { color: theme.foreground }, titleFit.style]}>{title}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copy.close}
+        onPress={close}
+        style={[styles.closeButton, largerText ? styles.closeButtonStacked : null]}
+      >
+        <Text style={{ color: theme.primary }}>{copy.close}</Text>
+      </Pressable>
+    </View>
+  );
+  const composerFooter = compose === 'message' && (!props.resumeKey || sourceFresh) ? (
+    // Send and Cancel stay pinned under the scrolling body, so a long
+    // recipient list never pushes them out of view; at a large text
+    // size they scroll with it.
+    <View style={largerText ? styles.composerFooterScrolled : styles.composerFooter}>
+      {/* #9959: why Send cannot send yet; Send is disabled for exactly these reasons. */}
+      {reasonLine ? <Text accessibilityLiveRegion="polite" style={{ color: theme.mutedForeground }}>{reasonLine}</Text> : null}
+    <View style={styles.actionRow}>
+      <ReasonedPressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: busy || Boolean(sendReason), busy }}
+        reasonShown={Boolean(reasonLine)}
+        disabledReason={busy ? wait : attemptHeld ? messageWait : sendReason} disabled={busy || Boolean(sendReason)}
+        onPress={submitMessage}
+        style={[styles.choice, { backgroundColor: theme.primary }]}
+      >
+        <Text style={{ color: theme.primaryForeground }}>{copy.send}</Text>
+      </ReasonedPressable>
+      <ReasonedPressable accessibilityRole="button" disabledReason={wait} disabled={busy} onPress={closeComposer} style={[styles.choice, { borderColor: theme.border }]}>
+        <Text style={{ color: theme.mutedForeground }}>{copy.cancel}</Text>
+      </ReasonedPressable>
+    </View>
+    </View>
+  ) : null;
   return (
     <View style={styles.root}>
       {props.renderTrigger !== false ? (
-        <Pressable
+        <ReasonedPressable
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityState={{ expanded: open, disabled: busy }}
-          disabled={busy}
+          disabledReason={wait} disabled={busy}
           onPress={toggle}
           style={styles.trigger}
         >
           <Text style={[styles.triggerText, { color: theme.primary }]}>{props.label ?? actionName}</Text>
-        </Pressable>
+        </ReasonedPressable>
       ) : null}
 
-      <Modal visible={open && !reminderVisible} transparent animationType="fade" onRequestClose={close}>
+      <Modal visible={turn.showing === 'actions'} transparent animationType={reduceMotion ? 'none' : 'fade'} onShow={windowShown} onDismiss={turn.gone} onRequestClose={close}>
         {/* The sheet rides above the keyboard (as conversation/[id].tsx does),
             so the composer and its Send button are never covered. */}
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.scrim, { backgroundColor: theme.background }]}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.scrim}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={copy.cancel}
@@ -636,38 +780,28 @@ function RecordActionSheet(props: Props) {
             onPress={close}
           />
           <View style={[styles.sheet, elevation.level3, { backgroundColor: theme.popover, borderColor: theme.border }]}>
-            <View style={styles.sheetHead}>
-              <Text accessibilityRole="header" style={[styles.title, { color: theme.foreground }]}>
-                {props.recordTitle ? `${copy.actions}: ${props.recordTitle}` : copy.actions}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={copy.close}
-                onPress={close}
-                style={styles.closeButton}
-              >
-                <Text style={{ color: theme.primary }}>{copy.close}</Text>
-              </Pressable>
-            </View>
+            {largerText ? null : head}
 
-            <ScrollView style={styles.sheetBody} keyboardShouldPersistTaps="handled">
+            <ScrollView ref={sheetBody} style={styles.sheetBody} keyboardShouldPersistTaps="handled">
+              {largerText ? head : null}
+              {context?.available ? <DemoMessageEchoes messages={sharedDemoVisit?.messages.get(practiceTarget)} /> : null}
               {context?.cancelled ? (
                 <Text accessibilityLiveRegion="polite" style={{ color: theme.destructive }}>{copy.cancelled}</Text>
               ) : null}
               {notice ? (
-                <Text accessibilityLiveRegion="polite" style={{ color: theme.primary }}>{notice}</Text>
+                <Text accessibilityLiveRegion="polite" onLayout={intoView} style={{ color: theme.primary }}>{notice}</Text>
               ) : null}
               {reminderRemoved ? (
-                <Text accessibilityLiveRegion="polite" style={{ color: theme.mutedForeground }}>{copy.reminderRemoved}</Text>
+                <Text accessibilityLiveRegion="polite" onLayout={intoView} style={{ color: theme.mutedForeground }}>{copy.reminderRemoved}</Text>
               ) : null}
               {busy && !context ? <Text style={{ color: theme.mutedForeground }}>{copy.loading}</Text> : null}
               {reminder && (reminderSend || reminder.value.chosen || reminder.value.note.trim()) && !reminderSend?.pending ? <Pressable accessibilityRole="button" onPress={discardReminder} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.foreground }}>{copy.discardReminder}</Text></Pressable> : null}
               {contact && (contactSend || contact.value.editing || contact.value.optIn !== null) && !contactSend?.pending ? <Pressable accessibilityRole="button" onPress={discardContact} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.foreground }}>{copy.discardContact}</Text></Pressable> : null}
 
               {unknownAttempt() && !readResumeDraft(props.sendKey ?? null)?.pending ? (
-                <Pressable
+                <ReasonedPressable
                   accessibilityRole="button"
-                  disabled={heldSendEntry?.pending === true}
+                  disabledReason={wait} disabled={heldSendEntry?.pending === true}
                   onPress={() => {
                     if (readResumeDraft(props.sendKey ?? null)?.pending) return;
                     discardComposer();
@@ -678,24 +812,24 @@ function RecordActionSheet(props: Props) {
                   style={[styles.choice, { borderColor: theme.border }]}
                 >
                   <Text style={{ color: theme.foreground }}>{copy.discard}</Text>
-                </Pressable>
+                </ReasonedPressable>
               ) : null}
 
               {!context?.available ? null : (
                 <View accessibilityRole="none" accessibilityLabel={copy.actions} style={styles.choices}>
                   {choices.map((action) => (
-                    <Pressable
+                    <ReasonedPressable
                       key={action.id}
                       accessibilityRole="button"
-                      accessibilityLabel={action.label}
-                      disabled={busy || Boolean(unknownAttempt())}
+                      accessibilityLabel={choiceWords(action)}
+                      disabledReason={messageWait} disabled={busy || attemptHeld}
                       onPress={() => choose(action.id)}
                       style={[styles.choice, { borderColor: theme.border, backgroundColor: theme.card }]}
                     >
                       <Text style={{ color: theme.foreground }}>
-                        {(copy as Record<string, string>)[action.id] ?? action.label}
+                        {choiceWords(action)}
                       </Text>
-                    </Pressable>
+                    </ReasonedPressable>
                   ))}
                   {choices.length === 0 ? <Text style={{ color: theme.mutedForeground }}>{copy.empty}</Text> : null}
                 </View>
@@ -722,16 +856,16 @@ function RecordActionSheet(props: Props) {
               />
 
               {sheetAlert ? (
-                <View accessibilityRole="alert" style={styles.errorBlock}>
+                <View accessibilityRole="alert" onLayout={intoView} style={styles.errorBlock}>
                   <Text style={{ color: theme.destructive }}>{error || copy.failed}</Text>
-                  <Pressable
+                  <ReasonedPressable
                     accessibilityRole="button"
-                    disabled={busy}
+                    disabledReason={wait} disabled={busy}
                     onPress={() => void run(restoreComposer, true)}
                     style={[styles.choice, { borderColor: theme.border }]}
                   >
                     <Text style={{ color: theme.primary }}>{copy.retry}</Text>
-                  </Pressable>
+                  </ReasonedPressable>
                 </View>
               ) : null}
 
@@ -742,6 +876,7 @@ function RecordActionSheet(props: Props) {
                   language={language}
                   intro={taskEdit.intro}
                   onOpenInWork={openEditedTask}
+                  onWritten={() => props.onTaskChanged?.()}
                 />
               ) : null}
 
@@ -754,10 +889,10 @@ function RecordActionSheet(props: Props) {
                   <Text style={{ color: theme.mutedForeground }}>{copy.empty}</Text>
                 ) : (
                   context.sourceLinks.map((link, index) => (
-                    <Pressable
+                    <ReasonedPressable
                       key={`${link.label}-${index}`}
                       accessibilityRole="button"
-                      disabled={busy}
+                      disabledReason={wait} disabled={busy}
                       onPress={() => void run(async () => {
                         const current = await withReadDeadline(api.context(link.reference));
                         if (!alive.current) return;
@@ -769,7 +904,7 @@ function RecordActionSheet(props: Props) {
                       style={[styles.choice, { borderColor: theme.border, backgroundColor: theme.card }]}
                     >
                       <Text style={{ color: theme.foreground }}>{link.label}</Text>
-                    </Pressable>
+                    </ReasonedPressable>
                   ))
                 )
               ) : null}
@@ -782,18 +917,19 @@ function RecordActionSheet(props: Props) {
                   {/* accessibilityLiveRegion is Android-only: VoiceOver hears each
                       change of the two lines through the app's announcement queue. */}
                   <ComposerLineAnnouncement owner={`composer-limit:${props.reference.kind}:${props.reference.id}`} text={limitText} paused={linesPaused} />
-                  <ComposerLineAnnouncement owner={`composer-reason:${props.reference.kind}:${props.reference.id}`} text={sendReason} paused={linesPaused} />
+                  <ComposerLineAnnouncement owner={`composer-reason:${props.reference.kind}:${props.reference.id}`} text={sendReason} paused={linesPaused} primeEmpty />
                   {recipients.length === 0 ? (
                     <Text style={{ color: theme.mutedForeground }}>{copy.noRecipients}</Text>
                   ) : recipients.map((person) => {
                     const active = selected.includes(person.id);
                     return (
-                      <Pressable
+                      <ReasonedPressable
                         key={person.id}
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: active, disabled: busy || Boolean(unknownAttempt()) || (!active && selected.length >= CONNECTED_MESSAGE_LIMITS.maxRecipients) }}
                         accessibilityLabel={person.label}
-                        disabled={busy || Boolean(unknownAttempt()) || (!active && selected.length >= CONNECTED_MESSAGE_LIMITS.maxRecipients)}
+                        reasonShown={Boolean(limitLine)}
+                        disabledReason={linesPaused ? messageWait : limitText} disabled={busy || attemptHeld || (!active && selected.length >= CONNECTED_MESSAGE_LIMITS.maxRecipients)}
                         onPress={() => {
                           if (unknownAttempt()) return;
                           const next = active ? selected.filter((id) => id !== person.id) : [...selected, person.id];
@@ -805,51 +941,32 @@ function RecordActionSheet(props: Props) {
                         <Text style={{ color: active ? theme.primary : theme.foreground }}>
                           {active ? '✓ ' : '○ '}{person.label}
                         </Text>
-                      </Pressable>
+                      </ReasonedPressable>
                     );
                   })}
                   {nextCursor ? (
-                    <Pressable accessibilityRole="button" disabled={busy} onPress={loadMoreRecipients} style={styles.personRow}>
+                    <ReasonedPressable accessibilityRole="button" disabledReason={wait} disabled={busy} onPress={loadMoreRecipients} style={styles.personRow}>
                       <Text style={{ color: theme.primary }}>{copy.more}</Text>
-                    </Pressable>
+                    </ReasonedPressable>
                   ) : null}
                   <Text style={[styles.label, { color: theme.mutedForeground }]}>{copy.messageBody}</Text>
-                  <TextInput keyboardAppearance={theme.appearance} selectionColor={theme.primary} accessibilityLabel={copy.messageBody} multiline value={body} onChangeText={(value) => { if (unknownAttempt()) return; setBody(value); keepMessage({ body: value }); }} editable={!busy && !unknownAttempt()} maxLength={messageLimit} style={{ minHeight: 100, padding: spacing.sm, color: theme.foreground, backgroundColor: theme.input, borderColor: theme.border, borderWidth: 1 }} />
+                  <TextInput keyboardAppearance={theme.appearance} selectionColor={theme.primary} accessibilityLabel={copy.messageBody} multiline value={body} onChangeText={(value) => { if (unknownAttempt()) return; setBody(value); keepMessage({ body: value }); }} editable={!busy && !unknownAttempt()} style={{ minHeight: 100, padding: spacing.sm, color: theme.foreground, backgroundColor: theme.input, borderColor: theme.border, borderWidth: 1 }} />
                   <Text style={{ color: theme.mutedForeground }}>
-                    {`${body.length}/${messageLimit}`}
+                    {`${messageLength(body)}/${messageLimit}`}
                   </Text>
                 </View>
               ) : null}
+              {largerText ? composerFooter : null}
             </ScrollView>
-            {compose === 'message' && (!props.resumeKey || sourceFresh) ? (
-              // Send and Cancel stay pinned under the scrolling body, so a long
-              // recipient list never pushes them out of view.
-              <View style={styles.composerFooter}>
-                {/* #9959: why Send cannot send yet; the disabled test below is unchanged. */}
-                {reasonLine ? <Text accessibilityLiveRegion="polite" style={{ color: theme.mutedForeground }}>{reasonLine}</Text> : null}
-              <View style={styles.actionRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: busy || Boolean(sendReason), busy }}
-                  accessibilityHint={reasonLine || undefined}
-                  disabled={busy || selected.length === 0 || body.trim().length === 0 || body.trim().length > messageLimit}
-                  onPress={submitMessage}
-                  style={[styles.choice, { backgroundColor: theme.primary }]}
-                >
-                  <Text style={{ color: theme.primaryForeground }}>{copy.send}</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" disabled={busy} onPress={closeComposer} style={[styles.choice, { borderColor: theme.border }]}>
-                  <Text style={{ color: theme.mutedForeground }}>{copy.cancel}</Text>
-                </Pressable>
-              </View>
-              </View>
-            ) : null}
+            {largerText ? null : composerFooter}
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
       <ReminderPicker
-        visible={reminderVisible}
+        visible={turn.showing === 'reminder'}
+        onShown={windowShown}
+        onGone={turn.gone}
         onClose={closeReminder}
         onConfirm={confirmReminder}
         retained={reminder ? { value: reminder.value, onChange: (draft: ReminderResumeDraft) => {
@@ -894,6 +1011,8 @@ function EventContactSettings(props: {
   const theme = useTheme();
   const copy = connectedContactCopy[props.language];
   const actions = connectedActionsCopy[props.language];
+  const t = nativeUiText(props.language);
+  const wait = t('Wait for the current action to finish.');
   const { context } = props;
   const receipt = useResumeDraft(props.sendKey, true);
   const [editing, setEditing] = useState(false);
@@ -997,9 +1116,10 @@ function EventContactSettings(props: {
   if (readError && props.sheetAlert) return null;
   if (ready !== signature || readError) return <View style={styles.contact}>
     <Text accessibilityRole={readError ? 'alert' : undefined} style={{ color: theme.foreground }}>{readError ? actions.failed : actions.loading}</Text>
-    {readError ? <Pressable accessibilityRole="button" disabled={props.busy} onPress={props.onRetry} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.primary }}>{actions.retry}</Text></Pressable> : null}
+    {readError ? <ReasonedPressable accessibilityRole="button" disabledReason={wait} disabled={props.busy} onPress={props.onRetry} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.primary }}>{actions.retry}</Text></ReasonedPressable> : null}
   </View>;
   const locked = receipt?.value.failed === true;
+  const contactWait = props.busy ? wait : t('Retry or discard the unconfirmed meeting changes first.');
   // A held editor's local fields only mirror its holder entry; once that entry
   // is retired, nothing is rebuilt or sent from the local copy.
   const unheld = (): ContactResumeDraft => props.resumeKey ? empty() : { ...empty(), editing, picked, optIn };
@@ -1049,33 +1169,33 @@ function EventContactSettings(props: {
   return <View accessibilityRole="none" style={styles.contact}>
     {context?.organizer ? <Text style={{ color: theme.mutedForeground }}>{`${copy.organizer}: ${context.organizer.label}`}</Text> : null}
     {props.staffAccess && context?.canManageOrganizer ? !editing ? (
-      <Pressable accessibilityRole="button" disabled={props.busy || locked} onPress={() => void props.run(async () => {
+      <ReasonedPressable accessibilityRole="button" disabledReason={contactWait} disabled={props.busy || locked} onPress={() => void props.run(async () => {
         const ticket = requests.capture();
         const page = await withReadDeadline(props.api.eventOrganizerCandidates(props.reference.id));
         if (!ticket.isCurrent()) return;
         setPeople(page.items); setCursor(page.nextCursor);
         change({ editing: true, picked: organizerID ?? '' });
-      })} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.primary }}>{copy.edit}</Text></Pressable>
+      })} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.primary }}>{copy.edit}</Text></ReasonedPressable>
     ) : <View style={styles.people}>
-      <Pressable accessibilityRole="radio" accessibilityState={{ selected: picked === '' }} disabled={props.busy || locked} onPress={() => change({ picked: '' })} style={styles.personRow}><Text style={{ color: picked === '' ? theme.primary : theme.foreground }}>{copy.none}</Text></Pressable>
-      {people.map(person => <Pressable key={person.id} accessibilityRole="radio" accessibilityState={{ selected: picked === person.id }} disabled={props.busy || locked} onPress={() => change({ picked: person.id })} style={styles.personRow}><Text style={{ color: picked === person.id ? theme.primary : theme.foreground }}>{person.label}</Text></Pressable>)}
-      {cursor ? <Pressable accessibilityRole="button" disabled={props.busy || locked} onPress={() => void props.run(async () => {
+      <ReasonedPressable accessibilityRole="radio" accessibilityState={{ selected: picked === '' }} disabledReason={contactWait} disabled={props.busy || locked} onPress={() => change({ picked: '' })} style={styles.personRow}><Text style={{ color: picked === '' ? theme.primary : theme.foreground }}>{copy.none}</Text></ReasonedPressable>
+      {people.map(person => <ReasonedPressable key={person.id} accessibilityRole="radio" accessibilityState={{ selected: picked === person.id }} disabledReason={contactWait} disabled={props.busy || locked} onPress={() => change({ picked: person.id })} style={styles.personRow}><Text style={{ color: picked === person.id ? theme.primary : theme.foreground }}>{person.label}</Text></ReasonedPressable>)}
+      {cursor ? <ReasonedPressable accessibilityRole="button" disabledReason={contactWait} disabled={props.busy || locked} onPress={() => void props.run(async () => {
         const ticket = requests.capture();
         const page = await withReadDeadline(props.api.eventOrganizerCandidates(props.reference.id, cursor));
         if (!ticket.isCurrent()) return;
         setPeople(rows => [...new Map([...rows, ...page.items].map(person => [person.id, person])).values()]); setCursor(page.nextCursor);
-      })} style={styles.personRow}><Text style={{ color: theme.primary }}>{copy.more}</Text></Pressable> : null}
+      })} style={styles.personRow}><Text style={{ color: theme.primary }}>{copy.more}</Text></ReasonedPressable> : null}
       <View style={styles.actionRow}>
-        <Pressable accessibilityRole="button" disabled={props.busy || picked === null || (locked && receipt?.value.kind !== 'organizer')} onPress={() => save('organizer')} style={[styles.choice, { backgroundColor: theme.primary }]}><Text style={{ color: theme.primaryForeground }}>{copy.save}</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={props.busy || locked} onPress={() => change({ editing: false, picked: null })} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.mutedForeground }}>{actions.cancel}</Text></Pressable>
+        <ReasonedPressable accessibilityRole="button" disabledReason={props.busy || (locked && receipt?.value.kind !== 'organizer') ? contactWait : t('Choose an organizer or select no organizer.')} disabled={props.busy || picked === null || (locked && receipt?.value.kind !== 'organizer')} onPress={() => save('organizer')} style={[styles.choice, { backgroundColor: theme.primary }]}><Text style={{ color: theme.primaryForeground }}>{copy.save}</Text></ReasonedPressable>
+        <ReasonedPressable accessibilityRole="button" disabledReason={contactWait} disabled={props.busy || locked} onPress={() => change({ editing: false, picked: null })} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.mutedForeground }}>{actions.cancel}</Text></ReasonedPressable>
       </View>
     </View> : null}
     {context?.canContactOptIn ? <View style={styles.people}>
-      <Pressable accessibilityRole="checkbox" accessibilityLabel={copy.optIn} accessibilityState={{ checked: optIn ?? context.contactOptIn, disabled: props.busy || locked }} disabled={props.busy || locked} onPress={() => change({ optIn: !(optIn ?? context.contactOptIn) })} style={styles.personRow}>
+      <ReasonedPressable accessibilityRole="checkbox" accessibilityLabel={copy.optIn} accessibilityState={{ checked: optIn ?? context.contactOptIn, disabled: props.busy || locked }} disabledReason={contactWait} disabled={props.busy || locked} onPress={() => change({ optIn: !(optIn ?? context.contactOptIn) })} style={styles.personRow}>
         <Text style={{ color: optIn ?? context.contactOptIn ? theme.primary : theme.foreground }}>{(optIn ?? context.contactOptIn) ? '✓ ' : '○ '}{copy.optIn}</Text>
-      </Pressable>
+      </ReasonedPressable>
       <Text style={{ color: theme.mutedForeground }}>{copy.privacy}</Text>
-      <Pressable accessibilityRole="button" disabled={props.busy || optIn === null || (locked && receipt?.value.kind !== 'contact')} onPress={() => save('contact')} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.primary }}>{copy.update}</Text></Pressable>
+      <ReasonedPressable accessibilityRole="button" disabledReason={props.busy || (locked && receipt?.value.kind !== 'contact') ? contactWait : t('Change your contact preference first.')} disabled={props.busy || optIn === null || (locked && receipt?.value.kind !== 'contact')} onPress={() => save('contact')} style={[styles.choice, { borderColor: theme.border }]}><Text style={{ color: theme.primary }}>{copy.update}</Text></ReasonedPressable>
     </View> : null}
   </View>;
 }
@@ -1090,30 +1210,39 @@ function EventContactSettings(props: {
 // the text it had before; an empty line that fills again (a cleared message)
 // is spoken. Pending speech is cancelled on unmount. Android keeps its live
 // region alone, so nothing is said twice.
-function ComposerLineAnnouncement({ owner, text, paused }: { owner: string; text: string; paused: boolean }) {
+// Tooling ledger 904: a line first seen while paused (a held attempt restored)
+// takes that text as its first, so a pause ending on a new text is spoken; and
+// with `primeEmpty` (the Send reason line, which opens empty only for a
+// restored valid draft) an empty first line counts as the first text, so
+// clearing that draft's message is spoken. The limit line keeps waiting for
+// its recipients, whose arrival is never spoken.
+export function ComposerLineAnnouncement({ owner, text, paused, primeEmpty = false }: { owner: string; text: string; paused: boolean; primeEmpty?: boolean }) {
   const announce = useAccessibilityAnnouncementQueue(owner);
   const primed = useRef(false);
   const last = useRef('');
   useEffect(() => {
-    if (paused) return;
     if (!primed.current) {
-      if (!text) return;
+      if (!text && (paused || !primeEmpty)) return;
       primed.current = true;
       last.current = text;
       return;
     }
+    if (paused) return;
     if (last.current === text) return;
     last.current = text;
     if (text && Platform.OS === 'ios') announce(text);
-  }, [announce, paused, text]);
+  }, [announce, paused, primeEmpty, text]);
   return null;
 }
 
 const styles = StyleSheet.create({
   root: { position: 'relative' },
-  trigger: { minHeight: minimumTouchTarget, justifyContent: 'center', paddingHorizontal: spacing.sm },
+  // Record 12862 (ios-member-140, ios-steward-212, ios-advisor-067): the label's
+  // words start on the card's text column; the touch area keeps its side padding.
+  trigger: { minHeight: minimumTouchTarget, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: spacing.sm, marginLeft: -spacing.sm },
   triggerText: { fontSize: 15, lineHeight: 20, ...typeface.controlStrong },
-  scrim: { flex: 1, justifyContent: 'flex-end' },
+  // The shared overlay dim, as every other sheet has: the message or case stays in sight.
+  scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: overlayDim },
   sheet: {
     borderTopLeftRadius: radii.sheetRadius ?? 24,
     borderTopRightRadius: radii.sheetRadius ?? 24,
@@ -1128,10 +1257,16 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     gap: spacing.sm,
   },
+  // Inside the scrolling body, which has the side padding: the heading over its
+  // whole width, Close below it.
+  sheetHeadStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: 0 },
   title: { flex: 1, fontSize: 17, lineHeight: 24, ...typeface.heading },
+  titleStacked: { flex: 0 },
   closeButton: { minHeight: minimumTouchTarget, justifyContent: 'center', paddingHorizontal: spacing.sm },
+  closeButtonStacked: { paddingHorizontal: 0 },
   sheetBody: { paddingHorizontal: spacing.lg, gap: spacing.sm },
   composerFooter: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
+  composerFooterScrolled: { paddingTop: spacing.sm },
   choices: { gap: spacing.sm },
   choice: {
     minHeight: minimumTouchTarget,

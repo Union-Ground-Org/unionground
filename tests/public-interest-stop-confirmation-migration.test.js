@@ -5,8 +5,8 @@ import { parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
 import { PROOF_FILES } from "../scripts/run-required-db-proofs.mjs";
 import { loadMigrationSql, stripComments } from "./helpers/migration.js";
 
-// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner ruling
-// 2026-09-25, SINGLE-USE EMAIL CONFIRMATION): a public stop request takes
+// SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921:
+// a public stop request takes
 // effect only after the requester opens a single-use, 24-hour link; until
 // then nothing is suppressed; public responses stay non-enumerating. These
 // pins read the migration text; the live behaviour is

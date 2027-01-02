@@ -1,0 +1,11 @@
+{
+  "note": "#13080: an archived form file given up for good. Only its filer may request the deletion of its bytes; another world's archived file is refused \"archived file unavailable\", as a missing one is.",
+  "functions": {
+    "request_archived_member_form_file_deletion(p_file_id uuid)": {
+      "reason": "The variant's archived form file (member_form_files__archived), on its filer's draft form. Its filer is answered with the object to delete; anyone else, and another world's archived file, must be refused as a missing one is.",
+      "arguments": {
+        "p_file_id": "@member_form_files__archived"
+      }
+    }
+  }
+}

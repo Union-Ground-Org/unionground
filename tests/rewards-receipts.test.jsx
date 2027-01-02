@@ -141,6 +141,17 @@ describe("deriveWeekDays", () => {
     expect(days.every((day) => !day.active)).toBe(true);
     expect(days.filter((day) => day.today)).toHaveLength(1);
   });
+
+  it("counts real actions by the group's day, ignoring seeded entries", () => {
+    const days = deriveWeekDays([
+      { occurred_at: "2026-07-21T04:00:00Z" },
+      { occurred_at: "2026-07-21T05:00:00Z" },
+      { occurred_at: "2026-07-21T05:30:00Z", action_kind: "seed" },
+      { occurred_at: "2026-07-21T08:00:00Z" },
+    ], new Date("2026-07-21T05:30:00Z"), "America/Los_Angeles");
+    expect(days[0]).toMatchObject({ today: true, active: true, count: 2 });
+    expect(days[1]).toMatchObject({ today: false, active: true, count: 1 });
+  });
 });
 
 describe("VerifyReceiptView", () => {
@@ -166,7 +177,7 @@ describe("VerifyReceiptView", () => {
     render(<VerifyReceiptView />);
     expect(screen.getByRole("heading", { name: /verify a vote receipt/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/receipt code/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /verify receipt/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /verify receipt/i })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("shows the English catalogue sentence when verifyBallotReceipt rejects", async () => {

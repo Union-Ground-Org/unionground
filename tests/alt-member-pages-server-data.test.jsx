@@ -57,6 +57,23 @@ describe("the new strings", () => {
 
 // ── All updates: the chapter filter ────────────────────────────────────────
 
+describe("All updates record times", () => {
+  it.each([
+    ["en", "Dec 31, 2026, 6:30 PM EST", "Jan 2, 2027"],
+    ["es", "31 dic 2026, 6:30 p. m. EST", "2 ene 2027"],
+  ])("uses the group zone and keeps filing dates date-only in %s", (lang, stamp, day) => {
+    const items = recordItems({
+      broadcasts: [{ id: "b1", title: "Winter update", publishedAt: "2026-12-31T23:30:45Z" }],
+      events: [{ id: "e1", title: "January filing", eventKind: "deadline", eventDate: "2027-01-02" }],
+    });
+    wrap(<AltUpdatesPage items={items} now={new Date("2027-01-01T12:00:00Z")} />, lang);
+    const timed = within(screen.getByRole("button", { name: /Winter update/ }));
+    const dateOnly = within(screen.getByRole("button", { name: /January filing/ }));
+    expect.soft(timed.queryByText(stamp)).toBeInTheDocument();
+    expect(dateOnly.getByText(day)).toBeInTheDocument();
+  });
+});
+
 describe("the record index carries each row's campaign", () => {
   it("keeps an unknown campaign undefined, never the whole organization", () => {
     const [item] = recordItems({ broadcasts: [{ id: "b9", title: "Snapshot row", publishedAt: ago(1).toISOString() }] });
@@ -197,6 +214,16 @@ describe("updateChapters and the campaign filter", () => {
     expect(screen.queryByRole("heading", { name: "Harbor news" })).toBeNull();
   });
 
+
+  it("names the places in Spanish and draws no chips without a directory", () => {
+    wrap(<AltUpdatesPage items={items} chapters={directory} now={NOW} />, "es");
+    const places = screen.getByRole("group", { name: "Campaña" });
+    expect(within(places).getByRole("button", { name: "Todos las campañas" })).toBeInTheDocument();
+    expect(within(places).getByRole("button", { name: "Toda la organización 1" })).toBeInTheDocument();
+    cleanup();
+    wrap(<AltUpdatesPage items={items} now={NOW} />);
+    expect(screen.queryByRole("group", { name: "Campaign" })).toBeNull();
+  });
 });
 
 // ── My chapter: the other chapters ─────────────────────────────────────────
@@ -288,12 +315,14 @@ describe("this year's actions", () => {
     expect(counter.from).not.toHaveBeenCalled();
   });
 
-  it("keeps the dash when the count cannot be read", async () => {
+  // #12758 area 7 (choice 3, option A as held): Fern's figures leave out a count
+  // that cannot be read; never a zero.
+  it("leaves out a count that cannot be read, never a zero", async () => {
     const counter = countingClient({ count: null, error: { message: "denied" } });
     wrap(<SettingsView alt data={settingsData(undefined)} lang="en" authClient={settingsClient(counter)} onLanguage={vi.fn()} />);
     await waitFor(() => expect(counter.gte).toHaveBeenCalled());
-    const figures = screen.getByRole("region", { name: "At a glance" });
-    expect(within(figures).getByText("Actions this year").closest(".ug-kpi")).toHaveTextContent("—");
+    expect(screen.queryByText("Actions this year")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Actions this year\s*0/);
   });
 });
 
@@ -505,15 +534,41 @@ describe("the alternate shell's Bargaining page on the live table", () => {
     const proposals = screen.getByRole("heading", { level: 2, name: "Proposals" }).closest(".ug-panel");
     expect(within(proposals).getByText("Countered")).toHaveClass("ug-tag");
     expect(within(proposals).getByText("Wage scale")).toBeInTheDocument();
-    expect(within(proposals).getByText("Union · response due November 10, 2026")).toBeInTheDocument();
+    expect(within(proposals).getByText("Union · response due Nov 10, 2026, 7:00 AM EST")).toBeInTheDocument();
     expect(within(proposals).getByText("Accepted")).toBeInTheDocument();
     expect(within(proposals).queryByText("Shift pay")).toBeNull();
     const history = screen.getByRole("heading", { level: 2, name: "Session history" }).closest(".ug-panel");
-    expect(within(history).getByText("September 1, 2026 · 2 proposals")).toBeInTheDocument();
-    expect(within(history).getByText("March 1, 2024 · 1 proposal")).toBeInTheDocument();
+    expect(within(history).getByText("Sep 1, 2026, 10:00 AM EDT · 2 proposals")).toBeInTheDocument();
+    expect(within(history).getByText("Mar 1, 2024, 9:00 AM EST · 1 proposal")).toBeInTheDocument();
     expect(within(history).getByText("Closed")).toBeInTheDocument();
+    expect(within(history).queryByRole("status")).not.toBeInTheDocument();
     // The live session feed keeps its "nothing posted" card.
     expect(screen.getByText("No session notes have been posted here.")).toBeInTheDocument();
+  });
+
+  it("shows Spanish bargaining times in the chapter zone across midnight", () => {
+    const [session] = sessions;
+    const startsAt = "2027-01-02T03:05:00Z";
+    const responseDueAt = "2027-01-02T04:25:00Z";
+    page({ state: "success", sessions: [{
+      ...session, timeZone: "America/Los_Angeles", starts_at: startsAt,
+      proposals: [{ ...session.proposals[0], response_due_at: responseDueAt }],
+    }] }, "es");
+    expect(screen.getByText(/respuesta antes del 1 ene 2027, 8:25 p\. m\. PST$/u)).toBeVisible();
+    expect(screen.getByText("1 ene 2027, 7:05 p. m. PST · 1 propuesta")).toBeVisible();
+  });
+
+  it.each([
+    ["en", false, "Showing the 50 most recently updated sessions."],
+    ["es", true, "Se muestran las 50 sesiones actualizadas más recientemente y la sesión abierta más reciente."],
+  ])("explains the bargaining history window (%s)", (lang, includeOpen, copy) => {
+    const history = Array.from({ length: 50 }, (_, index) => ({
+      ...sessions[1], id: `history-${index}`, title: `Closed ${index}`,
+    }));
+    page({ state: "success", sessions: includeOpen ? [...history, sessions[0]] : history }, lang);
+
+    const heading = screen.getByRole("heading", { name: lang === "es" ? "Historial de sesiones" : "Session history" });
+    expect(within(heading.closest(".ug-panel")).getByRole("status")).toHaveTextContent(copy);
   });
 
   it("says a session has no proposal yet, and that the table could not be loaded", () => {
@@ -525,6 +580,15 @@ describe("the alternate shell's Bargaining page on the live table", () => {
     expect(screen.getByText("No session posted")).toBeInTheDocument();
   });
 
+
+  it("tells a member who cannot see the table where it is kept, in Spanish too", () => {
+    page(null);
+    expect(screen.getByText(/Only campaign leaders can see the table/)).toBeInTheDocument();
+    cleanup();
+    page({ state: "success", sessions }, "es");
+    expect(screen.getByText("Sesión: En vivo")).toBeInTheDocument();
+    expect(screen.getByText("2 propuestas", { exact: false })).toBeInTheDocument();
+  });
 });
 
 // ── Statistics: the union-wide panels ──────────────────────────────────────
@@ -579,4 +643,86 @@ describe("the alternate shell's union-wide statistics panels", () => {
     expect(altTakePartCatalogue.es["altTakePart.statsUnionLocked"]).not.toBe(altTakePartCatalogue.en["altTakePart.statsUnionLocked"]);
   });
 
+
+  it("flags unusual completed months without using hidden figures or the partial month", async () => {
+    wrap(<UnionStatistics client={rpcClient({ data: {
+      ...published,
+      wins: { withheld: true, months: months([50, 50, 50, 50, 50, 50, 850, 900]) },
+      actions: { withheld: false, months: months([58, 64, 61, 63, 60, 62, 96, 400]) },
+    }, error: null })} />);
+    expect(await screen.findByText(/Unusual change in Jul 2026: 96/)).toHaveTextContent("+56% vs. the prior six-month median of 61.5");
+    const summary = screen.getByText("See monthly figures · Actions");
+    fireEvent.click(summary);
+    const breakdown = within(summary.closest("details"));
+    expect(breakdown.getAllByRole("row")).toHaveLength(8);
+    expect(breakdown.getByRole("row", { name: "Jan 2026 58" })).toBeVisible();
+    expect(breakdown.getByRole("row", { name: "Jul 2026 96" })).toBeVisible();
+    expect(breakdown.queryByText("400")).toBeNull();
+    expect(screen.queryByText("See monthly figures · Wins")).toBeNull();
+    expect(screen.queryByText(/850/)).toBeNull();
+  });
+
+  it("draws wins and actions by month, how grievances end and the chapter table", async () => {
+    wrap(<UnionStatistics client={rpcClient({ data: published, error: null })} />);
+    const monthly = (await screen.findByRole("heading", { level: 2, name: "Wins and actions by month" })).closest(".ug-panel");
+    expect(within(monthly).getByRole("group", { name: "Wins" })).toBeInTheDocument();
+    expect(within(monthly).getByRole("group", { name: "Actions" })).toBeInTheDocument();
+    expect(within(monthly).getByRole("img", { name: "Dec: 10" })).toBeInTheDocument();
+    const toggle = within(monthly).getByRole("button", { name: "Show table" });
+    expect(document.getElementById("ug-report-table-monthly")).toHaveAttribute("hidden");
+    fireEvent.click(toggle);
+    expect(document.getElementById("ug-report-table-monthly")).not.toHaveAttribute("hidden");
+    expect(within(monthly).getByRole("row", { name: "Dec 10 40" })).toBeInTheDocument();
+    const outcomes = screen.getByRole("heading", { level: 2, name: "How issues end" }).closest(".ug-panel");
+    const bar = (label) => [...outcomes.querySelectorAll(".ug-ta-hbar")].find((row) => row.querySelector(".ug-ta-hbar-l").textContent === label);
+    expect(bar("Upheld")).toHaveTextContent("30");
+    expect(bar("Denied").querySelector("i")).toHaveStyle({ width: "20%" });
+    fireEvent.click(within(outcomes).getByRole("button", { name: "Show table" }));
+    expect(within(outcomes).getByRole("row", { name: "Settled 10" })).toBeInTheDocument();
+    const chapters = screen.getByRole("heading", { level: 2, name: "By campaign" }).closest(".ug-panel");
+    expect(within(chapters).getByRole("row", { name: "Riverside Campaign 40 12" })).toBeInTheDocument();
+    expect(within(chapters).getByRole("row", { name: "Harbor Campaign — 0" })).toBeInTheDocument();
+    expect(within(chapters).getByText("A dash is a figure withheld for privacy: it counts fewer than 10 people.")).toBeInTheDocument();
+  });
+
+  it("says each withheld breakdown is withheld, and dashes withheld chapter columns", async () => {
+    wrap(<UnionStatistics client={rpcClient({ data: {
+      ...published,
+      wins: { withheld: true },
+      outcomes: { withheld: true },
+      chapters: { rows: [{ id: "ch-1", name: "Riverside Campaign", members: 40 }], openCasesWithheld: true },
+    }, error: null })} />);
+    const monthly = (await screen.findByRole("heading", { level: 2, name: "Wins and actions by month" })).closest(".ug-panel");
+    expect(within(monthly).getByText("Withheld for privacy")).toBeInTheDocument();
+    expect(within(monthly).queryByRole("group", { name: "Wins" })).toBeNull();
+    expect(within(monthly).getByRole("group", { name: "Actions" })).toBeInTheDocument();
+    fireEvent.click(within(monthly).getByRole("button", { name: "Show table" }));
+    expect(within(monthly).getByRole("row", { name: "Dec — 40" })).toBeInTheDocument();
+    const outcomes = screen.getByRole("heading", { level: 2, name: "How issues end" }).closest(".ug-panel");
+    expect(within(outcomes).getByText("Part of this breakdown counts fewer than 10 people, so none of it is shown.")).toBeInTheDocument();
+    expect(within(outcomes).queryByRole("button", { name: "Show table" })).toBeNull();
+    const chapters = screen.getByRole("heading", { level: 2, name: "By campaign" }).closest(".ug-panel");
+    expect(within(chapters).getByRole("row", { name: "Riverside Campaign 40 —" })).toBeInTheDocument();
+  });
+
+  it("says when nothing has been recorded and when a union has no chapters", async () => {
+    wrap(<UnionStatistics client={rpcClient({ data: {
+      ...published,
+      wins: { withheld: true },
+      actions: { withheld: true },
+      outcomes: { withheld: false, rows: OUTCOMES.map((outcome) => ({ outcome, count: 0 })) },
+      chapters: { rows: [], openCasesWithheld: false },
+    }, error: null })} />);
+    expect(await screen.findByText("No issue outcome has been recorded in the last 12 months.")).toBeInTheDocument();
+    expect(screen.getByText("Your union has no campaigns on Union Ground yet.")).toBeInTheDocument();
+    expect(screen.getAllByText("Withheld for privacy")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Show table" })).toBeNull();
+  });
+
+  it("speaks Spanish", async () => {
+    wrap(<UnionStatistics client={rpcClient({ data: published, error: null })} />, "es");
+    expect((await screen.findAllByText("Ganada")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("columnheader", { name: "Asuntos abiertos" })).toBeInTheDocument();
+    expect(screen.getByText("Un guion es una cifra oculta por privacidad: cuenta a menos de 10 personas.")).toBeInTheDocument();
+  });
 });

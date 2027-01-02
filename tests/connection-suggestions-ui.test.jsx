@@ -1,12 +1,16 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectionSuggestions } from "../src/features/connectionSuggestions/ConnectionSuggestions.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { createConnectionAdapter, matchingProfile } from "../src/features/connectionSuggestions/adapter.js";
 import { createConnectionPreview } from "../src/features/connectionSuggestions/preview.js";
 import { ReviewedIssueSignals } from "../src/features/connectionSuggestions/ReviewedIssueSignals.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 import { expectRefusedEveryWay } from "./helpers/blockedPress.js";
 import { ConnectionHandshakeDialog } from "../src/features/connectionSuggestions/ConnectionHandshakeDialog.jsx";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const actor = { organizationId: "own-org", selectedHat: "admin" };
 const order = () => screen.queryAllByRole("heading", { level: 4 }).map((node) => node.textContent);
@@ -18,6 +22,42 @@ const deferred = () => {
 };
 
 describe("chapter connection controls", () => {
+  it("applies the organization's chapter terms across the matching screen copy", async () => {
+    render(<LanguageProvider lang="en" labelOverrides={{ "term.chapter": "unit", "term.chapters": "units" }}>
+      <ConnectionSuggestions preview actor={actor} />
+    </LanguageProvider>);
+
+    expect(await screen.findByRole("heading", { name: "Find units facing similar challenges" })).toBeVisible();
+    expect(screen.getByText("Adjust what matters to your unit. Suggestions use published unit information and approved shared themes.")).toBeVisible();
+    expect(screen.getAllByText("Why this unit").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    {
+      lang: "en", term: "bargaining unit", edit: "Edit profile", kind: "Organizational unit",
+      chapter: "Bargaining unit", profile: "Your bargaining unit’s matching profile",
+      expertise: "Help your bargaining unit offers",
+    },
+    {
+      lang: "es", term: "unidad de negociación", edit: "Editar perfil", kind: "Unidad organizativa",
+      chapter: "Campaña", profile: "Perfil de conexiones de tu campaña",
+      expertise: "Ayuda que ofrece tu campaña",
+    },
+  ])("uses the organization’s chapter term in the $lang matching profile editor",
+    async ({ lang, term, edit, kind, chapter, profile, expertise }) => {
+      render(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": term }}>
+        <ConnectionSuggestions preview actor={actor} lang={lang} />
+      </LanguageProvider>);
+
+      fireEvent.click(await screen.findByRole("button", { name: edit }));
+      expect(screen.getByRole("heading", { name: profile })).toBeVisible();
+      expect(screen.getByRole("group", { name: expertise })).toBeVisible();
+      const selector = within(screen.getByRole("combobox", { name: kind }));
+      expect(selector.getByRole("option", { name: chapter })).toHaveValue("chapter");
+      expect(selector.getByRole("option", { name: "Local" })).toHaveValue("local");
+      expect(screen.getByText("River Campaign")).toBeVisible();
+    });
+
   it.each([
     ["en", "Edit profile", "Publish profile", "Country code", "State / region code", /I am authorized/,
       "Check the authorization box to publish this profile.", "Enter a two-letter country code.", "Enter a two- or three-letter region code.", "Enter a region code for the city or metro area."],
@@ -107,7 +147,7 @@ describe("chapter connection controls", () => {
     await screen.findByRole("heading", { name: "Harbor Care Campaign" });
     fireEvent.click(screen.getByRole("button", { name: "Find experienced help" }));
     expect(order()[0]).toBe("Great Lakes Care Campaign");
-    for (const name of ["Location", "Sectors", "Shared issues", "Committee expertise", "Same local", "Same union"]) {
+    for (const name of ["Location", "Sectors", "Shared issues", "Committee expertise", "Same organization", "Same union"]) {
       fireEvent.change(screen.getByRole("slider", { name, exact: true }), { target: { value: "0" } });
     }
     expect(order()).toEqual([]);
@@ -199,7 +239,7 @@ describe("chapter connection controls", () => {
     const tags = screen.getByRole("group", { name: "Confirmed issue topics" });
     expect(within(tags).getByRole("checkbox", { name: "Staffing" })).toBeChecked();
     expect(within(tags).getByRole("checkbox", { name: "Pay", exact: true })).toBeChecked();
-    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed this source/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save reviewed tags" }));
     await screen.findByText("Reviewed tags saved. Source text was cleared.");
@@ -214,8 +254,8 @@ describe("chapter connection controls", () => {
     fireEvent.change(screen.getByLabelText("Source record ID"), { target: { value: "10000000-0000-0000-0000-000000000001" } });
     fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed this source/ }));
     fireEvent.change(screen.getByLabelText("Source type"), { target: { value: "survey" } });
-    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Freeze completed-quarter themes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Freeze completed-quarter themes" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("checkbox", { name: /Review of the completed quarter/ }));
     fireEvent.click(screen.getByRole("button", { name: "Freeze completed-quarter themes" }));
     await screen.findByText("Preview only: no source records were analyzed or published.");
@@ -314,7 +354,7 @@ describe("chapter connection controls", () => {
   });
 
   it("offers an empty draft and permits closing it without publishing", async () => {
-    const workspace = { organizationId: actor.organizationId, chapterId: "new-chapter", profile: null, canPublish: true, chapters: [{ id: "new-chapter", name: "Selected test chapter" }] };
+    const workspace = { organizationId: actor.organizationId, chapterId: "new-chapter", profile: null, canPublish: true, chapters: [{ id: "new-chapter", name: "Selected test campaign" }] };
     const adapter = { workspace: vi.fn().mockResolvedValue(workspace), profiles: vi.fn().mockResolvedValue({ rows: [] }), save: vi.fn() };
     render(<ConnectionSuggestions actor={actor} adapter={adapter} />);
     fireEvent.click(await screen.findByRole("button", { name: "Set up profile" }));
@@ -337,17 +377,17 @@ describe("chapter connection controls", () => {
     adapter.workspace.mockResolvedValue({ organizationId: actor.organizationId, chapterId: "selected", profile: null, canPublish: false });
     adapter.profiles.mockResolvedValue([]);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("An organization administrator can publish this campaign’s profile.")).toBeInTheDocument();
+    expect(await screen.findByText("An organization Admin can publish this campaign’s profile.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Set up profile" })).not.toBeInTheDocument();
     expect(screen.queryByText("Review workplace issue, survey and feedback themes")).not.toBeInTheDocument();
   });
 
   it("changes geographic scale, freshness and variety without writing preferences", async () => {
     const fixtures = createConnectionPreview();
-    const old = { ...fixtures.profiles[0], id: "old-profile", displayName: "Older chapter", publishedAt: "2020-01-01" };
+    const old = { ...fixtures.profiles[0], id: "old-profile", displayName: "Older campaign", publishedAt: "2020-01-01" };
     const adapter = { workspace: vi.fn().mockResolvedValue({ ...fixtures.workspace, organizationId: actor.organizationId }), profiles: vi.fn().mockResolvedValue([...fixtures.profiles, old]), save: vi.fn() };
     render(<ConnectionSuggestions actor={actor} adapter={adapter} />);
-    await screen.findByRole("heading", { name: "Older chapter" });
+    await screen.findByRole("heading", { name: "Older campaign" });
     fireEvent.click(screen.getByRole("button", { name: "Nearby collaboration" }));
     expect(screen.getByRole("slider", { name: "Location", exact: true })).toHaveValue("50");
     fireEvent.change(screen.getByLabelText("Location preference"), { target: { value: "country" } });
@@ -355,15 +395,30 @@ describe("chapter connection controls", () => {
     fireEvent.change(screen.getByLabelText("Result variety"), { target: { value: "100" } });
     expect(screen.getAllByText(/Order adjusted for variety/).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText("Profile age"), { target: { value: "90" } });
-    expect(screen.queryByRole("heading", { name: "Older chapter" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Older campaign" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Profile age"), { target: { value: "" } });
-    expect(screen.getByRole("heading", { name: "Older chapter" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Older campaign" })).toBeInTheDocument();
     expect(adapter.save).not.toHaveBeenCalled();
     expect(adapter.profiles).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("reviewed source and completed-quarter controls", () => {
+  it.each([
+    ["en", "Source record ID", /^I reviewed this source/, "Save reviewed tags", "The review could not be saved. Check source access, branch, record ID and finalized status."],
+    ["es", "Identificador del registro", /^Revisé este registro/, "Guardar etiquetas revisadas", "No se pudo guardar. Revisa el acceso, campaña, identificador y estado final del registro."],
+  ])("uses the organization’s chapter vocabulary in the %s review refusal", async (lang, field, consent, save, expected) => {
+    const adapter = { reviewSource: vi.fn().mockRejectedValue(new Error("not allowed")) };
+    const { container } = render(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": "branch" }}>
+      <ReviewedIssueSignals workspace={{ chapterId: "chapter-a" }} adapter={adapter} lang={lang} />
+    </LanguageProvider>);
+    fireEvent.click(container.querySelector("summary"));
+    fireEvent.change(screen.getByLabelText(field), { target: { value: sourceId } });
+    fireEvent.click(screen.getByRole("checkbox", { name: consent }));
+    fireEvent.click(screen.getByRole("button", { name: save }));
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent(expected);
+  });
+
   const mountReview = (overrides = {}) => {
     const props = { workspace: { chapterId: "chapter-a" }, adapter: { reviewSource: vi.fn().mockResolvedValue({}), freezeIssues: vi.fn().mockResolvedValue({}) }, onRefresh: vi.fn(), ...overrides };
     const view = render(<ReviewedIssueSignals {...props} />);
@@ -440,7 +495,7 @@ describe("reviewed source and completed-quarter controls", () => {
 
   it("lets reviewers remove tags explicitly and does not transmit or persist preview source text", async () => {
     const { adapter, onRefresh } = mountReview({ preview: true });
-    expect(screen.getByRole("button", { name: "Suggest issue tags" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Suggest issue tags" })).toHaveAttribute("aria-disabled", "true");
     setSource();
     fireEvent.change(screen.getByLabelText("Text to analyze (optional)"), { target: { value: "Fictional safety concern" } });
     fireEvent.click(screen.getByRole("button", { name: "Suggest issue tags" }));
@@ -448,7 +503,7 @@ describe("reviewed source and completed-quarter controls", () => {
     expect(safety).toBeChecked();
     consentReview();
     fireEvent.click(safety);
-    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toHaveAttribute("aria-disabled", "true");
     consentReview();
     fireEvent.click(screen.getByRole("button", { name: "Save reviewed tags" }));
     await screen.findByText("Preview review complete. Nothing was saved to a source record.");
@@ -480,7 +535,7 @@ describe("reviewed source and completed-quarter controls", () => {
     expect(screen.getByLabelText("Text to analyze (optional)")).toHaveValue("Synthetic reviewer note");
     expect(screen.getByLabelText("Source record ID")).toHaveValue(sourceId);
     fireEvent.click(topic);
-    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toHaveAttribute("aria-disabled", "true");
     consentReview();
     fireEvent.click(screen.getByRole("button", { name: "Save reviewed tags" }));
     await screen.findByText("Reviewed tags saved. Source text was cleared.");
@@ -497,7 +552,7 @@ describe("reviewed source and completed-quarter controls", () => {
     fireEvent.change(screen.getByLabelText("Source record ID"), { target: { value: "malformed" } });
     expect(screen.getByLabelText("Source record ID")).toBeInvalid();
     expect(screen.getByLabelText("Text to analyze (optional)")).toHaveValue("changed context");
-    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save reviewed tags" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("freezes only after explicit quarter consent, refreshes success, and cannot refreeze a completed quarter", async () => {
@@ -508,7 +563,7 @@ describe("reviewed source and completed-quarter controls", () => {
     expect(screen.getByRole("heading", { name: "Completed-quarter themes · 2026-Q2" })).toBeInTheDocument();
     expect(screen.getByText("Latest protected themes: No themes met the privacy threshold")).toBeInTheDocument();
     const freeze = screen.getByRole("button", { name: "Freeze completed-quarter themes" });
-    expect(freeze).toBeDisabled();
+    expect(freeze).toHaveAttribute("aria-disabled", "true");
     consentFreeze();
     fireEvent.click(freeze);
     expect(freeze).toHaveAttribute("aria-disabled", "true");
@@ -519,7 +574,7 @@ describe("reviewed source and completed-quarter controls", () => {
     expect(adapter.freezeIssues).toHaveBeenCalledExactlyOnceWith("chapter-a");
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("checkbox", { name: /Review of the completed quarter/ })).not.toBeChecked();
-    expect(freeze).toBeDisabled();
+    expect(freeze).toHaveAttribute("aria-disabled", "true");
     rerender(<ReviewedIssueSignals workspace={{ ...workspace, analysis: { ...workspace.analysis, nextPeriodFrozen: true } }} adapter={adapter} onRefresh={onRefresh} />);
     expect(screen.getByText("This completed quarter is already frozen.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Freeze completed-quarter themes" })).not.toBeInTheDocument();
@@ -547,7 +602,7 @@ describe("reviewed source and completed-quarter controls", () => {
     unmount();
     await act(async () => pending.resolve({}));
     expect(onRefresh).not.toHaveBeenCalled();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(SPOKEN)).not.toBeInTheDocument();
   });
 });
 
@@ -629,6 +684,83 @@ describe("connection writes that end after they are no longer shown", () => {
   });
 });
 
+// #9462: every handshake-send failure read as "check the chapter's
+// availability", including a sign-in refusal and a lost reply that may
+// have sent the request. The server names its refusals; say those.
+describe("handshake request failure feedback (#9462)", () => {
+  const rpcFailure = (message, code) => Object.assign(new Error(message), { code });
+  const sendAndReadAlert = async (failure, lang = "en") => {
+    const onSaved = vi.fn();
+    const adapter = { requestHandshake: vi.fn(async () => { throw failure; }) };
+    render(<ConnectionHandshakeDialog target={{ id: "office-1", displayName: "Fictional office" }} chapterId="chapter-a" adapter={adapter} lang={lang} onClose={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText(lang === "es" ? "Título" : "Title"), { target: { value: "Shared training" } });
+    fireEvent.change(screen.getByLabelText(lang === "es" ? "Propósito" : "Purpose"), { target: { value: "Coordinate new-member training." } });
+    fireEvent.click(screen.getByRole("button", { name: lang === "es" ? "Enviar solicitud" : "Send request" }));
+    const alert = await screen.findByRole("alert");
+    expect(onSaved).not.toHaveBeenCalled();
+    return alert;
+  };
+
+  it("names a sign-in refusal and keeps the typed title and purpose", async () => {
+    const alert = await sendAndReadAlert(rpcFailure("authentication required", "42501"));
+    expect(alert).toHaveTextContent("Your request was not sent. Your sign-in could not be verified. Sign in again, then try again.");
+    expect(alert).not.toHaveTextContent(/availability/);
+    expect(screen.getByLabelText("Title")).toHaveValue("Shared training");
+    expect(screen.getByLabelText("Purpose")).toHaveValue("Coordinate new-member training.");
+  });
+
+  it("names two-step verification and a staff-role refusal apart", async () => {
+    const twoStep = await sendAndReadAlert(rpcFailure("mfa required", "42501"));
+    expect(twoStep).toHaveTextContent("Your request was not sent. Finish the two-step verification for this sign-in, then try again.");
+    cleanup();
+    const role = await sendAndReadAlert(rpcFailure("staff role required", "42501"));
+    expect(role).toHaveTextContent("Your request was not sent. This account cannot request a handshake for this campaign.");
+    expect(role).not.toHaveTextContent(/sign-in could not be verified/);
+  });
+
+  it("names an unavailable target, a not-set-up pair, and an invalid request", async () => {
+    const cases = [
+      [rpcFailure("target chapter unavailable", "22023"), "That campaign is not available for a handshake request right now, so your request was not sent."],
+      [rpcFailure("partner is not onboarded for two-sided requests", "22023"), "Handshake requests are not available between these campaigns yet, so your request was not sent."],
+      [rpcFailure("invalid request", "22023"), "Your request was not sent. Check the title, purpose and sharing boundary, then try again."],
+      [rpcFailure("idempotency key already used", "22023"), "A request from this form was already recorded with different wording. Check Handshakes before you send another."],
+    ];
+    for (const [failure, expected] of cases) {
+      const alert = await sendAndReadAlert(failure);
+      expect(alert).toHaveTextContent(expected);
+      cleanup();
+    }
+  });
+
+  it("explains a source chapter refusal", async () => {
+    const alert = await sendAndReadAlert(rpcFailure("select the source chapter before requesting a handshake", "42501"));
+    expect(alert).toHaveTextContent(/select the campaign you want to send from/i);
+  });
+
+  it("does not guess a cause for an unrecognized permission error", async () => {
+    const alert = await sendAndReadAlert(rpcFailure("permission denied", "42501"));
+    expect(alert).toHaveTextContent(/check Handshakes before you send it again/);
+    expect(alert).not.toHaveTextContent(/sign in again|availability/i);
+  });
+
+  it("tells a lost reply as unconfirmed, and a never-dispatched send as not sent", async () => {
+    const lost = await sendAndReadAlert(new Error("Failed to fetch"));
+    expect(lost).toHaveTextContent("We couldn’t confirm that your request was sent. It may have gone through, so check Handshakes before you send it again. What you wrote is still here.");
+    expect(lost).not.toHaveTextContent(/availability/);
+    expect(screen.getByLabelText("Purpose")).toHaveValue("Coordinate new-member training.");
+    cleanup();
+    const neverSent = await sendAndReadAlert(new Error("connection_service_unavailable"));
+    expect(neverSent).toHaveTextContent("Your request was not sent. Try again.");
+    expect(neverSent).not.toHaveTextContent(/check Handshakes/);
+  });
+
+  it("in Spanish, names a sign-in refusal", async () => {
+    const alert = await sendAndReadAlert(rpcFailure("authentication required", "42501"), "es");
+    expect(alert).toHaveTextContent("Tu solicitud no se envió. No se pudo verificar tu sesión. Vuelve a iniciar sesión e inténtalo otra vez.");
+    expect(screen.getByLabelText("Título")).toHaveValue("Shared training");
+  });
+});
+
 // Record #9469 (W5-6): correcting the record ID keeps the pasted text and the
 // ticked tags, clears the confirmation and the last notice, and says the ID's form.
 describe("reviewed source ID correction (#9469)", () => {
@@ -639,7 +771,7 @@ describe("reviewed source ID correction (#9469)", () => {
     fireEvent.change(id, { target: { value: sourceId.slice(0, -1) } });
     fireEvent.change(screen.getByLabelText("Text to analyze (optional)"), { target: { value: "Private text" } });
     fireEvent.click(screen.getByRole("button", { name: "Suggest issue tags" }));
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByText(SPOKEN)).toBeInTheDocument();
     const staffing = within(screen.getByRole("group", { name: "Confirmed issue topics" })).getByRole("checkbox", { name: "Staffing" });
     fireEvent.click(staffing);
     fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed this source/ }));
@@ -647,7 +779,7 @@ describe("reviewed source ID correction (#9469)", () => {
     expect(screen.getByLabelText("Text to analyze (optional)")).toHaveValue("Private text");
     expect(staffing).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /I reviewed this source/ })).not.toBeChecked();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(SPOKEN)).toBeNull();
     expect(id).toHaveAccessibleDescription(/36-character record ID/u);
   });
 });

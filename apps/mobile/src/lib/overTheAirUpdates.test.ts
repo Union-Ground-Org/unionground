@@ -63,7 +63,7 @@ const profileNames = Object.keys(easConfig.build).sort();
 const buildableProfiles = profileNames.filter((name) => name !== 'staging');
 const storeChannels = ['production', 'staging'];
 
-const trackedEnvironment = [
+const trackedEnvironment: readonly string[] = [
   'EAS_BUILD_PROFILE',
   'EAS_BUILD_PLATFORM',
   'EAS_BUILD',
@@ -77,7 +77,7 @@ const trackedEnvironment = [
   'EXPO_PUBLIC_PREVIEW_ENABLED',
   'EXPO_PUBLIC_SUPABASE_URL',
   'EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
-] as const;
+];
 const originalEnvironment = Object.fromEntries(trackedEnvironment.map((key) => [key, process.env[key]]));
 
 function clearEnvironment(): void {
@@ -211,7 +211,7 @@ describe('over-the-air update channels', () => {
       for (const where of ['local', 'worker'] as const) {
         useBuildEnvironment(name, where);
         vi.resetModules();
-        const { default: config } = await import('../../app.config');
+        const config = (await import('../../app.config')).default;
         expect(config.updates, `${name} ${where}`).toEqual({
           enabled: true,
           url: `https://u.expo.dev/${approvedEasProjectId}`,
@@ -224,7 +224,7 @@ describe('over-the-air update channels', () => {
   });
 
   it('turns updates off when no build profile is named', async () => {
-    const { default: config } = await import('../../app.config');
+    const config = (await import('../../app.config')).default;
     expect(config.updates?.enabled).toBe(false);
     expect(config.updates?.requestHeaders).toBeUndefined();
   });
@@ -238,23 +238,20 @@ describe('over-the-air update channels', () => {
 describe('over-the-air update runtime versions', () => {
   it('stamps every build with the fingerprint policy and no fixed runtime version', async () => {
     useBuildEnvironment('production');
-    const { default: config } = await import('../../app.config');
+    const config = (await import('../../app.config')).default;
     expect(config.runtimeVersion).toEqual({ policy: 'fingerprint' });
     expect(config.ios?.runtimeVersion).toBeUndefined();
     expect(config.android?.runtimeVersion).toBeUndefined();
-    // Either file can drop native inputs from the fingerprint, so changing one
-    // needs this contract's review. The one ignore line is build state: Kotlin 2
-    // writes session files into a Gradle plugin's .kotlin folder while a native
-    // build runs, so a build hashed them and a clean `eas update` did not, and
-    // no update could ever reach that build (found in the C216 emulator proof).
-    // The second is the one dependency file a config plugin edits during iOS
-    // prebuild (plugins/with-ios-tab-accessibility.js patches react-native-
-    // screens): the worker hashed it patched and the local CLI unpatched. Its
-    // patched content is still covered: the package version through
-    // autolinking, the patch through the plugin file.
-    expect(readFileSync(new URL('../../.fingerprintignore', import.meta.url), 'utf8')).toBe(
-      '**/*-gradle-plugin/.kotlin/**/*\n**/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm\n',
-    );
+    // Prebuild changes the two installed react-native-screens files on the
+    // worker. The local CLI hashes a clean install. Ignore those derived
+    // files and Kotlin build state, while hashing the dependency version
+    // and both plugins that write the patches.
+    expect(readFileSync(new URL('../../.fingerprintignore', import.meta.url), 'utf8')).toBe([
+      '**/*-gradle-plugin/.kotlin/**/*',
+      '**/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm',
+      '**/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/CustomBottomNavigationView.kt',
+      '',
+    ].join('\n'));
     // fingerprint.config.js ignores only the one file GOOGLE_SERVICES_JSON names
     // (the worker-only Firebase secret file), and nothing when it is unset.
     const fingerprintConfig = require('../../fingerprint.config.js') as {
@@ -275,12 +272,12 @@ describe('over-the-air update runtime versions', () => {
   // runs `expo prebuild` and then pod install (that half needs macOS; see the
   // audit in the pull request). A config plugin that edits a fingerprinted file
   // outside the generated ios/ and android/ folders, or a value only the worker
-  // has, splits the two (rounds 1, final and final 2 of the gate each found
-  // one). This compares the two for every profile and platform in a copy of
+  // has, splits the two.
+  // This compares the two for every profile and platform in a copy of
   // the project, and no two profiles may share a runtime version. The real
   // prebuild runs for one profile per platform: a prebuild of all eight
-  // profiles on both platforms changed the same one fingerprinted file for
-  // every profile (the C216 audit), so the other fifteen would only repeat it
+  // profiles (the C216 audit) showed the same prebuild behavior for each
+  // profile on a platform, so the remaining prebuilds would repeat it
   // at about two CI minutes a run. Every other profile still gets the full
   // worker environment against the local one.
   const prebuildProfiles = { ios: 'ci-ios-simulator', android: 'production' } as const;
@@ -353,7 +350,7 @@ describe('over-the-air update runtime versions', () => {
         contents.replace(/"packageName":"expo-secure-store"(.*?)"packageVersion":"[^"]+"/, '"packageName":"expo-secure-store"$1"packageVersion":"99.0.0"')
       ))],
       ['a local native module', changeFile('modules/store-age-signal/android/src/main/java/expo/modules/storeagesignal/StoreAgeSignalModule.kt')],
-      ['a config plugin', changeFile('plugins/with-android-keep-rules.js')],
+      ['the Android hidden-tab repair', changeFile('plugins/with-android-hidden-tab-hit-testing.js')],
       ['the build profile settings', changeFile('eas.json')],
     ];
     for (const [label, hook] of nativeChanges) {
@@ -390,6 +387,18 @@ describe('over-the-air update runtime versions', () => {
 });
 
 describe('publishing an update in the profile\'s own environment', () => {
+
+  it('gives every profile the same environment as its local build evaluation', () => {
+    // The script's environment is the local EAS CLI's build evaluation plus one
+    // CLI flag the config never reads; "agrees with the EAS worker after its
+    // prebuild ..." proves that evaluation's runtime version equals the
+    // worker's, the Firebase secret file and prebuild included.
+    for (const name of buildableProfiles) {
+      const { EAS_UPDATE_SKIP_ENVIRONMENT_CHECK: skipCheck, ...publish } = updateEnvironment(easConfig, name, hostedEnvironment(name));
+      expect(skipCheck, name).toBe('1');
+      expect(publish, name).toEqual(buildEnvironment(name, 'local'));
+    }
+  });
 
   it('refuses another channel, --environment, a branch, and a missing or "all" platform', () => {
     const update = (...args: string[]) => ['eas', 'update', ...args];

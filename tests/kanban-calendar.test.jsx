@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { TOUCH_HOLD_MS } from "../src/views/KanbanBoard.jsx";
 import {
   KanbanCalendar,
@@ -37,7 +38,7 @@ afterEach(() => {
 });
 
 describe("week and month geometry", () => {
-  it("weeks start Monday in every case", () => {
+  it("weeks start Monday in every issue", () => {
     expect(weekStart("2026-08-01")).toBe("2026-07-27"); // Saturday -> its Monday
     expect(weekStart("2026-07-27")).toBe("2026-07-27"); // Monday -> itself
     expect(weekStart("2026-08-02")).toBe("2026-07-27"); // Sunday belongs to the ending week
@@ -122,7 +123,7 @@ function Harness(props) {
   return <KanbanCalendar {...props} t={t} lang={lang} />;
 }
 
-function renderCalendar(overrides = {}) {
+function renderCalendar(overrides = {}, lang = "en", theme = IDENTITY_WORKSPACE_THEME) {
   const data = structuredClone(fallbackData);
   const props = {
     tasks: data.tasks,
@@ -133,7 +134,9 @@ function renderCalendar(overrides = {}) {
     liveAnnounce: vi.fn(),
     ...overrides,
   };
-  render(<LanguageProvider lang="en"><Harness {...props} /></LanguageProvider>);
+  render(<LanguageProvider lang={lang}>
+    <WorkspaceThemeContext.Provider value={theme}><Harness {...props} /></WorkspaceThemeContext.Provider>
+  </LanguageProvider>);
   return props;
 }
 
@@ -234,7 +237,22 @@ describe("KanbanCalendar", () => {
     expect(chips[0].className).toContain("kan-chip--backlog");
   });
 
-  // UX-UG-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (B-48): every
+  it.each([
+    // Record 12758 area 13: Proxy takes Fern's priority arrows too; the plain
+    // chevrons stay only with no workspace theme until area 15.
+    [IDENTITY_WORKSPACE_THEME, "arrow-up", ", Alta"],
+    [IDENTITY_WORKSPACE_THEME, "arrow-up", ", Alta"],
+    [null, "chevrons-up", ""],
+  ])("keeps the calendar chip's visible title in its name under %s", (theme, icon, prioritySuffix) => {
+    renderCalendar({ tasks: [calendarTask({ priority: "high" })] }, "es", theme);
+    const chip = screen.getByRole("button", { name: /^Keyboard week shift, WOR-41,/ });
+    expect(chip.getAttribute("aria-label").endsWith(", Alta")).toBe(Boolean(prioritySuffix));
+    const glyph = chip.querySelector(`.kan-chip__meta svg.lucide-${icon}`);
+    expect(glyph.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(glyph.getAttribute("data-fern-priority")).toBe(prioritySuffix ? "high" : null);
+  });
+
+  // UX-UNIONGROUND-DEVELOPER-AND-MACHINE-TEXT-SHOWN-TO-PEOPLE-20261122 (B-48): every
   // bar started with its machine key ("TV-TRANSPORT-FACILITIES-151 Member spotlight…").
   it("leads each bar with the task's title, the key after it, in sight and in its name", () => {
     renderCalendar();
@@ -244,6 +262,19 @@ describe("KanbanCalendar", () => {
     expect(body.firstElementChild).toHaveTextContent("Coworker outreach calls");
     expect(body.querySelector(".kan-chip__meta .kan-card__key")).toHaveTextContent("WOR-3");
     expect(body.textContent.trim()).toMatch(/^Coworker outreach calls/);
+  });
+
+  it("keeps a desktop one-day bar readable without showing its machine key", () => {
+    renderCalendar({
+      desktopWork: true,
+      tasks: [calendarTask({ id: "task-short", title: "Short task", taskNumber: 42 })],
+    });
+    const chip = screen.getByRole("button", { name: /^Short task, .+, WOR-42(, |$)/u });
+    // A key the one-day bar does not draw is spoken after its shown words
+    // (BUG-UNIONGROUND-CALENDAR-TASK-LABEL-IN-NAME-20261213).
+    expect(chip).toHaveClass("kan-chip--short-segment");
+    expect(chip.querySelector(".kan-chip__title")).toHaveTextContent("Short task");
+    expect(chip.querySelector(".kan-card__key")).toBeNull();
   });
 
   it("opens the task modal from a chip click and writes nothing", () => {
@@ -309,7 +340,24 @@ describe("KanbanCalendar", () => {
     expect(screen.queryByRole("dialog", { name: "Add calendar item on August 6, 2026" })).not.toBeInTheDocument();
   });
 
-  // BUG-UG-CALENDAR-ITEM-TITLE-LONGER-THAN-TASK-TITLE-LIMIT-20261112
+  it.each([
+    ["en", /Add calendar item on August 6/, "Add item", "Enter a title for the calendar item."],
+    ["es", /Agregar elemento del calendario el 6 de agosto/, "Agregar elemento", "Escribe un título para el elemento del calendario."],
+  ])("explains why an untitled calendar item cannot be added (%s)", (lang, open, add, reason) => {
+    const { onCreateDate } = renderCalendar({}, lang);
+    fireEvent.click(screen.getByRole("button", { name: open }));
+    const composer = within(screen.getByRole("dialog", { name: open }));
+    const button = composer.getByRole("button", { name: add });
+    expect(button).toHaveAccessibleDescription(reason);
+    fireEvent.click(button);
+    expect(composer.getByRole("alert")).toHaveTextContent(reason);
+    expect(onCreateDate).not.toHaveBeenCalled();
+    fireEvent.change(composer.getByRole("textbox"), { target: { value: "Safety walk" } });
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(composer.queryByText(reason)).not.toBeInTheDocument();
+  });
+
+  // BUG-UNIONGROUND-CALENDAR-ITEM-TITLE-LONGER-THAN-TASK-TITLE-LIMIT-20261112
   // (#8526): the box took 180 characters while the task title check allows
   // 160, so a 161-180 character item was refused as breaking a rule.
   it("stops the quick composer title at the task title limit the database checks", () => {
@@ -327,7 +375,7 @@ describe("KanbanCalendar", () => {
     fireEvent.change(title, { target: { value: padded } });
     expect(title.value).toBe(padded);
     // Past the limit only the fitting start of the new text goes in, as
-    // maxLength keeps it (gate review P1-1 and its re-check P2).
+    // maxLength keeps it.
     fireEvent.change(title, { target: { value: `${"a".repeat(limit)}b` } });
     expect(title.value).toBe("a".repeat(limit));
 
@@ -354,7 +402,8 @@ describe("KanbanCalendar", () => {
     const dayNumber = document.querySelector(".kan-cal__num--today").textContent.trim();
     expect(dayNumber).toBe("Aug 1");
 
-    fireEvent.click(screen.getByRole("button", { name: "Add calendar item on August 1, 2026" }));
+    // The day button's name leads with the date it shows (#14263).
+    fireEvent.click(screen.getByRole("button", { name: "Aug 1, Add calendar item on August 1, 2026" }));
     const composer = screen.getByRole("dialog", { name: "Add calendar item on August 1, 2026" });
     fireEvent.change(within(composer).getByRole("textbox", { name: "Calendar item title" }), {
       target: { value: "Chapter walk" },
@@ -397,6 +446,18 @@ describe("KanbanCalendar", () => {
 
     fireEvent.click(within(settings).getByRole("button", { name: "Milestones only" }));
     expect(within(settings).getByRole("button", { name: "Milestones only" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the focus on the setting that was pressed", async () => {
+    renderCalendar();
+    fireEvent.click(screen.getByRole("button", { name: "Calendar view settings" }));
+    const settings = screen.getByRole("dialog", { name: "Calendar view settings" });
+    await waitFor(() => expect(settings.contains(document.activeElement)).toBe(true));
+    const milestones = within(settings).getByRole("button", { name: "Milestones only" });
+    milestones.focus();
+    fireEvent.click(milestones);
+    expect(milestones).toHaveAttribute("aria-pressed", "true");
+    expect(milestones).toHaveFocus();
   });
 
   it("keeps sub-threshold mouse movement as an open-without-write click", () => {

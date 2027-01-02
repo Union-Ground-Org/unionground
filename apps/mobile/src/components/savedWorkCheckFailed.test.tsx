@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, type Rendered } from '../testing/reactNativeStandIn';
 import { noteResumeDraftReadFailure, syncResumeDraftContext } from '../lib/resumeDraftHolder';
 
-// Ledger 725 (#9482 final): the saved-work line was a Body marked as an alert,
+// Ledger 725 (#9482): the saved-work line was a Body marked as an alert,
 // which skips the iPhone announcement queue that the shared Notice uses (that
 // queue is pinned in src/lib/voiceoverQ19.test.ts). The line now goes through
 // Notice; this suite records what Notice is handed.

@@ -15,6 +15,7 @@
     "src",
     "scripts",
     "vitest.config.mts",
+    "vitest.shards.config.mts",
     "expo-env.d.ts",
     ".expo/types/**/*.ts"
   ],

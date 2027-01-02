@@ -1,7 +1,16 @@
+import { ReasonedPressable } from './ReasonedPressable';
 import { useBusinessDraftState } from '../lib/useBusinessDraftState';
+import { defineRetainedSurface, type Held } from '../lib/retainedDraft';
+import { SavedWorkWaiting } from './SavedWorkCheckFailed';
+import { useRetainedDraftKey } from '../lib/resumeDraftHolder';
+import { useSentWords } from '../lib/keptWords';
+import { useUnansweredSends, type UnansweredSend } from '../lib/unansweredSends';
+import { UnansweredWords } from './UnansweredWords';
+import { useRebasedRetainedDraft } from '../lib/rebasedRetainedDraft';
+import { useApp } from '../state/AppProvider';
 import { useBusinessOperation } from '../lib/useBusinessWriter';
 import { BUSINESS_SAVED_STALE, settleBusinessWrite } from '../lib/businessWriteContinuation';
-import { nativeUiText } from '../lib/nativeUiCopy';
+import { nativeChapterText, nativeUiText } from '../lib/nativeUiCopy';
 import { useBusinessRequests, useBusinessWriter, useBusinessState } from '../lib/useBusinessWriter';
 // The follow-up task form inside the connected-record sheet
 // (BUG-UG-NATIVE-IOS-EVENT-FOLLOW-UP-TASK-OPENS-NOTHING-20261117, #9080).
@@ -15,12 +24,15 @@ import { useBusinessRequests, useBusinessWriter, useBusinessState } from '../lib
 // at the top of the form it sat off screen below a long assignee list, and
 // `accessibilityLiveRegion` alone is Android-only, so VoiceOver heard nothing.
 
-import { useEffect, useMemo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useKeyboardRevealBlocks } from './keyboardRevealBlocks';
 import { Text, TextInput } from './Text';
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
 import { type ConnectedLanguage, connectedTaskEditorCopy } from '../lib/connectedWorkflowsCopy';
+import { searchFinds } from '../../../../src/lib/nameSearch.js';
 import {
+  TaskEditError,
   type EditableTask,
   type TaskAssignee,
   TASK_TITLE_MAX,
@@ -32,6 +44,7 @@ import {
   taskEditFailure,
 } from '../services/taskEditing';
 import { useTheme } from '../theme/ThemeProvider';
+import { useMemberChapterLabel } from '../services/memberSwitches';
 import { minimumTouchTarget, spacing } from '../theme/tokens';
 import { typeface } from '../theme/typeface';
 
@@ -40,31 +53,106 @@ import { typeface } from '../theme/typeface';
 const PEOPLE_SHOWN = 20;
 
 type Props = {
-  taskId: string;
   language: ConnectedLanguage;
   /** Why the form opened (created here, or Chapter work could not open it). */
   intro?: string;
   /** Present only when Chapter work can open this task for the worn role. */
   onOpenInWork?: () => void;
   onSaved?: (task: EditableTask) => void;
+  /**
+   * Told as soon as the server accepts a save, even when this form has
+   * closed since (#13692, ledger 1484 (c)): the host guards it with its own
+   * account and thread scope, so it never reaches another person or thread.
+   * onSaved stays under this form's own lifetime for its own screen.
+   */
+  onWritten?: (task: EditableTask) => void;
+  /** The form sits directly on a Screen's page (the New task form in Tasks):
+   *  its due date lifts the buttons under it above the keyboard (#11056).
+   *  Left off inside the record-actions sheet, which scrolls on its own and
+   *  must not scroll the page behind it (#11076). */
+  liftAboveKeyboard?: boolean;
+  taskId: string;
 };
 
-export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onSaved }: Props) {
+type TaskEditorDraft = { title: string; assigneeId: string | null; due: string };
+const connectedTaskEditorSurface = defineRetainedSurface<Held<TaskEditorDraft>>('connected-task-editor');
+const unansweredEditSurface = defineRetainedSurface<readonly UnansweredSend<TaskEditorDraft>[]>('connected-task-editor-unanswered');
+
+export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onSaved, onWritten, liftAboveKeyboard = false }: Props) {
+  const app = useApp();
   const writer = useBusinessWriter();
   const requests = useBusinessRequests(writer, taskId);
   const theme = useTheme();
   const copy = connectedTaskEditorCopy[language];
-  const [task, setTask] = useBusinessDraftState<EditableTask | null>(null, taskId);
-  const [people, setPeople] = useBusinessDraftState<TaskAssignee[]>([], taskId);
-  const [title, setTitle] = useBusinessDraftState('', taskId);
-  const [assigneeId, setAssigneeId] = useBusinessDraftState<string | null>(null, taskId);
-  const [due, setDue] = useBusinessDraftState('', taskId);
-  const [query, setQuery] = useBusinessDraftState('', taskId);
+  const chapterTerm = useMemberChapterLabel(true);
+  const chapterCopy = (text: string): string => nativeChapterText(text, chapterTerm, language);
+  const t = nativeUiText(language);
+  const formTitle = copy.form;
+  const scope = taskId;
+  const [task, setTaskState] = useBusinessDraftState<EditableTask | null>(null, scope);
+  const [people, setPeople] = useBusinessDraftState<TaskAssignee[] | null>(null, scope);
+  const chapterID = app.chapterMemberships?.find((entry) => entry.selected)?.chapterID ?? app.dashboard?.member.chapterID ?? null;
+  const taskItem = JSON.stringify([chapterID, app.sampleHat ?? app.chosenStaffRole ?? null, taskId]);
+  const emptyTaskDraft = useMemo<TaskEditorDraft>(() => ({
+    title: task?.title ?? '',
+    assigneeId: task?.assigneeId ?? null,
+    due: task?.dueDate ?? '',
+  }), [task?.title, task?.assigneeId, task?.dueDate]);
+  const taskDraft = useRebasedRetainedDraft({
+    surface: connectedTaskEditorSurface,
+    item: taskItem,
+    saved: emptyTaskDraft,
+    fresh: task !== null,
+    scope: 'organization',
+  });
+  const sendTyped = useSentWords(useRetainedDraftKey(app, connectedTaskEditorSurface, taskItem, 'organization'), { settleOnKeyChange: false });
+  // Record 17130: an edit that was never answered, after the form was left.
+  const edits = useUnansweredSends(unansweredEditSurface, taskItem, 'organization');
+  const lostEdit = edits.unanswered[0] ?? null;
+  const isLostEdit = (now: TaskEditorDraft) => lostEdit !== null && now.title.trim() === lostEdit.sent.title.trim()
+    && now.assigneeId === lostEdit.sent.assigneeId && now.due.trim() === lostEdit.sent.due.trim();
+  const editLanded = task !== null && isLostEdit(emptyTaskDraft);
+  const forgetEdit = edits.forget;
+  useEffect(() => { if (editLanded && lostEdit) forgetEdit(lostEdit.id); });
+  const sendWords = <R,>(work: () => Promise<R>) => {
+    const error = (failure: unknown) => failure instanceof TaskEditError && failure.reason !== 'failed';
+    return edits.during(edits.entryFor(taskDraft.value, lostEdit), () => sendTyped(work, { error }), { error }, lostEdit);
+  };
+  const justSaved = useRef<EditableTask | null>(null);
+  const setTask = useCallback((next: EditableTask | null) => {
+    if (next && task) {
+      justSaved.current = next;
+      taskDraft.discard();
+    }
+    setTaskState(next);
+  }, [task, taskDraft, setTaskState]);
+  const title = taskDraft.value.title;
+  const assigneeId = taskDraft.value.assigneeId;
+  const due = taskDraft.value.due;
+  const setTitle = useCallback((next: string) => {
+    if (justSaved.current && next === justSaved.current.title) return;
+    justSaved.current = null;
+    taskDraft.set({ title: next });
+  }, [taskDraft]);
+  const setAssigneeId = useCallback((next: string | null) => {
+    if (justSaved.current && next === justSaved.current.assigneeId) return;
+    justSaved.current = null;
+    taskDraft.set({ assigneeId: next });
+  }, [taskDraft]);
+  const setDue = useCallback((next: string) => {
+    if (justSaved.current && next === (justSaved.current.dueDate ?? '')) {
+      justSaved.current = null;
+      return;
+    }
+    justSaved.current = null;
+    taskDraft.set({ due: next });
+  }, [taskDraft]);
+  const [query, setQuery] = useBusinessDraftState('', scope);
   const [busy, setBusy] = useBusinessState(true);
   const [operate] = useBusinessOperation<typeof busy>(setBusy, false);
-  const [error, setError] = useBusinessDraftState('', taskId);
-  const [notice, setNotice] = useBusinessDraftState('', taskId);
-  const [revision, setRevision] = useBusinessDraftState(0, taskId);
+  const [error, setError] = useBusinessDraftState('', scope);
+  const [notice, setNotice] = useBusinessDraftState('', scope);
+  const [revision, setRevision] = useBusinessDraftState(0, scope);
   const announce = useAccessibilityAnnouncementQueue(`connected-task:${taskId}`);
 
   useEffect(() => {
@@ -72,21 +160,21 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
     setBusy(true); setError(''); setNotice('');
     void Promise.all([loadEditableTask(taskId), loadTaskAssignees()]).then(([loaded, roster]) => {
       if (!current) return;
-      setTask(loaded); setPeople(roster);
-      setTitle(loaded.title); setAssigneeId(loaded.assigneeId); setDue(loaded.dueDate ?? '');
+      justSaved.current = null;
+      setTaskState(loaded); setPeople(roster);
     }).catch((failure: unknown) => {
       if (!current) return;
-      setTask(null);
+      setTaskState(null);
       setError(copy.failures[taskEditFailure(failure)]);
     }).finally(() => { if (current) setBusy(false); });
     return () => { current = false; };
-  }, [taskId, requests, revision, copy, setBusy, setError, setNotice, setTask, setPeople, setTitle, setAssigneeId, setDue]);
+  }, [taskId, writer, requests, revision, copy, setBusy, setError, setNotice, setTaskState, setPeople]);
 
   const { shown, hiddenPeople } = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    const matches = needle ? people.filter((person) => person.label.toLocaleLowerCase().includes(needle)) : people;
+    const roster = people ?? [];
+    const matches = roster.filter((person) => searchFinds(query, person.label));
     const first = matches.slice(0, PEOPLE_SHOWN);
-    const chosen = people.find((person) => person.id === assigneeId);
+    const chosen = roster.find((person) => person.id === assigneeId);
     return { shown: chosen && !first.includes(chosen) ? [chosen, ...first] : first, hiddenPeople: matches.length > PEOPLE_SHOWN };
   }, [people, query, assigneeId]);
 
@@ -95,6 +183,8 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
   const dueOk = dueText === '' || isTaskDate(dueText);
   const saveBlock = !titleOk ? copy.titleInvalid : !dueOk ? copy.dueDateInvalid : undefined;
   const saveFill = saveBlock ? theme.muted : theme.primary;
+  const ready = task !== null;
+  const wait = t('Wait for the current action to finish.');
 
   const save = async () => {
     await operate(true, async () => {
@@ -102,7 +192,8 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
     const current = requests.capture().isCurrent;
      setError(''); setNotice('');
     try {
-      const saved = await saveTaskEdits(writer, task, { title, assigneeId, dueDate: dueText || null });
+      const saved = await sendWords(() => saveTaskEdits(writer, task, { title, assigneeId, dueDate: dueText || null }));
+      onWritten?.(saved);
       setTask(saved); setTitle(saved.title); setAssigneeId(saved.assigneeId); setDue(saved.dueDate ?? '');
       setNotice(copy.saved);
       if (await writer.isCurrent() && current()) announce(copy.saved);
@@ -124,20 +215,26 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
   // region as well made Android speak it twice. A load failure has no
   // announcement, so its polite live region stays.
   const failure = error ? (
-    <View accessibilityRole="alert" accessibilityLiveRegion={task ? 'none' : 'polite'} style={styles.root}>
+    <View accessibilityRole="alert" accessibilityLiveRegion={ready ? 'none' : 'polite'} style={styles.root}>
       <Text style={{ color: theme.destructive }}>{error}</Text>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => setRevision((value) => value + 1)} style={[styles.button, { borderColor: theme.border }]}>
+      <ReasonedPressable accessibilityRole="button" disabledReason={wait} disabled={busy} onPress={() => setRevision((value) => value + 1)} style={[styles.button, { borderColor: theme.border }]}>
         <Text style={{ color: theme.primary }}>{copy.reload}</Text>
-      </Pressable>
+      </ReasonedPressable>
     </View>
   ) : null;
+  const revealBlock = useKeyboardRevealBlocks()('due');
+  const dueReveal = liftAboveKeyboard ? revealBlock : null;
   return (
-    <View accessibilityRole="none" accessibilityLabel={copy.form} style={styles.root}>
-      <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>{copy.form}</Text>
-      {intro ? <Text style={{ color: theme.mutedForeground }}>{intro}</Text> : null}
-      {!task ? failure : null}
-      {!task ? (busy ? <Text style={{ color: theme.mutedForeground }}>{copy.loading}</Text> : null) : (
+    <View accessibilityRole="none" accessibilityLabel={formTitle} style={styles.root}>
+      <Text accessibilityRole="header" style={[styles.heading, { color: theme.foreground }]}>{formTitle}</Text>
+      {intro ? <Text style={{ color: theme.mutedForeground }}>{chapterCopy(intro)}</Text> : null}
+      {!ready ? failure : null}
+      {!ready ? (busy ? <Text style={{ color: theme.mutedForeground }}>{copy.loading}</Text> : null)
+        : !taskDraft.shown ? <SavedWorkWaiting failure={taskDraft.readFailure} line={t('Checking your current access…')} /> : (
         <>
+          {lostEdit && !busy && !error && !editLanded ? <UnansweredWords entry={lostEdit}
+            line={t('We couldn’t confirm your last change to this task, and the task does not show it: “{title}”.', { title: lostEdit.sent.title })}
+            onPutBack={isLostEdit(taskDraft.value) ? undefined : () => taskDraft.set(lostEdit.sent)} onDiscard={() => edits.forget(lostEdit.id)} /> : null}
           <Text style={[styles.label, { color: theme.mutedForeground }]}>{copy.title}</Text>
           <TextInput
             keyboardAppearance={theme.appearance}
@@ -157,7 +254,7 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
             selectionColor={theme.primary}
             accessibilityLabel={copy.findPerson}
             placeholder={copy.findPerson}
-            placeholderTextColor={theme.mutedForeground}
+            placeholderTextColor={theme.quietForeground}
             value={query}
             onChangeText={setQuery}
             editable={!busy}
@@ -168,19 +265,19 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
             {[{ id: '', label: copy.unassigned }, ...shown].map((person) => {
               const selected = (assigneeId ?? '') === person.id;
               return (
-                <Pressable
+                <ReasonedPressable
                   key={person.id || 'nobody'}
                   accessibilityRole="radio"
                   accessibilityLabel={person.label}
                   accessibilityState={{ selected, disabled: busy }}
-                  disabled={busy}
+                  disabledReason={wait} disabled={busy}
                   onPress={() => setAssigneeId(person.id || null)}
                   style={styles.personRow}
                 >
                   <Text style={{ color: selected ? theme.primary : theme.foreground }}>
                     {selected ? '✓ ' : '○ '}{person.label}
                   </Text>
-                </Pressable>
+                </ReasonedPressable>
               );
             })}
             {shown.length === 0 && query.trim() ? <Text style={{ color: theme.mutedForeground }}>{copy.noPeople}</Text> : null}
@@ -188,12 +285,16 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
           </View>
 
           <Text style={[styles.label, { color: theme.mutedForeground }]}>{copy.dueDate}</Text>
+          {/* The last field lifts the form's outcome and its buttons with it
+              above the keyboard: iOS lifts only the focused field (#11056). */}
+          <View {...dueReveal?.block} style={styles.block}>
           <TextInput
+            {...dueReveal?.field}
             keyboardAppearance={theme.appearance}
             selectionColor={theme.primary}
             accessibilityLabel={copy.dueDate}
             placeholder="2026-12-01"
-            placeholderTextColor={theme.mutedForeground}
+            placeholderTextColor={theme.quietForeground}
             value={due}
             onChangeText={setDue}
             editable={!busy}
@@ -207,21 +308,22 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
           {notice ? <Text accessibilityRole="text" style={{ color: theme.primary }}>{notice === BUSINESS_SAVED_STALE ? nativeUiText(language)(BUSINESS_SAVED_STALE) : notice}</Text> : null}
           {failure}
           <View style={styles.actions}>
-            <Pressable
+            <ReasonedPressable
               accessibilityRole="button"
-              accessibilityHint={busy ? undefined : saveBlock}
+              reasonShown={!busy && Boolean(saveBlock)}
               accessibilityState={{ busy }}
-              disabled={busy || Boolean(saveBlock)}
+              disabledReason={busy ? wait : saveBlock ?? wait} disabled={busy || Boolean(saveBlock)}
               onPress={() => { void save(); }}
               style={[styles.button, { backgroundColor: saveFill, borderColor: saveFill }]}
             >
               <Text style={{ color: saveBlock ? theme.mutedForeground : theme.primaryForeground }}>{copy.save}</Text>
-            </Pressable>
+            </ReasonedPressable>
             {onOpenInWork ? (
-              <Pressable accessibilityRole="button" disabled={busy} onPress={onOpenInWork} style={[styles.button, { borderColor: theme.border }]}>
-                <Text style={{ color: theme.primary }}>{copy.openInWork}</Text>
-              </Pressable>
+              <ReasonedPressable accessibilityRole="button" disabledReason={wait} disabled={busy} onPress={onOpenInWork} style={[styles.button, { borderColor: theme.border }]}>
+                <Text style={{ color: theme.primary }}>{chapterCopy(copy.openInWork)}</Text>
+              </ReasonedPressable>
             ) : null}
+          </View>
           </View>
         </>
       )}
@@ -231,6 +333,7 @@ export function ConnectedTaskEditor({ taskId, language, intro, onOpenInWork, onS
 
 const styles = StyleSheet.create({
   root: { gap: spacing.sm, marginTop: spacing.md },
+  block: { gap: spacing.sm },
   heading: { fontSize: 16, lineHeight: 22, ...typeface.heading },
   label: { fontSize: 13, lineHeight: 18, ...typeface.controlStrong },
   input: { minHeight: minimumTouchTarget, paddingHorizontal: spacing.sm, borderWidth: 1, borderRadius: 12 },

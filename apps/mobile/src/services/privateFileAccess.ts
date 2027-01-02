@@ -1,7 +1,10 @@
+import type { RecoveryRequestObserver } from './signOutFailure';
 import type { MobileSessionWriter } from './supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { accessDoubted } from '../lib/accessDoubt';
 import { mobileConfig } from '../lib/config';
+import { duringSessionRead } from './authFetch';
 import { trustedPortalForBackend, type MobileConfig } from '../lib/configPolicy';
 
 // Native twin of src/lib/privateFileAccess.js. Same two operations, same
@@ -21,10 +24,11 @@ import { trustedPortalForBackend, type MobileConfig } from '../lib/configPolicy'
 // directory — canonicalized against the actual cache root, not matched by
 // name anywhere in the URI.
 
-export type PrivateFileKind = 'case' | 'task' | 'form' | 'knowledge';
+export type PrivateFileKind = 'case' | 'evidence_log' | 'task' | 'form' | 'knowledge';
 
 export type PrivateFileErrorCode =
   | 'rejected'
+  | 'expired'
   | 'busy'
   | 'rate-limited'
   | 'unavailable'
@@ -39,7 +43,7 @@ export type PrivateFileErrorCode =
   | 'not-authorized'
   | 'invalid';
 
-const PRIVATE_FILE_KINDS = new Set<string>(['case', 'task', 'form', 'knowledge']);
+const PRIVATE_FILE_KINDS = new Set<string>(['case', 'evidence_log', 'task', 'form', 'knowledge']);
 const PRIVATE_FILE_BUCKETS = new Set<string>([
   'case-files',
   'chapter-task-files',
@@ -95,6 +99,7 @@ const MESSAGE_BY_CODE: Record<PrivateFileErrorCode, string> = {
   'not-authorized': 'You are not able to check this file.',
   'reauth-required': 'Verify it is you before this file can be checked.',
   rejected: 'This file was rejected by the safety check.',
+  expired: 'This upload expired; upload the file again.',
   busy: 'This file is already being checked.',
   'rate-limited': 'Too many file checks. Try again later.',
   unavailable: 'The file check could not be completed. Try again.',
@@ -175,12 +180,14 @@ async function inspectOnce(
   fileID: string,
   signal?: AbortSignal,
   writer?: MobileSessionWriter,
+  onRequest?: RecoveryRequestObserver,
 ): Promise<{ fileID: string; status: 'clean' }> {
   const origin = privateFileApiOrigin();
   if (!writer) throw new PrivateFileError('reauth-required');
-  const token = (await writer.session()).access_token;
+  const token = (await duringSessionRead(onRequest, () => writer.session())).access_token;
   let response: Response;
   try {
+    onRequest?.('waiting');
     response = await fetch(`${origin}${ENDPOINT_PATH}`, {
       method: 'POST',
       // No Origin, cookie or Sec-Fetch header: the shared mutation boundary
@@ -190,13 +197,16 @@ async function inspectOnce(
       signal,
     });
   } catch {
+    // Also during the pause before the next try: the server still owes an answer (#16989).
+    onRequest?.('no-answer');
     // The request carried the bearer, so the thrown error — abort, TLS or
     // transport — is never re-surfaced or logged.
     throw new PrivateFileError('unavailable');
   }
-  let payload: { fileId?: unknown; status?: unknown } | null = null;
+  onRequest?.('local');
+  let payload: { fileId?: unknown; status?: unknown; error?: unknown } | null = null;
   try {
-    payload = await response.json() as { fileId?: unknown; status?: unknown };
+    payload = await response.json() as { fileId?: unknown; status?: unknown; error?: unknown };
   } catch {
     payload = null;
   }
@@ -208,6 +218,9 @@ async function inspectOnce(
     }
     throw new PrivateFileError('unavailable');
   }
+  if (response.status === 410 && payload?.error === 'private-upload-expired') throw new PrivateFileError('expired');
+  // The refusal says nothing more, not even whether the case is still theirs: the case page asks that.
+  if (kind === 'case' && response.status === 403 && payload?.error === 'not-authorized') accessDoubted();
   throw new PrivateFileError(CODE_BY_STATUS[response.status] ?? 'unavailable', {
     retryAfterMs: retryAfterMs(response),
   });
@@ -224,7 +237,7 @@ export async function requestPrivateFileInspection(
   client: SupabaseClient,
   kind: PrivateFileKind,
   fileID: string,
-  options: { writer?: MobileSessionWriter; attempts?: number; signal?: AbortSignal; busyDeadlineMs?: number } = {},
+  options: { writer?: MobileSessionWriter; attempts?: number; signal?: AbortSignal; busyDeadlineMs?: number; retryUnavailable?: boolean; onRequest?: RecoveryRequestObserver } = {},
 ): Promise<{ fileID: string; status: 'clean' }> {
   if (!PRIVATE_FILE_KINDS.has(kind) || typeof fileID !== 'string' || !UUID_PATTERN.test(fileID)) {
     throw new PrivateFileError('invalid');
@@ -242,7 +255,7 @@ export async function requestPrivateFileInspection(
   let lastError: PrivateFileError | null = null;
   for (;;) {
     try {
-      return await inspectOnce(client, kind, fileID, options.signal, options.writer);
+      return await inspectOnce(client, kind, fileID, options.signal, options.writer, options.onRequest);
     } catch (error) {
       // Only a lease held by another caller and a server that could not answer
       // can change on a retry. A rejection is about these bytes and a quota
@@ -260,7 +273,9 @@ export async function requestPrivateFileInspection(
       continue;
     }
     spent += 1;
-    if (spent >= total) throw lastError;
+    // An unavailable reply may already have cost quota. A manual re-check
+    // can poll a free busy reply, but must return this error to the caller.
+    if (options.retryUnavailable === false || spent >= total) throw lastError;
     const planned = BACKOFF_MS[spent - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1] ?? 0;
     await sleep(Math.max(planned, lastError.retryAfterMs ?? 0), options.signal);
   }
@@ -345,13 +360,15 @@ async function attachmentCacheRoot(): Promise<string | null> {
  * application must never land somewhere the cache purge does not sweep.
  *
  * Nothing this function throws contains the access token, the URL or the
- * object name.
+ * object name. The request has no time limit of its own: `signal` ends it, and
+ * nothing is written once it was raised (#16924).
  */
 export async function downloadPrivateObjectToFile(
   _client: SupabaseClient,
   target: { bucketID: string; objectName: string },
   destinationURI: string,
   writer?: MobileSessionWriter,
+  signal?: AbortSignal,
 ): Promise<void> {
   const url = objectUrl(target?.bucketID, target?.objectName);
   // Canonicalize both sides and require a DIRECT child of the real cache root:
@@ -389,6 +406,7 @@ export async function downloadPrivateObjectToFile(
         apikey: mobileConfig.supabasePublishableKey,
         Authorization: `Bearer ${token}`,
       },
+      signal,
     });
   } catch {
     throw new PrivateFileError('unavailable');
@@ -412,6 +430,7 @@ export async function downloadPrivateObjectToFile(
     // and `write(content: string | Uint8Array, options?: FileWriteOptions)`
     // accepts the byte array directly (build/internal/NativeFileSystem.types.d.ts).
     const { File } = await import('expo-file-system');
+    if (signal?.aborted) throw new Error('stopped');
     const destination = new File(destinationURI);
     destination.create({ overwrite: true });
     destination.write(new Uint8Array(buffer));

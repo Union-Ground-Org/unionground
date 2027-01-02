@@ -105,7 +105,7 @@ describe("writing Spanish versions", () => {
     const source = readFileSync("src/App.jsx", "utf8");
     expect(source).toContain("const spanish = !archive && carriesSpanishEdit(fields);");
     expect(source).not.toContain("updateChapterSpaceSpanish");
-    expect(source).toContain("sendChapterThreadPost(sessionDataClient, threadId, body, mentionIds, bodyEs)");
+    expect(source).toContain("sendChapterThreadPost(sessionDataClient, threadId, body, mentionIds, bodyEs, rowId, session.user.id)");
   });
 });
 
@@ -134,6 +134,21 @@ describe("the hub in Spanish and English", () => {
     expect(screen.getByText(post.body)).toBeInTheDocument();
   });
 
+  it.each([
+    ["en", "New thread", "Space", "Night shift", "Title", "Create"],
+    ["es", "Nuevo hilo", "Espacio", "Turno de noche", "Título", "Crear"],
+  ])("shows the New thread space picker in %s and submits the original space ID", async (lang, open, field, name, title, submit) => {
+    const onCreateThread = vi.fn().mockResolvedValue({});
+    hub(lang, { onCreateThread });
+    fireEvent.click(screen.getByRole("button", { name: open }));
+    const dialog = within(screen.getByRole("dialog", { name: open }));
+    const picker = within(dialog.getByRole("combobox", { name: field }));
+    expect(picker.getByRole("option", { name })).toHaveValue("space-1");
+    fireEvent.change(dialog.getByRole("textbox", { name: title }), { target: { value: "Shift coverage" } });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    await waitFor(() => expect(onCreateThread).toHaveBeenCalledWith(expect.objectContaining({ spaceId: "space-1", title: "Shift coverage" }), expect.any(String)));
+  });
+
   it("sends a reply's Spanish version only while it is open, then clears it", async () => {
     const onSendPost = vi.fn().mockResolvedValue({ id: "post-2", body: "Yes", body_es: "Sí", created_at: "2026-10-30T13:00:00Z" });
     hub("en", { onSendPost });
@@ -149,7 +164,7 @@ describe("the hub in Spanish and English", () => {
     fireEvent.change(spanish, { target: { value: " Sí " } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Reply" }), { target: { value: "Yes" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Reply" }));
-    await waitFor(() => expect(onSendPost).toHaveBeenCalledWith("thread-1", "Yes", [], "Sí"));
+    await waitFor(() => expect(onSendPost).toHaveBeenCalledWith("thread-1", "Yes", [], "Sí", expect.any(String)));
     await waitFor(() => expect(within(dialog).queryByRole("textbox", { name: "Reply in Spanish" })).toBeNull());
     // Typed, then closed: nothing Spanish is sent.
     fireEvent.click(toggle);
@@ -157,7 +172,7 @@ describe("the hub in Spanish and English", () => {
     fireEvent.click(toggle);
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Reply" }), { target: { value: "Hello" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Reply" }));
-    await waitFor(() => expect(onSendPost).toHaveBeenLastCalledWith("thread-1", "Hello", [], null));
+    await waitFor(() => expect(onSendPost).toHaveBeenLastCalledWith("thread-1", "Hello", [], null, expect.any(String)));
   });
 
   it("lets staff edit a space's Spanish version and saves only a change", async () => {
@@ -174,11 +189,14 @@ describe("the hub in Spanish and English", () => {
 });
 
 describe("Your mentions in the reader's language", () => {
-  it.each([["es", "@here Reunión al mediodía", "Turno de noche"], ["en", "Meeting at noon", "Night shift"]])("shows the %s version of each hit", async (lang, body, spaceLabel) => {
+  it.each([
+    ["es", "@here Reunión al mediodía", "Turno de noche", "29 oct 2026, 10:30 p. m. EDT"],
+    ["en", "Meeting at noon", "Night shift", "Oct 29, 2026, 10:30 PM EDT"],
+  ])("shows the %s version and group timestamp of each hit", async (lang, body, spaceLabel, timestamp) => {
     const hit = { postId: "p", threadId: "t", spaceId: "s", threadTitle: "Holdover rest", spaceName: "Night shift", spaceNameEs: "Turno de noche",
-      body: "Meeting at noon", bodyEs: "@here Reunión al mediodía", authorName: "Ana", authorInitials: "A", createdAt: "2026-10-30T12:00:00Z", reason: "here" };
+      body: "Meeting at noon", bodyEs: "@here Reunión al mediodía", authorName: "Ana", authorInitials: "A", createdAt: "2026-10-30T02:30:00Z", reason: "here" };
     render(<LanguageProvider lang={lang}><MentionSearchPanel t={(key, vars) => translate(lang, key, vars)} lang={lang} api={{ searchMentions: vi.fn().mockResolvedValue([hit]) }} onOpenPost={vi.fn()} /></LanguageProvider>);
     expect(await screen.findByText(body)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(spaceLabel))).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(spaceLabel))).toHaveTextContent(timestamp);
   });
 });

@@ -2,11 +2,10 @@ import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { json, methodGuard, requireEnv, supabaseRpc } from "./_lib/http.js";
 import { runVerifiedServerLegalOperation } from "./_lib/legalReleaseGate.js";
 import {
-  INVITE_REQUEST_STORE_PATH, inviteRequestFields, scheduleInviteRequestEmail, sendInviteRequestEmail,
+  INVITE_REQUEST_STORE_PATH, inviteRequestAnswerFloorMs, inviteRequestFields, scheduleInviteRequestEmail,
 } from "./_lib/inviteRequest.js";
 import { publicInterestEmailScope, publicInterestScope } from "./_lib/publicInterest.js";
 import { publicContact } from "../src/lib/publicContact.js";
-import { requestNetworkBucket } from "./_lib/networkAddress.js";
 
 function safeParse(value) {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
@@ -18,27 +17,12 @@ function safeParse(value) {
   }
 }
 
-class LimiterUnavailable extends Error {}
-
-// One charge against the database limiter (20261125120200): 10 requests per
-// network per hour, 3 per requester address per day. A missing function or an
-// unreachable database fails closed, so the form never mails unthrottled.
-async function consume(config, scope, key) {
-  let allowed;
-  try {
-    allowed = await supabaseRpc(config.supabaseUrl, config.serviceKey, config.serviceKey,
-      "consume_invite_request_attempt", { p_scope: scope, p_key: key });
-  } catch {
-    throw new LimiterUnavailable();
-  }
-  if (typeof allowed !== "boolean") throw new LimiterUnavailable();
-  return allowed;
-}
-
 function reply(response, status, payload) {
   response.setHeader("Referrer-Policy", "no-referrer");
   return json(response, status, payload);
 }
+
+const DELIVERY_UNCONFIRMED = { outcome: "unconfirmed" };
 
 function exactOrigin(value) {
   try {
@@ -49,8 +33,8 @@ function exactOrigin(value) {
 }
 
 // The store runs only on the INVITE_REQUEST_STORE_PATH legal path, with the
-// server key and the landing form's rate secret; otherwise the route keeps its
-// email-only behaviour.
+// server key and the landing form's rate secret. Those two also carry the
+// limits every support email passes, so without them nothing is sent.
 
 function storeConfig(backend) {
   const config = {
@@ -69,11 +53,14 @@ function storeConfig(backend) {
 // emailed to the support mailbox with the requester as Reply-To. Nothing is
 // sent to the requester's address. The browser gets the same accepted answer
 // whether or not a row was stored. Until the privacy release that discloses
-// the store is live, or when the database cannot take the request, the email
-// alone carries it, as before November 18, 2026.
-// Union Ground publishes no support mailbox yet (src/lib/publicContact.js), so
-// the route answers request-unavailable until one exists. Every request that
-// would send is charged against a per-network and a per-address limit first.
+// the store is live, the email alone carries it, as before November 18, 2026,
+// after public.consume_invite_request_email_limit: the same network window and
+// per-address cap, and a total for the route (#9538). When the store or that
+// check cannot run, nothing is sent and the visitor is told to try later.
+// A full network window or route total gives the same refusal for every
+// address. Send and quiet both charge those shared counters and return the
+// same neutral answer after the response floor. Provider work runs outside
+// the response so neither its result nor its latency reveals an address cap.
 export default async function handler(request, response) {
   if (methodGuard(request, ["POST"], () => reply(response, 405, { error: "method-not-allowed" }))) return;
 
@@ -97,51 +84,63 @@ export default async function handler(request, response) {
 
   const body = safeParse(request.body);
   // Honeypot: a filled hidden field gets the ordinary answer and sends nothing.
-  if (body && String(body.website || "").trim()) return reply(response, 202, { accepted: true });
+  if (body && String(body.website || "").trim()) return reply(response, 202, DELIVERY_UNCONFIRMED);
   const fields = body && inviteRequestFields(body);
   if (!fields) return reply(response, 400, { error: "invalid-request" });
   const mail = { resendKey: config.resendKey, from: config.from, to: support.email, request: fields };
 
   const store = storeConfig(backend);
   const scopeHash = store && publicInterestScope(request, store.rateKey);
-  if (store && scopeHash) {
-    let result = null;
-    try {
-      const gate = await runVerifiedServerLegalOperation(store, INVITE_REQUEST_STORE_PATH, () => supabaseRpc(store.supabaseUrl, store.serviceKey, store.serviceKey, "submit_invite_request", {
-        p_email: fields.email,
-        p_name: fields.name,
-        p_organization_name: fields.organization,
-        p_note: fields.note,
-        p_locale: fields.locale,
-        p_website: "",
-        p_scope_hash: scopeHash,
-        p_email_scope_hash: publicInterestEmailScope(fields.email, "request_invite", store.rateKey),
-      }));
-      if (gate.ran) result = await gate.result;
-    } catch { /* swallow-ok: the email below carries the request */ }
-    if (result?.accepted === true) {
-      // notify is false once the address has had three support emails today;
-      // the correction itself is already stored and shows in the queue.
-      if (result.stored === true && result.notify === true) scheduleInviteRequestEmail(mail);
-      return reply(response, 202, { accepted: true });
-    }
-  }
-
+  if (!store || !scopeHash) return reply(response, 503, { error: "request-unavailable" });
+  const emailScopeHash = publicInterestEmailScope(fields.email, "request_invite", store.rateKey);
+  let held = false;
+  let result = null;
   try {
-    // The network bucket first: a network already over its budget does not
-    // also charge the address it names.
-    if (!await consume(config, "network", requestNetworkBucket(request) || "unknown")) {
-      return reply(response, 429, { error: "try-later" });
-    }
-    if (!await consume(config, "email", fields.email)) return reply(response, 429, { error: "try-later" });
-  } catch {
-    return reply(response, 503, { error: "request-unavailable" });
+    const gate = await runVerifiedServerLegalOperation(store, INVITE_REQUEST_STORE_PATH, () => supabaseRpc(store.supabaseUrl, store.serviceKey, store.serviceKey, "submit_invite_request", {
+      p_email: fields.email,
+      p_name: fields.name,
+      p_organization_name: fields.organization,
+      p_note: fields.note,
+      p_locale: fields.locale,
+      p_website: "",
+      p_scope_hash: scopeHash,
+      p_email_scope_hash: emailScopeHash,
+    }));
+    if (gate.ran) result = await gate.result;
+    else held = true;
+  } catch { /* swallow-ok: a store that ran and failed is refused below */ }
+  if (result?.accepted === true) {
+    // notify is false once the address has had three support emails today;
+    // the correction itself is already stored and shows in the queue.
+    if (result.stored === true && result.notify === true) scheduleInviteRequestEmail(mail);
+    return reply(response, 202, { accepted: true });
   }
+  if (!held) return reply(response, 503, { error: "request-unavailable" });
 
-  let sent = false;
+  // A limiter that cannot answer refuses rather than sending unlimited mail.
+  let limit = null;
   try {
-    sent = await sendInviteRequestEmail(mail);
-  } catch { /* answered below */ }
-  if (!sent) return reply(response, 502, { error: "delivery-unavailable" });
-  return reply(response, 202, { accepted: true });
+    limit = await supabaseRpc(store.supabaseUrl, store.serviceKey, store.serviceKey, "consume_invite_request_email_limit", {
+      p_scope_hash: scopeHash,
+      p_email_scope_hash: emailScopeHash,
+    });
+  } catch { /* swallow-ok: no verdict is refused below */ }
+  const verdict = limit?.verdict;
+  if (verdict === "limited") return reply(response, 429, { error: "rate-limited" });
+  if (verdict !== "send" && verdict !== "quiet") return reply(response, 503, { error: "request-unavailable" });
+
+  const floor = new Promise((resolve) => { setTimeout(resolve, inviteRequestAnswerFloorMs()); });
+  if (verdict === "send") {
+    scheduleInviteRequestEmail({
+      ...mail,
+      // A definite refusal releases the slot in the charged window. A
+      // transport error leaves it spent because the email may have gone out.
+      onRefusal: () => supabaseRpc(store.supabaseUrl, store.serviceKey, store.serviceKey, "release_invite_request_email_limit", {
+        p_email_scope_hash: emailScopeHash,
+        p_window_started_at: limit.window,
+      }),
+    });
+  }
+  await floor;
+  return reply(response, 202, DELIVERY_UNCONFIRMED);
 }

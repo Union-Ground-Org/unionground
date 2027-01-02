@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { nextEasternMidnight } from "./easternCalendar.js";
+import { groupTimeZone, nextZoneMidnight } from "./zoneTime.js";
 
 // Refresh date-based UI at the viewer's next midnight, including 23/25-hour
 // DST days. Focus/visibility also catch up after sleep or a clock change.
@@ -36,4 +37,11 @@ function useCalendarDay(nextMidnight) {
 
 export function useEasternCalendarDay() {
   return useCalendarDay(nextEasternMidnight);
+}
+
+// Refresh date-based UI at the next midnight in a specific group/case IANA time zone.
+export function useZoneCalendarDay(timeZone) {
+  const zone = groupTimeZone(timeZone);
+  const nextMidnight = useCallback((now) => nextZoneMidnight(now, zone), [zone]);
+  return useCalendarDay(nextMidnight);
 }

@@ -16,6 +16,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extractText } from "unpdf";
+import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
+
+// The first fixture visit can spend most of the normal test budget compiling
+// modules under coverage load. Wait for the rendered control before measuring.
+const chartBootTimeout = runnerTimeout(45_000);
 
 const fixtureSource = `
 import React from "react";
@@ -83,8 +88,27 @@ beforeAll(async () => {
     }],
   });
   await server.listen();
+  // #14774 (#8477 pattern): listen() makes HTTP ready, not the fixture. The
+  // first page visit, the Letter PDF test, otherwise compiles the fixture's
+  // whole module graph (OrgStructureView, i18n, styles) on this fresh cache,
+  // and under runner load that outlasted its wait for "Print chart". Have
+  // Vite transform the fixture and its static imports here and wait until
+  // those requests are done, so every test starts on a ready fixture.
+  await server.warmupRequest("/__org-chart-reflow-fixture.jsx");
+  await server.waitForRequestsIdle();
   origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = await chromium.launch({ headless: true });
+  // #15030: Vite's dependency optimizer scans and bundles on the first page
+  // request and holds module requests until it is done; under four loaded root
+  // shards that outlasted the first test's 30 s wait for "Print chart"
+  // ("[optimizer] scanning dependencies..." in the failing shard logs, Dec 20,
+  // 2026). Make that first request here, in the hook's runner-scaled budget,
+  // so every test starts on a fixture the browser has already loaded.
+  const warm = await browser.newPage();
+  try {
+    await warm.goto(`${origin}/__org-chart-reflow?print=1&short=1`, { waitUntil: "commit", timeout: chartBootTimeout });
+    await warm.getByRole("button", { name: "Print chart" }).waitFor({ timeout: chartBootTimeout });
+  } finally { await warm.close(); }
 }, BROWSER_HOOK_TIMEOUT);
 afterAll(async () => {
   await browser?.close();
@@ -114,9 +138,12 @@ it.each(["en", "es"])("prints only the complete outline in Letter PDFs (%s)", as
   for (const short of [true, false]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
-      await page.goto(`${origin}/__org-chart-reflow?print=1&lang=${lang}${short ? "&short=1" : ""}`);
+      // The file's first page visit: boot it within the same runner-scaled
+      // budget as the reflow tests, not Playwright's 30 s defaults (it timed
+      // out on "Print chart" in 2 of 3 loaded Spark runs, Dec 20, 2026).
+      await page.goto(`${origin}/__org-chart-reflow?print=1&lang=${lang}${short ? "&short=1" : ""}`, { waitUntil: "commit", timeout: chartBootTimeout });
       const print = page.getByRole("button", { name: lang === "en" ? "Print chart" : "Imprimir organigrama" });
-      await print.waitFor();
+      await print.waitFor({ timeout: chartBootTimeout });
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => { window.print = () => { window.__chartPrinted = true; }; });
       // Reach Print from its next action using the keyboard, retaining visible focus.
@@ -150,14 +177,15 @@ it.each(["en", "es"])("prints only the complete outline in Letter PDFs (%s)", as
       for (const label of labels) expect(content.replaceAll(/\s+/g, " ")).toContain(label);
     } finally { await page.close(); }
   }
-}, BROWSER_HOOK_TIMEOUT);
+  // Two page boots (each up to chartBootTimeout) and two PDFs.
+}, runnerTimeout(120_000));
 
 for (const theme of ["union-ground"]) {
   it.each([320, 1440])(`reflows the chart outline without page scroll at %ipx in ${theme}`, async (width) => {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     await page.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-    await page.goto(`${origin}/__org-chart-reflow?theme=${theme}`);
-    await page.getByRole("button", { name: "Expand all" }).waitFor();
+    await page.goto(`${origin}/__org-chart-reflow?theme=${theme}`, { waitUntil: "commit", timeout: chartBootTimeout });
+    await page.getByRole("button", { name: "Expand all" }).waitFor({ timeout: chartBootTimeout });
     await page.evaluate(() => document.fonts.ready);
 
     const initial = await page.evaluate(layout);
@@ -187,5 +215,5 @@ for (const theme of ["union-ground"]) {
       await page.screenshot({ path: join(process.env.ORG_CHART_SCREENSHOT_DIR, `org-chart-${theme}-${width}.png`), fullPage: width < 1440 });
     }
     await page.close();
-  });
+  }, runnerTimeout(60_000));
 }

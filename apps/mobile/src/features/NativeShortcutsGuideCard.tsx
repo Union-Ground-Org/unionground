@@ -5,8 +5,10 @@ import { Text } from '../components/Text';
 
 import { Body } from '../components/ui';
 import { nativeShortcutGuideCopy } from '../lib/nativeShortcutGuide';
+import { usePhoneFeatureReleased } from '../services/phoneFeatureRelease';
 import { useTheme } from '../theme/ThemeProvider';
-import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
+import { button } from '../theme/buttonSystem';
+import { spacing } from '../theme/tokens';
 
 import { typeface } from '../theme/typeface';
 // REQ-UG-APP-SHORTCUTS-SIRI-PHRASES-20261029: the Account entry that
@@ -17,7 +19,9 @@ export function NativeShortcutsGuideCard() {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const copy = nativeShortcutGuideCopy(Platform.OS);
-  if (!copy) return null;
+  // #12991: held until the widgets and shortcuts are released.
+  const released = usePhoneFeatureReleased('phone_widgets_and_shortcuts');
+  if (!copy || !released) return null;
 
   return (
     <View style={[styles.container, { borderColor: theme.border }]}>
@@ -32,9 +36,9 @@ export function NativeShortcutsGuideCard() {
           accessibilityLabel={expanded ? `Hide ${copy.title.toLowerCase()} guide` : `Show ${copy.title.toLowerCase()} guide`}
           accessibilityState={{ expanded }}
           onPress={() => setExpanded((value) => !value)}
-          style={({ pressed }) => [styles.toggle, { backgroundColor: theme.secondary, opacity: pressed ? 0.82 : 1 }]}
+          style={({ pressed }) => [styles.toggle, { backgroundColor: pressed ? button.secondary.fillPressed : button.secondary.fill }]}
         >
-          <Text style={[styles.toggleText, { color: theme.secondaryForeground }]}>{expanded ? 'Hide' : 'Show'}</Text>
+          <Text style={[styles.toggleText, { color: button.secondary.label }]}>{expanded ? 'Hide' : 'Show'}</Text>
         </Pressable>
       </View>
       {expanded ? (
@@ -58,8 +62,8 @@ const styles = StyleSheet.create({
   container: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.md, gap: spacing.md },
   header: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   title: { fontSize: 16, lineHeight: 22, ...typeface.heading },
-  toggle: { minHeight: minimumTouchTarget, minWidth: 78, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
-  toggleText: { fontSize: 14, ...typeface.controlStrong },
+  toggle: { minHeight: button.minHeight, minWidth: 78, borderRadius: button.radius, borderWidth: button.edgeWidth, borderColor: button.secondary.edge, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
+  toggleText: { fontSize: 16, ...typeface.control },
   details: { gap: spacing.sm },
   row: { borderLeftWidth: 2, paddingLeft: spacing.md, gap: spacing.xs },
   rowTitle: { fontSize: 15, lineHeight: 20, ...typeface.controlStrong },

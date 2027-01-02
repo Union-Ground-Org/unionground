@@ -83,11 +83,13 @@
   background: var(--card);
 }
 
+/* A chosen scenario or goal is a selected tile (the brand tint), not the gold
+   accent of the demo banner. */
 .member-support-choice:hover,
 .member-support-choice[aria-pressed="true"] {
-  --member-support-choice-description: var(--accent-foreground);
-  color: var(--accent-foreground);
-  background: var(--accent);
+  --member-support-choice-description: var(--secondary-foreground);
+  color: var(--secondary-foreground);
+  background: var(--secondary);
   border-color: var(--ring);
 }
 
@@ -100,6 +102,7 @@
 .member-support-field textarea:focus-visible,
 .member-support-inline input:focus-visible,
 .member-support-inline select:focus-visible,
+.member-support-inline textarea:focus-visible,
 .member-support-disclosure summary:focus-visible {
   outline: 3px solid var(--ring);
   outline-offset: 2px;
@@ -166,6 +169,10 @@
 .member-support-form--compact { margin-bottom: 18px; }
 .member-support-form--grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 18px 0; }
 .member-support-form--grid > h3, .member-support-form--grid > textarea { grid-column: 1 / -1; }
+.member-support-form--grid > :is(.member-support-field--wide, .member-support-form__actions) { grid-column: 1 / -1; }
+
+/* A newer saved value named in a refusal can be one long unbroken word. */
+.member-support-form__actions > .composer-not-sent { margin-bottom: 8px; overflow-wrap: anywhere; }
 
 .member-support-field { display: grid; align-content: start; gap: 7px; color: var(--foreground); font-weight: 700; }
 
@@ -173,7 +180,8 @@
 .member-support-field select,
 .member-support-field textarea,
 .member-support-inline input,
-.member-support-inline select {
+.member-support-inline select,
+.member-support-inline textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -231,6 +239,10 @@
 .member-support-check span:last-child { display: grid; gap: 4px; color: var(--muted-foreground); }
 .member-support-check span strong { color: var(--foreground); }
 .member-support-check__marker { display: grid; place-items: center; width: 36px; height: 36px; color: var(--primary-foreground); background: var(--primary); border-radius: 999px; font-weight: 850; }
+/* A step's title starts on the marker's centre
+   line, so on a two-line step the circle sits beside the first line instead
+   of floating between the two. */
+.member-support-check__marker + span { padding-top: 8px; }
 .member-support-check--link { text-decoration: none; }
 .member-support-check--link strong { text-decoration: underline; text-underline-offset: .15em; }
 .member-support-check--link:hover strong { text-decoration-thickness: 2px; }
@@ -254,6 +266,10 @@
 .member-support-button:disabled, .member-support-button[aria-disabled="true"] { color: var(--muted-foreground); background: var(--muted); cursor: not-allowed; filter: none; }
 
 .member-support-list { margin-top: 18px; }
+.member-support-alerts-first { margin-bottom: 16px; }
+:is(.member-support-alerts-first, .member-support-list) > .member-support-list { margin-top: 0; }
+/* Empty until it has something to say: takes no row of the list. */
+.member-support-alert-gone:empty { position: absolute; }
 
 .member-support-card,
 .member-support-empty {
@@ -269,16 +285,31 @@
 .member-support-card__heading { align-items: flex-start; }
 .member-support-card__heading > div, .member-support-directory > div:first-child { display: grid; gap: 4px; }
 .member-support-card p, .member-support-empty p { margin: 0; }
+/* A steward alert's Resolve alert was stretched across the card by
+   its grid, a full-width pale bar that read as disabled. It is as wide as
+   its label, at the card's start. */
+.member-support-card > .member-support-button { justify-self: start; }
 .member-support-note { padding: 10px; color: var(--foreground) !important; background: var(--muted); border-radius: 10px; }
+.member-support-note__scroll { max-height: 220px; margin: 8px 0; overflow-y: auto; }
+.member-support-note__scroll > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .member-support-directory { margin-bottom: 18px; }
 .member-support-subgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 .member-support-inline { justify-content: flex-start; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--border); }
 .member-support-inline input { flex: 1 1 220px; }
+/* The staff note on a request's update form is a short
+   textarea that grows with its note, so a prefilled note is never cut. */
+.member-support-inline textarea { flex: 1 1 220px; resize: vertical; field-sizing: content; }
 .member-support-inline select { flex: 0 1 220px; }
 
 .member-support-goal { width: 100%; display: flex; align-items: center; gap: 9px; padding: 10px 12px; text-align: left; }
-.member-support-goal[aria-pressed="true"] { color: var(--accent-foreground); background: var(--accent); border-color: var(--ring); }
+.member-support-goal[aria-pressed="true"] { color: var(--secondary-foreground); background: var(--secondary); border-color: var(--ring); }
+/* A set gap
+   between the onboarding steps and the button that starts them, between the
+   last alert card and the checklist form, and between mentorship goal rows. */
+.member-support-checklist + .member-support-button { margin-top: var(--sg-space-s16); }
+.member-support-list + .member-support-form { margin-top: var(--sg-space-s16); }
+.member-support-goal + .member-support-goal { margin-top: var(--sg-space-s8); }
 
 .member-support-disclosure { margin-top: 18px; padding-top: 12px; color: var(--foreground); border-top: 1px solid var(--border); }
 .member-support-disclosure summary { display: flex; align-items: center; min-height: 48px; font-weight: 800; cursor: pointer; }
@@ -292,13 +323,24 @@
 
 .member-support-handoff-filter {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
   margin: 16px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
+/* The list's name and count on the left, the
+   status filter inline on the right. */
+.member-support-handoff-filter__title { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--foreground); font-weight: 800; }
+.member-support-handoff-filter__count { min-width: 28px; padding: 2px 8px; border-radius: 999px; background: var(--muted); color: var(--foreground); font-size: 13px; text-align: center; }
+
 .member-support-handoff-filter label {
-  display: grid;
-  gap: 5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 800;
@@ -321,6 +363,7 @@
   .member-support-handoff-searches { grid-template-columns: 1fr; }
   .member-support-tabs { justify-content: flex-start; }
   .member-support-form--grid > h3, .member-support-form--grid > textarea { grid-column: auto; }
+  .member-support-form--grid > :is(.member-support-field--wide, .member-support-form__actions) { grid-column: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -336,3 +379,17 @@
   background: var(--notice);
   border-color: var(--notice-foreground);
 }
+
+/* A support form ends in its submit, on a
+   row of its own at the start edge, sized to its label at the standard height,
+   instead of a full-width bar or a block stretched to fill a grid cell. */
+.member-support-form > .member-support-button[type="submit"] { grid-column: 1 / -1; justify-self: start; align-self: start; }
+
+/* A changed accommodation request's History fold,
+   a System B text button under the reason; dated rows, newest first, with a line
+   between them. */
+.member-support-history { display: grid; gap: 8px; }
+.member-support-history__toggle { justify-self: start; }
+.member-support-history__list { margin: 0; padding: 0; list-style: none; }
+.member-support-history__list > li { padding: 8px 0; overflow-wrap: anywhere; }
+.member-support-history__list > li + li { border-top: 1px solid var(--border); }

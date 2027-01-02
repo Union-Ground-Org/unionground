@@ -1,4 +1,4 @@
-import { Bell, Bookmark, Trash2 } from "lucide-react";
+import { Archive, Bell, Bookmark, Trash2 } from "lucide-react";
 import { MessageReactionPicker, MessageReactionSummary } from "./MessageReactions.jsx";
 import { SharedMessageActions } from "./SharedMessageActions.jsx";
 import { ReminderTimePicker } from "./ReminderTimePicker.jsx";
@@ -7,6 +7,7 @@ import { BusyButton } from "./BusyControls.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { messageActionFailureKey } from "../features/messaging/messageActionFailure.js";
 import { aggregateMessageReactions, isMessageReactionKind } from "../features/messaging/index.js";
+import { canRemoveOwnMessage } from "../features/messaging/bodyLifecycle.js";
 
 // BUG-UG-MESSAGE-REACTION-PARITY-20260904: this file used to declare its
 // own three-kind list while the database allowed five and the Expo app carried
@@ -25,12 +26,19 @@ import { aggregateMessageReactions, isMessageReactionKind } from "../features/me
 // entry is withheld while it is present (`suppressReminder`, which follows it
 // unless a caller says otherwise); reply, react, save, edit and removal stay, and
 // so does cancelling a reminder that already exists.
-export function MessageActions({ sourceKind, message, actorId, api, onNotice = () => {}, onMessageChange = () => {}, onReply = () => {}, connectedActions = null, suppressReminder = connectedActions != null }) {
+//
+// `onArchive` is the reader's own Archive for THIS row, offered by a
+// direct conversation only to a member (the server answers who may). It sits
+// beside Remove; archiving hides the row for the reader alone and can be
+// brought back from the conversation's Archived list.
+export function MessageActions({ sourceKind, conversationId = null, message, actorId, api, onNotice = () => {}, onMessageChange = () => {}, onReply = () => {}, onAccessRefusal = null, connectedActions = null, suppressReminder = connectedActions != null, replyRefusal = "", onArchive = null }) {
   const { t } = useLang();
   const [state, setState] = useState(message);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const [showRemovalPracticeNotice, setShowRemovalPracticeNotice] = useState(false);
+  const [showBookmarkPracticeNotice, setShowBookmarkPracticeNotice] = useState(false);
   // Open while the member is choosing a reminder time. Opening it writes
   // nothing; only the chooser's own Confirm reaches api.remind.
   const [reminding, setReminding] = useState(false);
@@ -46,6 +54,10 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
   // and channel surfaces, for the paths that still run through this helper.
   const currentRow = useRef(message);
   useEffect(() => { currentRow.current = message; setState(message); setConfirmingRemoval(false); }, [message]);
+  useEffect(() => {
+    setShowRemovalPracticeNotice(false);
+    setShowBookmarkPracticeNotice(false);
+  }, [message.id, actorId]);
   // The chooser belongs to one exact message. A new snapshot of the same row (a
   // peer reaction, a thread reload) must not discard a half-picked time, but a
   // different row must not inherit an open chooser.
@@ -61,6 +73,7 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
     if (wasReminding.current && !reminding && focusLost) reminderTrigger.current?.focus();
     wasReminding.current = reminding;
   }, [reminding]);
+  if (message.practice) return null;
   if (!api?.toggleReaction || !api?.toggleSaved || !api?.remind) {
     // No row actions without the messaging api, but the exact record's common
     // actions do not depend on it.
@@ -91,6 +104,7 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
       onNotice(success);
       return true;
     } catch (error) {
+      if (onAccessRefusal?.(error)) return false;
       // UX-UG-WEB-MESSAGE-ACTION-FAILURE-TOAST-SHOWS-RAW-API-ERROR-20260920:
       // the raw MemberApiError text is untranslated English naming the RPC, so
       // the member gets the catalogue sentence instead.
@@ -135,30 +149,35 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
     );
   }
 
-  // SEC-UG-MESSAGE-BODY-LIFECYCLE. This tests the row and the surface only:
-  // a private source kind, an api that carries redactMessage, a member-authored
-  // row, and one not already removed. It never compares actorId to the author.
-  // redact_member_message makes that decision and is the authority: the member
-  // who wrote the row removes it as sender_removed, chapter staff removing a
-  // member's row get staff_removed, and every other caller gets a flat 42501.
-  // Read this as presentation, never as the authorization check.
-  const canRemove = Boolean(
-    sourceKind === "private" && api.redactMessage
-    && state.sender_kind === "member" && !state.redacted_at,
-  );
+  // Presentation only; see canRemoveOwnMessage.
+  const canRemove = canRemoveOwnMessage({ sourceKind, api, message: state, actorId });
+  const practiceRemoval = canRemove && Boolean(api.practiceMessageAction);
+  const canArchive = sourceKind === "private" && typeof onArchive === "function" && !state.pending;
   const aggregate = aggregateMessageReactions(state.reactions, actorId);
   const shared = api.messageAction && (sourceKind === "private" || sourceKind === "channel");
+  const practiceBookmark = sourceKind === "task" && Boolean(api.practiceMessageAction);
+
+  function toggleBookmark() {
+    if (practiceBookmark) {
+      setFailure("");
+      setShowBookmarkPracticeNotice(true);
+      return;
+    }
+    run(() => api.toggleSaved(sourceKind, state.id), state.saved ? t("inbox.unsaved") : t("inbox.saved"), (current, result) => ({ ...current, saved: typeof result?.saved === "boolean" ? result.saved : !current.saved }));
+  }
+
   return <>
-    {shared && <SharedMessageActions sourceKind={sourceKind} message={message} actorId={actorId} api={api} onNotice={onNotice} onMessageChange={onMessageChange} onReply={onReply} connectedActions={connectedActions} suppressReminder={suppressReminder} />}
+    {shared && <SharedMessageActions sourceKind={sourceKind} conversationId={conversationId} message={message} actorId={actorId} api={api} onNotice={onNotice} onMessageChange={onMessageChange} onReply={onReply} onAccessRefusal={onAccessRefusal} connectedActions={connectedActions} suppressReminder={suppressReminder} replyRefusal={replyRefusal} />}
     {!shared && <MessageReactionSummary aggregate={aggregate} busy={busy} onReact={react} />}
     {/* UX-UG-SHARED-REACTIONS-RAW-ID-AND-DUP-GROUP: in shared mode
         SharedMessageActions already renders a named "Message actions" group,
-        and everything this wrapper offers except removal is suppressed. It
-        therefore drops the duplicate name there, and disappears entirely when
-        removal is not on offer rather than announcing an empty named group. */}
-    {(!shared || canRemove) && <div className="inbox-msg-actions" role={shared ? undefined : "group"} aria-label={shared ? undefined : t("inbox.messageActions")}>
+        and everything this wrapper offers except removal and the reader's
+        Archive is suppressed. It therefore drops the duplicate name
+        there, and disappears entirely when neither is on offer rather than
+        announcing an empty named group. */}
+    {(!shared || canRemove || canArchive) && <div className="inbox-msg-actions" role={shared ? undefined : "group"} aria-label={shared ? undefined : t("inbox.messageActions")}>
       {!shared && <><MessageReactionPicker aggregate={aggregate} busy={busy} onReact={react} />
-      <BusyButton type="button" aria-pressed={Boolean(state.saved)} pending={busy} onClick={() => run(() => api.toggleSaved(sourceKind, state.id), state.saved ? t("inbox.unsaved") : t("inbox.saved"), (current, result) => ({ ...current, saved: typeof result?.saved === "boolean" ? result.saved : !current.saved }))}><Bookmark size={13} fill={state.saved ? "currentColor" : "none"} aria-hidden="true" />{state.saved ? t("inbox.saved") : t("inbox.save")}</BusyButton>
+      <BusyButton type="button" aria-pressed={Boolean(state.saved)} pending={busy} onClick={toggleBookmark}><Bookmark size={13} fill={state.saved ? "currentColor" : "none"} aria-hidden="true" />{state.saved ? t("inbox.saved") : t("inbox.save")}</BusyButton>
       {state.reminder && api.cancelReminder ? (
         <BusyButton type="button" ref={reminderTrigger} pending={busy} onClick={() => run(
           () => api.cancelReminder(state.reminder.id),
@@ -166,6 +185,7 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
           (current) => ({ ...current, reminder: null }),
         )}><Bell size={13} aria-hidden="true" />{t("inbox.cancelReminder")}</BusyButton>
       ) : !suppressReminder && (
+        // blocked-control: the button itself reads "Reminder set" while a reminder is set.
         <BusyButton type="button" ref={reminderTrigger} pending={busy} disabled={Boolean(state.reminder)} aria-expanded={reminding} onClick={() => { setFailure(""); setReminding((open) => !open); }}><Bell size={13} aria-hidden="true" />{state.reminder ? t("inbox.reminderSet") : t("inbox.remindMe")}</BusyButton>
       )}</>}
       {canRemove && <BusyButton
@@ -175,8 +195,17 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
         onClick={() => {
           // Two-step rather than a modal: removal destroys the text server-side
           // and cannot be undone, so the second press is the confirmation.
-          if (!confirmingRemoval) { setConfirmingRemoval(true); return; }
+          if (!confirmingRemoval) {
+            setShowRemovalPracticeNotice(false);
+            setConfirmingRemoval(true);
+            return;
+          }
           setConfirmingRemoval(false);
+          if (practiceRemoval) {
+            setFailure("");
+            setShowRemovalPracticeNotice(true);
+            return;
+          }
           run(
             () => api.redactMessage(state.id),
             t("inbox.messageRemoved"),
@@ -192,7 +221,21 @@ export function MessageActions({ sourceKind, message, actorId, api, onNotice = (
           );
         }}
       ><Trash2 size={13} aria-hidden="true" />{confirmingRemoval ? t("inbox.confirmRemoveMessage") : t("inbox.removeMessage")}</BusyButton>}
+      {canArchive && <BusyButton
+        type="button"
+        pending={busy}
+        onClick={() => {
+          setConfirmingRemoval(false);
+          run(() => onArchive(state.id), t("inbox.archive.archived"), (current) => current);
+        }}
+      ><Archive size={13} aria-hidden="true" />{t("inbox.archive.archive")}</BusyButton>}
       {!shared && connectedActions && <div className="inbox-msg-actions__connected">{connectedActions}</div>}
+    </div>}
+    {practiceRemoval && <div aria-live="polite">
+      {showRemovalPracticeNotice && <p>{t("inbox.demoRemovalPractice")}</p>}
+    </div>}
+    {practiceBookmark && <div aria-live="polite">
+      {showBookmarkPracticeNotice && <p>{t("rpcError.sharedDemoPracticeOnly")}</p>}
     </div>}
     {!shared && reminding && <ReminderTimePicker busy={busy} onCancel={() => setReminding(false)} onConfirm={confirmReminder} />}
     {failure && <p className="case-files__error" role="alert">{t(failure)}</p>}

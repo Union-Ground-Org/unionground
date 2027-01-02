@@ -1,12 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { BusyButton } from "./BusyControls.jsx";
 import { workspaceOverviewCopyFor } from "../lib/workspaceOverviewCopy.js";
 import { STAFF_ROLE_NAVIGATION, staffWorkspaceDestinations, visibleStaffNavigation } from "../lib/staffNavigation.js";
-import { STAFF_PLANES } from "../lib/staffPlanes.js";
+import { OrganizationWorkspaceScopeContext } from "../lib/OrganizationWorkspaceScopeContext.js";
+import { visibleOrganizationWorkspaceLinks, withoutChapterOnlyAdminPages, withoutUnconfirmedCompassGovernance, withoutUnconfirmedWorkplaceIssues } from "../lib/organizationWorkspaceAccess.js";
+import { STAFF_PLANES, workspaceBasePath } from "../lib/staffPlanes.js";
 import { SETTINGS_PAGES, TAB_PAGE_GROUPS, settingsPageGroups, workspacePageForLocation } from "../lib/workspacePages.js";
 import { memberCoordinationAliasPath } from "../lib/appRoutes.js";
 import { automationContextFromSearch } from "../features/automation/links.js";
+import { ExplainerGuideContext, PageExplainer, PageWithHelp } from "../features/pageExplainers/PageExplainer.jsx";
+import { switchTabWithMotion } from "../lib/useViewMotion.js";
 import "./workspacePages.css";
 import "./routedTabs.css";
 
@@ -49,9 +54,35 @@ const NO_HIDDEN_PAGES = Object.freeze([]);
 // `menu={false}` drops the page menu where the page draws its own way between
 // pages (the alternate shell's prototype pages, REQ-UG-ALT-PORT-MEMBER-PAGES-20261030);
 // the section router and context stay.
+// `explainer={false}` leaves out the About this page panel where the caller
+// draws it itself.
 // `dues={false}` (the organization runs no dues, duesNavigation.js) drops the
 // Dues destination from the directory.
-export function WorkspacePages({ view, location, navigate, hat, hiddenPageKeys = NO_HIDDEN_PAGES, menu = true, dues = true, demoNavigation = false, children }) {
+// A switch between two tabs of one page used to land at the top of
+// the page, however far down the reader was. It now keeps the reader where
+// they were, or, when the tab strip had scrolled out of view above, brings the
+// strip back to the top of the window. The strip is the one around the tab
+// that took focus on the click; without it the reader's place is kept.
+const TAB_STRIP = "[role=\"tablist\"], [role=\"group\"], nav";
+// A group's own base address (/m/organize, /m/voting) shows its
+// first tab but is no tab page of its own, so the first switch from it was not
+// seen as a tab switch and landed at the top. It counts as that group with no
+// tab chosen yet.
+function baseTabPage(pathname) {
+  const path = String(pathname || "").replace(/\/+$/, "") || "/";
+  const found = Object.entries(TAB_PAGE_GROUPS).find(([, spec]) => spec.base === path);
+  return found ? { group: found[0], tab: null } : null;
+}
+
+function tabSwitchScrollTop(region) {
+  const top = window.scrollY || 0;
+  const active = document.activeElement;
+  const strip = active && region?.contains(active) ? active.closest?.(TAB_STRIP) : null;
+  const stripTop = strip?.getBoundingClientRect?.().top;
+  return Number.isFinite(stripTop) && stripTop < 0 ? Math.max(0, top + stripTop - 16) : top;
+}
+
+export function WorkspacePages({ view, location, navigate, hat, hiddenPageKeys = NO_HIDDEN_PAGES, menu = true, explainer = true, dues = true, demoNavigation = false, children }) {
   const located = workspacePageForLocation(window.location.pathname, window.location.hash);
   const hiddenPage = Boolean(located && hiddenPageKeys.includes(located.key));
   const page = hiddenPage ? null : located;
@@ -61,36 +92,63 @@ export function WorkspacePages({ view, location, navigate, hat, hiddenPageKeys =
     const list = view === "settings" ? SETTINGS_PAGES : (STAFF_ROLE_NAVIGATION[view] || []).filter((item) => item.sectionId);
     return hiddenKey ? list.filter((item) => !hidden.has(item.key)) : list;
   }, [hiddenKey, view]);
-  const navigationPages = useMemo(() => visibleStaffNavigation(pages, demoNavigation), [pages, demoNavigation]);
+  const workspaceScope = useContext(OrganizationWorkspaceScopeContext);
+  // The page menu and directory leave out Compass governance
+  // until the server says this person is a platform operator; a direct link
+  // still opens the page, which the server refuses for anyone else.
+  // The same for Workplace issues until its own read has answered.
+  const navigationPages = useMemo(() => withoutUnconfirmedCompassGovernance(withoutUnconfirmedWorkplaceIssues(
+    withoutChapterOnlyAdminPages(visibleStaffNavigation(pages, demoNavigation, { includeLegacyPages: true }), workspaceScope), workspaceScope), workspaceScope), [pages, demoNavigation, workspaceScope]);
   // The plane's cross-plane destinations. They are NOT pages of this plane — the
   // page menu and the section router must keep ignoring them — but the plane
   // overview is the only shipped parent a top-level tool route has, so the
   // directory below lists them alongside this plane's own pages.
-  const destinations = useMemo(() => view === "settings" ? [] : staffWorkspaceDestinations(STAFF_ROLE_NAVIGATION[view] || [])
-    .filter((item) => dues || item.key !== "dues"), [view, dues]);
+  const destinations = useMemo(() => view === "settings" ? [] : visibleOrganizationWorkspaceLinks(staffWorkspaceDestinations(STAFF_ROLE_NAVIGATION[view] || []), workspaceScope)
+    .filter((item) => dues || item.key !== "dues"), [view, dues, workspaceScope]);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+  const region = useRef(null);
+  const tabScrollRef = useRef(null);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const open = useCallback((path, nextView = view, replace = false) => {
     let href = workspaceHref(path);
     try {
       const target = new URL(href, window.location.origin);
       const pathname = target.pathname.replace(/\/+$/, "") || "/";
+      const nextPage = workspacePageForLocation(pathname, "");
+      const current = pageRef.current ?? baseTabPage(window.location.pathname);
+      if (nextView === view && current?.group && nextPage?.group === current.group && nextPage.tab !== current.tab) {
+        tabScrollRef.current = tabSwitchScrollTop(region.current);
+      }
       if (hat === "member" && pathname === "/m/coordination/network") {
         target.pathname = "/m/network";
         href = `${target.pathname}${target.search}`;
       }
     } catch { /* keep workspaceHref result */ }
+    const before = window.location.href;
     navigateRef.current(nextView, href, null, { replace });
+    // A move the shell refused (a held write, a hat that may not
+    // open the tab) leaves the address as it was; its saved place must not be
+    // applied to a later, unrelated navigation.
+    if (window.location.href === before) tabScrollRef.current = null;
   }, [hat, view]);
+  // The shell's navigate() scrolls to the top; a tab switch puts the reader
+  // back before the new tab is painted.
+  useLayoutEffect(() => {
+    const top = tabScrollRef.current;
+    tabScrollRef.current = null;
+    if (top == null || Math.abs((window.scrollY || 0) - top) < 1) return;
+    window.scrollTo({ top, behavior: "instant" });
+  }, [location]);
   const value = useMemo(() => ({ page, section: page?.sectionId || "overview", pages, navigationPages, destinations, view, open, hat }), [page, pages, navigationPages, destinations, view, open, hat]);
-  const region = useRef(null);
   const priorLocation = useRef({ view, location });
   useEffect(() => {
     const previous = priorLocation.current;
     priorLocation.current = { view, location };
     const pathname = String(window.location.pathname || "/").replace(/\/+$/, "") || "/";
     if (hiddenPage) {
-      open(`/m/${view}`, view, true);
+      open(workspaceBasePath(view), view, true);
       return;
     }
     // Staff hats share the canonical tab URL. Members stay on /m/network so a
@@ -117,6 +175,7 @@ export function WorkspacePages({ view, location, navigate, hat, hiddenPageKeys =
     heading?.toggleAttribute("data-member-route-heading", hat === "member");
     heading?.focus({ preventScroll: true });
   }, [hat, hiddenPage, location, open, page, view]);
+  const explainerGuide = useContext(ExplainerGuideContext);
   return <WorkspaceContext.Provider value={value}>
     <div ref={region} className={pages.length ? "workspace-pages" : undefined} data-workspace-section={pages.length ? value.section : undefined} onClick={(event) => {
       const link = event.target.closest?.("a[href]");
@@ -127,7 +186,9 @@ export function WorkspacePages({ view, location, navigate, hat, hiddenPageKeys =
       if (legacy && legacy.viewKey === view) { event.preventDefault(); open(legacy.path); }
     }}>
       {menu && navigationPages.length > 0 && <WorkspacePageMenu />}
-      {children}
+      <PageWithHelp help={explainer && <PageExplainer pathname={window.location.pathname} search={window.location.search} hat={hat} view={view} guide={explainerGuide} />}>
+        {children}
+      </PageWithHelp>
     </div>
   </WorkspaceContext.Provider>;
 }
@@ -145,16 +206,27 @@ export function workspaceListRows(rows, end, bounded) {
   return bounded ? rows.slice(window.start, window.end) : rows.slice(0, end);
 }
 
-export function WorkspaceListPager({ count, end, onChange, children = null }) {
+const PAGER_BUTTON = "sg-button sg-button--secondary sg-button--small";
+
+// `label` names the pager when a page has more than one list to page through.
+export function WorkspaceListPager({ count, end, onChange, children = null, hasMore = false, loadingMore = false, label = null }) {
   const context = useWorkspace();
+  // The page speaks when a person turned to it. A filter or a save changes the
+  // total beside a line of its own, and Orca may say one of the two.
+  const [target, setTarget] = useState(null);
   const { t } = useLang();
   if (!context) return children;
   const window = workspaceListWindow(count, end);
-  if (window.pages === 1) return null;
-  return <nav className="workspace-list-pager" aria-label={t("workspace.resultsPages")}>
-    <button type="button" disabled={window.page === 0} onClick={() => onChange(window.start)}>{t("workspace.previous")}</button>
-    <span role="status">{t("workspace.pageOf", { page: window.page + 1, pages: window.pages })}</span>
-    <button type="button" disabled={window.page + 1 === window.pages} onClick={() => onChange(window.end + 6)}>{t("workspace.next")}</button>
+  const turned = target === window.page;
+  if (window.pages === 1 && !hasMore) return null;
+  return <nav className="workspace-list-pager" aria-label={label ?? t("workspace.resultsPages")}>
+    {/* The pager's buttons take the shared small secondary button (button.css), so a
+        disabled Previous on page 1 reads as unavailable and the look matches the shared Pager. */}
+    {/* blocked-control: the page status beside it reads "Page 1 of N". */}
+    <button type="button" className={PAGER_BUTTON} disabled={window.page === 0} onClick={() => { setTarget(window.page - 1); onChange(window.start); }}>{t("workspace.previous")}</button>
+    <span aria-live={turned ? "polite" : undefined} aria-atomic={turned ? "true" : undefined}>{t(hasMore ? "workspace.pageOrdinal" : "workspace.pageOf", { page: window.page + 1, pages: window.pages })}</span>
+    {/* blocked-control: the page status beside it shows this is the last page. */}
+    <BusyButton type="button" className={PAGER_BUTTON} pending={loadingMore} disabled={window.page + 1 === window.pages && !hasMore} onClick={() => { setTarget(window.page + 1); onChange(window.end + 6); }}>{t("workspace.next")}</BusyButton>
   </nav>;
 }
 
@@ -248,7 +320,7 @@ function WorkspacePagePicker({ pages, view, selected, onOpen }) {
       document.removeEventListener("keydown", dismissEscape);
     };
   }, [expanded]);
-  const currentPath = selected?.path || `/m/${view}`;
+  const currentPath = selected?.path || workspaceBasePath(view);
   const link = (path, labelKey) => <li key={path}>
     <a href={workspaceHref(path)} aria-current={path === currentPath ? "page" : undefined} onClick={(event) => pageLinkClick(event, path, (target) => {
       // The current page is no page change, so no new heading takes focus:
@@ -266,7 +338,7 @@ function WorkspacePagePicker({ pages, view, selected, onOpen }) {
       <ChevronDown aria-hidden="true" size={16} strokeWidth={2.25} />
     </button>
     <div id={listId} className="workspace-page-menu__panel" hidden={!expanded}>
-      <ul>{link(`/m/${view}`, "workspace.overview")}</ul>
+      <ul>{link(workspaceBasePath(view), "workspace.overview")}</ul>
       {view === "settings" ? settingsPageGroups(pages).map((group, index) => <div key={group.labelKey} role="group" aria-labelledby={`${listId}-${index}`}>
         <p id={`${listId}-${index}`} className="workspace-page-menu__group">{t(group.labelKey)}</p>
         <ul>{group.pages.map((item) => link(item.path, item.labelKey))}</ul>
@@ -295,11 +367,30 @@ export function WorkspacePageMenu() {
   const crumbRepeatsMenu = overview && !planeLabelKey;
   return <nav className="workspace-page-menu" aria-label={t("workspace.pageMenu")} data-rail-listed={railListed ? "true" : undefined}>
     {!crumbRepeatsMenu && <>
-      <a className="workspace-page-menu__crumb" href={workspaceHref(`/m/${view}`)} onClick={(event) => pageLinkClick(event, `/m/${view}`, open)}>{planeLabelKey ? t(planeLabelKey) : t("workspace.overview")}</a>
+      <a className="workspace-page-menu__crumb" href={workspaceHref(workspaceBasePath(view))} onClick={(event) => pageLinkClick(event, workspaceBasePath(view), open)}>{planeLabelKey ? t(planeLabelKey) : t("workspace.overview")}</a>
       <span className="workspace-page-menu__sep" aria-hidden="true">/</span>
     </>}
     <WorkspacePagePicker pages={navigationPages} view={view} selected={selected} onOpen={open} />
   </nav>;
+}
+
+// Standards 4.1 Settings: member Settings' groups sit in two stacks, Account & security above
+// Personal preferences, and Messages & notifications above Connected
+// services. The page order is that reading order, so one column on a phone or
+// at large text reads the same, and opening a group moves nothing in the
+// other stack. A group this list does not name joins the second
+// stack; one with no pages is left out as before.
+const SETTINGS_STACKS = Object.freeze([
+  ["settings.groupAccount", "settings.groupPreferences"],
+  ["settings.groupCommunication", "settings.groupConnections"],
+]);
+
+function settingsDirectoryStacks(chunks) {
+  const byKey = new Map(chunks.map((chunk) => [chunk.labelKey, chunk]));
+  const named = new Set(SETTINGS_STACKS.flat());
+  const stacks = SETTINGS_STACKS.map((keys) => keys.map((key) => byKey.get(key)).filter(Boolean));
+  stacks[1].push(...chunks.filter((chunk) => !named.has(chunk.labelKey)));
+  return stacks.filter((stack) => stack.length > 0);
 }
 
 export function WorkspaceOverview() {
@@ -319,7 +410,7 @@ export function WorkspaceOverview() {
     }
     for (const key of ["tools", "people", "access", "programs", "governance"]) if (groups.has(key)) chunks.push({ title: t(`workspace.${key}`), pages: groups.get(key) });
   } else if (context.view === "settings") {
-    chunks.push(...settingsPageGroups(context.navigationPages).map((group) => ({ title: t(group.labelKey), pages: group.pages })));
+    chunks.push(...settingsPageGroups(context.navigationPages).map((group) => ({ title: t(group.labelKey), labelKey: group.labelKey, pages: group.pages })));
   } else {
     for (let index = 0; index < context.navigationPages.length; index += 6) {
       const pages = context.navigationPages.slice(index, index + 6);
@@ -330,16 +421,18 @@ export function WorkspaceOverview() {
   // does not own. They open under their own plane view, exactly as the desktop
   // rail opens them, so the destination still selects the right hat/plane.
   if (context.destinations?.length) chunks.push({ title: t("shell.groupWorkspace"), pages: context.destinations });
-  return <nav className="workspace-directory" aria-label={t("workspace.directory")}>
+  const group = ({ title, pages }) => <details key={pages[0].key}>
+    {/* A heading for its pages, not a site-map count (same record). */}
+    <summary>{title}</summary>
+    <div>{pages.map((page) => <a key={page.key} href={workspaceHref(page.path)} onClick={(event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault(); context.open(page.path, page.viewKey || context.view);
+    }}>{t(page.labelKey)} <span aria-hidden="true">→</span></a>)}</div>
+  </details>;
+  const stacks = context.view === "settings" ? settingsDirectoryStacks(chunks) : null;
+  return <nav className="workspace-directory" aria-label={t("workspace.directory")} data-stacks={stacks ? "" : undefined}>
     <p>{workspaceOverviewCopyFor(lang).help}</p>
-    {chunks.map(({ title, pages }) => <details key={pages[0].key}>
-      {/* A heading for its pages, not a site-map count (same record). */}
-      <summary>{title}</summary>
-      <div>{pages.map((page) => <a key={page.key} href={workspaceHref(page.path)} onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault(); context.open(page.path, page.viewKey || context.view);
-      }}>{t(page.labelKey)} <span aria-hidden="true">→</span></a>)}</div>
-    </details>)}
+    {stacks ? stacks.map((stack, index) => <div key={index} className="workspace-directory__stack">{stack.map(group)}</div>) : chunks.map(group)}
   </nav>;
 }
 
@@ -351,7 +444,8 @@ export function useRoutedTab(group, fallback) {
   const spec = TAB_PAGE_GROUPS[group];
   const inView = context && context.view === spec.view;
   const value = inView ? context.page?.group === group ? context.page.tab : fallback : local;
-  const setValue = useCallback((next) => {
+  // `replace` is for a move the page makes itself: Back then does not return to it.
+  const setValue = useCallback((next, { replace = false } = {}) => {
     const tab = typeof next === "function" ? next(value) : next;
     if (!spec.tabs.includes(tab)) return;
     if (!inView) { setLocal(tab); return; }
@@ -363,7 +457,7 @@ export function useRoutedTab(group, fallback) {
     // identical entry and make the next Back look inert.
     const target = routedTabPath(spec, tab, context.hat);
     if ((String(window.location.pathname || "/").replace(/\/+$/, "") || "/") === target) return;
-    context.open(target);
+    context.open(target, context.view, replace);
   }, [context, inView, spec, value]);
   return [value, setValue];
 }
@@ -388,7 +482,11 @@ export function RoutedTabPages({ group, labels, hidden = NO_HIDDEN_TABS, redirec
   return <nav className="workspace-subpages" aria-label={labels.title}>
     {tabs.map((tab) => <a key={tab} href={workspaceHref(routedTabPath(spec, tab, context.hat))} aria-current={active === tab ? "page" : undefined} onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault(); context.open(routedTabPath(spec, tab, context.hat));
+      event.preventDefault();
+      // In the the workspace layout look the selected pill slides to the new tab and
+      // the view's entrance replays (src/lib/viewMotion.js).
+      const path = routedTabPath(spec, tab, context.hat);
+      switchTabWithMotion(event.currentTarget.parentElement, () => context.open(path));
     }}>{labels[tab]}</a>)}
   </nav>;
 }
@@ -400,7 +498,9 @@ export function WorkspaceTabSection({ group, name, children }) {
   return !context || active === name ? children : null;
 }
 
-export function RoutedTabLink({ group, value, children, onClick, ...props }) {
+// `ownMotion`: the caller runs its own view transition (Tasks), so the shared
+// tab motion stays out of its way.
+export function RoutedTabLink({ group, value, children, onClick, ownMotion = false, ...props }) {
   const context = useWorkspace();
   if (!context) return <button {...props} type={props.type || "button"} className={`workspace-routed-tab ${props.className || ""}`} onClick={onClick}>{children}</button>;
   const spec = TAB_PAGE_GROUPS[group];
@@ -431,7 +531,13 @@ export function RoutedTabLink({ group, value, children, onClick, ...props }) {
     // document.startViewTransition), so it double-pushed the same route and
     // left the first Back inert. useRoutedTab is idempotent on location
     // instead, which keeps a BASE-url default tab landing on its own href.
-    if (onClick) onClick(event);
-    else context.open(routedTabPath(spec, value, context.hat));
+    // In the the workspace layout look the selected pill slides to the new tab and
+    // the view's entrance replays (src/lib/viewMotion.js); the hop itself is
+    // the caller's handler or the route.
+    const strip = event.currentTarget.closest("[role=\"tablist\"], .workspace-subpages") ?? event.currentTarget.parentElement;
+    const path = routedTabPath(spec, value, context.hat);
+    const hop = onClick ? () => onClick(event) : () => context.open(path);
+    if (ownMotion) hop();
+    else switchTabWithMotion(strip, hop);
   }}>{children}</a>;
 }

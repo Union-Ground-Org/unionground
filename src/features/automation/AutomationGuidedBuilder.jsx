@@ -4,6 +4,19 @@ import { AUTOMATION_TRIGGER_METADATA, AUTOMATION_ACTION_METADATA, AUTOMATION_THR
 import { AutomationPager } from "./AutomationRecipeLibrary.jsx";
 import { automationConditionLabel } from "./automationUiLabels.js";
 import { BusyButton, BusyFieldset } from "../../components/BusyControls.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
+
+function scopeReadState(result) {
+  if (result.ok) return "ready";
+  if (result.reason === "mfa_required" || result.reason === "role_denied") return result.reason;
+  return "unavailable";
+}
+
+function scopeReadMessage(t, state, unavailableKey) {
+  if (state === "mfa_required") return t("automation.builder.scopeVerificationRequired");
+  if (state === "role_denied") return t("automation.builder.scopeAccessRefused");
+  return t(unavailableKey);
+}
 
 function ScopeChoice({ kind, value, onChange, options, label, loading }) {
   const { t } = useLang();
@@ -14,7 +27,7 @@ function ScopeChoice({ kind, value, onChange, options, label, loading }) {
   </select></label>;
 }
 
-export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, session, busy, onSave, onCancel }) {
+export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, session, busy, saveError, onSave, onCancel }) {
   const { lang, t } = useLang();
   const [step, setStep] = useState(0);
   const [invalid, setInvalid] = useState(null);
@@ -81,7 +94,7 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
     setScopeChapters(null);
     if (!api.getScopeOptions) { setChaptersState("unavailable"); return; }
     Promise.resolve(api.getScopeOptions(session, { source: trigger?.source, chapterId: conditions.chapterId, search: "", page: chapterPage, pageSize: 6 }))
-      .then((result) => { if (active) { setScopeChapters(result.ok ? result.data?.chapters ?? null : null); setChaptersState(result.ok ? "ready" : "unavailable"); } })
+      .then((result) => { if (active) { setScopeChapters(result.ok ? result.data?.chapters ?? null : null); setChaptersState(scopeReadState(result)); } })
       .catch(() => { if (active) setChaptersState("unavailable"); });
     return () => { active = false; };
   }, [api, session, trigger?.source, conditions.chapterId, chapterPage]);
@@ -92,7 +105,7 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
     setScopePeople(null);
     if (!api.getScopeOptions) { setPeopleState("unavailable"); return; }
     Promise.resolve(api.getScopeOptions(session, { source: trigger?.source, chapterId: conditions.chapterId, search: peopleSearch, page: peoplePage, pageSize: 6 }))
-      .then((result) => { if (active) { setScopePeople(result.ok ? result.data?.[personKind] ?? null : null); setPeopleState(result.ok ? "ready" : "unavailable"); } })
+      .then((result) => { if (active) { setScopePeople(result.ok ? result.data?.[personKind] ?? null : null); setPeopleState(scopeReadState(result)); } })
       .catch(() => { if (active) setPeopleState("unavailable"); });
     return () => { active = false; };
   }, [api, session, trigger?.source, conditions.chapterId, personKind, peoplePage, peopleSearch]);
@@ -106,7 +119,12 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
 
   function advance(event) {
     event.preventDefault();
-    if (step === 0 && (draft.name.trim().length < 3 || draft.name.trim().length > 80)) { setInvalid("required"); form.current?.querySelector("input")?.focus(); return; }
+    const nameLength = draft.name.trim().length;
+    if (step === 0 && (nameLength < 3 || nameLength > 80)) {
+      setInvalid(nameLength ? "nameLength" : "required");
+      form.current?.querySelector("input")?.focus();
+      return;
+    }
     if (step === 2 && !validateAutomationDefinitionSpec({ ...draftSpec, schemaVersion: 2, thresholdDays: Number(draft.thresholdDays) }, { allowIncomplete: true }).ok) { setInvalid("required"); form.current?.querySelector("select")?.focus(); return; }
     if (!form.current?.checkValidity()) {
       const field = form.current?.querySelector("input:invalid, select:invalid, textarea:invalid");
@@ -116,6 +134,7 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
     }
     setInvalid(null);
     if (step === 4) { if (installed && valid) onSave(); return; }
+    if (!installed) return;
     stepMoved.current = true;
     setStep((current) => current + 1);
   }
@@ -130,7 +149,17 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
     <form ref={form} className="automation-pages__builder" onSubmit={advance} noValidate>
       <BusyFieldset pending={busy}><legend ref={legend} tabIndex={-1}>{steps[step]}</legend>
         {step === 0 && <>
-          <label className="xus-field">{t("automation.name")}<input className="xus-input" aria-label={t("automation.name")} aria-invalid={invalid === "required" || undefined} value={draft.name} minLength={3} maxLength={80} required aria-describedby="automation-name-help" onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} /><small id="automation-name-help">{t("automation.builder.nameHelp")}</small></label>
+          <label className="xus-field">{t("automation.name")}
+            <input className="xus-input" aria-label={t("automation.name")} aria-invalid={(invalid === "required" || invalid === "nameLength") || undefined}
+              value={draft.name} minLength={3} maxLength={80} required aria-describedby="automation-name-help"
+              onChange={(event) => {
+                if (invalid === "nameLength") setInvalid(null);
+                setDraft((current) => ({ ...current, name: event.target.value }));
+              }} />
+            <small id="automation-name-help">{invalid === "nameLength"
+              ? <span className="automation-pages__error" role="alert">{t("automation.builder.nameHelp")}</span>
+              : t("automation.builder.nameHelp")}</small>
+          </label>
           <label className="xus-field">{t("automation.when.happens")}<select className="xus-input" value={draft.triggerKind} required aria-describedby={sourceConstraint.current ? "automation-bound-source-help" : undefined} onChange={(event) => changeTrigger(event.target.value)}>
             {AUTOMATION_TRIGGER_METADATA.filter((item) => !sourceConstraint.current || item.source === sourceConstraint.current).map((item) => <option key={item.id} value={item.id} disabled={!isAutomationCapabilityAvailable(capabilities, item.id, "create_standard_task")}>{local(item.label)}</option>)}
           </select></label>
@@ -163,7 +192,7 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
           {!legacy && <ScopeChoice kind="chapters" label={t("automation.chapter.task.board")} value={conditions.chapterId} onChange={(value) => { setCondition("chapterId", value); setChapterPage(1); setPeoplePage(1); }} options={scopeChapters?.rows || []} loading={chaptersState !== "ready"} />}
           {scopeChapters && <AutomationPager {...scopeChapters} onChange={setChapterPage} />}
           {conditions.sourceId && <p>{t("automation.builder.selectedSourceLimit")}</p>}
-          {chaptersState !== "ready" && <p role="status">{chaptersState === "loading" ? t("automation.loading.authorized.scope") : t("automation.builder.chapterChoicesUnavailable")}</p>}
+          {chaptersState !== "ready" && <SpokenMessage>{chaptersState === "loading" ? t("automation.loading.authorized.scope") : scopeReadMessage(t, chaptersState, "automation.builder.chapterChoicesUnavailable")}</SpokenMessage>}
         </>}
         {step === 2 && <>
           <label className="xus-field">{t("automation.then.do")}<select className="xus-input" value={draft.actionKind} onChange={(event) => setDraft((current) => ({ ...current, actionKind: event.target.value, actionConfig: {} }))}>{compatibleActions.map((item) => <option key={item.id} value={item.id} disabled={!isAutomationCapabilityAvailable(capabilities, draft.triggerKind, item.id)}>{local(item.label)}</option>)}</select></label>
@@ -173,7 +202,7 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
             <label className="xus-field">{t("automation.search.authorized.people")}<input type="search" className="xus-input" value={peopleSearch} onChange={(event) => { setPeopleSearch(event.target.value); setPeoplePage(1); }} /></label>
             <ScopeChoice kind={personKind} label={draft.actionKind === "assign_task" ? t("automation.assign") : t("automation.notify.app")} value={actionConfig[personKey]} onChange={(value) => setDraft((current) => ({ ...current, actionConfig: { [personKey]: value } }))} options={people?.rows || []} loading={peopleState !== "ready"} />
             {people && <AutomationPager {...people} onChange={setPeoplePage} />}
-            {peopleState === "unavailable" && <p role="status">{t("automation.builder.peopleChoicesUnavailable")}</p>}
+            {peopleState !== "ready" && peopleState !== "loading" && <SpokenMessage>{scopeReadMessage(t, peopleState, "automation.builder.peopleChoicesUnavailable")}</SpokenMessage>}
           </>}
           <p>{draft.actionKind === "notify_in_app" ? t("automation.builder.notifyInAppOnly") : t("automation.builder.undoFieldMatch")}</p>
         </>}
@@ -190,7 +219,8 @@ export function AutomationGuidedBuilder({ draft, setDraft, capabilities, api, se
         <dt>{t("automation.action")}</dt><dd>{local(action?.label)}</dd><dt>{t("automation.destination")}</dt><dd>{["assign_task", "notify_in_app"].includes(draft.actionKind) ? selectedPerson?.label || (actionConfig[personKey] ? t("automation.builder.personNeedsRevalidation") : t("automation.choose.person")) : t("automation.builder.destinationBoard")}</dd>
         <dt>{t("automation.schedule")}</dt><dd>{draft.cadence === "hourly" ? t("automation.hourly") : draft.cadence === "weekly" ? t("automation.weekly") : t("automation.daily")}</dd>
       </dl></aside>
-      <div className="xus-btnrow"><BusyButton className="xus-btn" type="button" pending={busy} disabled={step === 0} onClick={() => { stepMoved.current = true; setStep((current) => current - 1); setInvalid(null); }}>{t("automation.back")}</BusyButton><BusyButton className="xus-btn xus-btn--go" type="submit" pending={busy} disabled={!installed || step === 4 && !valid} aria-describedby={!installed ? "automation-builder-unavailable" : undefined}>{step === 4 ? t("automation.save.draft") : t("automation.continue")}</BusyButton><BusyButton className="xus-btn" type="button" pending={busy} onClick={onCancel}>{t("automation.discard.draft")}</BusyButton></div>
+      <div className="xus-btnrow">{/* blocked-control: the step list above marks step 1 as the current step */}<BusyButton className="xus-btn" type="button" pending={busy} disabled={step === 0} onClick={() => { stepMoved.current = true; setStep((current) => current - 1); setInvalid(null); }}>{t("automation.back")}</BusyButton><BusyButton className="xus-btn xus-btn--go" type="submit" pending={busy} disabled={!installed || step === 4 && !valid} disabledReason={!installed && step !== 0 ? t("automation.builder.capabilityMissing") : null} aria-describedby={!installed && step === 0 ? "automation-builder-unavailable" : undefined}>{step === 4 ? t("automation.save.draft") : t("automation.continue")}</BusyButton><BusyButton className="xus-btn" type="button" pending={busy} onClick={onCancel}>{t("automation.discard.draft")}</BusyButton></div>
+      {step === 4 && saveError && <p className="automation-pages__error" role="alert">{saveError}</p>}
     </form>
   </section>;
 }

@@ -55,9 +55,9 @@ describe('officer removal votes (native)', () => {
   });
 
   it('labels roles and recorded outcomes', () => {
-    expect(removalRoleLabel('vp', 'north')).toBe('campaign lead');
-    expect(removalRoleLabel('vp', null)).toBe('campaign chair');
-    expect(removalRoleLabel('vp')).toBe('campaign chair');
+    // #14933 line 5: a campaign or organization President reads President.
+    expect(removalRoleLabel('vp')).toBe('Campaign chair');
+    for (const role of ['steward', 'coordinator', 'advisor', 'admin']) expect(removalRoleLabel(role)).toMatch(/^[A-Z]/u);
     expect(removalRoleLabel('other')).toBe('campaign leader');
     expect(removalOutcomeLabel('retained')).toBe('Result recorded: retained');
     expect(removalOutcomeLabel(null)).toBeNull();

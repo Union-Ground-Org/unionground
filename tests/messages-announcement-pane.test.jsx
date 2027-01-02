@@ -24,9 +24,9 @@ function noticeApi() {
   };
 }
 
-function updatesContext() {
+function updatesContext(items = [update]) {
   const rpc = vi.fn().mockImplementation(async (_name, args) => args.p_action === "list_my_platform_announcements"
-    ? { data: { items: [update], generation: 1, hidden: false }, error: null }
+    ? { data: { items, generation: 1, hidden: false }, error: null }
     : { data: null, error: { code: "42501" } });
   return {
     session: { user: { id: "member-1" }, access_token: `header.${btoa(JSON.stringify({ session_id: "announcements" }))}.signature` },
@@ -34,18 +34,19 @@ function updatesContext() {
   };
 }
 
-function show({ desktop = true, officer = true, context = updatesContext(), lang = "en" } = {}) {
+function show({ desktop = true, alt = false, officer = true, context = updatesContext(), lang = "en", broadcasts = [broadcast], onReadBroadcast = vi.fn().mockResolvedValue(null) } = {}) {
   const api = noticeApi();
   render(
     <LanguageProvider lang={lang}>
       <MessagesView
         desktop={desktop}
-        data={{ member: { id: "member-1" }, conversations: [], broadcasts: [broadcast], product: { spaces: [], documents: [] } }}
+        alt={alt}
+        data={{ member: { id: "member-1" }, conversations: [], broadcasts, product: { spaces: [], documents: [] } }}
         onSendMessage={vi.fn()}
         onReadConversation={vi.fn().mockResolvedValue(null)}
-        onReadBroadcast={vi.fn().mockResolvedValue(null)}
+        onReadBroadcast={onReadBroadcast}
         onOpenTopics={vi.fn()}
-        staffAccess
+        staffAccess={officer}
         announcementContext={context}
         noticeDesk={officer ? <OfficerNoticeDesk api={api} chapterAudienceLabel="My unit" /> : null}
       />
@@ -120,11 +121,27 @@ describe("Announcements on the classic desktop split", () => {
     fireEvent.change(within(pane()).getByLabelText("Notice"), { target: { value: "Read before Friday" } });
     await waitFor(() => expect(within(pane()).getByRole("button", { name: "Post notice" })).toBeEnabled());
     fireEvent.click(within(pane()).getByRole("button", { name: "Post notice" }));
-    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Shift swap rules", "Read before Friday", "en", "chapter", expect.any(String)));
+    await waitFor(() => expect(api.publish).toHaveBeenCalledWith("Shift swap rules", "Read before Friday", "en", expect.objectContaining({ value: "chapter", kind: "chapter" }), expect.any(String)));
   });
 
-  it("shows a member without a composer the product updates in the pane", async () => {
-    show({ officer: false });
+  it("starts with the chapter announcement list and opens product updates on demand", async () => {
+    const onReadBroadcast = vi.fn().mockResolvedValue(null);
+    show({ officer: false, context: updatesContext([]), onReadBroadcast });
+    const detail = within(pane());
+    const updates = actions().getByRole("button", { name: "Union Ground updates" });
+    expect(detail.getByText("Select a conversation, thread, or announcement to read it here.")).toBeVisible();
+    expect(updates).toHaveAttribute("aria-pressed", "false");
+    expect(onReadBroadcast).not.toHaveBeenCalled();
+
+    fireEvent.click(updates);
+    expect(await detail.findByText("No product updates to show.")).toBeVisible();
+    fireEvent.click(within(list()).getByRole("button", { name: /July chapter meeting/ }));
+    expect(detail.getByText(broadcast.body)).toBeVisible();
+    expect(onReadBroadcast).toHaveBeenCalledExactlyOnceWith(broadcast.id);
+  });
+
+  it("defaults to product updates for a member when no chapter announcements are listed", async () => {
+    show({ officer: false, broadcasts: [] });
     expect(await within(pane()).findByText(update.body)).toBeInTheDocument();
     expect(actions().queryByRole("button", { name: "Post a notice" })).toBeNull();
   });
@@ -147,5 +164,33 @@ describe("Announcements on the phone", () => {
     expect(within(list()).getByRole("form", { name: "Post a notice" })).toBeVisible();
     expect(await within(list()).findByText(update.body)).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Announcement actions" })).toBeNull();
+  });
+});
+
+describe("The member announcement window", () => {
+  it.each([
+    { desktop: true, alt: false, lang: "en", note: "The list and search cover up to 50 of your most recent announcements.", otherFilter: "Direct" },
+    { desktop: false, alt: false, lang: "es", note: "La lista y la búsqueda incluyen hasta 50 de tus comunicados más recientes.", otherFilter: "Directos" },
+    { desktop: true, alt: true, lang: "en", note: "The list and search cover up to 50 of your most recent announcements.", otherFilter: "Direct" },
+  ])("explains the limit near the announcement rows ($lang, desktop=$desktop, alt=$alt)", ({ desktop, alt, lang, note, otherFilter }) => {
+    show({ desktop, alt, lang, officer: false, context: null });
+    const row = screen.getByRole("button", { name: /July chapter meeting/ });
+    const limitNote = screen.getByText(note);
+    expect(limitNote).toBeVisible();
+    expect(limitNote.closest('[role="status"]')).toBeInTheDocument();
+    expect(limitNote.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(lang === "es" ? "Buscar personas e hilos…" : "Search people & threads…"), { target: { value: "no matching announcement" } });
+    expect(screen.queryByRole("button", { name: /July chapter meeting/ })).toBeNull();
+    expect(screen.getByText(note)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: otherFilter }));
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it("does not apply the window to product updates", async () => {
+    show({ officer: false, broadcasts: [] });
+    expect(await within(pane()).findByText(update.body)).toBeVisible();
+    expect(screen.queryByText(/the list and search cover/i)).toBeNull();
   });
 });

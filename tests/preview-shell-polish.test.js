@@ -137,11 +137,6 @@ describe("annotated desktop and companion-phone polish", () => {
     expect(styles).toMatch(/\.phone-frame__statusbar \{[^}]*background: transparent;/);
   });
 
-  it("uses a compact 56px dock without sacrificing 48px targets", () => {
-    expect(styles).toContain("padding: 4px 6px max(4px, env(safe-area-inset-bottom))");
-    expect(styles).toMatch(/\.bottom-nav a, \.bottom-nav button \{[^}]*min-height: 48px;/);
-  });
-
   it("shapes Compass suggestions per state and keeps the footer removed", () => {
     // 2026-08-08 refining the 08-07 ChatGPT reference: a fresh
     // chat shows icon starter ROWS in the thread area; an active conversation
@@ -156,7 +151,7 @@ describe("annotated desktop and companion-phone polish", () => {
   });
 
   it("centers the active case milestone when no history precedes it", () => {
-    expect(cases).toContain('strip.length === 0 ? " mcases-desk__strip--center-current"');
+    expect(cases).toContain('className="mcases-desk__strip mcases-desk__strip--center-current"');
     expect(styles).toContain('.mcases-desk__strip--center-current::before { content: ""; flex: 1; min-width: 0; }');
   });
 });

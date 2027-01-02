@@ -21,13 +21,15 @@ const runtime = vi.hoisted(() => ({
 }));
 const backend = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }));
 
+// Record #13572: Messages now draws the Catch up tile; this suite's stand-in has no press primitive, so the row is stood in.
+vi.mock('../components/MessagesTileRow', () => ({ MessagesTileRow: () => null }));
 vi.mock('react-native-url-polyfill/auto', () => ({}));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => backend, processLock: vi.fn() }));
 vi.mock('../lib/config', () => ({ mobileConfig: { backendConfigured: true, supabaseUrl: 'http://localhost', supabasePublishableKey: 'test' } }));
 vi.mock('../lib/secureSessionStorage', () => ({ createBackendScopedSessionStorage: () => ({}) }));
 // This suite exercises the real Steward Direct transport; peer-list realtime
 // has its own real-adapter regressions in usePeerConversations.test.ts.
-vi.mock('../features/usePeerConversations', () => ({ usePeerConversations: () => ({ items: [], failed: false }) }));
+vi.mock('../features/PeerInbox', () => ({ usePeerInbox: () => ({ reload: vi.fn(), items: [], failed: false }) }));
 vi.mock('../state/AppProvider', () => ({
   useApp: () => ({
     dashboard: { member: { id: 'steward-1', chapterID: 'north' }, conversations: runtime.firstPage },
@@ -53,6 +55,8 @@ vi.mock('react-native', async () => {
   const { createElement: h } = await import('react');
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
   return {
+    // The Messages header's word fit reads the text size (ledger 1183).
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     View: box,
     ScrollView: box,
     Text: ({ children }: { children?: ReactNode }) => h('span', null, children),
@@ -77,6 +81,7 @@ vi.mock('../components/ui', async () => {
     Screen: box,
     Notice: ({ children }: { children: string }) => h('p', { role: 'alert' }, children),
     StateMessage: ({ title }: { title: string }) => h('div', null, title),
+    StatusPill: ({ label }: { label: string }) => h('span', null, label),
     Button: ({ label, onPress, disabled, busy }: { label: string; onPress?: () => void; disabled?: boolean; busy?: boolean }) => (
       h('button', { type: 'button', onClick: onPress, disabled: disabled || busy, 'aria-busy': busy ? 'true' : undefined, 'aria-label': label }, label)
     ),
@@ -85,7 +90,6 @@ vi.mock('../components/ui', async () => {
     ),
   };
 });
-vi.mock('../components/MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
 vi.mock('../components/RowHighlight', async () => {
   const { createElement: h } = await import('react');
   const box = ({ children }: { children?: ReactNode }) => h('div', null, children);
@@ -105,11 +109,10 @@ vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabConten
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: ({ children }: { children: unknown }) => children }));
 vi.mock('../services/haptics', () => ({ haptics: { select: async () => undefined, success: async () => undefined, warning: async () => undefined } }));
 vi.mock('../services/messageWorkflowPreference', () => ({
-  latestMessageWorkflowRequest: () => 0,
-  readMessageWorkflowOnboarded: async () => true,
-  readMessageWorkflowPreference: async () => 'inbox',
-  saveMessageWorkflowPreference: async () => undefined,
-  subscribeMessageWorkflowPreference: () => () => undefined,
+  latestMessageLayoutRequest: () => 0,
+  readMessageLayoutPreference: async () => 'newest',
+  saveMessageLayoutPreference: async (value: string) => value,
+  subscribeMessageLayoutPreference: () => () => undefined,
 }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => new Proxy({}, { get: () => '#000000' }) }));
 
@@ -136,7 +139,7 @@ let host: HTMLDivElement;
 function conversationNames(): string[] {
   return Array.from(host.querySelectorAll('button'))
     .map((button) => button.getAttribute('aria-label') ?? '')
-    .filter((label) => label.startsWith('Tamarack Worker') && label.includes(', Private conversation, '))
+    .filter((label) => label.startsWith('Tamarack Worker') && label.includes(', Awaiting reply, '))
     .map((label) => label.split(',')[0]!);
 }
 
@@ -155,7 +158,7 @@ beforeEach(() => {
   runtime.revoked = false;
   backend.rpc.mockReset().mockImplementation((name: string, args: Args) => {
     if (name !== 'list_steward_conversations') return Promise.resolve({ data: null, error: null });
-    if (runtime.revoked) return Promise.resolve({ data: null, error: { code: '42501', message: 'committee member role required' } });
+    if (runtime.revoked) return Promise.resolve({ data: null, error: { code: '42501', message: 'steward role required' } });
     return Promise.resolve({ data: serve(args), error: null });
   });
   host = document.createElement('div');

@@ -6,6 +6,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { releaseCalendarHolds } from "./helpers/release-calendar-holds.js";
+import { installUnflooredCompass, NO_OUTCOMES, UNFLOORED_COMPASS, WITHHELD_OUTCOMES } from "./helpers/unfloored-compass-staff-data.js";
 
 // #8568: fixture dates are built on the Eastern day, the day the readers count;
 // the session's current_date is the UTC day, tomorrow from 7 PM Eastern.
@@ -422,6 +423,12 @@ live("internal platform organization", () => {
       if (name === "complete_organization_export_delivery") {
         await db.query("update public.organization_coordination_export_runs set status='running',delivery_mode='email_unset' where id=any($1::uuid[])", [[fixtures.get(platform).run, fixtures.get(union).run]]);
       }
+      if (name === "casework_record_case_export") {
+        // #16125: only who works a case records its export, so this Admin also coordinates both.
+        await db.query("set local session_replication_role=replica");
+        await db.query("update public.member_cases set coordinator_user_id=$1 where id=any($2::uuid[])", [user, [fixtures.get(platform).id, fixtures.get(union).id]]);
+        await db.query("set local session_replication_role=origin");
+      }
       const role = name === "organization_export_dataset" ? "postgres" : name === "complete_organization_export_delivery" ? "service_role" : "authenticated";
       await db.query("update public.member_profiles set chapter_id=$1 where id=$2", [pc, user]);
       if (name === "get_channel_poll_tally") {
@@ -494,7 +501,9 @@ live("internal platform organization", () => {
       await db.query("update public.member_profiles set chapter_id=$1 where id=$2", [uc, user]);
       const values = [];
       for (const call of reads) values.push((await as("authenticated", `select public.${call} value`))[0].value);
-      expect(values[0]).toMatchObject({ openCases: 1 });
+      // #13913: one open case is under the floor, so openCases is withheld;
+      // byStep still names it, so the union read did count it.
+      expect(values[0]).toMatchObject({ openCases: null, floor: 25, byStep: [expect.objectContaining({ count: 1 })] });
       expect(values[1]).toMatchObject({ state: "ready", organizationId: union });
       expect(values[2].records).toEqual(expect.arrayContaining([expect.objectContaining({ id: records.get(union).id })]));
       expect(values[3].messages).toEqual([]);
@@ -611,7 +620,7 @@ live("internal platform organization", () => {
       await db.query("update public.member_cases set step='Step 2' where id = any($1::uuid[])", [[cases.get(platform).id, cases.get(union).id]]);
       await db.query("set local session_replication_role=origin");
       await selectChapter(pc);
-      for (const call of ["open_cases_by_step", "open_cases_by_assignee", "overdue_deadlines", "deadlines_due_soon", "median_days_per_step"]) {
+      for (const call of ["open_cases_by_step", "open_cases_by_assignee", "overdue_deadlines", "deadlines_due_soon", "median_days_per_step", "open_case_tiles"]) {
         await refuses(`select * from public.casework_dashboard_${call}()`, [], "authenticated");
       }
       await selectChapter(uc);
@@ -679,6 +688,11 @@ live("internal platform organization", () => {
     await exportFixture(async () => {
       await db.query("set local session_replication_role=replica");
       await db.query("insert into public.organization_role_grants(organization_id,user_id,role) values($1,$3,'coordinator'),($2,$3,'coordinator') on conflict do nothing", [platform, union, user]);
+      // #15855: Compass gives an Admin no case figure, also when they coordinate
+      // cases, so this caller is a Grievance coordinator only.
+      for (const table of ["organization_role_grants", "member_roles", "member_role_chapters"]) {
+        await db.query(`delete from public.${table} where user_id=$1 and role='admin'`, [user]);
+      }
       for (const org of [platform, union]) {
         for (const key of ["features.ai_assistant.enabled", "features.ai_assistant.staff_data_answers"]) {
           await db.query(`insert into public.organization_setting_values(organization_id,setting_key,value)
@@ -697,7 +711,12 @@ live("internal platform organization", () => {
       await db.query("set local session_replication_role=origin");
       await selectChapter(uc);
       const [{ value }] = await as("authenticated", "select public.get_compass_staff_data_context(array['outcomes']) value");
-      expect(value.data.outcomes.byOutcome).toEqual({ upheld: 1 });
+      // #13932: the live tally is withheld under the floor; the unfloored twin
+      // still shows only the union case's outcome.
+      expect(value.data.outcomes.byOutcome).toEqual(WITHHELD_OUTCOMES);
+      await installUnflooredCompass(db);
+      const [{ value: twin }] = await as("authenticated", `select ${UNFLOORED_COMPASS}(array['outcomes']) value`);
+      expect(twin.data.outcomes.byOutcome).toEqual({ ...NO_OUTCOMES, upheld: 1 });
     });
   });
 
@@ -914,10 +933,13 @@ live("internal platform organization", () => {
     }
   });
 
-  // #6277 (#5813 round 10, finding 1): the binding boundary hides only
+  // #6277 (#5813): the binding boundary hides only
   // platform-owned chapters. An ownerless legacy chapter with a verified
-  // binding to a visible registry identity stays a native handshake target,
-  // read exactly as loadMobileHandshakeTargets reads it.
+  // binding to a visible registry identity stays a native handshake target.
+  // The query below is the table read of installed phone versions, which is also
+  // the fallback while list_verified_partner_chapters is missing, so it covers
+  // the table's row rule. The function itself is covered in
+  // tests/shared-rows-hide-contributor-ids-db.test.js (#16292).
   it("keeps an ownerless legacy chapter in the native handshake targets and hides the platform chapter", async () => {
     await exportFixture(async () => {
       const legacy = `legacy-${tag}`, registry = `registry-legacy-${tag}`, platformRegistry = `registry-platform-${tag}`;
@@ -941,7 +963,7 @@ live("internal platform organization", () => {
     });
   });
 
-  // #6277 (#5813 round 10, finding 2): per-article grievance counts are
+  // #6277 (#5813): per-article grievance counts are
   // platform results; the refusal comes before any aggregation.
   it("refuses platform clause grievance counts before aggregation and keeps the union counts", async () => {
     await exportFixture(async () => {

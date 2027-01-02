@@ -1,12 +1,16 @@
-import { createClient, navigatorLock } from "@supabase/supabase-js";
+import { createClient as createSupabaseClient, navigatorLock } from "@supabase/supabase-js";
 import { isBuildTimeDemoSurface, liveBackendAllowed, sampleBackendAllowed } from "./demoOrigin.js";
 import { isBrowserSafeSupabaseKey, matchSupabaseProjectOrigin } from "./providerShape.js";
 import { isForbiddenSampleBackend, isSampleSupabaseProject } from "./sampleBackend.js";
 import { boundedSampleFetch } from "./sampleRequest.js";
 import { guardedFetch } from "./transportGuard.js";
+import { sharedDemoFetch } from "./sharedDemoFetch.js";
+import { trackedRequestFetch } from "./troubleshootingCapture.js";
+import { requestIdFetch } from "./requestIds.js";
+import { runtimeConfigOf } from "./runtimeConfigName.js";
 import { availableBrowserAuthStorage, createExactSessionStorage, sessionIDFromAccessToken } from "./exactSessionStorage.js";
 
-const runtimeConfig = globalThis.__UNIONGROUND_RUNTIME_CONFIG__;
+const runtimeConfig = runtimeConfigOf();
 // Unit tests and the local Vite development server still use explicit VITE_*
 // inputs. Vite folds this branch out of production builds; the post-build
 // isolation verifier rejects any regression that leaves an input value in a
@@ -61,6 +65,13 @@ function browserAuthLockOptions() {
 // server-side and returns the session directly), and /invite reads its OWN
 // `#invite=` fragment and refuses any query string. So the switch is safe for
 // live and SAMPLE alike, and neither client's key resolution changes.
+// Observe only admitted calls, after routing. The verify proxy uses
+// the original bounded transport: the web /api/ wrapper owns its request id.
+const trackedBoundedFetch = trackedRequestFetch(boundedSampleFetch);
+function createClient(url, key, options = {}) {
+  return createSupabaseClient(url, key, { ...options, global: { ...options.global, fetch: sharedDemoFetch(options.global?.fetch ?? trackedRequestFetch()) } });
+}
+
 const clientOptions = {
   auth: {
     persistSession: true,
@@ -236,7 +247,7 @@ export function createPublicReadClient() {
       detectSessionInUrl: false,
       storageKey: "sg-public-read",
     },
-    global: { fetch: boundedSampleFetch, headers: { "X-Client-Info": "unionground-public-read" } },
+    global: { fetch: trackedBoundedFetch, headers: { "X-Client-Info": "unionground-public-read" } },
   });
   return publicReadClient;
 }
@@ -266,7 +277,7 @@ export function appAuthSessionIsClosed(session) {
 
 // `boundedTransport` gives the client the shared live client's request
 // deadline (boundedSampleFetch) on every backend, not only on SAMPLE; the
-// private two-person writers ask for it ( round 1, r2s2), so a write that
+// private two-person writers ask for it, so a write that
 // moved off the shared client keeps the deadline it had there.
 export function createCapturedAppSessionRpcClient(capturedSession, { boundedTransport = false } = {}) {
   if (!appBackendUrl || !appBackendKey || !capturedSession?.access_token) {
@@ -281,7 +292,9 @@ export function createCapturedAppSessionRpcClient(capturedSession, { boundedTran
       detectSessionInUrl: false,
     },
     global: {
-      ...(sampleSupabase || boundedTransport ? { fetch: guardedFetch(boundedSampleFetch) } : {}),
+      ...(sampleSupabase || boundedTransport
+        ? { fetch: guardedFetch(trackedRequestFetch(boundedSampleFetch, capturedSession)) }
+        : { fetch: trackedRequestFetch(undefined, capturedSession) }),
       headers: { "X-Client-Info": "unionground-web-captured-session" },
     },
   });
@@ -308,7 +321,7 @@ export async function createCapturedAppAccountClient(capturedSession, { pkce = f
   if (pkce && (!appAuthStorage || appAuthStorage.unavailable)) throw new Error("The account callback storage is unavailable.");
   const isolated = createClient(appBackendUrl, appBackendKey, {
     auth: { autoRefreshToken: false, persistSession: pkce, storageKey: privateKey, storage, detectSessionInUrl: false, flowType: "pkce", experimental: clientOptions.auth.experimental },
-    global: { fetch: boundedSampleFetch },
+    global: { fetch: trackedRequestFetch(boundedSampleFetch, capturedSession) },
   });
   const seeded = await isolated.auth.setSession(capturedSession);
   if (seeded.error || seeded.data.session?.user?.id !== capturedSession.user?.id
@@ -341,7 +354,9 @@ export function verifyCapturedAppSession(capturedSession) {
       detectSessionInUrl: false,
     },
     global: {
-      fetch: boundedSampleFetch,
+      // This singleton verifies a different explicit session on each call.
+      // Keep correlation, but never attribute it to the login at fetch time.
+      fetch: requestIdFetch(boundedSampleFetch),
       headers: { "X-Client-Info": "unionground-web-session-verification" },
     },
   });
@@ -358,8 +373,13 @@ export function clearCapturedAppSessionLocally(capturedSession, options) {
   if (!appAuthStorage) throw new Error("Exact browser session storage is unavailable.");
   const { key, storage } = appAuthStorage;
   let snapshot = null;
-  const onMatched = () => { try { snapshot = storage.snapshotPkceVerifiers(key); } catch { snapshot = null; } };
-  // A replacement session seen after the snapshot may own flows in it .
+  const onMatched = () => {
+    try { snapshot = storage.snapshotPkceVerifiers(key); } catch { snapshot = null; }
+    // Run synchronous device cleanup in the adapter's exact-match turn.
+    // A later continuation may already belong to a replacement login.
+    options?.onMatched?.();
+  };
+  // A replacement session seen after the snapshot may own flows in it.
   const onReplaced = () => { snapshot = null; };
   return Promise.resolve(storage.removeSessionIfMatches(key, capturedSession, { ...options, onMatched, onReplaced })).then(async (cleared) => {
     if (cleared && snapshot) await Promise.resolve().then(() => storage.removePkceVerifiers(key, snapshot)).catch(() => {});
@@ -369,7 +389,7 @@ export function clearCapturedAppSessionLocally(capturedSession, options) {
 
 // The retired-host refusal's local clear: the lineage compare-and-swap when
 // the refused token carries a session id, else the refusal-only removal of
-// the exact tuple, which the compare-and-swap cannot fence (gate round 3 on
+// the exact tuple, which the compare-and-swap cannot fence.
 export function clearRefusedAppSessionLocally(refusedSession, options) {
   if (!appAuthStorage) throw new Error("Exact browser session storage is unavailable.");
   if (sessionIDFromAccessToken(refusedSession?.access_token)) {

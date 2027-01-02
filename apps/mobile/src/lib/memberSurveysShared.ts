@@ -6,6 +6,8 @@
 // decisions are the web's, imported from the shared model; this file adds the
 // TypeScript shape of the snapshot and a tolerant normalizer.
 import { nativeUiText } from './nativeUiCopy';
+import { localizeSurvey as localizeSharedSurvey } from '../../../../src/features/engagement/surveyModel.js';
+import { readDecisionGuide, type DecisionGuide } from '../../../../src/lib/decisionGuide.js';
 
 export {
   SURVEY_TEXT_LIMITS,
@@ -29,6 +31,7 @@ export type SurveyQuestion = {
   sortIndex: number;
   type: 'text' | 'paragraph' | 'radio' | 'dropdown' | 'checkbox' | 'yes_no' | 'scale' | 'rating' | string;
   label: string;
+  translations?: Record<string, unknown>;
   required: boolean;
   options: unknown[];
   sectionKey: string | null;
@@ -42,15 +45,29 @@ export type SurveyQuestion = {
 
 export type MemberSurvey = {
   id: string;
+  floorWaived?: boolean;
   title: string;
   description: string;
+  translations?: Record<string, unknown>;
   cadence: string;
   periodKey: string | null;
   opensAt: string | null;
   closesAt: string | null;
+  closed: boolean;
   session: { id: string; status: string; updatedAt: string | null; submittedAt: string | null; answers: SurveyAnswers } | null;
   questions: SurveyQuestion[];
+  // #14696: the survey's decision guide (20261218170200), checked with the
+  // website's reader. A guide the reader refuses is never drawn in part: the
+  // card says it cannot be shown and the survey stays usable.
+  decisionGuide?: DecisionGuide;
+  decisionGuideUnreadable?: boolean;
 };
+
+/** The survey in the reader's language, with the authored copy as fallback.
+ * Choice values, branch values and answers are unchanged (#11672). */
+export function localizeSurvey(survey: MemberSurvey, language: string): MemberSurvey {
+  return localizeSharedSurvey(survey, language) as MemberSurvey;
+}
 
 export type QuarterlyGate = {
   periodKey: string | null;
@@ -91,6 +108,7 @@ function question(value: unknown): SurveyQuestion | null {
     sortIndex: typeof row.sortIndex === 'number' ? row.sortIndex : 0,
     type: text(row.type),
     label: text(row.label),
+    ...(row.translations ? { translations: record(row.translations) } : {}),
     required: row.required === true,
     options: Array.isArray(row.options) ? row.options : [],
     sectionKey: nullableText(row.sectionKey),
@@ -107,14 +125,18 @@ function survey(value: unknown): MemberSurvey | null {
   const row = record(value);
   if (!row.id || !row.title) return null;
   const session = row.session ? record(row.session) : null;
+  const guide = row.decisionGuide == null ? null : readDecisionGuide(row.decisionGuide);
   return {
     id: text(row.id),
     title: text(row.title),
     description: text(row.description),
+    floorWaived: row.floorWaived === true,
+    ...(row.translations ? { translations: record(row.translations) } : {}),
     cadence: text(row.cadence || 'one_off'),
     periodKey: nullableText(row.periodKey),
     opensAt: nullableText(row.opensAt),
     closesAt: nullableText(row.closesAt),
+    closed: row.closed === true,
     session: session && session.id ? {
       id: text(session.id),
       status: text(session.status || 'in_progress'),
@@ -124,6 +146,7 @@ function survey(value: unknown): MemberSurvey | null {
     } : null,
     questions: (Array.isArray(row.questions) ? row.questions : []).map(question).filter((item): item is SurveyQuestion => item !== null)
       .sort((a, b) => a.sortIndex - b.sortIndex),
+    ...(row.decisionGuide == null ? {} : guide ? { decisionGuide: guide } : { decisionGuideUnreadable: true }),
   };
 }
 
@@ -148,8 +171,8 @@ export function gateLocksPage(gate: QuarterlyGate | null | undefined): boolean {
   return Boolean(gate && gate.unlocked === false && gate.surveyId);
 }
 
-// REQ-UG-QUARTERLY-SURVEY-GATE-SERVER-ENFORCED-20261002 (owner decision
-// D6): the gate is hard. Only an explicit server unlock opens the page; an
+// REQ-UG-QUARTERLY-SURVEY-GATE-SERVER-ENFORCED-20261002:
+// the gate is hard. Only an explicit server unlock opens the page; an
 // explicit lock that names the survey locks it; anything else (an empty or
 // malformed answer) is a failed check, treated as locked with a retry.
 export type QuarterlyGateStatus = 'open' | 'locked' | 'error';
@@ -200,6 +223,6 @@ export function normalizeMemberSurveySnapshot(value: unknown): MemberSurveySnaps
   };
 }
 
-export function surveyKicker(item: MemberSurvey): string {
-  return item.cadence === 'quarterly' ? (item.periodKey || 'Quarterly survey') : 'Worker survey';
+export function surveyKicker(item: MemberSurvey, t = nativeUiText('en')): string {
+  return item.cadence === 'quarterly' ? quarterLabel(item.periodKey, t) || t('Quarterly survey') : t('Worker survey');
 }

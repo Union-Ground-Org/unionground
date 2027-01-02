@@ -19,12 +19,12 @@ live("member Home welcome back on an owned disposable database", () => {
   let actor = "member";
   let aal = "aal2";
 
-  async function call() {
+  async function call(sql = "select public.record_member_home_return() data") {
     await db.query("savepoint return_call");
     try {
       await db.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: ids[actor], role: "authenticated", session_id: ids[`${actor}Session`], aal })]);
       await db.query("set local role authenticated");
-      const result = await db.query("select public.record_member_home_return() data");
+      const result = await db.query(sql);
       await db.query("reset role");
       await db.query("release savepoint return_call");
       return { code: "", data: result.rows[0]?.data };
@@ -35,9 +35,7 @@ live("member Home welcome back on an owned disposable database", () => {
     }
   }
 
-  // The welcome-back reader counts the Eastern day (private.eastern_day(),
-  // 20261117121800); the database runs in UTC, so a UTC fixture day is a day
-  // ahead every evening from 7 PM Eastern (#9180).
+  // Group zones held: the calendar stays Eastern even on a UTC database.
   const today = async () => (await db.query("select (now() at time zone 'America/New_York')::date d")).rows[0].d;
   const mark = async (userKey) => (await db.query("select last_active_on from private.member_home_return_marks where user_id=$1", [ids[userKey]])).rows;
   const setMark = (userKey, daysAgo) => db.query(
@@ -93,6 +91,47 @@ live("member Home welcome back on an owned disposable database", () => {
     expect((await call()).data.welcomeBack).toBe(false);
   });
 
+  it.each([false, true])("counts on the same personal day the apps receive (released: %s)", async (released) => {
+    // Override only this fixture's answer, never the release setting.
+    if (released) await db.query(`create or replace function private.group_time_zones_released(p_organization_id uuid)
+      returns boolean language sql stable security definer set search_path=''
+      as $$ select p_organization_id='${ids.org}'::uuid $$`);
+    await db.query("update public.organizations set time_zone='Europe/Berlin' where id=$1", [ids.org]);
+    await db.query("update public.chapters set time_zone='America/Phoenix' where id=$1", [chapter]);
+    const { rows: [unit] } = await db.query(`insert into private.chapter_units(organization_id,chapter_id,name)
+      values ($1,$2,'Home unit') returning id`, [ids.org, chapter]);
+    await db.query("insert into private.chapter_unit_members(unit_id,chapter_id,user_id) values ($1,$2,$3)", [unit.id, chapter, ids.member]);
+    const { rows: [{ body }] } = await db.query("select pg_get_functiondef('public.record_member_home_return()'::regprocedure) body");
+    // Pin only the visit instant. Expected days are civil dates, not elapsed hours.
+    for (const [zone, instant, local, eastern] of [
+      ["Asia/Tokyo", "2026-03-08 15:00Z", "2026-03-09", "2026-03-08"],
+      ["America/Los_Angeles", "2026-11-01 06:30Z", "2026-10-31", "2026-11-01"],
+      ["America/Phoenix", "2026-03-08 06:30Z", "2026-03-07", "2026-03-08"],
+      ["America/New_York", "2026-11-01 05:30Z", "2026-11-01", "2026-11-01"],
+      ["Europe/Berlin", "2026-03-29 22:15Z", "2026-03-30", "2026-03-29"],
+      ["Asia/Kolkata", "2026-03-08 18:35Z", "2026-03-09", "2026-03-08"],
+      ["Asia/Kathmandu", "2026-03-08 18:20Z", "2026-03-09", "2026-03-08"],
+      ["Australia/Sydney", "2026-10-04 13:10Z", "2026-10-05", "2026-10-04"],
+      ["Australia/Lord_Howe", "2026-10-04 13:15Z", "2026-10-05", "2026-10-04"],
+      ["Pacific/Chatham", "2026-09-27 10:20Z", "2026-09-28", "2026-09-27"],
+    ]) {
+      await db.query("update private.chapter_units set time_zone=$1 where id=$2", [zone, unit.id]);
+      const clock = await call("select public.get_group_time_zones() data");
+      expect(clock.data).toMatchObject(released ? { released, personTimeZone: zone } : { released });
+      await db.query(body.replace("pg_catalog.now()", `timestamptz '${instant}'`));
+      const day = released ? local : eastern;
+      for (const gap of [21, 22, -1]) {
+        await db.query(`insert into private.member_home_return_marks(user_id,last_active_on) values ($1,$2::date-$3::integer)
+          on conflict(user_id) do update set last_active_on=excluded.last_active_on`, [ids.member, day, gap]);
+        expect((await call()).data, zone).toEqual({ enabled: true, welcomeBack: gap > 21, afterDays: 21 });
+        const stored = await db.query("select last_active_on = $2::date + $3::integer ok from private.member_home_return_marks where user_id=$1",
+          [ids.member, day, gap < 0 ? 1 : 0]);
+        expect(stored.rows, zone).toEqual([{ ok: true }]);
+        expect((await call()).data.welcomeBack).toBe(false);
+      }
+    }
+  }, 30000);
+
   it("honours the organization's limit", async () => {
     await db.query("insert into public.organization_setting_values(organization_id,setting_key,value,updated_by) values($1,$2,'7'::jsonb,$3)", [ids.org, LIMIT, ids.member]);
     await setMark("member", 8);
@@ -134,7 +173,8 @@ live("member Home welcome back on an owned disposable database", () => {
     expect(grants).toEqual({ a_select: false, a_insert: false, anon_exec: false, service_exec: false });
     const manifest = (await db.query("select delete_disposition, export_disposition from private.account_lifecycle_manifest where schema_name='private' and table_name='member_home_return_marks'")).rows;
     expect(manifest).toEqual([{ delete_disposition: "cascade", export_disposition: "excluded_with_reason" }]);
-    await call();
+    await setMark("other", 1);
+    expect(await mark("other")).toHaveLength(1);
     await db.query("delete from auth.users where id=$1", [ids.other]);
     expect(await mark("other")).toEqual([]);
   });

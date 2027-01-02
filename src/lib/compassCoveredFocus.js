@@ -1,9 +1,8 @@
 import { useLayoutEffect } from "react";
 
-// #7700. The desktop and tablet Compass panel stays non-modal: the page
-// beside it stays clickable, and the rail is not inerted. Two things still
-// have to be true while it is open. Focus starts in the question box, and a
-// control whose box sits entirely under the panel is not a Tab stop.
+// When Compass fits beside the workspace, the page and rail stay
+// interactive. Focus starts in the question box. A control entirely under
+// the panel is removed from the tab order.
 
 const FOCUSABLE = [
   "a[href]",

@@ -32,7 +32,11 @@ describe("HTML pattern attributes", () => {
   it("finds the form patterns to check", () => {
     // Some literals have moved to generated attributes. The event and template
     // editor suites compile those patterns on the rendered inputs.
-    expect(patterns.length).toBeGreaterThanOrEqual(15);
+    // Engagement’s shared SurveyKeyField renders one pattern for both keys.
+    // Organization Map's generated topic key is checked on the rendered input.
+    // Settings SMS has no literal pattern: its mounted test checks that the
+    // form can explain a bad number instead of showing the browser bubble.
+    expect(patterns.length).toBeGreaterThanOrEqual(12);
   });
 
   it("compiles every pattern the way the browser does", () => {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { ingest, installIngestBackend, resetIngestBackend } from "./helpers/knowledge-ingest.js";
 
@@ -8,7 +9,8 @@ vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fi
 afterEach(resetIngestBackend);
 
 it("does not mistake an unclassified provenance 404 for an unapplied migration", async () => {
-  const calls = installIngestBackend({}, { ok: false, status: 404, text: async () => JSON.stringify({ message: "Unavailable" }) });
+  const inspectedSha256 = createHash("sha256").update("A verified policy body.").digest("hex");
+  const calls = installIngestBackend({ inspectedSha256 }, { ok: false, status: 404, text: async () => JSON.stringify({ message: "Unavailable" }) });
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   expect(await ingest()).toMatchObject({ statusCode: 422, body: { error: "knowledge-ingest-failed" } });
   const writes = calls.filter(call => call.name === "replace_knowledge_source_chunks");

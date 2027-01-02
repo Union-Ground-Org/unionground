@@ -29,7 +29,8 @@ export default async function handler(request, response) {
     return;
   }
 
-  const body = serializeRuntimeConfig(await servedConfig(request));
+  const config = await servedConfig(request);
+  const body = serializeRuntimeConfig(config);
   response.status(200);
   response.end(request.method === "HEAD" ? undefined : body);
 }

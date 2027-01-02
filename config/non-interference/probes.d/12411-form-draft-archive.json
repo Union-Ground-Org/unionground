@@ -1,0 +1,12 @@
+{
+  "note": "#12411: only the author may list their archived form drafts. restore_member_form_draft is on unreachable.json: no generic fixture holds the caller's own archived draft; tests/forms-discard-draft-db.test.js proves it.",
+  "functions": {
+    "list_my_archived_member_forms(p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "An author's archived-draft list must not depend on foreign organizations, chapters or units.",
+      "arguments": {
+        "p_before": null,
+        "p_before_id": null
+      }
+    }
+  }
+}

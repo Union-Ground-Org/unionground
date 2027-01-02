@@ -65,7 +65,11 @@ function zeroFontSizeDeclarations(css) {
 }
 
 function literalFontSizes(css) {
-  return [...css.matchAll(/font-size\s*:\s*([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em)\b/gi)];
+  // The size is also the first length of the `font` shorthand ("800 11px/1 ...").
+  return [
+    ...css.matchAll(/font-size\s*:\s*([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em)\b/gi),
+    ...css.matchAll(/(?<![\w-])font\s*:\s*(?:[\w-]+\s+)*?(\d+\.?\d*|\.\d+)(px|rem|em)\b/gi),
+  ];
 }
 
 function pixelsFor(rawNumber, unit) {
@@ -152,6 +156,11 @@ describe("the 11px readability floor", () => {
       "src/components/workspacePages.css:font-size: 10px",
       "src/components/workspacePages.css:font-size: 0.6em",
     ]);
+  });
+
+  it("reads the size in the font shorthand", () => {
+    const sheet = { rel: "src/alt/styles/design.css", css: ".a{font:800 9.5px/1 var(--x)} .b{font:700 11px/1.4 var(--x)} .c{font:italic 700 .6rem/1 serif} .d{font:inherit}" };
+    expect(floorOffenders([sheet])).toEqual(["src/alt/styles/design.css:font:800 9.5px", "src/alt/styles/design.css:font:italic 700 .6rem"]);
   });
 
   it("leaves unitless zero to the zero-font-size check", () => {
@@ -244,11 +253,12 @@ describe("the controls the sweep resized are real targets", () => {
     expect(nestedRule(".sg-app--desktop .learn-rail .learn-request-btn")).toContain("width: 100%");
   });
 
-  it("stacks the Messages workflow choices when their inbox container is narrow", () => {
-    expect(rule(".message-workflow-onboarding")).toMatch(/container-name:\s*message-workflow-onboarding/);
-    expect(rule(".message-workflow-onboarding")).toMatch(/container-type:\s*inline-size/);
-    expect(stylesCss).toContain("@container message-workflow-onboarding (max-width: 600px)");
-    expect(stylesCss).toMatch(/@container message-workflow-onboarding \(max-width: 600px\)\s*\{[\s\S]*?\.message-workflow-picker\s*\{[^}]*grid-template-columns:\s*1fr/);
+  // #13571 retired the first-visit chooser and its container query; the two
+  // layouts sit side by side and stack on a narrow screen.
+  it("stacks the Messages layout choices on a narrow screen", () => {
+    expect(rule(".message-workflow-picker")).toMatch(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+    expect(stylesCss).toMatch(/@media \(max-width: 700px\) \{[\s\S]*?\.message-workflow-picker \{ grid-template-columns: 1fr; \}/);
+    expect(stylesCss).not.toContain("message-workflow-onboarding");
     expect(rule(".message-workflow-option__copy")).toContain("overflow-wrap: anywhere");
   });
 
@@ -290,9 +300,9 @@ describe("the controls the sweep resized are real targets", () => {
   });
 
   it("keeps desktop demo controls and adjacent task-card actions disjoint", () => {
-    expect(rule(".demo-hat-selector__trigger")).toContain("min-height: 44px");
+    expect(rule(".demo-hat-selector__trigger")).toContain("min-height: 48px");
     expect(rule(".demo-hat-selector__option")).toContain("min-height: 44px");
-    expect(rule(".demo-bar__guide")).toContain("min-height: 44px");
+    expect(rule(".demo-bar__guide")).toContain("min-height: 48px");
     expect(rule(".kan-search input")).toContain("min-height: 44px");
     expect(rule(".kan-search input:focus-visible")).toContain("outline: 2px solid var(--ring)");
     expect(rule(".kan-card__circle")).toContain("margin: -11px 0 -10px -11px");

@@ -4,10 +4,10 @@
 // notice they already published, so a Send pressed again after a lost reply
 // cannot reach members twice.
 //
-// The key belongs to the draft, not to the notice's words (#9225, the Sol read
-// of c9ce9d6c). A composer starts one draft key on its first Post, keeps it
+// The key belongs to the draft, not to the notice's words (#9225).
+// A composer starts one draft key on its first Post, keeps it
 // through every uncertain retry, however long the person waits and whatever
-// the server refused in between (round 1, r1s1 and r1s2), and ends it when
+// the server refused in between, and ends it when
 // the notice is confirmed posted or the draft is abandoned. A composer that
 // was left and reopened, or a new notice with the same words, is a new draft
 // with a new key. Each composer holds its draft in its own state, so nothing

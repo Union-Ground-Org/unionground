@@ -63,6 +63,63 @@ describe.skipIf(!live)('organization procedures on disposable PostgreSQL', () =>
   beforeEach(async()=>{await query('savepoint test_case');await actor();});
   afterEach(async()=>{await query('rollback to savepoint test_case');});
 
+  it('preserves an omitted step owner, clears an explicit null and rejects an invalid owner before migration', async()=>{
+    const annotated = steps();
+    annotated[0].owner_side = 'employer';
+    const original = await save(annotated);
+    const legacy = await save(steps(), null, null, original);
+    expect(legacy.steps[0].owner_side).toBe('employer');
+    const invalid = steps();
+    invalid[0].owner_side = 'Employer';
+    await fails('select public.casework_save_procedure($1,null,null,$2,$3,$4)',
+      [legacy.id, 'Invalid', JSON.stringify(invalid), legacy.version]);
+    annotated[0].owner_side = null;
+    const cleared = await save(annotated, null, null, legacy);
+    expect(cleared.steps[0].owner_side).toBeNull();
+    await fails('select public.casework_save_procedure($1,null,null,$2,$3,$4)',
+      [legacy.id, 'Stale', JSON.stringify(steps()), legacy.version], 'PT409');
+  });
+
+  it('keeps the one owner of the steps a renamed step replaces', async()=>{
+    const list = steps();
+    list[0].owner_side = 'employer';
+    list[1].owner_side = 'union';
+    const original = await save(list);
+    const renamed = steps();
+    renamed[0] = { ...renamed[0], key: 'first', migrate_from: ['intake'] };
+    const kept = await save(renamed, null, null, original);
+    expect(kept.steps.map(step => step.owner_side)).toEqual(['employer', 'union', null]);
+    // Two different owners merged into one step is a choice for the editor.
+    const merged = await save([{ ...steps()[0], key: 'both', migrate_from: ['first', 'review'] }, steps()[2]], null, null, kept);
+    expect(merged.steps.map(step => step.owner_side)).toEqual([null, null]);
+  });
+
+  it('keeps the preview scoped and excludes other organizations from the escalation batch', async()=>{
+    const configured = steps();
+    configured[0].deadline_rule = { kind: 'business_days', count: 3, from: 'incident' };
+    await save(configured, 'lane51-a');
+    await actor(ids.chapterHat);
+    const preview = "select public.casework_get_intake_deadline_config($1,$2,'Pay','coordinator') as v";
+    const { v } = (await query(preview, [ids.member, 'lane51-a']))[0];
+    expect(v).toMatchObject({ stepLabel: 'Intake', deadlineRule: configured[0].deadline_rule });
+    expect(v).not.toHaveProperty('id');
+    await fails(preview, [ids.foreign,'lane51-b'], '42501');
+    // #15505: after the caller moves to another chapter the preview stops too.
+    await query('reset role');
+    const elsewhere = `lane51-c-${randomUUID()}`;
+    await query('insert into public.chapters(id,name,slug,organization_id,order_index) values($1,$1,$1,$2,9793)', [elsewhere, ids.org]);
+    await query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active') on conflict do nothing", [ids.chapterHat, elsewhere]);
+    await query('savepoint moved');
+    await query('update public.member_profiles set chapter_id=$2 where id=$1', [ids.chapterHat, elsewhere]);
+    await actor(ids.chapterHat);
+    await fails(preview, [ids.member, 'lane51-a'], '42501');
+    await query('rollback to savepoint moved');
+    await actor();
+    const flags = (await query('select public.casework_list_escalation_flags($1) as v', [[ids.case, ids.caseB, ids.case]]))[0].v;
+    expect(flags.map(row => row.caseId)).toEqual([ids.case]);
+    await fails('select public.assign_member_case($1,null,null,$2)',[ids.case,randomUUID()],'PT409');
+  });
+
   it('starts empty and resolves all four scope priorities', async()=>{
     expect((await query('select public.casework_get_case_procedure($1) result',[ids.case]))[0].result).toBeNull();
     const general=await save(); const type=await save(steps(),null,'Grievance');

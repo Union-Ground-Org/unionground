@@ -51,10 +51,10 @@ describe("invitation-only roster import", () => {
     fireEvent.change(screen.getByLabelText(/Roster CSV/), { target: { files: [file] } });
     await screen.findByText("3 rows reviewed · 3 ready to invite");
     fireEvent.click(screen.getByRole("button", { name: "Send 3 invitations" }));
-    await screen.findByText("Alex Three — Invitation accepted");
+    await screen.findByText("Alex Three — Sent, if the address is eligible");
     expect(screen.getByText("Alex Two — Skipped: use a personal email, not a government or employer address")).toBeInTheDocument();
     expect(api.inviteMember).toHaveBeenCalledTimes(3);
-    expect(screen.getByRole("button", { name: "Send 0 invitations" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send 0 invitations" })).toHaveAttribute("aria-disabled", "true");
   });
 
   // UX-UG-ROSTER-IMPORT-TAKES-DAYS-20261018: a roster-import limit
@@ -72,7 +72,7 @@ describe("invitation-only roster import", () => {
     const time = dateTimeFormat("en", RETRY_TIME_OPTIONS).format(new Date(retryAt));
     expect(time).toMatch(/\d{1,2}:\d{2}/);
     expect(time).not.toMatch(/:\d{2}:\d{2}/);
-    expect(alert).toHaveTextContent(`Sending paused: you reached the hourly roster-import limit for administrators. After ${time}, send the remaining 2.`);
+    expect(alert).toHaveTextContent(`Sending paused: you reached the hourly roster-import limit for Admins. After ${time}, send the remaining 2.`);
     expect(screen.getByText("Alex Two — Waiting for the next batch")).toBeInTheDocument();
     expect(screen.getByText("Alex Three — Ready")).toBeInTheDocument();
     expect(api.inviteMember).toHaveBeenCalledTimes(2);
@@ -82,7 +82,7 @@ describe("invitation-only roster import", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send 2 invitations" }));
     await screen.findByText(/this campaign reached its daily roster-import limit/);
     fireEvent.click(screen.getByRole("button", { name: "Send 2 invitations" }));
-    await screen.findByText("Alex Three — Invitation accepted");
+    await screen.findByText("Alex Three — Sent, if the address is eligible");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(api.inviteMember.mock.calls.map(([row]) => row.email)).toEqual(
       ["a@example.invalid", "b@example.invalid", "b@example.invalid", "b@example.invalid", "c@example.invalid"]);
@@ -98,7 +98,7 @@ describe("invitation-only roster import", () => {
     fireEvent.change(input, { target: { files: [{ size: 100, text: async () => "email,full_name\nbad,One" }] } });
     await screen.findByText("1 rows reviewed · 0 ready to invite");
     finish("email,full_name\na@example.invalid,Alex One");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send 0 invitations" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send 0 invitations" })).toHaveAttribute("aria-disabled", "true"));
     expect(api.inviteMember).not.toHaveBeenCalled();
   });
 
@@ -113,6 +113,11 @@ describe("invitation-only roster import", () => {
     fireEvent.change(input, { target: { files: [] } });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: /Send .* invitations/ })).toBeNull();
+    // A file the reader can name a problem for says that one.
+    fireEvent.change(input, { target: { files: [{ size: 100, text: async () => "email,full_name\na@example.invalid,Jos\uFFFD Sol" }] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The accents in this file cannot be read. Save it as CSV UTF-8, then choose the file again.");
+    fireEvent.change(input, { target: { files: [{ size: 9000, text: async () => `email,full_name\n${"a@example.invalid,Alex One\n".repeat(501)}` }] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("This file has 501 data rows. An import takes up to 500; split the file and choose each part.");
     fireEvent.change(input, { target: { files: [{ size: 100, text: vi.fn().mockRejectedValue(new Error("private read failure")) }] } });
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose a valid CSV under 2 MB");
     expect(screen.queryByText("private read failure")).toBeNull();
@@ -126,7 +131,7 @@ describe("invitation-only roster import", () => {
     await screen.findByText("2 rows reviewed · 1 ready to invite");
     expect(screen.getByText("b@example.invalid — Skipped: check name, email or language")).toBeInTheDocument();
     const send = screen.getByRole("button", { name: "Send 1 invitations" });
-    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(send);
     expect(api.inviteMember).not.toHaveBeenCalled();
   });
@@ -143,7 +148,7 @@ describe("invitation-only roster import", () => {
     expect(api.inviteMember).toHaveBeenCalledTimes(1);
     expect(api.inviteMember).toHaveBeenCalledWith({ email: "a@example.invalid", fullName: "Alex One", locale: "en", chapterId: "chapter-b", initialRole: null, source: "roster" });
     expect(screen.getByText("Alex Two — Ready")).toBeInTheDocument();
-    expect(screen.queryByText(/— Invitation accepted/)).toBeNull();
+    expect(screen.queryByText(/— Sent, if the address is eligible/)).toBeNull();
     expect(screen.getByRole("button", { name: "Send 2 invitations" })).toBeEnabled();
     expect(reload).toHaveBeenCalledTimes(1);
   });
@@ -163,13 +168,15 @@ describe("invitation-only roster import", () => {
 describe("member workplace attributes", () => {
   it("loads organization suggestions and saves all details atomically without a target member", async () => {
     const fields = { pronouns: null, jobTitle: null, worksite: "Main", shift: "Nights", classification: "Clerk", phone: null, detailsVisibility: "only_me", phoneVisibility: "only_me" };
-    const client = { rpc: vi.fn(async (name, payload) => ({ data: name === "get_my_profile_details" ? { ...fields, workplaceOptions: { worksite: ["Main", "East"], shift: ["Days", "Nights"], classification: ["Clerk"] } } : payload.p_details, error: null })) };
-    wrap(<SettingsView data={{ member: { id: "member-a", fullName: "Alex Member" }, roles: [], metrics: {}, cases: [], events: [], forms: [], product: { spaces: [] } }} onNavigate={vi.fn()} onProfile={vi.fn()} onAssistant={vi.fn()} lang="en" onLanguage={vi.fn()} profileDetailsApi={{ load: () => getMyProfileDetails(client), save: (next) => setMyProfileDetails(client, next) }} />);
+    const client = { rpc: vi.fn(async (name, payload) => ({ data: name === "get_my_profile_details" ? { ...fields, workplaceOptions: { worksite: ["Main", "East"], shift: ["Days", "Nights"], classification: ["Clerk"] } } : { ...fields, shift: payload.p_details.shift }, error: null })) };
+    wrap(<SettingsView data={{ member: { id: "member-a", fullName: "Alex Member" }, roles: [], metrics: {}, cases: [], events: [], forms: [], product: { spaces: [] } }} onNavigate={vi.fn()} onProfile={vi.fn()} onAssistant={vi.fn()} lang="en" onLanguage={vi.fn()} profileDetailsApi={{ load: () => getMyProfileDetails(client), save: (next, saved) => setMyProfileDetails(client, next, saved) }} />);
     await screen.findByDisplayValue("Nights");
     expect(document.querySelector('datalist option[value="East"]')).not.toBeNull();
     fireEvent.change(screen.getByLabelText("Shift"), { target: { value: "Days" } });
     fireEvent.click(screen.getByRole("button", { name: "Save details" }));
-    await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("set_my_profile_details_v2", { p_details: { ...fields, shift: "Days" } }));
+    await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("set_my_profile_details_v2", { p_details: {
+      expected: { shift: "Nights", detailsVisibility: "only_me" }, shift: "Days",
+    } }));
   });
 });
 
@@ -202,7 +209,7 @@ describe("worksite survey report", () => {
     fireEvent.click(screen.getByRole("button", { name: "Results by worksite" }));
     await screen.findByText("No worksite group can be shown safely yet.");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByText("Some groups are hidden for privacy, including worksites not shared with administrators.")).toBeNull();
+    expect(screen.queryByText("Some groups are hidden for privacy, including worksites not shared with Admins.")).toBeNull();
     expect(client.rpc.mock.calls).toEqual([
       ["get_organization_survey_worksites", { p_survey_id: "survey-a" }],
       ["get_organization_survey_worksites", { p_survey_id: "survey-a" }],
@@ -225,7 +232,7 @@ describe("worksite survey report", () => {
   it("explains the administrator boundary in Spanish", async () => {
     wrap(<WorksiteSurveyReport client={{ rpc: async () => ({ error: { code: "42501" } }) }} surveyId="survey-a" />, "es");
     fireEvent.click(screen.getByRole("button", { name: "Resultados por lugar de trabajo" }));
-    await screen.findByText(/Solo los administradores de la organización/);
+    await screen.findByText(/Solo quienes son Administradores\/as de la organización/);
   });
 
   it("discards a report when the active client changes", async () => {

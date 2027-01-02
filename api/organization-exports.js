@@ -2,6 +2,9 @@ import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { cronAuthorization, cronRefusalBody } from "./_lib/cronAuth.js";
 import { json, methodGuard, supabaseRpc } from "./_lib/http.js";
 import { portalOrigin } from "../src/lib/demoOrigin.js";
+import { languageForCopy, usDateLocale } from "./_lib/languageCopy.js";
+import { beginOptionalScheduledRun } from "./_lib/optionalScheduledRun.js";
+import { scheduleMailDispatchAlert } from "./_lib/scheduledMailDispatchAlerts.js";
 
 // Production-only schedule tick. The service seam creates run records and
 // advances schedules (REQ-UG-SCHEDULED-EXPORTS-PARITY-20261001: hourly,
@@ -52,12 +55,12 @@ const DATASET_LABELS = Object.freeze({
 });
 
 export function exportReadyEmail({ dataset, organizationName, expiresAt, lang }) {
-  const locale = lang === "es" ? "es" : "en";
+  const locale = languageForCopy(DATASET_LABELS, lang);
   const label = DATASET_LABELS[locale][dataset] || DATASET_LABELS[locale].coordination_records;
   const expires = new Date(expiresAt);
   const until = Number.isNaN(expires.valueOf())
     ? ""
-    : new Intl.DateTimeFormat(locale === "es" ? "es-US" : "en-US", {
+    : new Intl.DateTimeFormat(usDateLocale(locale), {
       year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
       timeZone: "America/New_York", timeZoneName: "short",
     }).format(expires);
@@ -132,17 +135,25 @@ export async function deliverQueuedExports(backend, env = process.env, deadlineA
     // A bulk claim would lease rows this invocation cannot reach. Leave those
     // queued instead of stranding them until the lease expires on a later tick.
     const claimed = await rpc("claim_organization_export_deliveries", { p_limit: 1 });
-    const delivery = Array.isArray(claimed) ? claimed[0] : null;
-    if (!delivery) break;
+    if (!Array.isArray(claimed) || claimed.length > 1) throw new Error("invalid_export_delivery_claim");
+    if (!claimed.length) break;
+    const [delivery] = claimed;
+    if (typeof delivery?.runId !== "string" || !delivery.runId
+      || (delivery.deliveryMode !== "email_unset" && delivery.deliveryMode !== "sftp_unset")) {
+      throw new Error("invalid_export_delivery_claim");
+    }
     let outcome = deliveryOutcome(delivery, emailConfigured);
     if (!outcome) {
       outcome = await sendExportReadyEmail({ resendKey, from, delivery, deadlineAt })
         ? { status: "delivered", note: null }
         : { status: "failed", note: "email_send_failed" };
     }
-    await rpc("complete_organization_export_delivery", {
+    const completed = await rpc("complete_organization_export_delivery", {
       p_run_id: delivery.runId, p_status: outcome.status, p_note: outcome.note,
     });
+    if (completed?.runId !== delivery.runId || completed.status !== outcome.status) {
+      throw new Error("unconfirmed_export_delivery");
+    }
     if (outcome.status === "delivered") summary.delivered += 1;
     else if (outcome.status === "not_configured") summary.notConfigured += 1;
     else summary.failed += 1;
@@ -156,9 +167,25 @@ export default async function handler(request, response) {
   const cron = cronAuthorization(request);
   if (!cron.ok) return json(response, cron.status, cronRefusalBody(cron, { ok: false }));
   const backend = resolveSupabaseBackend(request);
+  const alert = (reason) => scheduleMailDispatchAlert("organization-exports", reason, backend.surface);
   if (!backend.url || !backend.serviceRoleKey) {
+    alert("backend-unavailable");
     return json(response, 503, { ok: false, error: "not_configured" });
   }
+  // Record each Production tick as organization-exports-tick (#9562), so the
+  // central monitor sees a failed or missing run. Idle queues and unset
+  // transports are healthy ticks.
+  const settleRun = process.env.VERCEL_ENV === "production" && backend.surface === "saas"
+    ? await beginOptionalScheduledRun(backend, "record_organization_exports_run", (status) => console.error("[organization-exports]", { kind: "run_record_unconfirmed", status }))
+    : null;
+  const finish = async (status, body, failure = null) => {
+    if (failure) alert(failure);
+    if (settleRun) {
+      const recorded = await settleRun(failure ? "failed" : "completed");
+      if (!recorded && !failure) alert("export-run-unconfirmed");
+    }
+    return json(response, status, body);
+  };
   let processed;
   try {
     const result = await supabaseRpc(
@@ -169,16 +196,20 @@ export default async function handler(request, response) {
       { p_now: new Date().toISOString(), p_limit: 50 },
       { timeoutMs: 20_000 },
     );
-    processed = Number(result?.processed || 0);
+    if (!Number.isSafeInteger(result?.processed) || result.processed < 0) {
+      throw new Error("invalid_export_schedule_result");
+    }
+    processed = result.processed;
   } catch {
-    return json(response, 503, { ok: false, error: "schedule_runner_unavailable" });
+    return finish(503, { ok: false, error: "schedule_runner_unavailable" }, "export-scheduler-unavailable");
   }
+  let deliveries;
   try {
-    const deliveries = await deliverQueuedExports(backend, process.env, deadlineAt);
-    return json(response, 200, { ok: true, processed, deliveries });
+    deliveries = await deliverQueuedExports(backend, process.env, deadlineAt);
   } catch {
     // The schedules already ran; only the email/SFTP settlement is retried on
     // the next tick (a claimed run's lease expires after 15 minutes).
-    return json(response, 200, { ok: true, processed, deliveries: null, error: "delivery_worker_unavailable" });
+    return finish(200, { ok: true, processed, deliveries: null, error: "delivery_worker_unavailable" }, "export-delivery-unavailable");
   }
+  return finish(200, { ok: true, processed, deliveries }, deliveries.failed > 0 ? "delivery-incomplete" : null);
 }

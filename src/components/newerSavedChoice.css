@@ -1,0 +1,25 @@
+.newer-saved,
+.newer-saved__side { display: grid; gap: 12px; min-width: 0; }
+
+.newer-saved h3,
+.newer-saved h4,
+.newer-saved p,
+.newer-saved dl,
+.newer-saved dd { margin: 0; }
+
+.newer-saved__sides { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+
+.newer-saved__side {
+  align-content: start;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.newer-saved__side dl { display: grid; gap: 8px; }
+.newer-saved__side dt { font-weight: 700; }
+
+.newer-saved__side dd {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

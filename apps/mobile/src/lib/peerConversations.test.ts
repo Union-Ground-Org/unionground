@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { buildMessageInbox, countMessageFilters, filterMessageInbox } from './messageInbox';
+import { buildMessageInbox, countMessageFilters, filterMessageInbox, nativeInboxUnreadItemCount } from './messageInbox';
 import { messageInboxCopy } from './messageInboxCopy';
-import { groupNativeMessageItems } from './messageWorkflow';
+import { buildMessageSections } from './messageWorkflow';
 import {
   OfficerConversationNotStarted,
   PeerBlockNotChanged,
@@ -12,9 +12,12 @@ import {
   contactableOfficers,
   loadContactableOfficers,
   loadPeerConversations,
+  markPeerConversationRead,
   officerRoleLine,
   peerConversationState,
   peerConversationsFrom,
+  peerInboxForVisit,
+  practicePeerMark,
   peerInitials,
   peerReplyBody,
   sendPeerMessage,
@@ -53,7 +56,7 @@ const projection = {
       updatedAt: '2026-11-17T21:05:00.000Z',
       messages: [
         { id: 'r2', sentByMe: true, body: 'Bring the schedule notice.', createdAt: '2026-11-17T21:05:00.000Z' },
-        { id: 'r1', sentByMe: false, body: 'Can you help me file a grievance?', createdAt: '2026-11-17T21:00:00.000Z' },
+        { id: 'r1', sentByMe: false, body: 'Can you help me file an issue?', createdAt: '2026-11-17T21:00:00.000Z' },
         { id: 7, body: 'malformed' },
       ],
     },
@@ -163,12 +166,13 @@ describe('Messages rows', () => {
     expect(items[1]!.peer).toBeUndefined();
   });
 
-  it('counts them under All and Direct, finds them by name or text, and groups them with people', () => {
+  it('counts them under All and Direct, finds them by name or text, and places them with the direct messages', () => {
     const items = buildMessageInbox([steward], [], messageInboxCopy.en, 'en-US', false, peers);
     expect(countMessageFilters(items)).toMatchObject({ all: 3, direct: 3, unread: 1, channel: 0 });
     expect(filterMessageInbox(items, 'all', 'rosa', 'en-US').map((item) => item.id)).toEqual(['newer']);
     expect(filterMessageInbox(items, 'direct', 'schedule notice', 'en-US').map((item) => item.id)).toEqual(['newer']);
-    expect(groupNativeMessageItems(items, 'people-spaces-work')).toEqual([{ key: 'people', items }]);
+    expect(buildMessageSections(items, { mentionedAt: new Map(), stewardConversationID: null }).flatMap((section) => section.items)).toEqual(expect.arrayContaining(items));
+    expect(buildMessageSections(items, { mentionedAt: new Map(), stewardConversationID: null }).every((section) => section.key === 'unread' || section.key === 'direct')).toBe(true);
   });
 
   it('shows the empty-conversation line and Spanish row words', () => {
@@ -220,8 +224,10 @@ describe('conversation state', () => {
   it('blocks and unblocks through set_peer_conversation_block and returns the caller\'s new state', async () => {
     const calls: unknown[] = [];
     const rpc: PeerRpc = async (name, args) => { calls.push([name, args]); return { data: { id: 'a', state: args?.p_blocked ? 'blocked_by_viewer' : 'open' }, error: null }; };
-    await expect(setPeerConversationBlock(rpc, 'a', true)).resolves.toBe('blocked_by_viewer');
-    await expect(setPeerConversationBlock(rpc, 'a', false)).resolves.toBe('open');
+    await expect(setPeerConversationBlock(rpc, 'a', true)).resolves.toEqual({ state: 'blocked_by_viewer', blockedID: null });
+    await expect(setPeerConversationBlock(rpc, 'a', false)).resolves.toEqual({ state: 'open', blockedID: null });
+    // #15989: a newer server also says whom the caller blocked.
+    await expect(setPeerConversationBlock(async () => ({ data: { id: 'a', state: 'blocked_by_viewer', blockedId: 'person-b' }, error: null }), 'a', true)).resolves.toEqual({ state: 'blocked_by_viewer', blockedID: 'person-b' });
     expect(calls).toEqual([
       ['set_peer_conversation_block', { p_conversation_id: 'a', p_blocked: true }],
       ['set_peer_conversation_block', { p_conversation_id: 'a', p_blocked: false }],
@@ -243,9 +249,10 @@ describe('writing to an officer', () => {
   const words = {
     titleOnly: (title: string) => `${title} · title only, no access`,
     treasurer: 'Treasurer',
-    president: 'Campaign lead',
-    administrator: 'Campaign administrator',
-    organizationAdministrator: 'Organization administrator',
+    president: 'Campaign chair',
+    administrator: 'Admin',
+    organizationAdministrator: 'Organization Admin',
+    regionalRep: 'Regional rep',
   };
   const person = (fields: Partial<ContactableOfficer>): ContactableOfficer => ({ id: 'x', name: 'X', title: null, president: false, treasurer: false, administrator: false, organizationAdministrator: false, ...fields });
 
@@ -276,10 +283,10 @@ describe('writing to an officer', () => {
 
   it('words the role line as the website does, title-only rule included', () => {
     expect(officerRoleLine(person({ title: 'Campaign chair', president: true }), words)).toBe('Campaign chair');
-    expect(officerRoleLine(person({ president: true, administrator: true }), words)).toBe('Campaign lead · Campaign administrator');
+    expect(officerRoleLine(person({ president: true, administrator: true }), words)).toBe('Campaign chair · Admin');
     expect(officerRoleLine(person({ title: 'Campaign chair' }), words)).toBe('Campaign chair · title only, no access');
-    expect(officerRoleLine(person({ title: 'Administrator', organizationAdministrator: true }), words)).toBe('Administrator · Organization administrator');
-    expect(officerRoleLine(person({ title: 'Campaign administrator', administrator: true }), words)).toBe('Campaign administrator');
+    expect(officerRoleLine(person({ title: 'Administrator', organizationAdministrator: true }), words)).toBe('Administrator · Organization Admin');
+    expect(officerRoleLine(person({ title: 'Admin', administrator: true }), words)).toBe('Admin');
     expect(officerRoleLine(person({}), words)).toBe('');
   });
 
@@ -290,7 +297,7 @@ describe('writing to an officer', () => {
       return { data: { created: true, message: { id: 'm1', body: 'Hello', createdAt: '2026-11-19T08:00:00.000Z' }, conversation: { id: 'c1', peerName: 'Marcus Webb', peerInitials: 'MW', updatedAt: '2026-11-19T08:00:00.000Z' } }, error: null };
     };
     await expect(startOfficerConversation(rpc, 'officer-1', '  Hello  ', 'operation')).resolves.toEqual({
-      id: 'c1', peerName: 'Marcus Webb', peerInitials: 'MW', updatedAt: '2026-11-19T08:00:00.000Z', state: 'open', blockable: false,
+      id: 'c1', peerName: 'Marcus Webb', peerInitials: 'MW', updatedAt: '2026-11-19T08:00:00.000Z', state: 'open', blockable: false, unreadCount: 0,
       messages: [{ id: 'm1', body: 'Hello', createdAt: '2026-11-19T08:00:00.000Z', sentByMe: true }],
     });
     expect(calls).toEqual([['start_officer_conversation', { p_officer_user_id: 'officer-1', p_body: 'Hello', p_operation_id: 'operation' }]]);
@@ -336,5 +343,54 @@ describe('messages without a time', () => {
     const [conversation] = peerConversationsFrom({ conversations: [{ id: 'a', updatedAt: '2026-11-18T10:00:00.000Z', messages: [] }] });
     const [updated] = withPeerMessage([conversation!], 'a', { id: 'm', body: 'Hi', createdAt: '', sentByMe: true });
     expect(updated!.updatedAt).toBe('2026-11-18T10:00:00.000Z');
+  });
+});
+
+// #13650 REQ-UNIONGROUND-PRIVATE-CHATS-READ-STATE-20261209: a private chat
+// keeps the reader's own read state. The server counts the other person's
+// unread messages; the viewer's own messages never say whether they were read.
+describe('private chat read state', () => {
+  const listed = (row: Record<string, unknown>) => peerConversationsFrom({ conversations: [{ id: 'c1', state: 'open', ...row }] })[0]!;
+
+  it('takes the server count and marks only the other person\'s unread messages', () => {
+    const conversation = listed({ unreadCount: 2, messages: [
+      { id: 'm1', body: 'Mine', createdAt: '2026-12-09T12:00:00.000Z', sentByMe: true, unread: true },
+      { id: 'm2', body: 'Theirs', createdAt: '2026-12-09T12:30:00.000Z', sentByMe: false, unread: true },
+      { id: 'm3', body: 'Read', createdAt: '2026-12-09T12:40:00.000Z', sentByMe: false, unread: false },
+    ] });
+    expect(conversation.unreadCount).toBe(2);
+    expect(conversation.messages.map((message) => message.unread === true)).toEqual([false, true, false]);
+    expect(conversation.messages[0]).not.toHaveProperty('unread');
+  });
+
+  it('reads no count from an older server or a malformed one', () => {
+    for (const unreadCount of [undefined, null, -1, 1.5, '3']) expect(listed({ unreadCount, messages: [] }).unreadCount).toBe(0);
+  });
+
+  it('resets a practice mark on new mail and never changes the shared list', () => {
+    const visit = { choices: {} as Record<string, string>, choose(key: string, value: string) { this.choices[key] = value; } };
+    const chat = listed({ unreadCount: 3, messages: [{ id: 'm1', sentByMe: false }] });
+    practicePeerMark(visit, chat, 'read');
+    expect(peerInboxForVisit([chat], visit)[0]?.unreadCount).toBe(0);
+    expect(peerInboxForVisit([chat], null)[0]?.unreadCount).toBe(3);
+    const newer = listed({ unreadCount: 4, messages: [{ id: 'm2', sentByMe: false }] });
+    expect(peerInboxForVisit([newer], visit)[0]?.unreadCount).toBe(4);
+  });
+
+  it('shows the count on the Messages row under the direct-message rule', () => {
+    const items = buildMessageInbox([], [], messageInboxCopy.en, 'en-US', false, [listed({ peerName: 'Marcus Webb', unreadCount: 3, messages: [] })]);
+    expect(items.find((item) => item.peer)).toMatchObject({ unread: 3 });
+    expect(buildMessageSections(items, { mentionedAt: new Map(), stewardConversationID: null })[0]?.key).toBe('unread');
+    expect(nativeInboxUnreadItemCount([], [], [listed({ unreadCount: 3 })])).toBe(1);
+  });
+
+  it('marks a chat read with its id alone and answers the new count', async () => {
+    const calls: unknown[] = [];
+    const rpc: PeerRpc = async (name, args) => { calls.push([name, args]); return { data: { unreadCount: 0 }, error: null }; };
+    await expect(markPeerConversationRead(rpc, 'c1')).resolves.toBe(0);
+    expect(calls).toEqual([['mark_peer_conversation_read', { p_conversation_id: 'c1' }]]);
+    const refused: PeerRpc = async () => ({ data: null, error: { code: '22023', message: 'message unavailable' } });
+    await expect(markPeerConversationRead(refused, 'c1')).rejects.toMatchObject({ code: '22023' });
+    await expect(markPeerConversationRead(null, 'c1')).rejects.toThrow();
   });
 });

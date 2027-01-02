@@ -11,7 +11,7 @@ const headers = { host: PORTAL_HOST, origin: PORTAL_ORIGIN, authorization: "Bear
 const content = "Article 1 - Working hours\nEmployees receive a regular schedule and advance notice of changes.\nArticle 2 - Leave\nEmployees may request leave through their supervisor.";
 const bytes = Buffer.from(content);
 const digest = value => createHash("sha256").update(value).digest("hex");
-const target = { fileId: KNOWLEDGE_FILE, organizationId: "org-test", actorUserId: "actor-test", chapterId: "chapter-test", bucketId: "knowledge", objectName: "org-test/policy space.txt", fileName: "policy.txt", mimeType: "text/plain", byteSize: bytes.length, contentSha256: digest(bytes), category: "policy", expectedUpdatedAt: "2026-09-04T00:00:00Z" };
+const target = { fileId: KNOWLEDGE_FILE, organizationId: "org-test", actorUserId: "actor-test", chapterId: "chapter-test", bucketId: "knowledge", objectName: "org-test/policy space.txt", fileName: "policy.txt", mimeType: "text/plain", byteSize: bytes.length, inspectedSha256: digest(bytes), contentSha256: digest(bytes), category: "policy", expectedUpdatedAt: "2026-09-04T00:00:00Z" };
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
 async function run(handler, extra = {}) {
   const res = { status(code) { this.code = code; return this; }, setHeader() {}, end(value) { this.body = JSON.parse(value); } };
@@ -66,9 +66,14 @@ for (const [name, handler, authRpc] of [["knowledge", knowledge, "authorize_know
       expect(await run(handler)).toEqual({ status: 503, body: { error: "not configured" } });
       expect(fetch).not.toHaveBeenCalled();
     });
-    it.each([reply({}, 403), new Error("network")])("does not download when authorization fails", async authorization => {
-      const calls = upstream({ [authRpc]: authorization });
+    it("does not download when authorization is refused", async () => {
+      const calls = upstream({ [authRpc]: reply({}, 403) });
       expect(await run(handler)).toEqual({ status: 403, body: { error: "not authorized" } });
+      expect(calls.map(c => c.key)).toEqual([authRpc]);
+    });
+    it("does not download when the authorization call cannot be reached", async () => {
+      const calls = upstream({ [authRpc]: new Error("network") });
+      expect(await run(handler)).toEqual({ status: 503, body: { error: "knowledge ingestion is unavailable right now; try again later" } });
       expect(calls.map(c => c.key)).toEqual([authRpc]);
     });
     it("honors database ingestion rate limits", async () => {
@@ -79,6 +84,20 @@ for (const [name, handler, authRpc] of [["knowledge", knowledge, "authorize_know
   });
 }
 describe("knowledge ingestion", () => {
+  it.each([undefined, null, "", "x".repeat(64), digest(bytes).slice(1), [digest(bytes)]].map(inspectedSha256 => ({ inspectedSha256 })))(
+    "requires a scanner digest even when registration matches (case %#)", async evidence => {
+      const calls = upstream({ authorize_knowledge_ingest: { ...target, ...evidence } });
+      expect(await run(knowledge)).toEqual({ status: 422, body: { error: "knowledge-verdict-unavailable" } });
+      expect(calls.some(c => c.key === "storage")).toBe(false);
+    },
+  );
+
+  it("refuses conflicting registration and inspection evidence before download", async () => {
+    const calls = upstream({ authorize_knowledge_ingest: { ...target, contentSha256: "b".repeat(64) } });
+    expect(await run(knowledge)).toEqual({ status: 422, body: { error: "knowledge-storage-digest-mismatch" } });
+    expect(calls.some(c => c.key === "storage")).toBe(false);
+  });
+
   it.each(["policy", "contract"])("downloads, verifies and stores a %s using scoped credentials", async category => {
     const calls = upstream({ authorize_knowledge_ingest: { ...target, category } });
     // Union Ground has no CBA ingest: a
@@ -215,7 +234,10 @@ describe("knowledge ingestion", () => {
   it.each([
     ["download", { storage: () => reply({}, 503) }, "knowledge-storage-download-failed"],
     ["size", { authorize_knowledge_ingest: { ...target, byteSize: 1 } }, "knowledge-storage-size-mismatch"],
-    ["digest", { authorize_knowledge_ingest: { ...target, contentSha256: "b".repeat(64) } }, "knowledge-storage-digest-mismatch"],
+    ["digest without registration", {
+      authorize_knowledge_ingest: { ...target, contentSha256: null, category: "contract" },
+      storage: () => new Response(Buffer.alloc(bytes.length, 65)),
+    }, "knowledge-storage-digest-mismatch"],
   ])("records a failed source after %s failure without storing untrusted content", async (_, overrides, error) => {
     const calls = upstream(overrides);
     expect(await run(knowledge)).toEqual({ status: 422, body: { error } });

@@ -1,21 +1,65 @@
 import { useEffect, useRef, useState } from "react";
 import { DatabaseZap, ShieldCheck } from "lucide-react";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { dateTimeFormat } from "../../lib/i18n.js";
+import { formatGroupMoment as dateTimeLabel } from "../../lib/i18n/zonedDates.js";
+import { MemberApiError } from "../../lib/memberApiError.js";
 import { PLANE_CARD_CLASS } from "../../lib/staffPlaneStyles.js";
 import { PLATFORM_ENFORCED_RETENTION_CLASSES } from "./platformPurges.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
 import { WorkspaceCardTitle } from "../../components/WorkspacePages.jsx";
+import { formatCount } from "../../lib/formatCount.js";
+import "./retentionEngine.css";
+import { Chip } from "../../components/Chip.jsx";
 
-function dateTimeLabel(value, lang) {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return dateTimeFormat(lang, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(parsed);
+const RETENTION_RUN_TONES = new Map([["completed", "ok"], ["running", "info"], ["previewed", "info"], ["authorized", "due"], ["failed", "danger"], ["expired", "danger"]]);
+
+const RETENTION_WRITE_ACTIONS = {
+  save: {
+    label: "Save retention policy",
+    unconfirmed: "admin.retention.writeUnconfirmed.save",
+    refusals: {
+      "22023:unsupported retention data class": "admin.retention.writeRefused.unsupportedClass",
+      "22023:retention window outside supported range": "admin.retention.writeRefused.days",
+      "22023:exact execution confirmation required": "admin.retention.writeRefused.confirmEnable",
+    },
+  },
+  preview: {
+    label: "Preview retention run",
+    unconfirmed: "admin.retention.writeUnconfirmed.preview",
+    refusals: {
+      "22023:configure the retention policy before previewing it": "admin.retention.writeRefused.ruleRequired",
+    },
+  },
+  authorize: {
+    label: "Authorize retention run",
+    unconfirmed: "admin.retention.writeUnconfirmed.authorize",
+    refusals: {
+      "22023:retention preview is unavailable": "admin.retention.writeRefused.previewUnavailable",
+      "22023:exact run confirmation required": "admin.retention.writeRefused.confirmRun",
+      "42501:retention policy is not authorized for execution": "admin.retention.writeRefused.policyChanged",
+    },
+  },
+  execute: {
+    label: "Execute retention run",
+    unconfirmed: "admin.retention.writeUnconfirmed.execute",
+    refusals: {
+      "42501:retention run unavailable": "admin.retention.writeRefused.runUnavailable",
+      "22023:authorized retention run required": "admin.retention.writeRefused.runUnavailable",
+    },
+  },
+};
+
+const RETENTION_ACCESS_REFUSALS = {
+  "42501:organization admin with MFA required": "admin.retention.writeRefused.access",
+  "42501:organization admin role changed": "admin.retention.writeRefused.access",
+};
+
+function retentionWriteFailureKey(action, failure) {
+  const { label, unconfirmed, refusals } = RETENTION_WRITE_ACTIONS[action.split(":")[0]];
+  if (!(failure instanceof MemberApiError) || failure.label !== label) return unconfirmed;
+  const detail = `${failure.code}:${failure.message.slice(label.length + 2)}`;
+  return refusals[detail] ?? RETENTION_ACCESS_REFUSALS[detail] ?? unconfirmed;
 }
 
 function expiryTimestamp(value) {
@@ -127,6 +171,11 @@ function runCauseKey(run) {
     : "admin.retention.cause.unknown";
 }
 
+function retentionLabel(t, key) {
+  const text = t(key);
+  return text === key ? t("admin.retention.labelUnavailable") : text;
+}
+
 function RunStatus({ run, t, lang, now, live = false }) {
   if (!run) return null;
   const deadline = run.status === "authorized" ? expiryTimestamp(run.authorizationExpiresAt) : null;
@@ -134,11 +183,12 @@ function RunStatus({ run, t, lang, now, live = false }) {
   // History reuses this markup. `live` is the current dry run only.
   return <div
     className="retention-run"
-    role={live ? "status" : undefined}
     aria-live={live ? "polite" : undefined}
+    aria-atomic={live ? "true" : undefined}
   >
     <div>
-      <strong>{t(`admin.retention.runStatus.${run.status}`)}</strong>
+      {/* The run's status is a toned chip; "Failed safely" is red, not bold text. */}
+      <Chip tone={RETENTION_RUN_TONES.get(run.status) ?? "neutral"} data-status={run.status}>{retentionLabel(t, `admin.retention.runStatus.${run.status}`)}</Chip>
       <p className="xus-note">
         {t("admin.retention.runCounts", {
           eligible: run.eligibleCount ?? 0,
@@ -185,8 +235,9 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
   const [busy, setBusy] = useState("");
   // Record 8435: a synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
-  const [error, setError] = useState("");
+  const [error, setError] = useState(null);
   const organizationId = engine?.organizationId ?? null;
+  const actionError = error?.organizationId === organizationId ? error : null;
   const previousServerSnapshot = useRef(null);
   const previewRef = useRef(preview);
   previewRef.current = preview;
@@ -232,6 +283,7 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
       setDrafts(initialDrafts(policies));
       setPreview(null);
       setRunConfirmation("");
+      setError(null);
       return;
     }
     const previousSeeds = previous.seeds;
@@ -264,7 +316,7 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
   async function actNow(key, work, notice) {
     if (busy || staleOrganization) return null;
     setBusy(key);
-    setError("");
+    setError(null);
     try {
       const result = await work();
       // The server refuses a run without throwing: authorize answers
@@ -274,8 +326,8 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
       const noticeKey = typeof notice === "function" ? notice(result) : notice;
       if (noticeKey) onNotice(t(noticeKey));
       return result;
-    } catch {
-      setError(t("admin.retention.error"));
+    } catch (failure) {
+      setError({ action: key, organizationId, noticeKey: retentionWriteFailureKey(key, failure) });
       return null;
     } finally {
       setBusy("");
@@ -348,23 +400,23 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
         <ShieldCheck size={18} aria-hidden="true" />
         <p className="xus-note">{t("admin.retention.safety")}</p>
       </div>
-      {error && <div className="xus-cardbody xus-cardbody--divided">
-        <p className="xus-note xus-note--error" role="alert">{error}</p>
-      </div>}
-
       <div className="retention-policy-list">
-        {policies.map((policy) => {
+        {/* The editable rules fill the two-column grid, and the
+            classes the platform deletes on its own follow as one compact
+            full-width list, so a short read-only cell never leaves a hole
+            beside a tall editable one. */}
+        {[...policies.filter((policy) => !Object.hasOwn(PLATFORM_ENFORCED_RETENTION_CLASSES, policy.dataClass)),
+          ...policies.filter((policy) => Object.hasOwn(PLATFORM_ENFORCED_RETENTION_CLASSES, policy.dataClass))].map((policy) => {
           // A global platform cron already deletes this class at its fixed
           // window whatever the policy says, so an execution toggle here would
           // control nothing: show the class read-only and say who deletes it.
           if (Object.hasOwn(PLATFORM_ENFORCED_RETENTION_CLASSES, policy.dataClass)) {
-            return <section className="retention-policy" key={policy.dataClass} aria-labelledby={`retention-${policy.dataClass}`}>
+            return <section className="retention-policy retention-policy--fixed" key={policy.dataClass} aria-labelledby={`retention-${policy.dataClass}`}>
               <div className="retention-policy__head">
                 <div>
                   <h3 id={`retention-${policy.dataClass}`} className="xus-name">
                     {t(`admin.retention.class.${policy.dataClass}`)}
                   </h3>
-                  <code className="xus-meta">{policy.dataClass}</code>
                 </div>
                 <span className="xus-chip xus-chip--note">{t("admin.retention.platformEnforced")}</span>
               </div>
@@ -390,7 +442,6 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
                 <h3 id={`retention-${policy.dataClass}`} className="xus-name">
                   {t(`admin.retention.class.${policy.dataClass}`)}
                 </h3>
-                <code className="xus-meta">{policy.dataClass}</code>
               </div>
               <span className={`xus-chip ${policy.executionEnabled ? "xus-chip--on" : "xus-chip--off"}`}>
                 {t(policy.executionEnabled
@@ -404,21 +455,28 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
               {t("admin.retention.defaultPolicy", { days: policy.defaultDays })}
             </p>}
             <div className="retention-policy__controls">
-              <label className="xus-field">
-                {t("admin.retention.days", { minimum: policy.minimumDays, maximum: policy.maximumDays })}
+              {/* A short label that fits the
+                  column, and the allowed range as a note under the field. */}
+              <div className="xus-field">
+                <label htmlFor={`retention-days-${policy.dataClass}`}>{t("admin.retention.daysLabel")}</label>
                 <input
+                  id={`retention-days-${policy.dataClass}`}
                   className="xus-input"
                   type="number"
                   min={policy.minimumDays}
                   max={policy.maximumDays}
                   step="1"
                   value={draft.retentionDays}
+                  aria-describedby={`retention-days-range-${policy.dataClass}`}
                   onChange={(event) => setDrafts((current) => ({
                     ...current,
                     [policy.dataClass]: { ...draft, retentionDays: event.target.value },
                   }))}
                 />
-              </label>
+                <span className="xus-note" id={`retention-days-range-${policy.dataClass}`}>
+                  {t("admin.retention.daysRange", { minimum: formatCount(policy.minimumDays, lang), maximum: formatCount(policy.maximumDays, lang) })}
+                </span>
+              </div>
               <label className="retention-check">
                 <input
                   type="checkbox"
@@ -454,16 +512,21 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
               <BusyButton
                 type="button"
                 className="xus-btn"
-                pending={busy !== ""} disabled={!policy.configured || staleOrganization}
+                pending={busy !== ""} disabled={!policy.configured || staleOrganization} disabledReason={t(staleOrganization ? "admin.retention.reloadOrganization" : "admin.retention.configure")}
                 onClick={() => createPreview(policy)}
               >{t("admin.retention.preview")}</BusyButton>
               <BusyButton
                 type="button"
                 className="xus-btn xus-btn--go"
-                pending={busy !== ""} disabled={!dirty || !daysValid || !confirmationValid || staleOrganization}
+                pending={busy !== ""} disabled={!dirty || !daysValid || !confirmationValid || staleOrganization} disabledReason={staleOrganization ? t("admin.retention.reloadOrganization")
+                  : !daysValid ? t("admin.retention.daysInvalid", { minimum: policy.minimumDays, maximum: policy.maximumDays })
+                    : !confirmationValid ? t("admin.retention.typeEnable", { phrase: enablePhrase }) : t("admin.retention.unchanged")}
                 onClick={() => save(policy)}
               >{t("admin.retention.save")}</BusyButton>
             </div>
+            {actionError && [`save:${policy.dataClass}`, `preview:${policy.dataClass}`].includes(actionError.action) && (
+              <p className="xus-note xus-note--error" role="alert">{t(actionError.noticeKey)}</p>
+            )}
           </section>;
         })}
       </div>
@@ -489,16 +552,19 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
           <BusyButton
             type="button"
             className="xus-btn xus-btn--danger"
-            pending={busy !== ""} disabled={staleOrganization || runConfirmation.trim() !== preview.confirmationPhrase}
+            pending={busy !== ""} disabled={staleOrganization || runConfirmation.trim() !== preview.confirmationPhrase} disabledReason={staleOrganization ? t("admin.retention.reloadOrganization") : t("admin.retention.typeAuthorize", { phrase: preview.confirmationPhrase })}
             onClick={authorizePreview}
           >{t("admin.retention.authorize")}</BusyButton>
           </>)}
         {preview.status === "authorized" && <BusyButton
           type="button"
           className="xus-btn xus-btn--danger"
-          pending={busy !== ""} disabled={staleOrganization || executionWindowLapsed}
+          pending={busy !== ""} disabled={staleOrganization || executionWindowLapsed} disabledReason={t(staleOrganization ? "admin.retention.reloadOrganization" : "admin.retention.expired")}
           onClick={executePreview}
         >{t("admin.retention.execute")}</BusyButton>}
+        {actionError && ["authorize", "execute"].includes(actionError.action) && (
+          <p className="xus-note xus-note--error" role="alert">{t(actionError.noticeKey)}</p>
+        )}
       </section>}
 
       <section className="xus-cardbody xus-cardbody--divided retention-history" aria-labelledby="retention-history-title">
@@ -511,8 +577,8 @@ export function RetentionEnginePanel({ engine, unavailableReason = null, api, re
           : <div className="retention-history__list">
             {engine.runs.map((run) => <div className="retention-history__row" key={run.id}>
               <div>
-                <strong>{t(`admin.retention.class.${run.dataClass}`)}</strong>
-                <small className="xus-meta">{t(`admin.retention.mode.${run.mode}`)} · {run.retentionDays} {t("admin.retention.dayUnit")}</small>
+                <strong>{retentionLabel(t, `admin.retention.class.${run.dataClass}`)}</strong>
+                <small className="xus-meta">{retentionLabel(t, `admin.retention.mode.${run.mode}`)} · {run.retentionDays} {t("admin.retention.dayUnit")}</small>
               </div>
               <RunStatus run={run} t={t} lang={lang} now={now} />
             </div>)}

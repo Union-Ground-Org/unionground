@@ -1,7 +1,39 @@
+import { isUnansweredWrite } from "./outbox.js";
+import { isStepUpRequired, STEP_UP_ERROR } from "./sessionRestriction.js";
+
+const REFUSAL_REASONS = new Map([[401, "signIn"], [404, "unavailable"]]);
+
+function filingError(message, filingReason) {
+  return Object.assign(new Error(message), { filingReason });
+}
+
+// A refused copy names its own cause; the route answers a restricted PIN
+// session with `step-up-required`, which the shared step-up check reads.
+async function filingRefusal(response) {
+  if (response.status === 403) {
+    const body = await response.json().catch(() => null); // swallow-ok: a 403 without a readable body is reported below as a plain refusal
+    if (body?.error === STEP_UP_ERROR) return new Error(STEP_UP_ERROR);
+  }
+  return filingError(response.status === 404 ? "Filing copy unavailable." : "Could not download the filing copy.",
+    REFUSAL_REASONS.get(response.status) ?? null);
+}
+
+// The words beside the download button for a copy that did not arrive.
+export function filingFailureKey(error) {
+  if (isStepUpRequired(error)) return "stepUp.notice";
+  if (error?.filingReason === "signIn") return "forms.filing.downloadSignIn";
+  if (error?.filingReason === "unavailable") return "forms.filing.downloadUnavailable";
+  // No answer at all: a dropped connection, or this client's own deadline.
+  if (error?.name === "AbortError" || isUnansweredWrite(error)) return "forms.filing.downloadNoAnswer";
+  return "forms.filing.downloadError";
+}
+
 export async function downloadFormFiling(client, formId, lang = "en", fetcher = fetch) {
   const { data, error } = await client.auth.getSession();
   const token = data?.session?.access_token;
-  if (error || !token) throw new Error("Sign in to download a filing copy.");
+  // The renewal of an expired token got no answer: the connection, not the sign-in.
+  if (isUnansweredWrite(error)) throw error;
+  if (error || !token) throw filingError("Sign in to download a filing copy.", "signIn");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
@@ -9,7 +41,7 @@ export async function downloadFormFiling(client, formId, lang = "en", fetcher = 
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(response.status === 404 ? "Filing copy unavailable." : "Could not download the filing copy.");
+    if (!response.ok) throw await filingRefusal(response);
     if (!String(response.headers.get("content-type") || "").toLowerCase().startsWith("application/pdf")) {
       throw new Error("The filing service did not return a valid PDF.");
     }

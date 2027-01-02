@@ -2,6 +2,8 @@
 // react-native imports so the behaviour — search matching, selection pinning,
 // collision-safe member detail, and the hard cap on mounted option rows — is
 // unit-testable in plain vitest.
+import { searchFinds } from '../../../../src/lib/nameSearch.js';
+
 export type OptionPickerChoice = {
   id: string;
   label: string;
@@ -33,7 +35,7 @@ function memberDetail(
   const chapter = node.chapterId
     ? (chapterNameById.get(node.chapterId) || node.chapterId)
     : null;
-  const parts = [node.roleLabel, chapter].filter((part): part is string => Boolean(part));
+  const parts = [node.roleLabel, chapter].flatMap((part) => (part ? [part] : []));
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -77,10 +79,7 @@ export function filterOptionPickerOptions(
   needle: string,
   selectedId: string,
 ): { visible: OptionPickerChoice[]; total: number } {
-  const query = needle.trim().toLowerCase();
-  const matches = query
-    ? options.filter((option) => `${option.label} ${option.detail ?? ''}`.toLowerCase().includes(query))
-    : options.slice();
+  const matches = options.filter((option) => searchFinds(needle, `${option.label} ${option.detail ?? ''}`));
   const selected = selectedId ? options.find((option) => option.id === selectedId) : undefined;
   const selectedMatchIndex = selected ? matches.findIndex((option) => option.id === selected.id) : -1;
   // Pin the current selection at the front whenever it would fall outside the

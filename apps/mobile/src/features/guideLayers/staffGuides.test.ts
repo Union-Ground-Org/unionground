@@ -16,8 +16,8 @@ vi.mock('../../services/supabase', () => ({ getSupabaseClient: () => ({ rpc: moc
 
 import { STAFF_FEATURE_GUIDES, STAFF_GUIDE_ROLES, staffFeatureGuides } from '../../../../../src/features/onboardingGuideEngine/staffGuides.js';
 import { guideEngineCatalogue } from '../../../../../src/lib/i18n/guideEngine.js';
-import { GUIDE_COPY_EN } from './guideCopy';
-import { guideText } from './guideLayersData';
+import { GUIDE_COPY_EN, GUIDE_COPY_ES } from './guideCopy';
+import { guideText, guideTextFor } from './guideLayersData';
 import { NATIVE_STAFF_FEATURE_NAMES, completeStaffOnboardingStep, finishStaffGuide, liveStaffGuideHat, loadStaffOnboardingGuide, markStaffOnboardingStep } from './staffGuidesData';
 
 const writer = stubSessionWriter(() => ({ rpc: mocks.rpc }), 'owner');
@@ -57,6 +57,31 @@ describe('native staff guide doors', () => {
 });
 
 describe('native staff guide lines', () => {
+  it('keeps every staff guide line the phone renders equal to the shared English and Spanish', () => {
+    const sharedEn = guideEngineCatalogue.en as Record<string, string>;
+    const sharedEs = guideEngineCatalogue.es as Record<string, string>;
+    const guides: Record<string, readonly { feature: string; nameKey: string; firstKey: string; can: string[]; never: string[] }[]> = STAFF_FEATURE_GUIDES;
+    const keys = STAFF_GUIDE_ROLES.flatMap((role: string) => (guides[role] ?? [])
+      .flatMap((entry) => [entry.nameKey, entry.firstKey, ...entry.can, ...entry.never, `guideEngine.sf.ask.${role}`]));
+    for (const key of [...keys, 'guideEngine.ring.features', 'guideEngine.sf.yourGuides', 'guideEngine.sf.countsBoth', 'guideEngine.sf.nextWord', 'guideEngine.sf.cardAllDone', 'guideEngine.interstitial', 'guideEngine.interstitial.againGuides', 'guideEngine.role.vpChapter']) {
+      expect(GUIDE_COPY_EN[key], key).toBe(sharedEn[key]);
+      expect(GUIDE_COPY_ES[key], key).toBe(sharedEs[key]);
+    }
+    for (const role of STAFF_GUIDE_ROLES) for (const entry of guides[role] ?? []) expect(NATIVE_STAFF_FEATURE_NAMES[entry.feature], entry.feature).toEqual(expect.any(String));
+  });
+
+  it('renders a committee member guide list in English and Spanish', () => {
+    const view = staffFeatureGuides({ payload: { state: 'active', roles: [{ role: 'steward', scope: 'chapter' }], steps: [] }, hat: 'steward' }).view as { ring: { key: string }; items: { firstLabel: { key: string }; askWho: { key: string } }[] };
+    const first = view.items[0]!;
+    expect(guideText(view.ring)).toBe('0 of 3 feature guides done');
+    expect(guideText(first.firstLabel)).toBe('Take a worker request');
+    expect(guideText({ key: 'guideEngine.fg.askLine', params: { who: first.askWho } })).toBe('Ask your campaign lead');
+    const es = guideTextFor('es');
+    expect(es(view.ring)).toBe('0 de 3 guías de funciones hechas');
+    expect(es(first.firstLabel)).toBe('Toma una solicitud de un trabajador');
+    expect(es({ key: 'guideEngine.fg.askLine', params: { who: first.askWho } })).toBe('Pregunta a tu líder de campaña');
+  });
+
   it('keeps every staff guide line the phone renders equal to the shared English', () => {
     const shared = guideEngineCatalogue.en as Record<string, string>;
     const guides: Record<string, readonly { feature: string; nameKey: string; firstKey: string; can: string[]; never: string[] }[]> = STAFF_FEATURE_GUIDES;
@@ -66,14 +91,6 @@ describe('native staff guide lines', () => {
       expect(GUIDE_COPY_EN[key], key).toBe(shared[key]);
     }
     for (const role of STAFF_GUIDE_ROLES) for (const entry of guides[role] ?? []) expect(NATIVE_STAFF_FEATURE_NAMES[entry.feature], entry.feature).toEqual(expect.any(String));
-  });
-
-  it('renders a committee member guide list in English', () => {
-    const view = staffFeatureGuides({ payload: { state: 'active', roles: [{ role: 'steward', scope: 'chapter' }], steps: [] }, hat: 'steward' }).view as { ring: { key: string }; items: { firstLabel: { key: string }; askWho: { key: string } }[] };
-    const first = view.items[0]!;
-    expect(guideText(view.ring)).toBe('0 of 3 feature guides done');
-    expect(guideText(first.firstLabel)).toBe('Take a worker request');
-    expect(guideText({ key: 'guideEngine.fg.askLine', params: { who: first.askWho } })).toBe('Ask your Campaign lead');
   });
 });
 
@@ -102,12 +119,12 @@ describe('native units step', () => {
     const open = unitsOf(0, 2, 2);
     expect([open.done, open.nativeHref]).toEqual([false, null]);
     expect(open.parts!.map((part) => `${guideText(part.label)}: ${guideText(part.done ? { key: 'guideEngine.row.done' } : part.status)}`))
-      .toEqual(["Create your campaign's units: Units so far: 0", 'Place every committee member in one of your units: 0 of 2 committee members are in one of your units']);
+      .toEqual(["Create your campaign's units: Units so far: 0", 'Place every committee member in one of your units: 0 of 2 Committee members are in one of your units']);
     const finished = unitsOf(3, 2, 0);
     expect([finished.done, finished.parts!.every((part) => part.done)]).toEqual([true, true]);
     expect(guideText(finished.about[0]!)).toBe("A committee member with a unit sees worker records, issues and contact notes only for that unit's workers.");
     const screen = read('./StaffGuides.tsx');
-    expect(screen).toContain("{!item.done && item.nativeHref ? <Button");
+    expect(screen).toContain("{!demo && !item.done && item.nativeHref ? <Button");
     expect(screen).toContain("guideText({ key: 'guideEngine.sf.units.webOnly' })");
   });
 });
@@ -116,7 +133,7 @@ describe('native staff guide wiring', () => {
   it('lists the guides on Work and finishes Messages and Settings on their real writes', () => {
     expect(read('../WorkScreen.tsx')).toContain('<NativeStaffGuides />');
     const conversation = read('../../../app/conversation/[id].tsx');
-    expect(conversation).toMatch(/await sendMemberMessage\(writer, id, cleanDraft\);\n\s+if \(currentScope !== scope.current\) return;[\s\S]{0,400}finishStaffGuide\(writer, liveStaffGuideHat\(\{ mode, chosenStaffRole, authorizedRoles \}\), 'messages'\)/);
+    expect(conversation).toMatch(/lost\.keyFor\(itemSends, intent\);\n[^\n]+sendMemberMessage\)\(writer, id, cleanDraft, key\)\);\n\s+\}[\s\S]{0,200}itemSends\.clear\(\);\n\s+if \(currentScope !== scope.current\) return;[\s\S]{0,400}finishStaffGuide\(writer, liveStaffGuideHat\(\{ mode, chosenStaffRole, authorizedRoles \}\), 'messages'\)/);
     const card = read('../NotificationPreferencesCard.tsx');
     expect(card).toMatch(/setSaved\(confirmed\);[\s\S]{0,600}finishStaffGuide\(writer, liveStaffGuideHat\(\{ mode, chosenStaffRole, authorizedRoles \}\), 'settings'\)/);
   });

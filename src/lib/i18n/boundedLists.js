@@ -7,7 +7,7 @@ import { boundedListsCatalogueSpanish } from "./locales/es/namespaces/boundedLis
 // `catalogue`, so `t()` is unchanged.
 export const boundedListsCatalogue = {
   en: {
-    "today.stewardSeeAll": "See all {count} committee members",
+    "today.stewardSeeAll": "See all {count} Committee members",
     "today.stewardShowFewer": "Show fewer committee members",
     "engagement.surveyFilter": "Show surveys",
     "engagement.surveyFilter.all": "All",

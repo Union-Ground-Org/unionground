@@ -120,13 +120,20 @@ describe("normalizeGroup", () => {
     expect(normalizeGroup({ displayName: "Empty" })).toEqual({ displayName: "Empty", externalId: null, members: [] });
   });
 
-  it("rejects malformed members and oversized groups", () => {
+  it("rejects malformed members", () => {
     expect(codeOf(() => normalizeGroup({ displayName: "G", members: "nope" }))).toMatchObject({ message: "members must be an array" });
     expect(codeOf(() => normalizeGroup({ displayName: "G", members: [{ value: "not-a-uuid" }] }))).toMatchObject({ message: "members[].value must be a User id" });
     expect(codeOf(() => normalizeGroup({ displayName: "G", members: [{ value: 12 }] }))).toMatchObject({ scimType: "invalidValue" });
     expect(codeOf(() => normalizeGroup({ displayName: "G", members: [null] }))).toMatchObject({ scimType: "invalidValue" });
-    const many = Array.from({ length: MAX_GROUP_MEMBERS + 1 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
-    expect(codeOf(() => normalizeGroup({ displayName: "G", members: many }))).toMatchObject({ scimType: "tooMany", message: "too many group members" });
+  });
+
+  it("names the group limit and the next step on create, replace and cumulative PATCH", () => {
+    const members = Array.from({ length: MAX_GROUP_MEMBERS }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+    const limit = { status: 400, scimType: "tooMany", message: "A SCIM group can have up to 5,000 members. Use smaller groups in your identity provider, then retry the sync." };
+    expect(normalizeGroup({ displayName: "G", members }).members).toHaveLength(MAX_GROUP_MEMBERS);
+    expect(codeOf(() => normalizeGroup({ displayName: "G", members: [...members, USER_A] }))).toMatchObject(limit);
+    const group = { displayName: "G", members: members.map((value) => ({ value })) };
+    expect(codeOf(() => applyGroupPatch(group, patch({ op: "add", path: "members", value: [{ value: USER_A }] })))).toMatchObject(limit);
   });
 });
 

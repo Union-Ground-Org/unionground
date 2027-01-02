@@ -12,6 +12,7 @@ import { CASE_HELP_KEYS } from "./pageHelp.js";
 import { CompassSourceList } from "./CompassSourceList.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import { isUnconfirmedWrite } from "../../lib/outbox.js";
 
 export function CompassCaseHelp({ caseId, ask, includesNarrative = false, onAddNote = null }) {
   const { t } = useLang();
@@ -56,8 +57,8 @@ export function CompassCaseHelp({ caseId, ask, includesNarrative = false, onAddN
     try {
       await onAddNote(caseId, state.answer);
       setNoteStep("saved");
-    } catch {
-      setNoteStep("failed");
+    } catch (error) {
+      setNoteStep(isUnconfirmedWrite(error) ? "unconfirmed" : "failed");
     }
   }
 
@@ -90,6 +91,7 @@ export function CompassCaseHelp({ caseId, ask, includesNarrative = false, onAddN
           )}
           {noteStep === "saved" && <p role="status">{t("compass.actions.caseNoteSaved")}</p>}
           {noteStep === "failed" && <p role="alert">{t("compass.actions.failed")}</p>}
+          {noteStep === "unconfirmed" && <p role="alert">{t("offline.unconfirmed")}</p>}
         </article>
       )}
       {state.status === "failed" && <p className="assistant__error" role="alert">{state.error}</p>}

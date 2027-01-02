@@ -20,7 +20,7 @@ const read = (path) => readFileSync(resolve(process.cwd(), path), "utf8");
 // English barrel literal, then the on-demand Spanish literal: the same line
 // order the single barrel had, so the legal-copy fingerprint is unchanged.
 const i18n = read("src/lib/i18n.js") + read("src/lib/i18n/es.js");
-// Union Ground has no public landing (owner decision, wave 2): the legal
+// Union Ground has no public landing (wave 2): the legal
 // pages share one document shell, and no public page collects interest.
 const documentShell = read("src/components/PublicDocumentShell.jsx");
 const legalView = read("src/views/LegalView.jsx");
@@ -56,9 +56,11 @@ describe("public legal-page claims", () => {
   });
 
   it("keeps the public document footer complete and collects no interest on a public page", () => {
-    expect(documentShell).toContain('["/ai-disclosure", "hub.aiDisclosure"]');
-    for (const href of ["/privacy", "/terms", "/accessibility", "/retention"]) {
-      expect(documentShell).toContain(`["${href}", `);
+    // The shell draws the site's one shared footer, which lists every document.
+    expect(documentShell).toContain("<SiteFooter");
+    const footer = read("src/components/SiteFooter.jsx") + read("src/components/SiteFooterShortNav.jsx");
+    for (const href of ["/privacy", "/terms", "/accessibility", "/ai-disclosure", "/retention"]) {
+      expect(footer).toContain(`href: "${href}"`);
     }
     // Private worker activity stays off the public front door: the landing
     // and its interest form are gone, and no view renders the consent line
@@ -274,7 +276,7 @@ describe("public legal-page claims", () => {
 });
 
 // The public union catalog and its organization verification requests are
-// left out of Union Ground (owner decision, wave 2), so the privacy and
+// left out of Union Ground (wave 2), so the privacy and
 // retention pages carry no claimant-data section for them.
 describe("organization verification claimant-data sections are absent", () => {
   it("renders no claimant-data section on /privacy or /retention", () => {
@@ -293,8 +295,8 @@ describe("organization verification claimant-data sections are absent", () => {
   });
 });
 
-// REQ-UG-LAYERED-VERSIONED-LEGAL-ROUTES-20261010, from the owner's
-// decisions of October 10, 2026: D-13 (layered — each summary links its
+// REQ-UG-LAYERED-VERSIONED-LEGAL-ROUTES-20261010:
+// D-13 (layered — each summary links its
 // operative instrument at a versioned route), D-14 (version, effective date,
 // public changelog, material change triggers in-product notice and
 // re-acceptance) and D-15 (English and Spanish are co-equal, so a divergence
@@ -332,7 +334,7 @@ describe("layered versioned legal instruments", () => {
     expect(mobileDocuments).not.toMatch(/^ {4}instrument: (?!null,)/m);
     expect(mobileScreen).toContain('label="Open the full instrument"');
     // No title or link calls an instrument operative while the same page says
-    // it is not in effect (gate round 1, #4315).
+    // it is not in effect (#4315).
     for (const locale of ["en", "es"]) {
       for (const key of ["legal.summary.instrument.link", "legal.instrument.title"]) {
         expect(catalogue[locale][key], `${locale} ${key}`).not.toMatch(/operative|operativo/i);
@@ -345,7 +347,7 @@ describe("layered versioned legal instruments", () => {
 
   it("renders a version and an effective-date line on every instrument route", () => {
     expect(legalView).toContain('t("legal.instrument.version", { version: instrument.version })');
-    expect(legalView).toContain('t("legal.privacy.effective", { date: instrument.effectiveDate })');
+    expect(legalView).toMatch(/t\("legal\.privacy\.effective", \{\s*date: [^}]*instrument\.effectiveDate/u);
     expect(legalView).toContain('t("legal.instrument.pendingEffective")');
     for (const entry of LEGAL_INSTRUMENTS) {
       expect(entry.version, entry.key).toMatch(/^\d+\.\d+\.\d+$/);
@@ -380,7 +382,7 @@ describe("layered versioned legal instruments", () => {
     }
     expect(Object.keys(PUBLIC_ROUTE_METADATA)).toContain(LEGAL_CHANGELOG_PATH);
     expect(legalView).toContain("legalChangelog()");
-    expect(legalView).toContain('t("legal.changelog.entry", { version: change.version, date: change.date })');
+    expect(legalView).toMatch(/t\("legal\.changelog\.entry", \{\s*version: change\.version,\s*date: [^}]*change\.date/u);
   });
 
   // This edition publishes no operator's operative instruments: every route

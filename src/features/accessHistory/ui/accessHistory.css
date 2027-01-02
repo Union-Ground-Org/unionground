@@ -1,0 +1,173 @@
+.access-history {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 16px;
+  padding: 16px;
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-tonal);
+  overflow-wrap: anywhere;
+}
+.access-history > header { display: grid; gap: 6px; }
+.access-history :is(h1, h2, p) { margin: 0; }
+.sg-app .access-history.access-history :is(h1, h2) {
+  font-family: var(--sg-font-family-display);
+  font-weight: var(--sg-font-weight-extrabold);
+}
+.sg-app .access-history.access-history h1 { font-size: var(--sg-font-size-display); }
+.sg-app .access-history.access-history h2 { font-size: var(--sg-font-size-subhead); }
+.access-history p { color: var(--sg-light-ink-2); }
+.access-history__ranges { display: flex; flex-wrap: wrap; gap: 8px; }
+.sg-app .access-history button { min-height: 48px; }
+.access-history button {
+  justify-self: start;
+  min-width: 48px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-on-brand-tint);
+  font: inherit;
+  font-weight: var(--sg-font-weight-semibold);
+  cursor: pointer;
+}
+.access-history button:hover { background: var(--sg-light-brand-tint-2); }
+.access-history button:active { box-shadow: inset 0 0 0 1px var(--sg-light-brand); }
+.access-history button:is([aria-pressed="true"], [data-access-history-retry]) {
+  background: var(--sg-light-brand);
+  color: var(--sg-light-on-primary);
+  font-weight: var(--sg-font-weight-extrabold);
+}
+.access-history button:is([aria-pressed="true"], [data-access-history-retry]):hover { background: var(--sg-light-brand-2); }
+.access-history button:is([aria-pressed="true"], [data-access-history-retry]):active { background: var(--sg-light-brand-deep); }
+.access-history :is(button, h1):focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: 3px; }
+.access-history__events { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.access-history__events article {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  background: var(--sg-light-card-2);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-sm);
+}
+.access-history__events:empty, .access-history__scope > p:empty { display: none; }
+.access-history__scope { display: grid; gap: 8px; }
+.access-history__scope ul { display: grid; gap: 4px; margin: 0; padding-inline-start: 20px; color: var(--sg-light-ink-2); }
+
+.sg-app[data-fern-layout] .access-history {
+  gap: 16px;
+  margin: 8px var(--fern-shell-gap) 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sg-app[data-fern-layout] .access-history__heading {
+  gap: 10px;
+  padding: clamp(18px, 3.2vw, 32px);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+
+.sg-app[data-fern-layout] .access-history__heading h1 {
+  color: inherit;
+  font-size: clamp(28px, 3.25vw, 44px);
+  line-height: 1.15;
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.sg-app[data-fern-layout] .access-history__heading h1:focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+.sg-app[data-fern-layout] .access-history__heading :is(.access-history__intro, .access-history__message) {
+  max-width: 65ch;
+  color: var(--sg-light-brand-tint-2);
+}
+
+.sg-app[data-fern-layout] .access-history__message[data-state="success"] {
+  justify-self: start;
+  padding: 5px 10px;
+  border-radius: var(--sg-radius-pill);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.sg-app[data-fern-layout] .access-history__ranges {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-fill-2);
+}
+
+.sg-app[data-fern-layout] .access-history__ranges button[aria-pressed="false"] {
+  background: transparent;
+  color: var(--sg-light-ink-2);
+}
+.sg-app[data-fern-layout] .access-history__ranges button[aria-pressed="false"]:hover {
+  background: var(--sg-light-card);
+}
+
+.sg-app[data-fern-layout] .access-history__events {
+  gap: 12px;
+  padding-inline-start: 22px;
+}
+.sg-app[data-fern-layout] .access-history__event { position: relative; }
+.sg-app[data-fern-layout] .access-history__event::before {
+  position: absolute;
+  inset-block: 17px -29px;
+  inset-inline-start: -17px;
+  width: 2px;
+  background: var(--sg-light-brand-tint-2);
+  content: "";
+}
+.sg-app[data-fern-layout] .access-history__event:last-child::before { display: none; }
+/* The dot and the rail meet each card at its title's first
+   line (the card's top padding plus half the title line), not 17px down in
+   the gutter beside the card's top third. */
+.sg-app[data-fern-layout] .access-history__events > .access-history__event::before {
+  inset-block: calc(clamp(16px, 2.5vw, 24px) + 12px) calc(-24px - clamp(16px, 2.5vw, 24px));
+}
+.sg-app[data-fern-layout] .access-history__events > .access-history__event::after {
+  inset-block-start: calc(clamp(16px, 2.5vw, 24px) + 7px);
+}
+.sg-app[data-fern-layout] .access-history__event::after {
+  position: absolute;
+  inset-block-start: 17px;
+  inset-inline-start: -21px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sg-light-brand);
+  content: "";
+}
+
+.sg-app[data-fern-layout] .access-history__event-card,
+.sg-app[data-fern-layout] .access-history__scope {
+  padding: clamp(16px, 2.5vw, 24px);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .access-history__scope { line-height: 1.6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] .access-history__heading,
+  .sg-app[data-fern-layout] .access-history__event-card { animation: fern-access-rise 250ms ease-out both; }
+  .sg-app[data-fern-layout] .access-history__event:nth-child(2) .access-history__event-card { animation-delay: 35ms; }
+  .sg-app[data-fern-layout] .access-history__event:nth-child(3) .access-history__event-card { animation-delay: 70ms; }
+}
+
+@keyframes fern-access-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

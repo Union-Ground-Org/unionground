@@ -43,8 +43,7 @@ export function parseSeniorityFile(text) {
   const classification = column("classification", "clasificacion");
   const tieBreak = column("tiebreaknote", "tiebreak", "desempate", "notadedesempate");
   if (email < 0 || date < 0) return [];
-  // Every row comes back; the import refuses a file over 500 rows rather than
-  // cutting it short.
+  // Keep every row for the import preview.
   return lines.slice(1).map((line) => {
     const cells = split(line);
     return {
@@ -66,7 +65,11 @@ export function createSeniorityApi(client) {
       p_chapter_id: chapterId, p_user_id: entry.userId, p_seniority_date: entry.seniorityDate,
       p_classification: entry.classification || null, p_tie_break_note: entry.tieBreakNote || null,
     })),
-    remove: async (entryId) => unwrap(ready(client).rpc("delete_chapter_seniority_entry", { p_entry_id: entryId })),
+    archive: async (entryId) => unwrap(ready(client).rpc("archive_chapter_seniority_entry", { p_entry_id: entryId })),
+    listArchived: async (chapterId, cursor = null, limit = 50) => unwrap(ready(client).rpc("list_archived_chapter_seniority", {
+      p_chapter_id: chapterId, p_after_archived_at: cursor?.afterArchivedAt ?? null, p_after_id: cursor?.afterId ?? null, p_limit: limit,
+    })),
+    restore: async (entryId) => unwrap(ready(client).rpc("restore_chapter_seniority_entry", { p_entry_id: entryId })),
     importRows: async (chapterId, rows, apply) => unwrap(ready(client).rpc("import_chapter_seniority", { p_chapter_id: chapterId, p_rows: rows, p_apply: Boolean(apply) })),
     answer: async (entryId, answer) => unwrap(ready(client).rpc("answer_chapter_seniority_question", { p_entry_id: entryId, p_answer: answer })),
     deadlines: async (chapterId) => unwrap(ready(client).rpc("list_chapter_bid_deadlines", { p_chapter_id: chapterId })),
@@ -74,13 +77,44 @@ export function createSeniorityApi(client) {
     // BUG-UG-BID-RECORDS-STALE-AWARD-AND-500-CAP-20261102: one window's
     // bids past the first 500 that listBids carries, in the same order.
     bidPage: async (windowId, offset, limit = 100) => unwrap(ready(client).rpc("list_chapter_bid_window_bids", { p_window_id: windowId, p_offset: offset, p_limit: limit })),
-    saveWindow: async (chapterId, window) => unwrap(ready(client).rpc("save_chapter_bid_window", {
-      p_id: window.id || null, p_chapter_id: chapterId, p_subject: window.subject,
-      p_opens_at: window.opensAt, p_closes_at: window.closesAt, p_status: window.status || "open",
-    })),
+    // A new bid carries a request key, so sending it again after a lost
+    // answer returns the bid it made the first time. The database takes the key
+    // from the migration on; before that it answers PGRST202, having stored
+    // nothing, and the bid goes without one. A failure of that second send says
+    // so (withoutKey), because sending it again could store the bid twice.
+    saveWindow: async (chapterId, window) => {
+      const words = {
+        p_id: window.id || null, p_chapter_id: chapterId, p_subject: window.subject,
+        p_opens_at: window.opensAt, p_closes_at: window.closesAt, p_status: window.status || "open",
+      };
+      if (window.id || !window.requestKey) return unwrap(ready(client).rpc("save_chapter_bid_window", words));
+      try {
+        return await unwrap(ready(client).rpc("save_chapter_bid_window", { ...words, p_request_key: window.requestKey }));
+      } catch (error) {
+        if (error?.code !== "PGRST202") throw error;
+      }
+      try {
+        return await unwrap(ready(client).rpc("save_chapter_bid_window", words));
+      } catch (error) {
+        throw Object.assign(new Error("save bid", { cause: error }), { code: error?.code, withoutKey: true });
+      }
+    },
     recordBid: async (windowId, userId, choice) => unwrap(ready(client).rpc("record_chapter_bid", { p_window_id: windowId, p_user_id: userId, p_choice: choice })),
-    award: async (bidId, award) => unwrap(ready(client).rpc("award_chapter_bid", { p_bid_id: bidId, p_award: award || null })),
+    // A reason is required when the award passes over a more senior
+    // bidder who asked for it, or corrects a posted round. Members see it.
+    award: async (bidId, award, reason = null) => unwrap(ready(client).rpc("award_chapter_bid", {
+      p_bid_id: bidId, p_award: award || null, p_reason: reason?.trim() ? reason.trim() : null,
+    })),
     mine: async () => unwrap(ready(client).rpc("get_my_seniority", {})),
+    // A member's view of their chapter's list and bid rounds: names in
+    // the organization's chosen style, never user ids or tie-break notes.
+    chapterList: async (chapterId, cursor = null, limit = 100) => unwrap(ready(client).rpc("list_member_chapter_seniority", {
+      p_chapter_id: chapterId, p_after_date: cursor?.afterDate ?? null, p_after_id: cursor?.afterId ?? null, p_limit: limit,
+    })),
+    chapterBids: async (chapterId, offset = 0) => unwrap(ready(client).rpc("list_member_chapter_bid_windows", { p_chapter_id: chapterId, p_limit: 10, p_offset: offset })),
+    chapterBidNotice: async (noticeId) => unwrap(ready(client).rpc("get_member_chapter_bid_window", { p_notice_id: noticeId })),
+    // One round's bids past the first 500, same order and visibility.
+    chapterBidPage: async (windowId, offset, limit = 100) => unwrap(ready(client).rpc("list_member_chapter_bid_window_bids", { p_window_id: windowId, p_offset: offset, p_limit: limit })),
     // The chapters of the staff member's organization, for staff whose own
     // chapter is not the one they manage. Listing a chapter grants nothing:
     // every seniority and bid routine re-checks seniority_staff_can_manage.
@@ -107,6 +141,37 @@ export function bidWindowAcceptsBids(window, now = Date.now()) {
   const closes = Date.parse(window?.closesAt);
   return window?.status === "open" && Number.isFinite(opens) && Number.isFinite(closes) && now >= opens && now < closes;
 }
+
+// The award routine's refusals that ask the steward for a reason.
+export const AWARD_REASON_DETAILS = Object.freeze(["bid_award_reason_required", "bid_award_correction_reason_required"]);
+
+// The refusal's detail code, as PostgREST (details) or pg (detail) carries it.
+export function refusalDetail(error) {
+  return String(error?.details ?? error?.detail ?? "");
+}
+
+export function awardNeedsReason(error) {
+  return AWARD_REASON_DETAILS.includes(String(error?.details ?? error?.detail ?? ""));
+}
+
+const sameChoice = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
+
+// The bidders listed before `entry` (a strictly earlier seniority date; any
+// listed bidder before an unlisted one) who asked for `award` and did not get
+// what they asked for: the same rule as private.chapter_bid_passed_over_count,
+// over the bids this page has loaded, so the form can ask for a reason before
+// the server refuses. The server still decides.
+export function passedOverBidders(bids, entry, award) {
+  if (!String(award ?? "").trim() || !entry) return [];
+  const mine = entry.seniorityDate || null;
+  return (Array.isArray(bids) ? bids : []).filter((other) => other.id !== entry.id
+    && other.seniorityDate
+    && (!mine || other.seniorityDate < mine)
+    && sameChoice(other.choice, award)
+    && !(other.award && sameChoice(other.award, other.choice)));
+}
+
+export { sameChoice as sameBidChoice };
 
 // Open bid windows closing within `days`, soonest first: the bid deadlines the
 // steward desk lists beside the steward's other dated work.

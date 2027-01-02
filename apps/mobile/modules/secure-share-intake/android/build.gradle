@@ -6,6 +6,11 @@ plugins {
 group = 'expo.modules.secureshareintake'
 version = '0.1.0'
 
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.16.1'
+}
+
 android {
   namespace "expo.modules.secureshareintake"
   defaultConfig {

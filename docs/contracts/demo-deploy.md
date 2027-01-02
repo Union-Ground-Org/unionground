@@ -1,6 +1,6 @@
 # Static public demo: how it deploys
 
-Written November 11, 2026 (owner order of November 11, 2026, unit 12).
+Written November 11, 2026.
 `docs/contracts/README.md` indexes it.
 `tests/demo-deploy.test.js` pins what this page says, and
 `config/demo-deploy.json` holds every value it names.

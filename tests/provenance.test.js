@@ -92,7 +92,7 @@ describe("stamp", () => {
   });
 });
 
-describe("stamp hardening (gate round 1)", () => {
+describe("stamp hardening", () => {
   it("refuses an impossible timestamp instead of rolling it into another day", () => {
     for (const retrievedAt of ["2026-02-30T07:01:22Z", "2026-10-11T24:00:00Z", "2026-10-11T07:01:22+24:00", "2026-10-11 07:01:22"]) {
       expect(() => captured({ retrievedAt }), retrievedAt).toThrow(/real date, time and offset/);

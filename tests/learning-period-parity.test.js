@@ -86,7 +86,7 @@ $function$;`;
     expect(learningParityIssues([kinds, `drop function public.rename_proof_item(text);\n${silent}`])).toEqual(issue);
   });
 
-  it("does not take a drop inside a block comment or a quoted string for a real one (#7033 r1s4)", () => {
+  it("does not take a drop inside a block comment or a quoted string for a real one (#7033)", () => {
     const silent = writer("probe_writer", "  update public.proof_items set title = 'x' where id = p_id;").replace("(p_id text)", "(p_id uuid)");
     const issue = ["public.probe_writer writes public.proof_items without journalling a registered learning action"];
     expect(learningParityIssues([kinds, silent])).toEqual(issue);
@@ -98,7 +98,7 @@ $function$;`;
     expect(learningParityIssues([kinds, silent, "select 'x'; drop function public.probe_writer(uuid);"])).toEqual([]);
   });
 
-  it("drops only the overload whose argument types match (#7000 r1s8)", () => {
+  it("drops only the overload whose argument types match (#7000)", () => {
     const silent = writer("proof_writer", "  update public.proof_items set title = 'x' where id = p_id;");
     const inert = writer("proof_writer", "  perform 1;").replace("(p_id text)", "(p_id uuid)");
     const issue = ["public.proof_writer writes public.proof_items without journalling a registered learning action"];
@@ -306,6 +306,22 @@ $function$;`;
     ]);
     // A named side write with its reason passes.
     expect(learningParityIssues([sent, trigger, updater], [], { triggerTables: tables, sideWrites: { "public.touch_proof|public.proof_sends": "Bookkeeping." } })).toEqual([]);
+  });
+
+  it("excludes the cross-chapter retry stamp but still requires the send trigger and catches content changes", () => {
+    const sent = `insert into private.learning_action_kinds (action_kind, domain, disposition, target_table, creates, handler, before_image_columns, note) values
+  ('peer_message_send', 'messages', 'permanent', 'public.member_peer_messages', true, null, array[]::text[], 'Sent.');`;
+    const trigger = "create trigger z90_learning_journal_sent after insert on public.member_peer_messages for each row execute function private.learning_journal_sent();";
+    const send = fnBody(loadMigrationSql("cross_chapter_peer_send_replay"), "private.write_cross_chapter_peer_message");
+    const issue = ["private.write_cross_chapter_peer_message writes public.member_peer_messages without journalling a registered learning action"];
+    expect(learningParityIssues([sent, trigger, send])).toEqual([]);
+    expect(learningParityIssues([sent, send])).toEqual([
+      "public.member_peer_messages is listed as journalled by private.learning_journal_sent on insert but its trigger covers nothing",
+    ]);
+    const changesBody = send.replace("cross_chapter_operation_created = created_count", "cross_chapter_operation_created = created_count, body = clean_body");
+    expect(learningParityIssues([sent, trigger, changesBody])).toEqual(issue);
+    const extraWrite = send.replace("where id = any(message_ids);", "where id = any(message_ids); update public.member_peer_messages set body = clean_body;");
+    expect(learningParityIssues([sent, trigger, extraWrite])).toEqual(issue);
   });
 
   it("treats two spellings of one argument type as one function", () => {

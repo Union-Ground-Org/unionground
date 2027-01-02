@@ -3,10 +3,11 @@
 // src/lib/chapterLifecycleApi.js shape: `(client, …)`, one call each, and
 // every error wrapped in MemberApiError so `code` survives for the page.
 //
-// The structure write is the unchanged import_organization_structure (dry run,
-// then commit). The three placement RPCs belong to the Phase 4a DB half; until
-// a hosted migration window applies it, the read answers PGRST202/42883 and
-// the card shows "unavailable" without ever calling a write.
+// The structure write is import_organization_structure (dry run, then commit).
+// Its optional groups part and its fallback are in setupPayload.js.
+// The three placement RPCs belong to the Phase 4a DB half; until a hosted
+// migration window applies it, the read answers PGRST202/42883 and the card
+// shows "unavailable" without ever calling a write.
 import { MemberApiError } from "../../lib/memberApi.js";
 import { loadCatalogProfile, probeCatalogStatus } from "../unionCatalog/catalogSearch.js";
 import { normalizeSetupProfile } from "./setupPayload.js";

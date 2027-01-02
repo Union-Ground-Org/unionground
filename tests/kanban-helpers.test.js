@@ -187,14 +187,14 @@ describe("groupBoardTasks", () => {
 
   it("builds columns in the caller's workstream order with groups in KAN_GROUP_ORDER", () => {
     const tasks = [
-      make("a", "Chapter", "done", 10),
-      make("b", "Chapter", "in_progress", 10),
-      make("c", "Chapter", "backlog", 10),
-      make("d", "Chapter", "needs_review", 10),
-      make("e", "Chapter", "to_do", 10),
+      make("a", "Campaign", "done", 10),
+      make("b", "Campaign", "in_progress", 10),
+      make("c", "Campaign", "backlog", 10),
+      make("d", "Campaign", "needs_review", 10),
+      make("e", "Campaign", "to_do", 10),
     ];
-    const board = groupBoardTasks(tasks, ["Chapter", "Safety"]);
-    expect(board.map((col) => col.workstream)).toEqual(["Chapter", "Safety"]);
+    const board = groupBoardTasks(tasks, ["Campaign", "Safety"]);
+    expect(board.map((col) => col.workstream)).toEqual(["Campaign", "Safety"]);
     // The grouping order is the "needs attention first" order, NOT STATUS_IDS.
     expect(KAN_GROUP_ORDER).toEqual(["to_do", "in_progress", "needs_review", "backlog", "done"]);
     expect(board[0].groups.map((group) => group.status)).toEqual(KAN_GROUP_ORDER);
@@ -213,11 +213,11 @@ describe("groupBoardTasks", () => {
 
   it("sorts each group byBoardOrder and breaks orderIndex ties on createdAt", () => {
     const tasks = [
-      make("late", "Chapter", "backlog", 10, "2026-07-22T10:00:00Z"),
-      make("early", "Chapter", "backlog", 10, "2026-07-20T10:00:00Z"),
-      make("first", "Chapter", "backlog", 5, "2026-07-23T10:00:00Z"),
+      make("late", "Campaign", "backlog", 10, "2026-07-22T10:00:00Z"),
+      make("early", "Campaign", "backlog", 10, "2026-07-20T10:00:00Z"),
+      make("first", "Campaign", "backlog", 5, "2026-07-23T10:00:00Z"),
     ];
-    const [column] = groupBoardTasks(tasks, ["Chapter"]);
+    const [column] = groupBoardTasks(tasks, ["Campaign"]);
     const backlog = column.groups.find((group) => group.status === "backlog");
     expect(backlog.tasks.map((task) => task.id)).toEqual(["first", "early", "late"]);
   });
@@ -230,7 +230,7 @@ describe("groupBoardTasks", () => {
 
 describe("workstreamColorIndex", () => {
   it("is stable and always lands in the ten kan-ws-N slots", () => {
-    const names = ["Grievances", "Communications", "Organizing", "Safety", "Bargaining", "Chapter", "ñ-unicode", ""];
+    const names = ["Grievances", "Communications", "Organizing", "Safety", "Bargaining", "Campaign", "ñ-unicode", ""];
     for (const name of names) {
       const slot = workstreamColorIndex(name);
       expect(Number.isInteger(slot)).toBe(true);

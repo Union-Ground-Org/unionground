@@ -41,8 +41,8 @@ describe('Android navigation canvas', () => {
   });
 
   it('paints the privacy cover beneath both system bars', () => {
-    const layout = readFileSync(new URL('../../app/_layout.tsx', import.meta.url), 'utf8');
-    const cover = layout.match(/<Modal\s+visible=\{!deletionOutcome && \(privacyCovered \|\| locked\) && pathname !== '\/offline'\}[^>]*>/)?.[0];
+    const layer = readFileSync(new URL('../components/AppCoverLayer.tsx', import.meta.url), 'utf8');
+    const cover = layer.match(/<Modal\s+visible=\{shown\}[^>]*>/)?.[0];
     expect(cover).toContain('statusBarTranslucent');
     expect(cover).toContain('navigationBarTranslucent');
   });

@@ -1,21 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import "./integrations.css";
 import { PLANE_CARD_CLASS } from "../../lib/staffPlaneStyles.js";
 import { useLang } from "../../lib/LanguageContext.jsx";
-import { formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
+import { useGroupTimeZone } from "../../lib/groupTimeZones.js";
+import { MemberApiError } from "../../lib/memberApiError.js";
 import {
   disconnectOrganizationCalendar,
   loadGoogleActivations,
   saveOrganizationCalendarId,
   startOrganizationCalendarConnection,
 } from "./googleActivations.js";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
+
+const CALENDAR_ID_RULE = { max: 255, symbols: "._@#+-" };
+const CALENDAR_ID_PATTERN = new RegExp(`^[A-Za-z0-9${CALENDAR_ID_RULE.symbols}]{1,${CALENDAR_ID_RULE.max}}$`);
+const CALENDAR_SAVE_REFUSALS = new Map([
+  ["22023:Save organization calendar: invalid calendar id", "googleActivations.calendarIdInvalid"],
+  ["42501:Save organization calendar: mfa required", "googleActivations.calendarSaveMfa"],
+  ["55000:Save organization calendar: organization calendar is not connected", "googleActivations.calendarSaveDisconnected"],
+]);
 
 // Honest setup surface for the optional organization calendar activation
-// (REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001). It says exactly what is
-// missing: the operator's credentials, the administrator's Connect step, or the
-// organization switch. No control is shown that cannot complete. There is no
-// Google Wallet pass: Union Ground has no membership card to save.
+// (REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001). The Google Wallet pass was
+// retired with its button.
+// Each says exactly what is missing: the operator's credentials, the
+// administrator's Connect step, or the organization switch. No control is shown
+// that cannot complete.
 function callbackNotice() {
   if (typeof window === "undefined") return "";
   const value = new URLSearchParams(window.location.search).get("calendar_push");
@@ -24,10 +37,12 @@ function callbackNotice() {
 
 export function GoogleActivationsPanel({ client }) {
   const { t, lang } = useLang();
+  const organizationTimeZone = useGroupTimeZone();
   const [state, setState] = useState({ status: "loading", data: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [calendarDraft, setCalendarDraft] = useState(null);
+  const [calendarFeedback, setCalendarFeedback] = useState("");
   const [notice] = useState(callbackNotice);
   const busyWriteRef = useRef(new Set());
 
@@ -45,18 +60,20 @@ export function GoogleActivationsPanel({ client }) {
   // One calendar change at a time: the Connect, Save and Disconnect controls
   // share one busy state, so they share one lock. Every action is async, so
   // none can settle in the same turn it starts.
-  function run(action) {
-    return runBusyWrite(busyWriteRef, "calendar", () => runNow(action));
+  function run(action, options) {
+    return runBusyWrite(busyWriteRef, "calendar", () => runNow(action, options));
   }
 
-  async function runNow(action) {
+  async function runNow(action, { onError, refreshAfter = true } = {}) {
     setBusy(true);
     setError("");
+    setCalendarFeedback("");
     try {
       await action();
-      await refresh();
-    } catch {
-      setError(t("googleActivations.actionFailed"));
+      if (refreshAfter) await refresh();
+    } catch (failure) {
+      if (onError) onError(failure);
+      else setError(t("googleActivations.actionFailed"));
     } finally {
       setBusy(false);
     }
@@ -67,6 +84,39 @@ export function GoogleActivationsPanel({ client }) {
   const calendar = data?.calendar;
   const connection = calendar?.connection || null;
   const calendarId = calendarDraft ?? connection?.calendarId ?? "primary";
+  const saveConfirmed = calendarFeedback === "googleActivations.calendarSaved";
+  const invalidCalendarId = calendarFeedback === "googleActivations.calendarIdInvalid";
+
+  function submitCalendar(event) {
+    event.preventDefault();
+    void run(async () => {
+      const submittedId = calendarId.trim();
+      if (!CALENDAR_ID_PATTERN.test(submittedId)) {
+        setCalendarFeedback("googleActivations.calendarIdInvalid");
+        return;
+      }
+      const saved = await saveOrganizationCalendarId(client, calendarId);
+      const confirmedId = saved?.connection?.calendarId;
+      if (confirmedId !== submittedId) {
+        setCalendarFeedback("googleActivations.calendarSaveUnconfirmed");
+        return;
+      }
+      // The save RPC already returns the updated, redacted status.
+      setState((current) => {
+        if (current !== state) return current;
+        const savedConnection = { ...connection, calendarId: confirmedId };
+        return { ...current, data: { ...data, calendar: { ...calendar, connection: savedConnection } } };
+      });
+      setCalendarDraft((draft) => draft === calendarDraft ? null : draft);
+      setCalendarFeedback("googleActivations.calendarSaved");
+    }, {
+      refreshAfter: false,
+      onError: (failure) => {
+        const refusal = failure instanceof MemberApiError && CALENDAR_SAVE_REFUSALS.get(`${failure.code}:${failure.message}`);
+        setCalendarFeedback(refusal || "googleActivations.calendarSaveUnconfirmed");
+      },
+    });
+  }
 
   return (
     <article id="integration-google-activations" className={`${PLANE_CARD_CLASS} xus-card role-section-target`} tabIndex="-1">
@@ -77,7 +127,7 @@ export function GoogleActivationsPanel({ client }) {
         </div>
       </header>
       <div className="xus-cardbody">
-        {notice === "connected" ? <p className="xus-note" role="status">{t("googleActivations.calendarConnectedNotice")}</p> : null}
+        {notice === "connected" ? <SpokenMessage className="xus-note">{t("googleActivations.calendarConnectedNotice")}</SpokenMessage> : null}
         {notice === "failed" ? <p className="xus-note xus-note--error" role="alert">{t("googleActivations.calendarFailedNotice")}</p> : null}
         {error ? <p className="xus-note xus-note--error" role="alert">{error}</p> : null}
         {state.status === "loading" ? <p className="xus-note" role="status">{t("googleActivations.loading")}</p> : null}
@@ -94,7 +144,7 @@ export function GoogleActivationsPanel({ client }) {
             under the card's "stays off until it is set up" line
             (BUG-UG-ADMIN-INTEGRATIONS-SHOWS-OPERATOR-NOTES-AND-REPO-PATH-20261106). */}
         {data ? (
-          <ul>
+          <ul className="integration-rows">
             <li className="xus-erow">
               <div className="xus-emain">
                 <strong className="xus-etitle">{t("googleActivations.calendarTitle")}</strong>
@@ -118,19 +168,24 @@ export function GoogleActivationsPanel({ client }) {
                       {t("googleActivations.calendarScope", { scope: t(calendar.scope === "all_events" ? "googleActivations.scopeAll" : "googleActivations.scopePublic") })}
                       {" · "}{t("googleActivations.calendarCopied", { count: Number(calendar.copiedEvents || 0) })}
                       {Number(calendar.failingEvents || 0) > 0 ? ` · ${t("googleActivations.calendarFailing", { count: Number(calendar.failingEvents) })}` : ""}
-                      {connection.lastRunAt ? ` · ${t("googleActivations.calendarLastRun", { date: formatDateTimeWithZone(connection.lastRunAt, lang) })}` : ""}
+                      {connection.lastRunAt ? ` · ${t("googleActivations.calendarLastRun", { date: formatGroupMoment(connection.lastRunAt, lang, organizationTimeZone) })}` : ""}
                     </small>
-                    <form className="xus-form" onSubmit={(event) => {
-                      event.preventDefault();
-                      void run(async () => { await saveOrganizationCalendarId(client, calendarId); setCalendarDraft(null); });
-                    }}>
+                    <form className="xus-form" onSubmit={submitCalendar}>
                       <label className="xus-field">
                         {t("googleActivations.calendarId")}
-                        <input className="xus-input" value={calendarId} maxLength={255} autoComplete="off"
+                        <input className="xus-input" value={calendarId} autoComplete="off"
                           aria-describedby="google-activations-calendar-id-hint"
-                          onChange={(event) => setCalendarDraft(event.target.value)} />
+                          aria-invalid={invalidCalendarId || undefined}
+                          aria-errormessage={invalidCalendarId ? "google-activations-calendar-save-feedback" : undefined}
+                          onChange={(event) => {
+                            setCalendarDraft(event.target.value);
+                            setCalendarFeedback("");
+                          }} />
                       </label>
-                      <small className="xus-meta" id="google-activations-calendar-id-hint">{t("googleActivations.calendarIdHint")}</small>
+                      <small className="xus-meta" id="google-activations-calendar-id-hint">
+                        {t("googleActivations.calendarIdHint")}{" "}
+                        {t("googleActivations.calendarIdFormat", { max: CALENDAR_ID_RULE.max, symbols: [...CALENDAR_ID_RULE.symbols].join(" ") })}
+                      </small>
                       <div className="xus-btnrow">
                         <BusyButton type="submit" className="xus-btn" pending={busy}>{t("googleActivations.calendarSave")}</BusyButton>
                         {connection.lastErrorCode === "grant_revoked" ? (
@@ -139,11 +194,16 @@ export function GoogleActivationsPanel({ client }) {
                             {t("googleActivations.calendarConnect")}
                           </BusyButton>
                         ) : null}
-                        <BusyButton type="button" className="xus-btn" pending={busy}
+                        <BusyButton type="button" className="xus-btn xus-btn--destructive" pending={busy}
                           onClick={() => window.confirm(t("googleActivations.calendarDisconnectConfirm")) && run(() => disconnectOrganizationCalendar(client))}>
                           {t("googleActivations.calendarDisconnect")}
                         </BusyButton>
                       </div>
+                      {calendarFeedback && (
+                        <SpokenMessage id="google-activations-calendar-save-feedback" className={saveConfirmed ? "xus-note" : "xus-note xus-note--error"} urgent={!saveConfirmed}>
+                          {t(calendarFeedback)}
+                        </SpokenMessage>
+                      )}
                     </form>
                   </>
                 )}

@@ -1,3 +1,9 @@
+// #13140: member Home (TodayView) is a lazily loaded view. Suites that render
+// the app and look for Home at once preload it here, so it renders without
+// suspending, as it does for a member whose Home chunk arrived at boot; the
+// signed-in shell's own pieces (rail, palette and the rest) the same way.
+const app = await import("../../src/App.jsx");
+await Promise.all([app.preloadMemberHome(), app.preloadSignedInShell()]);
 import { applyDeviceParityState } from "../../src/lib/deviceParity.js";
 
 // Fixture suites that still exercise Member screens on ?demo=1 must pin the

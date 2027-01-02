@@ -12,7 +12,7 @@ import postcss from "postcss";
 // Split only namespaces owned by lazy renderers; even small single-view cuts
 // reduce the sheet every route fetches. The cascade guard keeps order-sensitive
 // rules critical, and the build guard below refuses eager imports (#7728).
-export const ROUTE_STYLE_PREFIXES = ["tasks", "voice", "voting", "mwl", "kan", "ftm", "gq", "gapp", "company", "orgstructure", "mforms", "cdash", "mappt", "ach", "case-list", "cam", "institutional-timeline", "mevents", "public-document", "contact-help", "leadership-card", "form-signature", "xus-intake", "recovery-code", "vrx", "xus-action", "cwk-contact", "screen-header", "pkpi", "chapter-appts", "form-filing", "setin-session", "xus-field", "cwk-input", "chapter-budget", "case-macros", "mcases", "knowledge-workspace"];
+export const ROUTE_STYLE_PREFIXES = ["tasks", "voice", "voting", "mwl", "kan", "ftm", "gq", "gapp", "company", "orgstructure", "mforms", "cdash", "mappt", "ach", "case-list", "cam", "institutional-timeline", "mevents", "public-document", "contact-help", "leadership-card", "form-signature", "xus-intake", "recovery-code", "vrx", "xus-action", "cwk-contact", "pkpi", "chapter-appts", "form-filing", "setin-session", "xus-field", "cwk-input", "chapter-budget", "case-macros", "mcases", "knowledge-workspace"];
 
 // These modules mention route classes in DOM queries or documentation, but
 // never render them, so they do not import route sheets.
@@ -343,27 +343,39 @@ export function coMatchTest(sources) {
 // that used to follow it, a rule in another route sheet, or a rule in a later
 // stylesheet (laterFacts: the global sheets after styles.css and every
 // component sheet). Such a rule stays critical.
-function cascadeConflicts(facts, laterFacts, coMatch) {
+// The facts in pool that can rival a rule setting a property family: those
+// setting the same family, and the wildcard ones of the same importance.
+function rivalIndex(pool) {
   const byFamily = new Map();
-  const allFacts = [...facts, ...laterFacts];
-  for (const fact of allFacts) {
+  for (const fact of pool) {
     for (const family of fact.families) {
       if (!byFamily.has(family)) byFamily.set(family, []);
       byFamily.get(family).push(fact);
     }
   }
   const familyRivals = new Map();
-  const rivalsFor = (family) => {
+  return (family) => {
     if (!familyRivals.has(family)) {
       const wildcard = family.endsWith("!") ? "*!" : "*";
       const rivals = family === wildcard
-        ? allFacts.filter((fact) => [...fact.families].some((name) => name.endsWith("!") === family.endsWith("!")))
-        : [...byFamily.get(family), ...(byFamily.get(wildcard) ?? [])];
+        ? pool.filter((fact) => [...fact.families].some((name) => name.endsWith("!") === family.endsWith("!")))
+        : [...(byFamily.get(family) ?? []), ...(byFamily.get(wildcard) ?? [])];
       familyRivals.set(family, [...new Set(rivals)]);
     }
     return familyRivals.get(family);
   };
+}
+
+function cascadeConflicts(facts, laterFacts, coMatch) {
+  const allRivals = rivalIndex([...facts, ...laterFacts]);
   const kept = new Set();
+  // whether a fact is a rival depends only on the two
+  // facts and on the other fact's sheet, and between passes only the facts
+  // kept in the last pass change sheet (to critical). A rule that found no
+  // rival in one pass can find one in the next only among those, so after the
+  // first pass each rule is checked against them alone. Same result, without
+  // re-checking every pair on every pass.
+  let rivalsFor = allRivals;
   for (;;) {
     const newlyKept = [];
     for (const moved of facts) {
@@ -379,9 +391,10 @@ function cascadeConflicts(facts, laterFacts, coMatch) {
       }
     }
     if (!newlyKept.length) break;
-    // Update together, so each pass can only retain more rules. The family
-    // index holds these same facts; earlier rules see the new rivals next pass.
+    // Update together, so each pass can only retain more rules; earlier rules
+    // see the new rivals next pass.
     for (const fact of newlyKept) fact.sheet = "critical";
+    rivalsFor = rivalIndex(newlyKept);
   }
   return kept;
 }

@@ -23,7 +23,7 @@ describe('production residue attended window migrations', () => {
     expect(unlock).toContain('5155e1a3ed12485fe08548293aa3c12c49bf16bf0e0fbce8a4072914d7688a20');
   });
 
-  it('keeps the predecessor database stamp without the Eastern band or the 4 h 50 min cap (owner order October 14)', () => {
+  it('keeps the predecessor database stamp without the Eastern band or the 4 h 50 min cap', () => {
     const body = source => source.match(/as \$stamp_window\$([\s\S]*?)\$stamp_window\$/)[1];
     const band = /\n {2}eastern_opened_at timestamp :=[^\n]*|\n {2}if eastern_opened_at::time[\s\S]*?\n {2}end if;/g;
     expect(body(predecessor).match(band)).toHaveLength(2);

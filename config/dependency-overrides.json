@@ -22,9 +22,44 @@
         "reason": "transitive zod follows the direct dependency past the oversized-collection memory advisory so the production audit passes",
         "record": "Imported dependency pin",
         "reviewBy": "2027-02-15"
+      },
+      "cross-spawn": {
+        "reason": "Keep transitive cross-spawn on the patched 7.x line for GHSA-ghv9-86vm-4v8m (CVE-2026-137199).",
+        "record": "upstream dependency update",
+        "reviewBy": "2027-02-15"
+      },
+      "ws": {
+        "reason": "Use patched ws 8.23.0 for CVE-2026-140009, and 8.23.4 for GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525, while Wrangler's Miniflare dependency still pins 8.23.1; the optional @vercel/functions peer accepts this version.",
+        "record": "upstream dependency update",
+        "reviewBy": "2027-02-15"
+      },
+      "glob": {
+        "reason": "patched glob 15.0.21 for GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3; the only copy is @sentry/vite-plugin's, used while building",
+        "record": "Catch-up of January 2027",
+        "reviewBy": "2027-03-20"
       }
     },
     "apps/mobile/package.json": {
+      "cross-spawn": {
+        "reason": "Keep transitive cross-spawn on the patched 7.x line for GHSA-ghv9-86vm-4v8m (CVE-2026-137199).",
+        "record": "upstream dependency update",
+        "reviewBy": "2027-02-15"
+      },
+      "css-what": {
+        "reason": "patched css-what 8.1.0 for GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. react-native-svg's css-select 7.0.0 (see the react-native-svg entry) asks for ^8.0.0, which still admits the vulnerable 8.0.0, so the pin stays until that range starts at ^8.1.0. The phone app never imports react-native-svg/css, so the copy is not in the app bundle",
+        "record": "Aikido findings campaign, December 20, 2026",
+        "reviewBy": "2027-03-20"
+      },
+      "@expo/cli": {
+        "reason": "Intentionally retained as a guard: zod is absent from the Expo 57 mobile tree checked on 2026-11-16; if @expo/cli reintroduces it, pin it to patched 4.6.7 for the previously reviewed zod advisory.",
+        "record": "upstream REQ-UG-SHARED-CORE-LIBRARY-20261022",
+        "reviewBy": "2027-02-15"
+      },
+      "@expo/config": {
+        "reason": "Intentionally retained as a guard: deepmerge is absent from the Expo 57 mobile tree checked on 2026-11-16; if @expo/config reintroduces it, pin it to 4.1.1 for GHSA-gcqx-w48m-w2h4.",
+        "record": "upstream BUG-UG-MOBILE-AUDIT-DEEPMERGE-GHSA-GCQX-W48M-W2H4-20261027",
+        "reviewBy": "2027-02-15"
+      },
       "metro": {
         "reason": "reviewed 2026-12-20: @expo/metro pins metro, metro-config and metro-transform-worker at exactly 0.84.5 while @react-native/community-cli-plugin and @react-native/metro-config ask ^0.84.3; the override keeps one 0.84.5 copy of each so the bundler is not split across versions (added in Union Ground commit 1e26819344d)",
         "record": "commit 977967916 (Union Ground native import)",
@@ -45,10 +80,10 @@
         "record": "commit 977967916 (Union Ground native import)",
         "reviewBy": "2027-02-15"
       },
-      "query-string": {
-        "reason": "reviewed 2026-12-20: expo-router still asks query-string ^7.1.3; the override keeps the phone app on 9.5.1, the line it is tested on, beside the decode-uri-component 0.5.1 pin; imported with the native app, where it was added in a security gap sweep",
-        "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2027-03-20"
+      "decode-uri-component": {
+        "reason": "patched 0.5.1 reached at runtime through expo-router and query-string, so the mobile production audit passes",
+        "record": "upstream REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP3-20261029",
+        "reviewBy": "2027-02-15"
       },
       "glob": {
         "reason": "patched glob for @expo/fingerprint's copy, so the mobile audit is clean; 14.0.9 since December 20 for GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g and Aikido's GHSA-c2rc-mfgr-7g6v",
@@ -60,44 +95,29 @@
         "record": "PR #58",
         "reviewBy": "2027-02-15"
       },
-      "react-native-svg": {
-        "reason": "react-native-svg 15.15.4 asks for css-select ^5.1.0, whose domutils ^3 range has no fix for GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp (domutils <=4.0.2; fixed in 4.1.0). domutils 4 alone breaks css-select 5's default adapter, so css-select 7.0.0 brings domutils 4 with its matching domhandler 6. The phone app never imports react-native-svg/css, the only entry that loads css-select. Drop this pin when react-native-svg's own range admits css-select 7.",
-        "record": "GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr",
-        "reviewBy": "2027-03-15"
+      "node-forge": {
+        "reason": "patched node-forge for the Oct 30 advisory, and 1.4.3 for the four Nov 10 advisories (GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25, GHSA-j8rw-jp99-435v), and 1.4.5 since December 20 for GHSA-w73w-hhm4-q25p and the Aikido advisory batch, and 1.5.0 since January 1 for the fourteen advisories fixed there (GHSA-4f24-j528-49r3 and others); tested in apps/mobile securityAudit.test.ts",
+        "record": "Imported mobile advisory pin",
+        "reviewBy": "2027-02-15"
+      },
+      "query-string": {
+        "reason": "reviewed 2026-12-20: expo-router still asks query-string ^7.1.3; the override keeps the phone app on 9.5.1, the line it is tested on, beside the decode-uri-component 0.5.1 pin; imported with the native app, where it was added in a security gap sweep",
+        "record": "commit 977967916 (Union Ground native import)",
+        "reviewBy": "2027-03-20"
       },
       "simple-plist": {
         "reason": "Both Xcode project readers (Expo's xcode 4 and the project tests' xcode 3) read .xccurrentversion through simple-plist 1.3.1, which still requests plist ^3.0.5. Use 5.0.1 for GHSA-rwwr-mcmf-whxp until upstream updates. securityAudit.test.ts exercises CommonJS XML and binary metadata reads through both readers.",
         "record": "upstream #15336 (GHSA-rwwr-mcmf-whxp)",
         "reviewBy": "2027-02-15"
       },
+      "react-native-svg": {
+        "reason": "react-native-svg 15.15.4 asks for css-select ^5.1.0, whose domutils ^3 range has no fix for GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp (domutils <=4.0.2; fixed in 4.1.0). domutils 4 alone breaks css-select 5's default adapter, so css-select 7.0.0 brings domutils 4 with its matching domhandler 6. The phone app never imports react-native-svg/css, the only entry that loads css-select. Drop this pin when react-native-svg's own range admits css-select 7.",
+        "record": "GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr",
+        "reviewBy": "2027-03-15"
+      },
       "xcode": {
         "reason": "reviewed 2026-12-20: xcode still asks uuid ^7.0.3, a deprecated line; the override keeps its copy on uuid 11.1.1 as in the sibling's mobile advisory-surface reduction",
         "record": "commit 977967916 (Union Ground native import)",
-        "reviewBy": "2027-03-20"
-      },
-      "@expo/cli": {
-        "reason": "Intentionally retained as a guard: zod is absent from the Expo 57 mobile tree checked on 2026-11-16; if @expo/cli reintroduces it, pin it to patched 4.6.7 for the previously reviewed zod advisory.",
-        "record": "upstream REQ-UG-SHARED-CORE-LIBRARY-20261022",
-        "reviewBy": "2027-02-15"
-      },
-      "@expo/config": {
-        "reason": "Intentionally retained as a guard: deepmerge is absent from the Expo 57 mobile tree checked on 2026-11-16; if @expo/config reintroduces it, pin it to 4.1.1 for GHSA-gcqx-w48m-w2h4.",
-        "record": "upstream BUG-UG-MOBILE-AUDIT-DEEPMERGE-GHSA-GCQX-W48M-W2H4-20261027",
-        "reviewBy": "2027-02-15"
-      },
-      "decode-uri-component": {
-        "reason": "patched 0.5.1 reached at runtime through expo-router and query-string, so the mobile production audit passes",
-        "record": "upstream REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP3-20261029",
-        "reviewBy": "2027-02-15"
-      },
-      "node-forge": {
-        "reason": "patched node-forge for the Oct 30 advisory, and 1.4.3 for the four Nov 10 advisories (GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25, GHSA-j8rw-jp99-435v), and 1.4.5 since December 20 for GHSA-w73w-hhm4-q25p and the Aikido advisory batch, and 1.5.0 since January 1 for the fourteen advisories fixed there (GHSA-4f24-j528-49r3 and others); tested in apps/mobile securityAudit.test.ts",
-        "record": "Imported mobile advisory pin",
-        "reviewBy": "2027-02-15"
-      },
-      "css-what": {
-        "reason": "patched css-what 8.1.0 for GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. react-native-svg's css-select 7.0.0 (see the react-native-svg entry) asks for ^8.0.0, which still admits the vulnerable 8.0.0, so the pin stays until that range starts at ^8.1.0. The phone app never imports react-native-svg/css, so the copy is not in the app bundle",
-        "record": "Aikido findings campaign, December 20, 2026",
         "reviewBy": "2027-03-20"
       }
     }

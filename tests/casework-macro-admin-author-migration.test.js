@@ -60,11 +60,21 @@ describe("casework macro admin/VP authors (static)", () => {
     expect(guard).toContain("using errcode = '55000'");
   });
 
-  it("is superseded only by the uniform macro-refusal repair", () => {
+  it("is superseded only by the uniform macro-refusal repair, the case rules of #15854 and #16125, the closing notices of #16618 and the one notice of #16347", () => {
     const declares = /create\s+(or\s+replace\s+)?function\s+public\.casework_apply_macro\(/i;
     const definitions = migrationFiles().filter((entry) => declares.test(stripComments(entry.sql)));
     expect(definitions.map((entry) => entry.name)).toEqual([
       `${PREDECESSOR}.sql`, `${REPAIR}.sql`, findMigrationName("casework_macro_refusals_hide_foreign_scopes"),
+      // #15854 asks about the case instead of the member; nothing else differs.
+      findMigrationName("cases_follow_their_own_chapter"),
+      // #15867 merges a member's case notices at the end of a macro run; nothing else differs.
+      findMigrationName("case_notices_for_members_and_coordinators"),
+      // #16125 asks who can work each selected case; nothing else differs.
+      findMigrationName("case_words_and_changes_ask_who_can_open_the_case"),
+      // #16618 tells the member and the Steward once when a macro closes or reopens a case; every gate is unchanged.
+      findMigrationName("closing_a_case_tells_both_and_a_missing_deadline_is_listed"),
+      // #16347 tells each Steward and coordinator once for the whole batch; every gate is unchanged.
+      findMigrationName("due_list_by_next_deadline_and_one_macro_notice"),
     ]);
   });
 

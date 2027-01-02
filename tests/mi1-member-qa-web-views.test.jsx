@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { buildQaActor } from "../src/lib/mi1QaWiring.js";
@@ -6,6 +6,9 @@ import { MemberQaView } from "../src/views/MemberQaView.jsx";
 import { OfficerQaView } from "../src/views/OfficerQaView.jsx";
 import { VoiceView } from "../src/views/VoiceView.jsx";
 import { createInMemoryQaStore, createQaStoreAdapter } from "../src/features/qa/index.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 function wrap(node) {
   return render(<LanguageProvider lang="en">{node}</LanguageProvider>);
@@ -110,7 +113,7 @@ describe("officer Q&A language toggle keeps paging", () => {
       target: { value: "The posted schedule becomes final at the printed deadline." },
     });
     fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Changes saved.");
+    await waitFor(() => expect(screen.getByText(SPOKEN)).toHaveTextContent("Changes saved."));
     await waitFor(() => expect(api.officerQueue).toHaveBeenCalledTimes(2));
     expect(api.officialReply).toHaveBeenCalledTimes(1);
 
@@ -120,7 +123,7 @@ describe("officer Q&A language toggle keeps paging", () => {
       </LanguageProvider>,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Cambios guardados.");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Cambios guardados.");
     expect(screen.queryByText("Changes saved.")).not.toBeInTheDocument();
     expect(screen.getByText("Schedule question")).toBeInTheDocument();
     expect(api.officerQueue).toHaveBeenCalledTimes(2);
@@ -175,6 +178,85 @@ describe("CR-018 QA web surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Q&A" }));
     expect(onOpenQa).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Nothing yet. What you send through the Guide shows up here.")).toBeInTheDocument();
+  });
+});
+
+describe("Back from a member question", () => {
+  const member = buildQaActor({
+    userId: "fixture-member",
+    organizationId: "fixture-union",
+    chapterId: "fixture-chapter",
+    mfaSatisfied: true,
+  });
+  const title = "When is the next chapter meeting?";
+
+  function createQuestionApi() {
+    const store = createInMemoryQaStore();
+    const seeded = store.ask(member, {
+      title,
+      body: "I want to confirm the date and location for the next chapter meeting.",
+      idempotencyKey: "seed",
+    });
+    expect(seeded.ok).toBe(true);
+    return createQaStoreAdapter(store, member);
+  }
+
+  async function openQuestion(api) {
+    wrap(<MemberQaView actor={member} client={null} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: /When is the next chapter meeting/ }));
+    await screen.findByRole("heading", { name: title });
+  }
+
+  it("returns to the loaded list immediately even if the next read would stall", async () => {
+    const api = createQuestionApi();
+    const originalList = api.list;
+    const stalled = Promise.withResolvers();
+    api.list = vi.fn(originalList);
+    await openQuestion(api);
+    api.list.mockReturnValueOnce(stalled.promise);
+
+    fireEvent.click(screen.getByRole("button", { name: "All questions" }));
+
+    expect(screen.getByRole("heading", { name: "Worker questions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /When is the next chapter meeting/ })).toBeInTheDocument();
+  });
+
+  it("retries a failed search on the list after leaving a question", async () => {
+    const api = createQuestionApi();
+    api.list = vi.fn(api.list);
+    await openQuestion(api);
+    fireEvent.click(screen.getByRole("button", { name: "All questions" }));
+    api.list.mockResolvedValueOnce({ ok: false, code: "unavailable" });
+    fireEvent.change(screen.getByLabelText("Search questions"), { target: { value: "chapter meeting" } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Questions are unavailable and could not be loaded.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("button", { name: /When is the next chapter meeting/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Worker questions" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Search questions")).toHaveValue("chapter meeting");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ query: "chapter meeting" }));
+  });
+
+  it("does not reopen the question when a reply finishes after Back", async () => {
+    const api = createQuestionApi();
+    const originalFollowUp = api.followUp;
+    const reply = Promise.withResolvers();
+    api.followUp = async (input) => {
+      await reply.promise;
+      return originalFollowUp(input);
+    };
+    await openQuestion(api);
+    fireEvent.change(screen.getByLabelText("Add a follow-up"), { target: { value: "Is it still at the union hall?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "All questions" }));
+    await screen.findByRole("heading", { name: "Worker questions" });
+
+    await act(async () => reply.resolve());
+
+    expect(screen.getByText("Changes saved.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Worker questions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /When is the next chapter meeting.*1 reply/ })).toBeInTheDocument();
   });
 });
 
@@ -298,32 +380,198 @@ describe("Q&A writes do not report a failed load", () => {
   const member = buildQaActor({ userId: "member-a", organizationId, chapterId: "chapter-a", mfaSatisfied: true });
   const lost = { ok: false, code: "unavailable", message: "Q&A is unavailable." };
 
+  async function openQuestion(api, title, moveFocus) {
+    const get = api.get;
+    let release;
+    const pending = new Promise((resolve) => { release = resolve; });
+    api.get = vi.fn(get).mockImplementationOnce(async (...args) => {
+      await pending;
+      return get(...args);
+    });
+    const opener = await screen.findByRole("button", { name: (name) => name.startsWith(title) });
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    const otherControl = screen.getByRole("button", { name: "Keep browsing" });
+    if (moveFocus) {
+      otherControl.focus();
+      expect(otherControl).toHaveFocus();
+    }
+    await act(async () => release());
+    const heading = await screen.findByRole("heading", { name: title });
+    expect(moveFocus ? otherControl : heading).toHaveFocus();
+  }
+
   it.each([
     ["en", "We couldn't confirm it was saved. Check before retrying."],
     ["es", "No pudimos confirmar que se guardó. Revisa antes de reintentar."],
-  ])("member question in %s", async (lang, sentence) => {
+  ])("places the member question refusal below Post in %s and lets the member retry", async (lang, sentence) => {
     const api = createQaStoreAdapter(createInMemoryQaStore(), member);
-    api.ask = vi.fn(async () => lost);
+    const postQuestion = api.ask;
+    api.ask = vi.fn(postQuestion).mockResolvedValueOnce(lost);
     wrapLang(lang, <MemberQaView lang={lang} actor={member} client={null} api={api} />);
     const es = lang === "es";
+    const title = "When is the next chapter meeting?";
+    const body = "I want to confirm the date and location for the meeting.";
     fireEvent.click(await screen.findByRole("button", { name: es ? "Hacer una pregunta" : "Ask a question" }));
-    fireEvent.change(screen.getByLabelText(es ? "Título de la pregunta" : "Question title"), { target: { value: "When is the next chapter meeting?" } });
-    fireEvent.change(screen.getByLabelText(es ? "Detalles" : "Details"), { target: { value: "I want to confirm the date and location for the meeting." } });
-    fireEvent.click(screen.getByRole("button", { name: es ? "Publicar pregunta" : "Post question" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    const titleInput = screen.getByLabelText(es ? "Título de la pregunta" : "Question title");
+    const bodyInput = screen.getByLabelText(es ? "Detalles" : "Details");
+    fireEvent.change(titleInput, { target: { value: title } });
+    fireEvent.change(bodyInput, { target: { value: body } });
+    const post = screen.getByRole("button", { name: es ? "Publicar pregunta" : "Post question" });
+    post.focus();
+    fireEvent.click(post);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(sentence);
+    expect(alert.previousElementSibling).toContainElement(post);
+    expect(post.form).toContainElement(alert);
+    expect(post).toHaveFocus();
+    expect(titleInput).toHaveValue(title);
+    expect(bodyInput).toHaveValue(body);
+
+    fireEvent.click(post);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.ask.mock.calls[1][0]).toEqual(api.ask.mock.calls[0][0]);
   });
 
-  it("officer reply", async () => {
+  it.each([
+    ["en", "Add a follow-up", "Post reply", "We couldn't confirm it was saved. Check before retrying."],
+    ["es", "Añadir un seguimiento", "Publicar respuesta", "No pudimos confirmar que se guardó. Revisa antes de reintentar."],
+  ].flatMap(([lang, label, postName, sentence]) => [false, true].map((moveFocus) => ({ lang, label, postName, sentence, moveFocus }))))("shows a failed member follow-up below Post reply in $lang (focus moved: $moveFocus)", async ({ lang, label, postName, sentence, moveFocus }) => {
+    const title = "When is the next chapter meeting?";
+    const body = "Is the meeting still at the union hall?";
+    const store = createInMemoryQaStore();
+    const question = store.ask(member, { title, body: "I want to confirm the date and location for the meeting.", idempotencyKey: "seed" }).value;
+    const api = createQaStoreAdapter(store, member);
+    api.followUp = vi.fn(api.followUp).mockResolvedValueOnce(lost);
+    wrapLang(lang, <><MemberQaView lang={lang} actor={member} client={null} api={api} /><button type="button">Keep browsing</button></>);
+    await openQuestion(api, title, moveFocus);
+    const draft = await screen.findByLabelText(label);
+    fireEvent.change(draft, { target: { value: body } });
+    const post = screen.getByRole("button", { name: postName });
+    post.focus();
+    fireEvent.click(post);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(sentence);
+    expect(post.form).toContainElement(alert);
+    expect(alert.previousElementSibling).toBe(post);
+    expect(draft).toHaveValue(body);
+    expect(post).toHaveFocus();
+
+    fireEvent.click(post);
+    expect(await screen.findByText(body)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.followUp).toHaveBeenCalledTimes(2);
+    expect(api.followUp.mock.calls[0][0]).toMatchObject({ questionId: question.id, body, idempotencyKey: expect.any(String) });
+    expect(api.followUp.mock.calls[1]).toEqual(api.followUp.mock.calls[0]);
+  });
+
+  it("does not attach a late follow-up refusal to another question's draft", async () => {
+    const first = "When is the next chapter meeting?";
+    const second = "When is the next schedule posted?";
+    const draft = "Where is the latest update for this?";
+    const store = createInMemoryQaStore();
+    for (const title of [first, second]) {
+      store.ask(member, { title, body: "I want to confirm the details before the end of the week.", idempotencyKey: title });
+    }
+    const api = createQaStoreAdapter(store, member);
+    let settle;
+    api.followUp = vi.fn(() => new Promise((resolve) => { settle = resolve; }));
+    wrap(<MemberQaView actor={member} client={null} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${first}`) }));
+    fireEvent.change(await screen.findByLabelText("Add a follow-up"), { target: { value: draft } });
+    fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
+    expect(api.followUp).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "All questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${second}`) }));
+    const currentDraft = await screen.findByLabelText("Add a follow-up");
+    fireEvent.change(currentDraft, { target: { value: draft } });
+    await act(async () => settle(lost));
+    expect(currentDraft).toHaveValue(draft);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Upvote", "We couldn't confirm it was saved. Check before retrying."],
+    ["es", "Votar", "No pudimos confirmar que se guardó. Revisa antes de reintentar."],
+  ].flatMap(([lang, vote, sentence]) => [false, true].map((moveFocus) => ({ lang, vote, sentence, moveFocus }))))("places a vote refusal next to the exact question or reply in $lang (focus moved: $moveFocus)", async ({ lang, vote, sentence, moveFocus }) => {
+    const question = {
+      id: "q-vote", title: "When is the next chapter meeting?", body: "Where should we go?",
+      authorDisplayName: "Jordan T.", status: "open", upvoteCount: 2, votedByMe: false,
+      replies: [
+        { id: "r-first", kind: "official", body: "The date is in the chapter calendar.", authorDisplayName: "Sam P." },
+        { id: "r-last", kind: "follow_up", body: "The meeting is in the east entrance.", authorDisplayName: "Morgan T." },
+      ],
+    };
+    const api = {
+      list: vi.fn().mockResolvedValue({ ok: true, value: [question] }),
+      get: vi.fn().mockResolvedValue({ ok: true, value: question }),
+      toggleVote: vi.fn().mockResolvedValue(lost),
+    };
+    wrapLang(lang, <><MemberQaView lang={lang} actor={member} client={null} api={api} /><button type="button">Keep browsing</button></>);
+    await openQuestion(api, question.title, moveFocus);
+    const first = (await screen.findByText("The date is in the chapter calendar.")).closest("li");
+    const last = screen.getByText("The meeting is in the east entrance.").closest("li");
+    const replyVote = within(last).getByRole("button", { name: vote });
+    replyVote.focus();
+    fireEvent.click(replyVote);
+    expect(await within(last).findByRole("alert")).toHaveTextContent(sentence);
+    expect(within(first).queryByRole("alert")).not.toBeInTheDocument();
+    expect(replyVote).toHaveFocus();
+    expect(replyVote).toHaveAttribute("aria-pressed", "false");
+    expect(api.toggleVote).toHaveBeenLastCalledWith({ targetKind: "reply", targetId: "r-last", voted: true });
+
+    const questionVote = screen.getByRole("button", { name: new RegExp(`^${vote} ·`) });
+    fireEvent.click(questionVote);
+    const questionAlert = await screen.findByRole("alert");
+    expect(questionAlert).toHaveTextContent(sentence);
+    expect(questionAlert.previousElementSibling).toContainElement(questionVote);
+    expect(within(last).queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.toggleVote).toHaveBeenLastCalledWith({ targetKind: "question", targetId: "q-vote", voted: true });
+  });
+
+  it.each([
+    ["en", "Post official reply", "Post reply", "We couldn't confirm it was saved. Check before retrying.", "Changes saved."],
+    ["es", "Publicar respuesta oficial", "Publicar respuesta", "No pudimos confirmar que se guardó. Revisa antes de reintentar.", "Cambios guardados."],
+  ])("places an official reply refusal in the exact queue row in %s", async (lang, label, postName, sentence, confirmation) => {
     const steward = buildQaActor({ userId: "steward-a", organizationId, chapterId: "chapter-a", roles: ["steward"], organizationRoles: ["steward"], mfaSatisfied: true, selectedHat: "steward" });
     const store = createInMemoryQaStore();
-    store.ask(member, { title: "When is the next chapter meeting?", body: "I want to confirm the date and location for the meeting.", idempotencyKey: "seed" });
+    const title = "When is the next chapter meeting?";
+    const otherTitle = "When is the next schedule posted?";
+    const body = "The meeting is on the first Tuesday.";
+    for (const seedTitle of [title, otherTitle]) {
+      store.ask(member, { title: seedTitle, body: "I want to confirm the details before the end of the week.", idempotencyKey: seedTitle });
+    }
     const api = createQaStoreAdapter(store, steward);
-    api.officialReply = vi.fn(async () => lost);
-    wrap(<OfficerQaView actor={steward} client={null} api={api} />);
-    await screen.findByText("I want to confirm the date and location for the meeting.");
-    fireEvent.change(screen.getByLabelText("Post official reply"), { target: { value: "The meeting is on the first Tuesday." } });
-    fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't confirm it was saved.");
+    api.officialReply = vi.fn(api.officialReply).mockResolvedValueOnce(lost);
+    wrapLang(lang, <OfficerQaView lang={lang} actor={steward} client={null} api={api} />);
+    const row = (await screen.findByText(title)).closest("article");
+    const otherRow = screen.getByText(otherTitle).closest("article");
+    const draft = within(row).getByLabelText(label);
+    fireEvent.change(draft, { target: { value: body } });
+    const post = within(row).getByRole("button", { name: postName });
+    post.focus();
+    fireEvent.click(post);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(sentence);
+    expect(post.form).toContainElement(alert);
+    expect(alert.previousElementSibling).toBe(post);
+    expect(within(otherRow).queryByRole("alert")).not.toBeInTheDocument();
+    expect(draft).toHaveValue(body);
+    expect(post).toHaveFocus();
+
+    fireEvent.click(post);
+    expect(await screen.findByText(confirmation)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(row).not.toBeInTheDocument();
+    expect(otherRow).toBeInTheDocument();
+    expect(api.officialReply).toHaveBeenCalledTimes(2);
+    expect(api.officialReply.mock.calls[1]).toEqual(api.officialReply.mock.calls[0]);
   });
 });
 
@@ -390,7 +638,7 @@ describe("officer Q&A queue keeps its place when a reread fails", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Post reply" })[0]);
     await waitFor(() => expect(api.officerQueue).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("alert")).toHaveTextContent("Questions are unavailable and could not be loaded.");
-    expect(screen.getByRole("status")).toHaveTextContent("Changes saved");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Changes saved");
     expect(screen.queryByText(/Answered question —/)).not.toBeInTheDocument();
     expect(screen.getByText(/Still waiting —/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();

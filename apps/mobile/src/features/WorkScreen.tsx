@@ -1,135 +1,137 @@
+import { usePageWidth } from '../lib/sideTabTools';
 import { useNativeUi } from "../lib/useNativeUi";
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useWindowMetrics } from '../lib/readingRegions';
 import { Text } from '../components/Text';
 
-import { CaseRowPressable } from '../components/CaseRowPressable';
+import { DisplaySheet, type DisplayLabels } from '../components/DisplaySheet';
+import { TaskQuickAdd, type TaskCreated } from '../components/TaskQuickAddSheet';
 import { StaffQuickCapture } from '../components/StaffQuickCapture';
 import { StaffRolePicker } from '../components/StaffRolePicker';
-import { StatusPill } from '../components/StatusPill';
-import { Body, Button, Card, Heading, Screen, StateMessage } from '../components/ui';
-import { WorkWidgets } from '../components/WorkWidgets';
+import { Body, Button, Card, Group, GroupRow, Heading, Screen, StateMessage } from '../components/ui';
 import { useChannelStore } from '../data/useChannels';
 import { useAccessibilityAnnouncementQueue } from '../lib/announce';
 import { useNativeTabContentInset } from '../lib/chrome';
+import { barCarriesPageAction, useTabStripReserve } from '../lib/tabBarAction';
+import { myWorkColumns, myWorkFirstStage, type MyWorkStage } from '../lib/myWorkBoard';
+import { nativeChapterText } from '../lib/nativeUiCopy';
+import { taskCreatedText } from '../lib/taskLabels';
 import { workSurfaceState } from '../lib/workSurfaceState';
-import { caseStepInReview, memberCaseStep } from '../lib/caseStepLabels';
-import { LIVE_STAFF_ROLE_LABELS, WORK_WIDGET_KEYS, explicitLiveStaffHat, hatFunctionBlurb, rightPaneKindForHat, staffDeskHomeRole, workItemsForHat, workItemsForRoles, workItemsWithRoleDeskFirst } from '../lib/hatFunctions';
-import type { MemberCase } from '../models/member';
-import { haptics } from '../services/haptics';
-import { useMemberSwitchRead } from '../services/memberSwitches';
+import { usePageReturns } from '../lib/workspaceReading';
+import { useChapterTaskTools } from '../lib/chapterTaskAccess';
+import { filterChapterRows, useMyWorkFilters } from '../lib/myWorkFilters';
+import { WORK_DISPLAY_SURFACE, workDisplaySpec, type WorkGrouping, type WorkOrdering, type WorkProperty, type WorkView } from '../lib/workDisplay';
+import { useDisplayPreference } from '../services/displayPreference';
+import { LIVE_STAFF_ROLE_LABELS, WORK_WIDGET_KEYS, explicitLiveStaffHat, hatFunctionBlurb, staffDeskHomeRole, workItemsForHat, workItemsForRoles, workItemsWithRoleDeskFirst } from '../lib/hatFunctions';
+import { useMemberChapterLabel, useMemberSwitchRead } from '../services/memberSwitches';
 import { useApp } from '../state/AppProvider';
-import type { StatusState } from '../theme/statusRamp';
 import { useTheme } from '../theme/ThemeProvider';
-import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
+import { minimumTouchTarget, spacing } from '../theme/tokens';
 import { NativeOrgStartGuide } from './guideLayers/GuideLayers';
 import { NativeStaffGuides } from './guideLayers/StaffGuides';
 import { NEURO_MAP_SWITCH_KEY } from './mi1/neuroMapSwitch';
+import { MyWorkBoard } from './MyWorkBoard';
+import { useNoticeInView } from '../components/useNoticeInView';
+import { UnansweredBookingNotice } from './unansweredBookings';
+import { MyWorkFilterBar, useWorkKindFilter } from './MyWorkFilterBar';
+import { MyWorkList } from './MyWorkList';
+import { MyWorkOpenCase } from './MyWorkOpenCase';
+import { namesOwnCase } from '../lib/memberCaseFilingAccess';
+import { useMyWork } from './useMyWork';
+import { PlanTools, StewardActionPlanner } from '../components/StewardActionPlanner';
+import { useStewardPlan } from './useStewardPlan';
+import { useWorkplaceIssuesReleased, withoutHeldWorkplaceIssues } from './workplaceIssues/workplaceIssuesRelease';
 
 import { typeface } from '../theme/typeface';
-const BOARD_COLUMN_WIDTH = 260;
+import { CaseRowPressable } from '../components/CaseRowPressable';
+import { haptics } from '../services/haptics';
+import { memberCaseStep } from '../lib/caseStepLabels';
 const MEMBER_WORK_WIDGET_KEYS = new Set<string>(WORK_WIDGET_KEYS);
 
-type WorkView = 'list' | 'board';
-
-// Board columns are status states, so their headers take the shared ramp
-// (brief §C: "same hue for row dot, column header dot, chart segment"). The
-// three saturated pill fills they used to carry are gone: one board header can
-// no longer put a gold fill, a lavender fill and an aubergine fill in the same
-// horizontal scroll.
-function boardColumns(cases: MemberCase[]): { key: string; label: string; state: StatusState; cases: MemberCase[] }[] {
-  const isActive = (item: MemberCase) => item.status.toLowerCase() === 'active';
-  const inReview = (item: MemberCase) => isActive(item) && caseStepInReview(item);
-  return [
-    { key: 'review', label: 'Committee review', state: 'attention', cases: cases.filter(inReview) },
-    { key: 'active', label: 'Organizing', state: 'active', cases: cases.filter((item) => isActive(item) && !inReview(item)) },
-    { key: 'done', label: 'Resolved', state: 'done', cases: cases.filter((item) => !isActive(item)) },
+// #12813 and #14909: the desks under four headings. The case
+// tools come first, under Cases; member desks (memberships, access,
+// invitations, questions, member support and the People desk's organizing
+// lists, #14829 area 3) are People; notices, messages, events and campaigns
+// Communication; the rest Organization. Six show at first; "All desks" opens
+// the rest.
+const DESKS_SHOWN = 6;
+// The case tools are eight desks: a steward's
+// caseload, requests, appointments and forms; a coordinator's cases, deadlines
+// and progress.
+const CASE_DESKS = new Set(['steward-caseload', 'steward-requests', 'steward-appointments', 'steward-forms',
+  'coordinator-cases', 'coordinator-deadlines', 'coordinator-funnel']);
+const PEOPLE_DESKS = new Set(['coordinator-people', 'chapter-memberships', 'admin-access', 'chapter-invitations', 'qa', 'member-support']);
+const COMMUNICATION_DESKS = new Set(['steward-messages', 'steward-broadcasts', 'chapter-notices', 'events-desk', 'admin-events', 'vp-events', 'campaigns', 'actions']);
+type DeskGroup<T> = { key: 'cases' | 'people' | 'communication' | 'organization'; label: 'Issues' | 'People' | 'Communication' | 'Organization'; items: T[] };
+function deskGroups<T extends { key: string }>(items: readonly T[]): DeskGroup<T>[] {
+  const groups: DeskGroup<T>[] = [
+    { key: 'cases', label: 'Issues', items: [] },
+    { key: 'people', label: 'People', items: [] },
+    { key: 'communication', label: 'Communication', items: [] },
+    { key: 'organization', label: 'Organization', items: [] },
   ];
+  for (const item of items) (CASE_DESKS.has(item.key) ? groups[0]! : PEOPLE_DESKS.has(item.key) ? groups[1]! : COMMUNICATION_DESKS.has(item.key) ? groups[2]! : groups[3]!).items.push(item);
+  return groups;
 }
 
-function CaseBoard({ cases }: { cases: MemberCase[] }) {
-  const { t, locale, catalogLabel } = useNativeUi();
-  const router = useRouter();
-  const theme = useTheme();
-  const columns = boardColumns(cases).map((column) => ({ ...column, label: catalogLabel(column.label) }));
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      snapToInterval={BOARD_COLUMN_WIDTH + spacing.md}
-      decelerationRate="fast"
-      contentContainerStyle={styles.board}
-      style={styles.boardScroll}
-      accessibilityLabel={t("Issue board grouped by organizing stage")}
-    >
-      {columns.map((column) => (
-        <View key={column.key} style={[styles.boardColumn, { backgroundColor: theme.muted }]}>
-          <View style={styles.boardColumnHead}>
-            <StatusPill label={column.label} state={column.state} />
-            <Text style={[styles.boardCount, { color: theme.mutedForeground }]}>{column.cases.length}</Text>
-          </View>
-          {column.cases.length === 0 ? (
-            <View style={[styles.boardCard, { backgroundColor: theme.card }]}>
-              <Body muted>{t("Nothing in this stage.")}</Body>
-            </View>
-          ) : column.cases.map((item) => {
-            const settled = item.status.toLowerCase() !== 'active';
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityLabel={t('Open {reference}, {title}', { reference: item.reference, title: item.title })}
-                onPress={() => { void haptics.select(); router.push(`/issue/${item.id}`); }}
-                style={({ pressed }) => [styles.boardCard, { backgroundColor: theme.card, opacity: pressed ? 0.82 : 1 }]}
-              >
-                <Text style={[styles.boardCardTitle, settled ? styles.boardCardTitleDone : null, { color: settled ? theme.mutedForeground : theme.cardForeground }]}>{item.title}</Text>
-                <View style={styles.boardCardMeta}>
-                  <Text style={[styles.boardCardKey, { color: theme.primary }]}>{item.reference}</Text>
-                  <Text style={[styles.boardCardStep, { color: theme.mutedForeground }]} numberOfLines={1}>{memberCaseStep(item)}</Text>
-                </View>
-                {item.deadline ? (
-                  <View style={[styles.dueChip, { backgroundColor: theme.secondary }]}>
-                    <Ionicons name="calendar-outline" size={12} color={theme.secondaryForeground} accessibilityElementsHidden />
-                    <Text style={[styles.dueChipText, { color: theme.secondaryForeground }]}>{formatDeadline(item.deadline, locale)}</Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ))}
-    </ScrollView>
-  );
-}
-
-function formatDeadline(value: string, locale = 'en-US') {
-  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(new Date(`${value}T12:00:00`));
+// Inside the page, so it can bring itself into view: at the largest text the
+// title and the first buttons fill the screen above it.
+function CreatedLine({ created, onOpen }: { created: (TaskCreated & { late: boolean }) | null; onOpen: (task: TaskCreated) => void }) {
+  const { t } = useNativeUi();
+  const line = useNoticeInView(created, !created?.late);
+  if (!created) return null;
+  return <View ref={line} collapsable={false} style={styles.filterLine}>
+    <Body>{taskCreatedText(t, created)}</Body>
+    <Button label={t('Open')} variant="quiet" onPress={() => onOpen(created)} />
+  </View>;
 }
 
 export default function WorkScreen() {
-  const { t, locale, catalogLabel } = useNativeUi();
+  const { t, language, catalogLabel } = useNativeUi();
   const router = useRouter();
   const theme = useTheme();
-  const params = useLocalSearchParams<{ section?: string; view?: string }>();
-  const { dashboard, mode, refreshing, refresh, error, previewDesk, previewHat, previewWidgetLayout, setPreviewWidgetLayout, authorizedRoles, chapterRoles, organizationRoles, chosenStaffRole, staffRoleChoices, sessionRestricted } = useApp();
+  const metrics = useWindowMetrics();
+  const pageWidth = usePageWidth(metrics.width);
+  const wideFollowUp = pageWidth >= 560 && metrics.fontScale < 1.4;
+  const params = useLocalSearchParams<{ section?: string; view?: string; scope?: string; add?: string }>();
+  const { dashboard, mode, refreshing, refresh, error, previewHat, authorizedRoles, chapterRoles, organizationRoles, coordinatorNotices, chosenStaffRole, staffRoleChoices, sessionRestricted, session, organizationID, locked, privacyCovered } = useApp();
   // The Organization map row names the Neuro Map only once a read says it is on.
   const neuroMapOn = useMemberSwitchRead(NEURO_MAP_SWITCH_KEY, true) === true;
   const channelStore = useChannelStore();
   useSyncExternalStore(channelStore.subscribe, channelStore.getVersion);
-  const inboxChannels = channelStore.channels().filter((channel) => (
-    mode !== 'preview' || previewHat !== 'member' || !channel.locked
-  ));
-  const bottomInset = useNativeTabContentInset();
-  const [view, setView] = useState<WorkView>(params.view === 'board' ? 'board' : 'list');
+  // #13568, #13762: the iPhone accessory sits above the bar; the last item clears both.
+  const tabInset = useNativeTabContentInset();
+  // #13762: the board's column in view, where a new task starts.
+  const [boardChoice, setBoardChoice] = useState<{ owner: string; stage: MyWorkStage } | null>(null);
+  // #13570: List or Board, whether Done shows and what a row shows are the
+  // person's Display choice, kept per person and changed only in the Display
+  // sheet. A link that names a view (?view=board) still opens that view for
+  // this visit without changing the saved choice.
+  const [display, chooseDisplay, displayReady] = useDisplayPreference(workDisplaySpec, WORK_DISPLAY_SURFACE, session?.user.id);
+  const [linkedView, setLinkedView] = useState<WorkView | null>(params.view === 'board' || params.view === 'list' ? params.view : null);
+  const [allDesks, setAllDesks] = useState(false);
   useEffect(() => {
-    if (params.view === 'board' || params.view === 'list') setView(params.view);
+    if (params.view === 'board' || params.view === 'list') setLinkedView(params.view);
   }, [params.view]);
-  const memberWork = rightPaneKindForHat(previewHat) === 'compass';
+  const view = linkedView ?? display.view;
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const displayButton = useRef<View>(null);
+  const displayLabels: DisplayLabels<WorkView, WorkGrouping, WorkOrdering, WorkProperty> = {
+    views: { list: t('List'), board: t('Board') },
+    groupings: { due: t('By when it is due') },
+    orderings: { due: t('By when it is due') },
+    properties: { place: t('Kind and place'), due: t('Due day'), priority: t('Priority') },
+    showDone: t('Show Done'),
+  };
   const liveStaffHat = explicitLiveStaffHat(authorizedRoles);
   const workRole = staffDeskHomeRole({ mode, sessionRestricted, chosenStaffRole, authorizedRoles });
-  const workItems = mode === 'preview' ? workItemsForHat(previewHat) : workItemsForRoles(chapterRoles, organizationRoles);
+  const issuesReleased = useWorkplaceIssuesReleased();
+  const workItems = withoutHeldWorkplaceIssues(mode === 'preview' ? workItemsForHat(previewHat) : workItemsForRoles(chapterRoles, organizationRoles, coordinatorNotices), issuesReleased);
+  const showChapterTerm = workItems.some((item) => item.key === 'hub' || (item.key === 'chapter-notices' && language === 'en'));
+  const chapterTerm = useMemberChapterLabel(!!dashboard && liveStaffHat !== null && showChapterTerm);
   // #9463: a failed refresh (AppProvider fetchDashboard's words) says the list
   // may be old; any other failure keeps its own words. Read out by the queue.
   const statusLine = dashboard && error
@@ -137,7 +139,65 @@ export default function WorkScreen() {
     : null;
   const announce = useAccessibilityAnnouncementQueue('work-tab-status');
   useEffect(() => (statusLine ? announce(statusLine) : undefined), [announce, statusLine]);
-  const section = typeof params.section === 'string' ? params.section : null;
+  // #13579 area 3: staff switch My work between Mine and Chapter on the page,
+  // under the title. Chapter is offered to whoever could open the retired
+  // Chapter tasks screen, and holds the chapter's tasks in the same rows; a
+  // link to that screen opens it here (?scope=chapter). Its saved filters and
+  // Archived open from the Display sheet under Chapter.
+  const person = session?.user.id ?? null;
+  const [filters, setFilters] = useMyWorkFilters(person);
+  const chapterTools = useChapterTaskTools();
+  const [created, setCreated] = useState<(TaskCreated & { owner: string; late: boolean }) | null>(null);
+  const late = useRef(false);
+  const createOwner = `${person}:${dashboard?.member.chapterID}`;
+  const linkedChapter = params.scope === 'chapter';
+  // The link's scope is spent once applied (ledger 1700): the tab stays mounted
+  // with its params, so a later link with the same scope=chapter would not
+  // change them and would leave My work on Mine.
+  useEffect(() => {
+    if (!linkedChapter || !chapterTools.canSeeChapter) return;
+    setFilters({ scope: 'chapter' });
+    router.setParams({ scope: undefined } as never);
+    // setFilters and router are new each render; the link is what counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedChapter, chapterTools.canSeeChapter, person]);
+  const scope = chapterTools.canSeeChapter ? filters.scope : 'mine';
+  const chapterQuery = scope === 'chapter' ? filters.query.trim() : '';
+  const focused = useIsFocused();
+  const work = useMyWork(dashboard?.cases ?? [], dashboard !== null, scope, 'all', usePageReturns(focused));
+  const retryWork = work.retry;
+  const seenRevision = useRef(filters.revision);
+  useEffect(() => {
+    if (seenRevision.current === filters.revision) return;
+    seenRevision.current = filters.revision;
+    retryWork();
+  }, [filters.revision, retryWork]);
+  const compass = useMemberSwitchRead('features.ai_assistant.enabled', true);
+  const planner = useStewardPlan(language, {
+    enabled: compass && chapterTools.canSeeChapter, active: focused, refresh: retryWork,
+    tasks: work.rows.flatMap(row => row.kind === 'task' ? [row.task] : []),
+  });
+  const planIds = planner.work.ids;
+  const eligible = planIds ? work.rows.filter(row => row.kind === 'task' && planIds.has(row.task.id)) : work.rows;
+  const scopedRows = chapterQuery ? filterChapterRows(eligible, chapterQuery, dashboard?.member.chapterID ?? null) : eligible;
+  const { kind, strip, casesOffered } = useWorkKindFilter(dashboard ? scopedRows : [], createOwner, view === 'board', display.showDone, focused && !planner.open && !locked && !privacyCovered);
+  const shownWork = { ...work, rows: kind === 'all' ? scopedRows : scopedRows.filter((row) => row.kind === kind) };
+  const boardOwner = `${createOwner}:${organizationID}`;
+  const selectedStage = boardChoice?.owner === boardOwner ? boardChoice.stage : null;
+  const selectBoardStage = useCallback((stage: MyWorkStage) => setBoardChoice({ owner: boardOwner, stage }), [boardOwner]);
+  const boardStage = selectedStage ?? (view === 'board' ? myWorkFirstStage(myWorkColumns(shownWork.rows), display.showDone) : 'to_do');
+  // Don't spend a new add on the temporary List or empty Board shown on a first visit.
+  const taskStartStatus = !(linkedView || displayReady) || (view === 'board' && selectedStage === null && work.tasksLoading)
+    ? null : view === 'board' ? boardStage : undefined;
+  useEffect(() => {
+    if (view !== 'board' || !dashboard) setBoardChoice(null);
+  }, [view, dashboard]);
+  const phoneCarriesStrip = barCarriesPageAction() || Platform.OS === 'ios';
+  const bottomInset = tabInset + useTabStripReserve('work', !!strip);
+  const chapterLinks = scope === 'chapter' ? [
+    ...(chapterTools.canKeepFilters ? [{ key: 'saved-filters', label: t('Saved filters'), onPress: () => router.push('/feature/tasks?view=filters' as never) }] : []),
+    ...(chapterTools.canArchive ? [{ key: 'archived-tasks', label: t('Archived tasks'), onPress: () => router.push('/feature/tasks?view=archived' as never) }] : []),
+  ] : [];
 
   if (!dashboard) {
     // A null dashboard is not proof of a signed-out session: an authenticated
@@ -170,130 +230,64 @@ export default function WorkScreen() {
     );
   }
 
+  // Open a case sits with the cases (#15869): under the Cases filter, and on a
+  // member's whole list while there is no Cases filter to choose, the empty list
+  // included. That is known once the first reads have landed, so the card never
+  // comes and goes while they do, and it stands below that list, so it moves
+  // nothing a finger is on. For staff only the filter has it, and +.
+  const wholeListOpensCase = scope === 'mine' && kind === 'all' && !work.loading && !casesOffered && !namesOwnCase(authorizedRoles);
+  if (planner.open) return <StewardActionPlanner planner={planner} fromTasks tabInset={bottomInset} />;
+  const openCase = <MyWorkOpenCase card={wideFollowUp ? styles.wideFollowUpCard : null} words={wideFollowUp ? styles.wideFollowUpCopy : null}
+    action={wideFollowUp ? styles.wideFollowUpAction : null} />;
   const headerRow = (
     <View style={styles.headerRow}>
       <Heading>{t("My work")}</Heading>
-      <View style={[styles.viewSeg, { backgroundColor: theme.muted }]} accessibilityRole="tablist">
-        {(['list', 'board'] as const).map((key) => {
-          const selected = view === key;
-          return (
-            <Pressable
-              key={key}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              accessibilityLabel={key === 'list' ? t("List view") : t("Board view")}
-              onPress={() => { void haptics.select(); setView(key); }}
-              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-              style={[styles.viewSegButton, selected ? { backgroundColor: theme.card } : null]}
-            >
-              <Ionicons name={key === 'list' ? 'list-outline' : 'grid-outline'} size={15} color={selected ? theme.foreground : theme.mutedForeground} accessibilityElementsHidden />
-              <Text style={[styles.viewSegText, { color: selected ? theme.foreground : theme.mutedForeground }]}>{key === 'list' ? t("List") : t("Board")}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {/* #13570: no switch on the working page (W7, W9); the view and the
+          rest of the list's choices open in the Display sheet. */}
+      <Button
+        label={t('Display')}
+        variant="quiet"
+        icon={<Ionicons name="options-outline" size={18} color={theme.primary} accessibilityElementsHidden />}
+        expanded={displayOpen}
+        focusRef={displayButton}
+        onPress={() => setDisplayOpen(true)}
+        testID="work-display-button"
+      />
     </View>
   );
 
-  const pulseLink = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t("Open Campaign Pulse charts")}
-      onPress={() => { void haptics.select(); router.push('/pulse' as never); }}
-      style={({ pressed }) => [styles.pulseLink, { backgroundColor: theme.card, borderColor: theme.border, opacity: pressed ? 0.82 : 1 }]}
-    >
-      <View style={[styles.pulseIcon, { backgroundColor: theme.accent }]}>
-        <Ionicons name="stats-chart" size={16} color={theme.accentForeground} accessibilityElementsHidden />
-      </View>
-      <View style={styles.pulseCopy}>
-        <Text style={[styles.pulseTitle, { color: theme.cardForeground }]}>{t("Campaign pulse")}</Text>
-        <Text style={[styles.pulseSub, { color: theme.mutedForeground }]}>{t("Polls, engagement, and issue charts")}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={18} color={theme.mutedForeground} accessibilityElementsHidden />
-    </Pressable>
-  );
-
-  if (mode !== 'preview') {
-    return (
-      <Screen tabRoot bottomInset={bottomInset} refreshing={refreshing} onRefresh={() => { void refresh(); }}>
-        {headerRow}
-        {statusLine ? <Body muted>{statusLine}</Body> : null}
-        <StaffRolePicker />
-        {/* REQ-UG-LOVABLE-NATIVE-SCREENS-BATCH-C-PORT-20261103: the
-            Batch C role Work names the role in use and leads with its desk.
-            With several roles the picker above already names the choice.
-            UX-UG-NATIVE-STAFF-WORK-TAB-BURIES-DESKS-UNDER-MEMBER-QUICK-CAPTURE-20261108:
-            the desks come first, as every staff role's desk does on the web;
-            quick capture and the feature guides follow the work. */}
-        {workRole && staffRoleChoices.length < 2 ? <Body muted>{t('Working as {role}', { role: catalogLabel(LIVE_STAFF_ROLE_LABELS[workRole]) })}</Body> : null}
-        {liveStaffHat !== null ? (
-          <View style={styles.section}>
-            <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t("Your staff desks")}</Text>
-            {workItemsWithRoleDeskFirst(workItems.filter((item) => !MEMBER_WORK_WIDGET_KEYS.has(item.key)), workRole).map((item) => ({ ...item, blurb: hatFunctionBlurb(item, neuroMapOn) })).map((item) => (
-              <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={t('Open {name}', { name: catalogLabel(item.label) })} onPress={() => router.push(item.href as never)}>
-                {({ pressed }) => <Card pressed={pressed}><Heading level={3}>{catalogLabel(item.label)}</Heading><Body muted>{item.blurb ? catalogLabel(item.blurb) : t("Staff work for your campaign.")}</Body></Card>}
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        <Body muted>{t("Only records you can open appear here.")}</Body>
-        {view === 'board' ? (
-          dashboard.cases.length === 0
-            ? <StateMessage title={t("Nothing active")} body={t("Your active issues and deadlines will appear here.")} />
-            : <CaseBoard cases={dashboard.cases} />
-        ) : (
-          <>
-            <Card>
-              <Heading level={3}>{t("Questions and issue follow-up")}</Heading>
-              <Body muted>{t("Use your private committee conversation without changing an issue record.")}</Body>
-              <Button label={t("Open messages")} variant="secondary" onPress={() => router.push('/messages')} />
-            </Card>
-            {dashboard.cases.length === 0 ? <StateMessage title={t("Nothing active")} body={t("Your active issues and deadlines will appear here.")} /> : (
-              [
-                { label: t("Active"), cases: dashboard.cases.filter((item) => item.status.toLowerCase() === 'active') },
-                { label: t("Resolved"), cases: dashboard.cases.filter((item) => item.status.toLowerCase() !== 'active') },
-              ].filter((group) => group.cases.length > 0).map((group) => (
-                <View key={group.label} style={styles.section}>
-                  <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{group.label}</Text>
-                  {group.cases.map((item) => {
-                    const active = item.status.toLowerCase() === 'active';
-                    return (
-                      <CaseRowPressable key={item.id} reference={item.reference} visible={[item.status, item.title, `${item.caseType} · ${memberCaseStep(item)}`]} onPress={() => { void haptics.select(); router.push(`/issue/${item.id}`); }}>
-                        {({ pressed }) => (
-                          <Card pressed={pressed}>
-                            <View style={styles.row}>
-                              <Text style={[styles.reference, { color: theme.primary }]}>{item.reference}</Text>
-                              <View style={[styles.badge, { backgroundColor: active ? theme.secondary : theme.muted }]}>
-                                <Ionicons name={active ? 'time-outline' : 'checkmark-circle-outline'} size={14} color={active ? theme.secondaryForeground : theme.mutedForeground} accessibilityElementsHidden />
-                                <Text style={[styles.badgeText, { color: active ? theme.secondaryForeground : theme.mutedForeground }]}>{item.status}</Text>
-                              </View>
-                            </View>
-                            <Heading level={3}>{item.title}</Heading>
-                            <Body muted>{item.caseType} · {memberCaseStep(item)}</Body>
-                          </Card>
-                        )}
-                      </CaseRowPressable>
-                    );
-                  })}
-                </View>
-              ))
-            )}
-          </>
-        )}
-        <StaffQuickCapture />
-        {/* REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP3-20261029: guide 1
-            for organization-wide roles; the server decides who sees it. */}
-        {(organizationRoles ?? []).length > 0 ? <NativeOrgStartGuide /> : null}
-        {/* REQ-UG-ONBOARDING-GUIDE-ENGINE-PORT-STEP4-20261029: guide 2
-            for the staff hat worn; the server confirms the role. */}
-        <NativeStaffGuides />
-      </Screen>
-    );
-  }
-
   return (
+    <>
     <Screen tabRoot bottomInset={bottomInset} refreshing={refreshing} onRefresh={() => { void refresh(); }}>
       {headerRow}
+      <PlanTools planner={planner} />
+      <TaskQuickAdd requested={params.add === 'task'} onRequested={() => router.setParams({ add: undefined } as never)}
+        startStatus={taskStartStatus}
+        namesUnanswered
+        onLate={() => { late.current = true; }}
+        onCreated={(result) => {
+          setCreated({ ...result, owner: createOwner, late: late.current });
+          late.current = false;
+          // Spoken on both phones: a live region reaches TalkBack only (#10918).
+          // The line on the page names the list and the task; said, it does not.
+          announce(result.draftKept ? `${t('Task created.')} ${t('What you typed since then is still in New task.')}` : t('Task created.'));
+          work.retry();
+        }} />
+      {focused ? <UnansweredBookingNotice /> : null}
+      <CreatedLine created={created?.owner === createOwner ? created : null} onOpen={({ task }) => router.push(`/task/${task.id}` as never)} />
+      {chapterTools.canSeeChapter ? (
+        <MyWorkFilterBar
+          scope={scope}
+          onScope={(next) => setFilters({ scope: next })}
+          chapterWord={chapterTerm ? nativeChapterText(t('Campaign'), chapterTerm, language) : undefined}
+        />
+      ) : null}
+      {chapterQuery ? (
+        <View style={styles.filterLine} testID="my-work-chapter-filter">
+          <Body muted>{t('Showing campaign tasks that match “{query}”.', { query: chapterQuery })}</Body>
+          <Button label={t('Reset filter')} variant="quiet" onPress={() => setFilters({ query: '' })} />
+        </View>
+      ) : null}
       {statusLine ? <Body muted>{statusLine}</Body> : null}
       <StaffRolePicker />
       {/* REQ-UG-LOVABLE-NATIVE-SCREENS-BATCH-C-PORT-20261103: the
@@ -303,135 +297,121 @@ export default function WorkScreen() {
           the desks come first, as every staff role's desk does on the web;
           quick capture and the feature guides follow the work. */}
       {workRole && staffRoleChoices.length < 2 ? <Body muted>{t('Working as {role}', { role: catalogLabel(LIVE_STAFF_ROLE_LABELS[workRole]) })}</Body> : null}
-      {liveStaffHat !== null ? (
-        <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t("Your staff desks")}</Text>
-          {workItemsWithRoleDeskFirst(workItems.filter((item) => !MEMBER_WORK_WIDGET_KEYS.has(item.key)), workRole).map((item) => ({ ...item, blurb: hatFunctionBlurb(item, neuroMapOn) })).map((item) => (
-            <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={t('Open {name}', { name: catalogLabel(item.label) })} onPress={() => router.push(item.href as never)}>
-              {({ pressed }) => <Card pressed={pressed}><Heading level={3}>{catalogLabel(item.label)}</Heading><Body muted>{item.blurb ? catalogLabel(item.blurb) : t("Staff work for your campaign.")}</Body></Card>}
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-      <Body muted>{t("Only records you can open appear here.")}</Body>
+      {scope === 'mine' && kind === 'case' ? openCase : null}
       {view === 'board' ? (
-        dashboard.cases.length === 0
-          ? <StateMessage title={t("Nothing active")} body={t("Your active issues and deadlines will appear here.")} />
-          : <CaseBoard cases={dashboard.cases} />
+        // #13660: tasks and issues by stage.
+        <MyWorkBoard cases={dashboard.cases} showDone={display.showDone} shows={display.properties} work={shownWork}
+          stageSelection={{ stage: boardStage, onSelect: selectBoardStage }} />
       ) : (
         <>
-          <Card>
-            <Heading level={3}>{t("Questions and issue follow-up")}</Heading>
-            <Body muted>{t("Use your private committee member conversation without changing an issue record.")}</Body>
-            <Button label={t("Open messages")} variant="secondary" onPress={() => router.push('/messages')} />
-          </Card>
-          {dashboard.cases.length === 0 ? <StateMessage title={t("Nothing active")} body={t("Your active issues and deadlines will appear here.")} /> : (
-            [
-              { label: t("Active"), cases: dashboard.cases.filter((item) => item.status.toLowerCase() === 'active') },
-              { label: t("Settled"), cases: dashboard.cases.filter((item) => item.status.toLowerCase() !== 'active') },
-            ].filter((group) => group.cases.length > 0).map((group) => (
-              <View key={group.label} style={styles.section}>
-                <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{group.label}</Text>
-                {group.cases.map((item) => {
-                  const active = item.status.toLowerCase() === 'active';
-                  return (
-                    <CaseRowPressable key={item.id} reference={item.reference} visible={[item.status, item.title, `${item.caseType} · ${memberCaseStep(item)}`]} onPress={() => { void haptics.select(); router.push(`/issue/${item.id}`); }}>
-                      {({ pressed }) => (
-                        <Card pressed={pressed}>
-                          <View style={styles.row}>
-                            <Text style={[styles.reference, { color: theme.primary }]}>{item.reference}</Text>
-                            <View style={[styles.badge, { backgroundColor: active ? theme.secondary : theme.muted }]}>
-                              <Ionicons name={active ? 'time-outline' : 'checkmark-circle-outline'} size={14} color={active ? theme.secondaryForeground : theme.mutedForeground} accessibilityElementsHidden />
-                              <Text style={[styles.badgeText, { color: active ? theme.secondaryForeground : theme.mutedForeground }]}>{item.status}</Text>
-                            </View>
-                          </View>
-                          <Heading level={3}>{item.title}</Heading>
-                          <Body muted>{item.caseType} · {memberCaseStep(item)}</Body>
-                        </Card>
-                      )}
-                    </CaseRowPressable>
-                  );
-                })}
-              </View>
-            ))
-          )}
+          {scope === 'mine' ? <Card style={wideFollowUp ? styles.wideFollowUpCard : null}>
+            <View style={wideFollowUp ? styles.wideFollowUpCopy : styles.followUpCopy}>
+              <Heading level={3}>{t("Questions and issue follow-up")}</Heading>
+              {/* #12824 (ios-steward-581, ios-coordinator-209, ios-admin-458, ios-vp-048,
+                  android-coordinator-024, android-advisor-017, android-admin-079,
+                  android-steward-207): staff are not sent to "your private
+                  steward conversation"; members keep it. */}
+              <Body muted>{liveStaffHat !== null ? t("Ask about your own issues in Messages. A message does not change an issue record.") : t("Use your private committee conversation without changing an issue record.")}</Body>
+            </View>
+            {/* In the wide banner the button centres beside the copy; on its own
+                a wide-card button would sit at the banner's top. */}
+            <View style={wideFollowUp ? styles.wideFollowUpAction : null}>
+              <Button label={t("Open messages")} variant="secondary" onPress={() => router.push('/messages')} />
+            </View>
+          </Card> : null}
+          {/* #13579 area 1: the person's tasks and cases in one list, by when they
+              are due, in quiet rows. */}
+          <MyWorkList cases={dashboard.cases} showDone={display.showDone} shows={display.properties} work={shownWork} chapter={scope === 'chapter'} filtered={chapterQuery !== ''} />
         </>
       )}
+      {wholeListOpensCase ? openCase : null}
+      {/* #12813: the person's own work comes first;
+          the desks follow as one short list of rows under four headings (Cases
+          first since #14909), the
+          role's own desk first, six at a time with the rest one press away.
+          The list row Pay and Forms compose too, part for part (ledger 1424
+          folds the three into one shared part once the phone Kit exists, 2.16). */}
+      {liveStaffHat !== null ? (() => {
+        const desks = workItemsWithRoleDeskFirst(workItems.filter((item) => !MEMBER_WORK_WIDGET_KEYS.has(item.key)), workRole);
+        const ownDesk = desks[0] && desks[0].key === workRole ? desks[0] : null;
+        const grouped = deskGroups(ownDesk ? desks.slice(1) : desks);
+        const order = [...(ownDesk ? [ownDesk] : []), ...grouped.flatMap((group) => group.items)];
+        const shown = new Set((allDesks ? order : order.slice(0, DESKS_SHOWN)).map((item) => item.key));
+        const row = (item: (typeof desks)[number], last: boolean) => {
+          const useNoticeTerm = item.key === 'chapter-notices' && language === 'en';
+          const title = nativeChapterText(catalogLabel(item.label), item.key === 'hub' || useNoticeTerm ? chapterTerm : undefined, language);
+          const blurb = hatFunctionBlurb(item, neuroMapOn);
+          const description = blurb ? catalogLabel(blurb) : t("Staff work for your campaign.");
+          const copy = useNoticeTerm ? nativeChapterText(description, chapterTerm, language) : description;
+          return (
+            <GroupRow key={item.key} last={last}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Open {name}', { name: title })} accessibilityHint={copy} onPress={() => router.push(item.href as never)}
+                style={({ pressed }) => [styles.listRow, { opacity: pressed ? 0.7 : 1 }]}>
+                <View style={styles.listRowText}>
+                  <Text style={[styles.listRowTitle, { color: theme.foreground }]}>{title}</Text>
+                  <Body muted>{copy}</Body>
+                </View>
+                <Text accessibilityElementsHidden importantForAccessibility="no" style={[styles.listRowTitle, { color: theme.mutedForeground }]}>›</Text>
+              </Pressable>
+            </GroupRow>
+          );
+        };
+        return (
+          <View style={styles.section}>
+            {/* #12824 (android-vp-021): the President is elected, not staff, so the
+                heading names the desks, not a staff group. */}
+            <Text style={[styles.sectionLabel, { color: theme.mutedForeground }]}>{t("Your desks")}</Text>
+            {ownDesk ? <Group>{row(ownDesk, true)}</Group> : null}
+            {grouped.map((group) => {
+              const items = group.items.filter((item) => shown.has(item.key));
+              if (!items.length) return null;
+              return <View key={group.key} style={styles.deskGroup}>
+                <Heading level={3}>{t(group.label)}</Heading>
+                <Group>{items.map((item, index) => row(item, index === items.length - 1))}</Group>
+              </View>;
+            })}
+            {order.length > DESKS_SHOWN ? <Button variant="quiet" expanded={allDesks}
+              label={allDesks ? t('Show fewer desks') : t('All desks ({count})', { count: order.length })}
+              onPress={() => setAllDesks((open) => !open)} /> : null}
+          </View>
+        );
+      })() : null}
       <StaffQuickCapture />
-      {memberWork ? (
-        <Body muted>{t("Messages, one-on-ones, issues, forms, workplace log, and reports.")}</Body>
-      ) : null}
-      {pulseLink}
-      {view === 'board' ? (
-        <CaseBoard cases={dashboard.cases} />
-      ) : (
-        <WorkWidgets
-          dashboard={dashboard}
-          desk={previewDesk}
-          channels={inboxChannels}
-          focus={section}
-          items={workItems}
-          // The layout saves only for a PREVIEW hat (onLayoutChange below), so
-          // the customize control shows only there; a live or SAMPLE session
-          // would drop the change (critic P7 C1, Nov 6, 2026).
-          customizable={!memberWork && previewHat != null}
-          layout={previewHat ? previewWidgetLayout(previewHat) : null}
-          onLayoutChange={(next) => {
-            if (previewHat) setPreviewWidgetLayout(previewHat, next);
-          }}
-        />
-      )}
+      {/* REQ-UNIONGROUND-ONBOARDING-GUIDE-ENGINE-PORT-STEP3-20261029: guide 1
+          for organization-wide roles; the server decides who sees it. */}
+      {(organizationRoles ?? []).length > 0 ? <NativeOrgStartGuide /> : null}
+      {/* REQ-UNIONGROUND-ONBOARDING-GUIDE-ENGINE-PORT-STEP4-20261029: guide 2
+          for the staff hat worn; the server confirms the role. */}
+      <NativeStaffGuides />
+      <DisplaySheet
+        open={displayOpen}
+        onClose={() => setDisplayOpen(false)}
+        returnFocusRef={displayButton}
+        spec={workDisplaySpec}
+        labels={displayLabels}
+        value={{ ...display, view }}
+        onChange={async (next) => { setLinkedView(null); await chooseDisplay(next); }}
+        links={chapterLinks.length > 0 ? { title: t('Tasks'), items: chapterLinks } : undefined}
+        testID="work-display-sheet"
+      />
     </Screen>
+    {strip && !phoneCarriesStrip ? <View pointerEvents="box-none" style={[styles.pageStrip, { bottom: tabInset }]}>{strip}</View> : null}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  pageStrip: { position: 'absolute', left: spacing.md, right: spacing.md, alignItems: 'center' },
+  filterLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   headerRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  viewSeg: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', borderRadius: radii.sm, padding: 3, gap: 2 },
-  viewSegButton: {
-    // 42 inside the 3pt track padding makes the track 48pt, so the 8pt hitSlop,
-    // which React Native clips to the parent, reaches the 48pt minimum; at 38
-    // the track was 44pt and the slop stopped there (Codex thread on PR #4747).
-    minHeight: 42,
-    flexShrink: 1,
-    borderRadius: radii.sm - 3,
-    paddingHorizontal: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  viewSegText: { flexShrink: 1, fontSize: 13, lineHeight: 17, ...typeface.controlStrong },
-  pulseLink: {
-    minHeight: minimumTouchTarget,
-    borderRadius: radii.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  pulseIcon: { width: 32, height: 32, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center' },
-  pulseCopy: { flex: 1, gap: 1 },
-  pulseTitle: { fontSize: 16, lineHeight: 21, ...typeface.heading },
-  pulseSub: { fontSize: 13, lineHeight: 18, ...typeface.bodyMedium },
-  board: { gap: spacing.md, paddingRight: spacing.lg },
-  boardScroll: { marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg },
-  boardColumn: { width: BOARD_COLUMN_WIDTH, borderRadius: radii.lg, padding: spacing.sm, gap: spacing.sm, alignSelf: 'flex-start' },
-  boardColumnHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xs, paddingTop: spacing.xs },
-  boardCount: { fontSize: 13, lineHeight: 18, ...typeface.controlStrong },
-  boardCard: { borderRadius: radii.sm, padding: spacing.md, gap: spacing.sm },
-  boardCardTitle: { fontSize: 15, lineHeight: 20, ...typeface.heading },
-  boardCardTitleDone: { textDecorationLine: 'line-through' },
-  boardCardMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  boardCardKey: { fontSize: 12, lineHeight: 16, ...typeface.controlStrong, letterSpacing: 0.4 },
-  boardCardStep: { flex: 1, fontSize: 12, lineHeight: 16, ...typeface.control },
-  dueChip: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', borderRadius: radii.pill, paddingHorizontal: spacing.sm, paddingVertical: 3 },
-  dueChipText: { fontSize: 11, lineHeight: 15, ...typeface.controlStrong },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  reference: { fontSize: 13, ...typeface.controlStrong, letterSpacing: 0.4 },
+  followUpCopy: { gap: spacing.xs },
+  wideFollowUpCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  wideFollowUpAction: { alignSelf: 'center' },
+  wideFollowUpCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   section: { gap: spacing.md },
+  deskGroup: { gap: spacing.sm },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: minimumTouchTarget },
+  listRowText: { flex: 1, minWidth: 0 },
+  listRowTitle: { fontSize: 15, lineHeight: 20, ...typeface.controlStrong },
   sectionLabel: { fontSize: 13, lineHeight: 18, ...typeface.controlStrong, letterSpacing: 0.4, textTransform: 'uppercase' },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radii.pill, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
-  badgeText: { fontSize: 12, ...typeface.controlStrong, textTransform: 'capitalize' },
 });

@@ -1,1 +1,21 @@
 .vp-invitations .workspace-list-pager button { min-height: 48px; }
+/* The card's heading starts on the card's own
+   edge, not 20px in (the shared section title's padding). */
+.vp-invitations .section-title { padding-inline: 0; }
+.vp-invitations__history { margin-block-start: 4px; }
+.sg-app .vp-invitations .vp-invitations__history > summary,
+.vp-invitations__history > summary {
+  cursor: pointer;
+  min-height: 48px;
+  padding-block: 12px;
+  color: var(--sg-light-brand-text);
+  font-weight: 600;
+  border-radius: var(--sg-radius-sm);
+}
+.vp-invitations__history summary:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+.vp-invitations__history-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.vp-invitations__history-list li + li { margin-block-start: 12px; }
+.vp-invitations__history-list .xus-meta { overflow-wrap: anywhere; }

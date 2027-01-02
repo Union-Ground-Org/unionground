@@ -14,15 +14,18 @@ import {
   routeModuleFailures,
 } from "../scripts/lib/visual-audit-tear-evidence.mjs";
 
+// This edition ships no approved site or backend, so the suite uses the fictional ones.
+vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
+
 const SHA = "a".repeat(40);
 const NEW_SHA = "b".repeat(40);
-const EVENTS_CHUNK = "https://app.example.org/assets/EventsView-bTDcyYUz.js";
+const EVENTS_CHUNK = "https://unionground.invalid/assets/EventsView-bTDcyYUz.js";
 const failure = (rule, message) => ({ rule, message, route: "/m/events", viewport: { width: 1440, height: 900 } });
 const importError = (url) => failure("console-error", `Console error: TypeError: Failed to fetch dynamically imported module: ${url}`.slice(0, 120));
 
 describe("visual audit tear evidence", () => {
   it("reads a build-info probe only from a direct no-store JSON 200, like the classifier", async () => {
-    const url = "https://demo.example.com/build-info.json";
+    const url = "https://unionground.invalid/build-info.json";
     const response = ({ status = 200, at = url, headers = {} } = {}) => ({
       status: () => status,
       url: () => at,
@@ -33,7 +36,7 @@ describe("visual audit tear evidence", () => {
     for (const [label, bad] of [
       ["HTTP 404", response({ status: 404 })],
       ["HTTP 308", response({ status: 308 })],
-      ["redirected", response({ at: "https://unionground.net/build-info.json" })],
+      ["redirected", response({ at: "https://app.unionground.test/build-info.json" })],
       ["JSON", response({ headers: { "content-type": "text/html" } })],
       ["no-store", response({ headers: { "cache-control": "public, max-age=3600" } })],
     ]) {
@@ -81,7 +84,7 @@ describe("visual audit tear evidence", () => {
   });
 
   it("pairs a network failure and reports each asset once", () => {
-    const tasks = "https://app.example.org/assets/TasksView-BG0cXD3e.js";
+    const tasks = "https://unionground.invalid/assets/TasksView-BG0cXD3e.js";
     const modules = routeModuleFailures({
       failedImportUrls: [tasks, tasks],
       runtimeFailures: [failure("network-error", "Network net::ERR_CONNECTION_RESET app: /assets/TasksView-BG0cXD3e.js")],
@@ -92,11 +95,11 @@ describe("visual audit tear evidence", () => {
   });
 
   it("names only same-origin app assets for a build observation", () => {
-    expect(appAssetPath(EVENTS_CHUNK, "https://app.example.org")).toBe("/assets/EventsView-bTDcyYUz.js");
+    expect(appAssetPath(EVENTS_CHUNK, "https://unionground.invalid")).toBe("/assets/EventsView-bTDcyYUz.js");
     expect(appAssetPath(EVENTS_CHUNK, "https://other.example.org")).toBeNull();
-    expect(appAssetPath("https://app.example.org/rest/v1/member_events", "https://app.example.org")).toBeNull();
-    expect(appAssetPath("https://app.example.org/assets/photo.png", "https://app.example.org")).toBeNull();
-    expect(appAssetPath("not a url", "https://app.example.org")).toBeNull();
+    expect(appAssetPath("https://unionground.invalid/rest/v1/member_events", "https://unionground.invalid")).toBeNull();
+    expect(appAssetPath("https://unionground.invalid/assets/photo.png", "https://unionground.invalid")).toBeNull();
+    expect(appAssetPath("not a url", "https://unionground.invalid")).toBeNull();
   });
 
   it("observes the build at the moment an asset fails and keeps one build only when every route module agrees", async () => {

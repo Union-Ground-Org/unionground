@@ -1,4 +1,4 @@
-// #9461 (gate r1s2 on #9479): two-step through the real account client. Its
+// #9461 (#9479): two-step through the real account client. Its
 // session seed passes GoTrue's no-answer error on, not "account changed".
 import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -12,7 +12,7 @@ import { createSessionBoundWriter } from "../src/lib/sessionBoundWriter.js";
 
 const { en } = catalogue;
 
-describe("two-step through the production account client (r1s2)", () => {
+describe("two-step through the production account client", () => {
   const A = "7f3a1b2c-9d8e-4c5f-a6b7-0e1d2c3b4a59";
   const encode = (value) => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   const aToken = `${encode({ alg: "HS256" })}.${encode({ sub: A, session_id: A, exp: 9999999999, role: "authenticated" })}.sig0`;

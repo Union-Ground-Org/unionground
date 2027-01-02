@@ -1,14 +1,19 @@
 import { lazy, Suspense, useId, useMemo, useRef, useState } from "react";
+import { useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
 import { BookOpen, PenLine } from "lucide-react";
 import { learningContentCopy } from "../../lib/i18n/learningContent.js";
+// The words this component names come from the learningContent
+// catalogue, which must be registered here, not by another screen.
+import "../../lib/i18n/features/learningContentStrings.js";
 import { LearningContentBody } from "./LearningContentBody.jsx";
 import {
   learningScopeFrom, learningScopeKey, learningScopeReady, learningScopeTenant, learningTransportReady,
   useLearningApi, useLearningLibrary, useLearningPolicy,
 } from "./hooks.js";
 import "./learningContent.css";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 // The editor is only for authorized managers; members never download it.
 const LearningManager = lazy(() => import("./LearningManager.jsx").then((module) => ({ default: module.LearningManager })));
@@ -18,11 +23,13 @@ const LearningManager = lazy(() => import("./LearningManager.jsx").then((module)
 // from App exactly as for the Home card. returnTo names the page the editor's
 // back control returns to: "learn" (/m/rights) or "settings" (/m/settings).
 export function LearningLearnArea({ client = null, createSessionClient = null, session = null, organizationId = null, chapterId = null, locale = "en", preview = false, api = null, section = null, onSection = null, returnTo = "learn", memberHat = false }) {
+  const organizationTranslate = useOrganizationTranslator(locale);
+  const copy = useMemo(() => learningContentCopy(locale, organizationTranslate), [locale, organizationTranslate]);
   const scope = learningScopeFrom({ session, organizationId, chapterId, locale, preview });
   const transportReady = Boolean(api) || learningTransportReady({ preview, session, createSessionClient, client });
-  const backLabel = learningContentCopy(locale)(returnTo === "settings" ? "manage.backSettings" : "manage.back");
+  const backLabel = copy(returnTo === "settings" ? "manage.backSettings" : "manage.back");
   if (!learningScopeReady(scope, transportReady)) {
-    return section === "manage" ? <ManageBlocked tr={learningContentCopy(locale)} backLabel={backLabel} onBack={onSection ? () => onSection(null) : null} /> : null;
+    return section === "manage" ? <ManageBlocked tr={copy} backLabel={backLabel} onBack={onSection ? () => onSection(null) : null} /> : null;
   }
   return (
     <LearnSession key={learningScopeKey(scope)} scope={scope} transport={{ client, session, createSessionClient, override: api }}
@@ -60,7 +67,8 @@ function LearnSession({ scope, transport, section, onSection, backLabel, memberH
   const tenant = learningScopeTenant(scope);
   const api = useLearningApi(scope, transport);
   const policyState = useLearningPolicy(api, scope, { poll: tenant });
-  const tr = useMemo(() => learningContentCopy(scope.locale), [scope.locale]);
+  const organizationTranslate = useOrganizationTranslator(scope.locale);
+  const tr = useMemo(() => learningContentCopy(scope.locale, organizationTranslate), [scope.locale, organizationTranslate]);
   if (section === "manage") {
     return (
       <Suspense fallback={<p className="lc-status" role="status">{tr("manage.loading")}</p>}>
@@ -165,7 +173,7 @@ function LearningLibrary({ api, scope, policyState, tr, manageDescription, onMan
           </BusyButton>
         </div>
       ) : null}
-      {restore === "done" && !policy?.homeHidden ? <p className="lc-status" role="status">{tr("library.restored")}</p> : null}
+      {restore === "done" && !policy?.homeHidden ? <SpokenMessage className="lc-status">{tr("library.restored")}</SpokenMessage> : null}
       {restore === "failed" ? <p className="lc-error" role="alert">{tr("library.restoreFailed")}</p> : null}
 
       {library.status === "loading" ? <p className="lc-status" role="status">{tr("library.loading")}</p> : null}
@@ -189,7 +197,7 @@ function LearningLibrary({ api, scope, policyState, tr, manageDescription, onMan
         </ul>
       ) : null}
       {library.hasMore ? (
-        <button type="button" className="lc-button lc-button--quiet" disabled={library.loadingMore} onClick={library.loadMore}>{tr("library.loadMore")}</button>
+        <BusyButton type="button" className="lc-button lc-button--quiet" pending={library.loadingMore} onClick={library.loadMore}>{tr("library.loadMore")}</BusyButton>
       ) : null}
       {library.moreFailed ? <p className="lc-error" role="alert">{tr("library.loadMoreFailed")}</p> : null}
 

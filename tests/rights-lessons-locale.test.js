@@ -7,15 +7,23 @@
 // member got English titles, English checklists and an English script. The
 // translation existed and nobody received it. So there are two halves here:
 // the table now carries Spanish (§1), and the loader actually serves it (§2).
+import { createElement } from "react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { loadMigrationSql, stripComments } from "./helpers/migration.js";
 import { rightsLessonFallback } from "../src/data/rightsLabels.js";
-import { loadMemberApp } from "../src/lib/memberApi.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { loadMemberApp, memberDataInLanguage, memberDataWithSavedRegionalFormats, planItemsInLanguage } from "../src/lib/memberApi.js";
+import { buildSearchIndex } from "../src/lib/searchIndex.js";
+import { TodayView } from "../src/views/TodayView.jsx";
+import { RightsView } from "../src/views/RightsView.jsx";
 
 const LESSON_IDS = ["loudermill", "weingarten", "harassment", "pip", "safety"];
 
 const sql = stripComments(loadMigrationSql("20260812120000_rights_lessons_locale"));
 const seed = stripComments(loadMigrationSql("20260720191847_fresh_member_workflows"));
+// #15029: the later migration that writes the role as its title in the stored lessons.
+const titles = stripComments(loadMigrationSql("rights_lessons_steward_titles"));
 
 describe("the rights-lessons table carries a locale dimension", () => {
   it("adds a Spanish column for every content field UB-RGT-04 names", () => {
@@ -128,7 +136,7 @@ const LESSON_ROWS = [
   },
 ];
 
-function clientForLanguage(language, lessons = LESSON_ROWS) {
+function clientForLanguage(language, lessons = LESSON_ROWS, country = "US") {
   const tables = {
     member_profiles: { data: { id: "user-1", full_name: "Ana Ruiz", initials: "AR", language, chapter_id: "wor" }, error: null },
     chapters: { data: [{ id: "wor", name: "Harborview Care United" }], error: null },
@@ -137,7 +145,8 @@ function clientForLanguage(language, lessons = LESSON_ROWS) {
   return {
     from: (table) => chainable(tables[table] ?? { data: [], error: null }),
     rpc: (name) => Promise.resolve(
-      ({ get_member_rewards_summary: { data: {}, error: null }, get_workload_stats: { data: {}, error: null } })[name]
+      ({ get_member_rewards_summary: { data: {}, error: null }, get_workload_stats: { data: {}, error: null },
+        get_member_organization_configuration: { data: { organizationId: "org-a", regionalFormats: country ? { country } : null }, error: null } })[name]
       ?? { data: [], error: null },
     ),
   };
@@ -148,6 +157,75 @@ const loadRights = async (language, lessons) => (
 );
 
 describe("the member loader serves lesson copy in the member's language", () => {
+  it.each([
+    ["en", "CA", "No local rights lessons are available for your organization yet."],
+    ["es", "MX", "Todavía no hay lecciones sobre derechos locales para tu organización."],
+    ["en", null, "No local rights lessons are available for your organization yet."],
+  ])("does not show US lessons or a lesson plan item for %s and country %s", async (language, country, notice) => {
+    const data = await loadMemberApp(clientForLanguage(language, LESSON_ROWS, country), { id: "user-1", email: "a@example.org" });
+    expect(data.rights.lessonRecords).toEqual([]);
+    expect(data.planItems.some((item) => item.kind === "lesson")).toBe(false);
+    expect(buildSearchIndex(data).some((item) => item.type === "lesson")).toBe(false);
+    render(createElement(LanguageProvider, { lang: language },
+      createElement(RightsView, { data, desktop: true, focus: { view: "rights", lessonLabel: "Weingarten" } })));
+    expect(screen.getByRole("heading", { level: 1, name: language === "es" ? "Derechos de organización" : "Organizing rights" })).toBeVisible();
+    expect(screen.getByText(notice)).toBeVisible();
+    expect(screen.queryByText(/Surprise disciplinary meeting|Reunión disciplinaria sorpresa/)).not.toBeInTheDocument();
+  });
+
+  it("withdraws cached US lesson cards as soon as the current organization saves a non-US country", async () => {
+    const us = await loadMemberApp(clientForLanguage("en"), { id: "user-1", email: "a@example.org" });
+    expect(us.rights.lessonRecords).toHaveLength(2);
+    expect(memberDataWithSavedRegionalFormats(us, "other-org", { country: "CA" })).toBe(us);
+    const ca = memberDataWithSavedRegionalFormats(us, "org-a", { country: "CA" });
+    expect(ca.organizationConfiguration.regionalFormats.country).toBe("CA");
+    expect(ca.rights.lessonRecords).toEqual([]);
+    expect(ca.planItems.some((item) => item.kind === "lesson")).toBe(false);
+    expect(buildSearchIndex(ca).some((item) => item.type === "lesson")).toBe(false);
+  });
+
+  it("shows the Home rights guide in the visitor's language when it differs from the saved profile", async () => {
+    const snapshot = await loadMemberApp(clientForLanguage("en"), { id: "user-1", email: "a@example.org" });
+    const home = (lang) => createElement(
+      LanguageProvider,
+      { lang },
+      createElement(TodayView, { data: planItemsInLanguage(snapshot, lang), desktop: true }),
+    );
+    const { rerender } = render(home("es"));
+    const spanishRow = within(screen.getByText("Weingarten · Derechos de organización").closest("article"));
+    expect(spanishRow.getByText("Úsalo si la gerencia te lleva a una reunión que podría terminar en una acción disciplinaria.")).toBeVisible();
+    expect(spanishRow.getByRole("button", { name: "Empezar: Weingarten · Derechos de organización" })).toBeVisible();
+    expect(screen.queryByText("Weingarten · Organizing rights")).not.toBeInTheDocument();
+
+    rerender(home("en"));
+    const englishRow = within(screen.getByText("Weingarten · Organizing rights").closest("article"));
+    expect(englishRow.getByText("Use this if management pulls you into a meeting that could lead to discipline.")).toBeVisible();
+    expect(englishRow.getByRole("button", { name: "Start: Weingarten · Organizing rights" })).toBeVisible();
+  });
+
+  // #11607: the rights page itself, not only the Home row, follows the
+  // language on screen. A demo visitor who picks Español keeps the demo
+  // persona's English profile, so the loader builds English lessons.
+  it("shows the rights lessons in the visitor's language when it differs from the saved profile", async () => {
+    const snapshot = await loadMemberApp(clientForLanguage("en"), { id: "user-1", email: "a@example.org" });
+    expect(snapshot.rights.title).toBe("Surprise disciplinary meeting");
+    const spanish = memberDataInLanguage(snapshot, "es");
+    expect(spanish.rights.title).toBe("Reunión disciplinaria sorpresa");
+    expect(spanish.rights.eyebrow).not.toBe(snapshot.rights.eyebrow);
+    expect(spanish.rights.lessonRecords.find((item) => item.id === "safety").title).toBe("Reporta un riesgo de seguridad inmediato");
+    expect(spanish.rights.lessonRecords.find((item) => item.id === "safety").completedSteps)
+      .toEqual(snapshot.rights.lessonRecords.find((item) => item.id === "safety").completedSteps);
+    expect(memberDataInLanguage(spanish, "en").rights.title).toBe("Surprise disciplinary meeting");
+    const page = (lang) => createElement(LanguageProvider, { lang },
+      createElement(RightsView, { data: memberDataInLanguage(snapshot, lang), desktop: true, focus: { view: "rights", lessonLabel: "Weingarten" } }));
+    const { rerender } = render(page("es"));
+    expect(screen.getAllByText("Reunión disciplinaria sorpresa").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Surprise disciplinary meeting")).not.toBeInTheDocument();
+    rerender(page("en"));
+    expect(screen.getAllByText("Surprise disciplinary meeting").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Reunión disciplinaria sorpresa")).not.toBeInTheDocument();
+  });
+
   it("returns Spanish content from the row for a Spanish member", async () => {
     const rights = await loadRights("es");
     expect(rights.title).toBe("Reunión disciplinaria sorpresa");

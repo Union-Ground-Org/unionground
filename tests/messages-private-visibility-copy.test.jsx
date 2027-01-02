@@ -1,7 +1,7 @@
 // BUG-UG-PRIVATE-CONVERSATION-VISIBILITY-UNSTATED-20261006: a member
-// read "Private conversation" as "only my committee contact reads this". Only Settings,
-// Privacy said that authorized campaign-wide staff can read private messages
-// too. The thread header and the composer now say it, in both languages.
+// read "Private conversation" as "only my steward reads this". Only Settings,
+// Privacy said that authorized chapter-wide staff can read private messages
+// too. The composer says it once, in both languages.
 // REQ-UG-MEMBER-OFFICER-MESSAGING-AND-VISIBILITY-20261030: every
 // surface now says it in the one set of words features/messaging/visibility.js
 // hands out, and the Privacy page lists the same sentence.
@@ -14,7 +14,7 @@ import { PRIVACY_STATEMENT_KEYS, VISIBILITY_KEYS, privacyStatements } from "../s
 
 const conversation = {
   id: "conversation-1",
-  sender: "Chapter Steward",
+  sender: "Campaign committee member",
   initials: "CS",
   preview: "About the overtime list",
   dateLabel: "Now",
@@ -24,14 +24,15 @@ const conversation = {
 
 const COPY = {
   en: {
-    audience: "You and your campaign's committee members can read it",
-    composer: "Messages to your committee member: you and your campaign's committee members (and any organization-wide committee member) can read them, not only the committee member you write to. Your employer cannot.",
+    audience: "You and your campaign's Stewards can read it",
+    composer: "You and your campaign's committee members (and any organization-wide one) can read these messages, not only the person you write to. Your employer cannot.",
   },
   es: {
-    audience: "La pueden leer tú y los miembros del comité de tu campaña",
-    composer: "Mensajes a tu miembro del comité: los pueden leer tú y los miembros del comité de tu campaña (y cualquier miembro del comité de toda la organización), no solo el miembro del comité al que escribes. Tu empleador no puede.",
+    audience: "La pueden leer tú y cada Delegado/a de tu campaña",
+    composer: "Pueden leer estos mensajes tú y cada miembro del comité de tu campaña (y quien lo sea de toda la organización), no solo la persona a quien escribes. Tu empleador no puede.",
   },
 };
+const messageDescription = (lang) => `${COPY[lang].composer} ${t(lang, "inbox.messageLimit", { max: new Intl.NumberFormat(lang).format(4000) })}`;
 
 function show({ lang = "en", desktop = false } = {}) {
   render(
@@ -58,23 +59,24 @@ afterEach(() => {
 });
 
 describe.each(["en", "es"])("a private conversation in %s", (lang) => {
-  it("says in the desktop thread header and at the composer who else can read it", async () => {
+  it("keeps one complete audience statement at the desktop composer", async () => {
     show({ lang, desktop: true });
-    const header = await screen.findByText(COPY[lang].audience, { selector: ".inbox-detail__head-audience" });
-    expect(header.closest(".inbox-detail__head")).not.toBeNull();
+    expect(await screen.findByText(COPY[lang].composer)).toBeVisible();
+    expect(screen.queryByText(COPY[lang].audience)).toBeNull();
     expect(screen.getByText(t(lang, "inbox.privateConversation"), { selector: ".inbox-detail__head-sub" })).toBeInTheDocument();
     const box = screen.getByRole("textbox", { name: t(lang, "inbox.composerPlaceholder") });
-    expect(box).toHaveAccessibleDescription(COPY[lang].composer);
+    expect(box).toHaveAccessibleDescription(messageDescription(lang));
     expect(screen.getByText(COPY[lang].composer).closest("form")).toBeNull();
   });
 
-  it("says the same under the phone dialog header and at its composer", async () => {
+  it("keeps the full disclosure in the phone dialog without repetition", async () => {
     show({ lang });
     const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(dialog).toHaveTextContent(COPY[lang].audience));
+    await waitFor(() => expect(dialog).toHaveTextContent(COPY[lang].composer));
+    expect(dialog).not.toHaveTextContent(COPY[lang].audience);
     const box = screen.getByRole("textbox", { name: t(lang, "inbox.composerPlaceholder") });
     expect(dialog).toContainElement(box);
-    expect(box).toHaveAccessibleDescription(COPY[lang].composer);
+    expect(box).toHaveAccessibleDescription(messageDescription(lang));
   });
 
   it("says it on the first-message form, before anything is sent", () => {
@@ -93,7 +95,7 @@ describe.each(["en", "es"])("a private conversation in %s", (lang) => {
       </LanguageProvider>,
     );
     const box = screen.getByLabelText(t(lang, "inbox.firstMessageLabel"));
-    expect(box).toHaveAccessibleDescription(COPY[lang].composer);
+    expect(box).toHaveAccessibleDescription(messageDescription(lang));
     expect(onStartConversation).not.toHaveBeenCalled();
   });
 });

@@ -18,8 +18,8 @@ function strings(language: 'en' | 'es'): string[] {
 
 describe('Activity speaks the worker language', () => {
   it('follows worker.language, and the device locale only when there is no saved choice', () => {
-    expect(activityCopy[activityLanguage('es', 'en-US')].title).toBe('Actividad');
-    expect(activityCopy[activityLanguage('en', 'es-MX')].title).toBe('Activity');
+    expect(activityCopy[activityLanguage('es', 'en-US')].title).toBe('Notificaciones');
+    expect(activityCopy[activityLanguage('en', 'es-MX')].title).toBe('Notifications');
     expect(activityLanguage(undefined, 'es-US')).toBe('es');
     expect(activityLanguage(null, 'en-GB')).toBe('en');
   });
@@ -39,7 +39,7 @@ describe('Activity speaks the worker language', () => {
     }
   });
 
-  it('addresses the member as tú, not usted', () => {
+  it('addresses the worker as tú, not usted', () => {
     for (const value of strings('es')) {
       expect(value).not.toMatch(/\b(usted|su sesión|su acceso|pruebe|actualice)\b/iu);
     }
@@ -49,7 +49,8 @@ describe('Activity speaks the worker language', () => {
   it('renders every visible Activity string and date through the copy and the worker locale', () => {
     expect(screen).toContain('<PinnedHeaderScreen screenName={copy.title} language={language}>');
     expect(screen).toContain("useScreenNameAlreadySpoken(copy.title)");
-    expect(screen).toContain('new Intl.DateTimeFormat(localeFor(language),');
+    // #9530: update times on the reader's group clock, in the member language.
+    expect(screen).toContain("formatZoneInstant(parseActivityTimestamp(value), language, viewerZone, regionalFormats) ?? t('Time unavailable')");
     expect(screen).not.toContain('Intl.DateTimeFormat(undefined');
     for (const english of [
       '>Activity<', 'Only updates authorized', 'Updates are loading', 'could not be changed', 'right now.',
@@ -76,5 +77,12 @@ describe('Activity reads like a product to a first-time viewer', () => {
     for (const phrase of ['authorized worker profile', 'SMS is unset', 'local test banner', 'kill switch']) {
       expect(account, phrase).not.toContain(phrase);
     }
+  });
+
+  it('omits trailing punctuation for single-line notices with an empty body', () => {
+    expect(activityCopy.en.unreadLabel('Your committee member changed', '')).toBe('Your committee member changed, unread');
+    expect(activityCopy.es.unreadLabel('Cambió tu miembro del comité', '')).toBe('Cambió tu miembro del comité, sin leer');
+    expect(activityCopy.en.openUpdate('Your committee member changed', '')).toBe('Open update: Your committee member changed');
+    expect(activityCopy.es.openUpdate('Cambió tu miembro del comité', '')).toBe('Abrir novedad: Cambió tu miembro del comité');
   });
 });

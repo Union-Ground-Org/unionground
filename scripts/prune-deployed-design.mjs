@@ -5,13 +5,13 @@ import { join, relative, resolve, sep } from "node:path";
  * The design package under public/design is a JSX-in-the-browser prototype
  * runtime: its pages transpile with Babel standalone, which needs
  * script-src 'unsafe-eval'. Vercel serves public/ from the SAME origin as the
- * authenticated application, so an injection into that runtime would run
- * beside persisted Supabase member sessions in the same localStorage.
+ * authenticated application and the live demo, so an
+ * injection into that runtime would run beside persisted Supabase member
+ * sessions in the same localStorage.
  *
  * SEC-UG-DESIGN-EVAL-ORIGIN-20260817: the prototype stays in the
- * repository — `vite dev` serves public/ untouched, so the local design
- * handoff workflow is unaffected — but the built artifact that reaches a
- * deployed authenticated origin carries only the assets below.
+ * unserved design-source/archive/public-design archive. The built artifact that
+ * reaches a deployed authenticated origin carries only the assets below.
  *
  * email-logo.png is not a design runtime. It is the 30x30 mark that
  * api/_lib/emailTemplate.js references as an absolute https URL, because an

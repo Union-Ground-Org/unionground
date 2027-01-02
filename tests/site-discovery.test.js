@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { siblingIdentityIn } from "../scripts/lib/sibling-deny-list.mjs";
+import { PUBLIC_STATIC_ROUTES, publicRouteHtmlProblem, renderNotFoundHtml, renderPublicRouteHtml } from "../scripts/public-route-metadata.mjs";
 
 const read = (path) => readFileSync(resolve(process.cwd(), path), "utf8");
 
@@ -52,7 +53,6 @@ describe("public company discovery", () => {
   });
 
   it("builds crawler-visible route documents with per-route metadata before JavaScript", async () => {
-    const { PUBLIC_STATIC_ROUTES, renderPublicRouteHtml } = await import("../scripts/public-route-metadata.mjs");
     const shell = read("index.html");
     const expectations = new Map([
       ["/about", "About Union Ground"],
@@ -87,7 +87,7 @@ describe("public company discovery", () => {
     for (const [route, title] of expectations) {
       const html = renderPublicRouteHtml(shell, route);
       expect(html).toContain(`<title>${title}</title>`);
-      expect(html).not.toMatch(/Union Base|Compass/);
+      expect(html).not.toMatch(/Union Base|Guía de Union Ground/);
       // The shell carries no canonical link or og:url (Union Ground has no
       // product origin), so a route document cannot gain one either.
       expect(html).not.toContain('rel="canonical"');
@@ -135,7 +135,20 @@ describe("public company discovery", () => {
     expect(JSON.stringify(vercel.redirects)).not.toMatch(/unionground\.net/);
     expect(siblingIdentityIn(JSON.stringify(vercel.redirects))).toEqual([]);
     expect(spaRoutes.has("/demo")).toBe(false);
-    expect(read("public/404.html")).toContain("Page not found");
+    // #12800: the host's not-found document is the app's own, with its own title.
+    expect(renderNotFoundHtml(read("index.html"))).toContain("<title>Page not found | Union Ground</title>");
+  });
+
+  it("writes every public page the way the production build check reads it", () => {
+    // Dec 22, 2026: "Union resources & forms" was written
+    // as "&amp;" and checked as "&", so every Production build failed.
+    const shell = read("index.html");
+    const problems = PUBLIC_STATIC_ROUTES
+      .map((route) => [route, publicRouteHtmlProblem(renderPublicRouteHtml(shell, route), route)])
+      .filter(([, problem]) => problem);
+    expect(problems).toEqual([]);
+    const about = renderPublicRouteHtml(shell, "/about");
+    expect(publicRouteHtmlProblem(about.replace("<title>", "<title>Another "), "/about")).toBe("has the wrong title");
   });
 
   it("makes built route-document verification part of every production build", () => {

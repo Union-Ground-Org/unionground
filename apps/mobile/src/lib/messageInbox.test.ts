@@ -48,10 +48,54 @@ describe('native message inbox', () => {
     expect(items[0]).toMatchObject({ kind: 'channel', meta: 'Campaign channel', preview: 'The meeting agenda is ready.' });
   });
 
+  it.each<['en' | 'es', string]>([['en', 'Shared chart'], ['es', 'Gráfico compartido']])('says that the newest message is a chart, in %s, never its code (#14614)', (language, preview) => {
+    const code = '[pulse-chart:123e4567-e89b-42d3-a456-426614174000]';
+    const items = buildMessageInbox(
+      [{ ...conversations[0]!, latestMessage: code }],
+      [{ ...channels[0]!, messages: [{ ...channels[0]!.messages[0]!, body: code }] }],
+      messageInboxCopy[language],
+    );
+    expect(items.map((item) => item.preview)).toEqual([preview, preview]);
+  });
+
+  // #11607 (#12263): the general
+  // steward thread's fixed title showed in English on Messages and Home rows.
+  it.each<['en' | 'es', string]>([['en', 'Campaign committee'], ['es', 'Comité de la campaña']])('names a worker\'s own Campaign committee thread in %s', (language, title) => {
+    const general: MemberConversation = { ...conversations[0]!, id: 'general-1', title: 'Campaign committee', initials: 'CS' };
+    const row = buildMessageInbox([general], [], messageInboxCopy[language]).find((item) => item.id === 'general-1');
+    expect(row?.title).toBe(title);
+    // Search finds it by the name on screen.
+    expect(filterMessageInbox(buildMessageInbox([general], [], messageInboxCopy[language]), 'all', title.slice(0, 8)).map((item) => item.id)).toEqual(['general-1']);
+  });
+
+  it('keeps a committee member desk row named as written, even one reading Campaign committee', () => {
+    const deskRow: MemberConversation = { ...conversations[0]!, id: 'desk-1', title: 'Campaign committee', ownerUserId: 'member-a' };
+    expect(buildMessageInbox([deskRow], [], messageInboxCopy.es)[0]?.title).toBe('Campaign committee');
+  });
+
+  it('labels committee member member-last rows as awaiting reply without making them unread', () => {
+    const items = buildMessageInbox([{ ...conversations[0]!, awaitingReply: true, unreadCount: 1 }], [], messageInboxCopy.en);
+    expect(items[0]).toMatchObject({ meta: 'Awaiting reply', unread: 0 });
+    expect(nativeInboxUnreadItemCount([{ ...conversations[0]!, awaitingReply: true, unreadCount: 1 }], [])).toBe(0);
+  });
+
+  const localizedPreviews: [keyof typeof messageInboxCopy, string][] = [
+    ['en', 'Open to read the messages.'],
+    ['es', 'Abre la conversación para ver los mensajes autorizados.'],
+  ];
+  for (const [language, fallback] of localizedPreviews) {
+    it(`uses the ${language} fallback for an empty direct preview`, () => {
+      const emptyPreviews = conversations.map((conversation) => ({ ...conversation, latestMessage: '' }));
+      const items = buildMessageInbox(emptyPreviews, [], messageInboxCopy[language]);
+
+      expect(items).toMatchObject([{ preview: fallback }]);
+    });
+  }
+
   it('counts filters and composes source filters with search', () => {
     const items = buildMessageInbox(conversations, channels);
 
-    expect(countMessageFilters(items)).toEqual({ all: 2, unread: 1, direct: 1, channel: 1 });
+    expect(countMessageFilters(items)).toEqual({ all: 2, unread: 1, direct: 1, channel: 1, task: 0 });
     expect(nativeInboxUnreadItemCount(conversations, channels)).toBe(1);
     expect(filterMessageInbox(items, 'direct', 'after your shift')).toHaveLength(1);
     expect(filterMessageInbox(items, 'channel', 'after your shift')).toHaveLength(0);
@@ -94,9 +138,9 @@ describe('native message inbox', () => {
     expect(channelLoadFailureNotice(messageInboxCopy.es, null)).toBeNull();
     expect(channelLoadFailureNotice(messageInboxCopy.en, 'schema')).toContain('this app needs an update');
     expect(channelLoadFailureNotice(messageInboxCopy.en, 'transport')).toContain('couldn’t reach Union Ground');
-    expect(channelLoadFailureNotice(messageInboxCopy.en, 'unknown')).toContain('didn’t load. Pull to refresh and try again.');
+    expect(channelLoadFailureNotice(messageInboxCopy.en, 'unknown')).toContain('didn’t load. Try again.');
     expect(channelLoadFailureNotice(messageInboxCopy.en, 'authentication')).toContain('your sign-in ended');
-    expect(channelLoadFailureNotice(messageInboxCopy.en, 'request')).toContain('didn’t load. Pull to refresh, and use Help');
+    expect(channelLoadFailureNotice(messageInboxCopy.en, 'request')).toContain('didn’t load. Try again, and use Help');
     expect(channelLoadFailureNotice(messageInboxCopy.es, 'request')).toContain('rechazó esta solicitud');
     expect(channelLoadFailureNotice(messageInboxCopy.es, 'schema')).toContain('ya no coincide');
     expect(channelLoadFailureNotice(messageInboxCopy.es, 'transport')).toContain('no pudo conectar');
@@ -116,11 +160,11 @@ describe('native message inbox', () => {
     const home = source('../../app/(tabs)/home.tsx');
     const metrics = source('../models/member.ts');
 
-    expect(tabs).toContain('nativeInboxUnreadItemCount(conversations, channels)');
-    expect(metrics).toContain('unreadInboxItems: nativeInboxUnreadItemCount(dashboard.conversations, channels)');
-    expect(home).toContain('dashboardMetrics(dashboard, channelStoreForMetrics.channels())');
-    expect(home).toContain("<Metric value={metrics.unreadInboxItems} label={t(\"Unread messages\")}");
-    expect(home).not.toContain("<Metric value={metrics.unreadMessages} label={t(\"Unread messages\")}");
+    expect(tabs).toContain('nativeInboxUnreadItemCount(conversations, channels, peers.items)');
+    expect(metrics).toContain('unreadInboxItems: nativeInboxUnreadItemCount(dashboard.conversations, channels, peers)');
+    expect(home).toContain('dashboardMetrics(dashboard, channelStoreForMetrics.channels(), peers.items)');
+    expect(home).toContain('<Metric value={metrics.unreadInboxItems} label={unreadThreadLabel}');
+    expect(home).not.toContain('<Metric value={metrics.unreadMessages}');
   });
 
   // UX-UG-DIRECT-STEWARD-CONVERSATION-UNREAD-HAS-NO-REALTIME-OR-POLLING-PATH-THE-MESSAGES-20260921:
@@ -147,23 +191,12 @@ describe('native message inbox', () => {
     expect(poller).toContain('getVersion: (): number => version');
   });
 
-  it('keeps the Work widget and reports card on the shared inbox quantity, not the direct-thread sum', () => {
-    const widgets = source('../components/WorkWidgets.tsx');
-    const feature = source('../features/FeatureScreen.tsx');
-    const carousel = source('../components/HomeCarousel.tsx');
-    const work = source('../features/WorkScreen.tsx');
+  it('keeps the Home metric and tab badge on the shared inbox quantity, not the direct-thread sum', () => {
     const metrics = source('../models/member.ts');
     const tabs = source('../../app/(tabs)/_layout.tsx');
 
-    expect(widgets).toContain('messagesWorkWidgetModel(dashboard, channels)');
-    expect(widgets).not.toContain('metrics.unreadMessages > 0 ? `${metrics.unreadMessages} unread`');
-    expect(widgets).not.toContain('dashboard.conversations.slice(0, 5)');
-    expect(feature).toContain('reportsUnreadMessagesCard(dashboard, inboxChannels)');
-    expect(feature).not.toContain('value: String(metrics.unreadMessages)');
-    expect(carousel).toContain('channels={inboxChannels}');
-    expect(work).toContain('channels={inboxChannels}');
-    expect(metrics).toContain('unreadInboxItems: nativeInboxUnreadItemCount(dashboard.conversations, channels)');
-    expect(tabs).toContain('nativeInboxUnreadItemCount(conversations, channels)');
+    expect(metrics).toContain('unreadInboxItems: nativeInboxUnreadItemCount(dashboard.conversations, channels, peers)');
+    expect(tabs).toContain('nativeInboxUnreadItemCount(conversations, channels, peers.items)');
   });
 
   it('keeps send failures and untranslated store errors out of the inbox load notice', () => {
@@ -185,6 +218,8 @@ describe('channel action notices (send, reaction, vote)', () => {
   it('localizes send, reaction, and vote notices in English and Spanish', () => {
     expect(channelActionNotice(messageInboxCopy.en, 'send')).toBe('Your message could not be sent securely. Try again.');
     expect(channelActionNotice(messageInboxCopy.es, 'send')).toBe('Tu mensaje no se pudo enviar de forma segura. Inténtalo de nuevo.');
+    expect(channelActionNotice(messageInboxCopy.es, 'unconfirmed')).toContain('no se envía dos veces');
+    expect(channelActionNotice(messageInboxCopy.es, 'unconfirmedCheck')).toContain('Revisa este canal');
     expect(channelActionNotice(messageInboxCopy.en, 'reaction')).toBe('That reaction could not be saved securely. Try again.');
     expect(channelActionNotice(messageInboxCopy.es, 'reaction')).toContain('reacción');
     expect(channelActionNotice(messageInboxCopy.en, 'vote')).toBe('That vote could not be saved securely. Try again.');
@@ -206,9 +241,10 @@ describe('channel action notices (send, reaction, vote)', () => {
 
     const channelScreen = readFileSync(fileURLToPath(new URL('../../app/channel/[id].tsx', import.meta.url)), 'utf8');
     const messages = readFileSync(fileURLToPath(new URL('../../app/messages.tsx', import.meta.url)), 'utf8');
-    expect(channelScreen).toContain("channelActionNotice(copy, 'send')");
-    expect(channelScreen).toContain('{sendError ? <Notice>{catalogLabel(sendError)}</Notice> : null}');
-    expect(channelScreen).toContain('{actionNotice ? <Notice>{actionNotice}</Notice> : null}');
+    expect(channelScreen).toContain("setSendError(channelActionNotice(copy, closedNow ? 'closed' : lost ? (wentKeyless.current ? 'unconfirmedCheck' : 'unconfirmed') : 'send'))");
+    expect(channelScreen).toContain('>{catalogLabel(sendLine)}</Notice>');
+    expect(channelScreen).toContain('<ActionsWithDock reveal={composerReveal} notice={composerNotice}>');
+    expect(channelScreen).toContain('{actionNotice ? <Notice key={actionAttempt}>{actionNotice}</Notice> : null}');
     expect(channelScreen).not.toContain('Your message could not be sent securely. Try again.');
     expect(messages).not.toContain('channelActionNotice');
     expect(messages).not.toContain('sendDiagnosis');
@@ -220,9 +256,11 @@ describe('channel action notices (send, reaction, vote)', () => {
     const channelScreen = readFileSync(fileURLToPath(new URL('../../app/channel/[id].tsx', import.meta.url)), 'utf8');
     // The notice renders at the end of the channel's scroll content, and
     // anchorCurrentMessages fires once per channel, so the screen has to scroll
-    // the new notice into view and announce it where the live region does not.
+    // the new notice into view; each new fault remounts the Notice, which
+    // speaks it once on iOS and Android (#10918).
     expect(channelScreen).toContain('channelScrollRef.current?.scrollToEnd({ animated: true })');
-    expect(channelScreen).toContain('announceForAccessibility(channelActionNotice(copy, op))');
+    expect(channelScreen).toContain('setActionAttempt((value) => value + 1);');
+    expect(channelScreen).not.toContain('announceForAccessibility(channelActionNotice(copy, op))');
     expect(channelScreen).toContain('announcedActionFault');
   });
 
@@ -234,5 +272,23 @@ describe('channel action notices (send, reaction, vote)', () => {
     expect(channelScreen).not.toMatch(/liveChannelStore\.actionDiagnosis\(\)/);
     expect(channelScreen).not.toMatch(/clearActionFailure/);
     expect(channelScreen).toContain('const actionNotice = actionDiagnosis && (actionDiagnosis.op === \'reaction\' || actionDiagnosis.op === \'vote\')');
+  });
+});
+
+// Record #12808: a member waiting on the steward and a staff-only channel are
+// flagged on the row model, so the inbox can draw them apart from ordinary rows.
+describe('inbox row status flags', () => {
+  it('flags an awaiting-reply conversation and a staff-only channel', () => {
+    const rows = buildMessageInbox(
+      [{ id: 'c1', title: 'Naomi Brooks', latestMessage: 'Can we talk?', initials: 'NB', unreadCount: 0, updatedAt: '2026-12-07T15:00:00Z', awaitingReply: true } as never,
+        { id: 'c2', title: 'Kim Yeboah', latestMessage: 'Thanks', initials: 'KY', unreadCount: 0, updatedAt: '2026-12-06T15:00:00Z' } as never],
+      [{ id: 'ch1', name: 'Step 2 tracker', topic: 'Tracker', locked: true, messages: [], unread: 0 } as never,
+        { id: 'ch2', name: 'Campaign news', topic: 'News', locked: false, messages: [], unread: 0 } as never],
+    );
+    const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+    expect(byId.c1?.awaitingReply).toBe(true);
+    expect(byId.c2?.awaitingReply).toBeUndefined();
+    expect(byId.ch1?.staffOnly).toBe(true);
+    expect(byId.ch2?.staffOnly).toBeUndefined();
   });
 });

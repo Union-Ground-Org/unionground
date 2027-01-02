@@ -1,6 +1,8 @@
 import type { ExactSessionIdentity } from '../services/sessionResume';
 import { accessTokensShareSessionLineage } from './sessionLineage';
 
+export type AuthenticatedSessionGuard = (() => boolean) & { accountChanged?: () => boolean };
+
 /** A ref whose ownership changes only when its authenticated login changes. */
 export function createAccountSessionIdentity() {
   let current: ExactSessionIdentity | null = null;

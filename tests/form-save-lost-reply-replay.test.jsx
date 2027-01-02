@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { FormsView } from "../src/views/FormsView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { endFormDraftSession, memberDraftSaves, replayFormDraft } from "../src/lib/formDraftSessions.js";
-import { createMemoryStore, enqueueWrite, pendingCount, replayQueue } from "../src/lib/outbox.js";
+import { createMemoryStore, deleteQueuedEntryIf, enqueueWrite, pendingCount, replayQueue } from "../src/lib/outbox.js";
 
 const deferred = () => { let settle; const promise = new Promise((resolve) => { settle = resolve; }); return { promise, settle }; };
 const elsewhere = () => Object.assign(new Error("form changed elsewhere"), { code: "PT409", details: "form_saved_elsewhere" });
@@ -97,13 +97,19 @@ const database = (summary, revision = 1) => {
 const row = (db) => ({ id: "form-1", templateKey: "grievance", status: "draft", step: 0, answers: db.answers, revision: db.revision, cosigners: [] });
 
 // App's handleSaveDraft: the save is sent; when the network fails it is
-// queued in the outbox and the editor is told nothing was confirmed.
+// queued in the outbox and the editor is told nothing was confirmed. A
+// refusal the editor may still recover carries its held notice
+// (publishHeldRefusal), recorded in db.heldReleased when released.
 const appSave = (db, store) => async (fields) => {
   try {
     return await db.save(fields);
   } catch (error) {
+    if (fields.refusalMayRecover === true && error?.details === "form_saved_elsewhere") {
+      error.publishHeldRefusal = async () => { (db.heldReleased ??= []).push(fields.answers); };
+      throw error;
+    }
     if (!(error instanceof TypeError)) throw error;
-    await enqueueWrite(store, "member-1", { kind: "formDraft", key: fields.templateKey, args: { fields: { ...fields, onFormId: undefined, verify: undefined } } });
+    await enqueueWrite(store, "member-1", { kind: "formDraft", key: fields.templateKey, args: { fields: { ...fields, onFormId: undefined, verify: undefined, refusalMayRecover: undefined } } });
     return null;
   }
 };
@@ -114,6 +120,9 @@ const executors = (db) => ({
 const formsView = (db, store, forms) => (
   <LanguageProvider lang="en">
     <FormsView data={{ member: { id: "member-1", initials: "MV" }, forms }} onSaveDraft={appSave(db, store)}
+      onReadStoredDraft={() => db.read()}
+      onForgetQueuedDraft={(templateKey, matches, memberId) => deleteQueuedEntryIf(store, `${memberId}|formDraft|${templateKey}`,
+        (entry) => entry.kind === "formDraft" && matches(entry.args?.fields))}
       onSubmit={() => {}} onInviteCosigner={() => {}} onRespondCosign={() => {}} onWithdrawCosign={() => {}} />
   </LanguageProvider>
 );
@@ -125,7 +134,7 @@ const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }))
 const back = () => fireEvent.click(screen.getByRole("button", { name: "Back" }));
 const refused = () => screen.queryByText(/changed somewhere else/);
 
-// #9403 round 1 (item 8): this file's model reads a row as the database
+// #9403: this file's model reads a row as the database
 // stores it (tests/form-draft-row-shape.test.js pins the same facts against the
 // migrations): an ordinary or unit save leaves organization_id null, and
 // settings_scope is {} until the unit trigger stamps {chapterId, unitId,
@@ -184,6 +193,167 @@ describe("#8935: a form save that committed but lost its reply", () => {
     const pass2 = app.slice(app.indexOf("const result = await replayQueue(outboxStoreRef.current, userId, outboxExecutors"));
     const branch = pass2.slice(0, pass2.indexOf("const passNotice = replayNotice(result);"));
     expect(branch).toMatch(/result\.failed\.some\(\(failure\) => failure\.kind === "formDraft"\)\)\s*\{[\s\S]*?refreshRef\.current\(activeSession, memberMutationResources\("saveFormDraft"\)\)/);
+  });
+});
+
+// Tooling ledger 665: B committed but its reply was lost, so B is queued and
+// the lane still names revision 1. Before the outbox replays B, the same
+// editor saves again (Back saves the step; then the member types C). On Main
+// that save goes out on revision 1, is refused as saved elsewhere, and the
+// editor shows the stored answers in place of what was typed after them. The
+// lane now reads the form, finds exactly its queued B at revision 2, and sends
+// the refused save once more on it; C is then stored on it, and the replay of
+// B counts as committed and writes nothing over C.
+describe("ledger 665: the editor's next save after its own save lost its reply", () => {
+  const loseB = async (db, store) => {
+    editor(db, store);
+    fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
+    db.loseReply = true;
+    type("B");
+    next();
+    await waitFor(async () => expect(await pendingCount(store, "member-1")).toBe(1));
+    await settled();
+    expect(db).toMatchObject({ answers: { summary: "B" }, revision: 2 });
+  };
+
+  it("is stored on the queued save's revision, so the newest keystrokes are kept, and the queued entry then goes without an error", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    await loseB(db, store);
+
+    back();
+    type("C");
+    next();
+    await waitFor(() => expect(db.answers).toEqual({ summary: "C" }));
+    await settled();
+    expect(refused()).toBeNull();
+    expect(db.sent.filter((fields) => fields.answers.summary === "C").map((fields) => fields.baseRevision)).toEqual([2]);
+    expect(lane().confirmed).toMatchObject({ answers: { summary: "C" }, revision: 3 });
+    // The queued B left the outbox before C was sent, and
+    // the refusal of C's first try was never shown.
+    expect(await pendingCount(store, "member-1")).toBe(0);
+    expect(lane().confirmedEntries.size).toBe(0);
+    expect(db.heldReleased ?? []).toEqual([]);
+
+    expect(await replayQueue(store, "member-1", executors(db))).toMatchObject({ replayed: 0, failed: [] });
+    expect(db).toMatchObject({ answers: { summary: "C" }, revision: 3 });
+
+    back();
+    type("D");
+    next();
+    await waitFor(() => expect(db.answers).toEqual({ summary: "D" }));
+    expect(refused()).toBeNull();
+  });
+
+  it("releases the held refusal when the save is superseded during queued-entry removal", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    await loseB(db, store);
+    const remove = store.deleteEntryIf.bind(store);
+    store.deleteEntryIf = async (...args) => {
+      const removed = await remove(...args);
+      lane().withdrawnThrough = lane().version;
+      return removed;
+    };
+    back();
+    await settled();
+    expect(db.heldReleased).toEqual([{ summary: "B" }]);
+    expect(await pendingCount(store, "member-1")).toBe(0);
+    expect(db.sent.filter((fields) => fields.baseRevision > 1)).toEqual([]);
+  });
+
+  it("keeps the refusal when another device saved after the queued save, and resends nothing", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    await loseB(db, store);
+    db.otherDevice("X");
+
+    back();
+    await waitFor(() => expect(refused()).not.toBeNull());
+    await settled();
+    expect(db.answers).toEqual({ summary: "X" });
+    expect(db.sent.filter((fields) => fields.baseRevision !== 1)).toEqual([]);
+    // The held refusal is shown once, and B stays queued.
+    expect(db.heldReleased).toEqual([{ summary: "B" }]);
+    expect(await pendingCount(store, "member-1")).toBe(1);
+  });
+
+  it("keeps the refusal when the stored form cannot be read", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    await loseB(db, store);
+    db.read = async () => { throw new TypeError("Failed to fetch"); };
+
+    back();
+    await waitFor(() => expect(refused()).not.toBeNull());
+    await settled();
+    expect(db).toMatchObject({ answers: { summary: "B" }, revision: 2 });
+    expect(db.sent.filter((fields) => fields.baseRevision !== 1)).toEqual([]);
+  });
+
+  // The confirmation lived only in this tab's lane, so a
+  // reload (or another tab) replaying B met the stored C and reported B failed.
+  it("never replays the confirmed B after a reload, so no failure is reported for it", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    await loseB(db, store);
+    back();
+    type("C");
+    next();
+    await waitFor(() => expect(db.answers).toEqual({ summary: "C" }));
+    await settled();
+
+    endFormDraftSession();
+    expect(await replayQueue(store, "member-1", executors(db))).toMatchObject({ replayed: 0, failed: [] });
+    expect(db).toMatchObject({ answers: { summary: "C" }, revision: 3 });
+  });
+
+  it("leaves a different entry queued under the template alone", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    await loseB(db, store);
+    // Another tab coalesced its own save D over B before this editor's next save.
+    await enqueueWrite(store, "member-1", { kind: "formDraft", key: "grievance", args: { fields: { templateKey: "grievance", formId: "form-1", answers: { summary: "D" }, step: 0, baseRevision: 1 } } });
+    back();
+    await waitFor(() => expect(db.sent.filter((fields) => fields.baseRevision === 2)).toHaveLength(1));
+    await settled();
+    expect((await store.listEntries("member-1")).map((entry) => entry.args.fields.answers)).toEqual([{ summary: "D" }]);
+  });
+});
+
+// Tooling ledger 718: a replay that moves the queuing editor's lane is that
+// editor's own confirmed save. A list row read before it, naming the replay's
+// revision but still carrying the older answers, must not put them back when
+// the form is opened again (pendingDraftFor reconciles only when the lane has
+// not saved since it loaded).
+describe("ledger 718: a replay that moved the queuing editor's lane", () => {
+  it("keeps the replayed answers when the form is reopened from a stale row at the same revision", async () => {
+    endFormDraftSession();
+    const db = database("A");
+    const store = createMemoryStore();
+    const view = editor(db, store);
+    fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
+    db.loseReply = true;
+    type("B");
+    next();
+    await waitFor(async () => expect(await pendingCount(store, "member-1")).toBe(1));
+    await settled();
+    expect(await replayQueue(store, "member-1", executors(db))).toMatchObject({ replayed: 1, failed: [] });
+    expect(db).toMatchObject({ answers: { summary: "B" }, revision: 2 });
+    fireEvent.click(screen.getAllByRole("button", { name: /Close form/ })[0]);
+    view.rerender(formsView(db, store, [{ ...row(db), answers: { summary: "A" } }]));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume draft" }));
+    expect(await screen.findByLabelText(/Issue summary/)).toHaveValue("B");
+    type("B2");
+    next();
+    await waitFor(() => expect(db.answers).toEqual({ summary: "B2" }));
+    expect(refused()).toBeNull();
   });
 });
 
@@ -269,7 +439,7 @@ describe("#8938: an outbox replay is ordered with the editor's saves of the same
   });
 });
 
-// Advisory read R-8935 (P1 on 88b4c94a): a lane the replay makes knows no
+// #8935: a lane the replay makes knows no
 // answers. Tab B saw revision 2 and queued X on it; this tab's list is older
 // (A at revision 1) and the shared outbox replays X here. Whether the editor
 // opens from that row while the replay is on its way, or was already open on
@@ -318,7 +488,7 @@ describe("an editor on an older row never writes over a replayed write", () => {
   });
 });
 
-// Delta read R-8935D (P1-b): the #8938 order where the replay finishes before
+// #8935: the #8938 order where the replay finishes before
 // the member types. The editor is open on the entry's own base with no lane
 // yet; the replay's write is kept by the lane it made, and the editor's first
 // save, which binds that lane to revision 1, applies it: C names revision 2.
@@ -477,7 +647,7 @@ describe("an editor already open when a replay lands under it", () => {
   }
 });
 
-// R-8935D (P1-a): the sealed (FMLA) twin. A sealed save names the data version
+// #8935: the sealed (FMLA) twin. A sealed save names the data version
 // of the envelope it was built on; the server refuses any other. A lane the
 // replay made has loaded no version, so in both orders (the editor already
 // open, or opened after the replay) the editor's save names the version that
@@ -567,6 +737,47 @@ describe("a sealed form replayed under an editor that did not queue it", () => {
     expect(db.answers.reason).toBe("X");
   });
 
+  // Tooling ledger 1099 (the sealed half of ledger 718): an FMLA save that
+  // failed offline is queued by its own editor and replayed while that editor
+  // is still the only one open, so the replay moves the editor's lane to the
+  // new data version. Reopened from a list row read before the replay (the
+  // replay's version, the older text), the editor shows the replayed text,
+  // and its next save names the replay's version and is stored.
+  it("the queuing editor's own replay: reopened from a stale row at the replay's version, it keeps the replayed text", async () => {
+    endFormDraftSession();
+    const db = sealedServer("Original reason", "v1");
+    const store = createMemoryStore();
+    let offline = true;
+    const onSaveDraft = async (fields) => {
+      if (offline) {
+        offline = false;
+        await enqueueWrite(store, "member-1", { kind: "formDraft", key: fields.templateKey, args: { fields: { ...fields, onFormId: undefined, verify: undefined } } });
+        return null;
+      }
+      return db.save(fields);
+    };
+    const view = (row) => (
+      <LanguageProvider lang="en">
+        <FormsView data={{ member: { id: "member-1", initials: "MV" }, forms: [row] }}
+          focus={{ templateKey: "fmla_self", formId: "open-fmla" }} onSaveDraft={onSaveDraft}
+          onSubmit={() => {}} onInviteCosigner={() => {}} onRespondCosign={() => {}} onWithdrawCosign={() => {}} />
+      </LanguageProvider>
+    );
+    const first = render(view(sealedRow("v1")));
+    fireEvent.change(screen.getByDisplayValue("Original reason"), { target: { value: "Typed offline" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(async () => expect(await pendingCount(store, "member-1")).toBe(1));
+    await waitFor(() => expect(memberDraftSaves.get("member:member-1")?.get("fmla_self")?.tail ?? null).toBeNull());
+    expect(await replay(store, db)).toMatchObject({ replayed: 1, failed: [] });
+    expect(db).toMatchObject({ dataVersion: "w1", answers: { reason: "Typed offline" } });
+    first.unmount();
+    render(view({ ...sealedRow("w1"), answers: { reason: "Original reason", condition_type: "continuous" } }));
+    // The editor reopens on the step the saved draft reached; the reason is on the first.
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    expect(await screen.findByDisplayValue("Typed offline")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Original reason")).toBeNull();
+  });
+
   for (const order of ["already open", "opened after the replay"]) {
     it(`${order}, on an older version: the save names that version and is refused, never written over X`, async () => {
       endFormDraftSession();
@@ -602,11 +813,11 @@ describe("a sealed form replayed under an editor that did not queue it", () => {
 });
 
 // A new form a replay created (its reply, or its lost reply). A replay makes
-// no lane (R-9392D). Until Your forms is read again the list has no row for
+// no lane (#9392). Until Your forms is read again the list has no row for
 // the form, so an editor opened from that old empty list opened a blank new
 // form; its save named no form at revision 0 and was refused against B, and
-// the stored B then replaced what the person had typed (a review note,
-// the gate's P1 at stage 467 on #9392: the new edit is lost). The replay now
+// the stored B then replaced what the person had typed: the new
+// edit was lost. The replay now
 // remembers the form it wrote, and that editor opens on it: B at revision 1,
 // as the list read after the replay shows it, so the next edit is stored on
 // top of B. (This case expected the blank editor and the refusal.)
@@ -690,7 +901,7 @@ describe("a new form a replay created", () => {
     expect(refused()).toBeNull();
   });
 
-  // #9457 round 1 (r1s1, r2s1): the replay note must not outlive the form it
+  // #9457: the replay note must not outlive the form it
   // names. This model gives every new form its own id, so the deleted form
   // (form-old) and the draft that replaces it (form-new) differ. One open
   // draft per member and template, as save_member_form_draft keeps it.
@@ -758,7 +969,7 @@ describe("a new form a replay created", () => {
     expect(db).toMatchObject({ id: "form-new", revision: 2 });
   });
 
-  // #9457 final (r3s1): another device deleted the remembered form and already
+  // #9457 final: another device deleted the remembered form and already
   // made the replacement before this editor's first save. The existence check
   // finds the remembered form gone, the editor stops naming it, its unnamed
   // save is refused against the replacement, and recovery (App re-reads Your
@@ -822,6 +1033,31 @@ describe("a new form a replay created", () => {
     expect(screen.getByLabelText(/Issue summary/)).toHaveValue("B");
     await new Promise((resolve) => { setTimeout(resolve, 20); });
     expect(asked).toEqual([]);
+  });
+
+  // Ledger 706 (a): the panel stayed off for the whole sitting, even once the
+  // list proved the form. It is offered as soon as the list shows it.
+  it("offers draft sharing for a remembered form once a list shows it", async () => {
+    endFormDraftSession();
+    const db = separateForms();
+    const store = await replayInto(db);
+    const asked = [];
+    const sharingApi = { sharing: async (formId) => { asked.push(formId); return []; }, share: async () => null };
+    const shown = staleView(db, store, { draftSharingApi: sharingApi });
+    openNewForm();
+    expect(screen.getByLabelText(/Issue summary/)).toHaveValue("B");
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(asked).toEqual([]);
+    const row = { id: db.id, templateKey: "grievance", status: "draft", step: 0, answers: { ...db.answers }, revision: db.revision, cosigners: [] };
+    shown.rerender(
+      <LanguageProvider lang="en">
+        <FormsView data={{ member: { id: "member-1", initials: "MV" }, forms: [row] }} onSaveDraft={appSave(db, store)} draftSharingApi={sharingApi}
+          onCheckDraft={async (formId) => formId === db.id && db.status !== null}
+          onSubmit={() => {}} onInviteCosigner={() => {}} onRespondCosign={() => {}} onWithdrawCosign={() => {}} />
+      </LanguageProvider>,
+    );
+    await waitFor(() => expect(asked).toContain(db.id));
+    expect(screen.getByLabelText(/Issue summary/)).toHaveValue("B");
   });
 
   it("never reopens a remembered form that was closed elsewhere: the next editor of the template opens blank", async () => {
@@ -910,7 +1146,7 @@ describe("a new form a replay created", () => {
 // Entries queued by the previous website build carry no revision and no
 // editor token: an existing form names its base answers, a new form {} and no
 // form. They replay through save_form_draft, which answers with the form id
-// only, and move no lane (R-9392D, the r1s1 ground): an editor that never
+// only, and move no lane (R-9392D): an editor that never
 // showed B is refused at its next save and shown B. Main moves that base with
 // no condition (confirmReplayedFormDraft), the silent-overwrite class, so this
 // is safer than Main. The reopened editor (laneBefore) is a review note,
@@ -961,7 +1197,7 @@ describe("an entry queued by the previous build", () => {
   });
 });
 
-// #9392 round 1 (r2s2): a lost reply is recognised only from the draft the
+// #9392: a lost reply is recognised only from the draft the
 // entry was for. A unit-A new form refused as saved elsewhere, with a unit-B
 // draft of the same answers stored, stays a refusal: it is reported, not
 // counted as written.
@@ -983,7 +1219,7 @@ describe("a unit entry's lost reply", () => {
   });
 });
 
-// #9403 round 1 (r2s1): record 8935 line 1 for a unit form. The editor saves
+// #9403: record 8935 line 1 for a unit form. The editor saves
 // with its unit (FormsView adds unitId, actorId, chapterId and organizationId
 // to a unit save); the save commits and its reply is lost. The stored row has
 // organization_id null, as the database leaves it on a unit save, and the
@@ -1173,7 +1409,7 @@ describe("the editor token on the real lane and outbox", () => {
     });
   }
 
-  // The final on #9392 (r4s1): the first attempt fails offline (the entry is
+  // The final on #9392: the first attempt fails offline (the entry is
   // kept) while an editor opens on A; the retry writes B and moves nothing, so
   // that editor's step-only save is refused and B kept.
   it("moves nothing on a retry after a failed attempt during which an editor opened", async () => {
@@ -1196,7 +1432,7 @@ describe("the editor token on the real lane and outbox", () => {
     expect(db.answers).toEqual({ summary: "B" });
   });
 
-  // The final on #9392 (r3s1): a replay of a unit-A new form makes no lane, so
+  // The final on #9392: a replay of a unit-A new form makes no lane, so
   // an editor opened afterwards (another unit, the old empty list) inherits no
   // unit-A answers: it opens blank and its save is refused.
   it("makes no lane for another unit's editor to inherit after a unit's new form replays", async () => {
@@ -1235,7 +1471,7 @@ describe("the editor token on the real lane and outbox", () => {
   });
 });
 
-// #9403 final (r4s1) and THE CLASS from what the client sends. Each row drives
+// #9403 final and THE CLASS from what the client sends. Each row drives
 // FormsView's real argument builder: the legacy workflow passes the editor's
 // save through as it is (FormsView.jsx line 620, no unit fields); the unit
 // workflow wraps it with the form's pinned unit or the chosen one, the actor,
@@ -1263,8 +1499,12 @@ describe("a lost reply through the editor's real save arguments, on every save p
           onSubmit={() => {}} onInviteCosigner={() => {}} onRespondCosign={() => {}} onWithdrawCosign={() => {}} />
       </LanguageProvider>,
     );
-    if (existing) fireEvent.click(await screen.findByRole("button", { name: "Resume draft" }));
-    else fireEvent.click((await screen.findAllByRole("button", { name: /Workplace issue report/ }))[0]);
+    if (existing) {
+      const resume = await screen.findByRole("button", { name: "Resume draft" });
+      // An unstamped draft is listed while the unit context is still loading.
+      await waitFor(() => expect(resume).not.toHaveAttribute("aria-disabled", "true"));
+      fireEvent.click(resume);
+    } else fireEvent.click((await screen.findAllByRole("button", { name: /Workplace issue report/ }))[0]);
     db.loseReply = true;
     type("B");
     next();
@@ -1291,10 +1531,10 @@ describe("a lost reply through the editor's real save arguments, on every save p
     await nextEditIsStored(db);
   });
 
-  // r4s1 exactly as the pass wrote it: form-1 carries {chapter-1, unit-a},
+  // Exactly as the pass wrote it: form-1 carries {chapter-1, unit-a},
   // settings are held, the legacy workflow saves B at revision 1 and the reply
   // is lost; the server keeps the stamp. The entry names form-1 and no unit.
-  it("legacy workflow, settings held, a form already stamped with a unit (r4s1): recognised against its kept stamp", async () => {
+  it("legacy workflow, settings held, a form already stamped with a unit: recognised against its kept stamp", async () => {
     const { db, entry, pass } = await lostReplyThroughEditor({ api: legacyApi(), released: false, stamp: { chapterId: "chapter-1", unitId: "unit-a", unitName: "Unit A" } });
     expect(entry).toMatchObject({ formId: "form-1", baseRevision: 1 });
     expect(entry.unitId).toBeUndefined();
@@ -1337,27 +1577,25 @@ describe("a lost reply through the editor's real save arguments, on every save p
   // Settings held after a unit-workflow save whose reply was lost: the replay
   // is a unit save, and save_unit_member_form_draft refuses it (42501, unit
   // membership changed: resolve_settings_unit refuses a named unit while held,
-  // 20261113124000 lines 216 to 219) before any revision is compared, so it
-  // never reaches the lost-reply read. The entry is reported, nothing is
-  // recovered, the committed B stays stored, the lane is unchanged, and the
-  // editor's next unit save is refused the same way. Equal on Main.
-  // (This case expected a recovery the database cannot produce:
-  // #9408.)
-  it("settings held between the queueing and the replay, unit workflow: the unit save is refused and reported, B kept (ledger 672)", async () => {
+  // 20261113124000 lines 216 to 219) before any revision is compared. Tooling
+  // ledger 672: that refusal now leads to the same lost-reply read as
+  // form_saved_elsewhere, and the stored draft is the entry's own unit draft
+  // with its answers, so the replay counts as committed at the stored
+  // revision and moves the lane there. The editor's next unit save is still
+  // refused while settings are held, now on the stored revision, and nothing
+  // is written.
+  it("settings held between the queueing and the replay, unit workflow: recognised from the stored draft (ledger 672)", async () => {
     const { db, entry, pass } = await lostReplyThroughEditor({ api: unitApi("unit-a"), released: true, releasedAtReplay: false });
     expect(entry).toMatchObject({ unitId: "unit-a", chapterId: "chapter-1" });
     expect(db.scope).toMatchObject({ unitId: "unit-a" });
-    expect(pass.replayed).toBe(0);
-    expect(pass.failed).toEqual([expect.objectContaining({ kind: "formDraft", message: expect.stringMatching(/unit membership changed/) })]);
+    expect(pass).toMatchObject({ replayed: 1, failed: [] });
     expect(db).toMatchObject({ answers: { summary: "B" }, revision: 2 });
-    expect(lane().confirmed).toMatchObject({ revision: 1 });
-    // The editor's next save (the step back, still a unit save naming unit-a
-    // on revision 1) is refused the same way, and nothing is written.
+    expect(lane().confirmed).toMatchObject({ revision: 2 });
     const sent = db.sent.length;
     back();
     await waitFor(() => expect(db.sent.length).toBeGreaterThan(sent));
     await settled();
-    expect(db.sent.slice(sent)).toEqual([expect.objectContaining({ answers: { summary: "B" }, unitId: "unit-a", baseRevision: 1 })]);
+    expect(db.sent.slice(sent)).toEqual([expect.objectContaining({ answers: { summary: "B" }, unitId: "unit-a", baseRevision: 2 })]);
     expect(db).toMatchObject({ answers: { summary: "B" }, revision: 2 });
   });
 
@@ -1379,7 +1617,7 @@ describe("a lost reply through the editor's real save arguments, on every save p
   // server, released by the time of the save, stamps that sole unit; the entry
   // names no form and no unit, so the strict rule does not recognise it: the
   // entry is reported as refused and Your forms is read again. Recognising it
-  // would reopen #9392 r2s2 (an unnamed entry confirmed by another unit's
+  // would reopen #9392 (an unnamed entry confirmed by another unit's
   // same-answers draft). Main recognises no lost reply at all.
   it("does not recognise a new form's lost reply from a page left on the chapter workflow across the release, for a member in one unit (ledger 671)", async () => {
     const { db, entry, pass } = await lostReplyThroughEditor({ api: legacyApi(), released: true, existing: false, soleUnit: "unit-a" });
@@ -1391,7 +1629,7 @@ describe("a lost reply through the editor's real save arguments, on every save p
     expect(db.answers).toEqual({ summary: "B" });
   });
 
-  // r2s2 of #9392 stays closed on the client's own arguments: a legacy entry
+  // Of #9392 stays closed on the client's own arguments: a legacy entry
   // that names no form is never confirmed by a draft another unit stamped.
   it("never recognises a legacy new form's entry from a draft stamped with a unit", async () => {
     const { pass } = await lostReplyThroughEditor({ api: legacyApi(), released: false, existing: false });
@@ -1408,7 +1646,7 @@ describe("a lost reply through the editor's real save arguments, on every save p
   // opens only in an editor that saves where it was saved (the same unit,
   // chapter and organization). Another unit's editor, or a page on the
   // chapter workflow, still opens a blank form and inherits none of its
-  // answers (the final on #9392, r3s1); that save is refused as on Main.
+  // answers (#9392); that save is refused as on Main.
   describe("a unit's new form a replay wrote, opened from the old empty list (ledger 653)", () => {
     const unitNewForm = { templateKey: "grievance", answers: { summary: "Unit A's answers" }, step: 0, baseRevision: 0,
       unitId: "unit-a", actorId: "member-1", chapterId: "chapter-1", organizationId: "org-1" };

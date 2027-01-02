@@ -1,5 +1,5 @@
 import { crossChapterPeersCatalogueSpanish } from "./locales/es/namespaces/crossChapterPeers.js";
-// REQ-UG-PEER-ROLE-CONTACT-ACROSS-CHAPTERS-20261109 (#7666): the
+// The
 // cross-chapter contact dialog in Messages, its refusals and the organization
 // setting that chooses which access levels get it. The access level names
 // themselves are the shared `access.role.*` and `settings.leadership*` keys.
@@ -13,6 +13,7 @@ export const crossChapterPeersCatalogue = {
     "crossChapter.retry": "Try again",
     "crossChapter.empty": "Nobody in another campaign can be reached right now.",
     "crossChapter.pick": "Choose who to write to",
+    "crossChapter.pickFirst": "Choose at least one person to write to.",
     "crossChapter.limit": "Up to {count} people at a time.",
     "crossChapter.selectAll": "Everyone shown ({count})",
     "crossChapter.search": "Find by name or campaign",
@@ -29,17 +30,21 @@ export const crossChapterPeersCatalogue = {
     "crossChapter.sending": "Sending…",
     "crossChapter.sentOne": "Sent. The conversation is in your messages.",
     "crossChapter.sentMany": "Sent to {count} people, each in their own conversation in your messages.",
+    "crossChapter.addedStay": "Only the people you added are still chosen. Your words stay for them.",
+    "crossChapter.alreadySent": "This message already went to: {names}.",
     "crossChapter.open": "Open the conversation",
-    "crossChapter.sendFailed": "The message was not sent. Try again.",
+    "crossChapter.sendFailed": "We could not confirm that the message was sent. Check your messages before sending again.",
+    "crossChapter.sendRejected": "The message was not sent.",
     "crossChapter.mute": "Mute new messages from other campaigns",
     "crossChapter.muteHelp": "While muted, you are not listed for the other campaigns and nobody there can start a new conversation with you this way. Conversations you already have stay open.",
-    "crossChapter.muteFailed": "The mute could not be changed. Try again.",
+    "crossChapter.muteFailed": "We could not confirm the mute change. Close and reopen Other campaigns to check your setting.",
     "rpcError.cross_chapter_peer_unavailable": "Nothing was sent: at least one person can no longer be reached from your campaign. Load the list again and choose again.",
     "rpcError.cross_chapter_recipients": "Choose between 1 and 20 different people.",
     "rpcError.cross_chapter_contact_limit": "You have started the most new conversations with other campaigns allowed in 24 hours. Try tomorrow, or continue a conversation you already have.",
+    "rpcError.cross_chapter_operation_mismatch": "This retry no longer matches the earlier send. Check your messages before trying again.",
     "settings.def.features.messaging.cross_chapter_peer_roles.label": "Cross-campaign contact",
-    "settings.def.features.messaging.cross_chapter_peer_roles.description": "Which access levels can write privately to the people with the same access level in the organization's other campaigns. Campaign lead is on by default; committee member is off until you add it.",
-    "settings.def.features.messaging.cross_chapter_peer_roles.option.vp": "Campaign lead",
+    "settings.def.features.messaging.cross_chapter_peer_roles.description": "Which access levels can write privately to the people with the same access level in the organization's other campaigns. Campaign chair is on by default; committee member is off until you add it.",
+    "settings.def.features.messaging.cross_chapter_peer_roles.option.vp": "Campaign chair",
     "settings.def.features.messaging.cross_chapter_peer_roles.option.steward": "Committee member",
   },
   get es() { return crossChapterPeersCatalogueSpanish; },

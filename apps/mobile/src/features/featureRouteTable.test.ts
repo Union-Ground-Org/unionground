@@ -41,6 +41,7 @@ vi.mock('../lib/featureCatalog', async (original) => ({ ...await original<object
 vi.mock('../services/analyticsPreference', () => stub({ useProductAnalyticsEnabled: () => false, gatePageViewRecorder: () => () => undefined }));
 vi.mock('../lib/useFeaturePageView', () => stub({ useFeaturePageView: () => undefined }));
 vi.mock('./forms/keptFormEditor', () => stub({ useKeptFormEditor: () => ({ read: () => null, write: () => undefined }) }));
+vi.mock('../lib/keptDrafts', async (original) => ({ ...await original<object>(), useKeptDrafts: () => null }));
 // This calls the route table outside a renderer, with no pending notice.
 vi.mock('./noticePendingSend', async original => ({ ...(await original() as typeof import('./noticePendingSend')), usePendingNoticeSend: () => null }));
 vi.mock('../services/supabase', () => stub());
@@ -62,6 +63,7 @@ vi.mock('./LiveAppointmentsFeature', () => stub());
 vi.mock('./LiveLivedInScreens', () => stub());
 vi.mock('./MemberSupportScreen', () => stub());
 vi.mock('./ChapterMembershipsScreen', () => stub());
+vi.mock('./OrganizationGroupsScreen', () => stub());
 vi.mock('./OrgStructureScreen', () => stub());
 vi.mock('./mi1/PayToolsScreen', () => stub());
 vi.mock('./mi1/Mi1FeatureScreen', () => stub());
@@ -95,7 +97,15 @@ const FROZEN_GENERIC_ONLY: readonly string[] = [];
 const GENERIC_ONLY: Partial<Record<FeatureKey, string>> = {};
 
 function screenFor(key: string): string {
-  const element: { type: unknown } | null = FeatureScreen({ featureKey: key as FeatureKey });
+  let element: { type: unknown; props?: { children?: unknown } } | null = FeatureScreen({ featureKey: key as FeatureKey });
+  // #15131: Dues and Chapter memberships come inside the kept-drafts provider.
+  // Here the live screens sit one step behind the preview's own table.
+  while (element && typeof element.type === 'function' && element.type.name === 'LiveFeatureScreen') {
+    element = (element.type as (props: unknown) => typeof element)(element.props);
+  }
+  while (element && typeof element.type === 'object' && element.props?.children && typeof element.props.children === 'object') {
+    element = element.props.children as { type: unknown; props?: { children?: unknown } };
+  }
   if (!element) return 'nothing';
   return typeof element.type === 'string' ? element.type : (element.type as { name: string }).name;
 }
@@ -116,7 +126,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 const pushedKeys = [...new Set(['src', 'app'].flatMap((dir) => sourceFiles(join(mobileRoot, dir)))
-  .flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/['"`]\/feature\/([a-z0-9-]+)/g)].flatMap((match) => (match[1] ? [match[1]] : []))))].sort();
+  .flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/['"`]\/feature\/([a-z0-9_-]+)/g)].flatMap((match) => (match[1] ? [match[1]] : []))))].sort();
 
 const roles: LiveStaffRole[] = ['steward', 'coordinator', 'advisor', 'admin', 'vp'];
 const staffHrefs = roles.flatMap((role) => [
@@ -158,7 +168,7 @@ describe('every phone address opens a screen of its own (route table executed)',
   });
 
   it('reaches a real screen from every staff desk row and desk number', () => {
-    const featureKeys = staffHrefs.map(featureKeyOf).filter((key): key is string => key !== null);
+    const featureKeys = staffHrefs.map(featureKeyOf).flatMap((key) => (key === null ? [] : [key]));
     expect(featureKeys.filter((key) => !isFeatureKey(key))).toEqual([]);
     expect(unbuiltAddresses(featureKeys, GENERIC_ONLY)).toEqual([]);
     expect(staffHrefs.filter((href) => featureKeyOf(href) === null && appRouteFromRouterPath(href) === null)).toEqual([]);

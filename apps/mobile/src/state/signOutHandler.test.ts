@@ -2,10 +2,11 @@ import { stubSessionWriter } from '../testing/stubSessionWriter';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as failure from '../services/signOutFailure';
 import { prepareMySignOut } from '../services/sessionSignOut';
+import { SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS, startSignOutLimit } from '../services/signOutLimit';
 
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));
 import { createAccountLocalTeardown, ACCOUNT_CLEANUP_MESSAGE } from '../services/accountLocalTeardown';
@@ -26,11 +27,11 @@ import { createResumeRefreshProvenance, createSignInCompletion } from '../lib/si
 // No React renderer is installed; extracting the callback avoids duplicating its
 // ordering, catch blocks, state writes, or failure-copy decisions in a harness.
 const provider = readFileSync(new URL('./AppProvider.tsx', import.meta.url), 'utf8');
-const callback = provider.match(/const signOut = useCallback\((async[\s\S]*?), \[mode, session, sessionResumeGuard, sessionSignOutAttempts, setSession\]\);/)?.[1];
+const callback = provider.match(/const signOut = useCallback\((async[\s\S]*?), \[mode, session, finishMfaRecovery, sessionResumeGuard, sessionSignOutAttempts, setSession\]\);/)?.[1];
 if (!callback) throw new Error('Provider sign-out callback was not found');
 const executable = ts.transpile(`const handler = ${callback}; handler;`, { target: ts.ScriptTarget.ES2022 });
 
-async function attempt(options: { response?: unknown; cleanup?: 'cache' | 'share' | 'staging'; localError?: unknown; cleanupError?: unknown } = {}) {
+async function attempt(options: { response?: unknown; cleanup?: 'cache' | 'share' | 'staging'; localError?: unknown; cleanupError?: unknown; waits?: failure.RecoveryRequestPhase[] } = {}) {
   const session = options.cleanup === 'staging' ? null : { user: { id: 'test-member' } };
   const rpc = vi.fn().mockResolvedValue(options.response ?? { data: { serverCleanupComplete: true }, error: null, status: 200 });
   const setSession = vi.fn();
@@ -39,8 +40,9 @@ async function attempt(options: { response?: unknown; cleanup?: 'cache' | 'share
   const revoke = vi.fn().mockResolvedValue(true);
   const purgeQuickCapture = vi.fn();
   const cache = vi.fn().mockImplementation(async () => { if (options.cleanup === 'cache') throw options.cleanupError ?? new Error('cache rejected'); });
-  const share = vi.fn().mockImplementation(async () => { if (options.cleanup === 'share' || options.cleanup === 'staging') throw options.cleanupError ?? new Error('share rejected'); });
+  const share = vi.fn().mockImplementation(async (_user: string, _current: unknown, _writer: unknown, waitsForServer: (waiting: failure.RecoveryRequestPhase) => void) => { options.waits?.forEach((waiting) => { waitsForServer(waiting); }); if (options.cleanup === 'share' || options.cleanup === 'staging') throw options.cleanupError ?? new Error('share rejected'); });
   const environment = {
+    startSignOutLimit, SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS, globalSignOutIncompleteOwnerRef: { current: null }, finishMfaRecovery: vi.fn(async () => false),
     captureSessionWriter: (session: { user?: { id?: string } } | null) => stubSessionWriter(() => ({}), session?.user?.id ?? 'signed-out'),
     sessionRetryOwner: { current: session as unknown }, setSessionRetryInFlight: vi.fn(),
     ...failure,
@@ -112,10 +114,22 @@ describe('provider sign-out failure boundaries', () => {
 
   it.each(['cache', 'share', 'staging'] as const)('names the rejecting %s step and never reaches the RPC', async (cleanup) => {
     const { message, rpc, share } = await attempt({ cleanup });
-    expect(message).toContain(cleanup === 'cache' ? 'temporary attachments' : 'pending shared attachments');
-    expect(message).toContain('remain signed in');
+    expect(message).toBe(cleanup === 'cache' ? failure.SIGN_OUT_FILE_CHECK_MESSAGE : failure.SIGN_OUT_SHARED_FILES_ON_PHONE_MESSAGE);
     expect(rpc).not.toHaveBeenCalled();
     if (cleanup === 'cache') expect(share).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, failure.RecoveryRequestPhase[], 'transport' | null, boolean]>([
+    ['no answer from the server', ['no-answer'], null, true],
+    ['timeout during a request', ['waiting'], 'transport', true],
+    ['a refusal from the server', ['waiting', 'local'], null, false],
+    ['timeout deleting a shared copy after confirmation', ['waiting', 'local'], 'transport', false],
+    ['the time limit during the phone’s own work', [], 'transport', false],
+  ])('names the connection only for a missing reply: %s', async (_what, waits, provenance, named) => {
+    const cleanupError = provenance ? failure.tagSignOutProvenance(new Error('late'), provenance) : new Error('late');
+    const { message, rpc } = await attempt({ cleanup: 'share', cleanupError, waits });
+    expect(message).toBe(named ? failure.SIGN_OUT_SHARED_FILES_MESSAGE : failure.SIGN_OUT_SHARED_FILES_ON_PHONE_MESSAGE);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
 
@@ -147,8 +161,7 @@ describe('offline-lock cleanup failure evidence', () => {
   it.each(cleanupFailureCases)('captures the $code failure of $step as reason $reason and keeps the session', async ({ cleanup, code, step, reason }) => {
     const cleanupError = Object.assign(new Error('private worker file path'), { code });
     const { message, rpc } = await attempt({ cleanup, cleanupError });
-    expect(message).toContain(cleanup === 'cache' ? 'temporary attachments' : 'pending shared attachments');
-    expect(message).toContain('remain signed in');
+    expect(message).toBe(cleanup === 'cache' ? failure.SIGN_OUT_FILE_CHECK_MESSAGE : failure.SIGN_OUT_SHARED_FILES_ON_PHONE_MESSAGE);
     expect(rpc).not.toHaveBeenCalled();
 
     const events = readLifecycleDiagnostics();
@@ -254,6 +267,7 @@ function buildLiveSignOutEnvironment(staleAfter?: GuardedStep, purgeFailure?: un
   const setMode = vi.fn(() => calls.push('setMode'));
   const setSignOutError = tracedStateWrite('setSignOutError');
   const environment = {
+    startSignOutLimit, SIGN_OUT_ENDED_CHECK_MS, SIGN_OUT_REVOKE_LEAST_MS, globalSignOutIncompleteOwnerRef: { current: null }, finishMfaRecovery: vi.fn(async () => false),
     captureSessionWriter: (session: { user?: { id?: string } } | null) => stubSessionWriter(() => ({}), session?.user?.id ?? 'signed-out'),
     sessionRetryOwner: { current: null }, setSessionRetryInFlight: vi.fn(),
     ...failure,
@@ -290,7 +304,7 @@ function buildLiveSignOutEnvironment(staleAfter?: GuardedStep, purgeFailure?: un
     clearLocalNotificationPreference,
     dashboardRequest: { current: 0 }, blockedShareIsolation: { current: null },
     liveChannelStore: { resetForSession: tracedStateWrite('resetForSession') },
-    setDashboard: tracedStateWrite('setDashboard'), setMemberLanguage: tracedStateWrite('setMemberLanguage'),
+    setDuesContext: () => undefined, setDashboard: tracedStateWrite('setDashboard'), setMemberLanguage: tracedStateWrite('setMemberLanguage'),
     setChapterMemberships: tracedStateWrite('setChapterMemberships'),
     setOrganizationStaffScope: tracedStateWrite('setOrganizationStaffScope'),
     setPreviewHat: tracedStateWrite('setPreviewHat'),
@@ -450,7 +464,7 @@ const resumeExecutable = ts.transpile(`const handler = ${resumeCallback}; handle
 // What Auth answered for the revoked session: refresh_token_not_found, HTTP 400.
 const definitiveRefreshFailure = { name: 'AuthApiError', status: 400, code: 'refresh_token_not_found', message: 'Invalid Refresh Token: Refresh Token Not Found' };
 // What PostgREST answers when private.current_member_session_id() raises 42501.
-const memberSessionRequired = { data: null, error: { code: '42501', message: 'worker session required', details: null, hint: null }, status: 403 };
+const memberSessionRequired = { data: null, error: { code: '42501', message: 'member session required', details: null, hint: null }, status: 403 };
 
 function coldRestoreOfRevokedSession(localClear: boolean) {
   const session = { user: { id: 'test-member' }, access_token: 'revoked-access', refresh_token: 'revoked-refresh' };
@@ -538,5 +552,128 @@ describe('a session revoked on the server reaches the sign-in screen', () => {
     expect(setSession).not.toHaveBeenCalled();
     expect(setMode).not.toHaveBeenCalled();
     expect(setSignOutError).toHaveBeenLastCalledWith(expect.stringContaining('service refused'));
+  });
+});
+
+// #16275: a sign-out waited for up to five server calls in a row, each with
+// its own limit, about three and a half minutes together.
+describe('a sign-out the server does not answer in time', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const never = () => new Promise<never>(() => undefined);
+  type Environment = ReturnType<typeof buildLiveSignOutEnvironment>['environment'];
+  const SILENT: [string, (environment: Environment) => void, string][] = [
+    ['the shared-file check', (environment) => { environment.preparePendingSharedAttachmentUploadForSignOut.mockImplementation(never); }, 'You are still signed in'],
+    ['the session read', (environment) => { environment.prepareSessionForServerSignOut = never as never; }, 'You are still signed in on this phone'],
+    ['the pause of push registration', (environment) => { environment.pauseNativePushRegistration.mockImplementation(never); }, 'You are still signed in on this phone'],
+    ['the push registration', (environment) => { environment.deleteNativePushInstallationForSignOut.mockImplementation(never); }, 'You are still signed in on this phone'],
+    ['the preparation', (environment) => { environment.createCapturedSessionRpcClient = () => ({ rpc: vi.fn(never) }); }, 'You are still signed in on this phone'],
+    ['the revoke', (environment) => { environment.revokeAndClearCapturedMobileSession.mockImplementation(never); }, 'You are still signed in on this phone'],
+  ];
+  function run(prepare: (environment: Environment) => void, options?: { scope: 'local' | 'global' }) {
+    const live = buildLiveSignOutEnvironment();
+    // What the provider does once the server has said that the session is over.
+    const clear = vi.fn(async () => { live.environment.activeUserID.current = null as never; return true; });
+    live.environment.finishMfaRecovery = clear as never;
+    prepare(live.environment);
+    const handler = runInNewContext(executable, { ...live.environment }) as (options?: { scope: string }) => Promise<void>;
+    const attempt = { settled: false };
+    const done = handler(options).then(() => { attempt.settled = true; });
+    const said = () => String(live.setSignOutError.mock.calls.flat<unknown[]>().at(-1));
+    return { ...live, clear, done, attempt, said };
+  }
+
+  it.each(SILENT)('ends well under a minute when %s never answers, keeps the session and says so', async (_step, prepare, words) => {
+    const wait = run(prepare);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(wait.attempt.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(wait.attempt.settled).toBe(true);
+    expect(wait.said()).toContain(words);
+    expect(wait.setSession).not.toHaveBeenCalled();
+    expect(wait.setMode).not.toHaveBeenCalled();
+    expect(wait.clear).not.toHaveBeenCalled();
+  });
+
+  it('gives the steps one limit together, and starts no later step', async () => {
+    const slow = () => new Promise<void>((resolve) => { setTimeout(resolve, 12_000); });
+    const wait = run((environment) => {
+      environment.preparePendingSharedAttachmentUploadForSignOut.mockImplementation(slow);
+      environment.deleteNativePushInstallationForSignOut.mockImplementation(slow);
+    });
+    await vi.advanceTimersByTimeAsync(26_000);
+    expect(wait.attempt.settled).toBe(true);
+    expect(wait.calls).not.toContain('rpc');
+    expect(wait.revoke).not.toHaveBeenCalled();
+  });
+
+  it('gives the revoke time of its own after a slow server has prepared the sign-out', async () => {
+    const slow = (ms: number) => () => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+    const wait = run((environment) => {
+      environment.preparePendingSharedAttachmentUploadForSignOut.mockImplementation(slow(9_000));
+      environment.deleteNativePushInstallationForSignOut.mockImplementation(slow(9_000));
+      environment.revokeAndClearCapturedMobileSession.mockImplementation(async () => { await slow(8_000)(); return true; });
+    });
+    await vi.advanceTimersByTimeAsync(26_500);
+    await wait.done;
+    expect(wait.setMode).toHaveBeenCalledWith('signedOut');
+  });
+
+  it('does not count the time the phone holds the app still', async () => {
+    let answer: () => void = () => undefined;
+    const wait = run((environment) => {
+      environment.deleteNativePushInstallationForSignOut.mockImplementation(() => new Promise<void>((resolve) => { answer = resolve; }));
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+    vi.setSystemTime(Date.now() + 120_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(wait.attempt.settled).toBe(false);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    await wait.done;
+    expect(wait.setMode).toHaveBeenCalledWith('signedOut');
+  });
+
+  it('completes when the server, asked once more, says that it has ended the session', async () => {
+    const wait = run((environment) => {
+      environment.revokeAndClearCapturedMobileSession.mockImplementation(never);
+      environment.capturedSessionIsGone = vi.fn(async () => true) as never;
+    });
+    await vi.advanceTimersByTimeAsync(20_100);
+    await wait.done;
+    expect(wait.clear).toHaveBeenCalledExactlyOnceWith({ userID: 'test-member', session: { user: { id: 'test-member' } }, latch: null });
+    expect(wait.setSignOutError.mock.calls.flat().filter(Boolean)).toEqual([]);
+  });
+
+  it('says that this phone could not finish when the session is over and its store cannot be cleared', async () => {
+    const wait = run((environment) => {
+      environment.revokeAndClearCapturedMobileSession.mockImplementation(never);
+      environment.capturedSessionIsGone = vi.fn(async () => true) as never;
+      environment.finishMfaRecovery = vi.fn(async () => false) as never;
+    });
+    await vi.advanceTimersByTimeAsync(20_100);
+    await wait.done;
+    expect(wait.said()).toContain('this device could not finish clearing your session');
+  });
+
+  it.each<'local' | 'global'>(['local', 'global'])('leaves no half-open app when the revoke is confirmed after the limit (%s)', async (scope) => {
+    let confirm: (cleared: boolean) => void = () => undefined;
+    const wait = run((environment) => {
+      environment.revokeAndClearCapturedMobileSession.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));
+    }, { scope });
+    await vi.advanceTimersByTimeAsync(26_000);
+    await wait.done;
+    expect(wait.clear).not.toHaveBeenCalled();
+    confirm(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(wait.clear).toHaveBeenCalledOnce();
+  });
+
+  it('never asks about the other devices after Sign out everywhere, and says that it is incomplete', async () => {
+    const wait = run((environment) => { environment.createCapturedSessionRpcClient = () => ({ rpc: vi.fn(never) }); }, { scope: 'global' });
+    await vi.advanceTimersByTimeAsync(20_100);
+    await wait.done;
+    expect(wait.environment.capturedSessionIsGone).not.toHaveBeenCalled();
+    expect(wait.said()).toContain('Sign out everywhere is incomplete');
   });
 });

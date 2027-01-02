@@ -1,17 +1,68 @@
+import { callPeerMessageRpc } from "../features/messaging/peerMessageRpc.js";
 import { MemberApiError } from "./memberApi.js";
+import { provesRefusal } from "./memberApiError.js";
 import { accessScope } from "./chapterAccessScope.js";
-import { buildXlsxWorkbook, XLSX_MIME } from "./xlsxWorkbook.js";
+import { sendExpecting, seenIn } from "./expectedSave.js";
+import { organizationExportFile } from "./organizationExportFile.js";
+export { organizationExportTable, serializeOrganizationExport } from "./organizationExportFile.js";
 
 function unwrap(result, operation) {
-  if (result?.error) throw new MemberApiError(operation, {
-    ...result.error,
-    message: result.error.message || "request failed",
-  });
+  if (result?.error) {
+    const failure = new MemberApiError(operation, { ...result.error, message: result.error.message || "request failed" });
+    // A gateway's 502 or 504 says nothing about the write (outbox.js reads it).
+    if (result.status >= 500 && !provesRefusal(failure.code)) Object.assign(failure, { status: result.status });
+    throw failure;
+  }
   return result?.data;
 }
 
 export async function loadInstitutionalRecordsWorkspace(client) {
   return unwrap(await client.rpc("get_institutional_records_workspace"), "Load institutional records");
+}
+
+const RECORD_ARCHIVE_PAGE_SIZE = 25;
+
+export async function loadInstitutionalArchive(client, chapterId, page, section, organizationId = null) {
+  const start = page * RECORD_ARCHIVE_PAGE_SIZE;
+  // Archived minutes are listed by the server under the same authority that
+  // archives and restores them, so everyone who can archive them finds them.
+  if (section === "minutes") {
+    if (!chapterId || !organizationId) throw new Error("Minutes are missing their archive context");
+    const rows = unwrap(await client.rpc("list_archived_chapter_minutes", {
+      p_expected_chapter: chapterId,
+      p_expected_organization: organizationId,
+      p_offset: start,
+      p_limit: RECORD_ARCHIVE_PAGE_SIZE + 1,
+    }), "Load record archive");
+    if (!Array.isArray(rows)) throw new Error("Record archive did not return a list");
+    return { records: rows.slice(0, RECORD_ARCHIVE_PAGE_SIZE), hasNext: rows.length > RECORD_ARCHIVE_PAGE_SIZE };
+  }
+  // Archived Contact Log entries and legacy contact records, listed by
+  // the server under the authority of the writes that restore them.
+  if (section === "contacts") {
+    if (!chapterId || !organizationId) throw new Error("Contacts are missing their archive context");
+    const rows = unwrap(await client.rpc("list_archived_chapter_contacts", {
+      p_expected_chapter: chapterId,
+      p_expected_organization: organizationId,
+      p_offset: start,
+      p_limit: RECORD_ARCHIVE_PAGE_SIZE + 1,
+    }), "Load record archive");
+    if (!Array.isArray(rows)) throw new Error("Record archive did not return a list");
+    return { records: rows.slice(0, RECORD_ARCHIVE_PAGE_SIZE), hasNext: rows.length > RECORD_ARCHIVE_PAGE_SIZE };
+  }
+  const recordTypes = ["decision", "milestone"];
+  // The existing chapter_records SELECT policy checks the tenant, session
+  // and each record's scope. These filters only select the archive surface.
+  const rows = unwrap(await client.from("chapter_records")
+    .select("id,record_type,title,body,occurred_at,visibility,pinned_at,gap_note,version,access_unit_id,access_committee_id")
+    .eq("chapter_id", chapterId)
+    .in("record_type", recordTypes)
+    .not("archived_at", "is", null)
+    .order("archived_at", { ascending: false })
+    .order("id", { ascending: false })
+    .range(start, start + RECORD_ARCHIVE_PAGE_SIZE), "Load record archive");
+  if (!Array.isArray(rows)) throw new Error("Record archive did not return a list");
+  return { records: rows.slice(0, RECORD_ARCHIVE_PAGE_SIZE), hasNext: rows.length > RECORD_ARCHIVE_PAGE_SIZE };
 }
 
 // The chapter's meetings a minutes record can be attached to, read from the
@@ -41,6 +92,26 @@ export async function setChapterMinutesApproval(client, recordId, expectedVersio
   }), "Save minutes approval");
 }
 
+export async function setChapterMinutesArchived(client, record, { chapterId, organizationId }, archive) {
+  if (!chapterId || !organizationId || !record.id || record.record_type !== "minutes"
+    || !Number.isInteger(record.version) || record.version < 1) {
+    throw new Error("Minutes are missing their archive context");
+  }
+  const result = unwrap(await client.rpc("set_chapter_minutes_archived", {
+    p_record_id: record.id,
+    p_expected_version: record.version,
+    p_archive: archive,
+    p_expected_chapter: chapterId,
+    p_expected_organization: organizationId,
+  }), archive ? "Archive minutes" : "Restore minutes");
+  if (result?.id !== record.id || result.version !== record.version + 1
+    || result.lifecycle_status !== (archive ? "archived" : "draft")
+    || (archive ? !result.archived_at : result.archived_at !== null)) {
+    throw new Error("Minutes archive change was not confirmed");
+  }
+  return result;
+}
+
 // The chapter members checked in to the meeting a minutes record is attached to.
 export async function loadMinutesMeetingCheckins(client, recordId) {
   const result = unwrap(await client.rpc("get_minutes_meeting_checkins", { p_record_id: recordId }), "Load meeting check-ins");
@@ -62,8 +133,10 @@ function recordArgs(fields) {
   };
 }
 
-export async function saveInstitutionalRecord(client, fields) {
-  const scoped = Object.hasOwn(fields, "accessScope") || Boolean(fields.expectedChapter);
+// operationKey: a new record's key. The same record saved again under it
+// after a lost answer is the first one, and nobody is told twice.
+export async function saveInstitutionalRecord(client, fields, operationKey = undefined) {
+  const scoped = Object.hasOwn(fields, "accessScope") || Boolean(fields.expectedChapter) || Boolean(operationKey);
   const scope = accessScope(fields.accessScope);
   const payload = {
     ...recordArgs(fields),
@@ -72,18 +145,41 @@ export async function saveInstitutionalRecord(client, fields) {
       p_expected_chapter: fields.expectedChapter || null, p_expected_organization: fields.expectedOrganization || null } : {}),
   };
   return unwrap(await (scoped
-    ? client.rpc("save_scoped_institutional_record", payload)
+    ? callPeerMessageRpc((args) => client.rpc("save_scoped_institutional_record", args), "save_scoped_institutional_record", payload, operationKey)
     : client.rpc("save_institutional_record", payload)), "Save institutional record");
 }
 
-// REQ-UG-ELECTIONS-MINUTES-NOMINATIONS-FORMS-20261030: minutes and
+export function restoreTimelineRecord(client, record, { chapterId, organizationId }) {
+  if (!chapterId || !organizationId || !record.id || !Number.isInteger(record.version) || record.version < 1
+    || (record.access_unit_id && record.access_committee_id)) {
+    throw new Error("Timeline record is missing its restore context");
+  }
+  return saveInstitutionalRecord(client, {
+    recordId: record.id,
+    recordType: record.record_type,
+    title: record.title,
+    body: record.body,
+    occurredAt: record.occurred_at,
+    visibility: record.visibility,
+    pinned: Boolean(record.pinned_at),
+    gapNote: record.gap_note,
+    expectedVersion: record.version,
+    accessScope: record.access_unit_id ? `unit:${record.access_unit_id}`
+      : record.access_committee_id ? `committee:${record.access_committee_id}` : "",
+    expectedChapter: chapterId,
+    expectedOrganization: organizationId,
+    action: "save",
+  });
+}
+
+// Minutes and
 // their location in one version-checked transaction, so a refused save
 // (a newer version, a validation failure) writes no location either.
-export async function saveChapterMinutes(client, fields) {
-  return unwrap(await client.rpc("save_chapter_minutes", {
+export async function saveChapterMinutes(client, fields, operationKey = undefined) {
+  return unwrap(await callPeerMessageRpc((args) => client.rpc("save_chapter_minutes", args), "save_chapter_minutes", {
     ...recordArgs(fields),
     p_location: String(fields.location ?? "").trim() || null,
-  }), "Save minutes");
+  }, operationKey), "Save minutes");
 }
 
 // REQ-UG-MINUTES-PRE-EVENT-DISPATCH-20261001: the chapter's pre-meeting
@@ -92,16 +188,19 @@ export async function loadMinutesPreEventNotices(client) {
   return unwrap(await client.rpc("get_minutes_pre_event_notices"), "Load pre-meeting notices");
 }
 
+// `seen`: the notice as it was read just before the save, or null when there was none.
 export async function saveMinutesPreEventNotice(client, fields) {
   const hours = fields.hoursBefore === "" || fields.hoursBefore == null ? null : Number(fields.hoursBefore);
   if (hours !== null && (!Number.isInteger(hours) || hours < 1 || hours > 336)) {
     throw new Error("Pre-meeting notice must be between 1 and 336 hours before the meeting");
   }
-  return unwrap(await client.rpc("save_minutes_pre_event_notice", {
+  return unwrap(await sendExpecting((sent) => client.rpc("save_minutes_pre_event_notice", sent), {
     p_record_id: fields.recordId,
     p_event_id: fields.eventId,
     p_audience: fields.audience,
     p_hours_before: Number.isInteger(hours) ? hours : null,
+  }, fields.seen === undefined ? null : {
+    event_id: fields.seen?.eventId ?? null, audience: fields.seen?.audience ?? null, hours_before: fields.seen?.hoursBefore ?? null, status: fields.seen?.status ?? null,
   }), "Save pre-meeting notice");
 }
 
@@ -109,8 +208,10 @@ export async function clearMinutesPreEventNotice(client, recordId) {
   return unwrap(await client.rpc("clear_minutes_pre_event_notice", { p_record_id: recordId }), "Remove pre-meeting notice");
 }
 
+const CONTACT_COLUMNS = ["subject_user_id", "contact_kind", "channel", "purpose", "summary", "outcome", "occurred_at", "follow_up_at", "case_id", "task_id", "archived_at"];
+
 export async function saveChapterContactLog(client, fields) {
-  return unwrap(await client.rpc("save_chapter_contact_log", {
+  return unwrap(await sendExpecting((sent) => client.rpc("save_chapter_contact_log", sent), {
     p_contact_id: fields.contactId || null,
     p_contact_kind: fields.contactKind,
     p_channel: fields.channel,
@@ -123,7 +224,18 @@ export async function saveChapterContactLog(client, fields) {
     p_case_id: fields.caseId || null,
     p_task_id: fields.taskId || null,
     p_archive: Boolean(fields.archive),
-  }), "Save contact log");
+  }, seenIn(fields.seen, CONTACT_COLUMNS)), "Save contact log");
+}
+
+// Restore one archived Contact Log entry unchanged. The server
+// rechecks the caller's access to the entry and clears only its archive mark.
+export async function restoreChapterContactLog(client, contact, { chapterId, organizationId }) {
+  if (!chapterId || !organizationId || !contact?.id) throw new Error("Contact is missing its restore context");
+  return unwrap(await client.rpc("restore_chapter_contact_log", {
+    p_contact_id: contact.id,
+    p_expected_chapter: chapterId,
+    p_expected_organization: organizationId,
+  }), "Restore contact log");
 }
 
 export async function requestOrganizationExport(client, fields) {
@@ -135,47 +247,9 @@ export async function requestOrganizationExport(client, fields) {
   }), "Build organization export");
 }
 
-function csvCell(value) {
-  const text = (value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)).replace(/\r\n?/g, "\n");
-  const spreadsheetSafe = /^[=+\-@\t\r\n]/.test(text) ? `'${text}` : text;
-  return `"${spreadsheetSafe.replaceAll('"', '""')}"`;
-}
-
-// REQ-UG-SURVEY-AND-FILTERED-EXPORTS-XLSX-20261001: the same flattened
-// table the CSV uses, one header row then one row per exported record.
-export function organizationExportTable(result) {
-  const keys = [...new Set((result.rows || []).flatMap((row) => Object.keys(row.values || {})))].sort();
-  return [
-    ["domain", "occurredAt", ...keys],
-    ...(result.rows || []).map((row) => [row.domain, row.occurredAt, ...keys.map((key) => {
-      const value = row.values?.[key];
-      return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
-    })]),
-  ];
-}
-
-export function serializeOrganizationExport(result) {
-  if (result.format === "json") return JSON.stringify({
-    receiptId: result.receiptId,
-    generatedAt: new Date().toISOString(),
-    expiresAt: result.expiresAt,
-    domains: result.domains,
-    rows: result.rows,
-  }, null, 2);
-  const keys = [...new Set((result.rows || []).flatMap((row) => Object.keys(row.values || {})))].sort();
-  const header = ["domain", "occurredAt", ...keys].map(csvCell).join(",");
-  const lines = (result.rows || []).map((row) => [row.domain, row.occurredAt, ...keys.map((key) => row.values?.[key])].map(csvCell).join(","));
-  return [header, ...lines].join("\n");
-}
-
-export function downloadOrganizationExport(result) {
-  const xlsx = result.format === "xlsx";
-  const body = xlsx
-    ? buildXlsxWorkbook([{ name: "Export", rows: organizationExportTable(result) }])
-    : serializeOrganizationExport(result);
-  const extension = xlsx ? "xlsx" : result.format === "json" ? "json" : "csv";
-  const type = xlsx ? XLSX_MIME : extension === "json" ? "application/json" : "text/csv;charset=utf-8";
-  const url = URL.createObjectURL(new Blob([body], { type }));
+export function downloadOrganizationExport(result, options) {
+  const { body, type, extension } = organizationExportFile(result, options);
+  const url = URL.createObjectURL(new Blob([body], { type: extension === "csv" ? "text/csv;charset=utf-8" : type }));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = `union-ground-export-${result.receiptId}.${extension}`;

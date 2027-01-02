@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "get_event_checkin_expected(p_event_id text)": {
+      "reason": "Compare a live meeting in the selected chapter with the neighbour's meeting. Public visibility must not expose another chapter's expected list.",
+      "arguments": {
+        "p_event_id": "@member_events"
+      }
+    }
+  }
+}

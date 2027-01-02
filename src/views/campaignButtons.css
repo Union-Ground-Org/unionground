@@ -1,0 +1,51 @@
+/* Button system B on Campaigns and Collective actions (2.17; record 13528
+   area 7), in every signed-in look, including the workspace layout. It lives in the views' own sheet,
+   which loads with them, so the eager sheet does not grow. The green actions
+   are the primary, the quiet, close and secondary ones the green-edged
+   secondary, one 10px shape; a held one has the dashed disabled look.
+   Removing a nomination period and withdrawing from a collective action are
+   the red-edged destructive kind. The filter chips, the icon buttons and the
+   export links keep their looks. Each rule outweighs
+   fern-campaign-workspaces.css, so the load order does not matter. The
+   Collective actions rules are scoped to the classic view's .oi-shell: the
+   alternate shell's campaign page carries the same marker and keeps its own
+   look. */
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn,
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn:not(:disabled, [aria-disabled="true"]):hover,
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button:not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-secondary-edge); background: var(--sg-button-secondary-hover); color: var(--sg-button-secondary-label); }
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn:not(:disabled, [aria-disabled="true"]):active,
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button:not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn.cam-btn--go:where(:not(.cam-btn--destructive)),
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button:not(.oi-button--secondary, .oi-button--destructive) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn.cam-btn--go:where(:not(.cam-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover,
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button:not(.oi-button--secondary, .oi-button--destructive):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); color: var(--sg-button-primary-label); }
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn.cam-btn--go:where(:not(.cam-btn--destructive)):not(:disabled, [aria-disabled="true"]):active,
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button:not(.oi-button--secondary, .oi-button--destructive):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn.cam-btn--destructive,
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button.oi-button--destructive {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn.cam-btn--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active),
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button.oi-button--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); color: var(--sg-button-destructive-label); }
+.sg-app.sg-app:not(.sg-app--public) .campaigns-screen .cam-btn:is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]),
+.sg-app.sg-app:not(.sg-app--public) .oi-shell[data-mi1-surface="collective-actions"] .oi-button:is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

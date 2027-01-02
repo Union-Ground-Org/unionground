@@ -1,5 +1,5 @@
 {
-  "fk_migration_sha256": "68a76336ef4f1f7296fb0c110aa8d83f18a99422a7f787060f4b958f424e6c38",
+  "fk_migration_sha256": "e39b985a9310c8e82113819ce5366c6f2d09ae847a116eede2a6fe6b5af76fd5",
   "foreign_keys": [
     {
       "child": "auth.identities",
@@ -228,9 +228,81 @@
     },
     {
       "child": "private.account_notice_mail",
+      "parent": "private.languages",
+      "name": "account_notice_mail_lang_language_fkey",
+      "columns": "{lang}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.account_notice_mail",
       "parent": "auth.users",
       "name": "account_notice_mail_user_id_fkey",
       "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.acting_officer_terms",
+      "parent": "auth.users",
+      "name": "acting_officer_terms_ended_by_fkey",
+      "columns": "{ended_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.acting_officer_terms",
+      "parent": "auth.users",
+      "name": "acting_officer_terms_named_by_fkey",
+      "columns": "{named_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.acting_officer_terms",
+      "parent": "auth.users",
+      "name": "acting_officer_terms_officer_id_fkey",
+      "columns": "{officer_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.acting_officer_terms",
+      "parent": "public.chapters",
+      "name": "acting_officer_terms_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.acting_officer_terms",
+      "parent": "auth.users",
+      "name": "acting_officer_terms_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.app_feedback",
+      "parent": "auth.users",
+      "name": "app_feedback_sender_user_id_fkey",
+      "columns": "{sender_user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.app_feedback_demo_sends",
+      "parent": "private.app_feedback",
+      "name": "app_feedback_demo_sends_feedback_id_fkey",
+      "columns": "{feedback_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
@@ -258,6 +330,69 @@
       "parent": "auth.users",
       "name": "calendar_oauth_states_steward_id_fkey",
       "columns": "{steward_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.campaign_pulse_result_publications",
+      "parent": "public.member_surveys",
+      "name": "campaign_pulse_result_publications_survey_id_fkey",
+      "columns": "{survey_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_filing_states",
+      "parent": "public.member_cases",
+      "name": "case_filing_states_case_id_fkey",
+      "columns": "{case_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_filing_states",
+      "parent": "auth.users",
+      "name": "case_filing_states_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_settlements",
+      "parent": "public.member_cases",
+      "name": "case_settlements_case_id_fkey",
+      "columns": "{case_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_settlements",
+      "parent": "public.member_case_files",
+      "name": "case_settlements_document_id_fkey",
+      "columns": "{document_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_settlements",
+      "parent": "auth.users",
+      "name": "case_settlements_recorded_by_fkey",
+      "columns": "{recorded_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.case_settlements",
+      "parent": "auth.users",
+      "name": "case_settlements_user_id_fkey",
+      "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
@@ -385,6 +520,33 @@
       "name": "catalog_edges_parent_key_fkey",
       "columns": "{parent_key}",
       "parent_columns": "{catalog_key}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.catalog_fillable_forms",
+      "parent": "private.catalog_organizations",
+      "name": "catalog_fillable_forms_catalog_key_fkey",
+      "columns": "{catalog_key}",
+      "parent_columns": "{catalog_key}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.catalog_fillable_forms",
+      "parent": "private.catalog_documents",
+      "name": "catalog_fillable_forms_document_key_fkey",
+      "columns": "{document_key}",
+      "parent_columns": "{document_key}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.catalog_fillable_forms",
+      "parent": "private.catalog_fillable_form_packages",
+      "name": "catalog_fillable_forms_package_id_fkey",
+      "columns": "{package_id}",
+      "parent_columns": "{id}",
       "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
@@ -839,6 +1001,78 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "private.chapter_handshake_request_events",
+      "parent": "auth.users",
+      "name": "chapter_handshake_request_events_actor_id_fkey",
+      "columns": "{actor_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_handshake_request_events",
+      "parent": "private.chapter_handshake_requests",
+      "name": "chapter_handshake_request_events_request_id_fkey",
+      "columns": "{request_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_handshake_requests",
+      "parent": "public.chapters",
+      "name": "chapter_handshake_requests_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_handshake_requests",
+      "parent": "auth.users",
+      "name": "chapter_handshake_requests_decided_by_fkey",
+      "columns": "{decided_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_handshake_requests",
+      "parent": "public.chapter_handshakes",
+      "name": "chapter_handshake_requests_handshake_id_fkey",
+      "columns": "{handshake_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_handshake_requests",
+      "parent": "public.organizations",
+      "name": "chapter_handshake_requests_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_handshake_requests",
+      "parent": "public.union_orgs",
+      "name": "chapter_handshake_requests_partner_org_id_fkey",
+      "columns": "{partner_org_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_handshake_requests",
+      "parent": "auth.users",
+      "name": "chapter_handshake_requests_requested_by_fkey",
+      "columns": "{requested_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.chapter_partner_invitation_requests",
       "parent": "public.chapters",
       "name": "chapter_partner_invitation_requests_chapter_id_fkey",
@@ -854,6 +1088,15 @@
       "columns": "{created_by}",
       "parent_columns": "{id}",
       "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_partner_invitation_requests",
+      "parent": "private.languages",
+      "name": "chapter_partner_invitation_requests_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -882,6 +1125,24 @@
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_profile_photos",
+      "parent": "public.member_chapter_memberships",
+      "name": "chapter_profile_photos_user_id_chapter_id_fkey",
+      "columns": "{user_id,chapter_id}",
+      "parent_columns": "{user_id,chapter_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_profile_photos",
+      "parent": "auth.users",
+      "name": "chapter_profile_photos_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
     },
     {
       "child": "private.chapter_role_scopes",
@@ -939,6 +1200,15 @@
     },
     {
       "child": "private.chapter_seniority_entries",
+      "parent": "auth.users",
+      "name": "chapter_seniority_entries_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_seniority_entries",
       "parent": "public.chapters",
       "name": "chapter_seniority_entries_organization_id_chapter_id_fkey",
       "columns": "{organization_id,chapter_id}",
@@ -990,6 +1260,33 @@
       "parent_columns": "{template_key}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_thread_reply_reads",
+      "parent": "public.chapter_thread_posts",
+      "name": "chapter_thread_reply_reads_root_post_id_fkey",
+      "columns": "{root_post_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_thread_reply_reads",
+      "parent": "auth.users",
+      "name": "chapter_thread_reply_reads_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_unit_archives",
+      "parent": "public.chapters",
+      "name": "chapter_unit_archives_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
     },
     {
       "child": "private.chapter_unit_members",
@@ -1044,6 +1341,204 @@
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_workplace_issue_events",
+      "parent": "auth.users",
+      "name": "chapter_workplace_issue_events_actor_id_fkey",
+      "columns": "{actor_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issue_events",
+      "parent": "private.chapter_workplace_issues",
+      "name": "chapter_workplace_issue_events_issue_id_fkey",
+      "columns": "{issue_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issue_events",
+      "parent": "auth.users",
+      "name": "chapter_workplace_issue_events_member_id_fkey",
+      "columns": "{member_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issue_members",
+      "parent": "auth.users",
+      "name": "chapter_workplace_issue_members_added_by_fkey",
+      "columns": "{added_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issue_members",
+      "parent": "private.chapter_workplace_issues",
+      "name": "chapter_workplace_issue_members_issue_id_fkey",
+      "columns": "{issue_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issue_members",
+      "parent": "auth.users",
+      "name": "chapter_workplace_issue_members_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "public.member_cases",
+      "name": "chapter_workplace_issues_case_id_fkey",
+      "columns": "{case_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "public.chapters",
+      "name": "chapter_workplace_issues_chapter_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "auth.users",
+      "name": "chapter_workplace_issues_closed_by_fkey",
+      "columns": "{closed_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "auth.users",
+      "name": "chapter_workplace_issues_logged_by_fkey",
+      "columns": "{logged_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "public.member_intake_reports",
+      "name": "chapter_workplace_issues_source_intake_report_id_fkey",
+      "columns": "{source_intake_report_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "public.chapter_tasks",
+      "name": "chapter_workplace_issues_task_id_fkey",
+      "columns": "{task_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.chapter_workplace_issues",
+      "parent": "private.chapter_units",
+      "name": "chapter_workplace_issues_unit_fkey",
+      "columns": "{worksite_unit_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.civic_photo_copy_limits",
+      "parent": "auth.users",
+      "name": "civic_photo_copy_limits_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.client_error_reports",
+      "parent": "public.organizations",
+      "name": "client_error_reports_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.client_problem_reports",
+      "parent": "public.organizations",
+      "name": "client_problem_reports_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.client_problem_reports",
+      "parent": "auth.users",
+      "name": "client_problem_reports_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.collective_action_notice_queue",
+      "parent": "public.organization_memberships",
+      "name": "action_queue_membership_fk",
+      "columns": "{organization_id,user_id}",
+      "parent_columns": "{organization_id,user_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.collective_action_notice_queue",
+      "parent": "private.collective_action_publications",
+      "name": "action_queue_publication_fk",
+      "columns": "{organization_id,action_id}",
+      "parent_columns": "{organization_id,action_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.collective_action_notice_sources",
+      "parent": "public.member_notifications",
+      "name": "collective_action_notice_sources_notification_id_fkey",
+      "columns": "{notification_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.collective_action_notice_sources",
+      "parent": "private.collective_action_publications",
+      "name": "collective_action_notice_sources_organization_id_action_id_fkey",
+      "columns": "{organization_id,action_id}",
+      "parent_columns": "{organization_id,action_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.collective_action_publications",
+      "parent": "public.digital_actions",
+      "name": "collective_action_publications_organization_id_action_id_fkey",
+      "columns": "{organization_id,action_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
     },
     {
       "child": "private.compass_chapter_scope_bindings",
@@ -1172,9 +1667,216 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "private.conversation_item_references",
+      "parent": "public.member_peer_messages",
+      "name": "conversation_item_references_peer_message_id_fkey",
+      "columns": "{peer_message_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.conversation_item_references",
+      "parent": "public.member_messages",
+      "name": "conversation_item_references_private_message_id_fkey",
+      "columns": "{private_message_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_archive_holds",
+      "parent": "private.coordinator_people_lists",
+      "name": "coordinator_people_archive_holds_list_id_fkey",
+      "columns": "{list_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_archive_holds",
+      "parent": "auth.users",
+      "name": "coordinator_people_archive_holds_member_id_fkey",
+      "columns": "{member_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_archive_holds",
+      "parent": "auth.users",
+      "name": "coordinator_people_archive_holds_placed_by_fkey",
+      "columns": "{placed_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_archive_holds",
+      "parent": "auth.users",
+      "name": "coordinator_people_archive_holds_released_by_fkey",
+      "columns": "{released_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_archive_policies",
+      "parent": "public.organizations",
+      "name": "coordinator_people_archive_policies_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_archive_policies",
+      "parent": "auth.users",
+      "name": "coordinator_people_archive_policies_updated_by_fkey",
+      "columns": "{updated_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_current",
+      "parent": "auth.users",
+      "name": "coordinator_people_current_contact_actor_fkey",
+      "columns": "{contact_actor}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_current",
+      "parent": "private.coordinator_people_lists",
+      "name": "coordinator_people_current_list_id_fkey",
+      "columns": "{list_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_current",
+      "parent": "auth.users",
+      "name": "coordinator_people_current_member_id_fkey",
+      "columns": "{member_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_current",
+      "parent": "private.coordinator_people_stages",
+      "name": "coordinator_people_current_stage_fkey",
+      "columns": "{stage_id,list_id}",
+      "parent_columns": "{id,list_id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_current",
+      "parent": "auth.users",
+      "name": "coordinator_people_current_updated_by_fkey",
+      "columns": "{updated_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_history",
+      "parent": "auth.users",
+      "name": "coordinator_people_history_actor_id_fkey",
+      "columns": "{actor_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_history",
+      "parent": "private.coordinator_people_lists",
+      "name": "coordinator_people_history_list_id_fkey",
+      "columns": "{list_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_history",
+      "parent": "auth.users",
+      "name": "coordinator_people_history_member_id_fkey",
+      "columns": "{member_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_lists",
+      "parent": "public.chapters",
+      "name": "coordinator_people_lists_chapter_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.coordinator_people_lists",
+      "parent": "auth.users",
+      "name": "coordinator_people_lists_last_setup_actor_fkey",
+      "columns": "{last_setup_actor}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_minimized_totals",
+      "parent": "public.organizations",
+      "name": "coordinator_people_minimized_totals_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.coordinator_people_stages",
+      "parent": "private.coordinator_people_lists",
+      "name": "coordinator_people_stages_list_id_fkey",
+      "columns": "{list_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.cross_chapter_peer_mutes",
       "parent": "auth.users",
       "name": "cross_chapter_peer_mutes_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.demo_organization",
+      "parent": "public.organizations",
+      "name": "demo_organization_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.demo_personas",
+      "parent": "private.demo_organization",
+      "name": "demo_personas_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{organization_id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.demo_personas",
+      "parent": "auth.users",
+      "name": "demo_personas_user_id_fkey",
       "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
@@ -1194,6 +1896,33 @@
       "parent": "public.organizations",
       "name": "demo_seed_case_deadline_writes_organization_id_fkey",
       "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.demo_seed_case_files",
+      "parent": "public.member_cases",
+      "name": "demo_seed_case_files_case_id_fkey",
+      "columns": "{case_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.demo_seed_case_files",
+      "parent": "public.organizations",
+      "name": "demo_seed_case_files_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.demo_seed_case_transient_activity",
+      "parent": "public.member_cases",
+      "name": "demo_seed_case_transient_activity_case_id_fkey",
+      "columns": "{case_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
@@ -1370,6 +2099,42 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.evidence_filing_reminders",
+      "parent": "public.member_evidence_log_entries",
+      "name": "evidence_filing_reminders_entry_id_fkey",
+      "columns": "{entry_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.fillable_form_takedown_requests",
+      "parent": "private.catalog_fillable_forms",
+      "name": "fillable_form_takedown_requests_form_id_fkey",
+      "columns": "{form_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.fillable_form_takedown_requests",
+      "parent": "private.fillable_form_takedowns",
+      "name": "fillable_form_takedown_requests_takedown_id_fkey",
+      "columns": "{takedown_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.fillable_form_takedowns",
+      "parent": "private.catalog_fillable_forms",
+      "name": "fillable_form_takedowns_form_id_fkey",
+      "columns": "{form_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.free_cosmetic_awards",
       "parent": "auth.users",
       "name": "free_cosmetic_awards_granted_by_fkey",
@@ -1403,6 +2168,15 @@
       "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.free_cosmetic_prices",
+      "parent": "private.free_cosmetic_catalog",
+      "name": "free_cosmetic_prices_item_key_fkey",
+      "columns": "{item_key}",
+      "parent_columns": "{key}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -1466,6 +2240,15 @@
       "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.intake_topic_send_recipients",
+      "parent": "private.languages",
+      "name": "intake_topic_send_recipients_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -1793,6 +2576,51 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.member_event_archived_rsvps",
+      "parent": "private.member_event_archives",
+      "name": "member_event_archived_rsvps_archive_id_fkey",
+      "columns": "{archive_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_event_archived_rsvps",
+      "parent": "auth.users",
+      "name": "member_event_archived_rsvps_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_event_archives",
+      "parent": "auth.users",
+      "name": "member_event_archives_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_event_archives",
+      "parent": "public.chapters",
+      "name": "member_event_archives_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.member_event_archives",
+      "parent": "auth.users",
+      "name": "member_event_archives_organizer_id_fkey",
+      "columns": "{organizer_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.member_event_checkin_attempts",
       "parent": "public.member_events",
       "name": "member_event_checkin_attempts_event_id_fkey",
@@ -1892,6 +2720,15 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.member_form_file_registration_receipts",
+      "parent": "public.member_forms",
+      "name": "member_form_file_registration_receipts_form_id_fkey",
+      "columns": "{form_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.member_form_signatures",
       "parent": "public.member_form_cosigners",
       "name": "member_form_signatures_cosigner_id_fkey",
@@ -1919,6 +2756,15 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.member_home_layouts",
+      "parent": "auth.users",
+      "name": "member_home_layouts_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.member_home_return_marks",
       "parent": "auth.users",
       "name": "member_home_return_marks_user_id_fkey",
@@ -1941,6 +2787,87 @@
       "parent": "private.chapter_units",
       "name": "member_invitation_units_unit_id_fkey",
       "columns": "{unit_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_kit_slot_choices",
+      "parent": "auth.users",
+      "name": "member_kit_slot_choices_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_message_archive_states",
+      "parent": "public.member_messages",
+      "name": "member_message_archive_states_message_id_fkey",
+      "columns": "{message_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_message_archive_states",
+      "parent": "auth.users",
+      "name": "member_message_archive_states_viewer_id_fkey",
+      "columns": "{viewer_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_message_draft_starts",
+      "parent": "public.organizations",
+      "name": "member_message_draft_starts_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.member_message_draft_starts",
+      "parent": "auth.users",
+      "name": "member_message_draft_starts_owner_id_fkey",
+      "columns": "{owner_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_message_drafts",
+      "parent": "public.organizations",
+      "name": "member_message_drafts_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.member_message_drafts",
+      "parent": "auth.users",
+      "name": "member_message_drafts_owner_id_fkey",
+      "columns": "{owner_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_message_revisions",
+      "parent": "auth.users",
+      "name": "member_message_revisions_edited_by_fkey",
+      "columns": "{edited_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_message_revisions",
+      "parent": "public.member_messages",
+      "name": "member_message_revisions_message_id_fkey",
+      "columns": "{message_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
@@ -2117,6 +3044,24 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.member_referral_codes",
+      "parent": "auth.users",
+      "name": "member_referral_codes_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.member_referral_payouts_waiting",
+      "parent": "public.organizations",
+      "name": "member_referral_payouts_waiting_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
       "child": "private.member_referral_payouts_waiting",
       "parent": "auth.users",
       "name": "member_referral_payouts_waiting_referrer_user_id_fkey",
@@ -2243,6 +3188,15 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "private.notification_copy",
+      "parent": "private.languages",
+      "name": "notification_copy_lang_language_fkey",
+      "columns": "{lang}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.organization_analytics_idempotency_receipts",
       "parent": "auth.users",
       "name": "organization_analytics_idempotency_receipts_user_id_fkey",
@@ -2325,6 +3279,15 @@
     },
     {
       "child": "private.organization_claims",
+      "parent": "private.languages",
+      "name": "organization_claims_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_claims",
       "parent": "public.organizations",
       "name": "organization_claims_organization_id_fkey",
       "columns": "{organization_id}",
@@ -2358,6 +3321,132 @@
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.organization_group_archived_units",
+      "parent": "private.organization_groups",
+      "name": "organization_group_archived_units_group_fkey",
+      "columns": "{organization_id,group_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_group_members",
+      "parent": "private.organization_groups",
+      "name": "organization_group_members_group_fkey",
+      "columns": "{organization_id,group_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_group_members",
+      "parent": "public.member_chapter_memberships",
+      "name": "organization_group_members_membership_fkey",
+      "columns": "{user_id,chapter_id}",
+      "parent_columns": "{user_id,chapter_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.organization_group_members",
+      "parent": "auth.users",
+      "name": "organization_group_members_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_group_steward_roots",
+      "parent": "public.member_role_chapters",
+      "name": "organization_group_steward_roots_chapter_role_fkey",
+      "columns": "{user_id,role,chapter_id}",
+      "parent_columns": "{user_id,role,chapter_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.organization_group_steward_roots",
+      "parent": "public.organization_role_grants",
+      "name": "organization_group_steward_roots_grant_fkey",
+      "columns": "{organization_id,user_id,grant_role}",
+      "parent_columns": "{organization_id,user_id,role}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_group_steward_roots",
+      "parent": "private.organization_groups",
+      "name": "organization_group_steward_roots_group_fkey",
+      "columns": "{organization_id,group_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_group_steward_roots",
+      "parent": "auth.users",
+      "name": "organization_group_steward_roots_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_groups",
+      "parent": "public.chapters",
+      "name": "organization_groups_chapter_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.organization_groups",
+      "parent": "public.organizations",
+      "name": "organization_groups_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_groups",
+      "parent": "private.organization_groups",
+      "name": "organization_groups_parent_fkey",
+      "columns": "{organization_id,parent_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_groups",
+      "parent": "private.chapter_units",
+      "name": "organization_groups_unit_fkey",
+      "columns": "{organization_id,unit_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.organization_kit_slot_defaults",
+      "parent": "public.organizations",
+      "name": "organization_kit_slot_defaults_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.organization_kit_slot_defaults",
+      "parent": "auth.users",
+      "name": "organization_kit_slot_defaults_updated_by_fkey",
+      "columns": "{updated_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
     },
     {
       "child": "private.organization_knowledge_source_health",
@@ -2531,6 +3620,15 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "private.pay_offer_pool_consents",
+      "parent": "public.member_evidence_log_entries",
+      "name": "pay_offer_pool_consents_entry_id_fkey",
+      "columns": "{entry_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.platform_announcement_audit",
       "parent": "auth.users",
       "name": "platform_announcement_audit_actor_user_id_fkey",
@@ -2639,6 +3737,33 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.platform_work_session_changes",
+      "parent": "private.platform_work_sessions",
+      "name": "platform_work_session_changes_session_id_fkey",
+      "columns": "{session_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.platform_work_sessions",
+      "parent": "public.organizations",
+      "name": "platform_work_sessions_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.platform_work_sessions",
+      "parent": "auth.users",
+      "name": "platform_work_sessions_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.presg_demo_ledger",
       "parent": "private.presg_demo_runs",
       "name": "presg_demo_ledger_run_id_fkey",
@@ -2675,6 +3800,51 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.public_interest_stop_confirmations",
+      "parent": "private.languages",
+      "name": "public_interest_stop_confirmations_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.public_interest_suppressions",
+      "parent": "private.languages",
+      "name": "public_interest_suppressions_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.pulse_activity_weeks",
+      "parent": "public.chapters",
+      "name": "pulse_activity_weeks_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.pulse_casework_frozen_weeks",
+      "parent": "public.chapters",
+      "name": "pulse_casework_frozen_weeks_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.pulse_casework_frozen_weeks",
+      "parent": "auth.users",
+      "name": "pulse_casework_frozen_weeks_reader_id_fkey",
+      "columns": "{reader_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.pulse_layouts",
       "parent": "public.chapters",
       "name": "pulse_layouts_chapter_id_fkey",
@@ -2700,6 +3870,15 @@
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.pulse_member_action_months",
+      "parent": "public.chapters",
+      "name": "pulse_member_action_months_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
     },
     {
       "child": "private.pulse_release_partitions",
@@ -2756,6 +3935,150 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "private.record_translations",
+      "parent": "private.languages",
+      "name": "record_translations_language_fkey",
+      "columns": "{language}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.regional_chapter_visits",
+      "parent": "auth.users",
+      "name": "regional_chapter_visits_author_id_fkey",
+      "columns": "{author_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.regional_chapter_visits",
+      "parent": "public.chapters",
+      "name": "regional_chapter_visits_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.regional_chapter_visits",
+      "parent": "public.organizations",
+      "name": "regional_chapter_visits_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.release_time_pay_periods",
+      "parent": "public.organizations",
+      "name": "release_time_pay_periods_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.release_time_policies",
+      "parent": "public.organizations",
+      "name": "release_time_policies_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.release_time_session_edits",
+      "parent": "private.release_time_sessions",
+      "name": "release_time_session_edits_session_id_fkey",
+      "columns": "{session_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.release_time_sessions",
+      "parent": "public.chapters",
+      "name": "release_time_sessions_chapter_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.release_time_sessions",
+      "parent": "auth.users",
+      "name": "release_time_sessions_steward_id_fkey",
+      "columns": "{steward_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.release_time_sessions",
+      "parent": "private.chapter_units",
+      "name": "release_time_sessions_unit_fkey",
+      "columns": "{unit_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.report_clock_changes",
+      "parent": "public.chapters",
+      "name": "report_clock_changes_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.report_clock_changes",
+      "parent": "public.organizations",
+      "name": "report_clock_changes_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.reward_item_prices",
+      "parent": "private.reward_item_keys",
+      "name": "reward_item_prices_item_key_fkey",
+      "columns": "{item_key}",
+      "parent_columns": "{key}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.scoped_operation_keys",
+      "parent": "auth.users",
+      "name": "scoped_operation_keys_actor_user_id_fkey",
+      "columns": "{actor_user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.scoped_operation_keys",
+      "parent": "public.organizations",
+      "name": "scoped_operation_keys_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.social_account_counts",
+      "parent": "auth.users",
+      "name": "social_account_counts_typed_by_fkey",
+      "columns": "{typed_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.staff_onboarding_progress",
       "parent": "public.organizations",
       "name": "staff_onboarding_progress_organization_id_fkey",
@@ -2774,10 +4097,82 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.steward_action_plans",
+      "parent": "auth.users",
+      "name": "steward_action_plans_author_id_fkey",
+      "columns": "{author_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.steward_action_plans",
+      "parent": "public.chapters",
+      "name": "steward_action_plans_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.steward_action_plans",
+      "parent": "public.organizations",
+      "name": "steward_action_plans_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.steward_away_periods",
+      "parent": "auth.users",
+      "name": "steward_away_periods_cover_id_fkey",
+      "columns": "{cover_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.steward_away_periods",
+      "parent": "public.chapters",
+      "name": "steward_away_periods_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.steward_away_periods",
+      "parent": "auth.users",
+      "name": "steward_away_periods_steward_id_fkey",
+      "columns": "{steward_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.steward_calendar_oauth_tokens",
       "parent": "auth.users",
       "name": "steward_calendar_oauth_tokens_steward_id_fkey",
       "columns": "{steward_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.steward_plan_tasks",
+      "parent": "private.steward_action_plans",
+      "name": "steward_plan_tasks_plan_id_fkey",
+      "columns": "{plan_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.steward_plan_tasks",
+      "parent": "public.chapter_tasks",
+      "name": "steward_plan_tasks_task_id_fkey",
+      "columns": "{task_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
@@ -2963,6 +4358,42 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "private.weekly_guard",
+      "parent": "public.organizations",
+      "name": "weekly_guard_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.weekly_period",
+      "parent": "private.weekly_guard",
+      "name": "weekly_period_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,chapter_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.weekly_response",
+      "parent": "auth.users",
+      "name": "weekly_response_author_id_fkey",
+      "columns": "{author_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.weekly_response",
+      "parent": "private.weekly_period",
+      "name": "weekly_response_period_id_fkey",
+      "columns": "{period_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "private.workload_reminder_preferences",
       "parent": "auth.users",
       "name": "workload_reminder_preferences_user_id_fkey",
@@ -2970,6 +4401,15 @@
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
+    },
+    {
+      "child": "private.workload_report_periods",
+      "parent": "public.chapters",
+      "name": "workload_report_periods_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
     },
     {
       "child": "public.ballot_nominations",
@@ -3465,6 +4905,78 @@
       "parent_columns": "{id,organization_id,chapter_id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_request_files",
+      "parent": "public.member_case_files",
+      "name": "casework_information_request_files_file_id_fkey",
+      "columns": "{file_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_request_files",
+      "parent": "auth.users",
+      "name": "casework_information_request_files_linked_by_fkey",
+      "columns": "{linked_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_request_files",
+      "parent": "public.casework_information_requests",
+      "name": "casework_information_request_files_request_id_case_id_fkey",
+      "columns": "{request_id,case_id}",
+      "parent_columns": "{id,case_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_requests",
+      "parent": "auth.users",
+      "name": "casework_information_requests_answered_by_fkey",
+      "columns": "{answered_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_requests",
+      "parent": "public.member_cases",
+      "name": "casework_information_requests_case_id_organization_id_chap_fkey",
+      "columns": "{case_id,organization_id,chapter_id}",
+      "parent_columns": "{id,organization_id,chapter_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_requests",
+      "parent": "public.chapters",
+      "name": "casework_information_requests_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.casework_information_requests",
+      "parent": "auth.users",
+      "name": "casework_information_requests_created_by_fkey",
+      "columns": "{created_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.casework_information_requests",
+      "parent": "public.organizations",
+      "name": "casework_information_requests_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "RESTRICT",
+      "update_rule": "CASCADE"
     },
     {
       "child": "public.casework_intake_drafts",
@@ -4115,6 +5627,15 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "public.chapter_contact_log",
+      "parent": "public.member_intake_reports",
+      "name": "chapter_contact_log_workplace_issue_id_fkey",
+      "columns": "{workplace_issue_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "public.chapter_contact_log_versions",
       "parent": "auth.users",
       "name": "chapter_contact_log_versions_changed_by_fkey",
@@ -4701,6 +6222,15 @@
     },
     {
       "child": "public.chapter_task_attachments",
+      "parent": "auth.users",
+      "name": "chapter_task_attachments_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.chapter_task_attachments",
       "parent": "public.chapters",
       "name": "chapter_task_attachments_chapter_id_fkey",
       "columns": "{chapter_id}",
@@ -4755,6 +6285,15 @@
     },
     {
       "child": "public.chapter_task_dependencies",
+      "parent": "auth.users",
+      "name": "chapter_task_dependencies_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.chapter_task_dependencies",
       "parent": "public.chapters",
       "name": "chapter_task_dependencies_chapter_id_fkey",
       "columns": "{chapter_id}",
@@ -4787,6 +6326,15 @@
       "columns": "{task_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.chapter_task_files",
+      "parent": "auth.users",
+      "name": "chapter_task_files_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
       "update_rule": "NO ACTION"
     },
     {
@@ -4850,6 +6398,15 @@
       "columns": "{task_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.chapter_task_subtasks",
+      "parent": "auth.users",
+      "name": "chapter_task_subtasks_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
       "update_rule": "NO ACTION"
     },
     {
@@ -5136,6 +6693,15 @@
       "parent": "auth.users",
       "name": "chapter_union_org_bindings_verified_by_fkey",
       "columns": "{verified_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.chapter_workstreams",
+      "parent": "auth.users",
+      "name": "chapter_workstreams_archived_by_fkey",
+      "columns": "{archived_by}",
       "parent_columns": "{id}",
       "delete_rule": "SET NULL",
       "update_rule": "NO ACTION"
@@ -5808,6 +7374,15 @@
     },
     {
       "child": "public.engagement_delivery_outbox",
+      "parent": "private.languages",
+      "name": "engagement_delivery_outbox_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.engagement_delivery_outbox",
       "parent": "public.organizations",
       "name": "engagement_delivery_outbox_organization_id_fkey",
       "columns": "{organization_id}",
@@ -6420,12 +7995,30 @@
     },
     {
       "child": "public.member_broadcasts",
+      "parent": "private.organization_groups",
+      "name": "member_broadcasts_access_group_fk",
+      "columns": "{organization_id,access_group_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.member_broadcasts",
       "parent": "private.chapter_units",
       "name": "member_broadcasts_access_unit_fk",
       "columns": "{access_unit_id,chapter_id}",
       "parent_columns": "{id,chapter_id}",
       "delete_rule": "NO ACTION",
       "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.member_broadcasts",
+      "parent": "auth.users",
+      "name": "member_broadcasts_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
     },
     {
       "child": "public.member_broadcasts",
@@ -6443,6 +8036,15 @@
       "columns": "{created_by}",
       "parent_columns": "{id}",
       "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_broadcasts",
+      "parent": "private.languages",
+      "name": "member_broadcasts_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -6587,6 +8189,15 @@
       "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_case_files",
+      "parent": "auth.users",
+      "name": "member_case_files_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
       "update_rule": "NO ACTION"
     },
     {
@@ -6896,6 +8507,69 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "public.member_evidence_log_entries",
+      "parent": "public.member_cases",
+      "name": "member_evidence_log_entries_attached_case_id_fkey",
+      "columns": "{attached_case_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_evidence_log_entries",
+      "parent": "public.chapters",
+      "name": "member_evidence_log_entries_chapter_id_fkey",
+      "columns": "{chapter_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.member_evidence_log_entries",
+      "parent": "public.organizations",
+      "name": "member_evidence_log_entries_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_evidence_log_entries",
+      "parent": "auth.users",
+      "name": "member_evidence_log_entries_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_evidence_log_files",
+      "parent": "public.member_evidence_log_entries",
+      "name": "member_evidence_log_files_entry_id_fkey",
+      "columns": "{entry_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_evidence_log_files",
+      "parent": "public.organizations",
+      "name": "member_evidence_log_files_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_evidence_log_files",
+      "parent": "auth.users",
+      "name": "member_evidence_log_files_user_id_fkey",
+      "columns": "{user_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "public.member_form_cosigners",
       "parent": "auth.users",
       "name": "member_form_cosigners_cosigner_user_id_fkey",
@@ -6920,6 +8594,15 @@
       "columns": "{invited_by}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_form_files",
+      "parent": "auth.users",
+      "name": "member_form_files_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
       "update_rule": "NO ACTION"
     },
     {
@@ -7217,6 +8900,15 @@
       "columns": "{invited_by}",
       "parent_columns": "{id}",
       "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_invitations",
+      "parent": "private.languages",
+      "name": "member_invitations_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -8049,12 +9741,30 @@
     },
     {
       "child": "public.member_point_events",
+      "parent": "public.organizations",
+      "name": "member_point_events_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.member_point_events",
       "parent": "auth.users",
       "name": "member_point_events_user_id_fkey",
       "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_point_rules",
+      "parent": "public.organizations",
+      "name": "member_point_rules_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
     },
     {
       "child": "public.member_presence",
@@ -8099,6 +9809,15 @@
       "columns": "{id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_profiles",
+      "parent": "private.languages",
+      "name": "member_profiles_language_language_fkey",
+      "columns": "{language}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -8147,6 +9866,15 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "public.member_qa_questions",
+      "parent": "auth.users",
+      "name": "member_qa_questions_removed_by_fkey",
+      "columns": "{removed_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "public.member_qa_replies",
       "parent": "auth.users",
       "name": "member_qa_replies_author_user_id_fkey",
@@ -8171,6 +9899,15 @@
       "columns": "{question_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_qa_replies",
+      "parent": "auth.users",
+      "name": "member_qa_replies_removed_by_fkey",
+      "columns": "{removed_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
       "update_rule": "NO ACTION"
     },
     {
@@ -8336,6 +10073,15 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "public.member_reward_economy_revisions",
+      "parent": "public.organizations",
+      "name": "member_reward_economy_revisions_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
       "child": "public.member_reward_grants",
       "parent": "auth.users",
       "name": "member_reward_grants_granted_by_fkey",
@@ -8346,7 +10092,7 @@
     },
     {
       "child": "public.member_reward_grants",
-      "parent": "public.member_reward_items",
+      "parent": "private.reward_item_keys",
       "name": "member_reward_grants_item_key_fkey",
       "columns": "{item_key}",
       "parent_columns": "{key}",
@@ -8382,7 +10128,16 @@
     },
     {
       "child": "public.member_reward_items",
-      "parent": "public.member_reward_tiers",
+      "parent": "private.reward_item_keys",
+      "name": "member_reward_items_catalog_key_fkey",
+      "columns": "{key}",
+      "parent_columns": "{key}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_reward_items",
+      "parent": "private.reward_tier_keys",
       "name": "member_reward_items_min_tier_fkey",
       "columns": "{min_tier}",
       "parent_columns": "{tier}",
@@ -8390,8 +10145,17 @@
       "update_rule": "NO ACTION"
     },
     {
+      "child": "public.member_reward_items",
+      "parent": "public.organizations",
+      "name": "member_reward_items_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
       "child": "public.member_reward_tier_attainment",
-      "parent": "public.member_reward_tiers",
+      "parent": "private.reward_tier_keys",
       "name": "member_reward_tier_attainment_highest_tier_fkey",
       "columns": "{highest_tier}",
       "parent_columns": "{tier}",
@@ -8400,11 +10164,38 @@
     },
     {
       "child": "public.member_reward_tier_attainment",
+      "parent": "public.organizations",
+      "name": "member_reward_tier_attainment_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.member_reward_tier_attainment",
       "parent": "auth.users",
       "name": "member_reward_tier_attainment_user_id_fkey",
       "columns": "{user_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.member_reward_tiers",
+      "parent": "public.organizations",
+      "name": "member_reward_tiers_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.member_reward_tiers",
+      "parent": "private.reward_tier_keys",
+      "name": "member_reward_tiers_tier_key_fkey",
+      "columns": "{tier}",
+      "parent_columns": "{tier}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -9120,6 +10911,15 @@
     },
     {
       "child": "public.organization_automation_routing_rules",
+      "parent": "auth.users",
+      "name": "organization_automation_routing_rules_archived_by_fkey",
+      "columns": "{archived_by}",
+      "parent_columns": "{id}",
+      "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.organization_automation_routing_rules",
       "parent": "public.chapters",
       "name": "organization_automation_routing_rules_chapter_id_fkey",
       "columns": "{chapter_id}",
@@ -9179,6 +10979,15 @@
       "columns": "{updated_by}",
       "parent_columns": "{id}",
       "delete_rule": "SET NULL",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.organization_case_types",
+      "parent": "public.organizations",
+      "name": "organization_case_types_organization_id_fkey",
+      "columns": "{organization_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
       "update_rule": "NO ACTION"
     },
     {
@@ -10209,6 +12018,15 @@
     },
     {
       "child": "public.organization_member_operational_profiles",
+      "parent": "private.languages",
+      "name": "organization_member_operational_profiles_language_fkey",
+      "columns": "{preferred_language}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.organization_member_operational_profiles",
       "parent": "auth.users",
       "name": "organization_member_operational_profiles_member_user_id_fkey",
       "columns": "{member_user_id}",
@@ -10956,6 +12774,15 @@
     },
     {
       "child": "public.organization_surveys",
+      "parent": "private.languages",
+      "name": "organization_surveys_authored_language_language_fkey",
+      "columns": "{authored_language}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.organization_surveys",
       "parent": "public.chapters",
       "name": "organization_surveys_chapter_id_fkey",
       "columns": "{chapter_id}",
@@ -11078,6 +12905,15 @@
       "columns": "{campaign_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.organization_welcome_campaign_steps",
+      "parent": "private.languages",
+      "name": "organization_welcome_campaign_steps_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
       "update_rule": "NO ACTION"
     },
     {
@@ -11640,12 +13476,30 @@
     },
     {
       "child": "public.public_event_rsvps",
+      "parent": "private.languages",
+      "name": "public_event_rsvps_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.public_event_rsvps",
       "parent": "public.organizations",
       "name": "public_event_rsvps_organization_id_fkey",
       "columns": "{organization_id}",
       "parent_columns": "{id}",
       "delete_rule": "RESTRICT",
       "update_rule": "CASCADE"
+    },
+    {
+      "child": "public.public_interest_submissions",
+      "parent": "private.languages",
+      "name": "public_interest_submissions_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
     },
     {
       "child": "public.public_site_records",
@@ -11675,9 +13529,27 @@
       "update_rule": "CASCADE"
     },
     {
+      "child": "public.scim_users",
+      "parent": "private.languages",
+      "name": "scim_users_locale_language_fkey",
+      "columns": "{locale}",
+      "parent_columns": "{code}",
+      "delete_rule": "NO ACTION",
+      "update_rule": "NO ACTION"
+    },
+    {
       "child": "public.sensitive_case_chunks",
       "parent": "public.member_case_files",
       "name": "sensitive_case_chunks_file_id_fkey",
+      "columns": "{file_id}",
+      "parent_columns": "{id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "NO ACTION"
+    },
+    {
+      "child": "public.sensitive_evidence_log_chunks",
+      "parent": "public.member_evidence_log_files",
+      "name": "sensitive_evidence_log_chunks_file_id_fkey",
       "columns": "{file_id}",
       "parent_columns": "{id}",
       "delete_rule": "CASCADE",

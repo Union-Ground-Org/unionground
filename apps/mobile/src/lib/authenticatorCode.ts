@@ -8,6 +8,13 @@
 // (mfaRecovery.ts).
 export const AUTHENTICATOR_CODE_LENGTH = 6;
 
+// #10120: why Verify code is unavailable before every digit is typed; the
+// length fills {length}.
+export const AUTHENTICATOR_CODE_BLOCKED = 'Enter all {length} digits of the code from your authenticator app to continue.';
+export function withAuthenticatorCodeLength(text: string): string {
+  return text.replace('{length}', String(AUTHENTICATOR_CODE_LENGTH));
+}
+
 export function cleanAuthenticatorCode(value: string): string {
   return value.replace(/[^0-9]/g, '').slice(0, AUTHENTICATOR_CODE_LENGTH);
 }

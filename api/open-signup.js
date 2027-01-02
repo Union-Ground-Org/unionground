@@ -1,3 +1,4 @@
+import { languageOrDefault } from "./_lib/languageCopy.js";
 import { accountEmailDomainBlocked, EMAIL_DOMAIN_BLOCKED } from "./_lib/accountEmailDomains.js";
 import { recordAccountMailFailure } from "./_lib/accountMailAlerts.js";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
@@ -80,7 +81,7 @@ async function afterTurnstile(config, body, email, bucket) {
     throw error;
   }
 
-  const locale = body.locale === "es" ? "es" : "en";
+  const locale = languageOrDefault(body.locale);
   const token = mintSignupToken(config.keys, {
     email, locale, termsVersion: published.result, residenceState: body.residenceState,
   });

@@ -1,0 +1,39 @@
+/* The desktop rail's own sheet. Its list's scroll edges (144 audit findings: rows sliced in half under the chapter card or above the
+   foot strip, with no fade; MOST USED pressed against the chapter card).
+   The list fades its own top and bottom 28px, more than half a 44px row, so
+   a row cut by either edge dissolves instead of ending in a hard line. Each
+   fade paints only while rows are scrolled past that edge: DesktopRail marks
+   the list (data-rows-above / data-rows-below), so the first and last
+   rows at rest are never dimmed. A mask, not an overlay, so pointer events
+   and contrast checks reach the rows themselves. scroll-padding keeps a row
+   that is focused or scrolled into view clear of both fades, and the first
+   group label sits 16px under the chapter card. Replaces the 10px ::before
+   fade and the palette's shadow that src/styles.css carried. DesktopRail is
+   imported statically by App.jsx, so this sheet is built into the member-shell
+   chunk's own stylesheet (member-shell-*.css), which index.html preloads on
+   every page: it arrives early, not lazily, but outside the full sheet that
+   carries the 120,000-byte gzip ceiling. Nothing here belongs in src/styles.css. */
+.desktop-rail__items:not(.desktop-rail__items--foot) {
+  --rail-fade-top: 0px;
+  --rail-fade-bottom: 0px;
+  padding-top: 16px;
+  scroll-padding-block: 32px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--rail-fade-top), #000 calc(100% - var(--rail-fade-bottom)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--rail-fade-top), #000 calc(100% - var(--rail-fade-bottom)), transparent 100%);
+}
+.desktop-rail__items[data-rows-above="true"]:not(.desktop-rail__items--foot) { --rail-fade-top: 28px; }
+.desktop-rail__items[data-rows-below="true"]:not(.desktop-rail__items--foot) { --rail-fade-bottom: 28px; }
+
+/* The NEXT STEP marker on the onboarding step's row
+   wrapped into the row's end cell on a second line, pushed to the far right
+   under the label, so it read as an accident. It now takes its own line under
+   the label, starting where the label starts; a count badge keeps the end
+   cell of the first line. Desktop rail, expanded, only (the folded rail shows
+   no marker). */
+.desktop-rail[data-render-mode="desktop"][data-collapsed="false"] .desktop-rail__items .is-spotlit .onboarding-spotlight-marker { grid-column: 2; grid-row: 2; justify-self: start; margin: 4px 0 0; }
+
+/* The rail's count badges were set in the mono utility
+   face at 11px, whose 6 and 4 read as oblique beside the upright labels. They
+   take the body face's upright tabular numerals, so a count lines up and reads
+   level. Size and colours are unchanged. */
+.desktop-rail .rail-count { font-family: var(--sg-font-family-body); font-style: normal; font-variant-numeric: tabular-nums lining-nums; }

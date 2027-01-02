@@ -3,6 +3,7 @@ import {afterEach,describe,it,expect,vi} from "vitest";
 import {LanguageProvider} from "../src/lib/LanguageContext.jsx";
 import {ChapterFinancePanel} from "../src/features/finance/ChapterFinancePanel.jsx";
 import {loadChapterBudgets} from "../src/lib/memberApi.js";
+import {chapterFinanceCatalogue} from "../src/lib/i18n/chapterFinance.js";
 import {expectHeldWriteFocus} from "./helpers/busyWriteFocus.js";
 vi.mock("../src/lib/chapterFinanceApi.js",()=>({createChapterFinanceApi:client=>client?.finance||null}));
 vi.mock("../src/lib/memberApi.js",()=>({loadChapterBudgets:vi.fn(async()=>[{id:"b",title:"Operating budget"}])}));
@@ -13,6 +14,30 @@ const wrap=(api,lang="en",props={})=><LanguageProvider lang={lang}><ChapterFinan
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 afterEach(()=>vi.mocked(loadChapterBudgets).mockReset().mockResolvedValue([{id:"b",title:"Operating budget"}]));
 describe("chapter financial duties",()=>{
+  it.each(["en","es"])("says a budget document waits for its budget, and that the choices are on their first page (%s)",async(lang)=>{
+    const c=chapterFinanceCatalogue[lang];
+    const budgets=Array.from({length:22},(_,i)=>({id:"b"+i,title:"Budget "+i}));
+    vi.mocked(loadChapterBudgets).mockImplementation(async(_client,_scope,page)=>budgets.slice(page*20,page*20+21));
+    const api=makeApi();render(wrap(api,lang));
+    fireEvent.click(await screen.findByRole("button",{name:c["finance.newDocument"]}));
+    fireEvent.change(screen.getByLabelText(c["finance.kind"]),{target:{value:"budget"}});
+    await screen.findByRole("option",{name:"Budget 0"});
+    const save=screen.getByRole("button",{name:c["finance.save"]});
+    expect(save).toHaveAttribute("aria-disabled","true");
+    expect(save).toHaveAccessibleDescription(c["finance.saveNeedsBudget"]);
+    const title=within(save.closest("form")).getByLabelText(c["finance.titleLabel"]);
+    fireEvent.change(title,{target:{value:"Spring plan"}});
+    fireEvent.click(save);fireEvent.submit(save.closest("form"));
+    expect(api.saveDocument).not.toHaveBeenCalled();
+    expect(title).toHaveValue("Spring plan");
+    const pager=screen.getByRole("navigation",{name:c["finance.budget"]});
+    const back=within(pager).getByRole("button",{name:c["finance.previous"]});
+    expect(back).toHaveAccessibleDescription(c["finance.firstPage"]);
+    fireEvent.click(back);expect(vi.mocked(loadChapterBudgets)).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole("combobox",{name:c["finance.budget"],exact:true}),{target:{value:"b3"}});
+    expect(save).not.toHaveAttribute("aria-disabled");
+    expect(c["finance.saveNeedsBudget"]).toBe(lang==="es"?"Elige el presupuesto al que corresponde este documento.":"Choose the budget this document is for.");
+  });
   it("loads fresh budget choices on opening and pages to older budgets",async()=>{
     const budgets=Array.from({length:22},(_,i)=>({id:"b"+i,title:"Budget "+i}));
     vi.mocked(loadChapterBudgets).mockImplementation(async(_client,_scope,page)=>budgets.slice(page*20,page*20+21));
@@ -75,11 +100,13 @@ describe("chapter financial duties",()=>{
   });
   it("shows member publication and private own-request controls without staff actions",async()=>{
     const api=makeApi({...workspace(),canRecords:false,canDocuments:false,canPublish:false,canRoster:false});
-    render(wrap(api));await screen.findByText("No financial reports on this page.");
+    render(wrap(api));await screen.findByText("No financial reports have been published yet.");
+    // #12804 (U06-5): an empty first page has no Previous and Next over it.
+    expect(screen.queryByRole("navigation",{name:"Financial reports and notices"})).toBeNull();
     expect(screen.queryByRole("button",{name:"New financial document"})).toBeNull();expect(screen.queryByLabelText("Worker")).toBeNull();
     const form=screen.getByRole("button",{name:"Submit request"}).closest("form");
     fireEvent.change(within(form).getByLabelText("Title"),{target:{value:"Supplies"}});fireEvent.change(within(form).getByLabelText("Purpose and details"),{target:{value:"Meeting supplies"}});fireEvent.change(within(form).getByLabelText("Amount (USD)"),{target:{value:"12.25"}});
-    fireEvent.submit(form);await waitFor(()=>expect(api.submit).toHaveBeenCalledWith({subjectId:"my-id",kind:"expense",title:"Supplies",description:"Meeting supplies",amount:"12.25"}));
+    fireEvent.submit(form);await waitFor(()=>expect(api.submit).toHaveBeenCalledWith({subjectId:"my-id",kind:"expense",title:"Supplies",description:"Meeting supplies",amount:"12.25",currency:"USD"}));
     expect(api.members).not.toHaveBeenCalled();
   });
   it("creates financial reports and reviewed budget snapshots, edits and archives",async()=>{
@@ -111,6 +138,18 @@ describe("chapter financial duties",()=>{
     const api=makeApi({...workspace(),canRecords:false,canDocuments:false,canPublish:false,canRoster:false,documents:[{id:"d",title:"Budget",kind:"budget",status:"published",body:"Plan",budget_snapshot:{periodStart:"2026-10-01",periodEnd:"2026-10-31",notes:"Reviewed",items:[{name:"Supplies",planned:100,actual:25}]}}],requests:[{id:"r",kind:"expense",title:"Supplies",amount:25,status:"approved",description:"Meeting",decision_note:"Checked"}]});
     render(wrap(api));await screen.findByText("Checked");expect(screen.getByText(/Supplies: \$100.00 \/ \$25.00/)).toBeInTheDocument();expect(screen.queryByRole("button",{name:"Edit financial document"})).toBeNull();expect(screen.queryByRole("button",{name:"Record decision"})).toBeNull();
   });
+  // #9529: an unfamiliar stored kind or status printed its translation key.
+  it.each([
+    ["en","Type unavailable · Status unavailable",/^Type unavailable · .+ · Status unavailable$/],
+    ["es","Tipo no disponible · Estado no disponible",/^Tipo no disponible · .+ · Estado no disponible$/],
+  ])("names unfamiliar document and request kinds and statuses in words (%s)",async(lang,documentLine,requestLine)=>{
+    const api=makeApi({...workspace(),canRecords:false,canDocuments:false,canPublish:false,canRoster:false,documents:[{id:"d",title:"Tamarack quarterly",kind:"audit_letter",status:"under_audit",body:"Plan"}],requests:[{id:"r",kind:"mileage",title:"Tamarack trip",amount:25,status:"needs_receipt",description:"Meeting",decision_note:"Checked"}]});
+    const {container}=render(wrap(api,lang));await screen.findByText("Checked");
+    expect(within(screen.getByRole("heading",{name:"Tamarack quarterly"}).closest("article")).getByText(documentLine)).toBeInTheDocument();
+    expect(within(screen.getByRole("heading",{name:"Tamarack trip"}).closest("article")).getByText(requestLine)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/finance\.|audit_letter|under_audit|mileage|needs_receipt/);
+  });
+
   it("handles loading, failed reads, retry, invalid contexts and missing preview client",async()=>{
     const pending=deferred(),api=makeApi();api.load.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("denied"));
     const view=render(wrap(api));expect(screen.getByRole("status")).toHaveTextContent("Loading");
@@ -137,7 +176,7 @@ describe("chapter financial duties",()=>{
   });
   it("pages documents, requests and member names and searches by name",async()=>{
     const data=workspace();data.documents=Array.from({length:21},(_,i)=>({id:"d"+i,title:"Report "+i,body:"Details",kind:"financial_report",status:"draft"}));data.requests=Array.from({length:21},(_,i)=>({id:"r"+i,title:"Request "+i,kind:"expense",amount:1,status:"declined",description:"Details",decision_note:"Checked"}));
-    const api=makeApi(data);api.members.mockResolvedValue(Array.from({length:21},(_,i)=>({id:"m"+i,name:"Member "+i})));render(wrap(api));await screen.findByRole("option",{name:"Member 0"});
+    const api=makeApi(data);api.members.mockResolvedValue(Array.from({length:21},(_,i)=>({id:"m"+i,name:"Worker "+i})));render(wrap(api));await screen.findByRole("option",{name:"Worker 0"});
     for(const label of ["Financial reports and notices","Expenses and reimbursements","Worker"]){
       const pager=screen.getByRole("navigation",{name:label});fireEvent.click(within(pager).getByRole("button",{name:"Next"}));await act(async()=>{});fireEvent.click(within(screen.getByRole("navigation",{name:label})).getByRole("button",{name:"Previous"}));await act(async()=>{});
     }
@@ -152,7 +191,7 @@ describe("chapter financial duties",()=>{
     const api=makeApi({...workspace(),canRecords:false,canDocuments:false,canPublish:false,canRoster:false,canSubmit:false,documents:[{id:"pub",title:"Published finance",body:"Reviewed",kind:"financial_report",status:"published"}]});
     render(wrap(api));await screen.findByText("Published finance");
     expect(screen.queryByRole("button",{name:"Submit request"})).toBeNull();
-    expect(screen.getByText("Sign in with your password or passkey to submit or review a private expense request.")).toBeInTheDocument();
+    expect(screen.getByText("Sign in with your password to submit or review a private expense request.")).toBeInTheDocument();
   });
 });
 

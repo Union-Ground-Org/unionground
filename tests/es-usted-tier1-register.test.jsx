@@ -51,7 +51,9 @@ const REPAIRED = [
   "casework.demoConflict", "casework.demoInvalid",
   "procedure.advanceFailed", "procedure.saveFailed", "procedure.exampleNote",
   "workspace.recipeHelp", "clauses.sub",
-  "accessHistory.recordFailed", "accessHistory.updateRecordFailed",
+  // accessHistory.updateRecordFailed was repaired here too; #14598 retired the
+  // notice when case writes began recording their own access-history entry.
+  "accessHistory.recordFailed",
   "pay.sub", "pay.calculatorHint", "pay.hourlyRateHint", "pay.ruleUnsetHint",
   "pay.catalogRetry", "pay.calculationDateRequired", "pay.calculationRulesUnset",
   "pay.invalidInput", "pay.publisherMfa", "pay.publisherInvalid",
@@ -92,8 +94,8 @@ const NOW_CLEAN = [...LEGAL_NOW_CLEAN, "accessHistory.disclaimer", "contact.intr
 // address the reader in tú, or they do not address the reader at all.
 const FALSE_POSITIVES = {
   "integrations.sub": {
-    subject: "esta organización — 'hasta que esta organización complete el alta'",
-    es: "Los proveedores opcionales permanecen sin configurar hasta que esta organización complete el alta. La persistencia está reservada.",
+    subject: "tu organización — 'hasta que tu organización complete la configuración'",
+    es: "Los servicios opcionales no se conectan hasta que tu organización complete la configuración.",
   },
   "caseBulk.advanceOutcomeHelp": {
     subject: "cada transición de asunto — 'que se complete'",
@@ -121,8 +123,7 @@ const FALSE_POSITIVES = {
 // counted among the 60 the census measured, and must stay absent.
 const REMOVED_WITH_FEATURE = {
   // A false positive (subject: un administrador financiero autorizado). The
-  // Stripe dues integration is removed: Union Ground leaves dues out
-  // (owner decision, 2026-10-15).
+  // Stripe dues integration is removed: Union Ground leaves dues out.
   "dues.stripeNotConnectedNote": "Stripe dues integration removed",
 };
 
@@ -136,13 +137,9 @@ const LATER_GROWTH = {
   "legal.privacy.civic.body": "added by #2769 after the census base",
   // #2918 added the access-history two-step prompt in the usted register of
   // its block; tests/mi1-access-history-web-views.test.jsx pins that text.
-  "accessHistory.mfaRequired": "added by #2918 after the census base",
   // #3050 moved the access-history presenter copy into the catalogue in the
   // same usted register as its block; tests/mi1-access-history-presenters.test.js
   // pins the retry and failure text.
-  "accessHistory.retry": "added by #3050 after the census base",
-  "accessHistory.failure.empty_organization": "added by #3050 after the census base",
-  "accessHistory.failure.catalog_unavailable": "added by #3050 after the census base",
 };
 
 // Tier-1 matches that exist only because the census union also carries the
@@ -175,7 +172,7 @@ describe("ES tier-1 register sweep", () => {
   it("dispositions every key the tier-1 census measured", () => {
     const present = [...REPAIRED, ...Object.keys(LEGAL_FROZEN), ...Object.keys(FALSE_POSITIVES), ...LEGAL_NOW_CLEAN];
     const measured = [...present, ...Object.keys(REMOVED_WITH_FEATURE)];
-    expect(new Set(measured).size, "a key is listed twice").toBe(60);
+    expect(new Set(measured).size, "a key is listed twice").toBe(59);
     for (const key of present) {
       expect(typeof catalogue.es[key], `${key} es missing`).toBe("string");
       expect(typeof catalogue.en[key], `${key} en missing`).toBe("string");
@@ -274,7 +271,7 @@ describe("the named error surfaces render in tú", () => {
       onDeleteAccount={vi.fn().mockRejectedValue(new Error("refused"))}
     /></LanguageProvider>);
 
-    fireEvent.click(screen.getByRole("button", { name: "Derechos de datos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Derechos sobre los datos" }));
     fireEvent.click(screen.getByRole("button", { name: "Eliminar mi cuenta" }));
     fireEvent.change(screen.getByRole("textbox", { name: catalogue.es["hub.lifecycle.deleteConfirmation"] }), {
       target: { value: "DELETE MY ACCOUNT" },

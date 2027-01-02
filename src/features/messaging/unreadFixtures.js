@@ -28,8 +28,8 @@ export const UNREAD_CONFORMANCE_CASES = Object.freeze([
     input: { sender_kind: "steward", read_at: CURSOR }, expected: false },
   { name: "direct: the member's own message is never unread to the member", op: "direct",
     input: { sender_kind: "member", read_at: null }, expected: false },
-  { name: "direct: a redacted inbound message stays unread", op: "direct",
-    input: { sender_kind: "steward", read_at: null, redacted_at: CURSOR, body: "" }, expected: true },
+  { name: "direct: a redacted inbound message does not count as unread", op: "direct",
+    input: { sender_kind: "steward", read_at: null, redacted_at: CURSOR, body: "" }, expected: false },
   { name: "direct: a redacted message already read stays read", op: "direct",
     input: { sender_kind: "steward", read_at: CURSOR, redacted_at: CURSOR, body: "" }, expected: false },
 

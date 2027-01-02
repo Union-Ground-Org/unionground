@@ -31,8 +31,8 @@ describe("compassSourceRows", () => {
   });
 
   it("shows a reference without a citation whole, and a source without a title by its reference", () => {
-    expect(rows([{ title: "How do I file a grievance?", ref: "Knowledge base" }, { ref: "Contract · Article 12" }, { title: "Union Ground guide: Open a case", ref: "" }]))
-      .toEqual([["How do I file a grievance?", "Knowledge base"], ["Contract · Article 12", ""], ["Union Ground guide: Open a case", ""]]);
+    expect(rows([{ title: "How do I file a grievance?", ref: "Knowledge base" }, { ref: "Contract · Article 12" }, { title: "Union Ground guide: Open an issue", ref: "" }]))
+      .toEqual([["How do I file a grievance?", "Knowledge base"], ["Contract · Article 12", ""], ["Union Ground guide: Open an issue", ""]]);
   });
 
   it("keeps the demo's PREVIEW marker on every fixture row", () => {
@@ -55,6 +55,23 @@ describe("CompassSourceList", () => {
     expect([...item.children].map((part) => part.textContent)).toEqual(["Weingarten rights", "Article 12"]);
   });
 
+  // #16169: a figure from the public union directory leads to the page it is on.
+  it.each([["en", "opens in a new tab"], ["es", "se abre en una pestaña nueva"]])("links a union directory figure to its page, beside the conversation (%s)", (lang, newTab) => {
+    render(<LanguageProvider lang={lang}><CompassSourceList sources={[
+      { id: "union:olms-7", kind: "union_directory", title: "NOWU Local 7", ref: "Public union directory, 2025" },
+      { id: "union-forms:olms-50", kind: "union_forms", title: "NOWU State Council", ref: "Forms in the public union directory" },
+      { id: "union:../../m/admin", kind: "union_directory", title: "Not a listing", ref: "x" },
+      { id: "union:olms-7", kind: "contract", title: "Another kind", ref: "y" },
+    ]} /></LanguageProvider>);
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/unions?org=olms-7", "/unions/resources?q=NOWU+State+Council&kind=form&place=all"]);
+    for (const link of links) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAccessibleName(expect.stringContaining(newTab));
+    }
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+  });
+
   it("renders nothing without sources", () => {
     const { container } = render(<LanguageProvider lang="en"><CompassSourceList sources={[]} /></LanguageProvider>);
     expect(container).toBeEmptyDOMElement();
@@ -69,7 +86,7 @@ describe("CompassSourceList", () => {
       { slug: "discipline-just-cause", kind: "contract", title: "Discipline requires just cause" },
     ];
     render(<LanguageProvider lang="en"><CompassSourceList articles={articles} onOpen={onOpen} sources={[
-      { id: "kb:weingarten-rights", kind: "rights", title: "Weingarten rights", ref: "PREVIEW · Know your rights" },
+      { id: "kb:weingarten-rights", kind: "rights", title: "Weingarten rights", ref: "PREVIEW · Organizing rights" },
       { id: "kb:discipline-just-cause", kind: "contract", title: "Discipline requires just cause", ref: "PREVIEW · Contract · Article 12" },
       { id: "resolved-telework", kind: "case", title: "Telework schedule restored", ref: "PREVIEW · TW-14" },
       { id: "kb:missing", kind: "rights", title: "Not on file", ref: "Article 99" },

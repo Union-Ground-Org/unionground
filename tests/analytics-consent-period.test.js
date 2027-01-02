@@ -58,10 +58,11 @@ describe("PostHog consent periods with the pinned SDK", () => {
     });
     observability = await import("../src/lib/observability.js");
     posthog = observability.posthogClient;
-    observability.initObservability({
+    await observability.initObservability({
       hostname: SAMPLE_HOST, location: { href: `https://${SAMPLE_HOST}/` },
       history: { state: null, replaceState: vi.fn() }, storage: localStorage, automated: false,
     });
+    observability.syncObservabilityContext({ view: "privacy" });
     await vi.advanceTimersByTimeAsync(0);
     // Vitest 5 clears spy histories before the first test. Retain the
     // initialization payload while this hook still owns that history.
@@ -98,6 +99,33 @@ describe("PostHog consent periods with the pinned SDK", () => {
     expect(eventsSince(sentBefore).map(({ event }) => event)).toContain("fresh_singleton");
     expect(eventsSince(0).filter(({ uuid }) => uuid === initial.uuid)).toHaveLength(1);
   });
+
+  it.each([{ globalPrivacyControl: true }, { doNotTrack: "1" }])(
+    "checks a new browser signal before flushing a demo batch: %j", async (signal) => {
+      observability.syncObservabilityContext({ demoActive: true, view: "today" });
+      const start = requests.length;
+      expect(observability.captureDemoAction("open_guide", "today")).toBe(true);
+      const previousId = posthog.get_distinct_id();
+      expect(previousId).toBeTruthy();
+      const key = Object.keys(signal)[0];
+      const old = Object.getOwnPropertyDescriptor(navigator, key);
+      Object.defineProperty(navigator, key, { configurable: true, value: signal[key] });
+      try {
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(eventsSince(start).map((e) => e.properties.action)).not.toContain("open_guide");
+        expect(observability.captureDemoAction("open_guide", "today")).toBe(false);
+        expect(Object.values(localStorage).join("")).not.toContain(previousId);
+        expect(Object.values(sessionStorage).join("")).not.toContain(previousId);
+        expect(observability.shouldCaptureDemoAnalytics({
+          hostname: SAMPLE_HOST, storage: localStorage, command: "on", automated: false,
+        })).toBe(false);
+      } finally {
+        if (old) Object.defineProperty(navigator, key, old);
+        else delete navigator[key];
+        observability.setDemoAnalyticsEnabled(true);
+      }
+    },
+  );
 
   it("invalidates queued demo events on a delayed off notification even when shared storage is already on", async () => {
     observability.syncObservabilityContext({ demoActive: true, view: "cases" });
@@ -305,7 +333,7 @@ describe("PostHog consent periods with the pinned SDK", () => {
     }
   });
 
-  it("filters stale entries out of a mixed batch while preserving fresh events", async () => {
+  it("filters stale entries out of a mixed batch while preserving fresh meetings", async () => {
     observability.captureDemoAction("stale_batch_action", "cases");
     const previousId = posthog.get_distinct_id();
     observability.setDemoAnalyticsEnabled(false);

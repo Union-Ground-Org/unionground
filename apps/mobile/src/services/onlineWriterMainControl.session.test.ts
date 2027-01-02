@@ -47,7 +47,7 @@ it('the production worker send never dispatches A’s draft with B’s token acr
     const writer = 'captureSessionWriter' in production ? production.captureSessionWriter(signedIn.data.session!) : null;
     const signingInB = port.shared.auth.setSession({ access_token: b, refresh_token: 'synthetic-b' });
     await started;
-    const args = writer ? [writer, 'conversation-a', 'A draft'] : ['conversation-a', 'A draft'];
+    const args = writer ? [writer, 'conversation-a', 'A draft', 'op-1'] : ['conversation-a', 'A draft'];
     const sending = Reflect.apply(production.sendMemberMessage, undefined, args) as Promise<void>;
     const settled = sending.catch(() => undefined);
     release();

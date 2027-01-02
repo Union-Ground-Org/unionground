@@ -4,7 +4,7 @@ import { chromium } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { BROWSER_HOOK_TIMEOUT } from "./helpers/browser-hook-timeout.js";
 
-// REQ-UG-WEB-IDENTITY-TOKENS-UNION-GREEN-20261103, gate round 2:
+// REQ-UG-WEB-IDENTITY-TOKENS-UNION-GREEN-20261103:
 // src/coordinator-theme.css declares the --casework-* roles at :root, where
 // var() resolves against the root ledger palette, so the identity's ledger
 // restatements never reached the coordinator desk and its header stayed
@@ -35,14 +35,14 @@ for (const [theme, expected] of Object.entries(EXPECTED)) {
       await page.setContent(`<!doctype html><html lang="en"><body>
         <main class="sg-app" data-workspace-theme="${theme}">
           <section class="gq-screen" data-casework-theme="casefile-control">
-            <header class="phead sg-page-header"><div class="phead__copy"><span class="phead__eyebrow">Casefile control</span><h1 class="phead__title">Case queue</h1><p class="phead__sub">85 open</p></div><label class="gq-search"><input class="gq-search__input" aria-label="Search cases"></label><button type="button" class="gq-hbtn">Ask</button></header>
+            <header class="phead sg-page-header"><div class="phead__copy"><span class="phead__eyebrow">Grievance coordination</span><h1 class="phead__title">Case queue</h1><p class="phead__sub">85 open</p></div><label class="gq-search"><input class="gq-search__input" aria-label="Search cases"></label><button type="button" class="gq-hbtn">Ask</button></header>
             <header class="gq-cases__head"><strong class="gq-cases__title">Action queue</strong><span class="gq-count">3</span></header>
           </section>
         </main></body></html>`);
       await page.addStyleTag({ content: css });
       // Header controls animate their colours; read the settled values.
       await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; }" });
-      // Gate r3g1 on #6988: tab into the header search and read the ring and
+      // #6988: tab into the header search and read the ring and
       // the control edges the browser actually paints on the header.
       await page.focus(".gq-search__input");
       const read = await page.evaluate(() => {

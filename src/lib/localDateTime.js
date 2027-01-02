@@ -1,18 +1,11 @@
-// `datetime-local` carries a wall-clock value with no zone. Keep display in
-// the viewer's local time and convert submitted values to explicit UTC.
-export function localDateTimeInputValue(value, offsetMinutes = null) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  if (offsetMinutes !== null) {
-    return new Date(date.getTime() - offsetMinutes * 60_000).toISOString().slice(0, 16);
-  }
-  const pad = (part) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+// A `datetime-local` field carries a wall-clock time with no zone. It is read on
+// the clock of the group the time is for, never the browser's.
 
-export function localDateTimeInputToIso(value) {
-  if (!value) return null;
-  return new Date(value).toISOString();
+// An instant cut to the whole minute a `datetime-local` field can show, so a
+// stored time and the same time left alone in a form are one value.
+export function minuteInstant(value) {
+  const at = new Date(value).getTime();
+  return Number.isFinite(at) ? new Date(Math.floor(at / 60_000) * 60_000).toISOString() : "";
 }
 
 // Named so a raw Intl.DateTimeFormat call site does not inline hour options
@@ -60,10 +53,30 @@ export function wallClockMillis(instant, timeZone) {
   return civilDate(bag.year, bag.month, bag.day, bag.hour % 24, bag.minute, bag.second).getTime();
 }
 
+// The `datetime-local` value for an instant as a named zone's wall clock
+// shows it, so a field reads in the same zone a list beside it shows. Empty for an unreadable instant or an unknown zone.
+export function zonedDateTimeInputValue(value, timeZone) {
+  const at = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  if (Number.isNaN(at) || !timeZone) return "";
+  try {
+    return new Date(wallClockMillis(at, timeZone)).toISOString().slice(0, 16);
+  } catch { // swallow-ok: an unknown zone has no wall clock, so the field gets no minimum
+    return "";
+  }
+}
+
+// The offsets a zone can have around a wall time: those in force at half-day
+// steps two days either side of it, which spans any daylight or other change.
+const OFFSET_PROBE_STEP = 12 * 3_600_000;
+const OFFSET_PROBES = [-4, -3, -2, -1, 0, 1, 2, 3, 4];
+
 // Reads a `datetime-local` value as wall time in a named IANA zone instead of
 // the browser's zone. Returns null for invalid components, nonexistent wall
-// time or an unknown zone, so callers can refuse the submit.
-export function zonedDateTimeInputToIso(value, timeZone) {
+// time (a time a daylight change skips) or an unknown zone, so callers can
+// refuse the submit. A wall time that comes twice (a time a change repeats)
+// is the later instant by default, as Postgres reads it.
+// Platform publishing can opt into its established earlier expiry.
+export function zonedDateTimeInputToIso(value, timeZone, { repeatedTime = "later" } = {}) {
   if (!value || !timeZone) return null;
   const match = DATETIME_LOCAL.exec(String(value).trim());
   if (!match) return null;
@@ -74,11 +87,14 @@ export function zonedDateTimeInputToIso(value, timeZone) {
     || date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second) return null;
   const requested = date.getTime();
   try {
-    let instant = requested;
-    instant -= wallClockMillis(instant, timeZone) - requested;
-    instant -= wallClockMillis(instant, timeZone) - requested;
-    if (wallClockMillis(instant, timeZone) !== requested) return null;
-    return new Date(instant).toISOString();
+    let resolved = null;
+    for (const step of OFFSET_PROBES) {
+      const probe = requested + step * OFFSET_PROBE_STEP;
+      const instant = requested - (wallClockMillis(probe, timeZone) - probe);
+      const preferred = resolved === null || (repeatedTime === "earlier" ? instant < resolved : instant > resolved);
+      if (preferred && wallClockMillis(instant, timeZone) === requested) resolved = instant;
+    }
+    return resolved === null ? null : new Date(resolved).toISOString();
   } catch {
     return null;
   }

@@ -10,7 +10,7 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-const appointment = id => ({ id, memberName: `Member ${id}`, appointmentType: "office_hours", durationMinutes: 30,
+const appointment = id => ({ id, memberName: `Worker ${id}`, appointmentType: "office_hours", durationMinutes: 30,
   startsAt: "2030-08-20T14:00:00Z", endsAt: "2030-08-20T14:30:00Z", status: "confirmed", stewardName: "Current steward" });
 const apiWith = loader => ({
   loadChapterAppointments: vi.fn().mockResolvedValue({ rows: [appointment("A"), appointment("B")], nextCursor: null, total: 2 }),
@@ -18,7 +18,7 @@ const apiWith = loader => ({
 });
 const panel = api => wrap(<ChapterAppointmentsPanel api={api} />);
 async function open(id) {
-  fireEvent.click(within(await screen.findByRole("article", { name: `Member ${id}` })).getByRole("button", { name: "Reassign" }));
+  fireEvent.click(within(await screen.findByRole("article", { name: `Worker ${id}` })).getByRole("button", { name: "Reassign" }));
 }
 const cancel = () => fireEvent.click(screen.getByRole("button", { name: "Cancel reassignment" }));
 

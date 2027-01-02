@@ -60,6 +60,13 @@ describe("site guide search for a staff topic", () => {
   it("names the staff desks a member's search would find, and none for a desk the reader holds", () => {
     expect(siteGuideStaffOnlyDesks({ t: en, roles: [], query: "invitations", labelOf: labelOf(en) })).toEqual([en("demo.hatAdmin")]);
     expect(siteGuideStaffOnlyDesks({ t: en, roles: ["admin"], query: "invitations", labelOf: labelOf(en) })).toEqual([]);
+    // #14661: the Advisor desk's "Invite people"
+    // page makes "invite" Advisor work too; a desk the reader holds is never
+    // named back to them.
+    expect(siteGuideStaffOnlyDesks({ t: en, roles: [], query: "invite", labelOf: labelOf(en) }))
+      .toEqual([en("demo.hatAdvisor"), en("demo.hatAdmin"), en("demo.hatVp")]);
+    expect(siteGuideStaffOnlyDesks({ t: en, roles: ["advisor"], query: "invite", labelOf: labelOf(en) }))
+      .toEqual([en("demo.hatAdmin"), en("demo.hatVp")]);
     expect(siteGuideStaffOnlyDesks({ t: en, roles: [], query: "qqqqq", labelOf: labelOf(en) })).toEqual([]);
   });
 
@@ -77,8 +84,11 @@ describe("site guide search page", () => {
     expect(search).toHaveAttribute("placeholder", "Try voting or notifications");
     expect(search.getAttribute("placeholder")).not.toMatch(/roster|invitations/);
     fireEvent.change(search, { target: { value: "invite" } });
-    expect(screen.getByText(en("siteGuide.searchStaffOnly", { query: "invite", roles: "Admin or Campaign chair" }))).toBeInTheDocument();
+    // #14661: an Advisor invites too, from Invite people.
+    expect(screen.getByText(en("siteGuide.searchStaffOnly", { query: "invite", roles: "Advisor, Admin, or Campaign chair" }))).toBeInTheDocument();
     expect(screen.queryByText(en("siteGuide.searchEmpty", { query: "invite" }))).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "invitations" } });
+    expect(screen.getByText(en("siteGuide.searchStaffOnly", { query: "invitations", roles: "Admin" }))).toBeInTheDocument();
     fireEvent.change(search, { target: { value: "qqqqq" } });
     expect(screen.getByText(en("siteGuide.searchEmpty", { query: "qqqqq" }))).toBeInTheDocument();
   });

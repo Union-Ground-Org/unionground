@@ -55,6 +55,21 @@ function phoneBrandInfo(env = process.env) {
   };
 }
 
+// The app's own link scheme. The official build keeps the one the service uses;
+// any other build takes it from its own name, so two apps on one phone never
+// claim the same links. app.config.ts repeats this rule (brand.test.ts holds
+// the two in step).
+const OFFICIAL_LINK_SCHEME = 'unionground';
+function linkScheme(name) {
+  if (name === UNION_GROUND_NAME) return OFFICIAL_LINK_SCHEME;
+  const word = String(name ?? '').replace(/\([^)]*\)/g, ' ').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 40);
+  return /^[a-z]/.test(word) && !/^(?:https?|file|mailto|tel|sms|data|about|blob|javascript)$/.test(word) ? word : `app${word}`;
+}
+
+function applyLinkScheme(text, name) {
+  return typeof text === 'string' && name ? text.replaceAll(`${OFFICIAL_LINK_SCHEME}://`, `${linkScheme(name)}://`) : text;
+}
+
 const NAME_PATTERN = /Union Ground(?! LLC)/g;
 const UPPERCASE_PATTERN = /UNION( |&nbsp;)GROUND(?! LLC)/g;
 const ATTRIBUTION_LEAD = 'Based on ';
@@ -72,6 +87,7 @@ function applyBrandName(text, name) {
 function brandNamePlugin(api, options = {}) {
   const info = options.brandInfo ?? (options.brandName ? null : phoneBrandInfo());
   const name = options.brandName ?? info.name;
+  const own = (text) => applyLinkScheme(applyBrandName(text, name), name);
   const outside = (state) => String(state.filename ?? '').includes(`${sep}node_modules${sep}`);
   const skip = (state) => name === UNION_GROUND_NAME || outside(state)
     || String(state.file?.code ?? '').includes('@brand-literal');
@@ -84,20 +100,20 @@ function brandNamePlugin(api, options = {}) {
       },
       StringLiteral(path, state) {
         if (skip(state)) return;
-        const next = applyBrandName(path.node.value, name);
+        const next = own(path.node.value);
         if (next === path.node.value) return;
         path.node.value = next;
         path.node.extra = undefined;
       },
       TemplateElement(path, state) {
         if (skip(state)) return;
-        const raw = applyBrandName(path.node.value.raw, name);
+        const raw = own(path.node.value.raw);
         if (raw === path.node.value.raw) return;
-        path.node.value = { raw, cooked: applyBrandName(path.node.value.cooked, name) };
+        path.node.value = { raw, cooked: own(path.node.value.cooked) };
       },
       JSXText(path, state) {
         if (skip(state)) return;
-        const next = applyBrandName(path.node.value, name);
+        const next = own(path.node.value);
         if (next === path.node.value) return;
         path.node.value = next;
         path.node.extra = undefined;
@@ -110,4 +126,6 @@ module.exports = brandNamePlugin;
 module.exports.phoneBrandName = phoneBrandName;
 module.exports.phoneBrandInfo = phoneBrandInfo;
 module.exports.applyBrandName = applyBrandName;
+module.exports.linkScheme = linkScheme;
+module.exports.applyLinkScheme = applyLinkScheme;
 module.exports.DEVELOPMENT_BRAND_NAME = DEVELOPMENT_BRAND_NAME;

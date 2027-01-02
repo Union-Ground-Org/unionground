@@ -7,7 +7,7 @@ import "./unionNetwork.css";
 // union catalog, so the nav offers only in-app destinations. Navigation
 // never switches a hat or turns a public directory entry into a tenant.
 export function UnionNetworkNav({ current, staff = false, admin = false }) {
-  const { lang } = useLang();
+  const { lang, t } = useLang();
   const tr = unionNetworkCopy(lang);
   const workspace = useWorkspace();
   const links = [
@@ -21,6 +21,6 @@ export function UnionNetworkNav({ current, staff = false, admin = false }) {
       onClick={(event) => {
         if (!view || !workspace || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault(); workspace.open(path, view);
-      }}>{tr(key)}</a>)}</div>
+      }}>{key === "build" ? t("unions.network.build") : tr(key)}</a>)}</div>
   </nav>;
 }

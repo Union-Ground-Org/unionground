@@ -3,18 +3,11 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  compareCoverage,
-  changedFiles,
-  isCoverageEligible,
-  localChangedFiles,
-  normalizeCoverageSummary,
-  readJson,
-  raiseBaseline,
-  resolveCoverageRefs,
-  trackedFileCheck,
-  trackedSourceFiles,
-} from "../scripts/verify-coverage-ratchet.mjs";
+import { compareCoverage, changedFiles, isCoverageEligible, localChangedFiles, normalizeCoverageSummary, readJson, raiseBaseline, resolveCoverageRefs, trackedFileCheck, trackedSourceFiles } from "../scripts/verify-coverage-ratchet.mjs";
+import { ALL_FILES_EPSILON, queueCoverageScope, readKnownDeficits, trialReceiptScope } from "../scripts/verify-coverage-ratchet.mjs";
+
+const INHERITED_COVERAGE_ENV = /^(?:CI_QUEUE_COVERAGE_MODE|CI_ROOT_COVERAGE_\w+|ASSURANCE_\w+|CI_HEAD_\w+|CI_BASE_SHA|CI_CONVENTIONS_BASE_SHA|WORKLIST_BASE_REF|DB_CHANGED|DEPLOYED_DB_BASELINE_REF|GITHUB_(?:STEP_SUMMARY|OUTPUT|ENV|PATH|EVENT_NAME|EVENT_PATH))$/u;
+const hermeticEnv = (extra = {}) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !INHERITED_COVERAGE_ENV.test(key))), ...extra });
 
 const metrics = (lines, functions = lines, branches = lines, statements = lines) => ({
   lines: { pct: lines },
@@ -95,6 +88,25 @@ describe("normalizeCoverageSummary", () => {
       .toThrow("Coverage summary total is missing functions.pct");
     expect(() => normalizeCoverageSummary({ total: metrics("unknown") }, "/repo"))
       .toThrow("Coverage summary total has invalid lines.pct");
+  });
+
+  it("reads a merged summary written under another runner slot's recorded workspace root", () => {
+    const producer = "/home/ci/runners/r1/_work/app/app";
+    const reader = "/home/ci/runners/r2/_work/app/app";
+    expect(normalizeCoverageSummary({
+      total: metrics(90),
+      [`${producer}/src/lib/kanban.js`]: metrics(75),
+      [`${reader}/src/lib/local.js`]: metrics(60),
+    }, reader, producer).files).toEqual({
+      "src/lib/kanban.js": metrics(75),
+      "src/lib/local.js": metrics(60),
+    });
+    expect(normalizeCoverageSummary({
+      total: metrics(90),
+      [`${producer}/src/lib/kanban.js`]: metrics(75),
+    }, reader).files).toEqual({
+      "../../../../r1/_work/app/app/src/lib/kanban.js": metrics(75),
+    });
   });
 });
 
@@ -371,6 +383,40 @@ describe("compareCoverage", () => {
         "tests/Dialog.test.jsx",
       ],
     })).toEqual([]);
+  });
+
+  it("applies only the per-file lanes in changed-only mode", () => {
+    const findings = compareCoverage({
+      current: {
+        total: metrics(10),
+        files: {
+          "src/views/SearchView.jsx": metrics(100, 96.55, 100, 100),
+          "src/lib/new.js": metrics(79, 90, 90, 90),
+          "api/twilio-send.js": metrics(0),
+        },
+      },
+      baseline: {
+        total: metrics(90),
+        files: {
+          "src/views/SearchView.jsx": metrics(100),
+          "src/lib/unchanged.js": metrics(100),
+          "api/twilio-send.js": metrics(0),
+        },
+      },
+      changedFiles: ["src/views/SearchView.jsx", "src/lib/new.js", "api/twilio-send.js", "src/lib/absent.js", "README.md"],
+      trackedFiles: ["src/lib/unchanged.js", "src/views/SearchView.jsx"],
+      changedOnly: true,
+    });
+
+    expect(findings).toEqual([
+      { lane: "missing-coverage", file: "src/lib/absent.js" },
+      { lane: "changed-file", file: "src/views/SearchView.jsx", metric: "functions", expected: 99.99, actual: 96.55 },
+      { lane: "new-file", file: "src/lib/new.js", metric: "lines", expected: 80, actual: 79 },
+      { lane: "changed-api-floor", file: "api/twilio-send.js", metric: "lines", expected: 80, actual: 0 },
+      { lane: "changed-api-floor", file: "api/twilio-send.js", metric: "functions", expected: 80, actual: 0 },
+      { lane: "changed-api-floor", file: "api/twilio-send.js", metric: "branches", expected: 70, actual: 0 },
+      { lane: "changed-api-floor", file: "api/twilio-send.js", metric: "statements", expected: 80, actual: 0 },
+    ]);
   });
 });
 
@@ -698,25 +744,6 @@ describe("coverage CLI", () => {
       .toEqual({ "api/sparse.js": metrics(95) });
   });
 
-  it("asks git about one path at a time, so a large index cannot overflow the output buffer", () => {
-    const calls = [];
-    const fileExists = trackedFileCheck("/repo", (command, args) => {
-      calls.push(args);
-      return args.at(-1) === "src/kept.js" ? "src/kept.js\0" : "";
-    });
-    expect(fileExists("src/kept.js")).toBe(true);
-    expect(fileExists("api/deleted.js")).toBe(false);
-    expect(calls).toEqual([
-      ["-C", "/repo", "ls-files", "-z", "--", "src/kept.js"],
-      ["-C", "/repo", "ls-files", "-z", "--", "api/deleted.js"],
-    ]);
-  });
-
-  it("refuses to drop floors when the tracked files cannot be read", () => {
-    const fileExists = trackedFileCheck("/nonexistent", () => { throw new Error("not a git repository"); });
-    expect(() => fileExists("api/deleted.js")).toThrow("Cannot read the tracked files");
-  });
-
   it("leaves the baseline untouched when an update would admit a low-coverage new file", () => {
     const project = fixtureProject();
     mkdirSync(join(project, "coverage"));
@@ -844,6 +871,90 @@ describe("coverage CLI", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toBe("missing-coverage: src/lib/forgotten.js is absent from the coverage summary\n");
   });
+
+function changedViewProject() {
+    const project = fixtureProject();
+    mkdirSync(join(project, "coverage"));
+    mkdirSync(join(project, "assurance"));
+    mkdirSync(join(project, "src", "views"), { recursive: true });
+    mkdirSync(join(project, "src", "lib"), { recursive: true });
+    writeFileSync(join(project, "README.md"), "initial\n");
+    writeFileSync(join(project, "src", "views", "SearchView.jsx"), "export const SearchView = () => null;\n");
+    writeFileSync(join(project, "src", "lib", "unchanged.js"), "export const unchanged = true;\n");
+    execFileSync("git", ["init", "--quiet"], { cwd: project });
+    execFileSync("git", ["add", "."], { cwd: project });
+    execFileSync("git", ["-c", "user.name=Assurance", "-c", "user.email=assurance@example.test", "commit", "--quiet", "-m", "initial"], { cwd: project });
+    writeFileSync(join(project, "README.md"), "changed\n");
+    writeFileSync(join(project, "src", "views", "SearchView.jsx"), "export const SearchView = () => 'search';\n");
+    writeFileSync(join(project, "src", "views", "SearchView.test.jsx"), "// test\n");
+    execFileSync("git", ["add", "."], { cwd: project });
+    execFileSync("git", ["-c", "user.name=Assurance", "-c", "user.email=assurance@example.test", "commit", "--quiet", "-m", "search"], { cwd: project });
+    writeFileSync(join(project, "assurance", "coverage-baseline.json"), JSON.stringify({
+      total: metrics(90),
+      files: { "src/views/SearchView.jsx": metrics(100), "src/lib/unchanged.js": metrics(100) },
+    }));
+    return project;
+  }
+  it("lists the changed eligible sources NUL separated for the pull-request instrumentation", () => {
+    const project = changedViewProject();
+    const script = resolve(process.cwd(), "scripts/verify-coverage-ratchet.mjs");
+
+    const result = spawnSync(process.execPath, [script, "--list-changed"], {
+      cwd: project,
+      encoding: "utf8",
+      env: exactRangeEnv(project),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("src/views/SearchView.jsx\0");
+  });
+
+  it("holds a changed file to its floor from a summary of only the changed sources", () => {
+    const project = changedViewProject();
+    writeFileSync(join(project, "coverage", "coverage-summary.json"), JSON.stringify({
+      total: metrics(20),
+      [join(project, "src", "views", "SearchView.jsx")]: metrics(100, 96.55, 100, 100),
+    }));
+    const script = resolve(process.cwd(), "scripts/verify-coverage-ratchet.mjs");
+
+    const changedOnly = spawnSync(process.execPath, [script, "--changed-only"], {
+      cwd: project,
+      encoding: "utf8",
+      env: exactRangeEnv(project),
+    });
+    // The whole ratchet would also report the totals and the unchanged file.
+    const whole = spawnSync(process.execPath, [script], {
+      cwd: project,
+      encoding: "utf8",
+      env: exactRangeEnv(project),
+    });
+
+    expect(changedOnly.status).toBe(1);
+    expect(changedOnly.stderr).toBe("changed-file: src/views/SearchView.jsx functions expected 99.99%, actual 96.55%\n");
+    expect(whole.status).toBe(1);
+    expect(whole.stderr).toContain("global: all files lines expected 89.90%, actual 20.00%\n");
+    expect(whole.stderr).toContain("missing-coverage: src/lib/unchanged.js is absent from the coverage summary\n");
+    expect(whole.stderr).toContain("changed-file: src/views/SearchView.jsx functions expected 99.99%, actual 96.55%\n");
+  });
+
+  it("passes a changed file that holds its floor in changed-only mode", () => {
+    const project = changedViewProject();
+    writeFileSync(join(project, "coverage", "coverage-summary.json"), JSON.stringify({
+      total: metrics(20),
+      [join(project, "src", "views", "SearchView.jsx")]: metrics(100),
+    }));
+    const script = resolve(process.cwd(), "scripts/verify-coverage-ratchet.mjs");
+
+    const result = spawnSync(process.execPath, [script, "--changed-only"], {
+      cwd: project,
+      encoding: "utf8",
+      env: exactRangeEnv(project),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Changed-file coverage ratchet passed with zero regressions");
+  });
 });
 
 describe("fixture project cleanup", () => {
@@ -859,5 +970,157 @@ describe("fixture project cleanup", () => {
     expect(typeof tracked).toBe("string");
     expect(existsSync(tracked)).toBe(false);
     expect(fixtureProjects).not.toContain(tracked);
+  });
+
+  it("asks git about one path at a time, so a large index cannot overflow the output buffer", () => {
+    const calls = [];
+    const fileExists = trackedFileCheck("/repo", (command, args) => {
+      calls.push(args);
+      return args.at(-1) === "src/kept.js" ? "src/kept.js\0" : "";
+    });
+    expect(fileExists("src/kept.js")).toBe(true);
+    expect(fileExists("api/deleted.js")).toBe(false);
+    expect(calls).toEqual([
+      ["-C", "/repo", "ls-files", "-z", "--", "src/kept.js"],
+      ["-C", "/repo", "ls-files", "-z", "--", "api/deleted.js"],
+    ]);
+  });
+
+  it("refuses to drop floors when the tracked files cannot be read", () => {
+    const fileExists = trackedFileCheck("/nonexistent", () => { throw new Error("not a git repository"); });
+    expect(() => fileExists("api/deleted.js")).toThrow("Cannot read the tracked files");
+  });
+});
+
+describe("queue coverage trial scope", () => {
+const base = "a".repeat(40);
+const head = "b".repeat(40);
+const trialEnv = { CI_QUEUE_COVERAGE_MODE: "trial", ASSURANCE_BASE_REF: base, ASSURANCE_HEAD_REF: head };
+const gitWith = (diff) => {
+    const calls = [];
+    const execute = (command, args) => {
+      calls.push(args);
+      if (args[0] === "rev-parse") return `${args[2].slice(0, 40)}\n`;
+      if (args[0] === "diff") {
+        if (diff instanceof Error) throw diff;
+        return Buffer.from(diff.map((file) => `${file}\0`).join(""));
+      }
+      throw new Error(`unexpected git ${args.join(" ")}`);
+    };
+    return { calls, execute };
+  };
+  it("is the full run, reading nothing, unless the switch says trial", () => {
+    for (const mode of [undefined, "", "full", "Trial", "trial ", "on"]) {
+      const git = gitWith(["src/lib/a.js"]);
+      expect(queueCoverageScope({ ...trialEnv, CI_QUEUE_COVERAGE_MODE: mode }, git.execute), String(mode)).toEqual({ mode: "full" });
+      expect(git.calls, String(mode)).toEqual([]);
+    }
+  });
+
+  it("measures exactly the changed eligible sources between the exact event commits, sorted once", () => {
+    const git = gitWith(["workers/new.ts", "README.md", "src/lib/b.jsx", "tests/a.test.js", "src/main.jsx", "api/send.js", "src/lib/a.js"]);
+    expect(queueCoverageScope(trialEnv, git.execute)).toEqual({ mode: "trial", sources: ["api/send.js", "src/lib/a.js", "src/lib/b.jsx", "workers/new.ts"] });
+    expect(git.calls.at(-1)).toEqual(["diff", "--name-only", "-z", "--diff-filter=ACMR", `${base}...${head}`, "--"]);
+  });
+
+  it("falls back to the full run, saying why, when nothing measurable changed or the list cannot be read", () => {
+    expect(queueCoverageScope(trialEnv, gitWith(["README.md", "tests/a.test.js"]).execute))
+      .toEqual({ mode: "full", requested: "trial", reason: "no changed source file to measure" });
+    expect(queueCoverageScope(trialEnv, gitWith(new Error("bad object")).execute))
+      .toMatchObject({ mode: "full", requested: "trial", reason: expect.stringContaining("unreadable (bad object)") });
+    expect(queueCoverageScope({ ...trialEnv, ASSURANCE_HEAD_REF: "" }, gitWith(["src/lib/a.js"]).execute))
+      .toMatchObject({ mode: "full", reason: expect.stringContaining("ASSURANCE_BASE_REF and ASSURANCE_HEAD_REF are required") });
+    expect(queueCoverageScope({ ...trialEnv, ASSURANCE_BASE_REF: "main" }, gitWith(["src/lib/a.js"]).execute))
+      .toMatchObject({ mode: "full", reason: expect.stringContaining("exact 40-character") });
+    // Vitest would read this include value as a pattern.
+    expect(queueCoverageScope(trialEnv, gitWith(["src/lib/a.js", "src/routes/[id].jsx"]).execute))
+      .toEqual({ mode: "full", requested: "trial", reason: "src/routes/[id].jsx reads as a glob pattern" });
+  });
+
+  it("reads a trial receipt only while this commit's copy also says trial", () => {
+    const git = gitWith(["src/lib/a.js"]);
+    expect(trialReceiptScope(undefined, trialEnv, git.execute)).toBeUndefined();
+    expect(trialReceiptScope({ schema: 1, producer_root: "/w" }, trialEnv, git.execute)).toBeUndefined();
+    expect(git.calls).toEqual([]);
+    const receipt = { coverage_mode: "trial", measured_sources: ["src/lib/a.js"] };
+    expect(trialReceiptScope(receipt, trialEnv, git.execute)).toEqual({ mode: "trial", sources: ["src/lib/a.js"] });
+    // The receipt's own list is never the answer: the scope comes from the diff.
+    expect(trialReceiptScope({ ...receipt, measured_sources: [] }, trialEnv, git.execute)).toEqual({ mode: "trial", sources: ["src/lib/a.js"] });
+    expect(() => trialReceiptScope(receipt, { ...trialEnv, CI_QUEUE_COVERAGE_MODE: "full" }, git.execute)).toThrow("this run is full");
+    expect(() => trialReceiptScope(receipt, trialEnv, gitWith(["README.md"]).execute)).toThrow("this run is full: no changed source file to measure");
+    expect(() => trialReceiptScope({ coverage_mode: "partial" }, trialEnv, git.execute)).toThrow('Unknown merged coverage mode "partial"');
+    expect(() => trialReceiptScope({ measured_sources: ["src/lib/a.js"] }, trialEnv, git.execute)).toThrow("Unknown merged coverage mode undefined");
+  });
+});
+
+describe("nightly all-files lane", () => {
+const baseline = { total: metrics(90), files: { "src/lib/example.js": metrics(100), "src/lib/steady.js": metrics(80), "api/legacy.js": metrics(50) } };
+const tracked = ["src/lib/example.js", "src/lib/steady.js", "api/legacy.js", "src/lib/unrecorded.js"];
+const summary = (example, extra = {}) => ({
+    total: metrics(89.95),
+    files: { "src/lib/example.js": metrics(example), "src/lib/steady.js": metrics(80), "api/legacy.js": metrics(50), "src/lib/unrecorded.js": metrics(10), ...extra },
+  });
+  it("refuses one file falling from 100 to 0 percent while the total moves less than 0.1 points", () => {
+    const current = summary(0);
+    // Today's whole ratchet with equal refs: no changed file, so nothing compares the file.
+    expect(compareCoverage({ current, baseline, changedFiles: [], trackedFiles: tracked })).toEqual([]);
+    expect(compareCoverage({ current, baseline, changedFiles: [], trackedFiles: tracked, allFiles: true })).toEqual(
+      ["lines", "functions", "branches", "statements"].map(metric => ({ lane: "all-files", file: "src/lib/example.js", metric, expected: 90, actual: 0 })));
+  });
+
+  it("allows run-to-run movement within its tolerance and leaves unrecorded files and API floors to their changes", () => {
+    expect(ALL_FILES_EPSILON).toBe(10);
+    expect(compareCoverage({ current: summary(90), baseline, changedFiles: [], trackedFiles: tracked, allFiles: true })).toEqual([]);
+    expect(compareCoverage({ current: summary(89.9), baseline, changedFiles: [], trackedFiles: tracked, allFiles: true }).map(f => f.metric))
+      .toEqual(["lines", "functions", "branches", "statements"]);
+    // A tracked file missing from a full summary is still reported.
+    const missing = summary(100);
+    delete missing.files["src/lib/steady.js"];
+    expect(compareCoverage({ current: missing, baseline, changedFiles: [], trackedFiles: tracked, allFiles: true })).toEqual([{ lane: "missing-coverage", file: "src/lib/steady.js" }]);
+  });
+
+  it("holds a known deficit to its measured value, never above its floor", () => {
+    const knownDeficits = readKnownDeficits({ note: "x", files: { "src/lib/example.js": { statements: 40 }, "src/lib/steady.js": { lines: 95 } } });
+    const current = summary(35);
+    current.files["src/lib/example.js"] = metrics(100, 100, 100, 35);
+    expect(compareCoverage({ current, baseline, changedFiles: [], trackedFiles: tracked, allFiles: true, knownDeficits })).toEqual([]);
+    current.files["src/lib/example.js"] = metrics(100, 100, 100, 29);
+    expect(compareCoverage({ current, baseline, changedFiles: [], trackedFiles: tracked, allFiles: true, knownDeficits }))
+      .toEqual([{ lane: "all-files", file: "src/lib/example.js", metric: "statements", expected: 30, actual: 29 }]);
+    expect(readKnownDeficits(undefined)).toEqual({});
+    for (const bad of [[], { files: [] }, { files: { "README.md": { lines: 1 } } }, { files: { "src/a.js": { lines: 101 } } }, { files: { "src/a.js": { rows: 1 } } }]) {
+      expect(() => readKnownDeficits(bad), JSON.stringify(bad)).toThrow(TypeError);
+    }
+  });
+
+  it("is what the nightly command applies with equal event refs, and it refuses a trial receipt", () => {
+    const project = fixtureProject();
+    mkdirSync(join(project, "coverage"));
+    mkdirSync(join(project, "assurance"));
+    mkdirSync(join(project, "src", "lib"), { recursive: true });
+    writeFileSync(join(project, "src", "lib", "example.js"), "export const value = 1;\n");
+    writeFileSync(join(project, "src", "lib", "steady.js"), "export const steady = 1;\n");
+    execFileSync("git", ["init", "--quiet"], { cwd: project });
+    execFileSync("git", ["add", "."], { cwd: project });
+    execFileSync("git", ["-c", "user.name=Assurance", "-c", "user.email=assurance@example.test", "commit", "--quiet", "-m", "initial"], { cwd: project });
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: project, encoding: "utf8", env: hermeticEnv() }).trim();
+    writeFileSync(join(project, "assurance", "coverage-baseline.json"), JSON.stringify({ total: metrics(90), files: { "src/lib/example.js": metrics(100), "src/lib/steady.js": metrics(80) } }));
+    const write = (example) => writeFileSync(join(project, "coverage", "coverage-summary.json"), JSON.stringify({
+      total: metrics(89.95), [join(project, "src", "lib", "example.js")]: metrics(example), [join(project, "src", "lib", "steady.js")]: metrics(80) }));
+    const script = resolve(process.cwd(), "scripts/verify-coverage-ratchet.mjs");
+    const env = hermeticEnv({ ASSURANCE_BASE_REF: sha, ASSURANCE_HEAD_REF: sha });
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: "utf8", env });
+    write(0);
+    expect(run().status).toBe(0);
+    const nightly = run("--all-files");
+    expect(nightly.status).toBe(1);
+    expect(nightly.stderr).toContain("all-files: src/lib/example.js lines expected 90.00%, actual 0.00%");
+    write(100);
+    const green = run("--all-files");
+    expect(green.status, green.stderr).toBe(0);
+    expect(green.stdout).toContain("All-files coverage ratchet passed");
+    writeFileSync(join(project, "assurance", "coverage-nightly-known-deficits.json"), JSON.stringify({ files: { "src/lib/example.js": { lines: "high" } } }));
+    expect(run("--all-files").stderr).toContain("invalid src/lib/example.js lines");
+    expect(run("--all-files", "--changed-only").stderr).toContain("--all-files needs a full coverage run");
   });
 });

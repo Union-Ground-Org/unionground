@@ -4,6 +4,10 @@ import { StaffEngagement } from "../src/features/engagement/StaffEngagement.jsx"
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { engagementApi } from "../src/features/engagement/api.js";
+import { MemberApiError } from "../src/lib/memberApiError.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const client = {};
 const snapshot = { surveys: [], livePolls: [], channels: [], pulsePrompts: [] };
@@ -32,11 +36,61 @@ describe("staff engagement saved Spanish language", () => {
   });
 });
 
+describe("refused contextual prompt changes", () => {
+  const prompt = { id: "prompt-1", eventKey: "voice.open", question: "Keep this prompt", options: ["Yes", "No"], active: true, cooldownHours: 168 };
+  const notFound = () => new MemberApiError("Save contextual prompt", { code: "P0002", message: "not found" });
+
+  it.each([
+    ["en", "Edit prompt", "Question", "This prompt is no longer available. Reload the page to see the current prompts."],
+    ["es", "Editar pregunta", "Pregunta", "Esta pregunta ya no está disponible. Vuelve a cargar la página para ver las preguntas actuales."],
+  ])("explains a removed prompt without losing the edit (%s)", async (lang, edit, question, message) => {
+    engagementApi.loadStaff.mockResolvedValue({ ...snapshot, pulsePrompts: [prompt] });
+    vi.spyOn(engagementApi, "savePulsePrompt").mockRejectedValue(notFound());
+    render(view("pulse", lang));
+    fireEvent.click(await screen.findByRole("button", { name: `${edit}: ${prompt.question}` }));
+    const input = screen.getByRole("textbox", { name: question, exact: true });
+    fireEvent.change(input, { target: { value: "Keep what I typed" } });
+    fireEvent.submit(input.closest("form"));
+    expect(await within(input.closest("form")).findByRole("alert")).toHaveTextContent(message);
+    expect(input).toHaveValue("Keep what I typed");
+    expect(engagementApi.savePulsePrompt).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["en", "Pause prompt", "This prompt is no longer available. Reload the page to see the current prompts."],
+    ["es", "Pausar pregunta", "Esta pregunta ya no está disponible. Vuelve a cargar la página para ver las preguntas actuales."],
+  ])("explains a removed prompt when pausing (%s)", async (lang, pause, message) => {
+    engagementApi.loadStaff.mockResolvedValue({ ...snapshot, pulsePrompts: [prompt] });
+    vi.spyOn(engagementApi, "savePulsePrompt").mockRejectedValue(notFound());
+    render(view("pulse", lang));
+    const button = await screen.findByRole("button", { name: `${pause}: ${prompt.question}` });
+    fireEvent.click(button);
+    expect(await within(button.closest("article")).findByRole("alert")).toHaveTextContent(message);
+    expect(button).toBeInTheDocument();
+    expect(engagementApi.savePulsePrompt).toHaveBeenCalledOnce();
+  });
+});
+
 describe("localized engagement authoring preserves persisted values", () => {
   it("keeps survey status styling independent of the translated label", async () => {
     engagementApi.loadStaff.mockResolvedValue({ ...snapshot, surveys: [{ id: "survey", title: "Authored title", status: "open" }] });
     render(view("surveys"));
-    expect(await screen.findByText("abierta", { exact: true })).toHaveClass("eng-status--open");
+    expect(await screen.findByText("Abierta", { exact: true })).toHaveClass("eng-status--open");
+  });
+
+  it.each([
+    ["en", "Response review lane (2)", "Follow up Dec 31, 2026, 6:30 PM EST", "No follow-up date"],
+    ["es", "Revisión de respuestas (2)", "Seguimiento: 31 dic 2026, 6:30 p. m. EST", "Sin fecha de seguimiento"],
+  ])("shows the survey follow-up moment and zone in %s", async (lang, summary, followUp, noDate) => {
+    engagementApi.loadStaff.mockResolvedValue({ ...snapshot, surveys: [{ id: "survey", title: "Workplace check-in", status: "open", reviews: [
+      { id: "review-1", sessionId: "response-1", state: "follow_up", followUpDueAt: "2026-12-31T23:30:00Z" },
+      { id: "review-2", sessionId: "response-2", state: "assigned", followUpDueAt: null },
+    ] }] });
+    render(view("surveys", lang));
+    const lane = await screen.findByText(summary);
+    lane.closest("details").open = true;
+    expect(screen.getByText(followUp)).toBeVisible();
+    expect(screen.getByText(noDate)).toBeVisible();
   });
 
   it("renders survey report answers as plain labels instead of JSON-quoted tokens", async () => {
@@ -54,10 +108,11 @@ describe("localized engagement authoring preserves persisted values", () => {
   it("translates weekly status text while retaining its canonical style modifier", async () => {
     engagementApi.loadWeeklySelection.mockResolvedValue({ items: [{ id: "weekly", body: "Authored weekly question", weekStart: "2026-09-07", score: 1, editorialState: "reserved", options: [] }], policy: {} });
     render(view("weekly"));
-    expect(await screen.findByText("reservada", { exact: true })).toHaveClass("eng-status--reserved");
+    expect(await screen.findByText("Reservada", { exact: true })).toHaveClass("eng-status--reserved");
   });
 
   it("uses Spanish poll controls while saving canonical eligibility and visibility", async () => {
+    engagementApi.loadStaff.mockResolvedValue({ ...snapshot, chapters: [{ id: "ch-1", name: "Fictional campaign" }] });
     vi.spyOn(engagementApi, "saveLivePoll").mockResolvedValue({ id: "poll" });
     render(view("polls"));
     fireEvent.click(await screen.findByRole("button", { name: "Nueva votación en vivo" }));
@@ -68,10 +123,10 @@ describe("localized engagement authoring preserves persisted values", () => {
     fireEvent.change(within(form).getByLabelText("Opción 1"), { target: { value: "Keep this answer" } });
     fireEvent.submit(form);
     await waitFor(() => expect(engagementApi.saveLivePoll).toHaveBeenCalledWith(client, expect.objectContaining({
-      title: "Member-authored question stays unchanged", eligibility: "chapter", resultsVisibility: "staff_only",
+      title: "Member-authored question stays unchanged", eligibility: "chapter", chapterId: "ch-1", resultsVisibility: "staff_only",
       options: [{ label: "Keep this answer" }, { label: "" }],
     })));
-    expect(await screen.findByRole("status")).toHaveTextContent("Borrador de votación en vivo guardado.");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Borrador de votación en vivo guardado.");
   });
 
   it("localizes survey branching controls and keeps yes/no branch values canonical", async () => {
@@ -100,14 +155,11 @@ describe("localized engagement authoring preserves persisted values", () => {
     await waitFor(() => expect(engagementApi.savePulsePrompt).toHaveBeenCalledWith(client, expect.objectContaining({ eventKey: "voice.open", options: ["Sí", "No"] })));
   });
 
-  it("localizes channel controls and does not translate channel names or API enums", async () => {
+  it("localizes the channel list and does not translate channel names", async () => {
     engagementApi.loadStaff.mockResolvedValue({ ...snapshot, channels: [{ spaceId: "room", name: "Original channel name", postingMode: "members", slowModeSeconds: 0 }] });
-    vi.spyOn(engagementApi, "setChannelControls").mockResolvedValue({});
     render(view("channels"));
     expect(await screen.findByRole("heading", { name: "Original channel name" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Publicaciones"), { target: { value: "read_only" } });
-    await waitFor(() => expect(engagementApi.setChannelControls).toHaveBeenCalledWith(client, "room", expect.objectContaining({ postingMode: "read_only" })));
-    expect(screen.getByLabelText("Exigir aprobación de publicaciones")).toBeInTheDocument();
+    expect(screen.getByText(/^Elige quién puede publicar en cada canal de tu campaña/u)).toBeInTheDocument();
   });
 
   it("updates the existing page when the saved language changes", async () => {
@@ -133,14 +185,15 @@ it("localizes live poll states and transition notices without changing poll cont
   engagementApi.loadStaff.mockResolvedValue({ ...snapshot, livePolls: [{ id: "poll", title: "Keep the authored title", state: "draft", voteCount: 3, results: [], attendance: {} }] });
   vi.spyOn(engagementApi, "transitionLivePoll").mockResolvedValue({});
   render(view("polls"));
-  expect(await screen.findByText("borrador", { exact: true })).toBeInTheDocument();
+  expect(await screen.findByText("Borrador", { exact: true })).toBeInTheDocument();
   expect(screen.getByText("3 votos")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Abrir", exact: true }));
   await waitFor(() => expect(engagementApi.transitionLivePoll).toHaveBeenCalledWith(client, "poll", "open"));
-  expect(await screen.findByRole("status")).toHaveTextContent("Votación abierta.");
+  const card = within(screen.getByRole("heading", { name: "Keep the authored title" }).closest("article"));
+  expect(await card.findByText("Votación abierta.")).toHaveAttribute("aria-live", "polite");
   fireEvent.click(screen.getByRole("button", { name: "Vista para proyector" }));
   const dialog = screen.getByRole("dialog", { name: "Keep the authored title" });
-  expect(within(dialog).getByText("3 votos · borrador")).toBeInTheDocument();
+  expect(within(dialog).getByText("3 votos · Borrador")).toBeInTheDocument();
   expect(within(dialog).getByRole("button", { name: "Cerrar" })).toHaveFocus();
 });
 

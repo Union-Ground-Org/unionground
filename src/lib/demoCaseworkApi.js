@@ -7,7 +7,7 @@ const id = () => crypto.randomUUID();
 // This adapter is used only by the explicitly selected local fixture preview.
 // Hosted SAMPLE and live accounts use the authenticated casework RPCs.
 // Union Ground issues have no grievance procedure, step advancement or
-// step checklists (owner decision, 2026-10-13), so the fixture mirrors none.
+// step checklists, so the fixture mirrors none.
 export function createDemoCaseworkApi(loadDesk, { lang = "en" } = {}) {
   const workspaces = new Map();
   const fail = (key = "demoInvalid") => { throw new Error(t(typeof lang === "function" ? lang() : lang, `casework.${key}`)); };

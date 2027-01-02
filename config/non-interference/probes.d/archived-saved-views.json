@@ -1,0 +1,13 @@
+{
+  "note": "#8359: cover the recipient-private case list view archive added by #11829.",
+  "functions": {
+    "list_archived_member_saved_views(p_plane text)": {
+      "reason": "List the caller's real archived steward view. Adding a view for another member in any neighbouring scope must leave that list unchanged.",
+      "arguments": { "p_plane": "steward" }
+    },
+    "restore_member_saved_view(p_id uuid)": {
+      "reason": "Restore the caller's archived view inside a rolled-back call. Another member's existing archived view must be refused the same way as an absent view.",
+      "arguments": { "p_id": "@saved_view__archived" }
+    }
+  }
+}

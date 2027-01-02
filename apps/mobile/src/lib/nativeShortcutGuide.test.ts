@@ -23,7 +23,7 @@ const mobileRoot = join(import.meta.dirname, '../..');
 const moduleRoot = join(mobileRoot, 'modules/native-quick-actions');
 const require = createRequire(import.meta.url);
 const { writeAndroidShortcutResources } = require(join(moduleRoot, 'app.plugin.js')) as {
-  writeAndroidShortcutResources: (resourceRoot: string, applicationId: string) => void;
+  writeAndroidShortcutResources: (resourceRoot: string, applicationId: string, scheme: string) => void;
 };
 const intentSource = readFileSync(join(moduleRoot, 'plugin/UnionGroundAppIntents.swift'), 'utf8');
 const englishShortcutStrings = readFileSync(join(moduleRoot, 'plugin/en.lproj/AppShortcuts.strings'), 'utf8');
@@ -52,7 +52,7 @@ function declaredIosShortcuts(): DeclaredShortcut[] {
 function readAndroidResources() {
   const root = mkdtempSync(join(tmpdir(), 'union-ground-shortcut-guide-'));
   try {
-    writeAndroidShortcutResources(root, 'org.example.unionground');
+    writeAndroidShortcutResources(root, 'org.example.unionground', 'unionground');
     return {
       shortcuts: readFileSync(join(root, 'xml/shortcuts.xml'), 'utf8'),
       strings: readFileSync(join(root, 'values/native_quick_action_strings.xml'), 'utf8'),
@@ -65,7 +65,7 @@ function readAndroidResources() {
 describe('native shortcuts guide', () => {
   it('lists the four fixed destinations in the quick action allowlist order', () => {
     expect(NATIVE_SHORTCUT_GUIDE.map(({ id }) => id)).toEqual([...NATIVE_QUICK_ACTION_IDS]);
-    expect(NATIVE_SHORTCUT_GUIDE.map(({ title }) => title)).toEqual(['Home', 'Guide', 'Messages', 'Work']);
+    expect(NATIVE_SHORTCUT_GUIDE.map(({ title }) => title)).toEqual(['Home', 'Guide', 'Messages', 'My work']);
   });
 
   it('matches the shipped iOS App Shortcut declarations exactly', () => {
@@ -96,9 +96,9 @@ describe('native shortcuts guide', () => {
         'Open Messages in ${applicationName}',
         'Go to Messages in ${applicationName}',
       ] },
-      { id: 'work', shortTitle: 'Work', phrases: [
-        'Open ${applicationName} Work',
-        'Go to Work in ${applicationName}',
+      { id: 'work', shortTitle: 'My work', phrases: [
+        'Open ${applicationName} My work',
+        'Go to My work in ${applicationName}',
       ] },
     ]);
   });
@@ -184,7 +184,7 @@ describe('native shortcuts guide', () => {
     expect(ios?.steps.join(' ')).toMatch(/Siri set to English:/);
     expect(ios?.notes.join(' ')).toMatch(/These are the English phrases\. If Siri is set to another language/);
     expect(ios?.rows.map(({ phrases }) => phrases.length)).toEqual([3, 3, 2, 2]);
-    expect(android?.rows.map(({ title }) => title)).toEqual(['Home', 'Guide', 'Messages', 'Work']);
+    expect(android?.rows.map(({ title }) => title)).toEqual(['Home', 'Guide', 'Messages', 'My work']);
     expect(android?.rows.every(({ phrases }) => phrases.length === 0)).toBe(true);
     expect(android?.steps.join(' ')).toMatch(/Touch and hold the Union Ground icon/);
     expect(JSON.stringify(android)).not.toMatch(/Siri/);

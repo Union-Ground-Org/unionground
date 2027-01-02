@@ -1,0 +1,36 @@
+/* Button system B on Integrations (2.17; record 13528 area 9), in every signed-in look, including the workspace layout. It lives in the view's own sheet, so the eager sheet does not grow.
+   Green actions are the primary and the rest the green-edged secondary, one 10px shape; a held one
+   has the dashed disabled look. Disconnecting the calendar or Constant Contact, removing a webhook
+   and revoking an API key or a SCIM token are the red-edged destructive kind. Each rule outweighs
+   fern-operations-tools.css. */
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])) {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-secondary-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-secondary-label);
+  font-weight: 600;
+  filter: none;
+}
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):hover { background: var(--sg-button-secondary-hover); }
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])):not(:disabled, [aria-disabled="true"]):active { background: var(--sg-button-secondary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn.xus-btn--go:where(:not([aria-pressed], .xus-btn--destructive)) {
+  border-color: var(--sg-button-primary-fill);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn.xus-btn--go:where(:not([aria-pressed], .xus-btn--destructive)):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--sg-button-primary-hover); background: var(--sg-button-primary-hover); }
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn.xus-btn--go:where(:not([aria-pressed], .xus-btn--destructive)):not(:disabled, [aria-disabled="true"]):active { border-color: var(--sg-button-primary-pressed); background: var(--sg-button-primary-pressed); }
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn:is(.xus-btn--danger, .xus-btn--destructive) {
+  border-color: var(--sg-button-destructive-edge);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+}
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn:is(.xus-btn--danger, .xus-btn--destructive):not(:disabled, [aria-disabled="true"]):is(:hover, :active) { border-color: var(--sg-button-destructive-edge); background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) [data-mi1-surface="integrations"] .xus-btn:not(.xus-btn--icon):where(:not([aria-pressed])):is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

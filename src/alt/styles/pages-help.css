@@ -48,7 +48,7 @@
 .ugalt .ug-alt-help-aside .ug-dl { margin-bottom: 4px; }
 
 /* the matcher (in the production Dialog) */
-.ugalt .ug-alt-help-matcher h3 { font-size: 24px; letter-spacing: -.02em; margin: 6px 0 18px; }
+.ugalt .ug-alt-help-matcher h3 { font-size: 24px; letter-spacing: var(--ug-fern-tight-tracking, -.02em); margin: 6px 0 18px; }
 .ugalt .ug-alt-help-matcher .ug-lede { color: var(--ug-ink-2); margin: -8px 0 18px; }
 .ugalt .ug-alt-help-step { margin: 0; font: 600 14px var(--ug-body); color: var(--ug-sec); letter-spacing: .06em; text-transform: uppercase; }
 
@@ -63,7 +63,7 @@
 .ugalt .ug-alt-help-guides .ug-toolbar { margin-top: 0; }
 .ugalt .ug-alt-help-grid { margin-top: 20px; }
 .ugalt .ug-alt-help-guide { padding: 26px 28px; }
-.ugalt .ug-alt-help-guide h3 { font-size: 22px; letter-spacing: -.02em; margin: 2px 0 10px; }
+.ugalt .ug-alt-help-guide h3 { font-size: 22px; letter-spacing: var(--ug-fern-tight-tracking, -.02em); margin: 2px 0 10px; }
 .ugalt .ug-alt-help-guide .ug-alt-help-read { margin-top: auto; padding-top: 18px; }
 .ugalt .ug-alt-help-feedback { padding: 22px 24px; }
 .ugalt .ug-alt-help-feedback b { display: block; color: var(--ug-ink); font-size: 17px; }
@@ -76,20 +76,19 @@
 .ugalt .ug-alt-help-me h1 { font-size: clamp(38px, calc(4.4 * var(--ug-vw)), 62px); }
 .ugalt .ug-alt-help-me .ug-lede { margin-top: 8px; }
 .ugalt .ug-alt-help-avatar { width: 84px; height: 84px; font-size: 26px; }
-.ugalt .ug-alt-help-ring { display: flex; gap: 18px; align-items: center; }
+.ugalt .ug-alt-help-ring { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
 .ugalt .ug-alt-help-ring svg { width: 96px; height: 96px; flex: none; }
-.ugalt .ug-alt-help-ring > span { display: block; }
+.ugalt .ug-alt-help-ring > span { display: block; flex: 1 1 min-content; overflow-wrap: break-word; }
 .ugalt .ug-alt-help-ring > span > b { font-size: 24px; margin: 4px 0; }
 .ugalt .ug-alt-help-ring-n { font: 600 22px var(--ug-display); fill: var(--ug-ink); }
 .ugalt .ug-alt-help-who { display: grid; gap: 12px; justify-items: start; }
 .ugalt .ug-alt-help-who b { display: block; font-size: 17px; }
-.ugalt .ug-alt-help-who span span { color: var(--ug-ink-2); font-size: 14.5px; }
 .ugalt .ug-alt-help-who .ug-alt-help-avatar { width: 56px; height: 56px; font-size: 18px; }
 
 /* Alerts (pages/alerts.js /alerts) */
 .ugalt .ug-alt-help-chapters { list-style: none; margin: 0 0 14px; padding: 0; }
 .ugalt .ug-alt-help-chapters .ug-chip { cursor: default; }
-.ugalt .ug-alt-help-h3 { font-size: 19px; letter-spacing: -.02em; margin: 22px 0 12px; }
+.ugalt .ug-alt-help-h3 { font-size: 19px; letter-spacing: var(--ug-fern-tight-tracking, -.02em); margin: 22px 0 12px; }
 .ugalt .ug-opt.ug-alt-help-static { cursor: default; }
 .ugalt .ug-opt.ug-alt-help-static:hover { border-color: var(--ug-line-2); }
 .ugalt .ug-alt-help-calendar, .ugalt .ug-alt-help-quiet { align-items: flex-start; flex-wrap: wrap; }
@@ -107,3 +106,6 @@
 @media (min-width: 1369px) {
   .ugalt .ug-alt-help-preview { position: sticky; top: var(--ug-top-clear); }
 }
+/* The matcher's blocked Next states its reason on its own line under both buttons. */
+.ugalt .ug-alt-help-row { flex-wrap: wrap; }
+.ugalt .ug-alt-help-row > .busy-reason { order: 1; flex-basis: 100%; margin-top: 0; }

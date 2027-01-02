@@ -197,8 +197,8 @@ describe("db-contract pins", () => {
       const entry = fnBySig.get(sig);
       expect(entry, `contract must pin ${sig}`).toBeDefined();
       // Invoker, not definer: RLS remains the visibility authority. The one
-      // exception is the broadcast pager (#7664, ruling at gate stage
-      // 155): it must list a publisher's own notices outside its member
+      // exception is the broadcast pager (#7664):
+      // it must list a publisher's own notices outside its member
       // audience, so it is a definer that restates both member_broadcasts
       // read policies for every other row (pinned below).
       expect(entry.secdef).toBe(sig.startsWith("public.list_steward_broadcasts("));
@@ -206,17 +206,22 @@ describe("db-contract pins", () => {
     });
   }
 
-  it("keeps the definer broadcast pager to the member read policies plus the caller's own notices", () => {
+  it("limits the active broadcast pager to member visibility and authorship, and Archived to verified managers", () => {
     const entry = fnBySig.get("public.list_steward_broadcasts(p_filter text, p_search text, p_after_published timestamp with time zone, p_after_id text, p_limit integer)");
     const policies = new Map(contract.policies.filter((row) => row.table === "member_broadcasts" && row.cmd === "r").map((row) => [row.name, row]));
-    expect([...policies.keys()].sort()).toEqual(["chapter_notice_container_scope", "member_broadcasts_read_authenticated"]);
+    expect([...policies.keys()].sort()).toEqual(["chapter_notice_container_scope", "member_broadcasts_active_only", "member_broadcasts_read_authenticated"]);
+    expect(policies.get("member_broadcasts_active_only").qual).toBe("(retracted_at IS NULL)");
     expect(policies.get("member_broadcasts_read_authenticated").qual).toContain("private.visible_member_broadcast_ids()");
-    expect(policies.get("chapter_notice_container_scope").qual).toContain("private.chapter_scope_member_allowed(chapter_id, access_unit_id, access_committee_id,");
+    // #9491 S4: the same member-only reach, now one rule for unit, committee and group audiences.
+    expect(policies.get("chapter_notice_container_scope").qual).toContain("private.notice_row_readable(organization_id, chapter_id, audience_scope, access_unit_id, access_committee_id, access_group_id)");
     expect(entry.bodyContains).toEqual(expect.arrayContaining([
       "b.organization_id = desk_org",
       "b.created_by is not null and b.created_by = caller",
       "b.id in (select private.visible_member_broadcast_ids())",
-      "private.chapter_scope_member_allowed(b.chapter_id, b.access_unit_id, b.access_committee_id, caller)",
+      "private.notice_container_allows(b.organization_id, b.chapter_id, null, null, b.access_group_id, caller)",
+      "b.retracted_at is null",
+      "b.retracted_at is not null and private.mfa_satisfied() and not private.member_pin_session_restricted()",
+      "private.member_broadcast_manageable(b, caller)",
     ]));
   });
 
@@ -241,9 +246,9 @@ describe("db-contract pins", () => {
   });
 });
 
-// sol F7 follow-up (20260809050000): page-scoped broadcast read counts — the
+// Page-scoped broadcast read counts — the
 // newest-20 aggregate silently dropped counts for paged/searched broadcasts.
-describe("broadcast read counts follow-up (sol F7)", () => {
+describe("broadcast read counts follow-up", () => {
   const followUp = loadMigrationSql("broadcast_read_counts_for");
 
   it("is a steward-gated definer scoped to the page's own ids", () => {

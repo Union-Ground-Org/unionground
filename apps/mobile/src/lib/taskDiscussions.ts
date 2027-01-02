@@ -4,18 +4,29 @@
 // phone named a task UG-6 where the web names it FLEET-MAINTENANCE-6, and a
 // task discussion could not be reached from Messages at all. The web lists the
 // caller's task threads in Messages from their own task messages
-// (src/features/messages/MessagesView.jsx); this is the same list for the phone.
+// (src/views/MessagesView.jsx); this is the same list for the phone.
 
 import { foldMessageSearch } from './messageInbox';
+import { nativeUiText, type NativeUiText } from './nativeUiCopy';
+import { compareCodeUnits, compareStamps } from './compareText';
+
+export function positiveTaskNumber(taskNumber: unknown): number | null {
+  const number = typeof taskNumber === 'number' ? taskNumber : typeof taskNumber === 'string' && taskNumber.trim() ? Number(taskNumber) : Number.NaN;
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
 
 // The web's task reference (src/lib/kanban.js taskKey): the chapter id in
 // capitals and the chapter's own task number. Either half missing means the
-// task has no reference yet, and the phone shows the plain "TASK" label.
+// task has no canonical reference yet, so this helper returns "TASK".
 export function nativeTaskReference(chapterID: unknown, taskNumber: unknown): string {
   const chapter = typeof chapterID === 'string' ? chapterID.trim() : '';
-  const number = typeof taskNumber === 'number' ? taskNumber : typeof taskNumber === 'string' && taskNumber.trim() ? Number(taskNumber) : Number.NaN;
-  if (!chapter || !Number.isSafeInteger(number) || number <= 0) return 'TASK';
+  const number = positiveTaskNumber(taskNumber);
+  if (!chapter || number === null) return 'TASK';
   return `${chapter.toUpperCase()}-${number}`;
+}
+
+export function taskDiscussionLabel(taskNumber: number | null, t: NativeUiText): string {
+  return taskNumber === null ? t('Task conversation') : t('Task {number}', { number: taskNumber });
 }
 
 export type TaskDiscussionMessageRow = { task_id: string; body: string; created_at: string; sender_id: string };
@@ -24,7 +35,9 @@ export type TaskDiscussionTaskRow = { id: string; title: string; chapter_id: str
 export type TaskDiscussion = {
   taskID: string;
   title: string;
-  reference: string;
+  chapterID: string | null;
+  taskNumber: number | null;
+  reference: string; // Retained for finding discussions by their existing task key.
   latestAt: string;
   latestPreview: string;
   latestFromYou: boolean;
@@ -79,13 +92,15 @@ export function buildTaskDiscussions(
   }
   return [...latest.values()]
     .filter((message) => byID.has(message.task_id))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at) || a.task_id.localeCompare(b.task_id))
+    .sort((a, b) => compareStamps(b.created_at, a.created_at) || compareCodeUnits(a.task_id, b.task_id))
     .map((message) => {
       const task = byID.get(message.task_id)!;
       const body = message.body.replace(/\s+/g, ' ').trim();
       return {
         taskID: task.id,
         title: task.title,
+        chapterID: task.chapter_id,
+        taskNumber: positiveTaskNumber(task.task_number),
         reference: nativeTaskReference(task.chapter_id, task.task_number),
         latestAt: message.created_at,
         latestPreview: body.length > PREVIEW_LENGTH ? `${body.slice(0, PREVIEW_LENGTH - 1)}…` : body,
@@ -94,25 +109,31 @@ export function buildTaskDiscussions(
     });
 }
 
-// Messages search covers task discussions by title, reference and latest
-// message, with the inbox's own rule.
-export function filterTaskDiscussions(items: readonly TaskDiscussion[], query: string, locale?: string): TaskDiscussion[] {
+// The chapter name each task discussion row shows under its title, by chapter
+// id, from the person's own chapter memberships.
+export function taskDiscussionChapterNames(memberships: readonly { chapterID: string; name?: string | null }[] | null | undefined): ReadonlyMap<string, string> {
+  return new Map(memberships?.map(({ chapterID, name }) => [chapterID, name?.trim() ?? '']));
+}
+
+// Messages search covers task discussions by title, chapter name, reference
+// and latest message, with the inbox's own rule (tooling ledger 50, record
+// 9042). The chapter name is the one the row shows (tooling ledger 917).
+export function filterTaskDiscussions(items: readonly TaskDiscussion[], query: string, locale?: string, chapterNames?: ReadonlyMap<string, string>): TaskDiscussion[] {
   const needle = foldMessageSearch(query.trim(), locale);
   if (!needle) return [...items];
-  return items.filter((item) => foldMessageSearch(`${item.title} ${item.reference} ${item.latestPreview}`, locale).includes(needle));
+  const t = nativeUiText(locale?.toLowerCase().startsWith('es') ? 'es' : 'en');
+  return items.filter((item) => {
+    const label = taskDiscussionLabel(item.taskNumber, t);
+    const chapterName = (item.chapterID ? chapterNames?.get(item.chapterID) : undefined) ?? '';
+    return foldMessageSearch(`${item.title} ${chapterName} ${label} ${item.reference} ${item.latestPreview}`, locale).includes(needle);
+  });
 }
 
 // The signed-in scope a task-discussion list belongs to: the person, their
 // organization and the selected chapter. Null while signed out or while the
 // workspace is reloading (a chapter switch clears the dashboard first), so no
-// list is shown or loaded until the new chapter's own read (gate G6-8264 FINAL P1).
+// list is shown or loaded until the new chapter's own read.
 export function taskDiscussionScope(userID: string | null | undefined, organizationID: string | null | undefined, chapterID: string | null | undefined): string | null {
   if (!userID || !chapterID) return null;
   return JSON.stringify([userID, organizationID ?? null, chapterID]);
-}
-
-// Messages filter counts with task discussions in "All" (they are neither
-// direct nor channel rows, so only All includes them; gate G6-8264 FINAL P2).
-export function countWithTaskDiscussions<T extends { all: number }>(counts: T, taskDiscussions: number): T {
-  return { ...counts, all: counts.all + taskDiscussions };
 }

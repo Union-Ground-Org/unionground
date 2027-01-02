@@ -1,0 +1,12 @@
+{
+  "note": "#13573 1A: the exact peer destination of a Sent row. The member's own sent message in the own two-person chat is planted for the one call; every other caller, chat or message gets the same {available:false}, whether or not a neighbour exists.",
+  "functions": {
+    "get_my_sent_peer_message(p_conversation_id uuid, p_message_id uuid)": {
+      "reason": "Open the member's planted own sent message in the own chat (CALL_SETUPS in tests/non-interference-db.test.js). The answer is that message and the own chat's label and state; another person's chat or message, a message they did not send, or a missing id answers the same {available:false}.",
+      "arguments": {
+        "p_conversation_id": "@peer_controls__conversation",
+        "p_message_id": "13573000-0000-4000-8000-000000000003"
+      }
+    }
+  }
+}

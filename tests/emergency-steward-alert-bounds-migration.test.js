@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
+import { beforePrivateKeyScope, PRIVATE_KEY_MIGRATION } from "./helpers/private-key-predecessor.js";
 import {
   fnBody,
   loadMigrationSql,
@@ -34,9 +35,16 @@ describe("emergency steward alert bounds migration", () => {
     expect(NAME > "20260924200000_member_support_chapterless_org_resolution").toBe(true);
   });
 
+  // #13805 (20261211060000) restates the function to answer and store how many
+  // people the alert notified; #16029 (20261221067121) restates it to record
+  // alert_chapter_id and private.member_emergency_alert_recipients while keeping
+  // these bounds unchanged.
   it("is the live definition and is not superseded later", () => {
     const latest = latestFunction(signature);
-    expect(latest.file).toBe(`${NAME}.sql`);
+    expect(latest.file).toBe("20261221067121_open_emergency_alert_stays_with_its_union_stewards.sql");
+    const current = parseFunctions(loadMigrationSql(PRIVATE_KEY_MIGRATION), PRIVATE_KEY_MIGRATION).find(fn => fn.name === signature);
+    const prior = parseFunctions(sql, `${NAME}.sql`).find(fn => fn.name === signature);
+    expect(beforePrivateKeyScope(signature, current.source)).toBe(prior.source);
   });
 
   it("keeps the installed case-graph wrapper as the first statement", () => {
@@ -89,9 +97,9 @@ describe("emergency steward alert bounds migration", () => {
       .toBeGreaterThan(body.indexOf("prior_status is distinct from 'alerted'"));
   });
 
-  it("refuses an idempotency key already bound to a different support event", () => {
+  it("refuses an idempotency key already bound to a different support meeting", () => {
     const { body } = latestFunction(signature);
-    const guardAt = body.indexOf("where used.id = p_idempotency_key");
+    const guardAt = body.indexOf("where used.id = p_idempotency_key", body.indexOf("prior_status is distinct from 'alerted'"));
     expect(guardAt).toBeGreaterThan(body.indexOf("prior_status is distinct from 'alerted'"));
     expect(guardAt).toBeLessThan(body.indexOf("insert into public.member_steward_requests"));
     expect(body).toContain(
@@ -100,14 +108,13 @@ describe("emergency steward alert bounds migration", () => {
     expect(body).toMatch(/raise exception 'emergency steward alert key already used'\s+using errcode = '22023'/);
   });
 
-  it("refuses an idempotency key already bound to a steward request outside a replay", () => {
+  it("keeps new steward request identity separate and preserves authorized legacy request identity", () => {
     const { body } = latestFunction(signature);
-    const guardAt = body.indexOf("where request.id = p_idempotency_key");
-    expect(guardAt).toBeGreaterThan(body.indexOf("where used.id = p_idempotency_key"));
-    expect(guardAt).toBeLessThan(body.indexOf("insert into public.member_steward_requests"));
-    const guard = body.slice(guardAt, body.indexOf("insert into public.member_steward_requests"));
-    expect(guard).toMatch(/and not exists \(\s*select 1\s+from public\.member_support_events own\s+where own\.id = p_idempotency_key\s*\)/);
-    expect(guard).toMatch(/raise exception 'emergency steward alert key already used'\s+using errcode = '22023'/);
+    expect(body).toContain("steward_request_id := request_key;");
+    expect(body).toContain("used.id=request_key and used.organization_id=org and used.member_user_id=caller");
+    expect(body).toContain("private.scoped_operation_key('emergency-steward-request'");
+    expect(body).toContain("values (steward_request_id, caller, null)");
+    expect(body).not.toContain("where request.id = p_idempotency_key");
   });
 
   it("indexes the rolling-hour first-alert lookup", () => {
@@ -123,7 +130,7 @@ describe("emergency steward alert bounds migration", () => {
     expect(body).toContain("step not between 0 and 3");
     expect(body).toContain("pg_catalog.char_length(coalesce(p_notes, '')) > 4000");
     expect(body).toContain("raise exception 'invalid emergency alert' using errcode = '22023'");
-    expect(body).toContain("jsonb_build_object('id', row_out.id, 'status', 'alerted', 'alertedAt', row_out.alerted_at)");
+    expect(body).toMatch(/jsonb_build_object\(\s*'id', row_out\.id, 'status', 'alerted', 'alertedAt', row_out\.alerted_at,\s*'stewardsNotified', notified\s*\)/);
   });
 
   it("reissues the original EXECUTE grants", () => {

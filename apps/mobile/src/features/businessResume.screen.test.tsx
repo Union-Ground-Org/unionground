@@ -12,21 +12,26 @@ import palette from '../theme/palette.json';
 
 type Phase = 'ready' | 'booting' | 'refresh' | 'mfa-outage';
 type Surface = 'campaign' | 'booking' | 'meeting' | 'hours';
-const backend = vi.hoisted(() => ({ phase: 'ready' as Phase, grant: false, calls: [] as string[], pending: null as Promise<void> | null }));
+const backend = vi.hoisted(() => ({ phase: 'ready' as Phase, grant: false, calls: [] as string[], pending: null as Promise<void> | null, language: 'en' as 'en' | 'es' }));
+const fixtureSession = { user: { id: 'person-a' }, access_token: 'fixture-token-a' };
 function context() {
   const ready = backend.phase === 'ready';
   const projected = ready || backend.phase === 'refresh';
   return {
     mode: backend.phase === 'booting' ? 'booting' : backend.phase === 'mfa-outage' ? 'mfaRequired' : 'authenticated',
-    session: { user: { id: 'person-a' }, access_token: 'fixture-token-a' },
+    session: fixtureSession,
     organizationID: projected ? 'org-a' : null, assuranceUnavailable: backend.phase === 'mfa-outage',
     dashboard: projected ? { member: { id: 'person-a', chapterID: 'chapter-a', language: 'en' } } : null,
     chapterMemberships: projected ? [{ chapterID: 'chapter-a', organizationID: 'org-a', selected: true }] : [],
     authorizedRoles: ready ? backend.grant ? ['admin', 'coordinator'] : ['admin'] : [], chapterRoles: ready ? ['admin'] : [], organizationRoles: [], chosenStaffRole: ready ? 'admin' : null,
-    memberLanguage: 'en', resumeDraftReads: { dashboard: ready, memberships: ready, staff: ready },
+    memberLanguage: backend.language, resumeDraftReads: { dashboard: ready, memberships: ready, staff: ready },
   };
 }
 async function rpc(name: string, args: Record<string, unknown> = {}) {
+  if (name === 'get_group_time_zones') return { data: { released: false }, error: null };
+  if (name === 'get_member_organization_configuration') return {
+    data: { organizationId: 'org-a', labelOverrides: { 'term.chapter': 'Unit' } }, error: null,
+  };
   if (name === 'get_bookable_stewards') return { data: [{ id: 'steward-a', name: 'Rae Fixture' }], error: null };
   if (name === 'get_appointment_slots') return { data: { slots: [{ startsAt: '2026-11-24T14:00:00Z', stewardCount: 1 }] }, error: null };
   backend.calls.push(name);
@@ -40,6 +45,8 @@ async function rpc(name: string, args: Record<string, unknown> = {}) {
 // The campaign draft and Be heard hold typed work on the shared draft hook, whose attempt keys come from expo-crypto (#9240 pull request C).
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'attempt-key', getRandomBytes: (count: number) => Uint8Array.from({ length: count }, (_, i) => i + 1) }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
+// #14450: steward rows show a profile photo, which reads screen focus and opens Settings from expo-router.
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: vi.fn() }), useNavigation: () => ({ setOptions: vi.fn() }) }));
 vi.mock('../components/ui', () => import('../testing/uiStandIn'));
 vi.mock('../state/AppProvider', () => ({ useApp: () => { const app = context(); syncResumeDraftContext(app); return app; } }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
@@ -47,6 +54,7 @@ vi.mock('../services/haptics', () => ({ haptics: { success: vi.fn(async () => {}
 vi.mock('../services/supabase', () => ({
   captureSessionWriter: (session: { user?: { id?: string } } | null) => stubSessionWriter(() => ({ rpc }), session?.user?.id ?? 'signed-out'),
   getSupabaseClient: () => ({ rpc }),
+  createCapturedSessionRpcClient: () => ({ rpc }),
 }));
 vi.mock('../services/livedIn', () => ({ loadMobileStewardAppointmentsDesk: async () => ({
   availability: { timezone: 'America/New_York', accepting: true, minNoticeMinutes: 240, blackouts: [], windows: [] },
@@ -60,7 +68,7 @@ let view: Rendered | null = null;
 const t = nativeUiText('en');
 async function settle() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); }
 beforeEach(() => {
-  backend.phase = 'ready'; backend.grant = false; backend.calls = []; backend.pending = null;
+  backend.phase = 'ready'; backend.grant = false; backend.calls = []; backend.pending = null; backend.language = 'en';
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-20T16:00:00Z'));
 });
 afterEach(async () => {
@@ -78,6 +86,7 @@ async function open(surface: Surface, saved: () => void) {
   if (surface === 'campaign') {
     await press(getExposed(view.container, 'Write a draft'));
     await type(getExposed(view.container, 'Title in English'), 'A retained campaign');
+    await type(getExposed(view.container, 'Required quorum'), '25');
     await type(getExposed(view.container, 'Choice 1'), 'Yes');
     await type(getExposed(view.container, 'Choice 2'), 'No');
   } else if (surface === 'booking') {
@@ -155,4 +164,15 @@ describe.each(['ios', 'android'])('confirmed grant refresh keeps the composing c
       } finally { await act(async () => { finish(); }); }
     });
   }
+});
+
+it.each<{ language: 'en' | 'es'; title: string; note: string }>([
+  { language: 'en', title: 'Unit meetings', note: 'Meetings you schedule here show in Meetings, where workers of your unit can RSVP.' },
+  { language: 'es', title: 'Reuniones de la campaña', note: 'Las reuniones que programes aquí aparecen en Reuniones, donde los trabajadores de tu campaña pueden confirmar su asistencia.' },
+])('shows the right campaign wording on the officer Meetings desk in $language', async ({ language, title, note }) => {
+  backend.language = language;
+  view = await render(h(ScheduleMeetingCard, { onScheduled: vi.fn() }));
+  await settle();
+  expect(view.container.textContent).toContain(title);
+  expect(view.container.textContent).toContain(note);
 });

@@ -1,11 +1,16 @@
 import { confirmEvidenceUpload } from "./helpers/confirm-evidence-upload.js";
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_STROKES } from "../src/components/SignaturePad.jsx";
 import { FormFilingControls } from "../src/components/FormFilingControls.jsx";
-import { catalogue } from "../src/lib/i18n.js";
+import { FormUploadStatusContext } from "../src/lib/formUploadStatusContext.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { catalogue, t as translate } from "../src/lib/i18n.js";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 const copy = {
   title: "Official filing",
@@ -43,7 +48,7 @@ const copy = {
   rejected: "This file was rejected by the safety check and was not attached.",
   pendingCheck: "The safety check did not finish, so this file was not attached. Try again.",
   staleFile: "This file needs a fresh safety check before it can open.",
-  rateLimited: "You have reached the hourly limit of 20 file checks, so this file was not attached. Try again later.",
+  rateLimited: "You have reached the limit for file checks (20 an hour, 100 a day), so this file was not attached. Try again later.",
   staleBadge: "Needs a fresh safety check",
   recheck: "Re-check this file",
   rechecking: "Re-checking…",
@@ -53,6 +58,70 @@ const t = (key, vars = {}) => (copy[key] || key)
   .replace("{name}", vars.name || "")
   .replace("{n}", vars.n ?? "");
 const fileRow = { id: "file-1", filename: "proof.pdf", sizeBytes: 2048 };
+
+it.each([
+  ["en", "This upload expired; upload the file again."],
+  ["es", "Esta carga caducó; vuelve a subir el archivo."],
+])("keeps an expired upload's removal available in %s", async (lang, message) => {
+  const client = { rpc: vi.fn().mockResolvedValue({
+    data: { formId: "form-1", uploadTimeZone: "America/Chicago",
+      attachments: [{ id: fileRow.id, uploadExpiresAt: "2000-01-01T00:00:00Z" }] },
+  }) };
+  render(<LanguageProvider lang={lang}>
+    <FormUploadStatusContext.Provider value={client}>
+      <FormFilingControls t={t} editable files={[{ ...fileRow, formId: "form-1" }]} onOpenFile={vi.fn()} onRemoveFile={vi.fn()} />
+    </FormUploadStatusContext.Provider>
+  </LanguageProvider>);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(client.rpc).toHaveBeenCalledWith("get_form_filing_status", { p_form_id: "form-1" });
+  expect(screen.queryByRole("button", { name: "Open proof.pdf" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove proof.pdf" })).toBeEnabled();
+});
+
+it.each([
+  ["en", "Upload", "Check upload status", "We could not confirm the attachment. Choose “Check upload status” to check the first attempt before sending the file."],
+  ["es", "Subir", "Consultar estado de carga", "No pudimos confirmar el archivo adjunto. Selecciona «Consultar estado de carga» para comprobar el primer intento antes de enviar el archivo."],
+])("guides a member to retry the same staged attachment in %s", async (lang, uploadLabel, retryLabel, message) => {
+  const retryUpload = vi.fn().mockResolvedValue(fileRow);
+  const onAddFile = vi.fn()
+    .mockRejectedValueOnce(Object.assign(new Error("registration response lost"), {
+      details: "form_file_registration_unconfirmed", retryUpload,
+    }))
+    .mockImplementation(async (_file, options) => options.retryUpload(options.onPhase));
+  render(<LanguageProvider lang={lang}>
+    <FormFilingControls t={t} editable files={[]} onAddFile={onAddFile} />
+  </LanguageProvider>);
+  const file = new File(["pdf"], "proof.pdf", { type: "application/pdf" });
+  fireEvent.change(screen.getByLabelText("Attach file"), { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole("button", { name: uploadLabel }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  fireEvent.click(screen.getByRole("button", { name: retryLabel }));
+  expect(await screen.findByText("Attachment added.")).toBeVisible();
+  expect(retryUpload).toHaveBeenCalledTimes(1);
+  expect(onAddFile.mock.calls[1][0]).toBe(onAddFile.mock.calls[0][0]);
+});
+
+it.each([
+  ["en", "Upload pending"],
+  ["es", "Carga pendiente"],
+])("keeps the pending attachment visible when its status request rejects in %s", async (lang, pendingNotice) => {
+  const statusRequest = Promise.withResolvers();
+  const client = { rpc: vi.fn().mockReturnValue(statusRequest.promise) };
+  const filingT = (key) => catalogue[lang][`forms.filing.${key}`] || key;
+  render(<LanguageProvider lang={lang}>
+    <FormUploadStatusContext.Provider value={client}>
+      <FormFilingControls t={filingT} editable files={[{ ...fileRow, formId: "form-1" }]} />
+    </FormUploadStatusContext.Provider>
+  </LanguageProvider>);
+
+  await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("get_form_filing_status", { p_form_id: "form-1" }));
+  await act(async () => statusRequest.reject(new Error("Failed to fetch")));
+
+  const row = within(screen.getByRole("listitem"));
+  expect(row.getByText(fileRow.filename)).toBeVisible();
+  expect(row.getByText(pendingNotice)).toBeVisible();
+  expect(row.queryByText(catalogue[lang]["privateUpload.expired"])).toBeNull();
+});
 
 // The editor owns the pair the filing surface reports through: clearing the
 // signature both disables Submit and paints the "save it again" warning, so a
@@ -93,7 +162,7 @@ describe("FormFilingControls", () => {
     await waitFor(() => expect(screen.getByLabelText("Attach file")).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Attach file"), { target: { files: [new File(["pdf"], "new.pdf", { type: "application/pdf" })] } });
     await confirmEvidenceUpload();
-    expect(screen.getByRole("status")).toHaveTextContent("Uploading…");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Uploading…");
     expect(onAddFile).toHaveBeenCalledWith(expect.any(File), { onPhase: expect.any(Function) });
     finish({ id: "file-2", filename: "new.pdf", sizeBytes: 3 });
     expect(await screen.findByText("Attachment added.")).toHaveAttribute("role", "status");
@@ -170,13 +239,18 @@ describe("FormFilingControls", () => {
     expect(screen.queryByText(c("signatureRequired"))).toBeNull();
   });
 
-  // #9462 W3b-9: a failed removal said "Could not attach that file".
-  it.each(["en", "es"])("in %s, says a failed removal did not remove the file", async (lang) => {
+  it.each([
+    ["en", "Failed to fetch", "Could not confirm that the file was removed. Reload the page, then reopen the form and check its attachments before trying again."],
+    ["es", "Load failed", "No se pudo confirmar que se haya eliminado el archivo. Recarga la página, vuelve a abrir el formulario y revisa los archivos adjuntos antes de intentarlo de nuevo."],
+    ["en", "not-authorized", "Could not remove that file. Try again."],
+    ["es", "not-authorized", "No se pudo eliminar ese archivo. Vuelve a intentarlo."],
+  ])("in %s, shows the removal outcome for %s", async (lang, failure, expected) => {
     const filingT = (name, vars = {}) => (catalogue[lang][`forms.filing.${name}`] || name).replace("{name}", vars.name || "");
-    render(<FormFilingControls t={filingT} editable files={[fileRow]} onAddFile={vi.fn()} onOpenFile={vi.fn()} onRemoveFile={vi.fn().mockRejectedValue(new Error("Remove file: Failed to fetch"))} />);
+    const onRemoveFile = vi.fn().mockRejectedValue(new Error(`Remove form file: ${failure}`));
+    render(<FormFilingControls t={filingT} editable files={[fileRow]} onAddFile={vi.fn()} onOpenFile={vi.fn()} onRemoveFile={onRemoveFile} />);
     fireEvent.click(screen.getByRole("button", { name: filingT("removeFile", { name: "proof.pdf" }) }));
-    expect(catalogue[lang]["forms.filing.removeError"]).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(catalogue[lang]["forms.filing.removeError"]));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(expected));
+    expect(onRemoveFile).toHaveBeenCalledWith(fileRow);
     expect(screen.queryByText(catalogue[lang]["forms.filing.uploadError"])).toBeNull();
     expect(screen.getByText("proof.pdf")).toBeInTheDocument();
   });
@@ -246,7 +320,7 @@ describe("FormFilingControls", () => {
     render(<FormFilingControls t={t} editable files={[]} onAddFile={onAddFile} />);
     fireEvent.change(screen.getByLabelText("Attach file"), { target: { files: [new File(["pdf"], "new.pdf", { type: "application/pdf" })] } });
     await confirmEvidenceUpload();
-    expect(await screen.findByText(copy.checking)).toHaveAttribute("role", "status");
+    expect(await screen.findByText(copy.checking)).toHaveAttribute("aria-live", "polite");
     release();
     await waitFor(() => expect(screen.queryByText(copy.checking)).toBeNull());
   });
@@ -294,7 +368,7 @@ describe("FormFilingControls", () => {
     render(<FormFilingControls t={t} editable files={[]} onAddFile={vi.fn().mockRejectedValue(limited)} />);
     fireEvent.change(screen.getByLabelText("Attach file"), { target: { files: [new File(["x"], "x.txt", { type: "text/plain" })] } });
     await confirmEvidenceUpload();
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("You have reached the hourly limit of 20 file checks. Try again later."));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("You have reached the limit for file checks: 20 an hour and 100 a day. Try again later."));
     expect(screen.queryByText(copy.pendingCheck)).toBeNull();
   });
 
@@ -433,5 +507,94 @@ describe("filing controls keep focus while their writes run (#8435)", () => {
     render(<FormFilingControls t={t} editable files={[fileRow]} onAddFile={vi.fn()} onOpenFile={vi.fn()} onRemoveFile={onRemoveFile} />);
     await expectHeldWriteFocus(onRemoveFile, screen.getByRole("button", { name: "Remove proof.pdf" }));
     expect(onRemoveFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #12411 and #13116: a file removed from a form is kept, and the person who fills in the form can put it
+// back or delete it for good. A changed set of files asks for the signature again.
+describe.each(["en", "es"])("the archived files of a form in %s", (lang) => {
+  const say = (key, vars) => translate(lang, key, vars);
+  const filing = (key, vars) => say(`forms.filing.${key}`, vars);
+  const button = (name) => screen.getByRole("button", { name });
+  const onForm = () => screen.queryAllByRole("button", { name: /^(Open|Abrir) / }).map((node) => node.textContent);
+  const kept = { id: "file-2", filename: "schedule.pdf", sizeBytes: 4096 };
+
+  // Holds the signature, and one list of files between two reads, as the form's editor does.
+  const files = [fileRow];
+  function Editor(props) {
+    const [current, setCurrent] = useState(true);
+    return <LanguageProvider lang={lang}>
+      <FormFilingControls t={filing} editable files={files} onAddFile={vi.fn()} onOpenFile={vi.fn()} onSaveSignature={vi.fn()}
+        signatureCurrent={current} signatureStale={!current} onSignatureStateChange={setCurrent} {...props} />
+    </LanguageProvider>;
+  }
+  const openArchive = () => fireEvent.click(button(say("archivedFiles.show")));
+
+  it("puts a restored file back on the form and asks for the signature again", async () => {
+    const onRestoreFile = vi.fn(async (file) => file);
+    render(<Editor onLoadArchivedFiles={async () => ({ files: [kept], nextCursor: null })} onRestoreFile={onRestoreFile} />);
+    expect(screen.getByText(filing("signatureSaved"))).toBeInTheDocument();
+    openArchive();
+    // Said before anybody restores.
+    expect(screen.getByText(say("archivedFiles.formHelp"))).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: say("archivedFiles.restoreNamed", { name: "schedule.pdf" }) }));
+    expect(await screen.findByText(say("archivedFiles.restored", { name: "schedule.pdf" }))).toBeInTheDocument();
+    expect(onRestoreFile).toHaveBeenCalledExactlyOnceWith(kept);
+    expect(onForm()).toEqual(["proof.pdf", "schedule.pdf"].map((name) => filing("openFile", { name })));
+    expect(screen.queryByRole("button", { name: say("archivedFiles.restoreNamed", { name: "schedule.pdf" }) })).not.toBeInTheDocument();
+    expect(screen.getByText(filing("signatureStale"))).toBeInTheDocument();
+    expect(screen.queryByText(filing("signatureSaved"))).not.toBeInTheDocument();
+  });
+
+  it("keeps the form and its signature as they were when a restore is refused", async () => {
+    render(<Editor onLoadArchivedFiles={async () => ({ files: [kept], nextCursor: null })} onRestoreFile={async () => { throw new Error("offline"); }} />);
+    openArchive();
+    fireEvent.click(await screen.findByRole("button", { name: say("archivedFiles.restoreNamed", { name: "schedule.pdf" }) }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(say("archivedFiles.restoreError", { name: "schedule.pdf" }));
+    expect(onForm()).toEqual([filing("openFile", { name: "proof.pdf" })]);
+    expect(screen.getByText(filing("signatureSaved"))).toBeInTheDocument();
+  });
+
+  it("shows a file just removed from the form in the open archive, and holds Restore while the removal runs", async () => {
+    let archive = [kept], finish;
+    render(<Editor onLoadArchivedFiles={async () => ({ files: archive, nextCursor: null })} onRestoreFile={vi.fn()}
+      onRemoveFile={() => new Promise((resolve) => { finish = () => { archive = [kept, fileRow]; resolve(); }; })} />);
+    openArchive();
+    const restoreKept = await screen.findByRole("button", { name: say("archivedFiles.restoreNamed", { name: "schedule.pdf" }) });
+    expect(restoreKept).toBeEnabled();
+    fireEvent.click(button(filing("removeFile", { name: "proof.pdf" })));
+    await waitFor(() => expect(restoreKept).toHaveAttribute("aria-disabled", "true"));
+    expect(restoreKept).toHaveAccessibleDescription(say("archivedFiles.busy"));
+    await act(async () => { finish(); });
+    expect(await screen.findByRole("button", { name: say("archivedFiles.restoreNamed", { name: "proof.pdf" }) })).toBeEnabled();
+    expect(onForm()).toEqual([]);
+    expect(screen.getByText(filing("noFiles"))).toBeInTheDocument();
+    expect(screen.getByText(filing("signatureStale"))).toBeInTheDocument();
+  });
+
+  it("deletes an archived file for good only after it is confirmed, and leaves the form's own files alone", async () => {
+    const onDeleteArchivedFile = vi.fn(async ({ id }) => ({ id, deleted: true }));
+    render(<Editor onLoadArchivedFiles={async () => ({ files: [kept], nextCursor: null })} onRestoreFile={vi.fn()} onDeleteArchivedFile={onDeleteArchivedFile} />);
+    openArchive();
+    fireEvent.click(await screen.findByRole("button", { name: say("archivedFiles.deleteNamed", { name: "schedule.pdf" }) }));
+    const question = await screen.findByRole("dialog", { name: say("archivedFiles.deleteConfirmTitle", { name: "schedule.pdf" }) });
+    expect(question).toHaveTextContent(say("archivedFiles.deleteUndo"));
+    expect(onDeleteArchivedFile).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: say("archivedFiles.deleteConfirm") }));
+    expect(await screen.findByText(say("archivedFiles.deleted", { name: "schedule.pdf" }))).toBeInTheDocument();
+    expect(onDeleteArchivedFile).toHaveBeenCalledExactlyOnceWith(kept);
+    expect(screen.getByText(say("archivedFiles.empty"))).toBeInTheDocument();
+    expect(onForm()).toEqual([filing("openFile", { name: "proof.pdf" })]);
+  });
+
+  it.each([
+    ["a draft that was never saved, which has no archive yet", { onLoadArchivedFiles: null, onRestoreFile: vi.fn() }, true],
+    ["a page that cannot put a file back", { onLoadArchivedFiles: vi.fn(), onRestoreFile: null }, true],
+    ["an approved form, whose files are fixed", { onLoadArchivedFiles: vi.fn(), onRestoreFile: vi.fn(), editable: false, approved: true }, false],
+  ])("offers no archived files on %s", (_, props, attaches) => {
+    render(<Editor {...props} />);
+    expect(onForm()).toEqual([filing("openFile", { name: "proof.pdf" })]);
+    expect(screen.queryByRole("button", { name: say("archivedFiles.show") })).not.toBeInTheDocument();
+    expect(Boolean(screen.queryByLabelText(filing("addFile")))).toBe(attaches);
   });
 });

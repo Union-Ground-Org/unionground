@@ -2,6 +2,14 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { RewardsView } from "../src/views/RewardsView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
+
+// #12758 area 8: Fern and Proxy both draw the Fern rewards card (tested at the
+// end of this file). These cases pin the plain hero and ring, now reached only
+// with no workspace theme, until area 15 removes them; the catalog, claims and
+// ledger below are the same in every look.
+const plainLook = ({ children }) => <WorkspaceThemeContext.Provider value={null}>{children}</WorkspaceThemeContext.Provider>;
+const renderPlain = (ui, options = {}) => render(ui, { wrapper: plainLook, ...options });
 
 const data = {
   member: { initials: "DF" },
@@ -11,7 +19,7 @@ const data = {
       {
         recognitionKind: "training_complete",
         label: "Completed training",
-        description: "A facilitator verified completion of a chapter-approved training.",
+        description: "A facilitator verified completion of a campaign-approved training.",
         weeklyCap: 2,
       },
       {
@@ -46,7 +54,7 @@ describe("contributions view", () => {
   });
 
   it("states the no-effects boundary and excluded protected activity", () => {
-    render(<RewardsView data={data} />);
+    renderPlain(<RewardsView data={data} />);
     expect(screen.getByText(/has no effect on representation, issues, voting/i)).toBeInTheDocument();
     expect(screen.getByText(/issues; retaliation reports; evidence uploads/i)).toBeInTheDocument();
   });
@@ -73,7 +81,7 @@ describe("participation path localisation", () => {
     expect(within(pathEn).getByText("Volunteer")).toBeInTheDocument();
     unmount();
 
-    render(
+    renderPlain(
       <LanguageProvider lang="es">
         <RewardsView data={data} />
       </LanguageProvider>,
@@ -84,3 +92,4 @@ describe("participation path localisation", () => {
     expect(within(pathEs).queryByText("Organize")).toBeNull();
   });
 });
+

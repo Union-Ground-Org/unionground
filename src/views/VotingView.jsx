@@ -1,5 +1,7 @@
 import { useRoutedTab, RoutedTabLink } from "../components/WorkspacePages.jsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { BallotRetaliationNote } from "../components/BallotRetaliationNote.jsx";
+import { BallotReceiptsReadError, OrganizationSurveysReadError } from "../components/SnapshotReadError.jsx";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, MessageSquareText, Search, ShieldCheck } from "lucide-react";
 import { Dialog } from "../components/Dialog.jsx";
 import { ArrivalCount, ChartArrival, arriveAt } from "../components/ChartArrival.jsx";
@@ -8,14 +10,27 @@ import { useLang } from "../lib/LanguageContext.jsx";
 import { NoStewardNote } from "../components/NoStewardNote.jsx";
 import { memberHasNoChapter, noStewardNamed } from "../lib/stewardConversations.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { createDraftSends } from "../features/messaging/draftSends.js";
 import { OfficerRemovalSummary } from "../features/governance/OfficerRemovalEditor.jsx";
-import { voiceAvailabilityLabel } from "../lib/voiceAvailability.js";
+import { voiceAvailabilityLabel, votingOrganizationSurveys } from "../lib/voiceAvailability.js";
+import { VotingOrganizationSurveys } from "../features/engagement/VotingOrganizationSurveys.jsx";
+import { EarlierPollRounds } from "../features/voting/EarlierPollRounds.jsx";
+import { groupPollRounds } from "../lib/pollRounds.js";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import { FernHeadingText } from "../components/FernChrome.jsx";
+import { FernBallotGrid } from "./FernBallotGrid.jsx";
 import { VotesPage } from "../alt/takepart/VotesPage.jsx";
 import { BallotNominations } from "../features/elections/BallotNominations.jsx";
-import { quorumTurnoutText } from "../lib/quorumTurnout.js";
+import { BallotHistory } from "./BallotHistory.jsx";
+import { PublishedPulseResults } from "./PublishedPulseResults.jsx";
+import { missedQuorum, quorumTurnoutText } from "../lib/quorumTurnout.js";
+import { Chip } from "../components/Chip.jsx";
+import "./voting-past.css";
+import "./votingTabMotion.css";
 import { closedPollRecordedLine } from "../lib/pollRecordedCopy.js";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { ballotMaxSelections } from "../lib/campaignOptions.js";
 
 // The Union Base prototype's Voting page ("Voice" in the member nav).
 // Desktop mirrors pg.voting (tabbed Ballots / Past votes + info rail);
@@ -64,10 +79,13 @@ function quorumPct(quorum) {
 // Published results (UB-VOTE-02): the loader attaches `results` only after a
 // ballot closes — get_ballot_tally never emits per-option counts while voting
 // is open — so a non-null array here is always safe to render. Percentages are
-// of ballots cast (the option-count sum), not of quorum.
-function resultRows(results) {
+// of ballots cast (the option-count sum), not of quorum. On a ballot
+// where each voter may choose several options the sum counts picks, so the
+// percentages are of voters (the tally's totalVotes) instead.
+function resultRows(results, voters = null) {
   if (!Array.isArray(results) || results.length === 0) return null;
-  const cast = results.reduce((sum, option) => sum + (option.votes || 0), 0);
+  const picks = results.reduce((sum, option) => sum + (option.votes || 0), 0);
+  const cast = Number.isInteger(voters) && voters > 0 ? voters : picks;
   const top = Math.max(...results.map((option) => option.votes || 0));
   return results.map((option) => ({
     optionId: option.optionId,
@@ -78,11 +96,18 @@ function resultRows(results) {
   }));
 }
 
+// A closed ballot's result rows with one denominator everywhere they show
+// (the Past votes list and the detail): voters on a ballot that lets each voter
+// choose several options, ballots cast on a one-choice ballot.
+function ballotResultRows(item) {
+  return resultRows(item.results, ballotMaxSelections(item) > 1 ? item.quorum?.totalVotes ?? null : null);
+}
+
 // The one leading option of a closed ballot's published result, or null when
 // there is none or the lead is tied (a tie must not crown the first-listed
 // option:, finding 6).
 function pastLeader(item) {
-  const leaders = resultRows(item.results)?.filter((row) => row.leading) ?? [];
+  const leaders = ballotResultRows(item)?.filter((row) => row.leading) ?? [];
   return leaders.length === 1 ? leaders[0] : null;
 }
 
@@ -95,6 +120,7 @@ export function VotingView({
   onOpenHome = null,
   data,
   demo = false,
+  sharedVoteNotice = null,
   desktop = false,
   onPlanAction,
   onMessageSteward,
@@ -104,21 +130,44 @@ export function VotingView({
   // REQ-UG-ELECTIONS-MINUTES-NOMINATIONS-FORMS-20261030: ballots
   // taking nominations, and for staff the way to the ballot tools.
   nominationsClient = null,
+  // The signed-in session client for Past votes history. Null offline and
+  // in the fixture demo, where no history read can run.
+  ballotHistoryClient = null,
   onOpenCampaigns = null,
   campaignsSwitch = null,
+  routeLocation = "",
+  notificationOpenIntent = null,
+  retrySnapshot = null,
+  // Opens an organization survey where it is answered (Be heard).
+  onOpenSurvey = null,
+  // qaRetaliationGuideOpener's result, or null.
+  onOpenRetaliationGuide = null,
 }) {
   const { t, lang } = useLang();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
+  const ballotsUnavailable = data.ballotReceiptsUnavailable === true;
   const planItems = useMemo(() => data.planItems ?? [], [data.planItems]);
   const ballots = useMemo(() => planItems.filter((item) => item.kind === "ballot"), [planItems]);
   const pulses = useMemo(() => planItems.filter((item) => item.kind === "pulse"), [planItems]);
+  const pollById = useMemo(() => new Map(pulses.map((item) => [item.id, item])), [pulses]);
+  // The quarterly check-in and the other organization surveys open to this
+  // member, quarterly first. They are answered in Be heard. The
+  // window is applied on every render, so the list and the header count read
+  // the same clock (a survey past its close leaves both together).
+  const organizationSurveys = votingOrganizationSurveys(data.organizationSurveys ?? []);
+  // A failed read is said, with a retry, rather than looking like no surveys.
+  const organizationSurveysError = data.organizationSurveysUnavailable === true;
   const openBallots = useMemo(() => ballots.filter((item) => !item.closed), [ballots]);
-  const pastBallots = useMemo(() => ballots.filter((item) => Boolean(item.closed)), [ballots]);
+  // Newest first, by when each vote really ended (an early close included).
+  const pastBallots = useMemo(() => ballots.filter((item) => Boolean(item.closed))
+    .sort((a, b) => (Date.parse(b.endedAt ?? b.closesAt) || 0) - (Date.parse(a.endedAt ?? a.closesAt) || 0)), [ballots]);
   const primary = openBallots[0] ?? null;
   const extraOpen = openBallots.slice(1);
   // Voted state is receipt-derived only: choices are stored unlinkably
   // (20260808230000), so no ballot item carries a selectedOption and this
   // screen can never echo WHICH option a member picked — only that they voted.
   const primaryVoted = Boolean(primary && primary.receiptCode);
+  const votedTitle = sharedVoteNotice || t("voting.votedTitle");
 
   // Countdown (prototype v:c). Ticks only while an open ballot carries a raw
   // close timestamp; without one the calm CLOSES chip renders instead.
@@ -160,24 +209,73 @@ export function VotingView({
   const countdown = crunch ? countdownLabel(crunchTarget - nowMs) : "";
 
   const [tab, setTab] = useRoutedTab("voting", "ballots");
-  const [detail, setDetail] = useDeviceParityState("voting.detail", null); // { kind: "ballot" | "quorum", item }
-  const [pollDraft, setPollDraft] = useDeviceParityState("voting.pollDraft", "");
+  // Switching Ballots and Past votes fades the list in instead of a hard cut;
+  // the a/b flip restarts the fade in votingTabMotion.css, and the page's
+  // first load stays still.
+  const [tabSwap, setTabSwap] = useState({ tab, parity: "" });
+  if (tabSwap.tab !== tab) setTabSwap({ tab, parity: tabSwap.parity === "a" ? "b" : "a" });
+  const tabSwapParity = tabSwap.parity || undefined;
+  const [clickedDetail, setDetail] = useDeviceParityState("voting.detail", null); // { kind: "ballot" | "quorum", item }
+  const [ballotPicks, setBallotPicks] = useState({});
+  // Several picks on a ballot that allows them, up to its limit.
+  const picksOf = (item) => (Array.isArray(ballotPicks[item.id]) ? ballotPicks[item.id] : ballotPicks[item.id] ? [ballotPicks[item.id]] : []);
+  const pickOption = (item, optionId) => setBallotPicks((current) => {
+    const max = ballotMaxSelections(item);
+    if (max <= 1) return { ...current, [item.id]: optionId };
+    const now = picksOf(item);
+    if (now.includes(optionId)) return { ...current, [item.id]: now.filter((id) => id !== optionId) };
+    return now.length >= max ? current : { ...current, [item.id]: [...now, optionId] };
+  });
+  const [dismissedBallotLink, setDismissedBallotLink] = useState(null);
+  const linkedBallotId = new URLSearchParams(routeLocation.split("?")[1]?.split("#")[0]).get("ballot");
+  const linkedBallot = linkedBallotId && ballots.find((item) => item.id === linkedBallotId);
+  const linkKey = linkedBallotId && `${notificationOpenIntent?.id ?? 0}:${linkedBallotId}`;
+  const showLinkedBallot = linkedBallot && dismissedBallotLink !== linkKey;
+  const currentDetailItem = clickedDetail && ballots.find((item) => item.id === clickedDetail.item.id);
+  const detail = showLinkedBallot ? { kind: "ballot", item: linkedBallot }
+    : currentDetailItem ? { kind: clickedDetail.kind, item: currentDetailItem } : null;
+  function closeDetail() {
+    if (showLinkedBallot) setDismissedBallotLink(linkKey);
+    setDetail(null);
+  }
+  const [pollDraft, storePollDraft] = useDeviceParityState("voting.pollDraft", "");
+  // A suggestion goes to the Stewards as a message, under one key until
+  // it is confirmed. The key lasts as long as the words in the box do, for the
+  // open union only: a key kept from another one is answered with that union's
+  // conversation, and these Stewards would never get the suggestion.
+  // Each visit to the page has its own: a send that fails after its page closed
+  // says nothing about what is written on the next one.
+  const pollOwner = JSON.stringify([data.member?.id, data.member?.organizationId]);
+  const pollStores = useRef(new Map());
+  if (!pollStores.current.has(pollOwner)) pollStores.current.set(pollOwner, createDraftSends());
+  const pollSends = pollStores.current.get(pollOwner);
+  // The words in the box go with the member from union to union: emptied, they are over in each.
+  // A send still on its way keeps its key, so the same words written again are not a second message.
+  const pollShown = useRef(pollDraft);
+  pollShown.current = pollDraft;
+  const setPollDraft = (value) => { if (!value.trim()) for (const sends of pollStores.current.values()) sends.clear(); storePollDraft(value); };
   const [pollScope, setPollScope] = useDeviceParityState("voting.pollScope", "chapter");
   const [pollSent, setPollSent] = useDeviceParityState("voting.pollSent", false);
   const [pollBusy, setPollBusy] = useState(false);
   // A synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
 
+  // Item 3 A: one entry per poll title, earlier closed rounds
+  // folded under the newest (src/lib/pollRounds.js).
+  const pulseGroups = useMemo(() => groupPollRounds(pulses), [pulses]);
+  const linkedSurvey = useMemo(() => {
+    try { return new URLSearchParams(window.location.search).get("survey"); } catch { return null; } // swallow-ok: an unreadable address means no linked poll
+  }, []);
   useEffect(() => {
-    let surveyId;
-    try { surveyId = new URLSearchParams(window.location.search).get("survey"); } catch { surveyId = null; }
+    const surveyId = linkedSurvey;
     if (!surveyId || !pulses.some((item) => item.id === surveyId)) return;
     window.requestAnimationFrame(() => document.getElementById(`survey-${surveyId}`)?.scrollIntoView?.({ block: "center" }));
-  }, [pulses]);
+  }, [pulses, linkedSurvey]);
 
-  // Voting counts only what it lists. Organization
-  // surveys are answered in Voice, where Home's count and card lead.
-  const headerChip = voiceAvailabilityLabel(planItems, t);
+  // Tooling ledger 42: Voting counts only what it lists. It lists the
+  // organization surveys too, so they are counted as their own
+  // part of the line, as Home names them.
+  const headerChip = voiceAvailabilityLabel(planItems, t, organizationSurveys, undefined, { ballotsUnavailable });
 
   //: a poll suggestion is a message to the chapter's stewards, so with
   // no steward named for the reader (stewardPresence) there is no box to send
@@ -187,11 +285,15 @@ export function VotingView({
 
   function castThrough(item, optionId) {
     // Belt: closed items never reach the dialog; App re-checks anyway.
-    if (!item || item.closed) return;
-    setDetail(null);
-    // A tapped option rides along as a preselection so the confirmation
-    // dialog opens with THAT choice already selected — the member confirms
-    // the tap, they do not make it again (nothing submits on open).
+    if (!item || item.closed || (fern && item.kind === "ballot" && item.participated)) return;
+    closeDetail();
+    // A ballot with several picks carries the list (or opens the
+    // dialog's own up-to-N choice); a one-choice ballot carries its option.
+    if (item.kind === "ballot" && ballotMaxSelections(item) > 1) {
+      onPlanAction?.(Array.isArray(optionId) && optionId.length ? { ...item, selectedOptions: optionId } : item);
+      return;
+    }
+    // Carry the choice to the dialog without starting a write.
     onPlanAction?.(optionId ? { ...item, selectedOption: optionId } : item);
   }
 
@@ -205,14 +307,23 @@ export function VotingView({
     if (!text || pollBusy) return;
     if (onSuggestPoll) {
       setPollBusy(true);
+      // The sentence sent is in the page's language, so another language is another message.
+      const intent = JSON.stringify([pollScope, lang, text]);
       try {
-        await onSuggestPoll(text, pollScope);
+        await onSuggestPoll(text, pollScope, pollSends.begin(intent));
         // The handoff owns the text now; a stored draft would refill the
         // next suggestion with this one.
-        setPollDraft("");
-        setPollSent(true);
+        if (pollShown.current.trim() === text || !pollShown.current.trim()) {
+          pollSends.confirm(intent);
+          setPollDraft("");
+          setPollSent(true);
+        } else {
+          // Other words stay in the box: only this send is over, not the draft.
+          pollSends.confirmOnly(intent);
+        }
       } catch {
         // The app-level mutate() handler already toasts the failure.
+        pollSends.refuse(intent);
       } finally {
         setPollBusy(false);
       }
@@ -267,6 +378,23 @@ export function VotingView({
     </div>
   );
 
+  const fernBallotProps = fern && !ballotsUnavailable && primary ? {
+    ballots: openBallots,
+    demo,
+    notice: sharedVoteNotice,
+    onCast: castThrough,
+    onDetail: (item) => setDetail({ kind: "ballot", item }),
+    onQuorum: (item) => setDetail({ kind: "quorum", item }),
+    onOpenRetaliationGuide,
+  } : null;
+  const fernBallots = fernBallotProps && !alt ? (
+    <FernBallotGrid {...fernBallotProps} renderCountdown={(item) => (
+      crunch && closesAtMs(item) === crunchTarget
+        ? <span className="fern-ballot__countdown">{t("voting.closesIn", { time: countdown })}</span>
+        : null
+    )} />
+  ) : null;
+
   // ── phone: mpg.voting ─────────────────────────────────────────────────
 
   const heroCard = primary && !primaryVoted && (
@@ -293,23 +421,26 @@ export function VotingView({
             key={option.id}
             type="button"
             className={index === 0 ? "voting-hero__approve" : "voting-hero__reject"}
-            onClick={() => castThrough(primary, option.id)}
+            aria-label={t("voting.namedOption", { option: option.label, title: primary.title })}
+            onClick={() => castThrough(primary, ballotMaxSelections(primary) > 1 ? undefined : option.id)}
           >
             {option.label}
           </button>
         ))}
+        {ballotMaxSelections(primary) > 1 && <p className="voting-hero__sub">{t("voting.chooseUpTo", { count: ballotMaxSelections(primary) })}</p>}
         {(primary.options || []).length === 0 && (
-          <button type="button" className="voting-hero__approve" onClick={() => castThrough(primary)}>{t("voting.castVote")}</button>
+          reviewButton(primary, "voting-hero__approve")
         )}
       </div>
       <p className="voting-hero__anon"><ShieldCheck size={16} aria-hidden="true" /> {t("voting.anonNote")}</p>
+      <BallotRetaliationNote t={t} onOpen={onOpenRetaliationGuide} className="voting-hero__anon" />
     </section>
   );
 
   const votedCard = primary && primaryVoted && (
-    <section className="voting-card voting-voted" aria-label={t("voting.votedTitle")}>
+    <section className="voting-card voting-voted" aria-label={votedTitle}>
       <span className="voting-voted__seal" aria-hidden="true">✓</span>
-      <h2 className="voting-voted__title">{t("voting.ballotIn")}</h2>
+      <h2 className="voting-voted__title">{sharedVoteNotice || t("voting.ballotIn")}</h2>
       {primary.receiptCode && <p className="voting-voted__code">{primary.receiptCode}</p>}
       <p className="voting-voted__meta">
         {primary.quorum?.quorumTarget
@@ -333,14 +464,50 @@ export function VotingView({
     </section>}
   </>;
 
-  const noOpenCard = openBallots.length === 0 && (
+  const noOpenCard = !ballotsUnavailable && openBallots.length === 0 && (
     <section className="voting-card voting-none">
       <h2 className="voting-none__title">{t("voting.noOpenTitle")}</h2>
       <p className="voting-none__body">{t("voting.noOpenBody")}</p>
     </section>
   );
 
-  const extraOpenRows = (compact) => extraOpen.map((item) => (
+  const ballotOptions = (item) => (
+    <div className="voting-extra__options">
+      {ballotMaxSelections(item) > 1 && !item.receiptCode && <p className="voting-extra__hint">{t(picksOf(item).length >= ballotMaxSelections(item) ? "voting.choicesFull" : "voting.chooseUpTo", { count: ballotMaxSelections(item) })}</p>}
+      {(item.options || []).map((option) => {
+        const picked = !item.receiptCode && picksOf(item).includes(option.id);
+        return (
+          <button
+            key={option.id}
+            type="button"
+            className={picked ? "voting-option voting-option--selected" : "voting-option"}
+            aria-label={t("voting.namedOption", { option: option.label, title: item.title })}
+            aria-pressed={item.receiptCode ? undefined : picked}
+            onClick={() => item.receiptCode
+              ? setDetail({ kind: "ballot", item })
+              : pickOption(item, option.id)}
+          >
+            <span className="voting-option__dot" aria-hidden="true"></span>
+            <span className="voting-option__label">{option.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  function reviewButton(item, className) {
+    const picks = picksOf(item).filter((id) => (item.options || []).some((option) => option.id === id));
+    const many = ballotMaxSelections(item) > 1;
+    return <BusyButton
+      type="button"
+      className={className}
+      disabled={picks.length === 0}
+      disabledReason={t(item.options?.length ? "voting.pickAnswerFirst" : "voting.ballotOptionsUnavailable")}
+      onClick={() => castThrough(item, many ? picks : picks[0])}
+    >{t("voting.reviewSubmit")}</BusyButton>;
+  }
+
+  const extraOpenRows = () => extraOpen.map((item) => (
     <div className="voting-card voting-extra" key={item.id}>
       <div className="voting-extra__chips">
         <span className="voting-chip voting-chip--official">{t("voting.officialChip")}</span>
@@ -350,33 +517,18 @@ export function VotingView({
         ? <h2 className="voting-extra__title">{item.title}</h2>
         : <h3 className="voting-extra__title">{item.title}</h3>}
       <OfficerRemovalSummary chapterId={item.chapterId} detail={item.officerRemoval} />
-      {!compact && <p className="voting-extra__sub">{item.body || t("voting.officialSub")}</p>}
-      {!compact && (
-        <div className="voting-extra__options">
-          {/* No selected echo here: the client never learns which option a
-              cast ballot carried, so a voted row shows plain options and the
-              tap routes to the read-only detail instead of the cast flow. */}
-          {(item.options || []).map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className="voting-option"
-              onClick={() => (item.receiptCode ? setDetail({ kind: "ballot", item }) : castThrough(item, option.id))}
-            >
-              <span className="voting-option__dot" aria-hidden="true"></span>
-              <span className="voting-option__label">{option.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <p className="voting-extra__sub">{item.body || t(ballotMaxSelections(item) > 1 ? "voting.officialSubMany" : "voting.officialSub")}</p>
+      {item.quorum?.quorumTarget ? <p className="voting-extra__sub">{quorumTurnoutText(t, item.quorum)}</p> : null}
+      {ballotOptions(item)}
       <div className="voting-anon-strip"><span aria-hidden="true"><ShieldCheck size={16} /></span><span>{t("voting.anonMode")}</span></div>
+      {!item.receiptCode && <BallotRetaliationNote t={t} onOpen={onOpenRetaliationGuide} className="voting-extra__sub" />}
       {item.receiptCode
         ? receiptStrip(item)
-        : <button type="button" className="voting-extra__submit" onClick={() => castThrough(item)}>{t("voting.reviewSubmit")}</button>}
+        : reviewButton(item, "voting-extra__submit")}
     </div>
   ));
 
-  const pulseCards = pulses.map((item) => {
+  const pulseCards = pulseGroups.map(({ lead: item, earlier }) => {
     const answered = Boolean(item.selectedOption);
     return (
       <div className="voting-card voting-pulse" key={item.id} id={`survey-${item.id}`}>
@@ -391,7 +543,7 @@ export function VotingView({
         {!answered && !item.closed && (
           <div className="voting-pulse__opts">
             {(item.options || []).map((option) => (
-              <button key={option.id} type="button" className="voting-pulse__opt" onClick={() => castThrough(item, option.id)}>
+              <button key={option.id} type="button" className="voting-pulse__opt" aria-label={t("voting.namedOption", { option: option.label, title: item.title })} onClick={() => castThrough(item, option.id)}>
                 {option.label}
               </button>
             ))}
@@ -400,14 +552,13 @@ export function VotingView({
         {answered && (
           <div className="voting-done-strip">
             <span className="voting-done-strip__check" aria-hidden="true">✓</span>
-            {/* BUG-UG-CLOSED-POLL-PROMISES-RESULTS-20261106: Voting never
-                shows pulse results, so a closed poll must not promise them. */}
             <span>{item.closed ? closedPollRecordedLine(lang, optionLabel(item, item.selectedOption)) : t("voting.pulseRecorded", { label: optionLabel(item, item.selectedOption) })}</span>
           </div>
         )}
         {!answered && item.closed && (
           <div className="voting-done-strip voting-done-strip--muted"><span>{t("voting.closedChip")}</span></div>
         )}
+        <EarlierPollRounds rounds={earlier} lang={lang} t={t} resultsClient={ballotHistoryClient} openId={linkedSurvey} />
       </div>
     );
   });
@@ -419,6 +570,7 @@ export function VotingView({
         <span className="voting-pulse__meta">{t("voting.pollsMeta")}</span>
       </div>
       <h3 className="voting-pulse__title">{t("voting.suggestTitle")}</h3>
+      <p className="voting-pulse__body">{t("voting.suggestBody")}</p>
       {pollSent ? (
         <div className="voting-done-strip">
           <span className="voting-done-strip__check" aria-hidden="true">✓</span>
@@ -435,7 +587,7 @@ export function VotingView({
               placeholder={t("voting.suggestPlaceholder")}
               aria-label={t("voting.suggestTitle")}
             />
-            <BusyButton type="submit" className="voting-suggest__send" pending={pollBusy} disabled={!pollDraft.trim()}>{t("voting.send")}</BusyButton>
+            <BusyButton type="submit" className="voting-suggest__send" pending={pollBusy} disabled={!pollDraft.trim()} disabledReason={t("voting.submitReviewNeedsQuestion")}>{t("voting.send")}</BusyButton>
           </div>
           <RadioGroup className="voting-scope-row" aria-label={t("voting.suggestAudience")}>
             <button type="button" role="radio" aria-checked={pollScope === "chapter"} className={`voting-chip voting-scope${pollScope === "chapter" ? " voting-scope--on" : ""}`} onClick={() => setPollScope("chapter")}>{t("voting.myChapter")}</button>
@@ -454,19 +606,45 @@ export function VotingView({
     <button key={item.id} type="button" className="voting-past-row" onClick={() => setDetail({ kind: "ballot", item })}>
       <span className="voting-past-row__copy">
         <strong>{item.title}</strong>
+        {/* The outcome is its own line under
+            the title; the date and quorum follow as items that wrap whole. */}
+        {leader ? <span className="voting-past-row__result">{t("voting.resultLead", { label: leader.label, pct: leader.pct })}</span> : null}
         <small>
-          {item.meta}
-          {item.quorum?.quorumTarget ? ` · ${quorumTurnoutText(t, item.quorum)}` : ""}
-          {leader ? ` · ${t("voting.resultLead", { label: leader.label, pct: leader.pct })}` : ""}
+          <span className="voting-past-row__item">{item.meta}</span>
+          {item.quorum?.quorumTarget ? <>{" · "}<span className="voting-past-row__item">{quorumTurnoutText(t, item.quorum)}</span></> : null}
         </small>
       </span>
-      <span className={`voting-chip ${item.receiptCode ? "voting-chip--done" : "voting-chip--official"}`}>
-        {item.receiptCode ? t("voting.votedChip") : t("voting.closedChip")}
+      {/* Voted is a green chip and Closed a neutral
+          one, and a vote that missed its quorum says so in red. */}
+      <span className="voting-past-row__chips">
+        <Chip tone={item.receiptCode ? "ok" : "neutral"} size="compact" className="voting-chip">
+          {item.receiptCode ? t("voting.votedChip") : t("voting.closedChip")}
+        </Chip>
+        {missedQuorum(item.quorum) ? <Chip tone="danger" size="compact" className="voting-chip">{t("voting.noQuorumChip")}</Chip> : null}
       </span>
       <b className="voting-past-row__chev" aria-hidden="true">›</b>
     </button>
     );
   });
+
+  // Closed ballots older than the Past votes window, paged back a
+  // year. Keyed to the member so an account switch never shows the last
+  // account's page; rows already listed above are not repeated.
+  const historyScope = JSON.stringify([data.member?.id, data.member?.organizationId, data.member?.chapterId]);
+  const ballotHistory = ballotHistoryClient && !ballotsUnavailable ? (
+    <BallotHistory
+      key={`ballots:${historyScope}`}
+      client={ballotHistoryClient}
+      chapterId={data.member?.chapterId}
+      organizationId={data.member?.organizationId}
+      excludeIds={pastBallots.map((item) => item.id)}
+      lang={lang}
+      t={t}
+    />
+  ) : null;
+  const pulseResults = ballotHistoryClient
+    ? <PublishedPulseResults key={`polls:${historyScope}`} client={ballotHistoryClient} lang={lang} t={t} pollById={pollById} />
+    : null;
 
   /* Filter buttons, not ARIA tabs: the app has never implemented the tab
      keyboard model, so these follow the swept aria-pressed pattern
@@ -481,20 +659,24 @@ export function VotingView({
     </div>
   );
 
+  const receiptsError = ballotsUnavailable && <div className="voting-card">
+    <BallotReceiptsReadError retrySnapshot={retrySnapshot} />
+  </div>;
+
   const phone = (
     <>
       <header className="protohead">
-        <h1 className="protohead__title">{t("nav.voting")}</h1>
+        <h1 className="protohead__title" aria-label={fern ? t("nav.voting") : undefined}><FernHeadingText>{t("nav.voting")}</FernHeadingText></h1>
         <p className="voting-ph__sub">{headerChip}</p>
         {tabStrip}
       </header>
-      <div className="voting-stack">
+      <div className="voting-stack" data-tab-swap={tabSwapParity}>
+        {receiptsError}
         {tab === "ballots" && <>
-        {heroCard}
-        {votedCard}
+        {fern ? fernBallots : <>{heroCard}{votedCard}</>}
         {noOpenCard}
         {electionCards}
-        {primary && !primaryVoted && (
+        {!fern && primary && !primaryVoted && (
           <button type="button" className="voting-card voting-deal" onClick={() => setDetail({ kind: "ballot", item: primary })}>
             <span className="voting-deal__icon" aria-hidden="true"><Search size={18} /></span>
             <span className="voting-deal__copy">
@@ -504,35 +686,39 @@ export function VotingView({
             <b aria-hidden="true">›</b>
           </button>
         )}
-        {extraOpenRows(false)}
-        {(pulses.length > 0 || canSuggest) && (
+        {!fern && extraOpenRows()}
+        {(pulses.length > 0 || canSuggest || organizationSurveys.length > 0 || organizationSurveysError) && (
           <div>
             <p className="voting-kicker">{t("voting.surveysKicker")}</p>
             <div className="voting-substack">
+              {organizationSurveysError && <OrganizationSurveysReadError retrySnapshot={retrySnapshot} />}
+              <VotingOrganizationSurveys surveys={organizationSurveys} onOpenSurvey={onOpenSurvey} headingLevel={3} />
               {pulseCards}
               {suggestCardPhone}
             </div>
           </div>
         )}
         </>}
-        {tab === "past" && (
+        {tab === "past" && !ballotsUnavailable && (
           <div>
             <p className="voting-kicker">{t("voting.pastKicker")}</p>
             {pastBallots.length === 0
               ? <p className="voting-none__body voting-pastlist__empty">{t("voting.pastEmpty")}</p>
               : <div className="voting-substack">{pastRows}</div>}
+            {ballotHistory}
           </div>
         )}
+        {tab === "past" && pulseResults}
         <div className="voting-substack voting-phone-info">
           <section className="voting-card">
-            <h3 className="voting-rail__head">{t("voting.howTitle")}</h3>
+            <h2 className="voting-rail__head">{t("voting.howTitle")}</h2>
             <ul className="voting-rules">
               {rules.map((rule) => <li key={rule}><span aria-hidden="true">✓</span><p>{rule}</p></li>)}
             </ul>
           </section>
           {(onMessageSteward || noSteward) && (
             <section className="voting-card voting-rail-dark">
-              <h3 className="voting-rail__head voting-rail-dark__head">{t("voting.questionsTitle")}</h3>
+              <h2 className="voting-rail__head voting-rail-dark__head">{t("voting.questionsTitle")}</h2>
               {questionsBody}
             </section>
           )}
@@ -558,19 +744,20 @@ export function VotingView({
       <p className="voting-openvote__sub">{t("voting.heroSub")}</p>
       {primary.body && <p className="voting-openvote__details">{primary.body}</p>}
       {quorumRow(primary, "hero")}
+      {ballotOptions(primary)}
       <div className="voting-openvote__cta">
-        <button type="button" className="voting-btn voting-btn--green voting-openvote__cast" onClick={() => castThrough(primary)}>{t("voting.castVote")}</button>
+        {reviewButton(primary, "voting-btn voting-btn--green voting-openvote__cast")}
         <button type="button" className="voting-btn voting-btn--soft" onClick={() => setDetail({ kind: "ballot", item: primary })}>{t("voting.readSummary")}</button>
       </div>
     </section>
   );
 
   const desktopVoted = primary && primaryVoted && (
-    <section className="voting-stat voting-openvote voting-openvote--voted" aria-label={t("voting.votedTitle")}>
+    <section className="voting-stat voting-openvote voting-openvote--voted" aria-label={votedTitle}>
       <div className="voting-voted-head">
         <span className="voting-voted-head__seal" aria-hidden="true">✓</span>
         <div>
-          <h2 className="voting-voted-head__title">{t("voting.votedTitle")}</h2>
+          <h2 className="voting-voted-head__title">{votedTitle}</h2>
           <p className="voting-voted-head__sub">{primary.title} · {t("voting.votedSub")}</p>
         </div>
       </div>
@@ -579,7 +766,7 @@ export function VotingView({
     </section>
   );
 
-  const desktopNoOpen = openBallots.length === 0 && (
+  const desktopNoOpen = !ballotsUnavailable && openBallots.length === 0 && (
     <section className="voting-stat voting-none">
       <h2 className="voting-none__title">{t("voting.noOpenTitle")}</h2>
       <p className="voting-none__body">{t("voting.noOpenBody")}</p>
@@ -592,6 +779,7 @@ export function VotingView({
       {pastBallots.length === 0
         ? <p className="voting-none__body voting-pastlist__empty">{t("voting.pastEmpty")}</p>
         : <div className="voting-pastlist__rows">{pastRows}</div>}
+      {ballotHistory}
     </section>
   );
 
@@ -632,7 +820,7 @@ export function VotingView({
                 <button type="button" role="radio" aria-checked={pollScope === "chapter"} className={`voting-chip voting-scope${pollScope === "chapter" ? " voting-scope--on" : ""}`} onClick={() => setPollScope("chapter")}>{t("voting.myChapter")}</button>
                 <button type="button" role="radio" aria-checked={pollScope === "local"} className={`voting-chip voting-scope${pollScope === "local" ? " voting-scope--on" : ""}`} onClick={() => setPollScope("local")}>{t("voting.wholeLocal")}</button>
               </RadioGroup>
-              <BusyButton type="submit" className="voting-btn voting-btn--green voting-rail-suggest__submit" pending={pollBusy} disabled={!pollDraft.trim()}>{t("voting.submitReview")}</BusyButton>
+              <BusyButton type="submit" className="voting-btn voting-btn--green voting-rail-suggest__submit" pending={pollBusy} disabled={!pollDraft.trim()} disabledReason={t("voting.submitReviewNeedsQuestion")}>{t("voting.submitReview")}</BusyButton>
             </form>
           )}
         </section>
@@ -644,30 +832,39 @@ export function VotingView({
     <>
       <header className="voting-ph">
         <div>
-          <h1 className="voting-ph__title">{t("nav.voting")}</h1>
+          <h1 className="voting-ph__title" aria-label={fern ? t("nav.voting") : undefined}><FernHeadingText>{t("nav.voting")}</FernHeadingText></h1>
           <p className="voting-ph__sub">{t("voting.desktopSub")}</p>
         </div>
         {tabStrip}
         <span className="voting-count-chip">{headerChip}</span>
       </header>
+      {/* The ballot cards
+          sit at the top of the left column, so the side panel starts at the
+          same height on every tab and switching to Past votes moves nothing. */}
       <div className="voting-columns">
-        <div className="voting-main">
+        <div className="voting-main" data-tab-swap={tabSwapParity}>
+          {receiptsError}
           {tab === "ballots" && (
             <>
-              {desktopOpenVote}
-              {desktopVoted}
+              {fernBallots}
+              {!fern && <>{desktopOpenVote}{desktopVoted}</>}
               {desktopNoOpen}
               {electionCards}
-              {extraOpenRows(false)}
-              {pulses.length > 0 && (
+              {!fern && extraOpenRows()}
+              {(pulses.length > 0 || organizationSurveys.length > 0 || organizationSurveysError) && (
                 <section aria-label={t("voting.surveysKicker")}>
                   <p className="voting-kicker">{t("voting.surveysKicker")}</p>
-                  <div className="voting-substack">{pulseCards}</div>
+                  <div className="voting-substack">
+                    {organizationSurveysError && <OrganizationSurveysReadError retrySnapshot={retrySnapshot} />}
+                    <VotingOrganizationSurveys surveys={organizationSurveys} onOpenSurvey={onOpenSurvey} />
+                    {pulseCards}
+                  </div>
                 </section>
               )}
             </>
           )}
-          {tab === "past" && desktopPast}
+          {tab === "past" && !ballotsUnavailable && desktopPast}
+          {tab === "past" && pulseResults}
         </div>
         {desktopRail}
       </div>
@@ -676,9 +873,9 @@ export function VotingView({
 
   // ── tap-through detail dialogs (prototype dd:vote / dd:vote2 / dd:quorum) ─
 
-  const detailResults = detail?.kind === "ballot" ? resultRows(detail.item.results) : null;
+  const detailResults = detail?.kind === "ballot" ? ballotResultRows(detail.item) : null;
   const detailDialog = detail && detail.kind === "ballot" && (
-    <Dialog eyebrow={t("voting.detailEyebrow")} title={detail.item.title} onClose={() => setDetail(null)}>
+    <Dialog eyebrow={t("voting.detailEyebrow")} title={detail.item.title} onClose={closeDetail}>
       <div className="voting-detail">
         <p className="voting-detail__meta">{detail.item.meta}</p>
         <OfficerRemovalSummary chapterId={detail.item.chapterId} detail={detail.item.officerRemoval} />
@@ -700,6 +897,7 @@ export function VotingView({
                 </div>
               ))}
             </ChartArrival>
+            {ballotMaxSelections(detail.item) > 1 && <p className="voting-extra__hint">{t("voting.resultOfVoters", { count: ballotMaxSelections(detail.item) })}</p>}
           </>
         ) : (detail.item.options || []).length > 0 && (
           <>
@@ -736,7 +934,8 @@ export function VotingView({
           </div>
         )}
         <p className="voting-detail__anon"><ShieldCheck size={16} aria-hidden="true" /> {t("voting.anonMode")}</p>
-        {!detail.item.closed && !detail.item.receiptCode && (
+        {!detail.item.closed && !detail.item.receiptCode && <BallotRetaliationNote t={t} onOpen={onOpenRetaliationGuide} className="voting-extra__sub" />}
+        {!detail.item.closed && !detail.item.receiptCode && !(fern && detail.item.participated) && (
           <button type="button" className="dialog-primary" onClick={() => castThrough(detail.item)}>{t("voting.detailVote")}</button>
         )}
       </div>
@@ -758,7 +957,7 @@ export function VotingView({
         <ul className="voting-rules">
           {rules.map((rule) => <li key={rule}><span aria-hidden="true">✓</span><p>{rule}</p></li>)}
         </ul>
-        {!detail.item.closed && !detail.item.receiptCode && (
+        {!detail.item.closed && !detail.item.receiptCode && !(fern && detail.item.participated) && (
           <button type="button" className="dialog-primary" onClick={() => castThrough(detail.item)}>{t("voting.castVote")}</button>
         )}
       </ChartArrival>
@@ -772,12 +971,16 @@ export function VotingView({
     return (
       <VotesPage
         demo={demo}
+        sharedVoteNotice={sharedVoteNotice}
+        fernBallotProps={fernBallotProps}
         primary={primary}
         primaryClose={primary ? closesAtMs(primary) : null}
         primaryQuorumPct={primary?.quorum?.quorumTarget ? quorumPct(primary.quorum) : null}
         extraOpen={extraOpen}
-        surveys={pulses.map((item) => ({ item, recorded: optionLabel(item, item.selectedOption) }))}
+        surveys={pulseGroups.map(({ lead: item, earlier }) => ({ item, recorded: optionLabel(item, item.selectedOption), earlier: earlier.length
+          ? <EarlierPollRounds rounds={earlier} lang={lang} t={t} resultsClient={ballotHistoryClient} openId={linkedSurvey} className="ug-ta-rounds" /> : null }))}
         past={pastBallots.map((item) => ({ item, leader: pastLeader(item) }))}
+        pastExtra={<>{ballotHistory}{pulseResults}</>}
         rules={rules}
         poll={{ enabled: canSuggest, draft: pollDraft, setDraft: setPollDraft, scope: pollScope, setScope: setPollScope, sent: pollSent, setSent: setPollSent, busy: pollBusy, submit: submitPoll }}
         onCast={castThrough}
@@ -787,9 +990,16 @@ export function VotingView({
         noStewardNote={noSteward ? <NoStewardNote presence={stewardPresence} className="ug-ta-muted" /> : null}
         onOpenHome={onOpenHome}
         verifyReceipt={verifyReceipt}
+        onOpenRetaliationGuide={onOpenRetaliationGuide}
         focusPast={tab === "past"}
+        receiptsError={ballotsUnavailable ? <BallotReceiptsReadError retrySnapshot={retrySnapshot} buttonClass="ug-btn ug-btn-dark" /> : null}
         dialogs={<>{detailDialog}{quorumDialog}</>}
         extra={electionCards}
+        organizationSurveys={<>
+          {organizationSurveysError && <OrganizationSurveysReadError retrySnapshot={retrySnapshot} buttonClass="ug-btn ug-btn-dark" />}
+          <VotingOrganizationSurveys surveys={organizationSurveys} onOpenSurvey={onOpenSurvey} variant="alt" />
+        </>}
+        availability={headerChip}
       />
     );
   }

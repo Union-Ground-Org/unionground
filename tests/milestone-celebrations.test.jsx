@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 // REQ-UG-MILESTONE-CONFETTI-CELEBRATIONS-20261102: a brief
 // aubergine-and-gold celebration on confirmed milestones only. The supported
 // triggers are the existing ones: an org-start milestone the server reports
@@ -143,7 +146,7 @@ describe("pulse answers", () => {
 
   it("bursts once after the answer is acknowledged, keeping the seal and text", async () => {
     await answer(vi.fn().mockResolvedValue({ awardedPoints: 0 }));
-    expect(screen.getByRole("status")).toHaveTextContent("Answer in!");
+    expect(screen.getByText(SPOKEN)).toHaveTextContent("Answer in!");
     expect(spies.celebrate).toHaveBeenCalledTimes(1);
     expect(spies.celebrate).toHaveBeenCalledWith("small");
     expect(document.querySelector(".pulse-done__confetti")).toBeNull();

@@ -41,6 +41,6 @@ it("works without a build slot and with an already active cached sheet", async (
 
 it("gates the actual bootstrap alongside language without adding an inline handler", () => {
   const main = readFileSync("src/main.jsx", "utf8");
-  expect(main).toContain("Promise.all([loadLanguage(bootLanguage()), waitForFullStyles(document)]).then(() => createRoot");
+  expect(main).toContain('Promise.all([(opensPublicPage() ? loadPublicLanguage : loadLanguage)(bootLanguage()), waitForFullStyles(document), watchZoomedPhone(window, () => import("./zoomedPhone/index.js"))]).then(() => createRoot');
   expect(readFileSync("scripts/lib/critical-full-styles.mjs", "utf8")).not.toMatch(/onload=|onerror=/);
 });

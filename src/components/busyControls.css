@@ -5,6 +5,13 @@
 }
 fieldset[data-busy-control][aria-disabled="true"] { cursor: not-allowed; }
 
-/* #9458: a button blocked with a reason is dimmed; a caller's own rule wins. */
+/* A button blocked with a reason is dimmed; a caller's own rule wins.
+   In the signed-in app it is the one disabled state of button.css
+   instead (quiet fill, readable label), over a page's single-class colour. */
 :where(button[data-busy-control][data-blocked-reason]:not(.sg-button)) { opacity: .55; cursor: not-allowed; }
+:where(.sg-app:not(.sg-app--public)) button:where([data-busy-control]:not(.sg-button))[data-blocked-reason] { opacity: 1; border-color: var(--sg-light-line); background: var(--muted); color: var(--sg-light-placeholder); }
+/* Button system B (2.17; record area 3), in every look, including the workspace layout: the dashed disabled look, at the same specificity. */
+:where(.sg-app.sg-app:not(.sg-app--public)) button:where([data-busy-control]:not(.sg-button))[data-blocked-reason] { border-radius: var(--sg-corner-control); border: var(--sg-button-edge) dashed var(--sg-button-disabled-edge); background: var(--sg-button-disabled-fill); color: var(--sg-button-disabled-label); }
 .busy-reason { display: block; margin-top: 6px; color: inherit; font-size: .875rem; font-weight: 600; line-height: 1.4; }
+/* Button system B: the reason under a blocked button is ink-2 in the signed-in app, the workspace layout included. */
+:where(.sg-app.sg-app:not(.sg-app--public)) .busy-reason { color: var(--sg-button-reason); }

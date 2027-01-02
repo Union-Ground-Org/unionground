@@ -12,23 +12,23 @@
 // any record validate() refuses stops the build with the list of problems.
 //
 //   node scripts/build-rights-law-library.mjs \
-//     --lane <source-directory> --l7 <supplement-directory> \
-//     --library <directory of a labor-rights reference library: agencies.json and its pages> \
-//     --built-at <UTC timestamp> --out data/reference/labor-rights
+//     --lane <lanes/L2a> --l7 <lanes/L7> --library <library checkout> \
+//     --commit <unionground-workspace commit> --built-at <UTC timestamp> --out data/reference/labor-rights
 //
-// The library is an input the builder reads, not a source it cites: every
-// published record derives from fresh public captures only, so nothing in the
-// output names where the library was kept.
+// The Where to file directory in the shipped agencies.json is not built here;
+// it is read from this repository and carried over unchanged (#15633).
 
 import fs from "node:fs";
 import path from "node:path";
 import { canonicalJson, sha256Hex, stamp, validateDocument } from "./lib/provenance.mjs";
 import { publicNoteText, publicReferenceDocument } from "./lib/public-provenance.mjs";
+import { referralDirectoryOf, withReferralDirectory } from "./lib/rights-referral-directory.mjs";
 
 const VERSION = "scripts/build-rights-law-library.mjs@1";
 const RUN_ID = "build-it-all-20261012/L2a";
-const DISCLAIMER = "General information about Massachusetts and federal workplace law, not legal advice. Deadlines can be shorter or longer depending on the facts. Talk to your steward about your situation before a deadline passes.";
-// Library pages captured by earlier the same morning; reused unchanged.
+const SHIPPED_AGENCIES = new URL("../data/reference/labor-rights/agencies.json", import.meta.url);
+const DISCLAIMER = "General information about workplace law, not legal advice. Deadlines can be shorter or longer depending on the facts. Talk to your steward about your situation before a deadline passes.";
+// Library pages captured earlier the same morning; reused unchanged.
 const L7_KEYS = {
   "sub-01-dlr-ulp-procedures": "dlr-a-ulp-procedures",
   "sub-01-dlr-prohibited-practices": "dlr-f-prohibited",
@@ -384,13 +384,15 @@ function main() {
 
   const scenarioRows = scenarios.filter((row) => row.status !== "cut").map((row) => {
     const ids = evidenceIds(row.evidence ?? [], `scenario ${row.id}`);
-    const content = { id: row.id, title: row.title, summary: row.summary, primary_agency: row.primary_agency ?? null, also_see: row.also_see ?? [], urgency_text: row.urgency_text, deadline_ids: row.deadline_ids ?? [] };
+    const content = { id: row.id, title: row.title, title_es: row.title_es, summary: row.summary, summary_es: row.summary_es, primary_agency: row.primary_agency ?? null, also_see: row.also_see ?? [], urgency_text: row.urgency_text, urgency_text_es: row.urgency_text_es, deadline_ids: row.deadline_ids ?? [] };
     if (!ids.length) { fail(`scenario ${row.id}: no bound evidence`); return null; }
+    if (!row.title_es || !row.summary_es) { fail(`scenario ${row.id}: no Spanish title or first paragraph`); return null; }
+    if (!row.urgency_text_es) { fail(`scenario ${row.id}: no Spanish line on how long somebody has`); return null; }
     return { ...content, provenance: authored({ content, source: { url: firstSource(ids).url, publisher: firstSource(ids).publisher }, title: row.title, retrievedAt: used.get(ids[0]).retrieved_at, derivedFrom: ids }) };
   }).filter(Boolean);
   const conceptRows = concepts.filter((row) => row.status !== "cut").map((row) => {
     const ids = evidenceIds(row.evidence ?? [], `concept ${row.id}`);
-    const content = { id: row.id, name: row.name, summary: row.summary, applies_to: row.applies_to };
+    const content = { id: row.id, name: row.name, summary: row.summary, ...(row.summary_es ? { summary_es: row.summary_es } : {}), applies_to: row.applies_to };
     if (!ids.length) { fail(`concept ${row.id}: no bound evidence`); return null; }
     return { ...content, provenance: authored({ content, source: { url: firstSource(ids).url, publisher: firstSource(ids).publisher }, title: row.name, retrievedAt: used.get(ids[0]).retrieved_at, derivedFrom: ids }) };
   }).filter(Boolean);
@@ -427,7 +429,7 @@ function main() {
   // run identifiers (OPS-UG-LAW-LIBRARY-STRIP-INTERNAL-SOURCE-PATHS-20261110).
   const agenciesBuilt = { ...header, excluded, agencies, scenarios: scenarioRows, concepts: conceptRows, ulp_limitation_periods: ulpLimitationPeriods };
   agenciesBuilt.source_records = recordsFor(agenciesBuilt);
-  const agenciesDoc = publicReferenceDocument(agenciesBuilt, "agencies.json");
+  const agenciesDoc = withReferralDirectory(publicReferenceDocument(agenciesBuilt, "agencies.json"), referralDirectoryOf(readJson(SHIPPED_AGENCIES)));
   const documentsBuilt = { ...header, documents };
   documentsBuilt.source_records = recordsFor(documentsBuilt);
   const documentsDoc = publicReferenceDocument(documentsBuilt, "documents.json");

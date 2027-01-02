@@ -29,6 +29,8 @@
 // the write path never gains a new way to fail. Tests exercise the same
 // interface with either backend.
 
+import { MessageWriteRefusal, provesRefusal } from "./memberApiError.js";
+
 const DB_NAME = "sg-outbox";
 const DB_VERSION = 1;
 const QUEUE = "queue";
@@ -109,6 +111,35 @@ export function isOfflineError(error, nav = typeof navigator === "undefined" ? n
   if (nav && nav.onLine === false) return true;
   if (isRequestTimeoutError(error)) return true;
   return NETWORK_ERROR_RE.test(String(error?.message || ""));
+}
+
+// A network failure on a write that was not kept on the device says the save
+// could not be confirmed, in the member's language, instead of the browser's
+// "Failed to fetch". Once the write was started the request may have
+// left and been saved, whatever the browser's offline flag said, so it never
+// claims "not saved" and asks the person to check before sending again. It
+// takes the network failure itself: an answer that came back keeps its own
+// sentence, and so does a timeout.
+export function isUnconfirmedWrite(error) {
+  return !isRequestTimeoutError(error) && isOfflineError(error, null);
+}
+
+// The server itself gave no answer: a dropped connection, a request that took
+// too long, or a gateway's own 5xx, which can come back after the write landed
+// (isConfirmedRefusal below holds the same rule). A message sent this way may
+// have arrived, so its page says it could not confirm it, never that it was not
+// sent.
+export function isUnansweredWrite(error) {
+  return isOfflineError(error, null) || error?.status >= 500
+    || (error?.code === "57014" && !(error instanceof MessageWriteRefusal));
+}
+
+// The server answered, and the answer proves that nothing was saved. A gateway
+// reply can carry a database-shaped code after the write has landed, so only
+// known transaction and PostgREST refusals count.
+export function isConfirmedRefusal(error) {
+  return !isUnconfirmedWrite(error) && error?.status !== 0 && !(error?.status >= 500)
+    && (provesRefusal(error?.code) || error instanceof MessageWriteRefusal);
 }
 
 // A pinned replay token can expire while the SDK waits on Auth again. This
@@ -293,7 +324,7 @@ export function createIdbStore(idb = typeof indexedDB === "undefined" ? null : i
       request.onsuccess = () => {
         const entries = request.result;
         const current = entries.find((row) => row.k === entry.k);
-        // Discard fences take no queue slot (#8966 final r7s2/r8s2).
+        // Discard fences take no queue slot (#8966).
         if (!current && entries.filter((row) => row.userId === entry.userId && row.kind !== DISCARD_FENCE_KIND).length >= MAX_QUEUE_PER_USER) {
           resolve(false);
           return;
@@ -360,7 +391,7 @@ export function createMemoryStore() {
     putEntry: async (entry) => { queue.set(entry.k, entry); },
     putEntryIf: async (entry, allows) => {
       const current = queue.get(entry.k);
-      // Discard fences take no queue slot (#8966 final r7s2/r8s2).
+      // Discard fences take no queue slot (#8966).
       if (!current && [...queue.values()].filter((row) => row.userId === entry.userId && row.kind !== DISCARD_FENCE_KIND).length >= MAX_QUEUE_PER_USER) return false;
       if (!allows(current || null)) return false;
       queue.set(entry.k, entry);
@@ -412,7 +443,7 @@ function createQueueWriteToken() {
 export async function enqueueWrite(store, userId, queueable, ...rest) {
   if (queueable?.kind !== "formDraft") return enqueueUnlocked(store, userId, queueable, ...rest);
   // A form save is queued under its entry's lock, and never when a discard
-  // confirmed meanwhile voids it (#8966 final r6s1).
+  // confirmed meanwhile voids it (#8966).
   return withQueuedEntryLock(`${userId}|${queueable.kind}|${queueable.key}`, async () => (
     (await fencedByDiscard(store, { userId, kind: queueable.kind, args: queueable.args, startedAt: queueable.startedAt }))
       ? false
@@ -474,7 +505,7 @@ export async function pendingCount(store, userId) {
 // is held too), and only a result `work` confirmed removes it, and only if it is
 // still the entry that was held. A refusal, a throw or a superseded answer
 // (undefined) leaves it queued, and a newer entry queued under the key in
-// between is never touched (#8966 round 1 r1s1/r2s2: a discard refused
+// between is never touched (#8966: a discard refused
 // offline must not cost the member the answers still waiting to sync).
 // The queue is one IndexedDB store shared by every tab of this browser, so a
 // hold must reach them all: a discard and a replay of the same queued entry
@@ -493,11 +524,27 @@ function withQueuedEntryLock(name, operation) {
   const locks = queuedEntryLocks();
   return locks ? locks.request(`outbox-entry:${name}`, { mode: "exclusive" }, operation) : operation();
 }
+// Removes the entry queued under `key` when `matches` holds for it, under the
+// entry's cross-tab lock, so it never runs beside a replay or a hold of that
+// entry in any tab: a replay already sending it finishes first, and a newer
+// entry coalesced under the key is left alone. A form editor that found its
+// queued save committed removes it this way.
+// Resolves true when it removed the entry.
+export async function deleteQueuedEntryIf(store, key, matches) {
+  if (!store?.getEntry || !store.deleteEntryIf || !key) return false;
+  return withQueuedEntryLock(key, async () => {
+    const current = await store.getEntry(key);
+    if (!current || !matches(current)) return false;
+    await store.deleteEntryIf(key, (entry) => entry.queuedAt === current.queuedAt && entry.writeToken === current.writeToken);
+    return true;
+  });
+}
+
 // A confirmed discard leaves a fence in the shared queue: an unbound form save
 // of that member's template begun before the discard confirmed is void. Such a
 // save is the draft's own first save whose reply was lost (it created the
 // draft and never learned its id), so it is neither queued nor replayed, in
-// any tab, however late it fails (#8966 final r6s1). A refused discard leaves
+// any tab, however late it fails (#8966). A refused discard leaves
 // no fence. The fence outlives every entry it can void.
 export const DISCARD_FENCE_KIND = "formDraftDiscarded";
 const DISCARD_FENCE_KEPT_MS = MAX_ENTRY_AGE_MS + 86400000;
@@ -593,7 +640,7 @@ export async function replayQueue(store, userId, executors, {
     }
     // Each entry is replayed under its cross-tab lock, so it never runs while
     // a discard in any tab holds it, and is read again under that lock
-    // (#8966 final r3s2).
+    // (#8966).
     const outcome = await withQueuedEntryLock(entry.k, async () => {
       // The identity can change while the lock is awaited.
       if (!stillActing()) return "halt";
@@ -601,7 +648,7 @@ export async function replayQueue(store, userId, executors, {
       if (queuedEntryHeld(store, entry.k)) return "skip";
       // The pass listed its entries up front. One removed from storage since
       // then (a discarded form draft, a purge), or replaced there by a newer
-      // entry under its key, is not executed (#8309 gate round 1 and final); a
+      // entry under its key, is not executed (#8309); a
       // store without getEntry keeps the earlier behavior.
       if (typeof store.getEntry === "function") {
         const current = await store.getEntry(entry.k);
@@ -615,7 +662,7 @@ export async function replayQueue(store, userId, executors, {
       }
       // Voided by a confirmed discard: dropped and reported, never sent. The
       // identity can change while the fence is read, so it is checked again
-      // before anything is deleted or sent (#8966 final r7s1/r8s1).
+      // before anything is deleted or sent (#8966).
       const fenced = await fencedByDiscard(store, entry);
       if (!stillActing()) return "halt";
       if (fenced) {
@@ -647,12 +694,16 @@ export async function replayQueue(store, userId, executors, {
         await executor(entry.args);
       } catch (error) {
         // A save that stopped because the signed-in member changed sent
-        // nothing: the entry stays its owner's to replay (#8966 held-commit
-        // review).
+        // nothing: the entry stays its owner's to replay (#8966).
         if (isOfflineError(error) || !stillActing() || error?.code === "SESSION_CHANGED" || isExpiredJwtError(error)) return "halt";
         if (error?.code === OUTBOX_REPLAY_DEFERRED) return "skip";
         await deleteIfUnchanged(entry);
-        result.failed.push({ kind: entry.kind, message: String(error?.message || error) });
+        result.failed.push({
+          kind: entry.kind,
+          message: String(error?.message || error),
+          ...(error?.code ? { code: error.code } : {}),
+          ...(error?.details ? { details: error.details } : {}),
+        });
         return "skip";
       }
       await deleteIfUnchanged(entry);

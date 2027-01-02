@@ -132,8 +132,7 @@ live("learning period events on a disposable database", () => {
     await c.query("insert into public.organizations(id,slug,name) values ($1,$2,$2)", [org.id, org.chapter]);
     await c.query("insert into public.chapters(id,name,slug,organization_id,order_index) values ($1,$1,$1,$2,98317)", [org.chapter, org.id]);
     world = { org, admin: await person(org, "admin"), steward: await person(org, "steward"), other: await person(org, "steward"), member: await person(org, "member") };
-    // 20261112-0032, an owner decision:
-    // retain the old broad-grant positive controls through the real backfill.
+    // Retain the old broad-grant positive controls through the real backfill.
     await migrateLegacyStewardFixtures(c);
   });
   afterEach(async () => { await c.query("rollback"); });
@@ -205,7 +204,7 @@ live("learning period events on a disposable database", () => {
     expect(await update(world.other, id, "Fresh title", 3)).toMatchObject({ ok: true });
   });
 
-  it("refuses a stale agenda queued behind an undo, and returns the version each save leaves (gate round 1)", async () => {
+  it("refuses a stale agenda queued behind an undo, and returns the version each save leaves", async () => {
     const id = eventId();
     await createEvent(world.steward, id);
     await start();
@@ -219,7 +218,7 @@ live("learning period events on a disposable database", () => {
     expect(await update(world.other, id, "Fresh title", 3)).toMatchObject({ ok: true, rows: [{ r: { updated: true, version: 4 } }] });
   });
 
-  it("never turns a meeting with attendance into a deadline by undoing its edit (gate round 1)", async () => {
+  it("never turns a meeting with attendance into a deadline by undoing its edit", async () => {
     const id = eventId();
     await one("select public.create_member_event_model($1, 'Practice deadline', null, 'Hall', 'A fictional deadline', null, false, false, 'deadline', (now() + interval '5 days')::date, null, 1, null) as r", [id], world.steward);
     await start();
@@ -232,7 +231,7 @@ live("learning period events on a disposable database", () => {
     expect(await rsvps(id)).toMatchObject([{ user_id: world.member.id, status: "going" }]);
   });
 
-  it("journals an agenda at its full length in any script without refusing the edit (gate round 1)", async () => {
+  it("journals an agenda at its full length in any script without refusing the edit", async () => {
     const id = eventId();
     await createEvent(world.steward, id);
     await start();
@@ -250,7 +249,7 @@ live("learning period events on a disposable database", () => {
     expect((await c.query("select agenda, title, summary from public.member_events where id = $1", [id])).rows[0]).toEqual({ agenda: null, title: "Practice meeting", summary: "A fictional meeting" });
   });
 
-  it("frees a hidden creation's id after the period closes (gate round 1)", async () => {
+  it("frees a hidden creation's id after the period closes", async () => {
     const started = await start();
     const id = eventId();
     await createEvent(world.steward, id);
@@ -262,7 +261,7 @@ live("learning period events on a disposable database", () => {
     expect(await event(id)).toMatchObject({ title: "Real meeting" });
   });
 
-  it("refuses a stale organizer queued behind an undo, and shows the version only to event staff (gate round 2)", async () => {
+  it("refuses a stale organizer queued behind an undo, and shows the version only to event staff", async () => {
     const id = eventId();
     await createEvent(world.steward, id);
     await start();
@@ -278,7 +277,7 @@ live("learning period events on a disposable database", () => {
     expect(await context(world.steward)).toMatchObject({ eventVersion: 3 });
   });
 
-  it("returns the version a quorum save leaves, so the next edit saves (gate round 2)", async () => {
+  it("returns the version a quorum save leaves, so the next edit saves", async () => {
     const id = eventId();
     await createEvent(world.steward, id);
     await start();
@@ -287,7 +286,7 @@ live("learning period events on a disposable database", () => {
     expect(await update(world.steward, id, "After quorum", 2)).toMatchObject({ ok: true });
   });
 
-  it("continues the version of a hidden creation when its id is reused (gate round 2)", async () => {
+  it("continues the version of a hidden creation when its id is reused", async () => {
     await start();
     const id = eventId();
     await createEvent(world.steward, id);
@@ -377,6 +376,30 @@ live("learning period events on a disposable database", () => {
     const moved = (await eventEntries(id)).at(-1);
     expect(await undo(world.steward, moved.id)).toMatchObject({ ok: true });
     expect(await notices(world.member)).toEqual(withNotices(sent, "event.cancelled", "event.restored", "event.rescheduled", "event.rescheduled"));
+  });
+
+  it.each(["advisor", "admin"])("lets a current %s undo their practice scan, but refuses a member or a revoked scanner", async (role) => {
+    const scanner = await person(world.org, role);
+    const id = eventId();
+    await createEvent(world.steward, id, { code: "SG-PROOF7", startsAt: inHours(1) });
+    await start();
+    const { token } = await one("select public.request_event_checkin_token($1)", [id], world.member);
+    expect(await one("select public.scan_event_checkin($1, $2)", [id, token], scanner))
+      .toMatchObject({ checkedIn: true, alreadyCheckedIn: false });
+    const [entry] = await entries("public.member_event_checkins", `${id}:${world.member.id}`);
+    expect(entry.action_kind).toBe("event_checkin_scan");
+    expect(await undo(world.member, entry.id)).toMatchObject({ ok: false, code: "P0002" });
+
+    // A journal entry and a legacy role row are not current scan authority.
+    await c.query("savepoint revoke_scanner");
+    await c.query("delete from public.organization_role_grants where organization_id=$1 and user_id=$2 and role=$3",
+      [world.org.id, scanner.id, role]);
+    expect(await undo(scanner, entry.id)).toMatchObject({ ok: false, code: "42501", message: "you can no longer change this check-in" });
+    expect((await c.query("select 1 from public.member_event_checkins where event_id=$1", [id])).rowCount).toBe(1);
+    await c.query("rollback to savepoint revoke_scanner");
+
+    expect(await undo(scanner, entry.id)).toMatchObject({ ok: true, rows: [{ r: { status: "undone", undoneCount: 1 } }] });
+    expect((await c.query("select 1 from public.member_event_checkins where event_id=$1", [id])).rowCount).toBe(0);
   });
 
   it("undoes your own RSVP and check-in, leaving points and audit rows", async () => {

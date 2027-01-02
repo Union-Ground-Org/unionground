@@ -151,7 +151,14 @@ describe('native device calendar export payloads', () => {
   ])('refuses a %s session guard before checking the native handoff', async (_label, isCurrent) => {
     await expect(
       exportToDeviceCalendar({ title: 'x', startMs: 1, endMs: 2, location: null }, isCurrent),
-    ).rejects.toThrow('Calendar export authorization changed.');
+    ).rejects.toMatchObject({ reason: 'unverified', message: 'Calendar export authorization changed.' });
+  });
+
+  it('names a confirmed press-time account switch before checking the native handoff', async () => {
+    const isCurrent = Object.assign(() => false, { accountChanged: () => true });
+    await expect(
+      exportToDeviceCalendar({ title: 'x', startMs: 1, endMs: 2, location: null }, isCurrent),
+    ).rejects.toMatchObject({ reason: 'account-changed', message: 'Calendar export authorization changed.' });
   });
 });
 

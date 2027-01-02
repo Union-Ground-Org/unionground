@@ -12,6 +12,8 @@ import {
 } from "../api/_lib/memberInvitations.js";
 import { currentLegalVersions } from "../src/lib/legalInstruments.js";
 import { PORTAL_HOST, SAMPLE_HOST, SAMPLE_ORIGIN } from "./helpers/fictional-provider.js";
+
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
 // The handler reaches only an approved backend (api/_lib/providerBoundary.js).
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 
@@ -109,7 +111,7 @@ it("uses independent message references instead of password digests for first-pa
 describe("bounded SAMPLE invitation acceptance", () => {
   const sampleUrl = "https://sampledemoprojectref.supabase.co";
   const proofRequest = (body) => request(body, {
-    headers: { host: SAMPLE_HOST, origin: SAMPLE_ORIGIN, "x-vercel-forwarded-for": "203.0.113.7" },
+    headers: { host: "unionground.invalid", origin: "https://unionground.invalid", "x-vercel-forwarded-for": "203.0.113.7" },
   });
   beforeEach(() => {
     vi.stubEnv("SAMPLE_SUPABASE_URL", sampleUrl);
@@ -117,7 +119,7 @@ describe("bounded SAMPLE invitation acceptance", () => {
     vi.stubEnv("SAMPLE_SUPABASE_SERVICE_ROLE_KEY", "sample-service");
     vi.stubEnv("SAMPLE_INVITATION_PROOF_ENABLED", "true");
     vi.stubEnv("SAMPLE_INVITATION_PROOF_EXPIRES_AT", new Date(Date.now() + 600000).toISOString());
-    vi.stubEnv("SAMPLE_INVITATION_APP_ORIGIN", SAMPLE_ORIGIN);
+    vi.stubEnv("SAMPLE_INVITATION_APP_ORIGIN", "https://unionground.invalid");
     vi.stubEnv("SAMPLE_INVITATION_RESEND_API_KEY", "isolated-sample-mail-key");
     vi.stubEnv("SAMPLE_INVITATION_NOTIFY_FROM_ADDRESS", "Proof <proof@sample.example>");
     vi.stubEnv("SAMPLE_INVITATION_RATE_LIMIT_SECRET", "sample-only-proof-rate-secret-at-least-32");
@@ -149,8 +151,8 @@ describe("bounded SAMPLE invitation acceptance", () => {
   // bounded proof stays off even when every proof setting is present.
   it("refuses a fully configured SAMPLE proof because this edition has no sample backend", async () => {
     const calls = network();
-    expect((await run(proofRequest())).status).toBe(404);
-    expect(calls).toHaveLength(0);
+    expect(await run(proofRequest())).toMatchObject({ status: 404, body: { error: "not-available" } });
+    expect(calls).toEqual([]);
   });
 
   it("keeps the default SAMPLE refusal before all provider calls", async () => {
@@ -286,7 +288,7 @@ describe("public emailed-password invitation acceptance", () => {
     ]);
   });
 
-  // UB-PUB-04 gate round 1 (Sol): the probe carries the exact pack this site
+  // The probe carries the exact pack this site
   // publishes, so a database pinned to another pack refuses before the claim
   // creates, emails or binds anything.
   it("asks the readiness probe about the exact published version map", async () => {
@@ -1007,7 +1009,7 @@ describe("former member re-activation acceptance", () => {
 // given at acceptance is recorded only after the new account's acceptance has
 // committed, and never turns an accepted invitation into an error.
 describe("referral code at invitation acceptance", () => {
-  function acceptFetch(calls, { referralFails = false } = {}) {
+  function acceptFetch(calls, { referralFails = false, referralResult = { recorded: true } } = {}) {
     return vi.fn(async (url, init = {}) => {
       const body = init.body ? JSON.parse(init.body) : null;
       calls.push({ url: String(url), body });
@@ -1022,7 +1024,7 @@ describe("referral code at invitation acceptance", () => {
       if (String(url).includes("record_invitation_legal_acceptance")) return response({ recorded: true });
       if (String(url).includes("record_member_referral")) {
         if (referralFails) throw new Error("referral-provider-detail");
-        return response({ recorded: true });
+        return response(referralResult);
       }
       throw new Error(`unexpected ${url}`);
     });
@@ -1032,7 +1034,7 @@ describe("referral code at invitation acceptance", () => {
   it("records the normalized code after the activation completes", async () => {
     const calls = [];
     vi.stubGlobal("fetch", acceptFetch(calls));
-    expect(await run(request(withCode(" ab12-cd34-ef56 ")))).toMatchObject({ status: 200, body: { accepted: true } });
+    expect(await run(request(withCode(" ab12-cd34-ef56 ")))).toMatchObject({ status: 200, body: { accepted: true, referralOutcome: "attributed" } });
     const urls = calls.map((entry) => entry.url);
     expect(urls.at(-1)).toBe(`${SUPABASE}/rest/v1/rpc/record_member_referral`);
     expect(urls.indexOf(`${SUPABASE}/rest/v1/rpc/complete_member_invitation_activation`)).toBe(urls.length - 2);
@@ -1042,7 +1044,34 @@ describe("referral code at invitation acceptance", () => {
   it("keeps the acceptance when recording the referral fails", async () => {
     const calls = [];
     vi.stubGlobal("fetch", acceptFetch(calls, { referralFails: true }));
-    expect(await run(request(withCode("AB12CD34EF56")))).toMatchObject({ status: 200, body: { accepted: true } });
+    expect(await run(request(withCode("AB12CD34EF56")))).toMatchObject({ status: 200, body: { accepted: true, referralOutcome: "unconfirmed" } });
+  });
+
+  it("keeps a reasonless duplicate result unconfirmed while the database migration rolls out", async () => {
+    const calls = [];
+    // An earlier database version returned only recorded:false for duplicates.
+    vi.stubGlobal("fetch", acceptFetch(calls, { referralResult: { recorded: false } }));
+    const result = await run(request(withCode("AB12CD34EF56")));
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ accepted: true, referralOutcome: "unconfirmed" });
+    expect(calls.at(-2).url).toBe(`${SUPABASE}/rest/v1/rpc/complete_member_invitation_activation`);
+    expect(calls.at(-1).url).toBe(`${SUPABASE}/rest/v1/rpc/record_member_referral`);
+  });
+
+  it.each([
+    [{ recorded: false, reason: "invalid-code" }, "declined"],
+    [{ recorded: false, reason: "no-member" }, "declined"],
+    [{ recorded: false, reason: "different-referral" }, "declined"],
+    [{ recorded: false, reason: "invitation-not-accepted" }, "declined"],
+    [{ recorded: false, reason: "unknown" }, "unconfirmed"],
+    [{ recorded: "true" }, "unconfirmed"],
+    [null, "unconfirmed"],
+  ])("reports only the coarse result for RPC reply %j", async (referralResult, referralOutcome) => {
+    const calls = [];
+    vi.stubGlobal("fetch", acceptFetch(calls, { referralResult }));
+    const result = await run(request(withCode("AB12CD34EF56")));
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ accepted: true, referralOutcome });
   });
 
   // BUG-UG-REFERRAL-EDGES-REJOIN-BACKFILL-AND-INVITE-CAP-20261117
@@ -1068,15 +1097,21 @@ describe("referral code at invitation acceptance", () => {
       if (String(url).includes("record_member_referral")) return response({ recorded: true });
       throw new Error(`unexpected ${url}`);
     }));
-    expect(await run(request(withCode("AB12CD34EF56")))).toMatchObject({ status: 200, body: { accepted: true, reactivated: true } });
+    expect(await run(request(withCode("AB12CD34EF56")))).toMatchObject({ status: 200, body: { accepted: true, reactivated: true, referralOutcome: "declined" } });
     expect(calls.some((entry) => entry.url.includes("accept_former_member_invitation"))).toBe(true);
     expect(calls.some((entry) => entry.url.includes("record_member_referral"))).toBe(false);
   });
 
-  it.each([undefined, "", "not-a-code", "AB12CD34EF5", 12])("sends no referral call for %s", async (code) => {
+  it.each([
+    [undefined, { accepted: true }], ["", { accepted: true }], ["   ", { accepted: true }], [12, { accepted: true }],
+    ["not-a-code", { accepted: true, referralOutcome: "declined" }],
+    ["AB12CD34EF5", { accepted: true, referralOutcome: "declined" }],
+  ])("sends no referral call for %s", async (code, body) => {
     const calls = [];
     vi.stubGlobal("fetch", acceptFetch(calls));
-    expect(await run(request(withCode(code)))).toMatchObject({ status: 200, body: { accepted: true } });
+    const result = await run(request(withCode(code)));
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual(body);
     expect(calls.some((entry) => entry.url.includes("record_member_referral"))).toBe(false);
   });
 });

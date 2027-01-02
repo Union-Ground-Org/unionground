@@ -13,40 +13,56 @@ describe('sensitive input disclosure', () => {
     const policy = read('../../../../supabase/migrations/20260812092000_intake_triage_conversion.sql');
     expect(policy).toContain("reporter_id = (select auth.uid())");
     expect(policy).toContain("public.member_has_role(array['steward', 'coordinator'])");
-    // Gate round 1 on #6996: admin is deliberately not an intake reader, and no
+    // #6996: admin is deliberately not an intake reader, and no
     // later migration changes the read policy, so the sentence stays exact.
     expect(policy).toContain('Admin by itself is not an intake desk role.');
     const migrations = readdirSync(fileURLToPath(new URL('../../../../supabase/migrations/', import.meta.url))).filter((name) => name.endsWith('.sql')).sort();
     const readers = migrations.filter((name) => /policy\s+member_intake_reports_read\b/i.test(read(`../../../../supabase/migrations/${name}`)));
-    expect(readers).toEqual(['20260727211853_full_product_completion.sql', '20260812092000_intake_triage_conversion.sql']);
+    expect(readers).toEqual([
+      '20260727211853_full_product_completion.sql',
+      '20260812092000_intake_triage_conversion.sql',
+      '20261206104010_intake_reports_follow_unit_scope.sql',
+    ]);
+    // #12830 (#12889, 20261206104010) only narrows the read policy: the same
+    // reporter and campaign steward-or-coordinator branches, with one more
+    // condition that keeps a unit-limited steward to their own units' reports.
+    // It adds no reader, so the sentence below still names every possible
+    // reader and never under-discloses; it is unchanged in both languages.
+    const narrowed = read('../../../../supabase/migrations/20261206104010_intake_reports_follow_unit_scope.sql');
+    const narrowedPolicy = narrowed.slice(narrowed.indexOf('alter policy member_intake_reports_read'), narrowed.indexOf('alter policy member_intake_reports_staff_update'));
+    expect(narrowedPolicy).toContain('reporter_id = (select auth.uid())');
+    expect(narrowedPolicy).toContain("and public.member_has_role(array['steward', 'coordinator'])");
+    expect(narrowedPolicy).toContain('and private.intake_report_in_caller_scope(reporter_id, chapter_id)');
+    expect(narrowedPolicy.match(/\bor\b/g)).toHaveLength(1);
     expect(BE_HEARD_READERS).toBe('Who can read these reports: you, and the committee members and campaign leads of your campaign.');
     expect(BE_HEARD_URGENT_ROUTE).toContain('call 911');
     expect(BE_HEARD_URGENT_ROUTE).toContain('message the committee from Messages');
   });
 
   it('names the staff who read an alerted checklist, from the workspace RPC', () => {
-    const staff = read('../../../../supabase/migrations/20260829030000_member_support_programs.sql');
-    expect(staff).toContain("array['steward', 'coordinator', 'advisor', 'admin', 'vp']");
-    const workspace = read('../../../../supabase/migrations/20261003040000_member_pin_signin.sql');
-    expect(workspace).toContain("and (c.member_user_id = caller or (staff and c.status = 'alerted'))");
+    const workspace = read('../../../../supabase/migrations/20261211071500_member_support_covering_stewards.sql');
+    expect(workspace).toContain("c.status = 'alerted' and private.member_support_covers_member(org, c.member_user_id)");
     expect(INCIDENT_NOTES_READERS).toContain('Only you can read saved notes.');
-    expect(INCIDENT_NOTES_READERS).toContain('committee members, campaign leads, advisors, admins and campaign chair');
+    for (const line of [INCIDENT_NOTES_READERS, STEWARD_ALERT_CONFIRMATION.body]) {
+      expect(line).toContain('committee members who cover you');
+      expect(line).not.toMatch(/coordinators|advisors|admins|president/iu);
+    }
     expect(NOT_FOR_EMERGENCIES).toBe('This is not an emergency service. If anyone is in danger, call 911.');
   });
 
   it('shows the readers before the notes field and confirms before an alert is sent', () => {
     const screen = read('../features/MemberSupportScreen.tsx');
-    const notes = screen.indexOf('<TextInput accessibilityLabel="Private incident notes"');
-    expect(screen.lastIndexOf('<Body muted>{INCIDENT_NOTES_READERS}</Body>', notes)).toBeGreaterThan(0);
-    expect(screen).toContain('Alert.alert(STEWARD_ALERT_CONFIRMATION.title, STEWARD_ALERT_CONFIRMATION.body, [');
-    expect(screen).toContain("{ text: STEWARD_ALERT_CONFIRMATION.confirmLabel, style: 'destructive', onPress: sendAlert },");
+    const notes = screen.indexOf("<TextInput accessibilityLabel={t('Private incident notes')}");
+    expect(screen.lastIndexOf('<Body muted>{catalogLabel(INCIDENT_NOTES_READERS)}</Body>', notes)).toBeGreaterThan(0);
+    expect(screen).toContain('Alert.alert(catalogLabel(STEWARD_ALERT_CONFIRMATION.title), catalogLabel(STEWARD_ALERT_CONFIRMATION.body), [');
+    expect(screen).toContain("{ text: catalogLabel(STEWARD_ALERT_CONFIRMATION.confirmLabel), style: 'destructive', onPress: sendAlert },");
     expect(STEWARD_ALERT_CONFIRMATION.body).toContain('this checklist and your notes');
     // The live Be heard screen (#8630) names the readers before the message field.
     const beHeard = read('../features/LiveFeatureScreens.tsx');
     const beHeardScreen = beHeard.slice(beHeard.indexOf('export function LiveBeHeardScreen('), beHeard.indexOf('// ---------------------------------------------------------------- Search'));
-    const card = beHeardScreen.indexOf('<Card><Body>{BE_HEARD_READERS}</Body><Body muted>{BE_HEARD_RETENTION}</Body><Body muted>{BE_HEARD_URGENT_ROUTE}</Body></Card>');
+    const card = beHeardScreen.indexOf('<Card><Body>{catalogLabel(BE_HEARD_READERS)}</Body><Body muted>{catalogLabel(BE_HEARD_RETENTION)}</Body><Body muted>{catalogLabel(BE_HEARD_URGENT_ROUTE)}</Body></Card>');
     expect(card).toBeGreaterThan(0);
-    expect(card).toBeLessThan(beHeardScreen.indexOf('accessibilityLabel="Your message"'));
+    expect(card).toBeLessThan(beHeardScreen.indexOf("accessibilityLabel={t('Your message')}"));
   });
 });
 
@@ -70,7 +86,7 @@ describe('sensitive input retention', () => {
   });
 
   it('says incident notes stay until the worker deletes them or the account', () => {
-    expect(read(`${migrationsDir}20260829030000_member_support_programs.sql`)).toContain('member_user_id uuid not null references auth.users(id) on delete cascade,');
+    expect(read('../../../../supabase/migrations/20260829030000_member_support_programs.sql')).toContain('member_user_id uuid not null references auth.users(id) on delete cascade,');
     expect(mentioning(/member_emergency_checklists_member_user_id_fkey/i)).toEqual([]);
     expect(INCIDENT_NOTES_RETENTION).toBe('Saved notes are kept until you delete them or delete your account.');
   });
@@ -86,12 +102,14 @@ describe('sensitive input retention', () => {
 
   it('shows each retention sentence under its reader statement', () => {
     const screen = read('../features/MemberSupportScreen.tsx');
-    const notes = screen.indexOf('<TextInput accessibilityLabel="Private incident notes"');
-    const readers = screen.indexOf('<Body muted>{INCIDENT_NOTES_READERS}</Body>');
-    const retention = screen.indexOf('<Body muted>{INCIDENT_NOTES_RETENTION}</Body>');
+    const notes = screen.indexOf("<TextInput accessibilityLabel={t('Private incident notes')}");
+    const readers = screen.indexOf('<Body muted>{catalogLabel(INCIDENT_NOTES_READERS)}</Body>');
+    const retention = screen.indexOf('<Body muted>{catalogLabel(INCIDENT_NOTES_RETENTION)}</Body>');
+    const emergency = screen.indexOf('<Notice announce={false}>{catalogLabel(NOT_FOR_EMERGENCIES)}</Notice>');
     expect(readers).toBeGreaterThan(0);
     expect(retention).toBeGreaterThan(readers);
-    expect(retention).toBeLessThan(notes);
-    expect(read('../features/LiveFeatureScreens.tsx')).toContain('<Body>{BE_HEARD_READERS}</Body><Body muted>{BE_HEARD_RETENTION}</Body>');
+    expect(emergency).toBeGreaterThan(retention);
+    expect(emergency).toBeLessThan(notes);
+    expect(read('../features/LiveFeatureScreens.tsx')).toContain('<Body>{catalogLabel(BE_HEARD_READERS)}</Body><Body muted>{catalogLabel(BE_HEARD_RETENTION)}</Body>');
   });
 });

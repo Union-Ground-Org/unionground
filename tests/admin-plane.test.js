@@ -228,7 +228,7 @@ describe("admin/advisor loaders and write wrappers", () => {
     };
     const desk = await loadAdminDesk(withGovernance);
     expect(desk.governance).toHaveLength(1);
-    expect(desk.governance[0].createdLabel).toContain("Jul");
+    expect(desk.governance[0].createdAt).toBe("2026-07-25T16:00:00Z");
     expect(desk.governance[0].requesterName).toBe("Darnell Brooks");
     const failedGovernance = {
       rpc: async (name) => {
@@ -288,13 +288,46 @@ describe("admin/advisor loaders and write wrappers", () => {
       },
     };
     const expected = [
-      { id: "accepted", expiresLabel: "Mon, Nov 2 · 4:23 PM UTC", acceptedLabel: "Mon, Nov 2 · 4:14 PM UTC", revokedLabel: "" },
-      { id: "revoked", expiresLabel: "Mon, Nov 2 · 4:23 PM UTC", acceptedLabel: "", revokedLabel: "Mon, Nov 2 · 4:20 PM UTC" },
+      { id: "accepted", expiresLabel: "Nov 2, 2026, 4:23 PM UTC", acceptedLabel: "Nov 2, 2026, 4:14 PM UTC", revokedLabel: "" },
+      { id: "revoked", expiresLabel: "Nov 2, 2026, 4:23 PM UTC", acceptedLabel: "", revokedLabel: "Nov 2, 2026, 4:20 PM UTC" },
       { id: "untimed", acceptedLabel: "", revokedLabel: "" },
     ];
     expect((await loadAdminDesk(client, "en")).invitations.items).toMatchObject(expected);
     expect((await loadMemberInvitations(client, "en")).items).toMatchObject(expected);
-    expect((await loadMemberInvitations(client, "es")).items[0].acceptedLabel).toMatch(/^lun, 2 nov · 4:14 p\. ?m\. UTC$/);
+    expect((await loadMemberInvitations(client, "es")).items[0].acceptedLabel).toBe("2 nov 2026, 4:14 p. m. UTC");
+  });
+
+  it.each([
+    ["released", { released: true, organization: { timeZone: "America/Denver" }, chapters: [
+      { chapterId: "east", timeZone: "America/New_York" },
+      { chapterId: "west", timeZone: "America/Los_Angeles" },
+      { chapterId: "inherited", timeZone: "America/Denver", ownTimeZone: null },
+    ] }, ["Dec 31, 2025, 10:30 PM PST", "Dec 31, 2025, 11:30 PM MST", "Jan 1, 2026, 6:30 AM UTC"],
+    ["31 dic 2025, 10:30 p. m. PST", "31 dic 2025, 11:30 p. m. MST", "1 ene 2026, 6:30 a. m. UTC"]],
+    ["held", { released: false }, Array(3).fill("Jan 1, 2026, 1:30 AM EST"), Array(3).fill("1 ene 2026, 1:30 a. m. EST")],
+  ])("uses the invited chapter's clock in both reads when group time zones are %s", async (_state, zones, english, spanish) => {
+    const { loadAdminDesk, loadMemberInvitations } = await import("../src/lib/memberApi.js");
+    const chapter = { id: "east", name: "Eastern Chapter" };
+    const items = ["west", "inherited", "unmatched"].map((chapterId) => ({
+      id: chapterId, chapterId, status: "accepted", acceptedAt: "2026-01-01T06:30:00Z",
+    }));
+    const client = {
+      rpc: async (name) => {
+        if (name === "get_staff_roster" || name === "get_admin_events") return { data: [], error: null };
+        if (name === "get_member_invitations") return { data: { chapter, items }, error: null };
+        if (name === "get_group_time_zones") return { data: zones, error: null };
+        return { data: null, error: null };
+      },
+    };
+    // The same effective zone reaches the status renderer and the retained labels.
+    const admin = (await loadAdminDesk(client, "en")).invitations.items;
+    const president = (await loadMemberInvitations(client, "es")).items;
+    expect(admin.map((item) => item.acceptedLabel)).toEqual(english);
+    expect(president.map((item) => item.acceptedLabel)).toEqual(spanish);
+    expect(admin.map((item) => item.timeZone)).toEqual(president.map((item) => item.timeZone));
+    expect(admin.map((item) => item.timeZone)).toEqual(zones.released
+      ? ["America/Los_Angeles", "America/Denver", "UTC"]
+      : Array(3).fill("America/New_York"));
   });
 
   it("passes the invitable chapters through and drops malformed entries (BUG-UG-INVITE-CHAPTER-LOCKED-TO-CURRENT-CHAPTER-20261003)", async () => {
@@ -337,8 +370,8 @@ describe("admin/advisor loaders and write wrappers", () => {
     const { loadAdminFormTemplates } = await import("../src/lib/memberApi.js");
     const calls = [];
     const rows = [
-      { key: "grievance", version: 1, label_en: "Grievance", label_es: "Queja", active: false, sort: 1, field_schema: { steps: [] } },
-      { key: "grievance", version: 2, label_en: "Grievance report", label_es: "Reporte de queja", active: true, sort: 1, field_schema: { steps: [] } },
+      { key: "grievance", version: 1, label_en: "Grievance", label_es: "Asunto", active: false, sort: 1, field_schema: { steps: [] } },
+      { key: "grievance", version: 2, label_en: "Workplace issue report", label_es: "Reporte de asunto laboral", active: true, sort: 1, field_schema: { steps: [] } },
     ];
     const client = {
       from(table) {

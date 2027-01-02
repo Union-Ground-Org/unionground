@@ -102,8 +102,10 @@ describe("organization admin re-invitation of a former member (static)", () => {
     // carries the source, so a resent roster invitation keeps its 7-day link.
     expect(resend).toContain("replaces_id, expires_at, kind, source)");
     expect(resend).toContain("case when old_row.source = 'roster' then interval '7 days' else interval '15 minutes' end,\n     old_row.kind, old_row.source)");
-    // Resend admits a chapter President too, for plain-member invitations only.
-    expect(resend).toContain("caller_chapter text := private.require_member_invitation_inviter_chapter();");
+    // Resend admits a chapter President too, for plain-member invitations only,
+    // and since #14661 (20261218279000) an Advisor in reach, through the
+    // manager gate that calls the President-aware gate unchanged.
+    expect(resend).toContain("caller_chapter text := private.require_member_invitation_manager_chapter();");
     expect(resend).toContain("and (private.member_invitation_chapter_administrable(chapter_id)");
     const outcome = latestFunction("public.get_former_member_invitation_outcome(p_invitation_id uuid)");
     expect(outcome).toContain("<> 'service_role'");

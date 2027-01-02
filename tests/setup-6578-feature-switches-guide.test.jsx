@@ -3,6 +3,7 @@
 // small local can safely turn off, in English and Spanish, naming real
 // switches from the catalogue. Finding 87: the bargaining survey switch no
 // longer names another organization's agreement.
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminSecurityConfiguration } from "../src/components/AdminSecurityConfiguration.jsx";
@@ -56,8 +57,8 @@ describe("small-local guide on Feature switches & limits", () => {
     fireEvent.click(summary);
     const items = within(guide).getAllByRole("listitem");
     expect(items).toHaveLength(6);
-    expect(within(guide).getByText("Guide AI assistant")).toBeInTheDocument();
-    expect(items[0]).toHaveTextContent("Turns the AI assistant off for everyone in your organization, if your local won't use it.");
+    expect(within(guide).getByText("Guide")).toBeInTheDocument();
+    expect(items[0]).toHaveTextContent("Turns the AI assistant off for everyone in your organization, if it won't use it.");
     expect(guide.querySelector('[data-guide="integrations"]')).toHaveTextContent("SCIM directory provisioning");
     // ULP deadline tracking is a left-out feature: its switch is never named.
     expect(guide).toHaveTextContent("Keep the security and sign-in switches on, and Deadline reminders and Mark passed deadlines missed, so no issue deadline slips by.");
@@ -69,7 +70,7 @@ describe("small-local guide on Feature switches & limits", () => {
   it("reads in Spanish with the Spanish switch names", () => {
     renderPage("es");
     const guide = screen.getByText("Se pueden desactivar sin riesgo en un local pequeño").closest("details");
-    expect(guide).toHaveTextContent("Asistente de IA Guía");
+    expect(guide).toHaveTextContent("Guía de Union Ground");
     expect(guide).toHaveTextContent("Recordatorios de plazos y Marcar plazos vencidos como incumplidos");
     expect(guide).not.toHaveTextContent("ULP");
     expect(guide.textContent).not.toMatch(/Turn off|Keep the/);
@@ -213,6 +214,12 @@ describe.each(["en", "es"])("guide and history during a refresh or retry (%s)", 
     expect(guide()).not.toHaveAttribute("aria-busy");
     expect(guide().querySelectorAll("[data-guide]")).toHaveLength(6);
     for (const key of HELD_GUIDE_KEYS) expect(named(key)).toBe(true);
+  });
+
+  it("is passed the desk's read state by the admin desk", () => {
+    const source = readFileSync("src/views/AdminView.jsx", "utf8");
+    expect(source).toContain("pending: deskPending");
+    expect(source).toContain("configurationCurrent={!deskPending}");
   });
 
 });

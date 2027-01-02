@@ -1,0 +1,13 @@
+/* The Edited marker and the earlier versions of a staff message. Lazy:
+   loaded with the inbox and the steward desk only. Existing tokens only, so the
+   contrast table is unchanged. */
+.msg-versions__edited { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; color: var(--sec); font-size: 11px; }
+.msg-versions__toggle { min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.msg-versions__toggle:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.msg-versions { margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--border); color: var(--ink); font-size: 12px; }
+.msg-versions p { margin: 0 0 6px; }
+.msg-versions__list { margin: 0; padding: 0; list-style: none; }
+.msg-versions__list li + li { margin-top: 8px; }
+.msg-versions__when { display: block; color: var(--sec); font-size: 11px; font-weight: 700; }
+.msg-versions__body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-versions__failure p { color: var(--destructive); font-weight: 700; }

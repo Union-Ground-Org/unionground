@@ -8,6 +8,8 @@ import handler from "../api/email-unsubscribe.js";
 import { UNSUBSCRIBE_TOKEN, unsubscribeHeaders, unsubscribeUrl } from "../api/_lib/engagementEmail.js";
 import { PORTAL_HOST, PORTAL_ORIGIN, SAMPLE_HOST, SUPABASE_ORIGIN, SUPABASE_REF } from "./helpers/fictional-provider.js";
 
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
+
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
 // The shipped SAMPLE backend pins no project; the SAMPLE refusal under test
 // must come from the surface, so a fictional pinned project is configured.
@@ -115,7 +117,7 @@ describe("engagement email one-click unsubscribe route", () => {
     const out = await run(request("POST", { token: SURVEY_TOKEN, headers: { accept: "text/html", origin: PORTAL_ORIGIN } }));
     expect(out.status).toBe(200);
     expect(out.body).toContain("Survey emails are off");
-    expect(out.body).toContain("Configuración");
+    expect(out.body).toContain("Ajustes");
   });
 
   it("gives one refusal for a forged, expired or unknown token and never calls the database for a malformed one", async () => {
@@ -161,7 +163,7 @@ describe("engagement email one-click unsubscribe route", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect((await run(request("PUT"))).status).toBe(405);
     expect((await run(request("DELETE"))).status).toBe(405);
-    const sample = await run(request("POST", { host: SAMPLE_HOST }));
+    const sample = await run(request("POST", { host: "unionground.invalid" }));
     expect(sample.status).toBe(404);
     expect(fetchMock).not.toHaveBeenCalled();
   });

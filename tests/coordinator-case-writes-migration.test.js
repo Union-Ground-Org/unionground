@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { codeOnly, readMigrationFunctions } from "../scripts/account-case-graph-inventory.mjs";
-import { fnBody, migrationFiles, stripComments } from "./helpers/migration.js";
+import { findMigrationName, fnBody, migrationFiles, stripComments } from "./helpers/migration.js";
 import { beforeSameRefusals, SAME_REFUSALS_MIGRATION } from "./helpers/refusals-same-for-other-organizations.js";
 
 // 20260917133000 replaces public.coordinator_update_case, and
@@ -21,6 +21,7 @@ const LEARNING_CASE_RECORDS = "20261104075000_learning_period_case_records.sql";
 // Part 2 (20261104123000) re-emits the outcome writer to keep a kept outcome's status change.
 const LEARNING_CASE_WORKFLOW = "20261104123000_learning_period_case_workflow.sql";
 // #7195 (20261106216000) re-emits the outcome writer to notify the case owner.
+const SAME_WRITE_ONCE = "20261221067086_same_write_within_seconds_saves_once.sql";
 const OUTCOME_NOTICE = "20261106216000_member_case_outcome_visible_to_owner.sql";
 
 const migrationsDir = resolve(import.meta.dirname, "../supabase/migrations");
@@ -82,22 +83,30 @@ describe("coordinator case writes migration", () => {
     expect(source.match(/create policy mfa_assurance/g)).toHaveLength(3);
     for (const policyName of READ_POLICIES) {
       const policy = latestPolicy(policyName);
-      expect(policy.file).toBe(policyName === "coordinator_case_audit_select_coordinator" ? "20261105191400_case_article_write_intent_and_audit_scope.sql" : LIVE_READ_POLICY_MIGRATION);
-      expect(policy.statement).toContain("public.staff_can_see_user(user_id, 'coordinator')");
-      expect(policy.statement).toContain("from public.member_cases c");
+      // #15854 alters two of them to ask about the case; the third name was merged away by #7195.
+      const asksAboutTheCase = policyName !== "member_case_outcomes_select_coordinator";
+      // #16131 alters the change trail once more: its second arm also asks who can open the case.
+      const file = policyName === "coordinator_case_audit_select_coordinator" ? "20261221067228_case_words_and_changes_ask_who_can_open_the_case.sql"
+        : asksAboutTheCase ? "20261221034050_cases_follow_their_own_chapter.sql" : LIVE_READ_POLICY_MIGRATION;
+      expect(policy.file).toBe(file);
+      expect(policy.statement).toContain(asksAboutTheCase ? "private.coordinator_covers_case_id(case_id)" : "public.staff_can_see_user(user_id, 'coordinator')");
+      expect(policy.statement.toLowerCase()).toContain("from public.member_cases c");
     }
 
     const gate = latestFunction("private.coordinator_case_for_update", 1);
     // #8365 re-emits the gate so both refusals use 42501; with that undone it
     // is the gate migration's body, whose grants still hold.
-    expect(gate.file).toBe(SAME_REFUSALS_MIGRATION);
+    // #15854 re-emits it again and asks about the case instead of the member.
+    expect(gate.file).toBe("20261221034050_cases_follow_their_own_chapter.sql");
+    const askedAboutMember = gate.source.replace("private.coordinator_covers_case(c)", "public.staff_can_see_user(c.user_id, 'coordinator')");
+    expect(askedAboutMember).toBe(functions.historical.find((fn) => fn.name === gate.name && fn.file === SAME_REFUSALS_MIGRATION).source);
     const origin = functions.historical.find((fn) => fn.name === gate.name && fn.file === LIVE_GATE_MIGRATION);
-    expect(beforeSameRefusals(gate.name, gate.source)).toBe(origin.source);
+    expect(beforeSameRefusals(gate.name, askedAboutMember)).toBe(origin.source);
     const gateBody = bodyText(gate);
     expect(gateBody).not.toContain("errcode = '22023'");
     expect(gateBody).toContain("not private.mfa_satisfied()");
     expect(gateBody).toContain("member_has_role(array['coordinator'])");
-    expect(gateBody).toContain("staff_can_see_user(c.user_id, 'coordinator')");
+    expect(gateBody).toContain("private.coordinator_covers_case(c)");
     expect(gateBody).toContain("for update of c");
     const gateFile = collapse(readFileSync(resolve(migrationsDir, LIVE_GATE_MIGRATION), "utf8"));
     expect(gateFile).toContain("revoke all on function private.coordinator_case_for_update(uuid) from public, anon, authenticated, service_role");
@@ -105,7 +114,8 @@ describe("coordinator case writes migration", () => {
 
   it("rejects direct step changes and deadline retreats on the live coordinator_update_case body", () => {
     const fn = latestFunction("public.coordinator_update_case", 6);
-    expect(fn.file).toBe("20261105191400_case_article_write_intent_and_audit_scope.sql");
+    // #15869 re-emits it to refuse a deadline that is no day.
+    expect(fn.file).toBe(findMigrationName("infinite_times_do_not_stop_the_case_queue"));
     const body = bodyText(fn);
     expect(body).toContain("perform private.learning_case_journal('case_edit', changed.id, null)");
     expect(body).toContain("if p_step is not null and p_step is distinct from old_case.step then raise exception 'step changes go through the procedure transition'");
@@ -122,10 +132,17 @@ describe("coordinator case writes migration", () => {
 
   it("atomically audits notes, contacts, and outcomes", () => {
     for (const [name, arity, bare, action] of ORIGIN_WRITERS) {
-      const fn = latestFunction(name, arity);
-      expect([ORIGIN_MIGRATION, LEARNING_CASE_RECORDS, LEARNING_CASE_WORKFLOW, OUTCOME_NOTICE]).toContain(fn.file);
+      let fn = latestFunction(name, arity);
+      let live = bodyText(fn);
+      // #15766 keeps the note writer's body, unchanged, behind the public name.
+      if (fn.file === SAME_WRITE_ONCE) {
+        expect(live).toContain(`private.${bare}_once(p_case_id, p_body)`);
+        fn = { file: LEARNING_CASE_RECORDS };
+        live = fnBody(collapse(readFileSync(resolve(migrationsDir, LEARNING_CASE_RECORDS), "utf8")), bare);
+      }
+      expect([ORIGIN_MIGRATION, LEARNING_CASE_RECORDS, LEARNING_CASE_WORKFLOW, OUTCOME_NOTICE, findMigrationName("closing_a_case_tells_both_and_a_missing_deadline_is_listed"), findMigrationName("infinite_times_do_not_stop_the_case_queue")]).toContain(fn.file);
       for (const text of ["coordinator_case_for_update", "insert into public.coordinator_case_audit", `'${action}'`]) {
-        expect(bodyText(fn), `${name} live body`).toContain(text);
+        expect(live, `${name} live body`).toContain(text);
       }
       const body = fnBody(source, bare);
       expect(body).toContain("coordinator_case_for_update");

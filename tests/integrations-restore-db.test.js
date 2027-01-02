@@ -2,7 +2,7 @@
 // Live proof of
 // 20261003053000_integrations_wallet_calendar_drive_checkoff on an owned
 // disposable database. Every fixture rolls back with the outer transaction.
-//   REQ-UG-GOOGLE-WALLET-PASS-20261001
+//   REQ-UG-GOOGLE-WALLET-PASS-20261001 (retired by #12909)
 //   REQ-UG-ORG-CALENDAR-PUSH-SYNC-20261001
 //   REQ-UG-DRIVE-PER-CASE-FOLDERS-20261001
 //   REQ-UG-COOP-CHECKOFF-LISTS-20261001
@@ -99,7 +99,7 @@ live("restored integrations on an owned disposable database", () => {
     );
     await db.query("set local session_replication_role = origin");
 
-    //  re-final: committed data gives every steward grant its migration
+    // Committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -126,11 +126,10 @@ live("restored integrations on an owned disposable database", () => {
     expect((await as('service',sql,[id.org,'rootFolder1','generatedFirst',`case:${id.restrictedCase}`,'Restricted','id'])).code).toBe('42501');
   });
 
-  it("registers the five switches with the old effective defaults", async () => {
+  it("registers the four remaining switches with the old effective defaults", async () => {
     const { rows } = await db.query("select key, default_value, category, member_visible, allowed_values from public.platform_setting_definitions where key in ('features.integrations.google_wallet_pass','features.integrations.org_calendar_push','limits.integrations.org_calendar_push_scope','features.integrations.drive_case_meeting_folders','features.tasks.coop_checkoff_lists') order by key");
     expect(rows.map((row) => [row.key, row.default_value, row.category])).toEqual([
       ["features.integrations.drive_case_meeting_folders", true, "integrations"],
-      ["features.integrations.google_wallet_pass", true, "integrations"],
       ["features.integrations.org_calendar_push", true, "integrations"],
       ["features.tasks.coop_checkoff_lists", false, "general"],
       ["limits.integrations.org_calendar_push_scope", "public_events", "integrations"],
@@ -138,19 +137,13 @@ live("restored integrations on an owned disposable database", () => {
     expect(rows.every((row) => row.member_visible === false)).toBe(true);
   });
 
-  describe("Google Wallet pass", () => {
-    it("returns the caller's own membership names and the organization switch", async () => {
-      const result = await as("member1", "select public.get_my_membership_wallet_pass() data");
-      expect(result.data).toEqual({ enabled: true, organizationId: id.org, chapterId: chapter, organizationName: "Riverside Workers", chapterName: "North Chapter", memberName: "Person member1" });
-      await setting("features.integrations.google_wallet_pass", false);
-      expect((await as("member1", "select public.get_my_membership_wallet_pass() data")).data.enabled).toBe(false);
-    });
-
-    it("refuses a caller without an active selected membership and anonymous callers", async () => {
-      await db.query("update public.member_profiles set chapter_id=null where id=$1", [id.member2]);
-      expect((await as("member2", "select public.get_my_membership_wallet_pass() data")).code).toBe("42501");
-      expect((await as("anon", "select public.get_my_membership_wallet_pass() data")).code).toBe("42501");
-    });
+  // #12909: no Apple Wallet or Google Wallet button in
+  // any state; the pass read and its organization switch are gone.
+  it("has no Google Wallet pass read or switch", async () => {
+    const fn = await db.query("select pg_catalog.to_regprocedure('public.get_my_membership_wallet_pass()') fn");
+    expect(fn.rows[0].fn).toBeNull();
+    const settings = await db.query("select count(*)::int n from public.organization_setting_values where setting_key = 'features.integrations.google_wallet_pass'");
+    expect(settings.rows[0].n).toBe(0);
   });
 
   describe("organization calendar push", () => {
@@ -450,7 +443,7 @@ live("restored integrations on an owned disposable database", () => {
         has_function_privilege('service_role', p.oid, 'execute') service
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = any($1::text[]) order by p.proname`, [[
-      "get_my_membership_wallet_pass", "get_organization_calendar_push_status", "begin_organization_calendar_oauth",
+      "get_organization_calendar_push_status", "begin_organization_calendar_oauth",
       "set_organization_calendar_push_calendar", "disconnect_organization_calendar_push", "list_google_drive_filing_targets",
       "authorize_google_drive_filing", "get_task_checkoff_list", "list_task_checkoff_candidates", "create_task_checkoff_list",
       "set_task_checkoff_entry", "set_task_checkoff_list_status", "claim_organization_calendar_oauth_state",
@@ -458,7 +451,7 @@ live("restored integrations on an owned disposable database", () => {
       "record_organization_calendar_push_result", "record_organization_calendar_push_run",
     ]]);
     const service = new Set(["claim_organization_calendar_oauth_state", "complete_organization_calendar_oauth", "read_organization_calendar_refresh_token", "list_organization_calendar_push_work", "record_organization_calendar_push_result", "record_organization_calendar_push_run"]);
-    expect(rows).toHaveLength(18);
+    expect(rows).toHaveLength(17);
     for (const row of rows) {
       expect([row.proname, row.anon, row.auth, row.service]).toEqual([row.proname, false, !service.has(row.proname), service.has(row.proname)]);
     }

@@ -17,7 +17,9 @@ import {
   visibleCoordinationTabs,
 } from "../src/features/coordination/authorization.js";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
+import { KeptDraftsProvider, useKeeper } from "../src/lib/keptDrafts.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { catalogue, dateTimeFormat, t as translate } from "../src/lib/i18n.js";
 import { OrganizationCoordinationView } from "../src/views/OrganizationCoordinationView.jsx";
 import { OrganizationCoordinationDesk } from "../src/features/coordination/ui/OrganizationCoordinationDesk.jsx";
@@ -47,6 +49,9 @@ import {
 
 // The page-level loading and unavailable states a ready page must not show.
 const READY_UNAVAILABLE_SURFACES = "div.oi-state, .coord-state, .coord-state-copy:not(.coord-desk .coord-state-copy), .member-support-state";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 // A member of an organization the SERVER has confirmed for this session:
 // sessionScope "resolved" is what mergeCoordinationScope stamps once
@@ -87,7 +92,299 @@ const snapshot = {
   outreach: [],
 };
 
+it("counts the loaded coordination records on the selected Fern section", () => {
+  render(<LanguageProvider lang="en"><WorkspaceThemeContext.Provider value="union-ground">
+    <OrganizationCoordinationDesk actor={staff} model={snapshot} status="ready" />
+  </WorkspaceThemeContext.Provider></LanguageProvider>);
+  const panel = screen.getByRole("tabpanel");
+  expect(within(panel).getByText("Records shown").closest(".coord-fern-records")).toHaveTextContent("1 record");
+  fireEvent.click(screen.getByRole("tab", { name: translate("en", "coordination.tab.network") }));
+  const network = screen.getByRole("tabpanel");
+  expect(within(network).getByText("0 records")).toBeVisible();
+  expect(network.querySelector(".coord-fern-records")).toBeNull();
+});
+
+async function waitForOperable(button) {
+  // A same-scope reload can leave the control mounted while it blocks presses.
+  await waitFor(() => {
+    expect(button).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute("aria-busy", "true");
+    expect(button).not.toHaveAttribute("aria-disabled", "true");
+  });
+}
+
+async function submitWhenReady(button) {
+  await waitForOperable(button);
+  fireEvent.click(button);
+}
+
+const memberSearchResults = {
+  items: [
+    { userId: "member-1", name: "Elena García", chapterName: "North" },
+    { userId: "member-2", name: "Elena García", chapterName: "South" },
+  ],
+  hasMore: false,
+};
+
+async function selectPickerMember(form, id, lang = "en") {
+  const label = (key) => translate(lang, `coordination.memberPicker.${key}`);
+  fireEvent.change(form.getByLabelText(label("name")), { target: { value: "García" } });
+  fireEvent.click(form.getByRole("button", { name: label("search") }));
+  const picker = await form.findByLabelText(label("member"));
+  expect(within(picker).getByRole("option", { name: "Elena García · South" })).toBeVisible();
+  fireEvent.change(picker, { target: { value: id } });
+  return picker;
+}
+
+it.each(["en", "es"])("lets a confirmed chapterless Admin record outreach in %s", async (lang) => {
+  const actor = buildCoordinationActor({ ...staff, selectedHat: "admin", organizationRoles: ["admin"] });
+  const label = (key) => translate(lang, `coordination.${key}`);
+  const options = "get_chapterless_coordination_outreach_options";
+  const write = vi.fn()
+    .mockResolvedValueOnce({ error: { code: "22023", message: "member unavailable" } })
+    .mockResolvedValueOnce({ data: { recorded: true } });
+  const rpc = vi.fn(async (name, args) => {
+    if (name === "get_my_chapter_memberships") {
+      return { data: [{ selected: true, organizationId: "org-1", chapterId: null, organizationRoles: ["admin"] }] };
+    }
+    if (name === options && args.p_member_query === "García") return { data: memberSearchResults };
+    if (name === options) return { data: { campaigns: [{ id: "campaign-1", title: "Campaign" }], nextCampaignId: null } };
+    if (name === COORDINATION_RPCS.outreach) return write(args);
+    if (name === COORDINATION_RPCS.snapshot) return { data: { state: "empty", organizationId: null, records: [] } };
+    return { data: {} };
+  });
+  render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={actor} client={{ rpc }} /></LanguageProvider>);
+  const save = await screen.findByRole("button", { name: label("outreachRecord") });
+  const form = within(save.closest("form"));
+  const campaign = form.getByLabelText(label("outreachCampaign"));
+  fireEvent.change(campaign, { target: { value: "campaign-1" } });
+  const member = await selectPickerMember(form, "member-2", lang);
+  const note = form.getByLabelText(label("outreachNote"));
+  fireEvent.change(note, { target: { value: "Outreach note" } });
+  await submitWhenReady(save);
+  expect(await form.findByText(label("noticeRecordUnavailable"))).toBeVisible();
+  expect(campaign).toHaveValue("campaign-1");
+  expect(member).toHaveValue("member-2");
+  expect(note).toHaveValue("Outreach note");
+  await submitWhenReady(save);
+  expect(await form.findByText(label("noticeOutreachRecorded"))).toBeVisible();
+  expect(note).toHaveValue("");
+  expect(rpc).toHaveBeenCalledWith(options, { p_organization_id: "org-1", p_member_query: "García" });
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({ p_campaign_id: "campaign-1", p_target_user_id: "member-2", p_note: "Outreach note" }));
+  expect(screen.queryByRole("button", { name: label("panel.addMember") })).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: label("tab.chapter") })).not.toBeInTheDocument();
+});
+
+it("waits for confirmed scope and distinguishes a failed campaign read from an empty list", async () => {
+  const actor = buildCoordinationActor({ ...staff, selectedHat: "admin", organizationRoles: ["admin"] });
+  const options = "get_chapterless_coordination_outreach_options";
+  let resolveScope;
+  const scope = new Promise((resolve) => { resolveScope = resolve; });
+  const read = vi.fn().mockResolvedValueOnce({ error: { code: "PGRST202" } })
+    .mockResolvedValueOnce({ data: null })
+    .mockResolvedValueOnce({ data: { campaigns: [], nextCampaignId: null } });
+  const rpc = vi.fn(async (name, args) => {
+    if (name === "get_my_chapter_memberships") return scope;
+    if (name === options) return read(args);
+    if (name === COORDINATION_RPCS.snapshot) return { data: { state: "empty" } };
+    return { data: {} };
+  });
+  render(<LanguageProvider lang="en"><OrganizationCoordinationView actor={actor} client={{ rpc }} /></LanguageProvider>);
+  expect(read).not.toHaveBeenCalled();
+  await act(async () => resolveScope({ data: [{
+    selected: true, organizationId: "org-1", chapterId: null, organizationRoles: ["admin"],
+  }] }));
+  expect(await screen.findByText(translate("en", "coordination.outreachCampaignsFailed"))).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: translate("en", "coordination.stateRetry") }));
+  expect(await screen.findByText(translate("en", "coordination.outreachCampaignsFailed"))).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: translate("en", "coordination.stateRetry") }));
+  expect(await screen.findByText(translate("en", "coordination.outreachCampaignsEmpty"))).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("button", { name: translate("en", "coordination.outreachRecord") })).not.toBeInTheDocument();
+});
+
+it("can confirm Coordination scope when a retry answers the still-pending discovery", async () => {
+  let finishDiscovery;
+  const discovery = new Promise((resolve) => { finishDiscovery = resolve; });
+  const confirmed = { data: [{
+    selected: true, organizationId: "org-1", chapterId: null, organizationRoles: ["admin"],
+  }] };
+  const client = { rpc: vi.fn().mockReturnValueOnce(discovery).mockResolvedValue(confirmed) };
+  const actor = { ...staff, selectedHat: "admin", organizationRoles: ["admin"] };
+  function ScopeProbe() {
+    const { actor: current, retryScope } = useCoordinationActor(client, actor);
+    return <button onClick={() => void retryScope()}>{current.sessionScope}</button>;
+  }
+  render(<ScopeProbe />);
+  fireEvent.click(screen.getByRole("button", { name: "pending" }));
+  expect(await screen.findByRole("button", { name: "resolved" })).toBeVisible();
+  await act(async () => finishDiscovery(confirmed));
+});
+
+it("refuses an unconfirmed chapterless Admin before reading outreach choices", async () => {
+  const rpc = vi.fn();
+  const adapter = createOrganizationCoordinationAdapter({ rpc });
+  const actor = buildCoordinationActor({
+    ...staff, selectedHat: "admin", organizationRoles: ["admin"], sessionScope: "unconfirmed",
+  });
+  await expect(adapter.loadChapterlessOutreachCampaigns(actor)).rejects.toMatchObject({ code: "42501" });
+  await expect(adapter.searchMembers(actor, "García")).rejects.toMatchObject({ code: "42501" });
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it("loads more eligible campaigns without reselecting a campaign, and discards a superseded Admin's page", async () => {
+  const actor = buildCoordinationActor({ ...staff, selectedHat: "admin", organizationRoles: ["admin"] });
+  const options = "get_chapterless_coordination_outreach_options";
+  const label = (key) => translate("en", `coordination.${key}`);
+  let finishObsoletePage;
+  const obsoletePage = new Promise((resolve) => { finishObsoletePage = resolve; });
+  const rpc = vi.fn(async (name, args) => {
+    if (name === "get_my_chapter_memberships") return { data: [{
+      selected: true, organizationId: "org-1", chapterId: null, organizationRoles: ["admin"],
+    }] };
+    if (name === options && args.p_after_id === "first") {
+      return { data: { campaigns: [{ id: "second", title: "Second campaign" }], nextCampaignId: "second" } };
+    }
+    if (name === options && args.p_after_id === "second") return obsoletePage;
+    if (name === options) return { data: { campaigns: [{ id: "first", title: "First campaign" }], nextCampaignId: "first" } };
+    return { data: {} };
+  });
+  const client = { rpc };
+  const view = (current, backend) => <LanguageProvider lang="en">
+    <OrganizationCoordinationView actor={current} client={backend} />
+  </LanguageProvider>;
+  const { rerender } = render(view(actor, client));
+  const campaign = await screen.findByLabelText(label("outreachCampaign"));
+  fireEvent.change(campaign, { target: { value: "first" } });
+  fireEvent.click(screen.getByRole("button", { name: label("outreachCampaignsMore") }));
+  expect(await screen.findByRole("option", { name: "Second campaign" })).toBeVisible();
+  expect(campaign).toHaveValue("first");
+  fireEvent.click(screen.getByRole("button", { name: label("outreachCampaignsMore") }));
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith(options, { p_organization_id: "org-1", p_after_id: "second" }));
+
+  const other = { rpc: vi.fn(async (name) => {
+    if (name === "get_my_chapter_memberships") return { data: [{
+      selected: true, organizationId: "org-2", chapterId: null, organizationRoles: ["admin"],
+    }] };
+    if (name === options) return { data: { campaigns: [{ id: "other", title: "Other campaign" }] } };
+    return { data: {} };
+  }) };
+  rerender(view({ ...actor, userId: "user-2", selectedOrganizationId: "org-2" }, other));
+  expect(await screen.findByRole("option", { name: "Other campaign" })).toBeVisible();
+  await act(async () => finishObsoletePage({ data: { campaigns: [{ id: "obsolete", title: "Obsolete campaign" }] } }));
+  expect(screen.queryByRole("option", { name: /first|second|obsolete/i })).not.toBeInTheDocument();
+});
+
+it.each(["en", "es"])("lets an Advisor find and assign a coalition member in %s", async (lang) => {
+  const actor = buildCoordinationActor({ ...staff, selectedHat: "advisor", organizationRoles: ["advisor"] });
+  const records = [
+    { id: "coalition-1", kind: "coalition", title: "Coalition", status: "active", organizationId: "org-1" },
+    { id: "committee-1", kind: "committee", title: "Committee", status: "active", organizationId: "org-1" },
+  ];
+  const lookup = vi.fn()
+    .mockRejectedValueOnce(new Error("network offline"))
+    .mockResolvedValueOnce({ items: [], hasMore: false })
+    .mockResolvedValueOnce(memberSearchResults);
+  const rpc = vi.fn(async (name, args) => {
+    if (name === "get_my_chapter_memberships") return { data: [{ selected: true, organizationId: "org-1", organizationRoles: ["advisor"] }] };
+    if (name === COORDINATION_RPCS.snapshot) return { data: { ...snapshot, records } };
+    if (name === COORDINATION_RPCS.searchMembers) return { data: await lookup(args) };
+    if (name === COORDINATION_RPCS.assignParticipant) return { data: { saved: true } };
+    return { data: {} };
+  });
+  const label = (key) => translate(lang, `coordination.${key}`);
+  render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={actor} client={{ rpc }} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("tab", { name: label("tab.coalitions") }));
+  const save = await screen.findByRole("button", { name: label("panel.addMember") });
+  const form = within(save.closest("form"));
+  const work = form.getByLabelText(label("panel.workRecord"));
+  expect(within(work).queryByRole("option", { name: "Coalition" })).not.toBeInTheDocument();
+  fireEvent.change(work, { target: { value: "committee-1" } });
+  expect(save).toHaveAttribute("aria-disabled", "true");
+  expect(lookup).not.toHaveBeenCalled();
+  fireEvent.submit(save.closest("form"));
+  expect(rpc.mock.calls.some(([name]) => name === COORDINATION_RPCS.assignParticipant)).toBe(false);
+  const query = form.getByLabelText(label("memberPicker.name"));
+  const search = form.getByRole("button", { name: label("memberPicker.search") });
+  fireEvent.change(query, { target: { value: "García" } });
+  fireEvent.keyDown(query, { key: "Enter" });
+  expect(await form.findByText(label("memberPicker.error"))).toBeVisible();
+  fireEvent.click(search);
+  expect(await form.findByText(label("memberPicker.empty"))).toBeVisible();
+  await selectPickerMember(form, "member-2", lang);
+  expect(lookup).toHaveBeenLastCalledWith({ p_organization_id: "org-1", p_query: "García" });
+  await submitWhenReady(save);
+  expect(await form.findByText(label("noticeMemberSelectionSaved"))).toBeVisible();
+  expect(rpc).toHaveBeenCalledWith(COORDINATION_RPCS.assignParticipant, expect.objectContaining({
+    p_record_id: "committee-1", p_user_id: "member-2", p_role: "committee_member",
+  }));
+});
+
+it("ignores search results superseded by a new name without losing the newer selection", async () => {
+  let settle;
+  const pending = new Promise(resolve => { settle = resolve; });
+  const onSearchMembers = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(memberSearchResults);
+  const records = [{ id: "committee-1", kind: "committee", title: "Committee", status: "active", organizationId: "org-1" }];
+  render(<LanguageProvider lang="en"><CoordinationWorkflowPanels tab="coalitions" actor={staff}
+    model={{ ...snapshot, records }} actions={{ onSearchMembers }} /></LanguageProvider>);
+  const query = screen.getByLabelText("Worker name");
+  fireEvent.change(query, { target: { value: "Old name" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search workers" }));
+  expect(screen.getByText("Searching workers…")).toBeVisible();
+  const picker = await selectPickerMember(screen, "member-2");
+  await act(async () => settle({ items: [{ userId: "old", name: "Old name" }], hasMore: false }));
+  expect(picker).toHaveValue("member-2");
+  expect(within(picker).queryByRole("option", { name: "Old name" })).not.toBeInTheDocument();
+});
+
 describe("coordination form feedback (#9466)", () => {
+  it.each(["en", "es"])("places a refused join next to the affected record (%s)", async (lang) => {
+    const join = vi.fn().mockRejectedValue({ code: "42501", message: "internal policy denial" });
+    const load = vi.fn(async () => snapshot);
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={staff} api={{ load, join }} /></LanguageProvider>);
+    const card = (await screen.findByRole("heading", { name: "Shared mission" })).closest("article");
+    const button = within(card).getByRole("button", { name: translate(lang, "coordination.cardJoin") });
+    await submitWhenReady(button);
+    expect(await within(card).findByRole("alert")).toHaveTextContent(translate(lang, "rpcError.notPermitted"));
+    expect(join).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("internal policy denial")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { chapter: "wor", keepsRefusal: true, scope: "the same authority" },
+    { chapter: "bos", keepsRefusal: false, scope: "a different campaign" },
+  ])("handles a pending Join refusal when membership resolves to $scope", async ({ chapter, keepsRefusal }) => {
+    let resolveMemberships;
+    const memberships = new Promise(resolve => { resolveMemberships = resolve; });
+    let resolveJoin;
+    const join = new Promise(resolve => { resolveJoin = resolve; });
+    const rpc = vi.fn(async (name) => {
+      if (name === "get_my_chapter_memberships") return memberships;
+      if (name === COORDINATION_RPCS.snapshot) return { data: snapshot, error: null };
+      if (name === COORDINATION_RPCS.messagesPage) return { data: { messages: [], nextCursor: null }, error: null };
+      if (name === COORDINATION_RPCS.join) return join;
+      return { data: [], error: null };
+    });
+    render(<LanguageProvider lang="en"><OrganizationCoordinationView actor={chapterStaff} client={{ rpc }} /></LanguageProvider>);
+    const card = (await screen.findByRole("heading", { name: "Shared mission" })).closest("article");
+    const button = within(card).getByRole("button", { name: translate("en", "coordination.cardJoin") });
+    await submitWhenReady(button);
+    expect(rpc).toHaveBeenCalledWith(COORDINATION_RPCS.join, expect.objectContaining({ p_record_id: "mission-1" }));
+
+    await act(async () => resolveMemberships(membershipsFor("org-1", chapter)));
+    expect(rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.snapshot)).toHaveLength(2);
+    await act(async () => resolveJoin({ data: null, error: { code: "42501", message: "internal policy denial" } }));
+
+    const currentCard = screen.getByRole("heading", { name: "Shared mission" }).closest("article");
+    expect(within(currentCard).getByRole("button", { name: translate("en", "coordination.cardJoin") })).not.toHaveAttribute("aria-busy");
+    if (keepsRefusal) {
+      expect(within(currentCard).getByRole("alert")).toHaveTextContent(translate("en", "rpcError.notPermitted"));
+    } else {
+      expect(within(currentCard).queryByRole("alert")).not.toBeInTheDocument();
+    }
+  });
+
   const model = {
     ...snapshot,
     records: [...snapshot.records,
@@ -99,7 +396,7 @@ describe("coordination form feedback (#9466)", () => {
   const cases = [
     { action: "create", button: "creatorCreate", field: "creatorTitleField", success: "noticeCreated", failure: "rpcError.notPermitted", error: { code: "42501" } },
     { action: "message", tab: "network", button: "messageSend", field: "messageBody", selection: ["messageConversation", "conversation-1"], success: "noticeMessageSent", failure: "coordination.noticeRecordUnavailable", error: { code: "22023", message: "coordination conversation unavailable" } },
-    { action: "outreach", tab: "mobilize", button: "outreachRecord", field: "outreachMember", selection: ["outreachCampaign", "campaign-1"], success: "noticeOutreachRecorded", failure: "coordination.noticeRecordUnavailable", error: { code: "22023", message: "member unavailable" } },
+    { action: "outreach", tab: "mobilize", button: "outreachRecord", field: "outreachNote", selection: ["outreachCampaign", "campaign-1"], success: "noticeOutreachRecorded", failure: "coordination.noticeRecordUnavailable", error: { code: "22023", message: "member unavailable" } },
     { action: "setPermission", tab: "network", button: "panel.grantPermission", field: "panel.partnerOrganizationId", selection: ["panel.acceptedNetwork", "network-1"], success: "noticePermissionSaved", failure: "coordination.noticeRecordUnavailable", error: { code: "22023", message: "active organization network unavailable" }, keepDraft: true },
     { action: "resource", tab: "network", button: "panel.submitResource", field: "panel.title", selection: ["panel.network", "network-1"], success: "noticeResourceSubmitted", failure: "coordination.noticeMfaRequired", error: { code: "42501", message: "mfa required" }, keepDraft: true },
   ];
@@ -112,33 +409,26 @@ describe("coordination form feedback (#9466)", () => {
     });
   }
 
-  async function submitWhenReady(button) {
-    // The same-scope mount reload keeps the form mounted while it blocks presses.
-    await waitFor(() => {
-      expect(button).toBeEnabled();
-      expect(button).not.toHaveAttribute("aria-disabled", "true");
-    });
-    fireEvent.click(button);
-  }
-
   it.each(["en", "es"].flatMap((lang) => cases.map((entry) => ({ ...entry, lang }))))(
     "keeps the $lang $action save result in its own form", async (entry) => {
       const { lang } = entry;
       const t = (key) => translate(lang, "coordination." + key);
       const write = vi.fn().mockRejectedValueOnce(entry.error).mockResolvedValueOnce({ ok: true });
-      const api = { load: vi.fn(async () => model), [entry.action]: write };
+      const api = { load: vi.fn(async () => model), searchMembers: vi.fn().mockResolvedValue(memberSearchResults), [entry.action]: write };
       render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={staff} api={api} /></LanguageProvider>);
       if (entry.tab) fireEvent.click(await screen.findByRole("tab", { name: t("tab." + entry.tab) }));
       const button = await screen.findByRole("button", { name: t(entry.button), exact: true });
       await waitForMountReload(api.load, button);
       const form = within(button.closest("form"));
       if (entry.selection) fireEvent.change(form.getByLabelText(t(entry.selection[0])), { target: { value: entry.selection[1] } });
+      const picker = entry.action === "outreach" ? await selectPickerMember(form, "member-2", lang) : null;
       const field = form.getByLabelText(t(entry.field));
       fireEvent.change(field, { target: { value: "Fictional draft" } });
       await submitWhenReady(button);
       const failure = await form.findByText(translate(lang, entry.failure));
       expect(failure.closest('[role="status"]')).toBeInTheDocument();
       expect(field).toHaveValue("Fictional draft");
+      if (picker) expect(picker).toHaveValue("member-2");
       expect(screen.getAllByText(failure.textContent)).toHaveLength(1);
       fireEvent.change(field, { target: { value: "Corrected draft" } });
       expect(failure).not.toBeInTheDocument();
@@ -148,6 +438,724 @@ describe("coordination form feedback (#9466)", () => {
       expect(screen.getAllByText(success.textContent)).toHaveLength(1);
       expect(field).toHaveValue(entry.keepDraft ? "Corrected draft" : "");
       expect(write).toHaveBeenCalledTimes(2);
+      if (picker) {
+        expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ userId: staff.userId }), expect.objectContaining({ targetUserId: "member-2" }));
+        expect(picker).toHaveValue("");
+      }
+    },
+  );
+
+  async function openNetworkProfile(lang, api) {
+    const label = (key) => translate(lang, `coordination.${key}`);
+    const client = { rpc: async (method) => method === "get_my_chapter_memberships" ? membershipsFor("org-1") : { data: null, error: null } };
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={staff} api={api} client={client} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("tab", { name: label("tab.network") }));
+    await submitWhenReady(await screen.findByRole("button", { name: label("directoryRequestAction") }));
+    const save = await screen.findByRole("button", { name: label("panel.saveProfile") });
+    const form = save.closest("form");
+    return { save, form, name: within(form).getByLabelText(label("panel.displayName")) };
+  }
+
+  const savedNetworkProfile = {
+    organizationId: "org-1", displayName: "Tamarack Local", summary: "Shared support",
+    visibility: "private", contactMode: "disabled", updatedAt: "2026-11-24T15:00:00Z",
+  };
+  const networkProfileDenial = { code: "42501", message: "organization directory role required" };
+
+  it.each(["en", "es"])("keeps network profile feedback beside Save profile in %s", async (lang) => {
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn(async () => readyExtensions({ directory: [savedNetworkProfile] }));
+    const saveProfile = vi.fn().mockRejectedValueOnce(networkProfileDenial).mockImplementationOnce(async () => {
+      loadDirectoryExtensions.mockResolvedValue(readyExtensions({
+        directory: [{ ...savedNetworkProfile, displayName: "Updated local", updatedAt: "2026-11-25T15:00:00Z" }],
+      }));
+      return { saved: true };
+    });
+    const { save, form, name } = await openNetworkProfile(lang, { load, loadDirectoryExtensions, saveProfile });
+
+    fireEvent.change(name, { target: { value: "Updated local" } });
+    await submitWhenReady(save);
+
+    const message = translate(lang, "rpcError.notPermitted");
+    const failure = await within(form).findByText(message);
+    expect(save.nextElementSibling).toContainElement(failure);
+    expect(failure.closest('[role="status"]')).toBeInTheDocument();
+    expect(screen.getAllByText(message)).toHaveLength(1);
+    expect(name).toHaveValue("Updated local");
+    expect(saveProfile).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      displayName: "Updated local", summary: "Shared support", visibility: "private",
+      contactMode: "disabled", parentOrganizationId: null,
+      expectedUpdatedAt: "2026-11-24T15:00:00Z",
+    });
+
+    await submitWhenReady(save);
+    await waitFor(() => expect(form).not.toBeInTheDocument());
+    const updatedSave = screen.getByRole("button", { name: translate(lang, "coordination.panel.saveProfile") });
+    const updatedForm = updatedSave.closest("form");
+    const receiptText = translate(lang, "coordination.noticeProfileSaved");
+    const receipt = await within(updatedForm.parentElement).findByText(receiptText);
+    expect(receipt.closest('[aria-live="polite"]')).toBe(updatedForm.nextElementSibling);
+    expect(screen.getAllByText(receiptText)).toHaveLength(1);
+    const refreshedName = within(updatedForm).getByLabelText(translate(lang, "coordination.panel.displayName"));
+    expect(refreshedName).toHaveValue("Updated local");
+    fireEvent.change(refreshedName, { target: { value: "Next draft" } });
+    expect(screen.queryByText(receiptText)).not.toBeInTheDocument();
+  });
+
+  it.each(["en", "es"])("refuses an older network profile save, keeps typed text, shows what is saved now, and saves against the refreshed version in %s (#16269)", async (lang) => {
+    const colleagueProfile = {
+      organizationId: "org-1",
+      displayName: "Colleague Local",
+      summary: "Colleague updated summary",
+      visibility: "directory",
+      contactMode: "coordinator_routed",
+      parentOrganizationId: "org-parent",
+      updatedAt: "2026-11-25T16:00:00Z",
+    };
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      .mockResolvedValueOnce(readyExtensions({ directory: [colleagueProfile] }))
+      .mockResolvedValueOnce(readyExtensions({
+        directory: [{ ...colleagueProfile, displayName: "Merged local", summary: "My kept summary", updatedAt: "2026-11-25T17:00:00Z" }],
+      }));
+    const saveProfile = vi.fn()
+      .mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" })
+      .mockResolvedValueOnce({ saved: true, updatedAt: "2026-11-25T17:00:00Z" });
+    const { save, form, name } = await openNetworkProfile(lang, { load, loadDirectoryExtensions, saveProfile });
+    const summaryField = within(form).getByLabelText(translate(lang, "coordination.panel.summary"));
+
+    fireEvent.change(name, { target: { value: "Merged local" } });
+    fireEvent.change(summaryField, { target: { value: "My kept summary" } });
+    await submitWhenReady(save);
+
+    const refusal = translate(lang, "coordination.noticeNetworkProfileChanged");
+    expect(await within(form).findByText(refusal)).toBeInTheDocument();
+    // Typed text stays in the form (form did not remount and wipe edits).
+    expect(name).toHaveValue("Merged local");
+    expect(summaryField).toHaveValue("My kept summary");
+    // What is saved now is shown clearly alongside the form.
+    const savedNow = screen.getByRole("region", { name: translate(lang, "coordination.panel.profileSavedNowTitle") });
+    expect(within(savedNow).getByText("Colleague Local")).toBeInTheDocument();
+    expect(within(savedNow).getByText("Colleague updated summary")).toBeInTheDocument();
+    expect(within(savedNow).getByText(translate(lang, "coordination.panel.visibilityDirectory"))).toBeInTheDocument();
+    expect(within(savedNow).getByText(translate(lang, "coordination.panel.contactCoordinatorRouted"))).toBeInTheDocument();
+    expect(within(savedNow).getByText("org-parent")).toBeInTheDocument();
+
+    // Pressing Save profile again sends the refreshed updatedAt and succeeds.
+    await submitWhenReady(save);
+    expect(saveProfile).toHaveBeenNthCalledWith(1, expect.anything(), expect.objectContaining({
+      displayName: "Merged local",
+      summary: "My kept summary",
+      expectedUpdatedAt: "2026-11-24T15:00:00Z",
+    }));
+    expect(saveProfile).toHaveBeenNthCalledWith(2, expect.anything(), expect.objectContaining({
+      displayName: "Merged local",
+      summary: "My kept summary",
+      expectedUpdatedAt: "2026-11-25T16:00:00Z",
+    }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: translate(lang, "coordination.panel.profileSavedNowTitle") })).not.toBeInTheDocument());
+    expect(await screen.findByText(translate(lang, "coordination.noticeProfileSaved"))).toBeInTheDocument();
+  });
+
+  it("says honestly when the refreshed profile cannot be loaded on conflict and still keeps typed text (#16269)", async () => {
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      .mockResolvedValueOnce({ ...readyExtensions(), state: "error" });
+    const saveProfile = vi.fn().mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" });
+    const { save, form, name } = await openNetworkProfile("en", { load, loadDirectoryExtensions, saveProfile });
+
+    fireEvent.change(name, { target: { value: "Kept local" } });
+    await submitWhenReady(save);
+
+    expect(await within(form).findByText(translate("en", "coordination.noticeNetworkProfileChangedUnloaded"))).toBeInTheDocument();
+    expect(name).toHaveValue("Kept local");
+    expect(screen.queryByRole("region", { name: translate("en", "coordination.panel.profileSavedNowTitle") })).not.toBeInTheDocument();
+  });
+
+  it.each(["en", "es"])("does not call a person's own lost-answer save somebody else's change in %s (#16269)", async (lang) => {
+    const ownSavedProfile = {
+      ...savedNetworkProfile,
+      displayName: "First save",
+      updatedAt: "2026-11-25T15:30:00Z",
+    };
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      .mockResolvedValueOnce(readyExtensions({ directory: [ownSavedProfile] }))
+      .mockResolvedValueOnce(readyExtensions({ directory: [{ ...ownSavedProfile, displayName: "Second edit", updatedAt: "2026-11-25T15:31:00Z" }] }));
+    const saveProfile = vi.fn()
+      // First save commits server-side, then the answer is lost on the wire.
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      // User typed more and submitted against old version; server refuses 23000.
+      .mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" })
+      // User submits again against the refreshed version from their own earlier save.
+      .mockResolvedValueOnce({ saved: true, updatedAt: "2026-11-25T15:31:00Z" });
+    const { save, form, name } = await openNetworkProfile(lang, { load, loadDirectoryExtensions, saveProfile });
+
+    fireEvent.change(name, { target: { value: "First save" } });
+    await submitWhenReady(save);
+    expect(await within(form).findByText(translate(lang, "coordination.noticeSaveFailed"))).toBeInTheDocument();
+
+    fireEvent.change(name, { target: { value: "Second edit" } });
+    await submitWhenReady(save);
+
+    expect(await within(form).findByText(translate(lang, "leave.ownSave"))).toBeInTheDocument();
+    expect(screen.queryByText(translate(lang, "coordination.noticeNetworkProfileChanged"))).not.toBeInTheDocument();
+    expect(name).toHaveValue("Second edit");
+
+    await submitWhenReady(save);
+    expect(saveProfile).toHaveBeenNthCalledWith(3, expect.anything(), expect.objectContaining({
+      displayName: "Second edit",
+      expectedUpdatedAt: "2026-11-25T15:30:00Z",
+    }));
+    expect(await screen.findByText(translate(lang, "coordination.noticeProfileSaved"))).toBeInTheDocument();
+  });
+
+  it("sends p_expected_updated_at in adapter.saveProfile and falls back to the 5-argument call only when the 6-argument RPC is absent (#16269)", async () => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "Could not find the function" } })
+      .mockResolvedValueOnce({ data: { saved: true }, error: null })
+      .mockResolvedValueOnce({ data: null, error: { code: "23000", message: "network profile changed since load" } });
+    const adapter = createOrganizationCoordinationAdapter({ rpc });
+    const input = {
+      displayName: "Network",
+      summary: "Neighbor",
+      visibility: "directory",
+      contactMode: "coordinator_routed",
+      parentOrganizationId: "org-parent",
+      expectedUpdatedAt: "2026-11-24T15:00:00Z",
+    };
+
+    await expect(adapter.saveProfile(staff, input)).resolves.toEqual({ saved: true });
+    expect(rpc).toHaveBeenNthCalledWith(1, "upsert_organization_network_profile", {
+      p_display_name: "Network",
+      p_summary: "Neighbor",
+      p_visibility: "directory",
+      p_contact_mode: "coordinator_routed",
+      p_parent_organization_id: "org-parent",
+      p_expected_updated_at: "2026-11-24T15:00:00Z",
+    });
+    expect(rpc).toHaveBeenNthCalledWith(2, "upsert_organization_network_profile", {
+      p_display_name: "Network",
+      p_summary: "Neighbor",
+      p_visibility: "directory",
+      p_contact_mode: "coordinator_routed",
+      p_parent_organization_id: "org-parent",
+    });
+
+    await expect(adapter.saveProfile(staff, input)).rejects.toMatchObject({
+      code: "23000",
+      message: "network profile changed since load",
+    });
+    expect(rpc).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the submitting form mounted through a post-conflict save under KeptDraftsProvider with untouched fields and one post-save refresh (#16269)", async () => {
+    const colleagueProfile = {
+      organizationId: "org-1",
+      displayName: "Colleague Local",
+      summary: "Colleague summary",
+      visibility: "directory",
+      contactMode: "coordinator_routed",
+      updatedAt: "2026-11-25T16:00:00Z",
+    };
+    const finalProfile = {
+      ...savedNetworkProfile,
+      summary: "My kept summary",
+      updatedAt: "2026-11-25T17:00:00Z",
+    };
+    const postSaveRefresh = Promise.withResolvers();
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      .mockResolvedValueOnce(readyExtensions({ directory: [colleagueProfile] }))
+      .mockReturnValueOnce(postSaveRefresh.promise);
+    const saveProfile = vi.fn()
+      .mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" })
+      .mockResolvedValueOnce({ saved: true, updatedAt: finalProfile.updatedAt });
+    const client = { rpc: async (method) => method === "get_my_chapter_memberships" ? membershipsFor("org-1") : { data: null, error: null } };
+    const api = { load, loadDirectoryExtensions, saveProfile };
+    function KeptHost() {
+      const keeper = useKeeper("org-1");
+      return <LanguageProvider lang="en"><KeptDraftsProvider keeper={keeper}><OrganizationCoordinationView actor={staff} api={api} client={client} /></KeptDraftsProvider></LanguageProvider>;
+    }
+    render(<KeptHost />);
+    fireEvent.click(await screen.findByRole("tab", { name: translate("en", "coordination.tab.network") }));
+    await submitWhenReady(await screen.findByRole("button", { name: translate("en", "coordination.directoryRequestAction") }));
+    const save = await screen.findByRole("button", { name: translate("en", "coordination.panel.saveProfile") });
+    const form = save.closest("form");
+    const nameField = within(form).getByLabelText(translate("en", "coordination.panel.displayName"));
+    const summaryField = within(form).getByLabelText(translate("en", "coordination.panel.summary"));
+    const visibilityField = within(form).getByLabelText(translate("en", "coordination.panel.visibility"));
+
+    // User edits ONLY Summary, leaving Display name and Visibility untouched.
+    fireEvent.change(summaryField, { target: { value: "My kept summary" } });
+    await submitWhenReady(save);
+    expect(await within(form).findByText(translate("en", "coordination.noticeNetworkProfileChanged"))).toBeInTheDocument();
+
+    // Second save succeeds; while post-save refresh is still pending, the form
+    // must NOT remount onto colleagueProfile (v2) and flash colleague values.
+    await submitWhenReady(save);
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(2));
+    expect(nameField).toHaveValue("Tamarack Local");
+    expect(visibilityField).toHaveValue("private");
+    expect(summaryField).toHaveValue("My kept summary");
+
+    await act(async () => { postSaveRefresh.resolve(readyExtensions({ directory: [finalProfile] })); });
+    await waitFor(() => expect(form).not.toBeInTheDocument());
+
+    const refreshedForm = screen.getByRole("button", { name: translate("en", "coordination.panel.saveProfile") }).closest("form");
+    expect(within(refreshedForm).getByLabelText(translate("en", "coordination.panel.displayName"))).toHaveValue("Tamarack Local");
+    expect(within(refreshedForm).getByLabelText(translate("en", "coordination.panel.summary"))).toHaveValue("My kept summary");
+    expect(within(refreshedForm).getByLabelText(translate("en", "coordination.panel.visibility"))).toHaveValue("private");
+    expect(screen.queryByText(translate("en", "leave.ownSave"))).not.toBeInTheDocument();
+    expect(screen.getByText(translate("en", "coordination.noticeProfileSaved"))).toBeInTheDocument();
+    // Initial load (1) + conflict refresh (2) + single post-save refresh (3); no departed-form double refresh.
+    expect(loadDirectoryExtensions).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps expectedUpdatedAt pinned to the last shown version when an unrelated refresh runs under a failed-refresh conflict (#16269)", async () => {
+    const colleagueProfile = {
+      organizationId: "org-1",
+      displayName: "Colleague Local",
+      summary: "Colleague summary",
+      visibility: "directory",
+      contactMode: "coordinator_routed",
+      updatedAt: "2026-11-25T16:00:00Z",
+    };
+    const networkSnapshot = {
+      ...snapshot,
+      records: [{
+        id: "link-1", kind: "network_link", title: "Partner link", summary: "", status: "active",
+        visibility: "staff", organizationId: "org-1", partnerOrganizationId: "org-2",
+        createdAt: "2026-11-24T12:00:00Z", updatedAt: "2026-11-24T12:00:00Z",
+      }],
+    };
+    const load = vi.fn(async () => networkSnapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      // Conflict refresh fails so user has NEVER seen colleagueProfile.
+      .mockResolvedValueOnce({ ...readyExtensions(), state: "error" })
+      // Unrelated setPermission refresh succeeds and delivers colleagueProfile into state.
+      .mockResolvedValueOnce(readyExtensions({ directory: [colleagueProfile] }))
+      // Next profile conflict refresh delivers colleagueProfile visibly.
+      .mockResolvedValueOnce(readyExtensions({ directory: [colleagueProfile] }));
+    const saveProfile = vi.fn()
+      .mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" })
+      .mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" });
+    const setPermission = vi.fn(async () => ({ saved: true }));
+    const { save, form, name } = await openNetworkProfile("en", { load, loadDirectoryExtensions, saveProfile, setPermission });
+
+    fireEvent.change(name, { target: { value: "My edit" } });
+    await submitWhenReady(save);
+    expect(await within(form).findByText(translate("en", "coordination.noticeNetworkProfileChangedUnloaded"))).toBeInTheDocument();
+
+    // Grant permission triggers refreshExtensions, silently loading colleagueProfile into extensions.
+    const grantButton = screen.getByRole("button", { name: translate("en", "coordination.panel.grantPermission") });
+    const permForm = grantButton.closest("form");
+    fireEvent.change(within(permForm).getByLabelText(translate("en", "coordination.panel.acceptedNetwork")), { target: { value: "link-1" } });
+    fireEvent.change(within(permForm).getByLabelText(translate("en", "coordination.panel.partnerOrganizationId")), { target: { value: "org-2" } });
+    await submitWhenReady(grantButton);
+    await waitFor(() => expect(loadDirectoryExtensions).toHaveBeenCalledTimes(3));
+
+    // Pressing Save profile must still send v1 (not unseen colleague v2) so the server refuses and shows Saved profile now.
+    await submitWhenReady(save);
+    expect(saveProfile).toHaveBeenNthCalledWith(2, expect.anything(), expect.objectContaining({
+      displayName: "My edit",
+      expectedUpdatedAt: savedNetworkProfile.updatedAt,
+    }));
+    expect(await within(form).findByText(translate("en", "coordination.noticeNetworkProfileChanged"))).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: translate("en", "coordination.panel.profileSavedNowTitle") })).toHaveTextContent("Colleague Local");
+  });
+
+  it("uses the server's returned updatedAt on the next save when the post-save directory refresh fails (#16269)", async () => {
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      // Post-save refresh after v2 fails, so profile prop stays on v1.
+      .mockResolvedValueOnce({ ...readyExtensions(), state: "error" })
+      .mockResolvedValueOnce(readyExtensions({ directory: [{ ...savedNetworkProfile, displayName: "Typo fixed", updatedAt: "2026-11-25T16:05:00Z" }] }));
+    const saveProfile = vi.fn()
+      .mockResolvedValueOnce({ saved: true, updatedAt: "2026-11-25T16:00:00Z" })
+      .mockResolvedValueOnce({ saved: true, updatedAt: "2026-11-25T16:05:00Z" });
+    const { save, name } = await openNetworkProfile("en", { load, loadDirectoryExtensions, saveProfile });
+
+    fireEvent.change(name, { target: { value: "Typo drft" } });
+    await submitWhenReady(save);
+    expect(await screen.findByText(translate("en", "coordination.noticeProfileSaved"))).toBeInTheDocument();
+
+    fireEvent.change(name, { target: { value: "Typo fixed" } });
+    await submitWhenReady(save);
+    expect(saveProfile).toHaveBeenNthCalledWith(2, expect.anything(), expect.objectContaining({
+      displayName: "Typo fixed",
+      expectedUpdatedAt: "2026-11-25T16:00:00Z",
+    }));
+  });
+
+  it("remembers a lost-answer save across a tab switch under KeptDraftsProvider (#16269)", async () => {
+    const ownSavedProfile = {
+      ...savedNetworkProfile,
+      displayName: "First save",
+      updatedAt: "2026-11-25T15:30:00Z",
+    };
+    const load = vi.fn(async () => snapshot);
+    const loadDirectoryExtensions = vi.fn()
+      .mockResolvedValueOnce(readyExtensions({ directory: [savedNetworkProfile] }))
+      .mockResolvedValueOnce(readyExtensions({ directory: [ownSavedProfile] }));
+    const saveProfile = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce({ code: "23000", message: "network profile changed since load" });
+    const client = { rpc: async (method) => method === "get_my_chapter_memberships" ? membershipsFor("org-1") : { data: null, error: null } };
+    const api = { load, loadDirectoryExtensions, saveProfile };
+    function KeptHost() {
+      const keeper = useKeeper("org-1");
+      return <LanguageProvider lang="en"><KeptDraftsProvider keeper={keeper}><OrganizationCoordinationView actor={staff} api={api} client={client} /></KeptDraftsProvider></LanguageProvider>;
+    }
+    render(<KeptHost />);
+    fireEvent.click(await screen.findByRole("tab", { name: translate("en", "coordination.tab.network") }));
+    await submitWhenReady(await screen.findByRole("button", { name: translate("en", "coordination.directoryRequestAction") }));
+    const save1 = await screen.findByRole("button", { name: translate("en", "coordination.panel.saveProfile") });
+    fireEvent.change(within(save1.closest("form")).getByLabelText(translate("en", "coordination.panel.displayName")), { target: { value: "First save" } });
+    await submitWhenReady(save1);
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledTimes(1));
+    await within(save1.closest("form")).findByText(translate("en", "coordination.noticeSaveFailed"));
+
+    // Switch away to Missions and back to Network so NetworkProfileEditor unmounts and remounts.
+    fireEvent.click(screen.getByRole("tab", { name: translate("en", "coordination.tab.missions") }));
+    fireEvent.click(screen.getByRole("tab", { name: translate("en", "coordination.tab.network") }));
+    const save2 = await screen.findByRole("button", { name: translate("en", "coordination.panel.saveProfile") });
+    const form2 = save2.closest("form");
+    const name2 = within(form2).getByLabelText(translate("en", "coordination.panel.displayName"));
+    expect(name2).toHaveValue("First save");
+
+    fireEvent.change(name2, { target: { value: "Second edit" } });
+    await submitWhenReady(save2);
+
+    expect(await within(form2).findByText(translate("en", "leave.ownSave"))).toBeInTheDocument();
+    expect(screen.queryByText(translate("en", "coordination.noticeNetworkProfileChanged"))).not.toBeInTheDocument();
+    expect(name2).toHaveValue("Second edit");
+  });
+
+  it.each(["leave Network", "continue editing"])("uses one desk notice if they %s before profile success", async (action) => {
+    const pending = Promise.withResolvers();
+    const saveProfile = vi.fn().mockReturnValue(pending.promise);
+    const api = {
+      load: vi.fn(async () => snapshot),
+      loadDirectoryExtensions: vi.fn(async () => readyExtensions({ directory: [savedNetworkProfile] })),
+      saveProfile,
+    };
+    const { save, form, name } = await openNetworkProfile("en", api);
+    await submitWhenReady(save);
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+    if (action === "leave Network") {
+      fireEvent.click(screen.getByRole("tab", { name: "Missions" }));
+      expect(form).not.toBeInTheDocument();
+    } else {
+      fireEvent.change(name, { target: { value: "Newer draft" } });
+    }
+
+    await act(async () => { pending.resolve({ saved: true }); });
+    const notices = screen.getAllByText(translate("en", "coordination.noticeProfileSaved"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass("coord-notice");
+    if (action === "continue editing") expect(name).toHaveValue("Newer draft");
+  });
+
+  it.each(["leave Network", "continue editing"])("uses one desk notice if they %s before profile refusal", async (action) => {
+    const pending = Promise.withResolvers();
+    const saveProfile = vi.fn().mockReturnValue(pending.promise);
+    const api = {
+      load: vi.fn(async () => snapshot),
+      loadDirectoryExtensions: vi.fn(async () => readyExtensions({ directory: [savedNetworkProfile] })),
+      saveProfile,
+    };
+    const { save, form, name } = await openNetworkProfile("en", api);
+    await submitWhenReady(save);
+    expect(saveProfile).toHaveBeenCalledTimes(1);
+    if (action === "leave Network") {
+      fireEvent.click(screen.getByRole("tab", { name: "Missions" }));
+      expect(form).not.toBeInTheDocument();
+    } else {
+      fireEvent.change(name, { target: { value: "Newer draft" } });
+      expect(name).toHaveValue("Newer draft");
+    }
+
+    await act(async () => { pending.reject(networkProfileDenial); });
+
+    const messages = screen.getAllByText(translate("en", "rpcError.notPermitted"));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toHaveClass("coord-notice");
+    if (action !== "leave Network") expect(name).toHaveValue("Newer draft");
+  });
+
+  const incomingResource = { id: "training-request", title: "Training request", kind: "request", status: "requested", toOrganizationId: "org-1" };
+  const coalitionDecision = { id: "training-vote", title: "Joint training plan", status: "open", approvals: 1, requiredApprovals: 2 };
+  const coalitionInvitation = { recordId: "fair-workweek", title: "Fair Workweek Table", kind: "coalition", role: "member" };
+  const responseCases = [
+    {
+      tab: "network", title: incomingResource.title, method: "respondResource",
+      labels: ["panel.accept", "panel.decline"], payloads: [[incomingResource.id, true], [incomingResource.id, false]],
+      error: { code: "42501", message: "organization resource role required" },
+      successes: ["noticeResourceAccepted", "noticeResourceDeclined"],
+    },
+    {
+      tab: "coalitions", title: coalitionDecision.title, method: "voteCoalitionDecision",
+      labels: ["panel.approveDecision", "panel.rejectDecision"],
+      payloads: [[{ decisionId: coalitionDecision.id, vote: "approve" }], [{ decisionId: coalitionDecision.id, vote: "reject" }]],
+      error: { code: "42501", message: "coalition vote role required" },
+      successes: ["noticeCoalitionVoteSaved", "noticeCoalitionVoteSaved"],
+    },
+    {
+      tab: "coalitions", title: coalitionInvitation.title, method: "respondParticipant",
+      labels: ["panel.accept", "panel.decline"], payloads: [[coalitionInvitation.recordId, true], [coalitionInvitation.recordId, false]],
+      error: { code: "42501", message: "organization invitation role required" },
+      successes: ["noticeInvitationAccepted", "noticeInvitationDeclined"],
+      extensions: { invitations: [coalitionInvitation] },
+    },
+  ];
+
+  async function openCoordinationResponse(lang, entry, write, choice = 0) {
+    const label = (key, params) => translate(lang, `coordination.${key}`, params);
+    const client = { rpc: async (method) => method === "get_my_chapter_memberships" ? membershipsFor("org-1") : { data: null, error: null } };
+    const api = {
+      load: vi.fn(async () => ({ ...snapshot, resources: [entry.resource ?? incomingResource], coalitionDecisions: [coalitionDecision] })),
+      [entry.method]: write,
+      ...(entry.extensions && { loadDirectoryExtensions: vi.fn(async () => readyExtensions(entry.extensions)) }),
+    };
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={staff} api={api} client={client} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("tab", { name: label(`tab.${entry.tab}`) }));
+    if (entry.extensions) await submitWhenReady(await screen.findByRole("button", { name: label("directoryRequestAction") }));
+    const row = (await screen.findByText(entry.title, { exact: true })).closest("article");
+    const button = within(row).getByRole("button", { name: label(entry.labels[choice], { title: entry.title }) });
+    return { row, button, api };
+  }
+
+  it.each(responseCases.flatMap((entry) => ["en", "es"].map((lang, choice) => ({ ...entry, lang, choice }))))(
+    "shows a refused $method on the action's row in $lang",
+    async (entry) => {
+      const { lang, choice } = entry;
+      const write = vi.fn().mockRejectedValueOnce(entry.error).mockResolvedValueOnce({ ok: true });
+      const { row, button, api } = await openCoordinationResponse(lang, entry, write, choice);
+      await waitForOperable(button);
+      const initialReads = api.load.mock.calls.length;
+
+      fireEvent.click(button);
+
+      const message = translate(lang, "rpcError.notPermitted");
+      const failure = await within(row).findByRole("alert");
+      expect(failure).toHaveTextContent(message);
+      expect(failure.previousElementSibling).toContainElement(button);
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(write).toHaveBeenCalledExactlyOnceWith(expect.anything(), ...entry.payloads[choice]);
+      expect(api.load).toHaveBeenCalledTimes(initialReads);
+
+      if (entry.method === "respondParticipant") {
+        api.loadDirectoryExtensions.mockResolvedValue(readyExtensions({ invitations: [] }));
+      }
+      await submitWhenReady(button);
+      const success = translate(lang, `coordination.${entry.successes[choice]}`);
+      const receipt = await within(row).findByText(success);
+      expect(receipt.closest('[aria-live="polite"]')).toBeInTheDocument();
+      expect(screen.getAllByText(success)).toHaveLength(1);
+      if (entry.method === "respondParticipant") {
+        await waitFor(() => expect(api.loadDirectoryExtensions).toHaveBeenCalledTimes(2));
+        expect(row).toBeInTheDocument();
+        expect(row).toContainElement(receipt);
+        expect(button).not.toBeInTheDocument();
+      }
+      expect(within(row).queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the resource receipt on the row after accepting a shared document", async () => {
+    const resource = { ...incomingResource, kind: "share", status: "available" };
+    const entry = { ...responseCases.find(({ method }) => method === "respondResource"), resource };
+    const pending = Promise.withResolvers();
+    const write = vi.fn().mockReturnValue(pending.promise);
+    const { row, button, api } = await openCoordinationResponse("en", entry, write);
+    await submitWhenReady(button);
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.anything(), ...entry.payloads[0]);
+
+    api.load.mockResolvedValue({ ...snapshot, resources: [{ ...resource, status: "accepted" }] });
+    await act(async () => { pending.resolve({ status: "accepted" }); });
+
+    expect(button).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: translate("en", "coordination.panel.openSharedDocument") })).toBeEnabled();
+    const success = translate("en", "coordination.noticeResourceAccepted");
+    expect(within(row).getByText(success).closest('[aria-live="polite"]')).toBeInTheDocument();
+    expect(screen.getAllByText(success)).toHaveLength(1);
+  });
+
+  it("uses the desk notice once when a resource response succeeds after leaving Network", async () => {
+    const entry = responseCases.find(({ method }) => method === "respondResource");
+    const pending = Promise.withResolvers();
+    const { row, button } = await openCoordinationResponse("en", entry, vi.fn().mockReturnValue(pending.promise));
+    await submitWhenReady(button);
+    fireEvent.click(screen.getByRole("tab", { name: "Missions" }));
+    expect(row).not.toBeInTheDocument();
+
+    await act(async () => { pending.resolve({ status: "accepted" }); });
+    const notices = screen.getAllByText(translate("en", "coordination.noticeResourceAccepted"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass("coord-notice");
+  });
+
+  it("keeps the vote receipt on the decision when the vote closes it", async () => {
+    const entry = responseCases.find(({ method }) => method === "voteCoalitionDecision");
+    const pending = Promise.withResolvers();
+    const write = vi.fn().mockReturnValue(pending.promise);
+    const { row, button, api } = await openCoordinationResponse("en", entry, write);
+    await submitWhenReady(button);
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.anything(), ...entry.payloads[0]);
+
+    api.load.mockResolvedValue({
+      ...snapshot, coalitionDecisions: [{ ...coalitionDecision, status: "approved", approvals: 2 }],
+    });
+    await act(async () => { pending.resolve({ status: "approved" }); });
+
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+    expect(row).toHaveTextContent("Approved");
+    const success = translate("en", "coordination.noticeCoalitionVoteSaved");
+    expect(within(row).getByText(success).closest('[aria-live="polite"]')).toBeInTheDocument();
+    expect(screen.getAllByText(success)).toHaveLength(1);
+  });
+
+  it("uses the desk notice once when the vote succeeds after leaving Coalitions", async () => {
+    const entry = responseCases.find(({ method }) => method === "voteCoalitionDecision");
+    const pending = Promise.withResolvers();
+    const write = vi.fn().mockReturnValue(pending.promise);
+    const { row, button } = await openCoordinationResponse("en", entry, write);
+    await submitWhenReady(button);
+    fireEvent.click(screen.getByRole("tab", { name: "Missions" }));
+    expect(row).not.toBeInTheDocument();
+
+    await act(async () => { pending.resolve({ status: "open" }); });
+    const notices = screen.getAllByText(translate("en", "coordination.noticeCoalitionVoteSaved"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass("coord-notice");
+  });
+
+  it.each(["en", "es"])("names an unavailable coalition invitation beside its actions in %s", async (lang) => {
+    const entry = responseCases.find(({ method }) => method === "respondParticipant");
+    const write = vi.fn().mockRejectedValue({ code: "22023", message: "coordination invitation unavailable" });
+    const { row, button } = await openCoordinationResponse(lang, entry, write);
+    await submitWhenReady(button);
+
+    const message = translate(lang, "coordination.noticeRecordUnavailable");
+    expect(await within(row).findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getAllByText(message)).toHaveLength(1);
+  });
+
+  it("uses the desk notice once when an invitation reply succeeds after leaving Coalitions", async () => {
+    const entry = responseCases.find(({ method }) => method === "respondParticipant");
+    const pending = Promise.withResolvers();
+    const { row, button, api } = await openCoordinationResponse("en", entry, vi.fn().mockReturnValue(pending.promise));
+    await submitWhenReady(button);
+    fireEvent.click(screen.getByRole("tab", { name: "Missions" }));
+    expect(row).not.toBeInTheDocument();
+    api.loadDirectoryExtensions.mockResolvedValue(readyExtensions({ invitations: [] }));
+
+    await act(async () => { pending.resolve({ status: "active" }); });
+    const notices = screen.getAllByText(translate("en", "coordination.noticeInvitationAccepted"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass("coord-notice");
+  });
+
+  it.each(responseCases)("uses the desk notice once when $method is refused after leaving the tab", async (entry) => {
+    const pending = Promise.withResolvers();
+    const write = vi.fn().mockReturnValue(pending.promise);
+    const { row, button } = await openCoordinationResponse("en", entry, write);
+    await submitWhenReady(button);
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.anything(), ...entry.payloads[0]);
+    fireEvent.click(screen.getByRole("tab", { name: "Missions" }));
+    expect(row).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: translate("en", `coordination.tab.${entry.tab}`) }));
+    const reopenedRow = (await screen.findByText(entry.title, { exact: true })).closest("article");
+
+    await act(async () => { pending.reject(entry.error); });
+
+    const messages = screen.getAllByText(translate("en", "rpcError.notPermitted"));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toHaveClass("coord-notice");
+    expect(within(reopenedRow).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  const profileRefusals = [
+    { state: "missing", error: { code: "42501", message: "internal policy denial" }, refusal: (lang) => translate(lang, "rpcError.notPermitted") },
+    {
+      state: "ready",
+      error: { code: "23000", message: "chapter profile changed since load" },
+      refusal: (lang) => lang === "es"
+        ? "El perfil de la campaña cambió desde que lo abriste. Copia tus cambios, vuelve a cargar la página e inténtalo de nuevo."
+        : "The campaign profile changed after you opened it. Copy your edits, reload the page, and try again.",
+    },
+    {
+      state: "ready",
+      error: { code: "22023", message: "chapter profile unavailable" },
+      refusal: (lang) => lang === "es"
+        ? "El perfil de la campaña no está disponible. Vuelve a cargar la página y revisa la campaña antes de intentarlo de nuevo."
+        : "The campaign profile is unavailable. Reload the page and check the campaign before trying again.",
+    },
+  ];
+  it.each(["en", "es"].flatMap((lang) => profileRefusals.map((entry) => ({ ...entry, lang }))))(
+    "shows refusal $error.code beside chapter profile Save in $lang",
+    async ({ lang, state, error, refusal }) => {
+      const t = (key) => translate(lang, "coordination." + key);
+      const initialStamp = "2026-11-24T15:00:00Z";
+      const profile = {
+        titleEn: "Harborview", titleEs: "Harborview",
+        bodyEn: "English profile", bodyEs: "Perfil en español",
+        published: true, updatedAt: initialStamp,
+      };
+      const micrositeEditor = { state, chapterCode: "wor", profile: state === "ready" ? profile : null };
+      const load = vi.fn(async () => ({ ...model, micrositeEditor }));
+      const saveChapterProfile = vi.fn()
+        .mockRejectedValueOnce(error)
+        .mockImplementationOnce(async () => {
+          load.mockResolvedValue({
+            ...model,
+            micrositeEditor: {
+              ...micrositeEditor, state: "ready",
+              profile: { ...profile, titleEn: "Updated campaign", updatedAt: "2026-11-25T15:00:00Z" },
+            },
+          });
+          return { ok: true };
+        });
+      render(<LanguageProvider lang={lang}><OrganizationCoordinationView actor={chapterStaff} api={{ load, saveChapterProfile }} /></LanguageProvider>);
+      fireEvent.click(await screen.findByRole("tab", { name: t("tab.chapter") }));
+      if (state === "ready") fireEvent.click(screen.getByText(t("panel.editChapterProfile")));
+      const button = screen.getByRole("button", { name: t("panel.saveChapterProfile") });
+      await waitForMountReload(load, button);
+      const form = button.closest("form");
+      const title = within(form).getByLabelText(t("panel.englishTitle"));
+      fireEvent.change(title, { target: { value: "Updated campaign" } });
+      if (state === "missing") {
+        for (const [key, value] of [["spanishTitle", profile.titleEs], ["englishSummary", profile.bodyEn], ["spanishSummary", profile.bodyEs]]) {
+          fireEvent.change(within(form).getByLabelText(t("panel." + key)), { target: { value } });
+        }
+        fireEvent.click(within(form).getByLabelText(t("panel.publishChapterProfile")));
+      }
+      await submitWhenReady(button);
+
+      const message = refusal(lang);
+      expect(await within(form).findByRole("status")).toHaveTextContent(message);
+      expect(button.nextElementSibling).toHaveTextContent(message);
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(screen.queryByText(error.message, { exact: true })).not.toBeInTheDocument();
+      expect(title).toHaveValue("Updated campaign");
+      expect(saveChapterProfile).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+        chapterCode: "wor", titleEn: "Updated campaign", published: true,
+        expectedUpdatedAt: state === "ready" ? initialStamp : null,
+        expectedMissing: state === "missing",
+      }));
+
+      await submitWhenReady(button);
+      await waitFor(() => expect(form).not.toBeInTheDocument());
+      expect(saveChapterProfile).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(t("noticeChapterProfileSaved"))).toBeInTheDocument();
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
     },
   );
 
@@ -170,6 +1178,25 @@ describe("coordination form feedback (#9466)", () => {
     expect(button).not.toHaveAttribute("aria-disabled", "true");
   });
 
+  it("explains a refused coverage window beside Create and keeps the typed window", async () => {
+    const api = {
+      load: async () => model,
+      create: async () => { throw { code: "23514", message: "coverage schedule window unavailable" }; },
+    };
+    render(<OrganizationCoordinationView actor={chapterStaff} api={api} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Campaign" }));
+    const form = within(screen.getByRole("button", { name: "Create", exact: true }).closest("form"));
+    for (const [label, value] of [
+      ["Workflow", "coverage_schedule"], ["Title", "Tuesday coverage"], ["Campaign ID", "wor-2"],
+      ["Committee member ID", "member-1"], ["Day (0–6)", "2"], ["Start time", "10:00"], ["End time", "18:00"],
+    ]) fireEvent.change(form.getByLabelText(label), { target: { value } });
+    await submitWhenReady(form.getByRole("button", { name: "Create" }));
+    expect(await form.findByText("Check that the start and end times form a valid window and that the time zone is valid.")).toBeVisible();
+    expect(form.getByLabelText("Campaign ID")).toHaveValue("wor-2");
+    expect(form.getByLabelText("Start time")).toHaveValue("10:00");
+    expect(form.getByLabelText("End time")).toHaveValue("18:00");
+  });
+
 
   it("keeps the messages on screen when loading older messages fails", async () => {
     const api = {
@@ -182,7 +1209,7 @@ describe("coordination form feedback (#9466)", () => {
     };
     render(<OrganizationCoordinationView actor={staff} api={api} />);
     fireEvent.click(await screen.findByRole("tab", { name: "Network" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Load older messages" }));
+    await submitWhenReady(await screen.findByRole("button", { name: "Load older messages" }));
     expect(await screen.findByText("Older partner messages could not be loaded.")).toBeVisible();
     expect(screen.getByText("Current partner update")).toBeVisible();
     expect(screen.getByRole("button", { name: "Load older messages" })).toBeEnabled();
@@ -500,7 +1527,7 @@ describe("MI1 organization coordination web boundary", () => {
       ["voteCoalitionDecision", [staff, { decisionId: "decision-1", vote: "approve", comment: "Ready" }], "vote_organization_coalition_decision"],
       ["reviewMergeMatch", [staff, { planId: "plan-1", sourceUserId: "member-1", targetUserId: "member-2", decision: "approved" }], "review_organization_merge_match"],
       ["executeMerge", [staff, { planId: "plan-1", sourceOrganizationId: "org-1", targetOrganizationId: "org-2" }], "execute_organization_merge_plan"],
-      ["saveChapterProfile", [staff, { chapterCode: "wor", titleEn: "Worcester", titleEs: "Worcester", bodyEn: "English profile", bodyEs: "Perfil español", published: true }], "upsert_public_chapter_profile"],
+      ["saveChapterProfile", [staff, { chapterCode: "wor", titleEn: "Harborview", titleEs: "Harborview", bodyEn: "English profile", bodyEs: "Perfil español", published: true }], "upsert_public_chapter_profile"],
       ["saveMicrositeSection", [staff, { chapterCode: "wor", slug: "help", titleEn: "Help", titleEs: "Ayuda", bodyEn: "English", bodyEs: "Español", sortOrder: 2, published: true }], "upsert_public_chapter_microsite_section"],
       ["saveMicrositePage", [staff, { chapterCode: "wor", sectionSlug: "help", slug: "hours", titleEn: "Hours", titleEs: "Horario", bodyEn: "English", bodyEs: "Español", sortOrder: 3, published: true }], "upsert_public_chapter_microsite_page"],
       ["attachPublicPageDocument", [staff, { chapterCode: "wor", sectionSlug: "help", pageSlug: "hours", documentId: "document-1", label: "Guide" }], "attach_public_chapter_page_document"],
@@ -595,7 +1622,7 @@ describe("MI1 organization coordination web boundary", () => {
     for (const [name, args] of rpc.mock.calls) expect(classifyRpc(name, args), name).toBe("read");
     // And the deferred one is still the request the runner refuses, which is why
     // it may never be reached by a mount.
-    expect(MI1_COORDINATION_DATABASE_DEPENDENCIES.explicitRpcs).toEqual([COORDINATION_RPCS.extensions]);
+    expect(MI1_COORDINATION_DATABASE_DEPENDENCIES.explicitRpcs).toEqual([COORDINATION_RPCS.extensions, COORDINATION_RPCS.searchMembers]);
     expect(classifyRpc(COORDINATION_RPCS.extensions, {})).toBe("block");
   });
 
@@ -637,7 +1664,7 @@ describe("MI1 organization coordination web boundary", () => {
       expect(container.querySelector(".coord-desk")).toContainElement(control);
       expect(control.closest("[data-coordination-extensions='idle']")).toBeTruthy();
       expect(container.querySelectorAll(".coord-state, .coord-state-copy:not(.coord-desk .coord-state-copy)")).toHaveLength(0);
-      expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Coordination"]);
+      expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Coordination and network"]);
       expect(screen.getAllByRole("tab")).toHaveLength(visibleCoordinationTabs(staff).length);
       // It is the idle state, never the "nobody opted in" empty state.
       expect(screen.queryByText(/opted into directory visibility/)).not.toBeInTheDocument();
@@ -671,11 +1698,11 @@ describe("MI1 organization coordination web boundary", () => {
       selectedHat: "coordinator", organizationRoles: ["coordinator"], mfaSatisfied: true,
     }} client={{ rpc }} />);
     const showDirectory = await screen.findByRole("button", { name: "Show partner directory and activity" });
-    expect(screen.getByRole("heading", { level: 1, name: "Coordination" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Coordination and network" })).toBeVisible();
     expect(extensionCalls()).toBe(0);
     for (const { name, args } of calls) expect(classifyRpc(name, args), name).toBe("read");
 
-    fireEvent.click(showDirectory);
+    await submitWhenReady(showDirectory);
     await waitFor(() => expect(screen.getByRole("heading", { name: "Mission badges" })).toBeVisible());
     expect(extensionCalls()).toBe(1);
 
@@ -703,11 +1730,10 @@ describe("MI1 organization coordination web boundary", () => {
       return { data: [], error: null };
     });
     render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
-    expect(screen.getByRole("heading", { level: 1, name: "Coordination" })).toBeVisible();
-    await waitFor(() => expect(screen.getByRole("button", { name: SHOW_DIRECTORY })).not.toHaveAttribute("aria-disabled"));
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    expect(screen.getByRole("heading", { level: 1, name: "Coordination and network" })).toBeVisible();
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(screen.getByText(/temporarily unavailable\. Nothing was recorded/)).toBeVisible());
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    await submitWhenReady(screen.getByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.extensions)).toHaveLength(2));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
@@ -728,8 +1754,7 @@ describe("MI1 organization coordination web boundary", () => {
     });
     const extensionCalls = () => rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.extensions).length;
     const { container } = render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: SHOW_DIRECTORY })).not.toHaveAttribute("aria-disabled"));
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(screen.getByText("We could not confirm the result; reload the page to try again.")).toBeVisible());
     expect(screen.getByRole("heading", { level: 3, name: "Partner directory result not confirmed" })).toBeVisible();
     // No control to press, and nothing can re-issue it programmatically either:
@@ -792,7 +1817,7 @@ describe("MI1 organization coordination web boundary", () => {
       expect(within(panel).getByRole("heading", { level: 3 }), surface.state).toHaveTextContent(surface.title);
       expect(within(panel).getByText(surface.body), surface.state).toBeVisible();
       // The idle invitation may never stand in for a failure.
-      expect(within(panel).queryByText(/load when you ask for them/), surface.state).not.toBeInTheDocument();
+      expect(within(panel).queryByText(/Union Ground records that it showed you/), surface.state).not.toBeInTheDocument();
       expect(Boolean(within(panel).queryByRole("button", { name: SHOW_DIRECTORY })), surface.state).toBe(surface.retry);
       // Still a body panel inside the desk, never a refused whole-page surface.
       expect(container.querySelectorAll(".coord-state, .coord-state-copy"), surface.state).toHaveLength(0);
@@ -1107,11 +2132,12 @@ describe("MI1 organization coordination web boundary", () => {
     await waitFor(() => expect(countOf(COORDINATION_RPCS.snapshot)).toBeGreaterThan(loadsBeforeAnswer));
     await act(async () => {});
 
-    // For the whole org-2 round trip there is no desk and no org-1 record — only
-    // the loading card, exactly as before this repair.
-    expect(container.querySelector(".coord-desk")).toBeNull();
+    // For the whole org-2 round trip there is no desk content and no org-1
+    // record: only the loading wait. #12799 keeps the desk's header and frame
+    // in place during that wait, so the check is on the tabs and records.
+    expect(container.querySelector(".coord-tabs")).toBeNull();
     expect(screen.queryByText("Org one mission")).not.toBeInTheDocument();
-    expect(container.querySelector(".coord-state")).toHaveTextContent("Loading organization coordination");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading organization coordination");
 
     await act(async () => {
       releaseSecondSnapshot({ data: snapshotFor("org-2", "Org two mission"), error: null });
@@ -1165,7 +2191,7 @@ describe("MI1 organization coordination web boundary", () => {
         window.history[options.replace ? "replaceState" : "pushState"]({}, "", path);
         setLocation(window.location.href);
       }}>
-        <OrganizationCoordinationView actor={VIEW_ACTOR} client={client} loadDeadlineMs={200} />
+        <OrganizationCoordinationView actor={VIEW_ACTOR} client={client} loadDeadlineMs={1_500} />
       </WorkspacePages>;
     }
     const expectReadyRoutedDesk = (container) => {
@@ -1216,7 +2242,8 @@ describe("MI1 organization coordination web boundary", () => {
       // its tabs and its links stay, marked stale with a retry.
       snapshotMode = "hang";
       fireEvent.click(screen.getByRole("button", { name: "Load the staff additions again" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Refresh the desk" })).toBeVisible());
+      // Longer than loadDeadlineMs above, also where waitFor gives up after 1 s (no CI).
+      await waitFor(() => expect(screen.getByRole("button", { name: "Refresh the desk" })).toBeVisible(), { timeout: 6_000 });
       expect(screen.getByText(/could not be refreshed just now/)).toBeVisible();
       expect(countOf(COORDINATION_RPCS.snapshot)).toBe(3);
       expectReadyRoutedDesk(container);
@@ -1574,7 +2601,7 @@ describe("MI1 organization coordination web boundary", () => {
 
   it("speaks every deferred-projection outcome in Spanish", () => {
     for (const [state, text] of [
-      ["idle", /se cargan cuando tú lo solicitas/],
+      ["idle", /En el directorio puedes ver organizaciones aliadas/],
       ["loading", /Cargando el directorio de organizaciones aliadas/],
       ["error", /No pudimos confirmar el resultado/],
       ["unavailable", /no están disponibles temporalmente/],
@@ -1608,14 +2635,13 @@ describe("MI1 organization coordination web boundary", () => {
       return { data: [], error: null };
     });
     render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: SHOW_DIRECTORY })).toBeVisible());
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Complete two-step sign-in" })).toBeVisible());
     // A refusal the same request would earn again: no retry control, and the
     // latch in the wiring stays closed, so nothing writes a second audit row.
     expect(screen.queryByRole("button", { name: SHOW_DIRECTORY })).not.toBeInTheDocument();
     expect(rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.extensions)).toHaveLength(1);
-    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Coordination"]);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Coordination and network"]);
   });
 
   it("scopes the one-request latch to the organization and user, not the actor object", () => {
@@ -1685,9 +2711,8 @@ describe("MI1 organization coordination web boundary", () => {
     // Session scope lands. The control becomes pressable in place, and one press
     // issues exactly one call.
     await act(async () => { resolveMemberships(membershipsFor("org-1")); });
-    await waitFor(() => expect(screen.getByRole("button", { name: SHOW_DIRECTORY })).not.toHaveAttribute("aria-disabled"));
-    expect(screen.getByText(/load when you ask for them/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    expect(screen.getByText(/Use the directory to find partner organizations/)).toBeVisible();
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Mission badges" })).toBeVisible());
     expect(countOf(COORDINATION_RPCS.extensions)).toBe(1);
 
@@ -1754,12 +2779,8 @@ describe("MI1 organization coordination web boundary", () => {
     const countOf = (name) => calls.filter((call) => call === name).length;
     const deskFor = (org) => <OrganizationCoordinationView actor={{ ...VIEW_ACTOR, organizationId: org }} client={client} />;
     const idlePanel = () => container.querySelector("[data-coordination-extensions='idle']");
-    // Pressable only once discovery has confirmed the organization; aria-disabled
-    // dropping is that confirmation landing.
-    const activatable = () => waitFor(() => expect(screen.getByRole("button", { name: SHOW_DIRECTORY })).not.toHaveAttribute("aria-disabled"));
     const { container, rerender } = render(deskFor("org-1"));
-    await activatable();
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(countOf(COORDINATION_RPCS.extensions)).toBe(1));
 
     // Phase 1 — the loose window. The operator switches organizations while that
@@ -1767,7 +2788,7 @@ describe("MI1 organization coordination web boundary", () => {
     // adapter is untouched: only the scope moved.
     organizationId = "org-2";
     rerender(deskFor("org-2"));
-    await activatable();
+    await waitForOperable(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(idlePanel()).toBeTruthy());
 
     await act(async () => {
@@ -1788,8 +2809,7 @@ describe("MI1 organization coordination web boundary", () => {
     // to org-3 and org-2's answer are put in the same turn: the org-3 render is
     // committed and the held RPC is released on the very next statement, so the
     // response resolves in the microtask immediately behind that commit.
-    await activatable();
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(countOf(COORDINATION_RPCS.extensions)).toBe(2));
     organizationId = "org-3";
     // flushSync commits the org-3 render immediately but leaves its passive effects
@@ -1807,8 +2827,7 @@ describe("MI1 organization coordination web boundary", () => {
     expect(countOf(COORDINATION_RPCS.extensions)).toBe(2);
 
     // org-3's own press is honoured and is the only one the latch now holds.
-    await activatable();
-    fireEvent.click(screen.getByRole("button", { name: SHOW_DIRECTORY }));
+    await submitWhenReady(await screen.findByRole("button", { name: SHOW_DIRECTORY }));
     await waitFor(() => expect(countOf(COORDINATION_RPCS.extensions)).toBe(3));
   });
 
@@ -2155,7 +3174,7 @@ describe("MI1 organization coordination web boundary", () => {
       render(<MemberDesk />);
       await waitFor(() => expect(window.location.pathname).toBe("/m/network"));
       expect(window.location.search).toBe("?demo=1");
-      expect(screen.getByText("Worker view")).toBeVisible();
+      expect(screen.getByText(/· Worker view$/)).toBeVisible();
       expect(screen.getByRole("tab", { name: "Network" })).toHaveAttribute("aria-selected", "true");
       expect(screen.queryByRole("tab", { name: "Coalitions" })).not.toBeInTheDocument();
     } finally { window.history.replaceState({}, "", priorUrl); }
@@ -2176,7 +3195,7 @@ describe("MI1 organization coordination web boundary", () => {
   it("exposes all explicit loading, recovery, security, and empty states", () => {
     const onRetry = vi.fn();
     const { rerender } = render(<OrganizationCoordinationDesk actor={staff} model={null} status="loading" />);
-    const heading = screen.getByRole("heading", { level: 1, name: "Coordination" });
+    const heading = screen.getByRole("heading", { level: 1, name: "Coordination and network" });
     const expectPageHeading = () => expect(screen.getAllByRole("heading", { level: 1 })).toEqual([heading]);
     expectPageHeading();
     expect(screen.getByRole("status")).toHaveTextContent("Loading organization coordination");
@@ -2210,22 +3229,43 @@ describe("MI1 organization coordination web boundary", () => {
     // verification line is "rendering the desk in Spanish shows no English
     // chrome literals", so each assertion below has an absence twin.
     const { rerender, unmount } = render(<LanguageProvider lang="es"><OrganizationCoordinationDesk actor={staff} model={null} status="loading" /></LanguageProvider>);
-    const heading = screen.getByRole("heading", { level: 1, name: "Coordinación" });
+    const heading = screen.getByRole("heading", { level: 1, name: "Coordinación y red" });
     expect(screen.getByRole("status")).toHaveTextContent("Cargando la coordinación de la organización");
     rerender(<LanguageProvider lang="es"><OrganizationCoordinationDesk actor={staff} model={snapshot} status="ready" /></LanguageProvider>);
-    expect(screen.getByText("Coordina el trabajo colectivo")).toBeVisible();
-    expect(screen.getByRole("heading", { level: 1, name: "Coordinación" })).toBe(heading);
+    expect(screen.getByText(/Coordina el trabajo colectivo/)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Coordinación y red" })).toBe(heading);
     expect(screen.getByText(/Las misiones, el trabajo con organizaciones aliadas/)).toBeVisible();
-    expect(screen.getByText("Controles del personal")).toBeVisible();
-    expect(screen.queryByText("Organization network")).not.toBeInTheDocument();
+    // #12945 (U05-R2-5): the scope is part of the eyebrow line, not a pill.
+    expect(screen.getByText("Coordina el trabajo colectivo · Controles del personal")).toBeVisible();
+    expect(document.querySelector(".coord-scope")).toBeNull();
+    expect(screen.queryByText("Coordination and network")).not.toBeInTheDocument();
     expect(screen.queryByText("Coordinate collective work")).not.toBeInTheDocument();
     expect(screen.queryByText(/share one authorized history/)).not.toBeInTheDocument();
     expect(screen.queryByText("Staff controls")).not.toBeInTheDocument();
     unmount();
     render(<LanguageProvider lang="es"><OrganizationCoordinationDesk actor={member} model={snapshot} status="ready" /></LanguageProvider>);
-    expect(screen.getByRole("heading", { level: 1, name: "Red de la organización" })).toBeVisible();
-    expect(screen.getByText("Vista de trabajador")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Coordinación y red" })).toBeVisible();
+    expect(screen.getByText(/· Vista de trabajador$/)).toBeVisible();
     expect(screen.queryByText("Worker view")).not.toBeInTheDocument();
+  });
+
+  // #12945 (U01-R2-39): an override card names its window, and overrides read
+  // in the order they apply.
+  it("shows each coverage override's window and lists overrides earliest first", () => {
+    const records = [
+      { id: "override-late", kind: "coverage_override", title: "Late cover", status: "active", visibility: "staff",
+        config: { startsAt: "2026-12-19T14:00:00Z", endsAt: "2026-12-19T22:00:00Z" } },
+      { id: "override-soon", kind: "coverage_override", title: "Soon cover", status: "active", visibility: "staff",
+        config: { startsAt: "2026-12-12T14:00:00Z", endsAt: "2026-12-12T22:00:00Z" } },
+    ];
+    const model = { ...snapshot, records, directory: [], resources: [], micrositeEditor: { state: "missing" } };
+    render(<OrganizationCoordinationDesk actor={chapterStaff} model={model} status="ready" />);
+    fireEvent.click(screen.getByRole("tab", { name: "Campaign" }));
+    const titles = within(screen.getByRole("tabpanel")).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    expect(titles.indexOf("Soon cover")).toBeLessThan(titles.indexOf("Late cover"));
+    const windows = [...document.querySelectorAll(".coord-card__window")].map((line) => line.textContent);
+    expect(windows).toHaveLength(2);
+    expect(windows[0]).toMatch(/^Dec 12, 2026, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5} – Dec 12, 2026, \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,5}$/);
   });
 
   it("keeps the desk header out of hard-coded English", () => {
@@ -2238,7 +3278,7 @@ describe("MI1 organization coordination web boundary", () => {
       .replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
     for (const literal of [
       "Loading organization coordination",
-      "Organization network",
+      "Coordination and network",
       "Coordinate collective work",
       "share one authorized history",
       "Staff controls",
@@ -2255,7 +3295,7 @@ describe("MI1 organization coordination web boundary", () => {
   // read here.
   describe("the desk body in Spanish", () => {
     const FORBIDDEN = [
-      /\bMissions\b/, /\bNetwork\b/, /\bChapter\b/, /\bJoin\b/, /\bActivate\b/, /\bComplete\b/,
+      /\bMissions\b/, /\bNetwork\b/, /\bCampaign\b/, /\bJoin\b/, /\bActivate\b/, /\bComplete\b/,
       /Nothing in Missions yet/, /\brecords\b/, /Load older work/, /Coordination areas/, /Try again/,
       /Create backed coordination work/, /Send a participant message/, /Record outreach/, /leaderboard/,
     ];
@@ -2278,6 +3318,9 @@ describe("MI1 organization coordination web boundary", () => {
       render(<LanguageProvider lang="es"><OrganizationCoordinationDesk actor={chapterStaff} model={esModel} status="ready" onLoadMore={vi.fn()} onOutreach={vi.fn(async () => true)} onMessage={vi.fn(async () => true)} /></LanguageProvider>);
       expect(screen.getByRole("tablist", { name: "Áreas de coordinación" })).toBeVisible();
       expect(screen.getByRole("complementary", { name: "Crear trabajo de coordinación" })).toBeVisible();
+      // The creator is the side column that stays in view.
+      expect(screen.getByRole("complementary", { name: "Crear trabajo de coordinación" })).toHaveClass("sticky-side-column");
+      expect(screen.getByRole("complementary", { name: "Crear trabajo de coordinación" }).parentElement).toHaveAttribute("data-sticky-side-layout");
       expect(screen.getByText("2 registros")).toBeVisible();
       expect(screen.getByRole("button", { name: "Unirme" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Cargar trabajo anterior" })).toBeVisible();
@@ -2286,7 +3329,7 @@ describe("MI1 organization coordination web boundary", () => {
       expect(screen.queryByRole("columnheader", { name: "Participante" })).toBeNull();
       expect(screen.queryByText("Miembro A13F")).not.toBeInTheDocument();
       expect(screen.getByText("Misión", { selector: ".coord-badge" })).toBeVisible();
-      expect(screen.getByText("activo", { selector: ".coord-status" })).toBeVisible();
+      expect(screen.getByText("Activo", { selector: ".coord-status" })).toBeVisible();
       for (const [tab, check] of [
         ["Misiones", () => expect(screen.getByRole("button", { name: "Activar" })).toBeVisible()],
         ["Red", () => {
@@ -2297,7 +3340,7 @@ describe("MI1 organization coordination web boundary", () => {
         ["Campaña", () => expect(screen.getByRole("button", { name: "Publicar" })).toBeVisible()],
         ["Movilizar", () => {
           expect(screen.getByRole("heading", { name: "Registrar contacto" })).toBeVisible();
-          expect(screen.getByRole("option", { name: "seguimiento" })).toBeInTheDocument();
+          expect(screen.getByRole("option", { name: "Seguimiento" })).toBeInTheDocument();
         }],
         ["Coaliciones", () => expect(screen.getByRole("heading", { name: "Todavía no hay contenido en Coaliciones", level: 2 })).toBeVisible()],
       ]) {
@@ -2339,12 +3382,12 @@ describe("MI1 organization coordination web boundary", () => {
       expect(screen.getByText("2 records")).toBeVisible();
       expect(screen.queryByRole("heading", { name: "Misión compartida leaderboard" })).toBeNull();
       expect(screen.getByText("Mission", { selector: ".coord-badge" })).toBeVisible();
-      expect(screen.getByText("active", { selector: ".coord-status" })).toBeVisible();
+      expect(screen.getByText("Active", { selector: ".coord-status" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Load older work" })).toBeVisible();
       fireEvent.click(screen.getByRole("tab", { name: "Coalitions" }));
       expect(screen.getByRole("heading", { name: "Nothing in Coalitions yet", level: 2 })).toBeVisible();
       fireEvent.click(screen.getByRole("tab", { name: "Mobilize" }));
-      expect(screen.getByRole("option", { name: "follow up" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Follow up" })).toBeInTheDocument();
     });
 
     // BUG-UG-WEB-COORDINATION-STATUS-PILLS-OVERFLOW-CARDS-20261002:
@@ -2411,7 +3454,7 @@ describe("MI1 organization coordination web boundary", () => {
       micrositeEditor: {
         state: "ready",
         chapterCode: "wor",
-        profile: { titleEn: "Worcester", titleEs: "Worcester", bodyEn: "Hi", bodyEs: "Hola", published: false, updatedAt: "2026-08-01T12:00:00Z" },
+        profile: { titleEn: "Harborview", titleEs: "Harborview", bodyEn: "Hi", bodyEs: "Hola", published: false, updatedAt: "2026-08-01T12:00:00Z" },
         sections: [{ slug: "news", titleEn: "News" }],
         pages: [{ sectionSlug: "news", slug: "update", titleEn: "Update" }],
       },
@@ -2425,27 +3468,74 @@ describe("MI1 organization coordination web boundary", () => {
       mergeJobs: [{ id: "job-1", status: "done", approvedMatchCount: 3 }],
       mobilizationProgress: [{ campaignId: "mob-1", title: "Marcha", reached: 5, committed: 3, attended: 2 }],
     });
-    const renderTab = (tab, lang) => render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+    const renderTab = (tab, lang, model = panelModel, extensions = panelExtensions) => render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
       tab={tab}
       actor={admin}
-      model={panelModel}
-      extensions={panelExtensions}
+      model={model}
+      extensions={extensions}
       busy={false}
       pagingMessages={false}
       onShowDirectoryExtensions={() => {}}
       actions={{ onLoadMoreMessages: vi.fn(), onRecommendCoverage: vi.fn(async () => ({ state: "none" })) }}
     /></LanguageProvider>);
+
+    // #12775 (U05-R2-11, U05-R2-14): the optional threshold showed a grey
+    // "Majority" placeholder that read as a fixed value in a disabled box.
+    it.each([
+      ["en", "Approval threshold", "Leave blank for a majority."],
+      ["es", "Umbral de aprobación", "Déjalo en blanco para usar la mayoría."],
+    ])("says what a blank approval threshold means instead of a value-like placeholder (%s)", (lang, label, hint) => {
+      renderTab("coalitions", lang, panelModel);
+      const field = screen.getByLabelText(label, { selector: "input" });
+      expect(field).not.toHaveAttribute("placeholder");
+      expect(field).toBeEnabled();
+      expect(field).toHaveAccessibleDescription(hint);
+    });
+
+    it.each([
+      ["en", ["Open", "Approved", "Rejected", "Withdrawn", "Status unavailable"], ["Authorize work", "Pause work", "Complete work", "Authorize work", "Activity"], "1/2 approvals"],
+      ["es", ["Abierta", "Aprobada", "Rechazada", "Retirada", "Estado no disponible"], ["Autorizar el trabajo", "Pausar el trabajo", "Completar el trabajo", "Autorizar el trabajo", "Actividad"], "1/2 aprobaciones"],
+    ])("translates coalition decision status and action in %s", (lang, statuses, actions, approvals) => {
+      const verbs = ["authorize_work", "pause_work", "complete_work", "authorize_work", "legacy_action"];
+      const coalitionDecisions = ["open", "approved", "rejected", "withdrawn", "legacy_status"].map((status, i) => ({
+        id: `decision-${i}`, title: `Decision fixture ${i}`, status, action: verbs[i], approvals: 1, requiredApprovals: 2,
+      }));
+      renderTab("coalitions", lang, { ...panelModel, coalitionDecisions });
+      for (const [i, decision] of coalitionDecisions.entries()) {
+        const row = within(screen.getByText(decision.title).closest("article"));
+        // Record 12826 (U05-R2-9): the decision's status is a toned chip before its approvals.
+        expect(row.getByText(statuses[i], { selector: ".sg-chip" })).toHaveClass(["sg-chip--info", "sg-chip--ok", "sg-chip--neutral", "sg-chip--neutral", "sg-chip--neutral"][i]);
+        expect(row.getByText(statuses[i], { selector: ".sg-chip" }).parentElement).toHaveTextContent(`${statuses[i]} ${approvals} · ${actions[i]}`);
+        expect(row.queryAllByRole("button")).toHaveLength(i === 0 ? 2 : 0);
+      }
+    });
+
+    it("localizes every merge-job status in Spanish", () => {
+      renderTab("operations", "es", {
+        ...panelModel,
+        records: [{ id: "plan-1", kind: "merger_plan", title: "Plan", status: "active", organizationId: "org-2", partnerOrganizationId: "org-1" }],
+      }, readyExtensions({ mergeJobs: [
+        { id: "job-1", status: "queued", approvedMatchCount: 3 },
+        { id: "job-2", status: "running", approvedMatchCount: 4 },
+        { id: "job-3", status: "completed", approvedMatchCount: 5 },
+        { id: "job-4", status: "failed", approvedMatchCount: 0 },
+      ] }));
+      const panel = screen.getByRole("heading", { name: "Trabajos de correspondencia" }).closest("section");
+      for (const label of ["En espera", "En curso", "Completado", "Fallido"]) expect(within(panel).getByText(label)).toBeVisible();
+      for (const raw of ["queued", "running", "completed", "failed"]) expect(within(panel).queryByText(raw)).toBeNull();
+    });
+
     // Panel titles, labels, options, placeholders and buttons named by the record.
     const ENGLISH = [
-      "Organization directory", "No public summary", "parent org-9", "Directory profile", "Display name", "Contact routing",
-      "Campaign lead routed", "Save profile", "Network permissions", "Grant permission", "resource request", "Resource request or share",
+      "Organization directory", "No public summary", "Part of another organization", "Directory profile", "Display name", "Contact routing",
+      "Routed through coordination", "Save profile", "Network permissions", "Grant permission", "Resource request", "Resource request or share",
       "Share authorized document", "Submit resource", "Resource inbox", "Open shared document", "Search messages",
-      "Authorized conversation", "Load older messages", "initiated here", "Invitations", "Invite an organization", "Send invitation",
-      "Select a worker", "Add worker", "Open an approval decision", "Authorize work", "Approval threshold", "Majority",
+      "Authorized conversation", "Load older messages", "Initiated here", "Invitations", "Invite an organization", "Send invitation",
+      "Select a worker", "Add worker", "Open an approval decision", "Authorize work", "Approval threshold", "Leave blank for a majority.",
       "Coalition decisions", "approvals", "Approve Decisión", "Review an identity match", "Source worker ID", "Target worker ID",
       "Approve mapping", "Execute Plan de fusión", "Execute exact mapping plan", "Mapping jobs", "approved mappings", "Export runs",
       "rows", "Download export", "Current coverage", "Find available committee contact", "No committee member is covered at this time.",
-      "Public campaign profile", "Section slug", "Publish page", "Public page attachments", "Administrative page takeover",
+      "Public campaign profile", "Section in the web address", "Publish page", "Public page attachments", "Administrative page takeover",
       "Audited reason", "Take over page", "Mission badges", "Recent mission activity", "points", "Recorded", "Mobilization progress",
       "reached", "attended",
     ];
@@ -2472,11 +3562,11 @@ describe("MI1 organization coordination web boundary", () => {
     it("renders every tab's panel copy in Spanish and none of the English originals", async () => {
       const text = await renderAllTabs("es");
       for (const phrase of [
-        "Directorio de organizaciones", "organización principal org-9", "Nombre visible", "Enrutamiento de contacto",
-        "solicitud de recursos", "Compartir documento autorizado", "Conversación autorizada", "Cargar mensajes anteriores",
-        "Invita a una organización", "Abre una decisión de aprobación", "Mayoría", "1/2 aprobaciones", "Aprobar Decisión",
+        "Directorio de organizaciones", "Parte de otra organización", "Nombre visible", "Enrutamiento de contacto",
+        "Solicitud de recursos", "Compartir documento autorizado", "Conversación autorizada", "Cargar mensajes anteriores",
+        "Invita a una organización", "Abre una decisión de aprobación", "Déjalo en blanco para usar la mayoría.", "1/2 aprobaciones", "Aprobar Decisión",
         "Revisa una coincidencia de identidad", "ID del trabajador de origen", "Ejecutar Plan de fusión", "3 correspondencias aprobadas",
-        "4 filas", "Cobertura actual", "Identificador del apartado", "Publicar la página", "Toma administrativa de la página",
+        "4 filas", "Cobertura actual", "Apartado en la dirección web", "Publicar la página", "Toma administrativa de la página",
         "Motivo auditado", "Insignias de misiones", "5 puntos", "Registrado", "5 contactados · 3 comprometidos · 2 asistieron",
       ]) expect(text).toContain(phrase);
       for (const phrase of ENGLISH) expect(text).not.toContain(phrase);
@@ -2486,7 +3576,7 @@ describe("MI1 organization coordination web boundary", () => {
     it("keeps the English render of the same panels", async () => {
       const text = await renderAllTabs("en");
       for (const phrase of ENGLISH) expect(text).toContain(phrase);
-      expect(text).toContain("4 rows · internal download");
+      expect(text).toContain("4 rows · In-app download");
     });
 
     it("keeps hard-coded English copy out of CoordinationWorkflowPanels.jsx", () => {
@@ -2501,11 +3591,75 @@ describe("MI1 organization coordination web boundary", () => {
     });
   });
 
+  it.each([
+    ["en", [
+      "Ask your organization Admin for the partner organization’s ID.",
+      "Use the prefilled ID for your current campaign, or ask your organization Admin for the campaign ID.",
+      "Ask the campaign contact who manages the active agreement for its ID.",
+      "Ask your organization Admin for the committee member’s worker ID.",
+      "Use 0 for Sunday, 1 for Monday, and so on through 6 for Saturday.",
+      "Use 3–64 characters: lowercase letters, digits and dashes. Start and end with a letter or digit.",
+    ]],
+    ["es", [
+      "Pide a quien sea Administrador/a de tu organización el ID de la organización aliada.",
+      "Usa el ID que ya aparece para tu campaña actual o pide el ID de la campaña a quien sea Administrador/a de tu organización.",
+      "Pide el ID a la persona de contacto de la campaña que gestiona el acuerdo activo.",
+      "Pide a quien sea Administrador/a de tu organización el ID de trabajador de la persona que es miembro del comité.",
+      "Usa 0 para domingo, 1 para lunes y así sucesivamente hasta 6 para sábado.",
+      "Usa de 3 a 64 caracteres: letras minúsculas, dígitos y guiones. Empieza y termina con una letra o un dígito.",
+    ]],
+  ])("describes coordination IDs, weekdays and slugs before entry in %s", (lang, [partnerHint, chapterHint, handshakeHint, stewardHint, dayHint, slugHint]) => {
+    const label = (key) => translate(lang, `coordination.${key}`);
+    const model = {
+      ...snapshot,
+      micrositeEditor: { state: "ready", chapterCode: "wor", sections: [{ slug: "news", titleEn: "News", titleEs: "Noticias" }] },
+    };
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationDesk actor={chapterStaff} model={model} status="ready" /></LanguageProvider>);
+    const field = (key) => within(screen.getByLabelText(label("creatorLabel"))).getByLabelText(label(key));
+    const choose = (value) => fireEvent.change(field("creatorWorkflow"), { target: { value } });
+
+    fireEvent.click(screen.getByRole("tab", { name: label("tab.operations") }));
+    choose("merger_plan");
+    expect(field("creatorPartner")).toHaveAccessibleDescription(partnerHint);
+    choose("handshake_workspace_item");
+    expect(field("creatorChapter")).toHaveAccessibleDescription(chapterHint);
+    expect(field("creatorHandshake")).toHaveAccessibleDescription(handshakeHint);
+
+    fireEvent.click(screen.getByRole("tab", { name: label("tab.chapter") }));
+    choose("coverage_schedule");
+    expect(field("creatorSteward")).toHaveAccessibleDescription(stewardHint);
+    expect(field("creatorDay")).toHaveAccessibleDescription(dayHint);
+    for (const key of ["panel.sectionSlug", "panel.pageSlug"]) {
+      const input = screen.getByLabelText(label(key));
+      expect(input).toHaveAccessibleDescription(slugHint);
+      expect(input).toHaveAttribute("title", slugHint);
+
+      const slugPattern = new RegExp(`^(?:${input.pattern})$`, "v");
+      expect(slugPattern.test("a-b")).toBe(true);
+      expect(slugPattern.test("a".repeat(64))).toBe(true);
+      expect(slugPattern.test("ab")).toBe(false);
+      expect(slugPattern.test("a".repeat(65))).toBe(false);
+    }
+  });
+
+  it.each([
+    ["en", "Section in the web address", "Page in the web address"],
+    ["es", "Apartado en la dirección web", "Página en la dirección web"],
+  ])("names both public web address fields plainly in %s", (lang, section, page) => {
+    const model = { ...snapshot, micrositeEditor: {
+      state: "ready", chapterCode: "wor", sections: [{ slug: "news", titleEn: "News", titleEs: "Noticias" }],
+    } };
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels tab="chapter" actor={chapterStaff} model={model} busy={false} actions={{}} /></LanguageProvider>);
+    expect(screen.getByLabelText(section)).toBeInTheDocument();
+    expect(screen.getByLabelText(page)).toBeInTheDocument();
+  });
+
   it("runs record actions, composers, and every specialized creator field", async () => {
     const asyncAction = () => vi.fn(async () => true);
     const actions = {
       onCreate: asyncAction(), onJoin: vi.fn(), onTransition: vi.fn(), onRespond: vi.fn(),
       onMessage: asyncAction(), onRunExport: vi.fn(), onOutreach: asyncAction(),
+      onSearchMembers: vi.fn().mockResolvedValue(memberSearchResults),
       onSaveProfile: vi.fn(), onSetPermission: vi.fn(), onResource: vi.fn(),
       onRespondResource: vi.fn(), onOpenSharedDocument: asyncAction(),
       onInviteOrganization: vi.fn(), onRespondParticipant: vi.fn(), onAssignParticipant: vi.fn(),
@@ -2543,9 +3697,9 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Complete" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "mission_objective" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "New objective" } });
-    fireEvent.change(creator().getByLabelText("Details"), { target: { value: "Reach ten members" } });
+    fireEvent.change(creator().getByLabelText("Details"), { target: { value: "Reach ten workers" } });
     fireEvent.change(creator().getByLabelText("Parent workspace"), { target: { value: "mission-1" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Network" }));
     const networkPanel = within(screen.getByRole("tabpanel"));
@@ -2558,13 +3712,13 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "network_conversation" } });
     fireEvent.change(creator().getByLabelText("Parent workspace"), { target: { value: "network-1" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "New conversation" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Coalitions" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "coalition_campaign" } });
     fireEvent.change(creator().getByLabelText("Parent workspace"), { target: { value: "coalition-1" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "New campaign" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Operations" }));
     fireEvent.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Run export" }));
@@ -2573,16 +3727,16 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.change(creator().getByLabelText("Format"), { target: { value: "json" } });
     fireEvent.change(creator().getByLabelText("First run"), { target: { value: "2026-08-29T09:00" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Monthly export" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "handshake_workspace_item" } });
     fireEvent.change(creator().getByLabelText("Campaign ID"), { target: { value: "wor" } });
     fireEvent.change(creator().getByLabelText("Active handshake ID"), { target: { value: "handshake-record" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Handshake step" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "merger_plan" } });
     fireEvent.change(creator().getByLabelText("Partner organization ID"), { target: { value: "org-2" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Mapping plan" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Campaign" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "coverage_schedule" } });
@@ -2591,26 +3745,61 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.change(creator().getByLabelText("Start time"), { target: { value: "10:00" } });
     fireEvent.change(creator().getByLabelText("End time"), { target: { value: "18:20" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Tuesday coverage" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "coverage_override" } });
     fireEvent.change(creator().getByLabelText("Starts"), { target: { value: "2026-08-29T09:00" } });
     fireEvent.change(creator().getByLabelText("Ends"), { target: { value: "2026-08-29T13:00" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "Coverage exception" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Mobilize" }));
     fireEvent.change(creator().getByLabelText("Workflow"), { target: { value: "mobilization_cohort" } });
     fireEvent.change(creator().getByLabelText("Parent workspace"), { target: { value: "mobilize-1" } });
     fireEvent.change(creator().getByLabelText("Title"), { target: { value: "New cohort" } });
-    fireEvent.click(await creator().findByRole("button", { name: "Create" }));
+    await submitWhenReady(await creator().findByRole("button", { name: "Create" }));
     fireEvent.change(screen.getByLabelText("Campaign"), { target: { value: "mobilize-1" } });
-    fireEvent.change(screen.getByLabelText("Worker ID"), { target: { value: "member-2" } });
+    await selectPickerMember(screen, "member-2");
     fireEvent.change(screen.getByLabelText("Disposition"), { target: { value: "committed" } });
     fireEvent.change(screen.getByLabelText("Private follow-up note"), { target: { value: "Confirmed" } });
     fireEvent.click(screen.getByRole("button", { name: "Record" }));
     await waitFor(() => expect(actions.onOutreach).toHaveBeenCalledWith(expect.objectContaining({ disposition: "committed" }), expect.any(Function)));
     expect(actions.onCreate.mock.calls.length).toBeGreaterThanOrEqual(7);
     expect(actions.onRunExport).toHaveBeenCalledWith(expect.objectContaining({ id: "export-1" }));
+  });
+
+  it.each(["en", "es"])("keeps a generic coordination invitation result on its card in %s", async (lang) => {
+    const record = { id: "network-invite", kind: "network_link", title: "Invitation", status: "requested", visibility: "participants", organizationId: "org-2", partnerOrganizationId: "org-1" };
+    const onRespond = vi.fn((_record, _accept, publish) => publish({ key: "coordination.noticeInvitationAccepted", ok: true }));
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationDesk actor={chapterStaff} model={{ ...snapshot, records: [record] }} status="ready" onRespond={onRespond} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: translate(lang, "coordination.tab.network") }));
+    fireEvent.click(screen.getByRole("button", { name: translate(lang, "coordination.cardAccept") }));
+    await waitFor(() => expect(screen.getByText(translate(lang, "coordination.noticeInvitationAccepted"))).toBeVisible());
+    expect(onRespond).toHaveBeenCalledWith(record, true, expect.any(Function));
+  });
+
+  it.each(["en", "es"])("keeps a declined coordination invitation result on its card in %s", async (lang) => {
+    const record = { id: "network-invite", kind: "network_link", title: "Invitation", status: "requested", visibility: "participants", organizationId: "org-2", partnerOrganizationId: "org-1" };
+    const onRespond = vi.fn((_record, _accept, publish) => publish({ key: "coordination.noticeInvitationDeclined", ok: true }));
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationDesk actor={chapterStaff} model={{ ...snapshot, records: [record] }} status="ready" onRespond={onRespond} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: translate(lang, "coordination.tab.network") }));
+    const card = screen.getByRole("heading", { level: 3, name: "Invitation" }).closest("article");
+    fireEvent.click(within(card).getByRole("button", { name: translate(lang, "coordination.cardDecline") }));
+    await waitFor(() => expect(within(card).getByText(SPOKEN)).toHaveTextContent(translate(lang, "coordination.noticeInvitationDeclined")));
+    expect(screen.getAllByText(translate(lang, "coordination.noticeInvitationDeclined"))).toHaveLength(1);
+    expect(onRespond).toHaveBeenCalledWith(record, false, expect.any(Function));
+  });
+
+  it.each(["en", "es"])("keeps a refused coordination invitation outcome on its card in %s", async (lang) => {
+    const record = { id: "network-invite", kind: "network_link", title: "Invitation", status: "requested", visibility: "participants", organizationId: "org-2", partnerOrganizationId: "org-1" };
+    const onRespond = vi.fn((_record, _accept, publish) => publish({ key: "rpcError.notPermitted", ok: false }));
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationDesk actor={chapterStaff} model={{ ...snapshot, records: [record] }} status="ready" onRespond={onRespond} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: translate(lang, "coordination.tab.network") }));
+    const card = screen.getByRole("heading", { level: 3, name: "Invitation" }).closest("article");
+    fireEvent.click(within(card).getByRole("button", { name: translate(lang, "coordination.cardDecline") }));
+    const failure = await within(card).findByRole("alert");
+    expect(failure).toHaveTextContent(translate(lang, "rpcError.notPermitted"));
+    expect(screen.getAllByText(translate(lang, "rpcError.notPermitted"))).toHaveLength(1);
+    expect(onRespond).toHaveBeenCalledWith(record, false, expect.any(Function));
   });
 
   it("lets a member complete an objective with its bounded point value", () => {
@@ -2674,7 +3863,7 @@ describe("MI1 organization coordination web boundary", () => {
     }
   });
 
-  it("regression: a denied staff objective completion uses the existing notice", async () => {
+  it("explains that a staff objective needs mission participation beside the objective", async () => {
     const objectiveSnapshot = {
       ...snapshot,
       records: [{
@@ -2700,12 +3889,12 @@ describe("MI1 organization coordination web boundary", () => {
     });
     render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
     const control = await screen.findByRole("button", { name: "Complete objective" });
-    fireEvent.click(control);
-    await waitFor(() => expect(screen.getByText("That coordination change could not be saved.")).toHaveAttribute("role", "status"));
+    await submitWhenReady(control);
+    expect(await within(control.closest("article")).findByRole("alert")).toHaveTextContent("Join the mission before completing its objectives.");
     expect(rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.transition)).toHaveLength(1);
   });
 
-  it("keeps a completed staff objective replaced after reload and a fresh mount", async () => {
+  it("shows a completed staff objective as text after reload and a fresh mount", async () => {
     let completedByCaller = false;
     const objectiveSnapshot = () => ({
       ...snapshot,
@@ -2733,16 +3922,18 @@ describe("MI1 organization coordination web boundary", () => {
       return { data: [], error: null };
     });
     const first = render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Complete objective" }));
+    await submitWhenReady(await screen.findByRole("button", { name: "Complete objective" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Objective completed" })).toBeDisabled());
-    expect(screen.getByText("Objective completed.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Objective completed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Objective completed" })).not.toBeInTheDocument();
+    expect(screen.getByText("Objective completed.")).toHaveAttribute("aria-live", "polite");
     expect(rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.transition)).toHaveLength(1);
     expect(screen.queryByText("Coordination status updated.")).not.toBeInTheDocument();
 
     first.unmount();
     render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
-    expect(await screen.findByRole("button", { name: "Objective completed" })).toBeDisabled();
+    expect(await screen.findByText("Objective completed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Objective completed" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Complete objective" })).not.toBeInTheDocument();
     expect(rpc.mock.calls.filter(([name]) => name === COORDINATION_RPCS.transition)).toHaveLength(1);
   });
@@ -2772,25 +3963,29 @@ describe("MI1 organization coordination web boundary", () => {
       return { data: [], error: null };
     });
     render(<OrganizationCoordinationView actor={VIEW_ACTOR} client={{ rpc }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Complete objective" }));
+    await submitWhenReady(await screen.findByRole("button", { name: "Complete objective" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Objective completed" })).toBeDisabled());
-    expect(screen.getByText("Objective was already completed.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Objective completed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Objective completed" })).not.toBeInTheDocument();
+    expect(screen.getByText("Objective was already completed.")).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByText("Coordination status updated.")).not.toBeInTheDocument();
   });
 
-  it("localizes the objective completion control in Spanish", () => {
+  it("localizes the objective action and the completed status in Spanish", () => {
+    const objective = { id: "objective-1", kind: "mission_objective", title: "Objetivo", status: "active", visibility: "members", organizationId: "org-1", config: { points: 25 } };
     render(<LanguageProvider lang="es"><OrganizationCoordinationDesk
       actor={staff}
       model={{
         ...snapshot,
-        records: [{ id: "objective-1", kind: "mission_objective", title: "Objetivo", status: "active", visibility: "members", organizationId: "org-1", config: { points: 25 } }],
+        records: [objective, { ...objective, id: "objective-2", title: "Otro objetivo", completedByCaller: true }],
         leaderboards: [],
       }}
       status="ready"
       onTransition={vi.fn()}
     /></LanguageProvider>);
     expect(screen.getByRole("button", { name: "Completar objetivo" })).toBeVisible();
+    expect(screen.getByText("Objetivo completado")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Objetivo completado" })).not.toBeInTheDocument();
   });
 
   it("provides the complete keyboard model promised by its tab roles", () => {
@@ -2903,7 +4098,7 @@ describe("MI1 organization coordination web boundary", () => {
       micrositeEditor: {
         state: "ready",
         chapterCode: "wor",
-        sections: [{ slug: "member-help", titleEn: "Member help" }],
+        sections: [{ slug: "member-help", titleEn: "worker help" }],
         pages: [{ sectionSlug: "member-help", slug: "office-hours", titleEn: "Office hours" }],
         attachments: [],
         takeovers: [],
@@ -2912,7 +4107,7 @@ describe("MI1 organization coordination web boundary", () => {
     render(<OrganizationCoordinationDesk actor={chapterStaff} model={model} status="ready" onSaveMicrositeSection={onSaveMicrositeSection} onAttachPublicPageDocument={onAttachPublicPageDocument} />);
     fireEvent.click(screen.getByRole("tab", { name: "Campaign" }));
     fireEvent.click(screen.getByText("Manage sections and pages"));
-    fireEvent.change(screen.getAllByLabelText("Section slug")[0], { target: { value: "new-section" } });
+    fireEvent.change(screen.getAllByLabelText("Section in the web address")[0], { target: { value: "new-section" } });
     fireEvent.change(screen.getAllByLabelText("English title")[0], { target: { value: "New section" } });
     fireEvent.change(screen.getAllByLabelText("Spanish title")[0], { target: { value: "Nueva sección" } });
     fireEvent.change(screen.getByLabelText("English summary"), { target: { value: "Public information" } });
@@ -2920,6 +4115,72 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save section" }));
     expect(onSaveMicrositeSection).toHaveBeenCalledWith(expect.objectContaining({ chapterCode: "wor", slug: "new-section" }), expect.any(Function));
     expect(screen.getByRole("heading", { name: "Public page attachments" })).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Routed through coordination", "Disabled"],
+    ["es", "A través de coordinación", "Desactivado"],
+  ])("labels directory contact routing in %s", (lang, routed, disabled) => {
+    const directory = [
+      { organizationId: "org-2", displayName: "Harbor Network", contactMode: "coordinator_routed" },
+      { organizationId: "org-3", displayName: "Valley Council", contactMode: "disabled" },
+    ];
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="network" actor={staff} model={snapshot} extensions={readyExtensions({ directory })} busy={false} actions={{}}
+    /></LanguageProvider>);
+    const row = (name) => within(screen.getByText(name).closest("article"));
+    expect(row("Harbor Network").getByText(routed)).toBeVisible();
+    expect(row("Valley Council").getByText(disabled)).toBeVisible();
+  });
+
+  // #9529: an unfamiliar saved kind, status, activity, role or contact routing
+  // reads as a plain unavailable label, and a partner's parent is named, never
+  // printed as a machine token or database id.
+  it.each([
+    ["en", { status: "Status unavailable", activity: "Activity type unavailable", contact: "Contact routing unavailable", parent: "Part of Harbor Network", unlisted: "Part of another organization", invited: "Invited", load: "Your organization's coordination information could not be loaded." }],
+    ["es", { status: "Estado no disponible", activity: "Tipo de actividad no disponible", contact: "Enrutamiento de contacto no disponible", parent: "Parte de Harbor Network", unlisted: "Parte de otra organización", invited: "Invitado", load: "No se pudo cargar la información registrada de la organización." }],
+  ])("shows readable unavailable labels across the Coordination desk in %s", (lang, labels) => {
+    const records = [
+      { id: "mission-1", kind: "mission", title: "Shared mission", status: "active", visibility: "members", organizationId: "org-1" },
+      { id: "legacy-1", kind: "mission", title: "Imported item", status: "legacy_status", visibility: "members", organizationId: "org-1" },
+    ];
+    const desk = render(<LanguageProvider lang={lang}><OrganizationCoordinationDesk actor={staff} model={{ ...snapshot, records }} status="ready" /></LanguageProvider>);
+    const card = within(screen.getByRole("heading", { name: "Imported item" }).closest("article"));
+    expect(card.getByText(labels.status)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/legacy/);
+    desk.unmount();
+
+    const directory = [
+      { organizationId: "org-2", displayName: "Harbor Network", contactMode: "legacy_mode" },
+      { organizationId: "org-3", displayName: "Valley Council", contactMode: "disabled", parentOrganizationId: "org-2" },
+      { organizationId: "org-4", displayName: "River Local", contactMode: "disabled", parentOrganizationId: "org-unlisted" },
+    ];
+    const network = render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="network" actor={staff} model={snapshot} extensions={readyExtensions({ directory })} busy={false} actions={{}}
+    /></LanguageProvider>);
+    const row = (name) => within(screen.getByText(name).closest("article"));
+    expect(row("Harbor Network").getByText(labels.contact)).toBeVisible();
+    expect(row("Valley Council").getByText(new RegExp(labels.parent))).toBeVisible();
+    expect(row("River Local").getByText(new RegExp(labels.unlisted))).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/legacy|org-2|org-unlisted/);
+    network.unmount();
+
+    const recentActivity = [{ recordId: "mission-1", createdAt: "2026-08-28", type: "legacy_event", toStatus: "legacy_status" }];
+    const missions = render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="missions" actor={staff} model={snapshot} extensions={readyExtensions({ recentActivity })} busy={false} actions={{}}
+    /></LanguageProvider>);
+    expect(within(screen.getByText(labels.activity).closest("article")).getByText(labels.status)).toBeVisible();
+    missions.unmount();
+
+    const operations = render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="operations" actor={staff} model={{ ...snapshot, staff: true }} extensions={readyExtensions({ mergeJobs: [{ id: "job-1", status: "legacy_status", approvedMatchCount: 2 }] })} busy={false} actions={{}}
+    /></LanguageProvider>);
+    expect(screen.getByText(labels.status)).toBeVisible();
+    operations.unmount();
+
+    render(<LanguageProvider lang={lang}><OrganizationCoordinationDesk actor={staff} model={snapshot} status="error" /></LanguageProvider>);
+    expect(screen.getByText(labels.load)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(/snapshot/);
   });
 
   it("operates the directory, permission, and resource panels end to end", async () => {
@@ -2980,17 +4241,31 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open shared document" }));
     await waitFor(() => expect(screen.queryByText("Authorized body")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Open shared document" })).toBeEnabled();
-    expect(screen.getByText(/parent org-parent/)).toBeVisible();
+    expect(screen.getByText(/Part of another organization/)).toBeVisible();
+    expect(screen.queryByText(/org-parent/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Network oversight activity" })).toBeVisible();
     expect(screen.getByText("First planning update")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Search messages"), { target: { value: "second" } });
     expect(screen.queryByText("First planning update")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
     expect(actions.onLoadMoreMessages).toHaveBeenCalledOnce();
-    expect(actions.onSaveProfile).toHaveBeenCalledWith(expect.objectContaining({ visibility: "directory", parentOrganizationId: "org-parent" }));
+    expect(actions.onSaveProfile.mock.calls[0][0]).toMatchObject({ visibility: "directory", parentOrganizationId: "org-parent" });
     expect(actions.onSetPermission).toHaveBeenCalledWith(expect.objectContaining({ capability: "resource_share" }), expect.any(Function));
     expect(actions.onResource).toHaveBeenCalledWith(expect.objectContaining({ kind: "share", documentId: "document-1" }), expect.any(Function));
     expect(actions.onRespondResource).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["en", SHOW_DIRECTORY, "When you open it, Union Ground records that it showed you entries for other organizations you have permission to see."],
+    ["es", "Mostrar el directorio de organizaciones aliadas y la actividad", "Al abrirlo, Union Ground registra que te mostró fichas de otras organizaciones que tienes permiso para ver."],
+  ])("explains what the directory records before a member opens it (%s)", (lang, action, notice) => {
+    const onShow = vi.fn();
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels tab="network" actor={member} model={snapshot} busy={false} onShowDirectoryExtensions={onShow} actions={{}} /></LanguageProvider>);
+    const panel = within(screen.getByRole("button", { name: action }).closest("section"));
+    expect(panel.getByText(notice, { exact: false })).toBeVisible();
+    expect(onShow).not.toHaveBeenCalled();
+    fireEvent.click(panel.getByRole("button", { name: action }));
+    expect(onShow).toHaveBeenCalledOnce();
   });
 
   // BUG-UG-WEB-DIRECTORY-PROFILE-FORM-OVERWRITES-SAVED-20261003. The
@@ -3023,10 +4298,62 @@ describe("MI1 organization coordination web boundary", () => {
     expect(screen.getByLabelText("Accepted parent organization ID")).toHaveValue("org-parent");
     fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "Hospital and clinic workers" } });
     fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
-    expect(onSaveProfile).toHaveBeenCalledWith({ displayName: "Tamarack Local", summary: "Hospital and clinic workers", visibility: "directory", contactMode: "coordinator_routed", parentOrganizationId: "org-parent" });
+    expect(onSaveProfile.mock.calls[0][0]).toEqual({ displayName: "Tamarack Local", summary: "Hospital and clinic workers", visibility: "directory", contactMode: "coordinator_routed", parentOrganizationId: "org-parent", expectedUpdatedAt: "2026-10-02T12:00:00Z" });
     // A refreshed projection after the save re-seeds the form from the new row.
     rerender(<CoordinationWorkflowPanels tab="network" actor={staff} model={snapshot} extensions={readyExtensions({ directory: [{ ...saved, visibility: "partners", updatedAt: "2026-10-02T13:00:00Z" }] })} busy={false} actions={actions} />);
     expect(screen.getByLabelText("Visibility")).toHaveValue("partners");
+  });
+
+  it.each([
+    ["en", "Network oversight activity", "Access allowed · Initiated here", "Access denied · Received here", "Access allowed · Received here", "Activity",
+      ["Directory viewed", "Contact requested", "Message sent", "Resource requested", "Resource shared", "Oversight activity viewed", "Permission changed"]],
+    ["es", "Actividad de supervisión de la red", "Acceso permitido · Iniciado aquí", "Acceso denegado · Recibido aquí", "Acceso permitido · Recibido aquí", "Actividad",
+      ["Consulta del directorio", "Solicitud de contacto", "Envío de mensaje", "Solicitud de recurso", "Recurso compartido", "Consulta de la actividad de supervisión", "Cambio de permisos"]],
+  ])("localizes Network oversight rows in %s", (lang, heading, allowed, denied, legacy, fallback, labels) => {
+    const codes = ["directory_viewed", "contact_requested", "message_sent", "resource_requested", "resource_shared", "oversight_viewed", "permission_changed"];
+    const createdAt = "2026-12-31T23:30:45Z";
+    const networkAccessEvents = [
+      ...codes.map((action, index) => ({
+        id: action, action, outcome: index === 1 ? "denied" : "allowed",
+        actorOrganizationId: index === 1 ? "org-2" : "org-1", createdAt,
+      })),
+      { id: "legacy", action: "permission_granted", outcome: "success", actorOrganizationId: "org-2", createdAt },
+      { id: "missing-action", outcome: "allowed", actorOrganizationId: "org-1", createdAt },
+    ];
+    render(
+      <LanguageProvider lang={lang}>
+        <CoordinationWorkflowPanels tab="network" actor={staff} model={{ ...snapshot, networkAccessEvents }} extensions={readyExtensions()} busy={false} actions={{}} />
+      </LanguageProvider>,
+    );
+
+    const panel = within(screen.getByRole("heading", { name: heading }).closest("section"));
+    for (const [index, label] of labels.entries()) {
+      const row = within(panel.getAllByText(label)[0].closest("article"));
+      expect(row.getByText(index === 1 ? denied : allowed)).toBeVisible();
+    }
+    const legacyAction = lang === "es" ? "Cambio de permisos" : "Permission changed";
+    const legacyRow = panel.getAllByText(legacyAction).map((node) => node.closest("article"))
+      .find((row) => row?.textContent.includes(lang === "es" ? "Recibido aquí" : "Received here"));
+    expect(within(legacyRow).getByText(legacy)).toBeVisible();
+    expect(within(panel.getByText(fallback).closest("article")).getByText(allowed)).toBeVisible();
+  });
+
+  it("localizes legacy Network oversight tokens in Spanish", () => {
+    const networkAccessEvents = [
+      { id: "legacy", action: "permission_granted", outcome: "success", actorOrganizationId: "org-2", createdAt: "2026-08-01T12:00:00Z" },
+      { id: "missing-action", outcome: "allowed", actorOrganizationId: "org-1", createdAt: "2026-08-01T12:00:00Z" },
+    ];
+    render(
+      <LanguageProvider lang="es">
+        <CoordinationWorkflowPanels tab="network" actor={staff} model={{ ...snapshot, networkAccessEvents }} extensions={readyExtensions()} busy={false} actions={{}} />
+      </LanguageProvider>,
+    );
+    const panel = within(screen.getByRole("heading", { name: "Actividad de supervisión de la red" }).closest("section"));
+    const legacy = panel.getByText("Cambio de permisos").closest("article");
+    expect(within(legacy).getByText("Acceso permitido · Recibido aquí")).toBeVisible();
+    expect(panel.queryByText("permission granted")).toBeNull();
+    expect(panel.queryByText("success · Recibido aquí")).toBeNull();
+    expect(panel.getByText("Actividad").closest("article")).toBeTruthy();
   });
 
   // UX-UG-COORDINATION-PARTNER-TIMESTAMPS-RAW-ISO-AND-UNTRANSLATED-20260920.
@@ -3034,8 +4361,8 @@ describe("MI1 organization coordination web boundary", () => {
   // partner message and oversight rows, and picked the sender label and both
   // panel titles from English literals, so a Spanish reader got English copy and
   // every reader got a machine timestamp.
-  it("formats Network tab stamps and reads its message and oversight copy from the catalogue", () => {
-    const createdAt = "2026-08-01T12:00:00Z";
+  it("formats Network tab stamps in the group zone and reads its message and oversight copy from the catalogue", () => {
+    const createdAt = "2026-12-31T23:30:45Z";
     const model = {
       ...snapshot,
       records: [{ id: "conversation-1", kind: "network_conversation", title: "Partner planning", status: "active" }],
@@ -3045,8 +4372,7 @@ describe("MI1 organization coordination web boundary", () => {
       ],
       networkAccessEvents: [{ id: "event-1", action: "permission_granted", outcome: "success", actorOrganizationId: "org-2", createdAt }],
     };
-    for (const lang of ["es", "en"]) {
-      const stamp = dateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(createdAt));
+    for (const [lang, stamp] of [["es", "31 dic 2026, 6:30 p. m. EST"], ["en", "Dec 31, 2026, 6:30 PM EST"]]) {
       const view = render(
         <LanguageProvider lang={lang}>
           <CoordinationWorkflowPanels tab="network" actor={staff} model={model} extensions={readyExtensions()} busy={false} actions={{}} />
@@ -3055,11 +4381,11 @@ describe("MI1 organization coordination web boundary", () => {
       const rendered = view.container.textContent;
       expect(screen.getByRole("heading", { name: translate(lang, "coordination.networkMessagesTitle") }), lang).toBeVisible();
       expect(screen.getByRole("heading", { name: translate(lang, "coordination.networkOversightTitle") }), lang).toBeVisible();
-      expect(rendered, lang).toContain(`${translate(lang, "coordination.networkMessageSenderSelf")} · ${stamp}`);
-      expect(rendered, lang).toContain(`${translate(lang, "coordination.networkMessageSenderPartner")} · ${stamp}`);
+      expect.soft(rendered, lang).toContain(`${translate(lang, "coordination.networkMessageSenderSelf")} · ${stamp}`);
+      expect.soft(rendered, lang).toContain(`${translate(lang, "coordination.networkMessageSenderPartner")} · ${stamp}`);
       // Two messages and one oversight event, each stamped; and nothing on the
       // page still reads as ISO-8601.
-      expect(rendered.split(stamp).length - 1, lang).toBe(3);
+      expect.soft(rendered.split(stamp).length - 1, lang).toBe(3);
       expect(rendered, lang).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
       view.unmount();
     }
@@ -3075,6 +4401,28 @@ describe("MI1 organization coordination web boundary", () => {
     expect(translate("en", "coordination.networkOversightTitle")).toBe("Network oversight activity");
     expect(translate("en", "coordination.networkMessageSenderSelf")).toBe("Your organization");
     expect(translate("en", "coordination.networkMessageSenderPartner")).toBe("Partner organization");
+  });
+
+  it.each([
+    ["en", "Resource inbox", ["Request", "Shared document", "Type unavailable"], ["Requested", "Available", "Accepted", "Declined", "Revoked", "Status unavailable"]],
+    ["es", "Bandeja de recursos", ["Solicitud", "Documento compartido", "Tipo no disponible"], ["Pendiente", "Disponible", "Se aceptó", "Se rechazó", "Se revocó", "Estado no disponible"]],
+  ])("labels network resource kinds and statuses in %s", (lang, heading, kinds, statuses) => {
+    const resources = ["requested", "available", "accepted", "declined", "revoked", "legacy_status"].map((status, i) => ({
+      id: `resource-${i}`, title: `Resource fixture ${i}`, status, toOrganizationId: staff.selectedOrganizationId,
+      kind: i === 5 ? "legacy_kind" : i === 0 || i === 3 ? "request" : "share",
+    }));
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="network" actor={staff} model={{ ...snapshot, staff: true, resources }} extensions={readyExtensions()} busy={false} actions={{}}
+    /></LanguageProvider>);
+    const panel = within(screen.getByRole("heading", { name: heading }).closest("section"));
+    for (const [i, resource] of resources.entries()) {
+      const row = within(panel.getByText(resource.title).closest("article"));
+      const kind = kinds[i === 5 ? 2 : i === 0 || i === 3 ? 0 : 1];
+      // Record 12826 (U03-130): the kind stays a word; the status is a toned chip after it.
+      expect(row.getByText(statuses[i], { selector: ".sg-chip" })).toHaveClass(["sg-chip--due", "sg-chip--info", "sg-chip--ok", "sg-chip--neutral", "sg-chip--neutral", "sg-chip--neutral"][i]);
+      expect(row.getByText(statuses[i], { selector: ".sg-chip" }).parentElement).toHaveTextContent(`${kind} ${statuses[i]}`);
+      expect(row.queryAllByRole("button")).toHaveLength([2, 2, 1, 0, 0, 0][i]);
+    }
   });
 
   it("offers a resource type only for the links whose grant admits it", () => {
@@ -3119,6 +4467,25 @@ describe("MI1 organization coordination web boundary", () => {
     expect(onResource).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["en", "Invitations", ["Coalition", "Network link", "Coalition campaign", "Committee", "Merger plan", "Type unavailable"], ["Worker", "Partner", "Approver", "Observer", "Owner", "Role unavailable"]],
+    ["es", "Invitaciones", ["Coalición", "Vínculo de red", "Campaña de coalición", "Comité", "Plan de fusión", "Tipo no disponible"], ["Trabajador", "Asociada", "Con permiso para aprobar", "Observadora", "Titular", "Rol no disponible"]],
+  ])("labels coalition invitation kinds and roles in %s", (lang, heading, kinds, roles) => {
+    const roleCodes = ["member", "partner", "approver", "observer", "owner", "legacy_role"];
+    const invitations = ["coalition", "network_link", "coalition_campaign", "committee", "merger_plan", "legacy_kind"].map((kind, i) => ({
+      recordId: `fixture-${i}`, title: `Invite fixture ${i}`, kind, role: roleCodes[i],
+    }));
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="coalitions" actor={staff} model={snapshot} extensions={readyExtensions({ invitations })} busy={false} actions={{}}
+    /></LanguageProvider>);
+    const panel = within(screen.getByRole("heading", { name: heading }).closest("section"));
+    for (const [i, invitation] of invitations.entries()) {
+      const row = within(panel.getByText(invitation.title).closest("article"));
+      expect(row.getByText(`${kinds[i]} · ${roles[i]}`)).toBeVisible();
+      expect(row.getAllByRole("button")).toHaveLength(2);
+    }
+  });
+
   it("offers coalition invitations and outreach only to the hats their RPCs admit", async () => {
     const invitations = [{ recordId: "coalition-1", title: "Statewide coalition", kind: "coalition", role: "approver" }];
     const model = {
@@ -3139,7 +4506,7 @@ describe("MI1 organization coordination web boundary", () => {
       const invitationPanel = screen.getByRole("heading", { name: "Invitations" }).closest("section");
       expect(invitationPanel, hat).toBeVisible();
       expect(within(invitationPanel).getByText("Statewide coalition"), hat).toBeVisible();
-      expect(within(invitationPanel).getByText("coalition · approver"), hat).toBeVisible();
+      expect(within(invitationPanel).getByText("Coalition · Approver"), hat).toBeVisible();
       expect(screen.queryByRole("button", { name: "Accept" }) !== null, hat).toBe(invite);
       expect(screen.queryByRole("button", { name: "Decline" }) !== null, hat).toBe(invite);
       expect(screen.queryByRole("button", { name: "Send invitation" }) !== null, hat).toBe(invite);
@@ -3156,6 +4523,38 @@ describe("MI1 organization coordination web boundary", () => {
         else await expect(result).rejects.toMatchObject({ code: "42501" });
       }
     }
+  });
+
+  it.each([
+    ["en", "Export runs", "rows", ["Ready", "Expired", "Queued", "Running", "Failed", "Delivered", "Not configured", "Skipped", "Status unavailable"], ["In-app download", "Email link", "SFTP", "Delivery method unavailable"], "Format unavailable", "Dataset unavailable", "Coordination records"],
+    ["es", "Exportaciones", "filas", ["Lista", "Vencida", "En cola", "En curso", "Fallida", "Entregada", "Sin configurar", "Omitida", "Estado no disponible"], ["Descarga en la aplicación", "Enlace por correo", "SFTP", "Método de entrega no disponible"], "Formato no disponible", "Conjunto de datos no disponible", "Registros de coordinación"],
+  ])("labels known, unfamiliar and missing export run metadata in %s", (lang, heading, rows, statuses, deliveryLabels, formatUnavailable, datasetUnavailable, defaultDataset) => {
+    const statusCodes = ["ready", "expired", "queued", "running", "failed", "delivered", "not_configured", "skipped", "legacy_status"];
+    const modeIndex = [0, 0, 1, 2, 0, 1, 2, 1, 3];
+    const modes = ["internal_download", "email_unset", "sftp_unset", "legacy_delivery"];
+    const exportRuns = statusCodes.map((status, i) => ({
+      id: `run-${i}`, format: i === 8 ? "legacy_format" : "csv", status, rowCount: i + 1, deliveryMode: modes[modeIndex[i]],
+      dataset: i === 8 ? "legacy_dataset" : undefined,
+    }));
+    exportRuns.push({ id: "missing", format: null, status: "not_configured", deliveryMode: null, rowCount: 0 });
+    const admin = buildCoordinationActor({ ...staff, selectedHat: "admin", organizationRoles: ["admin"] });
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="operations" actor={admin} model={{ ...snapshot, exportRuns }} extensions={readyExtensions()} busy={false} actions={{}}
+    /></LanguageProvider>);
+    const cards = within(screen.getByRole("heading", { name: heading }).closest("section")).getAllByRole("article");
+    expect(cards).toHaveLength(exportRuns.length);
+    for (const [i, card] of cards.slice(0, statusCodes.length).entries()) {
+      const row = within(card);
+      expect(row.getByText(`${i === 8 ? formatUnavailable : "CSV"} · ${statuses[i]}`)).toBeVisible();
+      expect(row.getByText(`${i + 1} ${rows} · ${deliveryLabels[modeIndex[i]]}`)).toBeVisible();
+      expect(row.queryAllByRole("button")).toHaveLength([0, 5, 6].includes(i) ? 2 : 0);
+    }
+    expect(within(cards[8]).getByText(datasetUnavailable)).toBeVisible();
+    const missing = within(cards.at(-1));
+    expect(missing.getByText(`${formatUnavailable} · ${statuses[6]}`)).toBeVisible();
+    expect(missing.getByText(`0 ${rows} · ${deliveryLabels[3]}`)).toBeVisible();
+    expect(missing.getByText(defaultDataset)).toBeVisible();
+    expect(missing.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("offers export, profile, and permission controls only to the hats their RPCs admit", async () => {
@@ -3221,12 +4620,13 @@ describe("MI1 organization coordination web boundary", () => {
     expect(COORDINATION_EXPORT_FORMATS).toEqual(["csv", "json"]);
   });
 
-  it("operates coalition membership, decisions, merger reviews, and execution", () => {
+  it("operates coalition membership, decisions, merger reviews, and execution", async () => {
     const actions = Object.fromEntries([
       "onInviteOrganization", "onRespondParticipant", "onAssignParticipant",
       "onProposeCoalitionDecision", "onVoteCoalitionDecision", "onReviewMergeMatch", "onExecuteMerge",
       "onDownloadExport",
     ].map((name) => [name, vi.fn()]));
+    actions.onSearchMembers = vi.fn().mockResolvedValue(memberSearchResults);
     const extensions = readyExtensions({
       invitations: [{ recordId: "coalition-1", title: "Statewide coalition", kind: "coalition", role: "approver" }],
     });
@@ -3247,7 +4647,7 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.change(screen.getByLabelText("Organization ID"), { target: { value: "org-2" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
     fireEvent.change(screen.getByLabelText("Work record"), { target: { value: "committee-1" } });
-    fireEvent.change(screen.getByLabelText("Worker ID"), { target: { value: "member-1" } });
+    await selectPickerMember(screen, "member-1");
     fireEvent.click(screen.getByRole("button", { name: "Add worker" }));
     fireEvent.change(screen.getByLabelText("Decision campaign"), { target: { value: "campaign-1" } });
     fireEvent.change(screen.getByLabelText("Work item"), { target: { value: "work-1" } });
@@ -3281,6 +4681,33 @@ describe("MI1 organization coordination web boundary", () => {
     expect(actions.onDownloadExport).toHaveBeenCalledWith("run-1");
   });
 
+  it.each([
+    ["en", "worker help", "Office hours"],
+    ["es", "Ayuda para trabajadores", "Horario de atención"],
+  ])("shows the chapter editor's section and page choices in %s", (lang, sectionTitle, pageTitle) => {
+    const admin = buildCoordinationActor({ ...chapterStaff, selectedHat: "admin", organizationRoles: ["admin"] });
+    const model = {
+      ...snapshot,
+      micrositeEditor: {
+        state: "ready", chapterCode: "wor",
+        sections: [
+          { slug: "help", titleEn: "worker help", titleEs: "Ayuda para trabajadores" },
+          { slug: "archive", titleEn: "Archive" },
+        ],
+        pages: [
+          { sectionSlug: "help", slug: "hours", titleEn: "Office hours", titleEs: "Horario de atención" },
+          { sectionSlug: "archive", slug: "notices", titleEn: "Past notices" },
+        ],
+      },
+    };
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels tab="chapter" actor={admin} model={model} busy={false} actions={{}} /></LanguageProvider>);
+    fireEvent.click(screen.getByText(translate(lang, "coordination.panel.manageSections")));
+    expect(screen.getByRole("option", { name: sectionTitle })).toHaveValue("help");
+    expect(screen.getByRole("option", { name: "Archive" })).toHaveValue("archive");
+    expect(screen.getAllByRole("option", { name: pageTitle }).map((option) => option.value)).toEqual(["help/hours", "help/hours"]);
+    expect(screen.getAllByRole("option", { name: "Past notices" }).map((option) => option.value)).toEqual(["archive/notices", "archive/notices"]);
+  });
+
   it("operates chapter hierarchy, attachments, takeover, and coverage states", async () => {
     const actions = Object.fromEntries([
       "onSaveChapterProfile", "onSaveMicrositeSection", "onSaveMicrositePage", "onAttachPublicPageDocument", "onTakeOverPublicPage",
@@ -3304,13 +4731,13 @@ describe("MI1 organization coordination web boundary", () => {
     expect(document.body.innerHTML).not.toContain("member-1");
     fireEvent.click(screen.getByText("Manage sections and pages"));
     for (const [label, value] of [
-      ["Section slug", "new-section"], ["English title", "Help"], ["Spanish title", "Ayuda"],
+      ["Section in the web address", "new-section"], ["English title", "Help"], ["Spanish title", "Ayuda"],
       ["English summary", "Public help"], ["Spanish summary", "Ayuda pública"],
     ]) fireEvent.change(screen.getAllByLabelText(label)[0], { target: { value } });
     fireEvent.click(screen.getByLabelText("Publish section"));
     fireEvent.click(screen.getByRole("button", { name: "Save section" }));
     fireEvent.change(screen.getByLabelText("Section", { selector: "select" }), { target: { value: "help" } });
-    fireEvent.change(screen.getByLabelText("Page slug"), { target: { value: "new-page" } });
+    fireEvent.change(screen.getByLabelText("Page in the web address"), { target: { value: "new-page" } });
     const englishTitles = screen.getAllByLabelText("English title");
     const spanishTitles = screen.getAllByLabelText("Spanish title");
     fireEvent.change(englishTitles[1], { target: { value: "New page" } });
@@ -3342,14 +4769,14 @@ describe("MI1 organization coordination web boundary", () => {
     // The editor no longer dead-ends on the missing profile: the panel now carries
     // the working create-and-publish control itself, bound to the caller's chapter.
     expect(screen.getByRole("heading", { name: "Public campaign profile" })).toBeVisible();
-    expect(screen.queryByText(/Create and publish the chapter/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Create and publish the campaign/)).not.toBeInTheDocument();
     for (const [label, value] of [
       ["English title", "Harborview Care United"], ["Spanish title", "Harborview Care United"],
-      ["English summary", "Public chapter profile."], ["Spanish summary", "Perfil público del capítulo."],
+      ["English summary", "Public campaign profile."], ["Spanish summary", "Perfil público de la campaña."],
     ]) fireEvent.change(screen.getAllByLabelText(label)[0], { target: { value } });
     fireEvent.click(screen.getByLabelText("Publish campaign profile"));
     fireEvent.click(screen.getByRole("button", { name: "Save campaign profile" }));
-    expect(actions.onSaveChapterProfile).toHaveBeenCalledWith(expect.objectContaining({ chapterCode: "wor", published: true }));
+    expect(actions.onSaveChapterProfile).toHaveBeenCalledWith(expect.objectContaining({ chapterCode: "wor", published: true }), expect.any(Function));
     fireEvent.click(screen.getByRole("button", { name: "Find available committee contact" }));
     await waitFor(() => expect(screen.getByText("No committee member is covered at this time.")).toBeVisible());
   });
@@ -3368,7 +4795,7 @@ describe("MI1 organization coordination web boundary", () => {
       };
       render(<CoordinationWorkflowPanels tab="chapter" actor={memberWithChapter} model={snapshot} busy={false} actions={actions} />);
       fireEvent.click(screen.getByRole("button", { name: "Find available committee contact" }));
-      await waitFor(() => expect(screen.getByText("Coverage could not be checked. Try again.")).toHaveAttribute("role", "status"));
+      await waitFor(() => expect(screen.getByText("Coverage could not be checked. Try again.")).toHaveAttribute("aria-live", "polite"));
       expect(document.body.innerHTML).not.toContain("chapter coverage unavailable");
       fireEvent.click(screen.getByRole("button", { name: "Find available committee contact" }));
       await waitFor(() => expect(screen.getByText("A committee member is covered at this time.")).toBeVisible());
@@ -3389,14 +4816,14 @@ describe("MI1 organization coordination web boundary", () => {
     const model = { ...snapshot, staff: false, micrositeEditor: { state: "missing" } };
     render(<CoordinationWorkflowPanels tab="chapter" actor={member} model={model} busy={false} actions={actions} />);
     expect(screen.queryByRole("button", { name: "Save campaign profile" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Create and publish the chapter/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Create and publish the campaign/)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Public campaign profile" })).not.toBeInTheDocument();
     expect(actions.onSaveChapterProfile).not.toHaveBeenCalled();
   });
 
   it("keeps the profile editable and publishable after a draft save in the ready state", () => {
     // UX-UG-HALF-DONE-THE-MICROSITE-HIERARCHY-EDITOR-DEAD-ENDS-AT-PUBLIC-CHAPTER-PROFILE-20260921
-    // Codex round 4 regression: saving the create form with the publish
+    // Regression: saving the create form with the publish
     // checkbox unchecked saved a draft and flipped the editor to ready, where no
     // edit/publish control existed — the profile was stuck unpublished. The ready
     // state must carry the same form, prefilled from the projection's profile.
@@ -3426,11 +4853,11 @@ describe("MI1 organization coordination web boundary", () => {
     expect(onSaveChapterProfile).toHaveBeenCalledWith(expect.objectContaining({
       chapterCode: "wor", titleEn: "Harborview Care United", bodyEn: "Draft profile body", published: true,
       expectedUpdatedAt: "2026-09-21T12:00:00.000Z", expectedMissing: false,
-    }));
+    }), expect.any(Function));
   });
 
   it("arms the expected profile version on edits so a stale second-editor save is refused", async () => {
-    // Codex P2 ( round 13): two staff load the same profile at T0; the
+    // Two staff load the same profile at T0; the
     // first save must not be silently overwritten by the second editor's stale
     // T0 form. The ready-state form must submit the updatedAt the editor
     // projected at load, and the adapter must forward it as the RPC's
@@ -3451,7 +4878,7 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save campaign profile" }));
     expect(onSaveChapterProfile).toHaveBeenCalledWith(expect.objectContaining({
       chapterCode: "wor", expectedUpdatedAt: "2026-09-21T13:00:00.000Z",
-    }));
+    }), expect.any(Function));
     const rpc = vi.fn(async (name, args) => ({ data: { ok: true, name, args }, error: null }));
     const adapter = createOrganizationCoordinationAdapter({ rpc });
     await adapter.saveChapterProfile(chapterStaff, {
@@ -3480,18 +4907,18 @@ describe("MI1 organization coordination web boundary", () => {
       micrositeEditor: { state: "missing", chapterCode: "wor", sections: [], pages: [], attachments: [], takeovers: [] },
     };
     render(<CoordinationWorkflowPanels tab="chapter" actor={chapterStaff} model={model} busy={false} actions={{ onSaveChapterProfile }} />);
-    fireEvent.change(screen.getByLabelText("English title"), { target: { value: "Worcester" } });
-    fireEvent.change(screen.getByLabelText("Spanish title"), { target: { value: "Worcester" } });
+    fireEvent.change(screen.getByLabelText("English title"), { target: { value: "Harborview" } });
+    fireEvent.change(screen.getByLabelText("Spanish title"), { target: { value: "Harborview" } });
     fireEvent.change(screen.getByLabelText("English summary"), { target: { value: "English profile" } });
     fireEvent.change(screen.getByLabelText("Spanish summary"), { target: { value: "Perfil español" } });
     fireEvent.click(screen.getByRole("button", { name: "Save campaign profile" }));
     expect(onSaveChapterProfile).toHaveBeenCalledWith(expect.objectContaining({
       chapterCode: "wor", published: false, expectedUpdatedAt: null, expectedMissing: true,
-    }));
+    }), expect.any(Function));
   });
 
   it("keeps the ready editor profile through adapter snapshot normalization", async () => {
-    // Codex P1 ( round 7): get_public_chapter_microsite_editor returns
+    // get_public_chapter_microsite_editor returns
     // profile, but normalizeCoordinationSnapshot dropped it, so the ready-state
     // edit/publish panel never rendered after a draft save.
     const profile = {
@@ -3541,8 +4968,8 @@ describe("MI1 organization coordination web boundary", () => {
     const { rerender } = render(
       <CoordinationWorkflowPanels tab="chapter" actor={actorA} model={missing("wor")} busy={false} actions={{ onSaveChapterProfile }} />,
     );
-    fireEvent.change(screen.getByLabelText("English title"), { target: { value: "Worcester draft" } });
-    expect(screen.getByLabelText("English title")).toHaveValue("Worcester draft");
+    fireEvent.change(screen.getByLabelText("English title"), { target: { value: "Harborview draft" } });
+    expect(screen.getByLabelText("English title")).toHaveValue("Harborview draft");
     rerender(
       <CoordinationWorkflowPanels tab="chapter" actor={actorB} model={missing("bos")} busy={false} actions={{ onSaveChapterProfile }} />,
     );
@@ -3554,11 +4981,11 @@ describe("MI1 organization coordination web boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save campaign profile" }));
     expect(onSaveChapterProfile).toHaveBeenCalledWith(expect.objectContaining({
       chapterCode: "bos", titleEn: "Boston draft",
-    }));
+    }), expect.any(Function));
   });
 
   it("offers no profile write while the microsite editor projection is degraded", () => {
-    // Codex P1 ( round 11): when get_public_chapter_microsite_editor
+    // When get_public_chapter_microsite_editor
     // fails, adapter.load() substitutes the empty 'missing' editor, which is
     // indistinguishable from a real missing profile except through
     // degradedProjections. The blank create form then let a submit overwrite an
@@ -3599,6 +5026,47 @@ describe("MI1 organization coordination web boundary", () => {
     expect(screen.getAllByLabelText("English summary")[0]).toHaveValue("Published body");
   });
 
+  it.each([
+    ["en", "Mission badges", ["Bronze", "Silver", "Gold"]],
+    ["es", "Insignias de misiones", ["Bronce", "Plata", "Oro"]],
+  ])("uses localized mission badge tiers in %s", (lang, heading, labels) => {
+    const badges = [
+      { missionId: "mission-1", alias: "Member A", badge: "bronze" },
+      { missionId: "mission-2", alias: "Member B", badge: "silver" },
+      { missionId: "mission-3", alias: "Member C", badge: "gold" },
+      { missionId: "mission-4", alias: "Member D", badge: "legacy" },
+    ];
+    render(
+      <LanguageProvider lang={lang}>
+        <CoordinationWorkflowPanels tab="missions" actor={member} model={snapshot} extensions={readyExtensions({ badges })} busy={false} actions={{}} />
+      </LanguageProvider>,
+    );
+    const panel = within(screen.getByRole("heading", { name: heading }).closest("section"));
+    for (const [index, { alias, badge }] of badges.entries()) {
+      expect(within(panel.getByText(alias).closest("article")).getByText(labels[index] ?? badge)).toBeVisible();
+    }
+  });
+
+  it.each([
+    ["en", "Recent mission activity", "Objective completed", "Participant joined", "Active", "10 points", "Recorded", "Activity type unavailable"],
+    ["es", "Actividad reciente de misiones", "Objetivo completado", "Participante incorporado", "Activo", "10 puntos", "Registrado", "Tipo de actividad no disponible"],
+  ])("labels recent mission activity in %s", (lang, heading, objective, joined, active, points, recorded, unknown) => {
+    const recentActivity = [
+      { recordId: "mission-1", createdAt: "2026-08-28", type: "complete_objective", pointsDelta: 10 },
+      { recordId: "mission-2", createdAt: "2026-08-27", type: "participant_joined", toStatus: "active" },
+      { recordId: "mission-3", createdAt: "2026-08-26", type: "legacy_event" },
+    ];
+    render(<LanguageProvider lang={lang}><CoordinationWorkflowPanels
+      tab="missions" actor={staff} model={snapshot} extensions={readyExtensions({ recentActivity })} busy={false} actions={{}}
+    /></LanguageProvider>);
+    const panel = within(screen.getByRole("heading", { name: heading }).closest("section"));
+    const row = (label) => within(panel.getByText(label).closest("article"));
+    expect(row(objective).getByText(points)).toBeVisible();
+    expect(row(joined).getByText(active)).toBeVisible();
+    expect(row(unknown).getByText(recorded)).toBeVisible();
+    expect(panel.queryByText(/legacy/)).toBeNull();
+  });
+
   it("renders mission activity, mobilization progress, and unsupported panel states", () => {
     const model = { ...snapshot };
     const extensions = readyExtensions({
@@ -3633,7 +5101,8 @@ describe("MI1 organization coordination web boundary", () => {
     // (b) the form names, on screen, the zone the submit will stamp.
     const timezoneLabel = "Timezone the window is stored and evaluated in";
     expect(creator.getByLabelText(timezoneLabel)).toHaveValue("America/New_York");
-    expect(screen.getByText(/stored and evaluated in America\/New_York/)).toBeVisible();
+    // Record 12881 (U05-R2-18): the note names the zone as a place.
+    expect(screen.getByText(/stored and evaluated in New York — Eastern Time/)).toBeVisible();
 
     fireEvent.change(creator.getByLabelText("Committee member ID"), { target: { value: "member-1" } });
     fireEvent.change(creator.getByLabelText("Day (0–6)"), { target: { value: "2" } });
@@ -3683,7 +5152,7 @@ describe("MI1 organization coordination web boundary", () => {
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({
       config: expect.objectContaining({ startMinute: 600, endMinute: 1440, timezone: "America/Chicago" }),
     }), expect.any(Function));
-    expect(screen.getByText(/stored and evaluated in America\/Chicago/)).toBeVisible();
+    expect(screen.getByText(/stored and evaluated in Chicago — Central Time/)).toBeVisible();
   });
 });
 

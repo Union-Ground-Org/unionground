@@ -10,6 +10,9 @@ import route from "../api/engagement-delivery.js";
 import { vercelCronTickHeaders } from "./helpers/vercelCronTick.js";
 import { PORTAL_HOST, PORTAL_ORIGIN, SAMPLE_HOST, SAMPLE_ORIGIN } from "./helpers/fictional-provider.js";
 
+
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
+
 // The bridge reads the deployment's public origin when it loads; the fictional
 // portal stands in for it (tests/helpers/fictional-provider.js).
 vi.hoisted(() => { process.env.PUBLIC_SITE_APP_ORIGIN = "https://app.unionground.test"; });
@@ -229,36 +232,56 @@ describe("engagement email bridge: the message Resend receives", () => {
     expect(call.body.html).toContain(`href="${unsubscribeFor("announcements")}"`);
     expect(call.body.html).toContain("<p style=\"margin:0 0 14px;font-size:16px;line-height:1.55;color:#3d4a44\">Meeting starts at six.</p>");
     expect(call.body.html).toContain('<html lang="en">');
+    expect(call.body.html).toContain('href="https://app.unionground.test/m/settings/notifications"');
+    expect(call.body.text).toContain("Email settings: https://app.unionground.test/m/settings/notifications");
+  });
+
+  it.each([
+    ["survey_invitation", "A survey is ready for you in Union Ground.", "Hay una encuesta lista para que la respondas en Union Ground."],
+    ["survey_reminder", "A survey is still waiting for your response in Union Ground.", "Aún tienes una encuesta pendiente en Union Ground."],
+  ])("localizes the %s body without translating the survey's title", async (kind, en, es) => {
+    const calls = stubResend();
+    for (const [locale, expected] of [["es", es], ["en", en]]) {
+      const body = contract({
+        locale, category: "surveys", subject: "Scheduling <survey>", text: en,
+        actionPath: "/m/voice?survey=s-1", metadata: { deliveryId: DELIVERY, kind },
+      });
+      expect((await callBridge({ body })).status).toBe(200);
+      const { subject, html, text } = calls.at(-1).body;
+      expect(subject).toBe("Scheduling <survey>");
+      expect(html).toContain("Scheduling &lt;survey&gt;");
+      expect(html).toContain(expected);
+      expect(text.startsWith(expected + "\n")).toBe(true);
+      if (locale === "es") expect(html).not.toContain(en);
+    }
   });
 
   it("writes the frame in Spanish for a Spanish reader, escapes the author's words, and adds the sending organization's postal line", async () => {
     const calls = stubResend();
     const body = contract({
       locale: "es",
-      subject: "Encuesta <b>nueva</b>",
+      subject: "Anuncio <b>nueva</b>",
       text: "Hola & bienvenidos\n<script>x</script>",
-      category: "surveys",
-      actionPath: "/m/voice?survey=s-1",
-      metadata: { deliveryId: DELIVERY, kind: "survey_invitation" },
       postalAddress: "100 Main St, Springfield",
     });
     expect((await callBridge({ body })).status).toBe(200);
     const sent = calls[0].body;
     expect(sent.html).toContain('<html lang="es">');
-    expect(sent.html).toContain("ENCUESTA");
-    expect(sent.html).toContain("Responder la encuesta");
+    expect(sent.html).toContain("ANUNCIO DEL SINDICATO");
+    expect(sent.html).toContain("Leerlo en Union Ground");
     expect(sent.html).toContain("Cancelar la suscripción a estos correos");
-    expect(sent.html).toContain("Encuesta &lt;b&gt;nueva&lt;/b&gt;");
+    expect(sent.html).toContain("Anuncio &lt;b&gt;nueva&lt;/b&gt;");
     expect(sent.html).toContain("Hola &amp; bienvenidos<br>&lt;script&gt;x&lt;/script&gt;");
     expect(sent.html).not.toContain("<script>");
     expect(sent.html).toContain("100 Main St, Springfield");
-    expect(sent.text).toContain(`Responder la encuesta: ${PORTAL_ORIGIN}/m/voice?survey=s-1`);
+    expect(sent.text).toContain("Leerlo en Union Ground: https://app.unionground.test/m/messages?broadcast=broadcast-1");
     expect(sent.text.endsWith("100 Main St, Springfield")).toBe(true);
+    expect(sent.html).toContain('href="https://app.unionground.test/m/settings/notifications"');
+    expect(sent.text).toContain("Ajustes de correo: https://app.unionground.test/m/settings/notifications");
   });
 
   // #9507: each organization's mail carries its own office address; one with
-  // none on file carries none, never a deployment-wide value. A request with
-  // no postalAddress key (a database not yet migrated) keeps today's line.
+  // none on file carries none, never a deployment-wide value.
   it("prints each sending organization's own address and none for an organization with none, ignoring any deployment value", async () => {
     vi.stubEnv("ORG_POSTAL_ADDRESS", "999 Shared Street, Elsewhere");
     const calls = stubResend();
@@ -277,17 +300,18 @@ describe("engagement email bridge: the message Resend receives", () => {
       expect(sent.text).not.toContain("Shared Street");
       expect(sent.html).not.toContain("Shared Street");
     }
-    expect(none.text.endsWith(`Email settings: ${PORTAL_ORIGIN}/m/settings`)).toBe(true);
+    expect(none.text.endsWith(`Email settings: ${PORTAL_ORIGIN}/m/settings/notifications`)).toBe(true);
     expect(unusable.text).not.toContain("Cedar");
     expect(unusable.html).not.toContain("Cedar");
   });
 
-  it("keeps the deployment-wide line for a request with no postalAddress key", async () => {
-    vi.stubEnv("ORG_POSTAL_ADDRESS", "999 Shared Street, Elsewhere");
+  it("omits the postal line when a request has no postalAddress key", async () => {
+    const sharedAddress = "999 Shared Street, Elsewhere";
+    vi.stubEnv("ORG_POSTAL_ADDRESS", sharedAddress);
     const calls = stubResend();
     expect((await callBridge({ body: contract() })).status).toBe(200);
-    expect(calls[0].body.text.endsWith("999 Shared Street, Elsewhere")).toBe(true);
-    expect(calls[0].body.html).toContain("999 Shared Street, Elsewhere");
+    expect(calls[0].body.text).not.toContain(sharedAddress);
+    expect(calls[0].body.html).not.toContain(sharedAddress);
   });
 
   it("drops a pasted control character instead of refusing the row, keeping the body's line breaks", async () => {
@@ -338,7 +362,7 @@ describe("engagement email bridge on the SAMPLE host", () => {
     const calls = stubResend();
     for (const list of ["", "not-an-address", "a@x.test,b@x.test,c@x.test,d@x.test,e@x.test,f@x.test"]) {
       vi.stubEnv("ENGAGEMENT_EMAIL_BRIDGE_SAMPLE_RECIPIENTS", list);
-      expect(await callBridge({ host: SAMPLE_HOST, body: contract({ to: "a@x.test" }) })).toMatchObject({ status: 403, body: { error: "recipient-not-allowed" } });
+      expect(await callBridge({ host: "unionground.invalid", body: contract({ to: "a@x.test" }) })).toMatchObject({ status: 403, body: { error: "recipient-not-allowed" } });
     }
     expect(calls).toHaveLength(0);
   });
@@ -346,13 +370,13 @@ describe("engagement email bridge on the SAMPLE host", () => {
   it("sends only to the operator test inbox, marked as a SAMPLE test, with SAMPLE links", async () => {
     vi.stubEnv("ENGAGEMENT_EMAIL_BRIDGE_SAMPLE_RECIPIENTS", " Operator@Example.test ");
     const calls = stubResend();
-    expect((await callBridge({ host: SAMPLE_HOST, body: contract({ to: "member@example.test" }) })).status).toBe(403);
+    expect((await callBridge({ host: "unionground.invalid", body: contract({ to: "member@example.test" }) })).status).toBe(403);
     expect(calls).toHaveLength(0);
-    expect((await callBridge({ host: SAMPLE_HOST, body: contract({ to: "operator@example.test" }) })).status).toBe(200);
+    expect((await callBridge({ host: "unionground.invalid", body: contract({ to: "operator@example.test" }) })).status).toBe(200);
     expect(calls).toHaveLength(1);
     expect(calls[0].body.subject).toBe("[SAMPLE] Chapter update");
     expect(calls[0].body.to).toEqual(["operator@example.test"]);
-    expect(calls[0].body.text).toContain(`${SAMPLE_ORIGIN}/m/messages?broadcast=broadcast-1`);
+    expect(calls[0].body.text).toContain("https://unionground.invalid/m/messages?broadcast=broadcast-1");
     expect(calls[0].body.text).toContain("SAMPLE test send");
   });
 
@@ -391,8 +415,9 @@ describe("the delivery route and the bridge together", () => {
         path, category, transactional: false, unsubscribeToken: tokenFor(category),
       });
       if (target.includes("complete_engagement_delivery")) {
-        seen.complete.push(JSON.parse(init.body));
-        return jsonResponse({ state: "ok" });
+        const outcome = JSON.parse(init.body);
+        seen.complete.push(outcome);
+        return jsonResponse({ id: outcome.p_delivery_id, state: outcome.p_success ? "sent" : "failed" });
       }
       if (target === BRIDGE_URL && webhook) return webhook(init);
       if (target === BRIDGE_URL) {

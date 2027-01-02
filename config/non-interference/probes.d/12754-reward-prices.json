@@ -1,0 +1,21 @@
+{
+  "note": "#12754: the organization administrator's reward price setter, and a person taking a priced reward (#13495: the proof's fixtures price Golden Mark at zero points in every organization, because each call rolls back and a price set by one probe never reaches the next).",
+  "functions": {
+    "set_free_cosmetic_price(p_organization_id uuid, p_item_key text, p_price integer)": {
+      "reason": "An organization administrator sets the own organization's price for a current catalog item; the function returns nothing, so the answer cannot change with a neighbour. A member, a steward or another organization's caller is refused the same way whether or not the neighbour exists.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_item_key": "learning-spark",
+        "p_price": 5
+      }
+    },
+    "take_free_cosmetic(p_organization_id uuid, p_item_key text, p_price integer)": {
+      "reason": "A person takes Golden Mark at the zero price their own organization set. The answer is the points spent and the person's own points, with no generated id, so it cannot change with a neighbour; another organization's caller is refused the same way whether or not the neighbour exists.",
+      "arguments": {
+        "p_organization_id": "$organizationId",
+        "p_item_key": "golden-mark",
+        "p_price": 0
+      }
+    }
+  }
+}

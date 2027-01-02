@@ -1,3 +1,7 @@
+import { compareLabels } from './compareText';
+import { deviceCalendarDay } from './evidenceTimestamp';
+import type { OrganizationRegionalFormats } from './organizationRegionalFormats';
+import { searchFinds } from '../../../../src/lib/nameSearch.js';
 // Member steward-roster and member org-structure contract, native side.
 //
 // REQ-UG-MEMBER-FIND-MY-STEWARD-HOME-ENTRY-20260922 and
@@ -23,7 +27,7 @@
 export const MEMBER_ORG_CHART_KINDS = ['agency', 'union'] as const;
 export type MemberOrgChartKind = (typeof MEMBER_ORG_CHART_KINDS)[number];
 
-export const MEMBER_VISIBLE_RELATIONSHIP_KINDS = ['reports_to'] as const;
+export const MEMBER_VISIBLE_RELATIONSHIP_KINDS: readonly ['reports_to'] = ['reports_to'];
 export type MemberVisibleRelationshipKind = (typeof MEMBER_VISIBLE_RELATIONSHIP_KINDS)[number];
 
 /** Exactly the RPC names §5 tells every lane to use. */
@@ -181,6 +185,59 @@ export function normalizeMemberStewardRoster(payload: unknown): MemberStewardCar
   return cards;
 }
 
+// #13794: whether a steward request from this member can reach anyone. The
+// website's stewardPresence (src/lib/stewardConversations.js) applies the same
+// rule, so the two agree (ledger 1706):
+// - 'named': a steward other than the member is on the chapter's roster;
+// - 'paused': stewards are on the roster, but the server says none of them can
+//   read this member's requests (two-step sign-in, unit coverage);
+// - 'onlySelf': the member is the chapter's only steward, and the server says
+//   nobody else can read the request;
+// - 'none': nobody is on the roster, and the server says nobody can read it;
+// - 'noChapter': the member has no chapter (the roster read refuses by design);
+// - 'unknown': the roster could not be read, or it holds no other steward and
+//   the server's answer is positive or missing; the screen keeps the request.
+// The fallback therefore needs the server's own "nobody can read this member"
+// (#14144 finals 2 and 3; ledger 1707): a positive answer may come from a
+// steward of another chapter, whom the request never alerts, and the
+// alert also reaches organization-grant stewards off the roster, so
+// only a negative answer proves nobody. A failed or late answer keeps the
+// request offered. Whether a sent request reached anyone is the
+// server's answer to the request itself (request_member_steward).
+export type MemberStewardPresence = 'named' | 'paused' | 'onlySelf' | 'none' | 'noChapter' | 'unknown';
+
+export type MemberStewardRosterRead = { ok: true; payload: unknown } | { ok: false; error: unknown };
+
+// The roster read refuses a member with no chapter with this exact message.
+const ROSTER_NEEDS_CHAPTER = 'member chapter required';
+
+export function memberStewardPresence(read: MemberStewardRosterRead, viewerID: string | null, messageAvailable: boolean | null): MemberStewardPresence {
+  if (!read.ok) {
+    const message = record(read.error)?.message;
+    return typeof message === 'string' && message.includes(ROSTER_NEEDS_CHAPTER) ? 'noChapter' : 'unknown';
+  }
+  const envelope = record(read.payload);
+  const list: unknown = envelope ? envelope.stewards : read.payload;
+  // Presence counts every steward the roster identifies, named or not.
+  const ids: string[] = [];
+  for (const row of rows(list)) {
+    const id = text(row.id);
+    if (id) ids.push(id);
+  }
+  if (!Array.isArray(list)) return 'unknown';
+  const others = viewerID ? ids.filter((id) => id !== viewerID) : ids;
+  const self = others.length !== ids.length;
+  if (messageAvailable === false && others.length > 0) return 'paused';
+  if (others.length > 0) return 'named';
+  if (messageAvailable !== false) return 'unknown';
+  return self ? 'onlySelf' : 'none';
+}
+
+/** A request is offered unless the read proves nobody could receive it. */
+export function memberStewardRequestReachable(presence: MemberStewardPresence): boolean {
+  return presence === 'named' || presence === 'unknown';
+}
+
 function normalizeChart(value: unknown): MemberOrgChart | null {
   const row = record(value);
   if (!row || !isChartKind(row.chartKind)) return null;
@@ -246,7 +303,7 @@ export function normalizeMemberOrgStructure(payload: unknown): MemberOrgStructur
 
 function compareNodes(left: MemberOrgNode, right: MemberOrgNode): number {
   if (left.sortOrder !== right.sortOrder) return left.sortOrder - right.sortOrder;
-  return left.label.localeCompare(right.label);
+  return compareLabels(left.label, right.label);
 }
 
 /**
@@ -308,20 +365,25 @@ export function searchMemberOrgNodes(
   rowsToSearch: readonly MemberOrgTreeRow[],
   query: string,
 ): MemberOrgTreeRow[] {
-  const needle = query.trim().toLocaleLowerCase();
-  if (needle === '') return [...rowsToSearch];
-  return rowsToSearch.filter(({ node }) => [node.label, node.subtitle, node.badge, node.chipLabel, node.reportsToLabel]
-    .some((field) => field !== null && field.toLocaleLowerCase().includes(needle)));
+  return rowsToSearch.filter(({ node }) => searchFinds(query, node.label, node.subtitle, node.badge, node.chipLabel, node.reportsToLabel));
 }
 
 /**
  * The source's own provenance line, when the import carried one, matching the
  * web view: the first node naming a source, with its as-of date when present.
  */
-export function memberOrgSourceLine(charts: readonly MemberOrgChart[]): string | null {
+/** Where a node's facts come from, and the day they were read, in the reader's own date words. */
+export function memberOrgNodeSource(node: Pick<MemberOrgNode, 'sourceLabel' | 'sourceAsOf'>, locale: string, regionalFormats?: OrganizationRegionalFormats | null): string | null {
+  if (!node.sourceLabel) return null;
+  const day = deviceCalendarDay(node.sourceAsOf, locale, { dateOnly: true, regionalFormats }) ?? node.sourceAsOf;
+  return day ? `${node.sourceLabel} · ${day}` : node.sourceLabel;
+}
+
+export function memberOrgSourceLine(charts: readonly MemberOrgChart[], locale: string, regionalFormats?: OrganizationRegionalFormats | null): string | null {
   for (const chart of charts) {
     for (const node of chart.nodes) {
-      if (node.sourceLabel) return [node.sourceLabel, node.sourceAsOf].filter((value) => value !== null).join(' · ');
+      const source = memberOrgNodeSource(node, locale, regionalFormats);
+      if (source) return source;
     }
   }
   return null;
@@ -340,8 +402,8 @@ export function memberOrgChartsWithContent(structure: MemberOrgStructure): Membe
 export type MemberOrgDataPort = {
   loadStewardRoster: () => Promise<unknown>;
   loadOrganizationStructure: () => Promise<unknown>;
-  /** `start_member_steward_conversation(p_steward_user_id, p_body)`. */
-  startStewardConversation: (stewardUserID: string, body: string) => Promise<unknown>;
+  /** `start_member_steward_conversation(p_steward_user_id, p_body, p_operation_id)`. */
+  startStewardConversation: (stewardUserID: string, body: string, operationID: string) => Promise<unknown>;
 };
 
 export type MemberStewardConversationStart = {
@@ -363,6 +425,7 @@ export async function startSelectedStewardConversation(
   port: Pick<MemberOrgDataPort, 'startStewardConversation'>,
   stewardUserID: string,
   body: string,
+  operationID: string,
 ): Promise<MemberStewardConversationStart> {
   const steward = stewardUserID.trim();
   const clean = body.trim();
@@ -370,7 +433,7 @@ export async function startSelectedStewardConversation(
   if (clean === '' || clean.length > MEMBER_MESSAGE_MAX_LENGTH) {
     throw new Error('Messages must be between 1 and 4,000 characters.');
   }
-  const reply = record(await port.startStewardConversation(steward, clean));
+  const reply = record(await port.startStewardConversation(steward, clean, operationID));
   const conversationID = reply ? text(reply.conversationId) : null;
   if (!reply || !conversationID || text(reply.stewardUserId) !== steward) {
     throw new Error('The conversation could not be confirmed.');

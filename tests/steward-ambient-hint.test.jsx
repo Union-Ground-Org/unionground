@@ -1,10 +1,11 @@
 // REQ-UG-STEWARD-AMBIENT-HINTS-20261001: the steward side of the old
 // ambient knowledge hint.
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { STEWARD_HINTS_SWITCH, StewardAmbientHint, pickStewardHint } from "../src/features/memberHome/StewardAmbientHint.jsx";
 import { catalogue } from "../src/lib/i18n.js";
+import { stewardHintCatalogue } from "../src/lib/i18n/stewardHint.js";
 
 // Built at runtime so the secret scanner does not read a JWT-shaped literal; payload is {"session_id":"s1"}.
 const fakeJwtPayload = Buffer.from(JSON.stringify({ session_id: "s1" })).toString("base64").replace(/=+$/, "");
@@ -26,7 +27,7 @@ describe("pickStewardHint", () => {
   it("prefers a staff-audience item, then an everyone item, never a members-only one", () => {
     const all = { id: "a", title: "For everyone", audience: "all" };
     const staff = { id: "s", title: "For the committee", audience: "staff" };
-    const members = { id: "m", title: "Members only", audience: "members" };
+    const members = { id: "m", title: "Workers only", audience: "members" };
     expect(pickStewardHint([all, staff])).toBe(staff);
     expect(pickStewardHint([members, all])).toBe(all);
     expect(pickStewardHint([members])).toBeNull();
@@ -35,6 +36,19 @@ describe("pickStewardHint", () => {
 });
 
 describe("StewardAmbientHint", () => {
+  it.each([
+    ["en", "The committee member hint could not be loaded.", "Try again"],
+    ["es", "No se pudo cargar el consejo para miembros del comité.", "Reintentar"],
+  ])("announces a failed read and retries it in %s", async (lang, message, retry) => {
+    const { learningContent, listContent } = wiring([{ id: "s", title: "Listen first", audience: "staff" }], { locale: lang });
+    listContent.mockRejectedValueOnce(new Error("offline"));
+    render(<LanguageProvider lang={lang}><StewardAmbientHint data={ON} learningContent={learningContent} /></LanguageProvider>);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    fireEvent.click(screen.getByRole("button", { name: retry }));
+    expect(await screen.findByRole("heading", { name: "Listen first" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows one quiet hint from the learning library the steward can read", async () => {
     const { listContent, learningContent } = wiring([
       { id: "q", kind: "quote", title: "Listen first", body: "Ask what happened before you advise.", attribution: "Campaign training", audience: "staff" },
@@ -69,7 +83,10 @@ describe("StewardAmbientHint", () => {
 
   it("has Spanish copy for every English key", () => {
     const keys = Object.keys(catalogue.en).filter((key) => key.startsWith("stewardHint.") || key.startsWith(`settings.def.${STEWARD_HINTS_SWITCH}.`));
-    expect(keys).toHaveLength(3);
-    for (const key of keys) expect(catalogue.es[key], key).toBeTruthy();
+    expect(keys).toHaveLength(4);
+    for (const key of keys) {
+      expect(catalogue.es[key], key).toBeTruthy();
+      expect(catalogue.es[key], key).toBe(stewardHintCatalogue.es[key]);
+    }
   });
 });

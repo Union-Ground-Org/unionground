@@ -1,8 +1,14 @@
 // @vitest-environment node
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { fnBody, loadMigrationSql, migrationNames } from "./helpers/migration.js";
+import { fnBody, latestFnBody, loadMigrationSql, migrationNames } from "./helpers/migration.js";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { dropScratchDatabase, SCRATCH_DROP_HOOK_MS } from "./helpers/scratch-database.js";
+
+// #13845, #13774: the answer of each long article is in its opening;
+// the question's words, or a word sharing their stem, come only later.
+const VACATION_BODY = `Annual leave: each employee earns twelve days of paid leave a year, taken in full or half days. ${"Parking permits and building badges are issued by the facilities office. ".repeat(30)}This contract expires on June 30, 2027.`;
+const SALARY_BODY = `The salary is thirty dollars per hour. ${"Annual leave follows the calendar. ".repeat(60)}Salaried employees follow the holiday schedule.`;
 
 // Real PostgreSQL ranking/RLS, in a database owned by this test. No production
 // schemas or real accounts are used, even when run by the required CI lane.
@@ -43,7 +49,7 @@ describe.skipIf(process.env.RUN_COMPASS_RETRIEVAL_DB_TESTS !== "1")("Compass pri
         knowledge_source_id uuid, content_origin text not null,
         compass_corpus_rule text default 'published-document', compass_filing jsonb, compass_classification jsonb
       );
-      create table public.member_rights_lessons (id text, title text, label text, description text, script text, order_index integer);
+      create table public.member_rights_lessons (id text, title text, label text, description text, script text, title_es text, description_es text, script_es text, order_index integer);
       create table public.chapter_documents (id text, title text, document_type text, summary text, body text, chapter_id text, status text);
       create table public.member_cases (id text, title text, reference text, articles text, case_type text, user_id uuid);
       alter table public.member_kb_articles enable row level security;
@@ -58,6 +64,11 @@ describe.skipIf(process.env.RUN_COMPASS_RETRIEVAL_DB_TESTS !== "1")("Compass pri
         ('other-chapter', 'contract', 'grievance', 'Article 12', repeat('grievance ',100), array['grievance'], 0, 'chapter-b', false, 'published', auth.uid(), now(), true, 'authored'),
         ('draft', 'contract', 'grievance', 'Article 12', repeat('grievance ',100), array['grievance'], 0, 'chapter-a', false, 'draft', auth.uid(), now(), true, 'authored'),
         ('unverified', 'contract', 'grievance', 'Article 12', repeat('grievance ',100), array['grievance'], 0, 'chapter-a', false, 'published', null, null, true, 'authored');
+      -- #13845 round 1: long articles whose answer is in the opening and whose
+      -- later text holds the question's words (or a word sharing their stem).
+      insert into public.member_kb_articles (slug, kind, title, article_ref, body, keywords, order_index, chapter_id, is_sample, status, verified_by, verified_at, visible, content_origin)
+      values ('long-vacation', 'contract', 'Vacation', 'Article 20', $vacation$${VACATION_BODY}$vacation$, array['leave'], 20, 'chapter-a', false, 'published', auth.uid(), now(), true, 'authored'),
+        ('long-pay', 'contract', 'Pay', 'Article 21', $salary$${SALARY_BODY}$salary$, array['pay'], 21, 'chapter-a', false, 'published', auth.uid(), now(), true, 'authored');
       insert into private.knowledge_source_verdicts values
         ('00000000-0000-4000-8000-0000000000c1', true),
         ('00000000-0000-4000-8000-0000000000c2', false);
@@ -122,6 +133,21 @@ describe.skipIf(process.env.RUN_COMPASS_RETRIEVAL_DB_TESTS !== "1")("Compass pri
         language sql stable as $$ select p_article.compass_scope_path = array[p_article.chapter_id]
           and p_article.compass_organization_id = private.compass_context_organization() $$;
     `);
+    // #13774: the live definer cuts each snippet with the real
+    // private.compass_section_snippet (may live in an earlier migration once a
+    // later migration replaces public.search_member_kb alone).
+    const snippetDef = latestFnBody("private.compass_section_snippet");
+    if (snippetDef) {
+      await client.query(snippetDef);
+      await client.query("grant execute on function private.compass_section_snippet(text, integer) to authenticated");
+    }
+    // #14962: the live definer folds inclusive slash endings through the real
+    // private.compass_search_text in the question and every searched text.
+    const searchTextDef = latestFnBody("private.compass_search_text");
+    if (searchTextDef) {
+      await client.query(searchTextDef);
+      await client.query("grant execute on function private.compass_search_text(text) to authenticated");
+    }
     await client.query(fnBody(loadMigrationSql(names.at(-1)), "public.search_member_kb"));
     await client.query("revoke all on function public.search_member_kb(text, integer) from public, anon");
     await client.query("grant execute on function public.search_member_kb(text, integer) to authenticated");
@@ -129,11 +155,9 @@ describe.skipIf(process.env.RUN_COMPASS_RETRIEVAL_DB_TESTS !== "1")("Compass pri
   }, 30_000);
   afterAll(async () => {
     if (client) await client.end();
-    if (admin) {
-      if (database) await admin.query(`drop database if exists ${database} with (force)`);
-      await admin.end();
-    }
-  }, 30_000);
+    // Ledger 1151: the drop may finish in the background on a loaded runner.
+    await dropScratchDatabase(admin, database);
+  }, SCRATCH_DROP_HOOK_MS);
   it("fills the nonprivate limit even when matching cases outrank published sources", async () => {
     const { rows } = await client.query("select * from public.search_member_kb('grievance',4)");
     expect(rows).toHaveLength(4);
@@ -166,6 +190,17 @@ describe.skipIf(process.env.RUN_COMPASS_RETRIEVAL_DB_TESTS !== "1")("Compass pri
     await client.query("set role authenticated");
     const restored = await client.query("select * from public.search_member_kb('narwhal',6)");
     expect(restored.rows.map((row) => row.source_id)).toContain("kb:imported-current");
+  });
+  it("sends a long article's opening, not a later sentence that shares the question's words (#13845)", async () => {
+    const vacation = (await client.query("select * from public.search_member_kb('What does my contract say about vacation?', 6)")).rows
+      .find((row) => row.source_id === "kb:long-vacation");
+    expect(vacation?.snippet.startsWith("Annual leave: each employee earns twelve days of paid leave a year")).toBe(true);
+    expect(vacation.snippet).not.toContain("expires");
+    expect(vacation.snippet.length).toBeLessThanOrEqual(1800);
+    const pay = (await client.query("select * from public.search_member_kb('What is the salary?', 6)")).rows
+      .find((row) => row.source_id === "kb:long-pay");
+    expect(pay?.snippet.startsWith("The salary is thirty dollars per hour.")).toBe(true);
+    expect(pay.snippet).not.toContain("Salaried");
   });
   it("preserves invoker RLS, publication/chapter scope, limits and anonymous denial", async () => {
     const { rows } = await client.query("select * from public.search_member_kb('grievance',99)");

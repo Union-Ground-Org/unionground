@@ -4,6 +4,9 @@ import { createHash } from "node:crypto";
 // This reader checks the version and byte binding; it never classifies prose or
 // accepts a publication flag as permission to send an arbitrary document.
 export const COMPASS_DOCUMENT_RULE_VERSION = "compass-document-v1";
+// The longest source text Compass sends the model (#13774): the whole article
+// when it fits, as the database's private.compass_section_snippet cuts it.
+export const COMPASS_SOURCE_CHARS = 1800;
 const digest = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 const RULES = new Set(["published-document", "public-filing"]);
 
@@ -35,13 +38,18 @@ export function classifiedCompassSource(source) {
   if (!ready(classification) || !String(source.source_id || "").startsWith("kb:")
       || source.kind === "case") return null;
   const fields = [source.title, source.ref, source.snippet];
+  // The database bounds these in characters (code points, char_length), so
+  // they are counted the same way here: a character outside the Basic
+  // Multilingual Plane is one, not two UTF-16 units (#13845 round 1).
   if (fields.some((text, index) => typeof text !== "string" || !text.trim()
-      || text.length > [160, 120, 400][index]
+      || [...text].length > [160, 120, COMPASS_SOURCE_CHARS][index]
       || [...text].some((character) => character.codePointAt(0) < 32))) return null;
   if (classification.payload_sha256 !== digest(fields.join("\u001f"))) return null;
   if (classification.rule === "public-filing" && !validFiling(classification.filing)) return null;
   const provenance = classification.rule === "public-filing"
     ? ` Filing: ${classification.filing.identity}; source: ${classification.filing.source}; year: ${classification.filing.year}.`
     : "";
-  return { title: source.title, ref: source.ref, snippet: source.snippet, provenance };
+  // #13774: the database says whether the snippet is the whole document; a
+  // part is shown to the model as a part.
+  return { title: source.title, ref: source.ref, snippet: source.snippet, provenance, whole: source.snippet_whole !== false };
 }

@@ -30,6 +30,7 @@ const harness = vi.hoisted(() => {
     if(resource in state.rows) return {data:structuredClone(state.rows[resource]),error:null};
     if(resource==='table:member_profiles') return {data:{id:user.id,first_name:'Darnell',full_name:'Darnell Foster',initials:'DF',language:'en',chapter_id:'chapter-1'},error:null};
     if(resource==='rpc:get_member_rewards_summary') return {data:{totalPoints:100},error:null};
+    if(resource==='rpc:get_member_organization_configuration') return {data:{regionalFormats:{country:'US'}},error:null};
     return {data:resource.startsWith('rpc:')?null:[],error:null};
   };
   const client = {
@@ -81,7 +82,7 @@ it.each([
   ["es", "Perfil", "Guardar perfil", "Perfil actualizado"],
 ])("confirms a successful profile save in %s", async (language, profile, saveLabel, notice) => {
   harness.state.rows["table:member_profiles"] = {
-    id: harness.user.id, first_name: "Darnell", full_name: "Darnell Foster", initials: "DF", role_line: "Member", language, chapter_id: "chapter-1",
+    id: harness.user.id, first_name: "Darnell", full_name: "Darnell Foster", initials: "DF", role_line: "Worker", language, chapter_id: "chapter-1",
   };
   try {
     render(<App />);
@@ -150,7 +151,7 @@ it('R3: reconnect authoritatively reconciles existing notification read state',a
 });
 
 it('R3: Rights save completed over Events invalidates Rights progress before return',async()=>{
- harness.state.rows['table:member_rights_lessons']=[{id:'weingarten',label:'Weingarten',title:'Know your rights',description:'Synthetic guide',steps:['Ask for representation','Pause the interview'],script:'Please wait',order_index:1}];
+ harness.state.rows['table:member_rights_lessons']=[{id:'weingarten',label:'Weingarten',title:'Organizing rights',description:'Synthetic guide',steps:['Ask for representation','Pause the interview'],script:'Please wait',order_index:1}];
  harness.state.rows['table:member_rights_progress']=[{lesson_id:'weingarten',completed_steps:[]}];
  render(<App/>);await screen.findByRole('heading',{name:/Darnell/});
  await navigate('/m/rights');await waitFor(()=>expect(document.querySelector('.view-loading')).toBeNull());
@@ -184,7 +185,7 @@ it.each([false, true])('R3: a forced Rights request settles after navigation and
  await waitFor(()=>expect(document.querySelector('.view-loading')).toBeNull());
  const count=harness.state.operations.length;
  await navigate('/m/rights');
- await screen.findByRole('heading',{name:'Learn'});
+ await screen.findByRole('heading',{name:'Organizing rights'});
  expect(document.querySelector('.view-loading')).toBeNull();
  expect(harness.state.operations, JSON.stringify(harness.state.operations.slice(count))).toHaveLength(count);
 });
@@ -196,7 +197,7 @@ it('preserves the eager loader fallback when an additive rewards read fails', as
  expect(document.querySelector('.view-error')).toBeNull();
  expect(harness.state.loader.inspect().get('rpc:get_member_rewards_summary').status).toBe('error');
  await navigate('/m/rights');
- await screen.findByRole('heading',{name:'Learn'});
+ await screen.findByRole('heading',{name:'Organizing rights'});
  await navigate('/m');
  await screen.findByRole('heading',{name:/Darnell/});
  expect(harness.state.operations.filter(resource=>resource==='rpc:get_member_rewards_summary')).toHaveLength(1);

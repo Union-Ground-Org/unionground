@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { BusyButton } from "./BusyControls.jsx";
+import { useMemo, useState } from "react";
+import { useLeaveForms } from "../lib/keptDrafts.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { localeFor } from "../lib/i18n.js";
 import { configuredWorkloadCsv, defaultWorkloadDefinition, workloadFieldLabel, workloadPersonalSummary, workloadEntryPeriod, workloadStatusText, workloadUnitText, workloadValueText } from "../lib/workloadConfiguration.js";
-import { WorkloadConfiguredEntry } from "./WorkloadConfiguredEntry.jsx";
+import { useWorkloadEntrySend, WorkloadConfiguredEntry, workloadEntryChanged } from "./WorkloadConfiguredEntry.jsx";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // Legacy entries have no version: show their original fixed field meanings.
 export function withWorkloadHistoryDefinition(entry) {
@@ -11,10 +15,30 @@ export function withWorkloadHistoryDefinition(entry) {
 
 export function WorkloadConfiguredHistory({ entries, onSave, unitContext = null, requireUnitContext = false }) {
   const { t, lang } = useLang();
+  const locale = localeFor(lang);
+  const summaryNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }), [locale]);
+  const entryNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 21, useGrouping: false }), [locale]);
   const [status, setStatus] = useState("");
   const [period, setPeriod] = useState("");
   const [fieldKey, setFieldKey] = useState("");
-  const [editing, setEditing] = useState(null);
+  // The one entry being edited: what it held when the edit began, and the words
+  // now. Another tab or a menu press keeps them; Cancel and Edit on another
+  // entry ask first.
+  const [edit, setEdit] = useState(null);
+  const leaveForms = useLeaveForms();
+  const editSend = useWorkloadEntrySend("workload.edit", {
+    read: () => (edit && workloadEntryChanged(edit.definition, edit.draft, edit.start) ? edit : null),
+    restore: setEdit,
+    label: (kept) => t("workload.config.leaveEdit", { date: kept.date }),
+    reset: () => setEdit(null),
+    same: (a, b) => a.id === b.id && JSON.stringify(a.draft) === JSON.stringify(b.draft),
+    saved: () => setEdit(null),
+  });
+  const startEdit = (entry) => {
+    const start = { values: entry.values, status: entry.status };
+    leaveForms("workload.edit", () => { editSend.setMessage(null); setEdit({ id: entry.id, date: entry.dateLabel ?? "", definition: entry.configurationSnapshot.definition, start, draft: start }); });
+  };
+  const changeEdit = (next) => setEdit((now) => now && { ...now, draft: typeof next === "function" ? next(now.draft) : next });
   const rows = entries.map(withWorkloadHistoryDefinition);
   const statuses = [...new Set(rows.map((e) => e.status))];
   const periods = [...new Set(rows.map((e) => workloadEntryPeriod(e)).filter(Boolean))];
@@ -27,8 +51,7 @@ export function WorkloadConfiguredHistory({ entries, onSave, unitContext = null,
     const original = entry.configurationSnapshot;
     if (!unitContext?.effective?.configuration) {
       // No unit context (per-unit settings held, or a chapter without units):
-      // the edit goes through the ordinary save, whatever unit the row names
-      // (gate stage 184 r3s4).
+      // the edit goes through the ordinary save, whatever unit the row names.
       const { unitId: _unitId, ...ordinary } = original;
       return ordinary;
     }
@@ -64,17 +87,23 @@ export function WorkloadConfiguredHistory({ entries, onSave, unitContext = null,
       <label className="xus-field"><span>{t("workload.config.field")}</span><select className="xus-input" value={fieldKey} onChange={(e) => setFieldKey(e.target.value)}><option value="">{t("workload.config.all")}</option>{fields.map((f) => <option value={f.key} key={f.key}>{workloadFieldLabel(f, lang)}</option>)}</select></label>
     </div>
     <p className="xus-note">{t("workload.config.summaryRule")}</p>
-    <ul>{summary.map((s) => <li key={s.key}>{s.unitName ? `${s.unitName} · ` : ""}{s.period} · {t("workload.config.version", { version: s.version })} · {workloadFieldLabel(s.field, lang)}: {Number(s.value.toFixed(2))} {workloadUnitText(s.field, lang)}</li>)}</ul>
-    <button className="mwl-btn mwl-btn--ghost" type="button" disabled={!filtered.length} onClick={download}>{t("workload.downloadCsv")}</button>
-    {!filtered.length && <p>{t("workload.histEmpty")}</p>}
+    <ul>{summary.map((s) => <li key={s.key}>{s.unitName ? `${s.unitName} · ` : ""}{s.period} · {t("workload.config.version", { version: s.version })} · {workloadFieldLabel(s.field, lang)}: {summaryNumber.format(s.value)} {workloadUnitText(s.field, lang)}</li>)}</ul>
+    <BusyButton className="mwl-btn mwl-btn--ghost" type="button" disabledReason={t(entries.length ? "workload.noMatches" : "workload.histEmpty")} disabled={!filtered.length} onClick={download}>{t("workload.downloadCsv")}</BusyButton>
     <div className="mwl-histlist">{filtered.map((entry) => <article className="mwl-card mwl-histrow" key={entry.id}>
       <strong>{entry.dateLabel} · {workloadStatusText(entry.status, lang)} · {t("workload.config.version", { version: entry.configurationSnapshot.version })}</strong>
-      <dl>{entry.configurationSnapshot.definition.fields.filter((f) => Object.hasOwn(entry.values || {}, f.key)).map((f) => <div key={f.key}><dt>{workloadFieldLabel(f, lang)}{f.unit ? ` (${workloadUnitText(f, lang)})` : ""}</dt><dd>{workloadValueText(f, entry.values[f.key], lang)}</dd></div>)}</dl>
+      <dl>{entry.configurationSnapshot.definition.fields.filter((f) => Object.hasOwn(entry.values || {}, f.key)).map((f) => {
+        const value = entry.values[f.key];
+        const displayValue = f.type === "number" && typeof value === "number" ? entryNumber.format(value) : workloadValueText(f, value, lang);
+        return <div key={f.key}><dt>{workloadFieldLabel(f, lang)}{f.unit ? ` (${workloadUnitText(f, lang)})` : ""}</dt><dd>{displayValue}</dd></div>;
+      })}</dl>
       {entry.meta && entry.configurationSnapshot.version === 0 && <span>{entry.meta}</span>}
-      <span>#{entry.receipt}</span>
+      {entry.receipt && <span className="mwl-histreceipt">{t("workload.histReceipt", { code: entry.receipt })}</span>}
       {(entry.unitName || entry.configurationSnapshot?.unitName) && <span>{entry.unitName || entry.configurationSnapshot?.unitName}</span>}
-      {onSave && entry.configurationSnapshot.organizationId && <button className="mwl-btn mwl-btn--ghost" type="button" disabled={requireUnitContext && !unitContext?.effective} onClick={() => setEditing(entry.id)}>{t("workload.config.edit")}</button>}
-      {editing === entry.id && (!requireUnitContext || unitContext?.effective) && <WorkloadConfiguredEntry key={`${entry.id}:${unitContext?.unitId}`} configuration={editConfiguration(entry)} entry={entry} onCancel={() => setEditing(null)} onSave={async (values) => { const result = await onSave(values); if (result) setEditing(null); return result; }} />}
+      {onSave && entry.configurationSnapshot.organizationId && <BusyButton className="mwl-btn mwl-btn--ghost" type="button" pending={editSend.waiting} disabledReason={t("workload.unitNeeded")} disabled={requireUnitContext && !unitContext?.effective} onClick={() => startEdit(entry)}>{t("workload.config.edit")}</BusyButton>}
+      {edit?.id === entry.id && !editSend.waiting && (!requireUnitContext || unitContext?.effective)
+        && workloadEntryChanged(edit.definition, entry, edit.start) && <SpokenMessage className="xus-note">{t("workload.config.editStale")}</SpokenMessage>}
+      {edit?.id === entry.id && (!requireUnitContext || unitContext?.effective) && <WorkloadConfiguredEntry key={`${entry.id}:${unitContext?.unitId}`} configuration={editConfiguration(entry)} entry={entry} draft={edit.draft} onDraftChange={changeEdit} sending={{ ...editSend, send: (_words, write) => editSend.send(edit, write) }}
+        onCancel={() => leaveForms("workload.edit", () => setEdit(null))} onSave={onSave} />}
     </article>)}</div>
   </section>;
 }

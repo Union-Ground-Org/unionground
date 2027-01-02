@@ -4,6 +4,8 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { deletionCompletionCopy } from '../../../../src/lib/accountDeletionCompletion';
 import { createAnnouncementCoordinator } from '../lib/announce';
+import { nativeUiText } from '../lib/nativeUiCopy';
+import { appCover } from '../lib/appCover';
 
 vi.mock('react-native', () => ({ AccessibilityInfo: {}, Platform: { OS: 'ios' } }));
 
@@ -30,22 +32,30 @@ const navigationRoot = layoutTree.statements.find(node =>
 const layoutReturn = navigationRoot!.body!.statements.find(ts.isReturnStatement)!.getText(layoutTree);
 type RenderedNode = { type: unknown; props: Record<string, unknown> | null; children: unknown[] };
 function renderLayout(deletionOutcome: object | null, locked: boolean, privacyCovered: boolean) {
-  const createElement = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): RenderedNode => ({ type, props, children });
+  const languageProvider = Symbol('NativeLanguageContext.Provider');
+  const createElement = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): RenderedNode =>
+    type === languageProvider ? children[0] as RenderedNode : { type, props, children };
   const symbols = Object.fromEntries([
     'SwipeDownKeyboardDismiss', 'StatusBar', 'NavigationBar', 'View', 'QuickActionsDrawer',
-    'NativeQuickActionGate', 'HomeWidgetGate', 'SecureShareIntakeGate', 'Modal', 'NativeDeletionCompletion',
-    'ActivityIndicator', 'Body', 'Heading', 'Button', 'NativeDeepLinkProofGate', 'NavUsageRecorder', 'HatSwitcher',
-    'Pressable', 'Text', 'SessionCheckStatus', 'StoreDemoExit', 'HeldWorkKeptPanel',
+    'PhoneFeatureReleaseGate', 'NativeQuickActionGate', 'HomeWidgetGate', 'SecureShareIntakeGate', 'HoursDraftRetirement', 'AppFeedbackDraftRetirement', 'Modal', 'NativeDeletionCompletion', 'SafeAreaView', 'ScrollView',
+    'ActivityIndicator', 'Body', 'Heading', 'Button', 'NativeDeepLinkProofGate', 'SecondStepOffer', 'NavUsageRecorder', 'HatSwitcher',
+    'Pressable', 'Text', 'SessionCheckStatus', 'StoreDemoExit', 'HeldWorkKeptPanel', 'SignOutFailedPanel', 'TabRootExitBandProvider', 'CompactDemoPillProvider', 'CompactRolePillProvider',
+    'ProtectedScreenshotNotice', 'DemoPracticeNotice', 'RefreshButtonPreferenceProvider', 'NavigationThemeProvider', 'RoleSwitchCover', 'RoleSwitchStatus', 'RedemptionFireworks', 'ReadingPanes', 'AppCoverLayer', 'PlainCover',
   ].map(name => [name, name]));
   return runInNewContext(ts.transpile(`(() => { ${layoutReturn} })()`, {
     target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   }), {
     ...symbols, React: { createElement }, Stack: { Screen: 'Stack.Screen' }, Ionicons: 'Ionicons',
+    AppCoverContext: { Provider: 'AppCoverContext' }, cover: appCover({ deletionShown: Boolean(deletionOutcome), privacyCovered, locked, signingOut: false, pathname: '/account' }),
+    PeerInbox: { Provider: 'PeerInbox.Provider' }, peerInbox: { items: [] },
+    NativeLanguageContext: { Provider: languageProvider }, NoticeAnnouncementsDeferred: { Provider: 'NoticeAnnouncementsDeferred' }, switchCover: {}, language: 'en', SecureStore: {},
+    Platform: { OS: 'ios' }, launchSettled: true, detailLayout: vi.fn(),
     appearance: 'light', theme: {}, styles: {}, hatMenuOpen: false, setHatMenuOpen: vi.fn(),
-    deletionOutcome, locked, privacyCovered, pathname: '/account', appActive: true,
+    deletionOutcome, locked, privacyCovered, signingOut: false, pathname: '/account', appActive: true,
+    sessionUserID: 'member-1', mode: 'authenticated', liveSampleBackend: false, storeDemo: false,
     privacyCoverContent: () => 'checking', PRIVACY_COVER_CHECKING_LABEL: 'Checking', coverLabel: 'Checking',
     unlock: vi.fn(), signOut: vi.fn(), signOutError: null, retrySessionAuthentication: vi.fn(), sessionRetryBusy: false,
-    demoExit: 'none', catalogLabel: (label: string) => label,
+    demoExit: 'none', tabRootExitBand: false, compactDemoPill: false, compactRolePill: false, navigationTheme: {}, roleSwitch: null, hideApp: false, behindRoleSwitch: false, offlineReleased: false, t: nativeUiText('en'), catalogLabel: (label: string) => label,
   }) as RenderedNode;
 }
 
@@ -56,13 +66,22 @@ describe('native deletion completion modal priority', () => {
       child !== null && typeof child === 'object' && 'type' in child && child.type === 'Modal') as RenderedNode[];
     const visible = modals.filter(modal => modal.props?.visible);
     expect(visible).toHaveLength(1);
-    expect(visible[0]?.children[0]).toMatchObject({ type: 'NativeDeletionCompletion' });
+    expect(root.children).toContainEqual(expect.objectContaining({ type: 'AppCoverLayer', props: { shown: false } }));
+    // Inside the one-pane frame that keeps it clear of an iPhone Duo's fold.
+    expect(visible[0]?.children[0]).toMatchObject({ type: 'View', children: [expect.objectContaining({ type: 'ReadingPanes', children: [expect.objectContaining({ type: 'NativeDeletionCompletion' })] })] });
+    expect(root.children).toContainEqual(expect.objectContaining({
+      type: 'ProtectedScreenshotNotice', props: expect.objectContaining({ canShow: false }),
+    }));
   });
   it('still covers a protected session when there is no deletion outcome', () => {
     const root = renderLayout(null, false, true);
     const modals = root.children.filter(child =>
       child !== null && typeof child === 'object' && 'type' in child && child.type === 'Modal') as RenderedNode[];
-    expect(modals.filter(modal => modal.props?.visible)).toHaveLength(1);
+    expect(modals.filter(modal => modal.props?.visible)).toHaveLength(0);
+    expect(root.children).toContainEqual(expect.objectContaining({ type: 'AppCoverLayer', props: { shown: true } }));
+    expect(root.children).toContainEqual(expect.objectContaining({
+      type: 'ProtectedScreenshotNotice', props: expect.objectContaining({ canShow: false }),
+    }));
   });
 });
 

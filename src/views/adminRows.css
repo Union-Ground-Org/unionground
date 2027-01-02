@@ -1,0 +1,118 @@
+/* Admin pages.
+   The admin plane's person rows (member directory, access, invitations, MFA)
+   share one row pattern. Kept in the admin view's own stylesheet: the full
+   sheet stays as it is.
+
+   The member directory card is also shown to VP staff outside the admin
+   plane (.xus-directory), so its rows take the same rules there.
+
+   U02-R2-20, U02-R2-24, U02-R2-26: the avatar sits on the name's line (the
+   row's top), not at the middle of a three- or four-line card. */
+.xus-plane .xus-row > .xus-av, .xus-directory .xus-row > .xus-av { align-self: flex-start; }
+
+/* Role and status chips sit on the name's line, at the row's end, so
+   a row with chips is no taller than one without. */
+:is(.xus-plane, .xus-directory) .xus-rowmain:has(> .xus-chiprow) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start; }
+:is(.xus-plane, .xus-directory) .xus-rowmain:has(> .xus-chiprow) > * { grid-column: 1; }
+:is(.xus-plane, .xus-directory) .xus-rowmain:has(> .xus-chiprow) > .xus-chiprow { grid-column: 2; grid-row: 1 / span 2; max-width: 22rem; margin-top: 0; justify-content: flex-end; }
+@media (max-width: 640px) {
+  :is(.xus-plane, .xus-directory) .xus-rowmain:has(> .xus-chiprow) { grid-template-columns: minmax(0, 1fr); }
+  :is(.xus-plane, .xus-directory) .xus-rowmain:has(> .xus-chiprow) > .xus-chiprow { grid-column: 1; grid-row: auto; max-width: none; margin-top: 6px; justify-content: flex-start; }
+}
+/* On a tablet a row that also carries buttons has no room for chips beside
+   the name: they go under it, so the name and address stay whole. */
+@media (max-width: 1100px) {
+  .xus-plane .xus-row:has(> .xus-rowact) > .xus-rowmain:has(> .xus-chiprow) { grid-template-columns: minmax(0, 1fr); }
+  .xus-plane .xus-row:has(> .xus-rowact) > .xus-rowmain:has(> .xus-chiprow) > .xus-chiprow { grid-column: 1; grid-row: auto; max-width: none; margin-top: 6px; justify-content: flex-start; }
+}
+
+/* On the signed-in admin's own two-step row (the long row
+   with the recovery note), the status chips sit on the name's line instead
+   of floating at the middle of the card, and the "Generate recovery codes"
+   link reads as the button it is styled as, without a link underline. */
+.xus-plane .xus-row:has(> .xus-rowact--wrap) > .xus-rowact { align-self: flex-start; }
+.xus-plane a.xus-btn { text-decoration: none; }
+
+/* The roster's last person has no divider on
+   its right, so a short last row ends at the person, not at an empty
+   outlined cell. */
+.ach-roster__grid > .ach-roster__row:last-child { border-right: 0; }
+
+/* Each event's "Manage event" menu sits on the row's right
+   edge, one column down the list, instead of right after its title. */
+.xus-plane .xus-etop--event > .xus-action-menu { margin-inline-start: auto; }
+
+/* The shared disclosure chevron is a rotated square showing two of
+   its borders, so the visible "v" sits about 3px below the box the button
+   centres. On "Event tools" it moves onto the label's centre line (and back
+   the other way when open, where the "^" shows the upper half). */
+.xus-plane .xus-event-tools > summary::after { translate: 0 -3px; }
+.xus-plane .xus-event-tools[open] > summary::after { translate: 0 3px; }
+
+/* On Lifecycle every row's trailing action takes one fixed-width
+   track (the widest label's), so the buttons form one column with a shared
+   left edge instead of a ragged one. Under 640px they keep the row's
+   full-width stacking. */
+#admin-lifecycle .xus-row > .xus-btn { flex: 0 0 15rem; justify-content: center; text-align: center; }
+@media (max-width: 640px) { #admin-lifecycle .xus-row > .xus-btn { flex-basis: 100%; } }
+
+/* U01-R2-13: in the workspace layout, Job health's rows take the figure tiles' inset (24px
+   from the card, 12px inside), so the tile labels and the job names start on
+   one edge (the row's 1px border plus 11px). this theme draws no figure tiles and
+   keeps its rows. */
+.sg-app[data-fern-layout] .xus-plane #admin-job-health > .xus-arow { margin-inline: 24px; padding-inline: 11px; }
+
+/* In the workspace layout, Handshake documents' shared-document and activity rows
+   take the form's 20px inset on both sides and at the card's foot, so the
+   rows line up with the fields above them and the last one is not 11px from
+   the card's bottom edge. */
+.sg-app[data-fern-layout] .xus-plane #admin-handshake-documents > .xus-row { margin-inline: 20px; }
+.sg-app[data-fern-layout] .xus-plane #admin-handshake-documents > .xus-row:last-child { margin-bottom: 20px; }
+
+/* Each Configuration row is two fixed tracks, the
+   setting's description and one control track, and every value control
+   starts at that track's left edge, with Save and Use default after it. The
+   controls used to be pushed to the right, so inputs, selects, checkboxes
+   and textareas started at four different x positions, and a wide select
+   squeezed its own description into a narrow column. One track under 760px. */
+.xus-plane .xus-config-row { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 33rem); }
+.xus-plane .xus-config-row > .xus-config-control { justify-content: flex-start; }
+.xus-plane .xus-config-row > .xus-config-control > .xus-note { text-align: start; }
+@media (max-width: 760px) { .xus-plane .xus-config-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* A data-rights request's status is a chip beside
+   its name, and the written reply is set at the request's own size. */
+#admin-governance .xus-statushead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
+#admin-governance > .xus-cardbody > blockquote { font-size: var(--sg-type-size-meta); line-height: 1.5; }
+
+/* Admin pages:
+   one disabled state, the one button.css gives .sg-button. A button that
+   cannot act yet is a quiet fill with a readable but lighter label
+   (--sg-light-placeholder on --muted, 4.69:1 in the workspace layout and 4.57:1 in this theme,
+   so a held secondary button no longer matches an enabled one),
+   never the action colour faded to half
+   (white on pale green, under 3:1). It covers a button blocked with a reason
+   (BusyButton's data-blocked-reason) and a plain disabled one. */
+.xus-plane .xus-btn:is(:disabled, [data-blocked-reason]) { opacity: 1; border-color: var(--sg-light-line); background: var(--muted); color: var(--sg-light-placeholder); cursor: not-allowed; }
+/* A form's action is as wide as its label, not a full-width bar. */
+.xus-plane .xus-form > .xus-btn { align-self: flex-start; }
+/* A search's reason sits under its field, not squeezed beside the button. */
+.xus-plane .xus-searchrow > .busy-reason { flex-basis: 100%; margin-top: 0; }
+
+/* Grant reward is its own task under the list, set
+   off by a divider and a set gap; its hint takes its own line by the rule above. */
+.admin-reward-grant { display: grid; gap: var(--sg-space-s8); margin-top: var(--sg-space-s8); padding-top: var(--sg-space-s16); }
+.admin-reward-grant .xus-searchrow > .xus-search { flex: 1 1 18rem; min-width: 0; }
+/* The access scope reads as the list's caption, with
+   Add chapter at the row's far end rather than butted against it. */
+.admin-org-scope { justify-content: space-between; }
+/* The directory's search, filters,
+   links and export sit one set gap apart instead of touching. */
+.xus-directory-filters { display: grid; gap: var(--sg-space-s12); }
+.xus-directory-filters > * { margin-block: 0; }
+.xus-directory-filters .xus-command-search { display: grid; gap: var(--sg-space-s4); }
+
+/* Sign-in help's three steps sit a clear gap below
+   the search row. */
+.xus-recovery-steps { display: grid; gap: 4px; margin-top: 16px; }
+.xus-recovery-steps .xus-list { margin-top: 0; }

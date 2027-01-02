@@ -10,6 +10,19 @@
 .workload-configured-actions button, .workload-configured-actions label { min-height: 48px; min-width: 48px; }
 .workload-configured-actions .mwl-btn--go { background: var(--primary); color: var(--primary-foreground); }
 .workload-configuration-settings .xus-field--check { display: flex; align-items: center; }
-.workload-definition-field { display: grid; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--ink); }
+.workload-definition-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--ink); }
+/* One summary row per field; its editor opens in place. */
+.workload-field-row { min-width: 0; }
+/* An open editor takes the full width; the order buttons move under it. */
+.workload-definition-field:has(> .workload-field-row[open]) > .workload-field-row { grid-column: 1 / -1; }
+.workload-definition-field:has(> .workload-field-row[open]) > .workload-field-row__order { justify-self: end; padding: 0 8px 8px; }
+.workload-field-row__summary { min-height: 48px; padding: 12px; border-radius: 8px; cursor: pointer; line-height: 1.5; }
+.workload-field-row__summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.workload-field-row__name { margin-inline-end: 8px; }
+.workload-field-row__traits { display: inline-block; color: var(--muted-foreground); font-size: .875rem; }
+.workload-field-row__name--retired { color: var(--muted-foreground); }
+.workload-field-row__editor { display: grid; gap: 16px; padding: 4px 12px 12px; }
+.workload-field-row__order { display: flex; gap: 8px; }
+.workload-field-row__order button { min-height: 48px; min-width: 48px; }
 .workload-version-definition { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .workload-configured-form :is(input, select, button):focus-visible, .workload-configuration-settings :is(input, select, button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

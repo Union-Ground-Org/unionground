@@ -30,7 +30,8 @@ describe("app command navigation", () => {
     render(<App />);
     await screen.findByRole("navigation", { name: "Primary" });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    const input = screen.getByRole("combobox", { name: "Search commands" });
+    // The palette is a part of its own; under load it can arrive after the key.
+    const input = await screen.findByRole("combobox", { name: "Search commands" });
     fireEvent.change(input, { target: { value: "cases" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(window.location.pathname).toBe("/m/cases");

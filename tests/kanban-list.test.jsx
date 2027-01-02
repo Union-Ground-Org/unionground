@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { applyDeviceParityState } from "../src/lib/deviceParity.js";
 import { LanguageProvider, useLang } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { groupListTasks, KanbanList } from "../src/views/KanbanList.jsx";
+import { DEFAULT_WORKSPACE_THEME } from "../src/lib/workspaceTheme.js";
 
 function Harness(props) {
   const { lang, t } = useLang();
@@ -14,10 +17,10 @@ function taskRowName(title) {
   return (name) => typeof name === "string" && (name === title || name.startsWith(`${title}, `));
 }
 
-function renderList(overrides = {}, lang = "en") {
+function renderList({ groupZone, ...overrides } = {}, lang = "en", theme = IDENTITY_WORKSPACE_THEME) {
   const props = {
     tasks: structuredClone(fallbackData.tasks),
-    workstreamNames: ["Bargaining", "Chapter", "Communications", "Grievances", "Organizing", "Safety"],
+    workstreamNames: ["Bargaining", "Campaign", "Communications", "Grievances", "Organizing", "Safety"],
     chapterId: "wor",
     doneVisible: true,
     onOpenTask: vi.fn(),
@@ -27,7 +30,11 @@ function renderList(overrides = {}, lang = "en") {
     subtaskCounts: new Map([["task-demo-1", { done: 0, total: 2 }]]),
     ...overrides,
   };
-  render(<LanguageProvider lang={lang}><Harness {...props} /></LanguageProvider>);
+  render(<LanguageProvider lang={lang}>
+    <GroupTimeZonesProvider value={groupZone ? { zones: { released: true, organization: { timeZone: groupZone }, chapters: [], units: [] } } : null}>
+    <WorkspaceThemeContext.Provider value={theme}><Harness {...props} /></WorkspaceThemeContext.Provider>
+    </GroupTimeZonesProvider>
+  </LanguageProvider>);
   return props;
 }
 
@@ -60,7 +67,7 @@ describe("List view", () => {
     const props = renderList();
     fireEvent.click(screen.getByRole("button", { name: taskRowName("Prepare August campaign meeting") }));
     expect(props.onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: "task-demo-1" }));
-    fireEvent.click(within(screen.getByRole("region", { name: "Chapter" })).getByRole("button", { name: "Advance to To do" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Campaign" })).getByRole("button", { name: "Advance to To do" }));
     expect(props.onCycleStatus).toHaveBeenCalledWith(expect.objectContaining({ id: "task-demo-1" }));
   });
 
@@ -84,7 +91,7 @@ describe("List view", () => {
       within(screen.getByRole("region", { name: "Bargaining" })).getByRole("button", { name: "Show done tasks (2)" }),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole("region", { name: "Chapter" })).getByRole("button", { name: "Show done tasks (1)" }),
+      within(screen.getByRole("region", { name: "Campaign" })).getByRole("button", { name: "Show done tasks (1)" }),
     ).toBeInTheDocument();
   });
 
@@ -136,7 +143,10 @@ describe("List view", () => {
     const openButton = screen.getByRole("button", { name: taskRowName("Prepare August campaign meeting") });
     const row = openButton.closest(".kan-listrow");
     const priority = row.querySelector(".kan-pri");
-    expect(within(priority).getByText("High")).toBeInTheDocument();
+    // #12758 area 2: both looks draw Fern's priority, an image named in words.
+    expect(priority).toHaveAttribute("role", "img");
+    expect(priority).toHaveAccessibleName("High");
+    expect(priority.querySelector("svg.lucide-arrow-up")).toBeInTheDocument();
     expect(priority.querySelector("[aria-hidden='true']")).toBeTruthy();
     expect(openButton).toHaveAccessibleName(
       "Prepare August campaign meeting, 40% (Milestone progress), 2 dependencies, 0/2 subtasks",
@@ -145,16 +155,36 @@ describe("List view", () => {
     expect(within(openButton).getByText("40%")).toBeInTheDocument();
   });
 
+  it.each([
+    ["en", "New task", "Add", "Enter a task title."],
+    ["es", "Nueva tarea", "Agregar", "Escribe un título para la tarea."],
+  ])("explains why a task without a title cannot be added in List (%s)", (lang, create, add, reason) => {
+    const { onCreateInline } = renderList({}, lang);
+    const chapter = within(screen.getByRole("region", { name: "Campaign" }));
+    fireEvent.click(chapter.getByRole("button", { name: create }));
+    const button = chapter.getByRole("button", { name: add });
+    expect(button).toHaveAccessibleDescription(reason);
+    fireEvent.click(button);
+    expect(chapter.getByRole("alert")).toHaveTextContent(reason);
+    const title = chapter.getByRole("textbox");
+    fireEvent.change(title, { target: { value: "   " } });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(onCreateInline).not.toHaveBeenCalled();
+    fireEvent.change(title, { target: { value: "Safety walk" } });
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(chapter.queryByText(reason)).not.toBeInTheDocument();
+  });
+
   it("returns keyboard focus to the add control after submitting the composer", async () => {
     const onCreateInline = vi.fn(async () => ({ id: "new" }));
     renderList({ onCreateInline });
-    const chapter = screen.getByRole("region", { name: "Chapter" });
+    const chapter = screen.getByRole("region", { name: "Campaign" });
     fireEvent.click(within(chapter).getByRole("button", { name: "New task" }));
     const input = within(chapter).getByPlaceholderText("Task title");
     fireEvent.change(input, { target: { value: "Focus stays put" } });
     fireEvent.submit(input.closest("form"));
     await waitFor(() => {
-      expect(onCreateInline).toHaveBeenCalledWith("Chapter", "to_do", "Focus stays put");
+      expect(onCreateInline).toHaveBeenCalledWith("Campaign", "to_do", "Focus stays put");
     });
     await waitFor(() => {
       expect(within(chapter).getByRole("button", { name: "New task" })).toHaveFocus();
@@ -163,7 +193,7 @@ describe("List view", () => {
 
   it("returns keyboard focus to the add control after cancelling the composer", async () => {
     renderList();
-    const chapter = screen.getByRole("region", { name: "Chapter" });
+    const chapter = screen.getByRole("region", { name: "Campaign" });
     fireEvent.click(within(chapter).getByRole("button", { name: "New task" }));
     fireEvent.click(within(chapter).getByRole("button", { name: "Cancel" }));
     await waitFor(() => {
@@ -172,7 +202,7 @@ describe("List view", () => {
   });
 
   it("does not steal focus when a composer is restored already open", () => {
-    applyDeviceParityState(`tasks.list.composer.${encodeURIComponent("Chapter")}.open`, true);
+    applyDeviceParityState(`tasks.list.composer.${encodeURIComponent("Campaign")}.open`, true);
     renderList();
     expect(screen.getByPlaceholderText("Task title")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Task title")).not.toHaveFocus();
@@ -194,9 +224,10 @@ describe("List view", () => {
             id: `due-today-${timeZone}`,
             title,
             status: "to_do",
-            workstream: "Chapter",
+            workstream: "Campaign",
             dueDate: "2026-07-27",
           }],
+          groupZone: timeZone,
           depCounts: new Map(),
           subtaskCounts: new Map(),
         });
@@ -221,12 +252,13 @@ describe("List view", () => {
       vi.setSystemTime(new Date(2026, 6, 28, 0, 30));
       const title = "Due yesterday in Berlin";
       renderList({
+        groupZone: "Europe/Berlin",
         tasks: [{
           ...fallbackData.tasks[0],
           id: "due-yesterday-berlin",
           title,
           status: "to_do",
-          workstream: "Chapter",
+          workstream: "Campaign",
           dueDate: "2026-07-27",
         }],
         depCounts: new Map(),
@@ -242,6 +274,21 @@ describe("List view", () => {
       vi.useRealTimers();
       if (priorTz === undefined) delete process.env.TZ;
       else process.env.TZ = priorTz;
+    }
+  });
+
+  it("gives Fern list priority glyphs their localized accessible names", () => {
+    renderList({}, "es", DEFAULT_WORKSPACE_THEME);
+    for (const [title, priority, name, icon] of [
+      ["Prepare August campaign meeting", "high", "Alta", "arrow-up"],
+      ["Translate bargaining pulse", "medium", "Normal", "minus"],
+      ["Approve workplace safety checklist", "low", "Baja", "arrow-down"],
+    ]) {
+      const row = screen.getByRole("button", { name: taskRowName(title) }).closest("article");
+      const indicator = within(row).getByRole("img", { name });
+      const glyph = indicator.querySelector(`svg.lucide-${icon}`);
+      expect(glyph).toHaveAttribute("data-fern-priority", priority);
+      expect(glyph).toHaveAttribute("aria-hidden", "true");
     }
   });
 });

@@ -8,7 +8,7 @@
 //
 // The request carries the member's access token, so it goes only to the
 // portal of the backend that issued it (privateFileApiOrigin: SAMPLE to
-// sample.unionground.example, Union Ground to app.unionground.example), never to an address the
+// the demo portal, Union Ground to its own), never to an address the
 // public app manifest could change.
 //
 // A change belongs to the account that started it (the website's client takes
@@ -19,8 +19,13 @@
 // request waited, nothing is sent.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { withReadDeadline } from '../lib/readDeadline';
+import { isReadRefusal } from '../lib/readRefusal';
+import type { NativeLanguage } from '../lib/nativeUiCopy';
+import { DEFAULT_LANGUAGE, isShippedLanguage } from '../../../../src/lib/languages.js';
+import { attachBusinessRpcProvenance } from './businessWriters';
 import { privateFileApiOrigin } from './privateFileAccess';
-import { getSupabaseClient } from './supabase';
+import { getSupabaseClient, type MobileSessionWriter } from './supabase';
+import type { StatusTone } from '../theme/statusRamp';
 
 // The statuses get_member_invitations returns, kept as the server sends them.
 // 'unknown' is a status this app does not know: shown without a label or actions.
@@ -36,20 +41,56 @@ export type InvitationSession = { access_token: string; user: { id: string } };
 
 export type ChapterInvitation = {
   id: string;
+  replacesId: string | null;
+  createdAt: string | null;
   email: string;
   fullName: string;
+  chapterId: string;
   chapterName: string;
   status: InvitationStatus;
   expiresAt: string | null;
   acceptedAt: string | null;
   revokedAt: string | null;
+  // #15250: what kind of invitation it is ('provision', 'reactivation') and
+  // the starting role it carries, as the read sends them; null when absent.
+  kind: string | null;
+  initialRole: string | null;
 };
+
+// grantsAccess: the caller administers the chapter. presides: the caller
+// presides over it (20261220216000). Both are null when the read omits them.
+export type InvitationChapter = { id: string; name: string; grantsAccess: boolean | null; presides: boolean | null; grantableRoles?: string[] };
+export type InvitationRole = 'steward' | 'coordinator' | 'advisor';
 
 export type InvitationDesk = {
   chapter: { id: string; name: string } | null;
-  chapters: { id: string; name: string }[];
+  chapters: InvitationChapter[];
   items: ChapterInvitation[];
 };
+
+// BUG-UNIONGROUND-PRESIDENT-INVITATIONS-LIST-ADVISED-CHAPTERS-20261221 (#15250):
+// since 20261218279000 the read also lists what the caller reaches as an
+// Advisor, including Steward, Grievance coordinator and Advisor invitations in
+// a chapter they preside over without administering it. This screen is the
+// Admin's and the President's: an administered chapter keeps every row; any
+// other chapter keeps only plain-member provision invitations, and, when the
+// read says so, only a chapter the caller presides over. A read without the
+// flags (older servers, which list no Advisor rows) is shown as before.
+export function leadershipInvitationScope(desk: InvitationDesk): InvitationDesk {
+  const flagged = desk.chapters.some((chapter) => typeof chapter.presides === 'boolean');
+  const chapters = desk.chapters.filter((chapter) => chapter.grantsAccess === true || !flagged || chapter.presides === true);
+  // Only what this scope drops is removed here; a row for a chapter the read
+  // does not list is left to the leadership check, as before.
+  const listed = new Map(desk.chapters.map((chapter) => [chapter.id, chapter]));
+  const dropped = new Set(desk.chapters.filter((chapter) => !chapters.includes(chapter)).map((chapter) => chapter.id));
+  const items = desk.items.filter((item) => {
+    if (dropped.has(item.chapterId)) return false;
+    if (listed.get(item.chapterId)?.grantsAccess !== false) return true;
+    return item.kind === 'provision' && !item.initialRole;
+  });
+  const chapter = desk.chapter && !dropped.has(desk.chapter.id) ? desk.chapter : null;
+  return { chapter, chapters, items };
+}
 
 // The error codes the route names (src/lib/adminInvitationApi.js KNOWN_ERRORS).
 // 'unconfirmed' is the phone's own: the request left, but no answer arrived,
@@ -93,18 +134,43 @@ function status(value: string | null): InvitationStatus {
   return value !== null && STATUSES.has(value) ? value as InvitationStatus : 'unknown';
 }
 
-/** The chapter's invitations, newest first, as the website's desk reads them. */
-export async function loadChapterInvitations(): Promise<InvitationDesk> {
-  const result: { data: unknown; error: unknown } = await withReadDeadline(Promise.resolve(requireClient().rpc('get_member_invitations', { p_limit: 50 })));
-  if (result.error) throw result.error;
+export const INVITATION_HISTORY_FIRST = 50;
+export const INVITATION_HISTORY_MAX = 100;
+
+/** The chapter's invitations, newest first, with the same limits as the web desk. */
+export async function loadChapterInvitations(
+  reader: Pick<MobileSessionWriter, 'client'>,
+  limit: typeof INVITATION_HISTORY_FIRST | typeof INVITATION_HISTORY_MAX = INVITATION_HISTORY_FIRST,
+  options?: { onRefusal?: (error: unknown) => void },
+): Promise<InvitationDesk> {
+  // Observe the underlying promise before the read deadline so a late
+  // 401/403/42501 refusal still reaches the visit after a timeout.
+  const raw = reader.client()
+    .then((bound) => bound.rpc('get_member_invitations', { p_limit: limit }))
+    .then((result: { data: unknown; error: unknown; status?: number }) => {
+      // Preserve the original error fields used by the retained form's refusal check.
+      if (result.error) {
+        const enriched = result.status === undefined ? result.error : attachBusinessRpcProvenance(result.error, result.status);
+        if (isReadRefusal(enriched)) options?.onRefusal?.(enriched);
+        throw enriched;
+      }
+      return result;
+    }, (error: unknown) => {
+      if (isReadRefusal(error)) options?.onRefusal?.(error);
+      throw error;
+    });
+  const result = await withReadDeadline(raw);
   const data: Record<string, unknown> = result.data && typeof result.data === 'object' ? result.data as Record<string, unknown> : {};
   const chapterRow = data.chapter && typeof data.chapter === 'object' ? data.chapter as Record<string, unknown> : null;
   const chapter = chapterRow && text(chapterRow, 'id') && text(chapterRow, 'name')
     ? { id: text(chapterRow, 'id') ?? '', name: text(chapterRow, 'name') ?? '' } : null;
+  const flag = (row: Record<string, unknown>, key: string): boolean | null => (typeof row[key] === 'boolean' ? row[key] as boolean : null);
   const chapters = records(data.chapters).flatMap((row) => {
     const id = text(row, 'id');
     const name = text(row, 'name');
-    return id && name ? [{ id, name }] : [];
+    const listed: unknown[] | undefined = Array.isArray(row.grantableRoles) ? row.grantableRoles : undefined;
+    const grantableRoles = listed?.filter(value => typeof value === 'string');
+    return id && name ? [{ id, name, grantsAccess: flag(row, 'grantsAccess'), presides: flag(row, 'presides'), grantableRoles }] : [];
   });
   const items: ChapterInvitation[] = [];
   for (const row of records(data.items)) {
@@ -112,13 +178,18 @@ export async function loadChapterInvitations(): Promise<InvitationDesk> {
     if (!id) continue;
     items.push({
       id,
+      replacesId: text(row, 'replacesId'),
+      createdAt: text(row, 'createdAt'),
       email: text(row, 'normalizedEmail') ?? '',
       fullName: text(row, 'fullName') ?? '',
+      chapterId: text(row, 'chapterId') ?? '',
       chapterName: text(row, 'chapterName') ?? '',
       status: status(text(row, 'status')),
       expiresAt: text(row, 'expiresAt'),
       acceptedAt: text(row, 'acceptedAt'),
       revokedAt: text(row, 'revokedAt'),
+      kind: text(row, 'kind'),
+      initialRole: text(row, 'initialRole'),
     });
   }
   return { chapter, chapters, items };
@@ -128,6 +199,19 @@ export async function loadChapterInvitations(): Promise<InvitationDesk> {
 export function invitationDisplayStatus(invitation: Pick<ChapterInvitation, 'status' | 'expiresAt'>, nowMs: number): InvitationStatus {
   const expires = Date.parse(invitation.expiresAt ?? '');
   return invitation.status === 'pending' && Number.isFinite(expires) && expires <= nowMs ? 'expired' : invitation.status;
+}
+
+// #12808 and standards 2.8: accepted ok, pending or being accepted info, an
+// expired link due (it can be resent), a failed delivery danger, and a revoked
+// or reissued one neutral, so a revoked invitation no longer looks accepted.
+// Typed by status, so a new status fails typecheck until it has a tone.
+const INVITATION_TONES: Readonly<Record<Exclude<InvitationStatus, 'unknown'>, StatusTone>> = {
+  accepted: 'ok', pending: 'info', accepting: 'info', expired: 'due', delivery_failed: 'danger', revoked: 'neutral', superseded: 'neutral',
+};
+
+/** The pill tone for an invitation's shown status (`invitationDisplayStatus`). */
+export function invitationTone(shown: InvitationStatus): StatusTone {
+  return shown === 'unknown' ? 'neutral' : INVITATION_TONES[shown];
 }
 
 /** Whether the website offers Resend and Revoke on a row with this status. */
@@ -183,19 +267,20 @@ async function mutate(session: InvitationSession | null, body: Record<string, un
 }
 
 /**
- * A plain invitation with no starting access, as the website's desk sends it
- * when no role is chosen. The route answers "accepted" and sends nothing when
+ * The default is a plain invitation with no starting access. The Advisor
+ * desk may also specify a starting role. The route sends nothing when
  * the address already has a pending invitation, so sending the same
  * invitation again after an unconfirmed answer cannot send it twice.
  */
-export function sendChapterInvitation(session: InvitationSession | null, fields: { fullName: string; email: string; chapterId: string; locale: 'en' | 'es' }): Promise<void> {
+export function sendChapterInvitation(session: InvitationSession | null, fields: { fullName: string; email: string; chapterId: string; locale: NativeLanguage; initialRole?: InvitationRole; unitId?: string }): Promise<void> {
   return mutate(session, {
     action: 'create',
     email: fields.email.trim(),
     fullName: fields.fullName.trim(),
     chapterId: fields.chapterId,
-    initialRole: null,
-    locale: fields.locale === 'es' ? 'es' : 'en',
+    initialRole: fields.initialRole ?? null,
+    ...(fields.initialRole === 'steward' ? { unitId: fields.unitId } : {}),
+    locale: isShippedLanguage(fields.locale) ? fields.locale : DEFAULT_LANGUAGE,
   });
 }
 

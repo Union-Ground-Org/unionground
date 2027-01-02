@@ -7,6 +7,7 @@ import { useLang } from "../../lib/LanguageContext.jsx";
 import { Button } from "../../components/Button.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { runBusyWrite } from "../../lib/busyWrite.js";
+import "./compassPins.css";
 
 export function CompassPinnedAnswers({ pins = [], loadFailed = false, onRetry, onUnpin, onAsk }) {
   const { t } = useLang();
@@ -48,7 +49,7 @@ export function CompassPinnedAnswers({ pins = [], loadFailed = false, onRetry, o
             <p>{pin.answer}</p>
             <div className="compass-pins__actions">
               {onAsk && <button type="button" className="outline-pill" onClick={() => onAsk(pin.question)}>{t("compass.pins.followUp")}</button>}
-              <BusyButton type="button" className="outline-pill" pending={busyId !== null} aria-label={t("compass.pins.unpinLabel", { question: pin.question || t("compass.pins.answer") })} onClick={() => unpin(pin)}>
+              <BusyButton type="button" className="outline-pill outline-pill--destructive" pending={busyId !== null} aria-label={t("compass.pins.unpinLabel", { question: pin.question || t("compass.pins.answer") })} onClick={() => unpin(pin)}>
                 {t("compass.actions.unpin")}
               </BusyButton>
             </div>

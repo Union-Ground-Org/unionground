@@ -1,0 +1,129 @@
+/* "Pay and proof"
+   section on Know your rights. Uses existing theme tokens only. */
+.pay-practice {
+  margin-top: 20px;
+  display: grid;
+  gap: 10px;
+  color: var(--sg-color-ink, var(--ink));
+}
+.pay-practice__header h2 {
+  margin: 0;
+  font-family: var(--sg-font-family-display);
+  font-weight: 800;
+  font-size: 19px;
+}
+.pay-practice__header p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sg-color-sec, var(--muted-foreground));
+}
+.pay-practice__note {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--sg-color-sec, var(--muted-foreground));
+}
+.pay-practice__cards {
+  display: grid;
+  gap: 8px;
+}
+.pay-practice__card {
+  border-radius: 14px;
+  border: 1px solid var(--learn-hairline, var(--border));
+  background: var(--sg-color-card, var(--card));
+  padding: 0 14px;
+}
+.pay-practice__card > summary {
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--sg-color-ink, var(--ink));
+}
+.pay-practice__card[open] {
+  padding-bottom: 14px;
+}
+.pay-practice summary:focus-visible,
+.pay-practice a:focus-visible,
+.pay-practice button:focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.pay-practice__body {
+  border-top: 1px solid var(--learn-hairline, var(--border));
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pay-practice__body h3 {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--sg-color-ink, var(--ink));
+}
+.pay-practice__body p {
+  margin: 0;
+}
+.pay-practice__list {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 4px;
+}
+.pay-practice__source {
+  margin-top: 4px;
+}
+.pay-practice__sources-label {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sg-color-sec, var(--muted-foreground));
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.pay-practice__sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.pay-practice__actions {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pay-practice__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--learn-hairline, var(--border));
+  background: var(--sg-color-card, var(--card));
+  color: var(--sg-color-ink, var(--ink));
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.pay-practice__action--primary {
+  background: var(--sg-button-primary-fill);
+  border-color: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
+}
+.pay-practice__disclaimer {
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--sg-color-sec, var(--muted-foreground));
+}

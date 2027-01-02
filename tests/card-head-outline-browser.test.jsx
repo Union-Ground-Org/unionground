@@ -52,11 +52,11 @@ const CASES = {
     draw: (lang) => onPage("/m/settings/requests", "settings", "member", settings(lang), lang),
     ready: () => document.querySelector(".member-requests"),
   },
-  // The site view card's h3 follows the Language card's hidden h2.
+  // The site view card's h2 follows the Language card's hidden h2.
   "Settings Language": {
     title: { en: "Language", es: "Idioma" },
     draw: (lang) => onPage("/m/settings/language", "settings", "member", settings(lang, { siteView: { alt: false, onChange: vi.fn() } }), lang),
-    ready: () => document.querySelector(".site-view-card h3") && document.querySelector("[id$='-lang-title']"),
+    ready: () => document.querySelector(".site-view-card h2") && document.querySelector("[id$='-lang-title']"),
   },
   "a failed member directory": {
     title: { en: "Worker directory", es: "Directorio de trabajadores" },

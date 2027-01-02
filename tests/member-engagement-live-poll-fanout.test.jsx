@@ -1,7 +1,8 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIVE_POLL_VOTE_RELOAD_MAX_MS, LIVE_POLL_VOTE_RELOAD_MS, MemberEngagement } from "../src/features/engagement/MemberEngagement.jsx";
 import { engagementApi } from "../src/features/engagement/api.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 const BURST_SIZE = 5;
 const RENDERED_POLL_ID = "open";
@@ -125,5 +126,47 @@ describe("member engagement live-poll vote fanout", () => {
       await vi.advanceTimersByTimeAsync(step);
     }
     expect(loadMember).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("member live poll vote feedback", () => {
+  it.each([
+    ["en", "Poll could not be updated.", "Vote saved."],
+    ["es", "No se pudo actualizar la votación.", "Voto guardado."],
+  ])("reports the refused vote and confirmed retry in its card in %s", async (lang, failureText, successText) => {
+    const { client } = capturingClient();
+    const snapshot = memberSnapshot();
+    const poll = snapshot.livePolls[0];
+    snapshot.livePolls.unshift({ ...poll, id: "another", title: "Another poll" });
+    vi.spyOn(engagementApi, "loadMember").mockResolvedValue(snapshot);
+    const castVote = vi.spyOn(engagementApi, "castLivePollVote")
+      .mockRejectedValueOnce(new Error("network")).mockImplementationOnce(async () => {
+        poll.selectedOptionId = "yes";
+        return { recorded: true };
+      });
+    const announce = vi.fn();
+    render(<LanguageProvider lang={lang}><MemberEngagement client={client} organizationId={ORGANIZATION_ID} onNotice={announce} /></LanguageProvider>);
+    const article = (await screen.findByRole("heading", { name: "Open vote" })).closest("article");
+    const other = within(screen.getByRole("heading", { name: "Another poll" }).closest("article"));
+    const card = within(article);
+    const vote = card.getByRole("radio", { name: "Approve" });
+    vote.focus();
+    fireEvent.click(vote);
+    expect(await card.findByRole("alert")).toHaveTextContent(failureText);
+    expect(screen.getAllByText(failureText)).toHaveLength(1);
+    expect(vote).not.toBeChecked();
+    expect(vote).toHaveFocus();
+    expect(other.queryByRole("alert")).not.toBeInTheDocument();
+    expect(announce).not.toHaveBeenCalled();
+    fireEvent.click(vote);
+    expect(await card.findByText(successText)).toHaveAttribute("aria-live", "polite");
+    expect(card.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByText(successText)).toHaveLength(1);
+    expect(other.queryByText(successText)).not.toBeInTheDocument();
+    await waitFor(() => expect(vote).toBeChecked());
+    expect(vote).toHaveFocus();
+    expect(castVote).toHaveBeenCalledTimes(2);
+    expect(castVote).toHaveBeenLastCalledWith(client, RENDERED_POLL_ID, "yes");
+    expect(announce).not.toHaveBeenCalled();
   });
 });

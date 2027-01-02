@@ -2,6 +2,7 @@ import { createMemberOutboxExecutors } from "../src/lib/memberOutboxExecutors.js
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { inNoOrganization } from "../src/lib/actionTrail.js";
 import { FORM_TEMPLATES } from "../src/lib/formTemplates.js";
 import {
   addChapterTaskAttachment,
@@ -60,7 +61,13 @@ import {
   updateChapterTask,
   MEMBER_FORM_PAGE,
   MEMBER_FORM_MAX_PAGES,
+  startMemberConversation,
+  startMemberStewardConversation,
+  planItemInLanguage,
+  planItemsInLanguage,
 } from "../src/lib/memberApi.js";
+import { createClient } from "@supabase/supabase-js";
+import { loadMemberWorkloadPage } from "../src/lib/memberApi.js";
 
 it("saves the complete member report layout through its self-scoped RPC", async () => {
   const rpc = vi.fn().mockResolvedValue({ data: {}, error: null });
@@ -68,6 +75,85 @@ it("saves the complete member report layout through its self-scoped RPC", async 
   await saveMyReportPreferences({ rpc }, config);
   expect(rpc).toHaveBeenCalledWith("save_my_report_preferences", { p_config: config });
 });
+
+it("pages self-owned work logs at a tied submission timestamp", async () => {
+  const at = "2026-01-01T00:00:00.000001+00:00";
+  const log = (i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, created_at: at, priority: i });
+  const firstRows = Array.from({ length: 101 }, (_, i) => log(101 - i));
+  const older = { ...log(0), created_at: "2025-12-30T13:00:00+00:00", note: "Year-end handover" };
+  const reply = (rows) => new Response(JSON.stringify(rows), { headers: { "Content-Type": "application/json" } });
+  const fetch = vi.fn().mockResolvedValueOnce(reply(firstRows)).mockResolvedValueOnce(reply([log(1), older]));
+  const client = createClient("https://workload.example", "fixture-key", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch },
+  });
+  const first = await loadMemberWorkloadPage(client, "user-1", null);
+  expect(first.entries).toHaveLength(100);
+  expect(first.entries.at(-1).id).toBe(log(2).id);
+  expect(first.nextCursor).toEqual({ id: log(2).id, createdAt: at });
+  const last = await loadMemberWorkloadPage(client, "user-1", first.nextCursor);
+  expect(last.entries.map((entry) => entry.id)).toEqual([log(1).id, older.id]);
+  expect(last.entries[1].note).toBe("Year-end handover");
+  expect(last.nextCursor).toBeNull();
+  const [initialUrl, continuationUrl] = fetch.mock.calls.map(([url]) => new URL(url));
+  for (const url of [initialUrl, continuationUrl]) {
+    expect(url.pathname).toBe("/rest/v1/member_workload_logs");
+    expect(url.searchParams.get("user_id")).toBe("eq.user-1");
+    expect(url.searchParams.get("order")).toBe("created_at.desc,id.desc");
+    expect(url.searchParams.get("limit")).toBe("101");
+  }
+  expect(initialUrl.searchParams.has("or")).toBe(false);
+  expect(continuationUrl.searchParams.get("or")).toBe(`(created_at.lt."${at}",and(created_at.eq."${at}",id.lt."${log(2).id}"))`);
+});
+
+  async function readWith(error) {
+    const attempts = [], withdraw = vi.fn();
+    const client = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+    const from = client.from;
+    client.from = table => {
+      if (table !== 'member_workload_logs') return from(table);
+      const operations = []; attempts.push(operations);
+      const result = attempts.length === 1
+        ? { data: null, error, withdraw }
+        : { data: [{ id: 'legacy-log', priority: 7, receipt_code: 'old-code', created_at: '2026-10-30T12:00:00Z' }], error: null };
+      let query;
+      query = new Proxy({}, { get(_object, key) {
+        if (key === 'then') return (resolve, reject) => Promise.resolve(result).then(resolve, reject);
+        return (...args) => { operations.push([key, ...args]); return query; };
+      } });
+      return query;
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try { return { out: await loadMemberApp(client, { id: 'user-1' }), attempts, withdraw }; }
+    finally { warn.mockRestore(); }
+  }
+
+  it.each(['42703','PGRST204'].flatMap(code => ['workload_configuration','workload_values','workload_status'].map(column => [code,column])))('retries only new workload columns: %s %s', async (code,column) => {
+    const { out, attempts, withdraw } = await readWith({ code, message: `column member_workload_logs.${column} does not exist` });
+    expect(attempts).toHaveLength(2);
+    expect(withdraw).toHaveBeenCalledTimes(1);
+    expect(attempts[1].slice(1)).toEqual([['eq','user_id','user-1'],['order','created_at',{ascending:false}],['order','id',{ascending:false}],['limit',101]]);
+    expect(out.workload.historyCursor).toBeNull();
+    // An installation predating configured workloads also predates unit scope.
+    expect(attempts[1][0][1]).toBe(attempts[0][0][1].split(',').filter(c => !['workload_configuration','workload_values','workload_status','settings_scope'].includes(c)).join(','));
+    expect(out.workload.entries).toEqual([expect.objectContaining({ id: 'legacy-log', configurationSnapshot: null, values: null, status: null, counts: expect.objectContaining({priority:7}) })]);
+  });
+
+  it.each(['42703','PGRST204'])('preserves configured snapshots when only unit metadata is absent: %s', async code => {
+    const { attempts, withdraw } = await readWith({ code, message: 'column member_workload_logs.settings_scope does not exist' });
+    expect(attempts).toHaveLength(2); expect(withdraw).toHaveBeenCalledTimes(1);
+    expect(attempts[1][0][1]).toBe(attempts[0][0][1].split(',').filter(c => c !== 'settings_scope').join(','));
+    expect(attempts[1].slice(1)).toEqual(attempts[0].slice(1));
+  });
+
+  it.each([
+    {code:'42703',message:'column priority does not exist'},
+    {code:'42501',message:'workload_values forbidden'},
+    {code:'network_error',message:'workload_configuration unavailable'},
+  ])('does not disguise unrelated errors or widen reads: %j', async error => {
+    const { out, attempts, withdraw } = await readWith(error);
+    expect(withdraw).not.toHaveBeenCalled();
+    expect(attempts).toHaveLength(1); expect(out.workload.entries).toEqual([]);
+  });
 
 // Generic chainable fake: every builder method returns the proxy again and
 // awaiting it resolves the canned result, so query shape changes don't break
@@ -107,7 +193,7 @@ const baseProfile = {
   first_name: "Darnell",
   full_name: "Darnell Foster",
   initials: "DF",
-  role_line: "Member",
+  role_line: "Worker",
   member_since: 2023,
   language: "en",
   notification_prefs: { deadlines: true, cases: true, votes: true, events: true },
@@ -135,7 +221,46 @@ const memberAppRpcs = {
   },
 };
 
-it("preserves an explicit unavailable state when the peer-contact projection fails", async () => {
+it.each(["en", "es"])("preserves stored caption dates in freshly loaded %s projections", async (language) => {
+  const client = fakeClient({
+    tables: memberAppTables({
+      member_profiles: { data: { ...baseProfile, language }, error: null },
+      member_cases: { data: [{ id: "caption-case", deadline: "2026-06-21", status: "active" }], error: null },
+      member_ballots: { data: [{ id: "caption-ballot", title: "Caption ballot", active: true, closes_at: "2030-09-01T00:30:00Z", member_ballot_options: [] }], error: null },
+      member_workload_logs: { data: [{ id: "caption-log", created_at: "2026-06-30T00:30:00Z" }], error: null },
+    }),
+    rpcs: memberAppRpcs,
+  });
+  const out = await loadMemberApp(client, { id: baseProfile.id });
+  expect(out.cases[0].deadlineValue).toBe("2026-06-21");
+  expect(out.cases[0].nextDeadlineCandidates).toEqual({ caseDeadline: "2026-06-21", caseTimeZone: null, steps: [] });
+  expect(out.planItems.find((item) => item.id === "caption-ballot")?.closesAt).toBe("2030-09-01T00:30:00Z");
+  expect(out.workload.entries[0].createdAt).toBe("2026-06-30T00:30:00Z");
+});
+
+// #10027: Home says the steward list could not be loaded only when the roster
+// read itself failed. The session loader answers a read the route did not plan
+// with { data: null, error: null }: not loaded, but not failed either.
+it("marks only a roster read that errored as failed, not one that was not planned", async () => {
+  const load = (result) => loadMemberApp(fakeClient({ tables: memberAppTables(), rpcs: { ...memberAppRpcs, get_member_chapter_stewards: result } }), { id: "user-1", email: "member@example.test" });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const failed = await load({ data: null, error: { message: "canceling statement due to statement timeout" } });
+    expect(failed.chapterStewards).toEqual([]);
+    expect(failed.chapterStewardsLoaded).toBe(false);
+    expect(failed.chapterStewardsFailed).toBe(true);
+  } finally {
+    warn.mockRestore();
+  }
+  const unplanned = await load({ data: null, error: null });
+  expect(unplanned.chapterStewardsLoaded).toBe(false);
+  expect(unplanned.chapterStewardsFailed).toBe(false);
+  const empty = await load({ data: [], error: null });
+  expect(empty.chapterStewardsLoaded).toBe(true);
+  expect(empty.chapterStewardsFailed).toBe(false);
+});
+
+it("preserves explicit unavailable states when reward-backed projections fail", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const inner = fakeClient({
     tables: memberAppTables(),
@@ -156,6 +281,21 @@ it("preserves an explicit unavailable state when the peer-contact projection fai
   expect(out).not.toHaveProperty("experimentalContent");
   expect(out).not.toHaveProperty("experimentalContentUnavailable");
   warn.mockRestore();
+});
+
+it.each([
+  ["server error", { data: null, error: { message: "report unavailable" } }, true, null],
+  ["transport rejection", () => Promise.reject(new Error("network unavailable")), true, null],
+  ["retained score after a failed refresh", { data: { overall: 70, participation: 60 }, error: null, refreshFailure: { message: "report unavailable" } }, true, null],
+  ["no score", { data: null, error: null }, false, null],
+  ["score", { data: { overall: 70, participation: 60 }, error: null }, false, { overall: 70, participation: 60 }],
+])("distinguishes report-card %s from a successful empty read", async (_label, result, unavailable, score) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const client = fakeClient({ tables: memberAppTables(), rpcs: { ...memberAppRpcs, get_my_analytics_report_card: result } });
+    const out = await loadMemberApp(client, { id: "user-1", email: "member@example.test" });
+    expect(out).toMatchObject({ reportCard: score, reportCardUnavailable: unavailable });
+  } finally { warn.mockRestore(); }
 });
 
 it("projects a soft-failed report-preferences RPC as unavailable instead of an empty layout", async () => {
@@ -242,6 +382,170 @@ describe("unified messaging adapters", () => {
     await expect(cancelMemberMessageReminder({ rpc }, "reminder-1")).rejects.toMatchObject({ code: "22023" });
     await expect(getBroadcastReadCounts({ rpc })).rejects.toMatchObject({ code: "42501" });
   });
+
+  function recordingClient(result) {
+    const calls = [];
+    // Permit reads as well as writes: a SELECT substitution must reach the
+    // contract assertions instead of failing on an unsupported fake method.
+    const query = new Proxy({}, {
+      get(_target, method) {
+        if (method === "then") return (...args) => Promise.resolve(result).then(...args);
+        return (...args) => {
+          calls.push([method, ...args]);
+          return query;
+        };
+      },
+    });
+    const client = { from: (table) => { calls.push(["from", table]); return query; } };
+    return { client, calls };
+  }
+
+  it("updates only unread steward messages for the requested member and conversation", async () => {
+    const now = new Date("2026-10-20T16:00:00.000Z");
+    const data = [{ id: "message-1", read_at: now.toISOString() }];
+    const { client, calls } = recordingClient({ data, error: null });
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    try {
+      expect(await markConversationRead(client, "member-1", "conversation-1")).toBe(data);
+      expect(calls).toEqual([
+        ["from", "member_messages"],
+        ["update", { read_at: now.toISOString() }],
+        ["eq", "user_id", "member-1"],
+        ["eq", "conversation_id", "conversation-1"],
+        ["eq", "sender_kind", "steward"],
+        ["is", "read_at", null],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("repeats a broadcast receipt with the same duplicate-safe member and broadcast identity", async () => {
+    const data = { user_id: "member-1", broadcast_id: "broadcast-1" };
+    const { client, calls } = recordingClient({ data, error: null });
+    expect(await markBroadcastRead(client, "member-1", "broadcast-1")).toBe(data);
+    expect(await markBroadcastRead(client, "member-1", "broadcast-1")).toBe(data);
+    const write = [
+      ["from", "member_broadcast_receipts"],
+      ["upsert", { user_id: "member-1", broadcast_id: "broadcast-1" },
+        { onConflict: "broadcast_id,user_id", ignoreDuplicates: true }],
+    ];
+    expect(calls).toEqual([...write, ...write]);
+  });
+
+  const stamp = "2026-12-04T23:01:00Z";
+
+  it.each([
+    ["conversation", markConversationRead, "Mark conversation read"],
+    ["broadcast", markBroadcastRead, "Mark broadcast read"],
+  ])("propagates a refused %s receipt with its operation and error code", async (_kind, markRead, label) => {
+    const { client } = recordingClient({ data: null, error: { code: "42501", message: "receipt refused" } });
+    await expect(markRead(client, "member-1", "target-1")).rejects.toMatchObject({
+      code: "42501", message: `${label}: receipt refused`,
+    });
+  });
+
+it("reports the limit on the most recently updated chapter documents", async () => {
+  const document = { id: "doc-1", title: "Safety handbook", updated_at: "2026-11-25T16:00:00Z" };
+  const client = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+  const from = client.from;
+  const order = vi.fn(() => query);
+  const limit = vi.fn(() => chainable({ data: [document], error: null }));
+  const query = { select: () => query, order, limit };
+  client.from = (table) => table === "chapter_documents" ? query : from(table);
+  const out = await loadMemberApp(client, { id: "user-1" });
+  expect(out.product.documents).toEqual([document]);
+  expect(out.product.chapterDocumentLimit).toBe(200);
+  expect(limit).toHaveBeenCalledExactlyOnceWith(out.product.chapterDocumentLimit);
+  expect(order.mock.calls).toEqual([["updated_at", { ascending: false }], ["id", { ascending: false }]]);
+});
+
+it("reports one window for the most recently updated threads across spaces", async () => {
+  const client = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+  const from = client.from;
+  const order = vi.fn(() => query);
+  const limit = vi.fn(() => chainable({ data: [], error: null }));
+  const query = { select: () => query, order, limit };
+  client.from = (table) => table === "chapter_threads" ? query : from(table);
+
+  const out = await loadMemberApp(client, { id: "user-1" });
+
+  expect(out.product.chapterThreadLimit).toBe(200);
+  // One row past the window answers whether older threads exist (#11178).
+  expect(limit).toHaveBeenCalledExactlyOnceWith(out.product.chapterThreadLimit + 1);
+  // #12335 line 3 (#12265): threads updated at the same moment
+  // at the 200 cutoff fell in an unspecified order, so the window could change
+  // between loads; the id settles the order, as the Library read does.
+  expect(order.mock.calls).toEqual([["updated_at", { ascending: false }], ["id", { ascending: false }]]);
+});
+
+  function spacesClient(arrival) {
+    const client = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+    const from = client.from;
+    const keys = [];
+    const query = {
+      select: () => query,
+      is: () => query,
+      order: (column, { ascending }) => { keys.push([column, ascending]); return query; },
+      then: (resolve, reject) => Promise.resolve({ data: [...arrival].sort((left, right) => {
+        for (const [column, ascending] of keys) {
+          if (left[column] !== right[column]) return (left[column] < right[column] ? -1 : 1) * (ascending ? 1 : -1);
+        }
+        return 0;
+      }), error: null }).then(resolve, reject),
+    };
+    client.from = (table) => table === "chapter_spaces" ? query : from(table);
+    return { client, keys };
+  }
+
+  const rows = [
+    { id: "space-f", name: "Safety", updated_at: stamp },
+    { id: "space-b", name: "Bargaining", updated_at: stamp },
+    { id: "space-e", name: "Safety", updated_at: stamp },
+    { id: "space-z", name: "Newest", updated_at: "2026-12-04T23:30:00Z" },
+    { id: "space-c", name: "Contract", updated_at: stamp },
+    { id: "space-a", name: "Announcements", updated_at: stamp },
+    { id: "space-d", name: "Elections", updated_at: stamp },
+  ];
+
+  it("orders by last update, then name, then id", async () => {
+    const { client, keys } = spacesClient(rows);
+    await loadMemberApp(client, { id: "user-1" });
+    expect(keys).toEqual([["updated_at", false], ["name", true], ["id", true]]);
+  });
+
+  const ids = (out) => out.product.spaces.map((space) => space.id);
+
+  it("neither repeats nor skips a tied space across a page edge after a reload", async () => {
+    const first = await loadMemberApp(spacesClient(rows).client, { id: "user-1" });
+    const reloaded = await loadMemberApp(spacesClient([...rows].reverse()).client, { id: "user-1" });
+    expect(ids(reloaded)).toEqual(ids(first));
+    // Page 1 before the reload, page 2 after it: four a page, as Organize shows.
+    const seen = [...ids(first).slice(0, 4), ...ids(reloaded).slice(4, 8)];
+    expect(seen).toEqual(["space-z", "space-a", "space-b", "space-c", "space-d", "space-e", "space-f"]);
+  });
+
+// #11178: one row past the window says whether older threads exist; the page
+// still shows the newest 200, and Organize gets that window to page the rest.
+it.each([
+  [201, 200],
+  [200, null],
+])("shows the newest 200 threads and names the window when %i load", async (count, windowSize) => {
+  const rows = Array.from({ length: count }, (_, index) => ({ id: `thread-${index + 1}`, space_id: "space-1", title: `Thread ${index + 1}`,
+    created_at: `2026-0${1 + (index % 5)}-01T10:00:00Z`, updated_at: "2026-06-01T10:00:00Z" }));
+  const client = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+  const from = client.from;
+  const query = { select: () => query, order: () => query, limit: () => chainable({ data: rows, error: null }) };
+  client.from = (table) => table === "chapter_threads" ? query : from(table);
+  const out = await loadMemberApp(client, { id: "user-1" });
+  if (windowSize === null) expect(out.product.chapterThreadWindow).toBeNull();
+  else {
+    expect(out.product.chapterThreadWindow).toHaveLength(windowSize);
+    expect(out.product.chapterThreadWindow[0]).toEqual({ id: "thread-1", created_at: "2026-01-01T10:00:00Z" });
+    expect(out.product.chapterThreadWindow.at(-1).id).toBe("thread-200");
+  }
+});
 });
 
 describe("loadMemberApp chapter threading", () => {
@@ -272,6 +576,23 @@ describe("loadMemberApp chapter threading", () => {
       membershipStatus: "active",
     });
     expect(out.rolesUnknown).toBe(false);
+    expect(out.membershipUnknown).toBe(false);
+    expect(inNoOrganization(out)).toBe(false);
+  });
+
+  // #9446: a null organization after a failed read is not "in no organization",
+  // or a reminder would be saved on the starting zone instead of the group's.
+  it("tells a failed membership read from a person in no organization", async () => {
+    const load = (memberships) => loadMemberApp(fakeClient({
+      tables: memberAppTables(), rpcs: { ...memberAppRpcs, get_my_chapter_memberships: memberships },
+    }), { id: "user-1", email: "d@example.org" });
+    const failed = await load({ data: null, error: { code: "57014", message: "timeout" } });
+    expect(failed.member.organizationId).toBeNull();
+    expect(failed.membershipUnknown).toBe(true);
+    expect(inNoOrganization(failed)).toBe(false);
+    const alone = await load({ data: [], error: null });
+    expect(alone.member.organizationId).toBeNull();
+    expect(inNoOrganization(alone)).toBe(true);
   });
 
   // BUG-UG-CHAPTER-ROLES-HIDDEN-UNTIL-CHAPTER-SWITCH-20261003: the
@@ -361,6 +682,7 @@ describe("loadMemberApp chapter threading", () => {
     const client = fakeClient({
       tables: memberAppTables({
         member_profiles: { data: { ...baseProfile, language: "es" }, error: null },
+        member_conversation_summaries: { data: [{ conversation_id: "conv-steward", unread_count: 0 }, { conversation_id: "conv-named", unread_count: 0 }], error: null },
         member_conversations: {
           data: [
             { id: "conv-steward", title: "Chapter steward", initials: "CS", user_id: "user-1", updated_at: "2026-08-01T00:00:00Z" },
@@ -525,6 +847,32 @@ describe("authoritative Compass knowledge client", () => {
     })).rejects.toMatchObject({ name: "MemberApiError", label: "Save Guide source", code: "42501" });
     await expect(retireChapterKnowledgeArticle(client, "kb-1")).rejects.toThrow("Retire Guide source: staff role and required assurance level required");
   });
+
+  const ownForm = { id: "own-form", user_id: "user-1", template_key: "grievance", template_version: 1, status: "draft", answers: { summary: "Mine" }, step: 1 };
+
+  it("marks every form's attachments unavailable when their read fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const client = fakeClient({
+        tables: memberAppTables({ member_forms: { data: [ownForm], error: null }, member_form_files: { data: null, error: { message: "connection reset" } } }),
+        rpcs: memberAppRpcs,
+      });
+      const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+      expect(out.forms[0]).toEqual(expect.objectContaining({ id: "own-form", files: [], filesUnavailable: true }));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps a read that found no attachments as an ordinary empty list", async () => {
+    const client = fakeClient({
+      tables: memberAppTables({ member_forms: { data: [ownForm], error: null }, member_form_files: { data: [], error: null } }),
+      rpcs: memberAppRpcs,
+    });
+    const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    expect(out.forms[0].files).toEqual([]);
+    expect(out.forms[0]).not.toHaveProperty("filesUnavailable");
+  });
 });
 
 describe("loadMemberApp accepted co-signer reads", () => {
@@ -552,6 +900,155 @@ describe("loadMemberApp accepted co-signer reads", () => {
     expect(out.cosignRequests.find((request) => request.formId === "reaffirm-form")?.grievance).toBeNull();
     // A single short page is well under the bound — no false truncation claim.
     expect(out.formsTruncated).toBe(false);
+  });
+});
+
+// #9300 reader slice: each form's template scope is read and kept, so a form
+// opens under its exact registry row once versions are numbered per
+// organization; today's server has no such column and is read without it.
+describe("loadMemberApp form template scope (#9300)", () => {
+  function scopeClient(answer) {
+    const selects = [];
+    const inner = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+    const client = {
+      from: (table) => {
+        if (table !== "member_forms") return inner.from(table);
+        let columns = "";
+        const query = {
+          select: (fields) => { columns = fields; selects.push(fields); return query; },
+          order: () => query,
+          range: () => chainable(answer(columns)),
+        };
+        return query;
+      },
+      rpc: inner.rpc,
+    };
+    return { client, selects };
+  }
+  const form = { id: "own-form", user_id: "user-1", template_key: "custom_intake", template_version: 1, status: "draft", answers: {}, step: 1 };
+
+  it("keeps the scope a form names", async () => {
+    const { client, selects } = scopeClient(() => ({ data: [{ ...form, template_scope: "org-b" }], error: null }));
+    const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    expect(selects[0].split(",").slice(-2)).toEqual(["settings_scope", "template_scope"]);
+    expect(out.forms[0].templateScope).toBe("org-b");
+  });
+
+  it.each(["42703", "PGRST204"])("reads once more without the column on a server that has none yet: %s", async (code) => {
+    const { client, selects } = scopeClient((columns) => (columns.includes("template_scope")
+      ? { data: null, error: { code, message: "column member_forms.template_scope does not exist" } }
+      : { data: [form], error: null }));
+    const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    expect(selects).toHaveLength(2);
+    expect(selects[1]).toBe(selects[0].replace(",template_scope", ""));
+    expect(selects[1]).toMatch(/,settings_scope$/);
+    expect(out.forms.map((item) => item.id)).toEqual(["own-form"]);
+    expect(out.forms[0]).not.toHaveProperty("templateScope");
+  });
+
+  it("remembers a missing template_scope across pages and refresh clients in one session", async () => {
+    const user = { id: "user-1" };
+    const make = () => {
+      let page = 0;
+      const read = scopeClient((columns) => columns.includes("template_scope")
+        ? { data: null, error: { code: "42703", message: "column template_scope does not exist" } }
+        : { data: page++ === 0 ? Array.from({ length: MEMBER_FORM_PAGE }, (_, i) => ({ ...form, id: `form-${i}` })) : [], error: null });
+      return read;
+    };
+    const first = make();
+    const out = await loadMemberApp(first.client, user);
+    expect(out.forms).toHaveLength(MEMBER_FORM_PAGE);
+    expect(first.selects.filter((fields) => fields.includes("template_scope"))).toHaveLength(1);
+    const refresh = make();
+    await loadMemberApp(refresh.client, user);
+    expect(refresh.selects.every((fields) => !fields.includes("template_scope"))).toBe(true);
+    const nextSession = make();
+    await loadMemberApp(nextSession.client, { id: "user-1" });
+    expect(nextSession.selects[0]).toContain("template_scope");
+  });
+
+  it("does not remember a permission denial as a missing template_scope", async () => {
+    const user = { id: "user-1" };
+    const { client, selects } = scopeClient(() => ({ data: null, error: { code: "42501", message: "template_scope denied" } }));
+    await loadMemberApp(client, user);
+    await loadMemberApp(client, user);
+    expect(selects).toHaveLength(2);
+    expect(selects.every((fields) => fields.includes("template_scope"))).toBe(true);
+  });
+
+  // Ledger 1477 (a): the column was asked for, and refused, on every load.
+  it("asks a server that has refused the column once never again for it", async () => {
+    const { client, selects } = scopeClient((columns) => (columns.includes("template_scope")
+      ? { data: null, error: { code: "42703", message: "column member_forms.template_scope does not exist" } }
+      : { data: [form], error: null }));
+    await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    expect(selects).toHaveLength(3);
+    expect(selects.filter((fields) => fields.includes("template_scope"))).toHaveLength(1);
+    expect(selects[2]).toMatch(/,settings_scope$/);
+    // A different server is still asked: the memory is per client.
+    const other = scopeClient(() => ({ data: [form], error: null }));
+    await loadMemberApp(other.client, { id: "user-1", email: "d@example.org" });
+    expect(other.selects[0]).toMatch(/,template_scope$/);
+  });
+
+  function formsPage(pageIndex, count = MEMBER_FORM_PAGE) {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `form-${pageIndex}-${i}`,
+      user_id: "user-1",
+      template_key: "grievance",
+      template_version: 1,
+      status: "submitted",
+      answers: {},
+      step: 3,
+      updated_at: `2026-0${(pageIndex % 9) + 1}-01T00:00:00Z`,
+    }));
+  }
+
+  function archiveClient(archive) {
+    const queries = [];
+    const inner = fakeClient({ tables: memberAppTables(), rpcs: memberAppRpcs });
+    const client = {
+      from: (table) => {
+        if (table !== "member_forms") return inner.from(table);
+        const request = { order: [], range: null };
+        queries.push(request);
+        const query = {
+          select: () => query,
+          order: (...args) => { request.order.push(args); return query; },
+          range: (from, to) => {
+            request.range = [from, to];
+            // One archive backs every query: repeating a window repeats rows.
+            return chainable({ data: archive.slice(from, to + 1), error: null });
+          },
+        };
+        return query;
+      },
+      rpc: inner.rpc,
+    };
+    return { client, queries };
+  }
+
+  it.each([[2000, false], [2001, true]])("walks an archive of %i forms with truncation=%s", async (count, truncated) => {
+    // Equal timestamps exercise the descending ID tie-breaker. The fixture is
+    // already in that server order, including a possible final sentinel row.
+    const archive = formsPage(0, count).map((row, index) => ({
+      ...row, id: `form-${String(count - index).padStart(4, "0")}`,
+    }));
+    const { client, queries } = archiveClient(archive);
+
+    const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+
+    expect(queries).toHaveLength(MEMBER_FORM_MAX_PAGES);
+    expect(queries).toEqual([
+      [0, 199], [200, 399], [400, 599], [600, 799], [800, 999],
+      [1000, 1199], [1200, 1399], [1400, 1599], [1600, 1799], [1800, 2000],
+    ].map((range) => ({
+      order: [["updated_at", { ascending: false }], ["id", { ascending: false }]], range,
+    })));
+    expect(out.forms.map((form) => form.id)).toEqual(archive.slice(0, 2000).map((row) => row.id));
+    expect(new Set(out.forms.map((form) => form.id)).size).toBe(2000);
+    expect(out.formsTruncated).toBe(truncated);
   });
 });
 
@@ -822,6 +1319,70 @@ describe("chapter task client", () => {
     expect(out.taskAssignments).toHaveLength(2);
   });
 
+  const fullChapterRead = (taskRows) => [
+    ...Array.from({ length: 5999 }, (_, index) => ({ id: `x${index}`, task_id: `task-other-${index}`, chapter_id: "wor", assignee_id: "user-2", position: 0, assigned_at: "2026-06-01T00:00:00Z" })),
+    ...taskRows,
+  ];
+
+  it("keeps the member's own open assignment when the chapter-wide read stopped before it", async () => {
+    const other = { id: "a1", task_id: "task-1", chapter_id: "wor", assignee_id: "user-2", position: 0, assigned_at: "2026-07-01T00:00:00Z" };
+    const own = { id: "a9", task_id: "task-1", chapter_id: "wor", assignee_id: "user-1", position: 1, assigned_at: "2026-07-02T00:00:00Z", chapter_tasks: { status: "todo" } };
+    const elsewhere = { id: "a10", task_id: "task-off-board", chapter_id: "wor", assignee_id: "user-1", position: 0, assigned_at: "2026-07-03T00:00:00Z", chapter_tasks: { status: "todo" } };
+    const client = fakeClient({
+      tables: memberAppTables({
+        chapter_tasks: { data: [taskRow], error: null },
+        // First call: the chapter-wide read (cut off before the member's row);
+        // second call: the member's own open assignments.
+        chapter_task_assignments: [{ data: fullChapterRead([other]), error: null }, { data: [own, elsewhere], error: null }],
+      }),
+      rpcs: memberAppRpcs,
+    });
+    const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    expect(out.tasks[0].assigneeIds).toEqual(["user-2", "user-1"]);
+    // Only tasks on this board, with no duplicate and no embedded task row.
+    expect(out.taskAssignments).toHaveLength(6001);
+    expect(out.taskAssignments.at(-1)).toEqual(expect.objectContaining({ id: "a9", assigneeId: "user-1", taskId: "task-1" }));
+    expect(out.taskAssignments.some((assignment) => assignment.id === "a10")).toBe(false);
+    expect(out.taskAssignments.at(-1)).not.toHaveProperty("chapter_tasks");
+  });
+
+  it("reads no own assignments when the chapter-wide read is under its bound", async () => {
+    const rows = [{ id: "a1", task_id: "task-1", chapter_id: "wor", assignee_id: "user-2", position: 0, assigned_at: "now" }];
+    const own = { id: "a9", task_id: "task-1", chapter_id: "wor", assignee_id: "user-1", position: 1, assigned_at: "now", chapter_tasks: { status: "todo" } };
+    const calls = [];
+    const client = fakeClient({
+      tables: memberAppTables({
+        chapter_tasks: { data: [taskRow], error: null },
+        chapter_task_assignments: [{ data: rows, error: null }, { data: [own], error: null }],
+      }),
+      rpcs: memberAppRpcs,
+    });
+    const from = client.from;
+    client.from = (table) => { calls.push(table); return from(table); };
+    const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    expect(calls.filter((table) => table === "chapter_task_assignments")).toHaveLength(1);
+    expect(out.tasks[0].assigneeIds).toEqual(["user-2"]);
+  });
+
+  it("keeps the chapter-wide assignments when the member's own read fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const rows = [{ id: "a1", task_id: "task-1", chapter_id: "wor", assignee_id: "user-2", position: 0, assigned_at: "now" }];
+      const client = fakeClient({
+        tables: memberAppTables({
+          chapter_tasks: { data: [taskRow], error: null },
+          chapter_task_assignments: [{ data: fullChapterRead(rows), error: null }, { data: null, error: { message: "own read failed" } }],
+        }),
+        rpcs: memberAppRpcs,
+      });
+      const out = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+      expect(out.tasks[0].assigneeIds).toEqual(["user-2"]);
+      expect(out.taskAssignments).toHaveLength(6000);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("sets a de-duplicated assignee array through the atomic RPC", async () => {
     let args;
     const out = await setChapterTaskAssignees({
@@ -1087,7 +1648,7 @@ describe("loadMemberApp form template versions", () => {
   it("start tiles use only active rows while every version resolves for pinned rendering", async () => {
     const client = fakeClient({
       tables: memberAppTables({
-        form_template_registry: { data: [templateRow(1, false, "Grievance report"), templateRow(2, true, "Grievance & incident report")], error: null },
+        form_template_registry: { data: [templateRow(1, false, "Workplace issue report"), templateRow(2, true, "Grievance & incident report")], error: null },
       }),
       rpcs: memberAppRpcs,
     });
@@ -1097,7 +1658,7 @@ describe("loadMemberApp form template versions", () => {
     expect(out.formTemplateVersions.map((tpl) => tpl.version).sort()).toEqual([1, 2]);
     // The retired v1 keeps its own label — a resumed draft pinned to v1 must
     // not silently render under the renamed v2 schema.
-    expect(out.formTemplateVersions.find((tpl) => tpl.version === 1).titleKey).toBe("Grievance report");
+    expect(out.formTemplateVersions.find((tpl) => tpl.version === 1).titleKey).toBe("Workplace issue report");
   });
 
   it("keeps a successful empty registry empty", async () => {
@@ -1207,6 +1768,16 @@ describe("loadStewardDesk members-covered KPI", () => {
     });
     const desk = await loadStewardDesk(client);
     expect(desk.kpis.membersCovered).toBe(987);
+  });
+
+  it("leaves the count unavailable when neither read supplies a count", async () => {
+    const client = fakeClient({
+      tables: { ...deskTables, member_profiles: { data: null, error: { message: "count unavailable" } } },
+      rpcs: { ...deskRpcs, get_steward_chapter_member_count: { data: null, error: { message: "scope unavailable" } } },
+    });
+    const desk = await loadStewardDesk(client);
+    expect(desk.kpis.membersCovered).toBeNull();
+    expect(desk.kpis.membersCoveredIsEstimate).toBeUndefined();
   });
 });
 
@@ -1487,7 +2058,7 @@ describe("event write clients", () => {
   // payload's token reaches the error's details so the refusal is translated;
   // a wrong code and a lockout carry the same token.
   it("carries the refusal payload's token into the error details, including from a payload without one", async () => {
-    const { rpcErrorText } = await import("../src/lib/rpcErrorText.js");
+    const { rpcRefusalKey } = await import("../src/lib/rpcErrorText.js");
     const { t } = await import("../src/lib/i18n.js");
     for (const refusal of [
       { checkedIn: false, refused: true, code: "22023", message: "invalid check-in code", token: "checkin_code_invalid" },
@@ -1496,7 +2067,7 @@ describe("event write clients", () => {
       const rpc = vi.fn().mockResolvedValue({ data: refusal, error: null });
       const error = await checkInToEvent({ rpc }, "evt-x", "WRONG").catch((caught) => caught);
       expect(error).toMatchObject({ name: "MemberApiError", code: "22023", details: "checkin_code_invalid" });
-      expect(rpcErrorText((key) => t("es", key), error, "fallback")).toBe(t("es", "rpcError.checkin_code_invalid"));
+      expect(t("es", rpcRefusalKey(error, "fallback"))).toBe(t("es", "rpcError.checkin_code_invalid"));
     }
   });
 });
@@ -1535,6 +2106,26 @@ describe("atomic member writes: one RPC, no table writes", () => {
       p_space_id: "space-1",
     });
     expect(client.from).not.toHaveBeenCalled();
+  });
+
+  // #15782: with a key each writer names p_operation_id, which reaches the
+  // server's keyed form; without one the call is exactly the older one.
+  it("sends every steward conversation write under its key when it has one", async () => {
+    const at = "2026-12-25T14:00:00.000Z";
+    for (const [name, send, args] of [
+      ["send_member_message", (client, ...key) => sendMemberMessage(client, "c-1", "Hello", ...key), { p_conversation_id: "c-1", p_body: "Hello" }],
+      ["start_member_conversation", (client, ...key) => startMemberConversation(client, "Hello", ...key), { p_body: "Hello" }],
+      ["start_member_steward_conversation", (client, ...key) => startMemberStewardConversation(client, "s-1", "Hello", ...key), { p_steward_user_id: "s-1", p_body: "Hello" }],
+      ["send_member_resource", (client, ...key) => sendMemberResource(client, "c-1", "d-1", "Hello", ...key), { p_conversation_id: "c-1", p_document_id: "d-1", p_body: "Hello" }],
+      ["send_steward_reply", (client, ...key) => sendStewardReply(client, "c-1", "Hello", ...key), { p_conversation_id: "c-1", p_body: "Hello" }],
+      ["send_steward_resource", (client, ...key) => sendStewardResource(client, "c-1", "d-1", "Hello", ...key), { p_conversation_id: "c-1", p_document_id: "d-1", p_body: "Hello" }],
+      ["schedule_member_message", (client, ...key) => scheduleMemberMessage(client, "c-1", "Hello", at, ...key), { p_conversation_id: "c-1", p_body: "Hello", p_scheduled_for: at }],
+    ]) {
+      const rpc = vi.fn().mockResolvedValue({ data: { messageId: "m-1" }, error: null });
+      await send({ rpc }, "key-1");
+      await send({ rpc });
+      expect(rpc.mock.calls).toEqual([[name, { ...args, p_operation_id: "key-1" }], [name, args]]);
+    }
   });
 
   it("sends a message through send_member_message alone", async () => {
@@ -1706,11 +2297,14 @@ describe("deliberately unconverted member writes stay on the table path", () => 
     expect(client.rpc).not.toHaveBeenCalled();
   });
 
-  it("requestSteward writes tables, not an RPC", async () => {
-    const client = spyClient();
-    await requestSteward(client, "user-1", "lesson-1");
-    expect(client.from).toHaveBeenCalledWith("member_steward_requests");
-    expect(client.rpc).not.toHaveBeenCalled();
+  // #13794: the request now asks public.request_member_steward, which returns
+  // how many people its notice reached; the table insert stays only for a
+  // database before 20261211231500 (points-mint-rebind.test.js).
+  it("requestSteward asks request_member_steward and writes no table itself when it answers", async () => {
+    const client = spyClient({ id: "request-1", stewards_notified: 1 });
+    await expect(requestSteward(client, "user-1", "lesson-1")).resolves.toEqual({ id: "request-1", stewardsNotified: 1 });
+    expect(client.rpc).toHaveBeenCalledWith("request_member_steward", { p_lesson_id: "lesson-1" });
+    expect(client.from).not.toHaveBeenCalledWith("member_steward_requests");
   });
 });
 
@@ -1773,7 +2367,7 @@ describe("closed ballots stay visible read-only", () => {
         member_surveys: { data: [{
           id: "p-es", title: "Staffing pulse", title_es: null,
           body: "Tell us about staffing.", body_es: "",
-          active: true, campaign_state: "open", closes_at: futureClose, order_index: 1,
+          active: true, campaign_state: "open", closes_at: futureClose, chapter_id: "chapter-1", order_index: 1,
           member_survey_options: [{ id: "p-es-safe", label: "Safe staffing", label_es: "Dotación segura", order_index: 1 }],
         }], error: null },
       }),
@@ -1788,17 +2382,140 @@ describe("closed ballots stay visible read-only", () => {
     expect(pulse.title).toBe("Staffing pulse");
     expect(pulse.body).toBe("Tell us about staffing.");
     expect(pulse.options[0].label).toBe("Dotación segura");
+    expect(pulse).toMatchObject({ chapterId: "chapter-1", languageSource: { closesAt: futureClose } });
+  });
+
+  it("shows ballot and pulse closing moments in the owning group's zone and reader language", () => {
+    const closing = { languageSource: { closesAt: "2026-11-20T05:30:00Z" } };
+    const ballot = { ...closing, kind: "ballot", chapterId: "west" };
+    const pulse = { ...closing, kind: "pulse", closed: true };
+    const zones = { released: true, organization: { timeZone: "America/New_York" }, chapters: [{ chapterId: "west", timeZone: "America/Los_Angeles" }], units: [] };
+    expect(planItemInLanguage(ballot, "en", zones).meta).toMatch(/^Closes Nov 19, 2026, 9:30.*PM PST$/);
+    expect(planItemInLanguage(ballot, "es", zones).meta).toMatch(/^Cierra 19 nov 2026, 9:30.*p\.\s*m\. PST$/);
+    expect(planItemInLanguage(pulse, "en").meta).toMatch(/Closes Nov 20, 2026, 12:30.*AM EST · Closed$/);
+    expect(planItemInLanguage({ ...ballot, languageSource: {} }, "en").meta).toBe("Open");
+    expect(planItemInLanguage({ ...ballot, languageSource: { closesAt: "invalid" } }, "es").meta).toBe("Hora de cierre no disponible");
+  });
+
+  // BUG-UG-SPANISH-VIEW-SHOWS-ENGLISH-BALLOTS-AND-PULSES-20261125
+  // (#10073, seed walk 28): the demo's shared people are saved in English,
+  // and a visitor who switches the site to Spanish saw Spanish chrome over
+  // English questions, because the copy was picked once from the saved
+  // profile language. The screens pick again with the language on screen.
+  it("shows ballot and pulse copy in the language on screen, not only the saved profile language (#10073)", async () => {
+    const futureClose = new Date(Date.now() + 30 * 86400000).toISOString();
+    const pastClose = new Date(Date.now() - 86400000).toISOString();
+    const client = fakeClient({
+      tables: memberAppTables({
+        member_profiles: { data: { ...baseProfile, language: "en" }, error: null },
+        member_ballots: { data: [{
+          id: "b-open", title: "Contract vote", title_es: "Votación del contrato",
+          body: "Read the contract summary.", body_es: "Lea el resumen del contrato.",
+          active: true, closes_at: futureClose, order_index: 1,
+          member_ballot_options: [{ id: "b-open-yes", label: "Yes", label_es: "Sí", order_index: 1 }],
+        }, {
+          id: "b-closed", title: "Picnic date", title_es: "Fecha del pícnic",
+          body: "", body_es: "", active: false, closes_at: pastClose, order_index: 2,
+          member_ballot_options: [{ id: "b-closed-sat", label: "Saturday", label_es: "Sábado", order_index: 1 }],
+        }, {
+          id: "b-voted", title: "Steward election", title_es: "Elección de delegado", body: "", body_es: "",
+          active: true, closes_at: futureClose, order_index: 3,
+          member_ballot_options: [{ id: "b-voted-a", label: "Alex", label_es: "Alex", order_index: 1 }],
+        }], error: null },
+        // Participation decides the word, even with an empty stored code.
+        member_ballot_receipts: { data: [{ ballot_id: "b-voted", receipt_code: "", issued_at: futureClose }], error: null },
+        member_survey_responses: { data: [{ survey_id: "p-answered", option_id: "p-answered-yes" }], error: null },
+        member_surveys: { data: [{
+          id: "p-training", title: "Training access consultation", title_es: "Consulta sobre acceso a la capacitación",
+          body: "What most often keeps you from a training you signed up for?",
+          body_es: "¿Qué le impide con más frecuencia ir a una capacitación en la que se inscribió?",
+          active: true, campaign_state: "open", closes_at: futureClose, order_index: 1,
+          member_survey_options: [
+            { id: "p-training-shift", label: "No one covers my shift", label_es: "Nadie cubre mi turno", order_index: 1 },
+            { id: "p-training-none", label: "Nothing, I get there", label_es: "", order_index: 2 },
+          ],
+        }, {
+          id: "p-legacy", title: "Staffing pulse", title_es: null, body: "Tell us about staffing.", body_es: "  ",
+          active: true, campaign_state: "open", closes_at: futureClose, order_index: 2,
+          member_survey_options: [{ id: "p-legacy-ok", label: "Fine", label_es: null, order_index: 1 }],
+        }, {
+          id: "p-answered", title: "Parking pulse", title_es: "Encuesta de estacionamiento", body: "", body_es: "",
+          active: true, campaign_state: "open", closes_at: futureClose, order_index: 3,
+          member_survey_options: [{ id: "p-answered-yes", label: "Yes", label_es: "Sí", order_index: 1 }],
+        }], error: null },
+      }),
+      rpcs: { ...memberAppRpcs, get_ballot_tally: (args) => ({
+        data: args?.p_ballot_id === "b-closed"
+          ? { ballotId: "b-closed", totalVotes: 3, quorumTarget: 2, options: [{ id: "b-closed-sat", label: "Saturday", labelEs: "Sábado", votes: 3 }] }
+          : { ballotId: args?.p_ballot_id ?? "b-open", totalVotes: 0, quorumTarget: 10, options: null },
+        error: null,
+      }) },
+    });
+    const loaded = await loadMemberApp(client, { id: "user-1", email: "d@example.org" });
+    const find = (data, id) => data.planItems.find((item) => item.id === id);
+    // The saved profile language is English, so the loader's own copy is English.
+    expect(find(loaded, "p-training").title).toBe("Training access consultation");
+    expect(find(loaded, "b-voted").receiptCode).toBe("");
+    expect([find(loaded, "b-voted").action, find(loaded, "p-answered").action]).toEqual(["Voted", "Answered"]);
+
+    const spanish = planItemsInLanguage(loaded, "es");
+    const training = find(spanish, "p-training");
+    expect(training.title).toBe("Consulta sobre acceso a la capacitación");
+    expect(training.body).toBe("¿Qué le impide con más frecuencia ir a una capacitación en la que se inscribió?");
+    expect(training.options.map((option) => option.label)).toEqual(["Nadie cubre mi turno", "Nothing, I get there"]);
+    expect(training.meta).toMatch(/^Encuesta de 2 min · Cierra /);
+    expect(training.action).toBe("Responder");
+    // An empty or blank Spanish field falls back to the English one.
+    const legacy = find(spanish, "p-legacy");
+    expect([legacy.title, legacy.body, legacy.options[0].label]).toEqual(["Staffing pulse", "Tell us about staffing.", "Fine"]);
+    const open = find(spanish, "b-open");
+    expect([open.title, open.body, open.options[0].label, open.action]).toEqual(["Votación del contrato", "Lea el resumen del contrato.", "Sí", "Votar"]);
+    const closed = find(spanish, "b-closed");
+    expect(closed.title).toBe("Fecha del pícnic");
+    expect(closed.results.map((option) => option.label)).toEqual(["Sábado"]);
+    expect(closed.meta).toMatch(/ · Cerrada$/);
+    expect([find(spanish, "b-voted").action, find(spanish, "p-answered").action]).toEqual(["Votaste", "Respondiste"]);
+    // The item carries participation; a vote or answer made after the load
+    // (the demo's local completion sets it) reads as done in either language.
+    expect(planItemsInLanguage({ planItems: [{ ...training, participated: true }] }, "es").planItems[0].action).toBe("Respondiste");
+
+    // The open dialog localizes its stored item in place: a tapped answer stays chosen.
+    const tapped = planItemInLanguage({ ...find(loaded, "p-training"), selectedOption: "p-training-none" }, "es");
+    expect([tapped.title, tapped.selectedOption]).toEqual(["Consulta sobre acceso a la capacitación", "p-training-none"]);
+
+    // Back to English: the same items read in English again, nothing lost.
+    const english = planItemsInLanguage(spanish, "en");
+    expect(find(english, "p-training").title).toBe("Training access consultation");
+    expect(find(english, "p-training").options.map((option) => option.label)).toEqual(["No one covers my shift", "Nothing, I get there"]);
+    expect(find(english, "b-closed").results.map((option) => option.label)).toEqual(["Saturday"]);
+    expect(find(english, "b-open").meta).toBe(find(loaded, "b-open").meta);
+
+    // Data with no ballot or pulse copy to pick is returned as it is.
+    const plain = { planItems: [{ id: "lesson-1", kind: "lesson", title: "Rights" }] };
+    expect(planItemsInLanguage(plain, "es")).toBe(plain);
+    expect(planItemsInLanguage(null, "es")).toBe(null);
   });
 
   it("keeps the UI-side guards wired", () => {
     const today = readFileSync(resolve(process.cwd(), "src/views/TodayView.jsx"), "utf8");
     expect(today).toMatch(/disabled=\{Boolean\(item\.closed\)\}/);
     const app = readFileSync(resolve(process.cwd(), "src/App.jsx"), "utf8");
+    const memberApiSource = readFileSync(resolve(process.cwd(), "src/lib/memberApi.js"), "utf8");
     expect(app).toMatch(/if \(item\.closed\) return;/);
     // BOTH dialog entry points route through the guard: a direct
     // setActivePlan from search bypassed it once already.
     expect(app).toMatch(/if \(planItem\) handlePlanAction\(planItem\);/);
     expect(app).not.toMatch(/if \(planItem\) setActivePlan\(planItem\);/);
+    // #10073: the views, the search palette and the search-opened dialog read
+    // the ballots and pulses in the language on screen.
+    // #11607: memberDataInLanguage localizes the plan items (planItemsInLanguage) and the rights and form templates.
+    expect(app).toMatch(/const readerData = useMemo\(\(\) => memberDataInLanguage\(data, lang,/);
+    expect(memberApiSource).toMatch(/const withPlans = planItemsInLanguage\(data, lang, zones, regionalFormats\);/);
+    expect(app).toMatch(/const shared = \{ data: readerData,/);
+    expect(app).toMatch(/const planItem = readerData\.planItems\.find\(/);
+    // An open ballot dialog must also follow the latest receipt projection.
+    expect(app).toMatch(/const openBallot = activePlan\?\.kind === "ballot"\s*\? readerData\.planItems\.find\(/);
+    expect(app).toMatch(/<ChoiceDialog item=\{planItemInLanguage\(openPlan, lang,/);
   });
 
   it("keeps participated closed rows read-only, drops stale ones, and bounds the tally fan-out", async () => {

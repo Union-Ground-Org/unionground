@@ -178,7 +178,7 @@ function harness(client, ids) {
 
 // Rollback-only SQL metadata fixtures with no backing bytes. Real Storage byte
 // operations are covered by the separate Storage API proof.
-async function seed(client, ids, role) {
+async function seed(client, ids, role, { stageObjects = true } = {}) {
   await role("postgres");
   for (const [user, session] of [[ids.owner, ids.ownerSession], [ids.reviewer, ids.reviewerSession]]) {
     await client.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,'{}')", [user, `${user}@example.invalid`]);
@@ -218,7 +218,7 @@ async function seed(client, ids, role) {
   files.push({ kind: "knowledge", id: prepared.fileId, bucket: target.bucketId, path: target.objectName, storageHandle: prepared.storageHandle });
 
   await role("postgres");
-  for (const file of files) {
+  for (const file of stageObjects ? files : []) {
     const inserted = await client.query(
       "insert into storage.objects(bucket_id,name,owner,version,metadata) values($1,$2,$3,$4,$5::jsonb) returning id",
       [file.bucket, file.path, ids.owner, `gate-version-${ids.tag}`, OBJECT_METADATA],
@@ -236,6 +236,114 @@ async function inspectClean(client, role, ids, file) {
   expect((await client.query(finish, [target.attemptId, "clean", digest])).rows[0].value.status).toBe("clean");
   return target;
 }
+
+databaseIt("#10335 remaining Storage writes refuse shared demo uploads and preserve ordinary and seed uploads", async () => {
+  const client = connect();
+  await client.connect();
+  await client.query("begin");
+  const ids = makeIds("demo-storage");
+  const { role, denied } = harness(client, ids);
+  const insert = "insert into storage.objects(bucket_id, name, owner, version, metadata) values ($1, $2, $3, $4, $5::jsonb)";
+  try {
+    const { byKind } = await seed(client, ids, role, { stageObjects: false });
+    const files = [byKind.task, byKind.form, byKind.knowledge];
+    const before = await census(client);
+    const args = (file) => [file.bucket, file.path, ids.owner, `demo-storage-${ids.tag}`, OBJECT_METADATA];
+
+    await role("authenticated", ids.owner, ids.ownerSession);
+    await client.query("savepoint ordinary_uploads");
+    for (const file of files) {
+      expect((await client.query(insert, args(file))).rowCount, file.bucket).toBe(1);
+    }
+    await client.query("rollback to savepoint ordinary_uploads; release savepoint ordinary_uploads");
+
+    await role("postgres");
+    await client.query("set local union_ground.shared_demo_persona_maintenance = 'on'");
+    await client.query("update auth.users set email=$2 where id=$1", [ids.owner, "rosa.martinez@example.invalid"]);
+    await client.query("set local union_ground.shared_demo_persona_maintenance = 'off'");
+
+    await role("authenticated", ids.owner, ids.ownerSession);
+    for (const file of files) await denied(insert, args(file));
+    await role("postgres");
+    expect(await census(client)).toEqual(before);
+
+    await role("service_role");
+    for (const file of files) {
+      expect((await client.query(insert, args(file))).rowCount, file.bucket).toBe(1);
+    }
+  } finally {
+    await client.query("rollback");
+    await client.end();
+  }
+});
+
+databaseIt("#10335 refuses the eight shared-demo attachment writers without changing files, staging or evidence", async () => {
+  const client = connect();
+  await client.connect();
+  await client.query("begin");
+  const ids = makeIds("demo-practice");
+  const { role } = harness(client, ids);
+  try {
+    const { byKind } = await seed(client, ids, role);
+    for (const file of [byKind.case, byKind.task, byKind.form]) await inspectClean(client, role, ids, file);
+
+    await role("postgres");
+    // Use the same owner and scope, with previously staged fixtures already
+    // present. The seed maintenance setting is off for every client call.
+    await client.query("set local union_ground.shared_demo_persona_maintenance = 'on'");
+    await client.query("update auth.users set email=$2 where id=$1", [ids.owner, "rosa.martinez@example.invalid"]);
+    await client.query("set local union_ground.shared_demo_persona_maintenance = 'off'");
+    expect((await client.query("select private.is_shared_demo_persona_user($1) value", [ids.owner])).rows[0].value)
+      .toBe(true);
+
+    const before = await census(client);
+    const chunks = () => client.query("select count(*)::int n from public.sensitive_case_chunks where file_id=$1", [byKind.case.id]);
+    const beforeChunks = (await chunks()).rows;
+    const pending = async () => (await client.query(`
+      select 'case' as kind, confirmed_at from public.member_case_files where id=$1
+      union all select 'task', confirmed_at from public.chapter_task_files where id=$2
+      union all select 'form', confirmed_at from public.member_form_files where id=$3
+      order by kind
+    `, [byKind.case.id, byKind.task.id, byKind.form.id])).rows;
+    const stillPending = ["case", "form", "task"].map((kind) => ({ kind, confirmed_at: null }));
+    expect(await pending()).toEqual(stillPending);
+
+    await role("authenticated", ids.owner, ids.ownerSession);
+    const refused = async (call, args) => {
+      await client.query("savepoint demo_writer");
+      try {
+        await expect(client.query(`select public.${call}`, args), call).rejects.toMatchObject({
+          code: "42501", hint: "shared-demo-practice-only", message: "Shared demo attachments are practice only.",
+        });
+      } finally {
+        await client.query("rollback to savepoint demo_writer; release savepoint demo_writer");
+      }
+    };
+    // Refuse the practice session before inspecting the target. Main fails
+    // this check on a nonexistent fixture ID without writing anything.
+    await refused("sensitive_case_upload_target($1)", [randomUUID()]);
+    for (const [call, args] of [
+      ["begin_member_case_file_upload($1,$2,'practice.txt','text/plain',9)", [randomUUID(), ids.case]],
+      ["sensitive_case_upload_target($1)", [byKind.case.id]],
+      ["confirm_member_case_file_upload($1)", [byKind.case.id]],
+      ["begin_chapter_task_file_upload($1,$2,'practice.txt','text/plain',9)", [randomUUID(), ids.task]],
+      ["confirm_chapter_task_file_upload($1)", [byKind.task.id]],
+      ["register_member_form_file($1,'practice.txt','text/plain',9)", [ids.form]],
+      ["sensitive_form_upload_target($1)", [byKind.form.id]],
+      ["confirm_member_form_file($1)", [byKind.form.id]],
+    ]) await refused(call, args);
+
+    expect((await client.query("select id from public.member_cases where id=$1", [ids.case])).rows)
+      .toEqual([{ id: ids.case }]);
+    await role("postgres");
+    expect(await census(client)).toEqual(before);
+    expect((await chunks()).rows).toEqual(beforeChunks);
+    expect(await pending()).toEqual(stillPending);
+  } finally {
+    await client.query("rollback");
+    await client.end();
+  }
+});
 
 databaseIt("denies every gated workflow without a current verdict and keeps denying when authorization is revoked", async () => {
   const client = connect();
@@ -642,6 +750,199 @@ async function publishKnowledge(client, role, ids, byKind) {
   await client.query("select public.publish_steward_file_to_catalog($1,'general',$2)", [byKind.knowledge.id, randomUUID()]);
 }
 
+async function withPublisherObservations(run) {
+  const client = connect();
+  await client.connect();
+  try {
+    await client.query("begin");
+    await client.query("delete from private.private_upload_signature_lease where singleton");
+    await client.query("insert into private.private_upload_signature_lease (checked_at) values ('-infinity')");
+    await client.query("select set_config('request.jwt.claims','{\"role\":\"service_role\"}',true)");
+    const record = async (version, publishedAge, observationAge, highest = version) =>
+      (await client.query(`select public.record_private_upload_signature_observation(
+        transaction_timestamp() - $3::interval, $1, $4,
+        case when $1::bigint is not null then transaction_timestamp() - $2::interval end
+      ) value`, [version, publishedAge, observationAge, highest])).rows[0].value;
+    const keepsPublisherAge = async (age) => (await client.query(
+      "select published_at = transaction_timestamp() - $1::interval as matches from private.private_upload_signature_lease where singleton",
+      [age],
+    )).rows[0].matches;
+    await run(record, keepsPublisherAge);
+  } finally {
+    try { await client.query("rollback"); } finally { await client.end(); }
+  }
+}
+
+databaseIt("recovers the agreed publisher set after the last isolated higher report ages out", async () => {
+  await withPublisherObservations(async (record) => {
+    const real = 87412;
+    const higher = real + 1;
+    expect(await record(real, "60 minutes", "9 minutes")).toMatchObject({ version: real });
+    expect(await record(null, null, "8 minutes", higher)).toMatchObject({ version: null, pendingVersion: higher });
+    expect(await record(real, "60 minutes", "7 minutes")).toMatchObject({ version: null, pendingVersion: higher });
+    expect(await record(null, null, "6 minutes", higher)).toMatchObject({ version: null, pendingVersion: higher });
+    expect(await record(real, "60 minutes", "2 minutes")).toMatchObject({ version: null, pendingVersion: higher });
+    expect(await record(real, "60 minutes", "30 seconds")).toMatchObject({ version: real, pendingVersion: null });
+  });
+});
+
+databaseIt("refuses replayed publisher records after confirming a newer publisher timestamp", async () => {
+  await withPublisherObservations(async (record) => {
+    const old = 87412;
+    expect(await record(old, "60 minutes", "3 minutes")).toMatchObject({ version: old });
+    expect(await record(old + 1, "30 minutes", "2 minutes")).toMatchObject({ version: old + 1 });
+    expect(await record(old, "60 minutes", "1 minute")).toMatchObject({ version: null });
+  });
+});
+
+databaseIt("remembers newer publisher consensus received during a suspension or out of order", async () => {
+  await withPublisherObservations(async (record) => {
+    const old = 87412;
+    expect(await record(old, "60 minutes", "9 minutes")).toMatchObject({ version: old });
+    expect(await record(null, null, "8 minutes", old + 2)).toMatchObject({ version: null, pendingVersion: old + 2 });
+    expect(await record(old + 1, "30 minutes", "7 minutes")).toMatchObject({ version: null, pendingVersion: old + 2 });
+    expect(await record(old, "60 minutes", "2 minutes")).toMatchObject({ version: null });
+    expect(await record(old + 1, "30 minutes", "90 seconds")).toMatchObject({ version: old + 1 });
+    expect(await record(old + 2, "20 minutes", "100 seconds")).toMatchObject({ version: null });
+    expect(await record(old + 1, "30 minutes", "1 minute")).toMatchObject({ version: null });
+    expect(await record(old + 2, "20 minutes", "30 seconds")).toMatchObject({ version: old + 2 });
+  });
+});
+
+databaseIt("accepts a lower agreed version only with a later publisher timestamp", async () => {
+  await withPublisherObservations(async (record) => {
+    const old = 87412;
+    expect(await record(old + 1, "60 minutes", "4 minutes")).toMatchObject({ version: old + 1 });
+    expect(await record(old, "60 minutes", "3 minutes")).toMatchObject({ version: null });
+    expect(await record(old, "30 minutes", "2 minutes")).toMatchObject({ version: old, pendingVersion: null });
+    expect(await record(old + 1, "60 minutes", "1 minute")).toMatchObject({ version: null, pendingVersion: null });
+  });
+});
+
+databaseIt("renews the confirmed version when caches return an older publisher time", async () => {
+  await withPublisherObservations(async (record, keepsPublisherAge) => {
+    const version = 87412;
+    const first = await record(version, "30 minutes", "4 minutes");
+    expect(first.version).toBe(version);
+    const renewed = await record(version, "60 minutes", "2 minutes");
+    expect(renewed.version).toBe(version);
+    expect(Date.parse(renewed.expiresAt)).toBeGreaterThan(Date.parse(first.expiresAt));
+    expect(await keepsPublisherAge("30 minutes")).toBe(true);
+    // An overlapping check keeps both the lease expiry and the publisher mark.
+    expect(await record(version, "70 minutes", "3 minutes")).toMatchObject({
+      version, expiresAt: renewed.expiresAt,
+    });
+    expect(await keepsPublisherAge("30 minutes")).toBe(true);
+  });
+});
+
+databaseIt("refuses a different version with an earlier or equal publisher time", async () => {
+  await withPublisherObservations(async (record, keepsPublisherAge) => {
+    const version = 87412;
+    expect(await record(version, "30 minutes", "4 minutes")).toMatchObject({ version });
+    expect(await record(version + 1, "60 minutes", "3 minutes")).toMatchObject({ version: null });
+    expect(await record(version - 1, "30 minutes", "2 minutes")).toMatchObject({ version: null });
+    expect(await keepsPublisherAge("30 minutes")).toBe(true);
+    expect(await record(version, "30 minutes", "1 minute")).toMatchObject({ version });
+  });
+});
+
+databaseIt("keeps a new 30-hour scan live at age 49 only with publisher agreement and takes no lease lock in member reads", async () => {
+  const client = connect();
+  const observer = connect();
+  const ids = makeIds("publisher-gap");
+  const { role, denied } = harness(client, ids);
+  const member = randomUUID();
+  const memberSession = randomUUID();
+  const version = 87412;
+  await client.connect();
+  await observer.connect();
+  let originalLease;
+  try {
+    await client.query("begin");
+    const { byKind } = await seed(client, ids, role);
+    const file = byKind.knowledge;
+    await role("authenticated");
+    const target = (await client.query(authorize, [file.kind, file.id])).rows[0].value;
+    await denied("select public.private_upload_signature_observation()");
+    await denied("select public.record_private_upload_signature_observation(now(),null,null,null)");
+    await denied("select * from private.private_upload_signature_lease");
+    await role("service_role");
+    await client.query(`select public.finish_private_upload_inspection(
+      $1,'clean',$2,'ClamAV 1.5.4',$3,clock_timestamp()-interval '30 hours',clock_timestamp()
+    )`, [target.attemptId, digest, version]);
+    await role("authenticated");
+    await client.query("select public.complete_steward_library_upload($1,$2)", [file.id, randomUUID()]);
+    await client.query("select public.review_steward_library_file($1,'approved')", [file.id]);
+    await client.query("select public.publish_steward_file_to_catalog($1,'general',$2)", [file.id, randomUUID()]);
+
+    await role("postgres");
+    expect((await client.query(`select clean_until = scanned_at + interval '24 hours' as correct
+      from private.private_upload_scans where object_id=$1`, [file.objectId])).rows[0].correct).toBe(true);
+    // Advance elapsed time for only this scan by moving all three timestamps
+    // together. In particular, never recompute the writer's clean deadline.
+    await client.query(`update private.private_upload_scans set
+      scanned_at = scanned_at - interval '19 hours',
+      signature_updated_at = signature_updated_at - interval '19 hours',
+      clean_until = clean_until - interval '19 hours'
+      where object_id=$1`, [file.objectId]);
+    await client.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,'{}')", [member, `${member}@example.invalid`]);
+    await client.query("insert into auth.sessions(id,user_id,created_at,updated_at,aal) values($1,$2,now(),now(),'aal2')", [memberSession, member]);
+    await client.query("insert into auth.mfa_factors(id,user_id,friendly_name,factor_type,status,created_at,updated_at) values($1,$2,'Synthetic member factor','totp','verified',now(),now())", [randomUUID(), member]);
+    await client.query("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')", [ids.org, member]);
+    await client.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [member, ids.chapter]);
+    await client.query("update public.member_profiles set chapter_id=$2 where id=$1", [member, ids.chapter]);
+    await role("authenticated", member, memberSession);
+    await client.query("select set_config('storage.operation','storage.object.get_authenticated',true)");
+    const visible = async (expected) => {
+      const page = (await client.query("select public.list_resource_catalog_page(null,null,null,null) value")).rows[0].value;
+      expect(page.some((entry) => entry.id === file.id)).toBe(expected);
+      expect((await client.query("select id from storage.objects where id=$1", [file.objectId])).rowCount)
+        .toBe(expected ? 1 : 0);
+    };
+    originalLease = (await observer.query("select to_jsonb(lease) value from private.private_upload_signature_lease lease")).rows[0].value;
+    await observer.query(`update private.private_upload_signature_lease set checked_at='-infinity',
+      confirmed_version=null, pending_version=null, pending_seen_at=null, active_version=null, expires_at=null, published_at=null`);
+    // The listing keeps its transaction open across the observer write. An
+    // observer blocked by SELECT FOR SHARE/UPDATE would hit this timeout.
+    await observer.query("set lock_timeout = '1s'");
+    await observer.query("select set_config('request.jwt.claims','{\"role\":\"service_role\"}',false)");
+    const record = async (agreed, highest = agreed) => (await observer.query(`
+      select public.record_private_upload_signature_observation(
+        statement_timestamp(),$1,$2,case when $1::bigint is not null then statement_timestamp() end
+      ) value`, [agreed, highest])).rows[0].value;
+    await visible(false);
+    expect(await record(version)).toMatchObject({ version, pendingVersion: null });
+    await visible(true);
+    const rejectedBy = async (operation) => {
+      await operation();
+      await visible(false);
+    };
+    await rejectedBy(() => observer.query("update private.private_upload_signature_lease set expires_at=clock_timestamp()"));
+    expect(await record(version)).toMatchObject({ version });
+    await visible(true);
+    await rejectedBy(() => record(null));
+    expect(await record(version)).toMatchObject({ version });
+    await visible(true);
+    await rejectedBy(async () => {
+      expect(await record(null, version + 1)).toMatchObject({ version: null, pendingVersion: version + 1 });
+    });
+    expect(await record(version)).toMatchObject({ version: null, pendingVersion: version + 1 });
+    expect(await record(version + 1)).toMatchObject({ version: version + 1, pendingVersion: null });
+    await visible(false);
+  } finally {
+    try {
+      await client.query("rollback");
+      if (originalLease) {
+        await observer.query(`update private.private_upload_signature_lease set
+          (checked_at, confirmed_version, pending_version, pending_seen_at, active_version, published_at, expires_at) =
+          (select checked_at,confirmed_version,pending_version,pending_seen_at,active_version,published_at,expires_at
+           from jsonb_populate_record(null::private.private_upload_signature_lease,$1::jsonb))`, [JSON.stringify(originalLease)]);
+      }
+    } finally { await Promise.all([client.end(), observer.end()]); }
+  }
+}, 120000);
+
 databaseIt("lists a published catalog file through the paginated reader only while its verdict is current", async () => {
   // The paginated reader is the one the web client actually calls
   // (src/features/knowledge/knowledgeApi.js). The unpaged list_resource_catalog
@@ -729,7 +1030,7 @@ databaseIt("drops the four unused catalog and member-handoff readers", async () 
   }
 }, 120000);
 
-databaseIt("lets a plain member renew a lapsed catalog verdict while the bytes stay quarantined", async () => {
+databaseIt.each(["clean", "blocked", "failed", "unavailable"])("lets a plain member renew a lapsed catalog verdict while the bytes stay quarantined (%s completion)", async (outcome) => {
   // private.can_read_organization_knowledge_object is the knowledge-kind ACL
   // inside authorize_private_upload_inspection. A verdict conjunct on its member
   // branch is circular: clean_until lapses within 24 h by design, and the member
@@ -744,9 +1045,29 @@ databaseIt("lets a plain member renew a lapsed catalog verdict while the bytes s
   const { role, denied } = harness(client, ids);
   const member = randomUUID();
   const memberSession = randomUUID();
+  const legacyPage = "select public.list_resource_catalog_page($1,$2,$3,$4) value";
+  const recoveryPage = "select public.list_resource_catalog_recovery_page($1,$2,$3,$4) value";
+  async function page(statement, params = [null, null, null, null]) {
+    return (await client.query(statement, params)).rows[0].value;
+  }
+  async function checkParity(params) {
+    const legacy = await page(legacyPage, params);
+    const rows = await page(recoveryPage, params);
+    expect(rows.filter((row) => row.needsRecheck === false).map(({ needsRecheck: _state, ...row }) => row)).toEqual(legacy);
+    const legacyIds = new Set(legacy.map((row) => row.id));
+    const recovery = rows.filter((row) => row.needsRecheck === true);
+    expect(recovery.every((row) => !legacyIds.has(row.id))).toBe(true);
+    return { legacy, recovery };
+  }
   try {
     const { byKind } = await seed(client, ids, role);
+    const file = byKind.knowledge;
     await publishKnowledge(client, role, ids, byKind);
+    const foreign = makeIds("other");
+    const foreignHarness = harness(client, foreign);
+    await seed(client, foreign, foreignHarness.role);
+    await foreignHarness.role("authenticated");
+    expect(await page(recoveryPage, ["Synthetic gate", "general", null, null])).toEqual([]);
 
     // A plain organization member: active membership and chapter, no role grant.
     await role("postgres");
@@ -758,9 +1079,44 @@ databaseIt("lets a plain member renew a lapsed catalog verdict while the bytes s
     await client.query("update public.member_profiles set chapter_id=$2 where id=$1", [member, ids.chapter]);
     expect((await client.query("select count(*)::integer c from public.organization_role_grants where user_id=$1", [member])).rows[0].c).toBe(0);
 
+    // More than one full page of current files, with identical timestamps to
+    // exercise the ID tie break. The single recovery row sorts before all of
+    // them a second later and must not take the last current slot.
+    if (outcome === "clean") {
+      await client.query(`
+        with objects as (
+          insert into storage.objects(bucket_id,name,owner,version,metadata)
+          select 'organization-knowledge', $1::text || '/proof-' || seq, $2, 'catalog-proof', $4::jsonb
+          from generate_series(1,81) seq returning name
+        )
+        insert into public.organization_knowledge_files
+          (organization_id, title, file_name, byte_size, storage_path, review_status, visibility, published_to_catalog, created_at)
+        select $3, 'Synthetic gate page', 'proof.txt', 9, name, 'approved', 'organization', true, now()-interval '1 second'
+        from objects
+      `, [file.path, ids.owner, ids.org, OBJECT_METADATA]);
+      await client.query(`
+        update private.private_upload_scans set status='clean', sha256=$2, engine='ClamAV 1.5.4',
+          signature_version=28113, signature_updated_at=now(), scanned_at=now(), clean_until=now()+interval '24 hours'
+        where bucket_id='organization-knowledge' and starts_with(object_name,$1 || '/proof-')
+      `, [file.path, digest]);
+    }
+    await role("authenticated", member, memberSession);
+    const { legacy: before, recovery: beforeRecovery } = await checkParity();
+    expect(before[0].id).toBe(file.id);
+    expect(beforeRecovery).toEqual([]);
+    const currentRow = before[0];
+    const handle = (await client.query("select public.download_resource_catalog_item($1) value", [file.id])).rows[0].value;
+    expect(handle.href).toContain("knowledge:");
+
+    await role("postgres");
     await client.query(
-      "update private.private_upload_scans set scanned_at=now()-interval '25 hours', clean_until=now()-interval '1 second' where object_id=$1",
-      [byKind.knowledge.objectId]);
+      "update private.private_upload_scans set signature_updated_at=now()-interval '30 hours', scanned_at=now()-interval '24 hours', clean_until=now() where object_id=$1",
+      [file.objectId]);
+
+    await foreignHarness.role("authenticated");
+    expect(await page(recoveryPage, ["Synthetic gate", "general", null, null])).toEqual([]);
+    expect(await page(recoveryPage, [null, null, currentRow.createdAt, file.id])).toEqual([]);
+    await denied(authorize, ["knowledge", file.id]);
 
     await role("authenticated", member, memberSession);
     // The helper still answers true for the member: it governs who may ASK.
@@ -769,17 +1125,77 @@ databaseIt("lets a plain member renew a lapsed catalog verdict while the bytes s
     // The read boundary itself is closed, independently, by the ledger.
     expect((await client.query("select private.private_upload_is_current('organization-knowledge',$1) value", [byKind.knowledge.path])).rows[0].value)
       .toBe(false);
-    // ...and the metadata and download readers refuse it too, so nothing leaks meanwhile.
-    expect((await client.query("select public.list_resource_catalog_page(null,null,null,null) value")).rows[0].value
-      .map((row) => row.id)).not.toContain(byKind.knowledge.id);
-    await denied("select public.download_resource_catalog_item($1)", [byKind.knowledge.id], "P0002");
+    const filters = ["Synthetic gate", "general", null, null];
+    const { legacy, recovery } = await checkParity(filters);
+    expect(recovery).toEqual([{ ...currentRow, needsRecheck: true }]);
+    expect(await page(recoveryPage, ["Synthetic gate", "training", null, null])).toEqual([]);
+    if (outcome === "clean") {
+      expect(legacy).toHaveLength(80);
+      const tail = legacy.at(-1);
+      const second = await checkParity([...filters.slice(0, 2), tail.createdAt, tail.id]);
+      expect(second.legacy).toHaveLength(1);
+      expect(second.recovery).toEqual([]);
+      expect(new Set([...legacy, ...second.legacy].map((row) => row.id)).size).toBe(81);
+    }
+    await denied("select public.download_resource_catalog_item($1)", [file.id], "P0002");
+    await denied("select public.get_knowledge_file_storage_target($1,$2,'catalog_download')", [file.id, file.storageHandle], "P0002");
+    await role("authenticated", ids.owner, ids.ownerSession);
+    await denied("select public.publish_steward_file_to_catalog($1,'general',$2)", [file.id, randomUUID()], "22023");
+    await role("postgres");
+    expect((await client.query("select count(*)::int from private.private_upload_inspection_attempts where object_id=$1 and completed_at is null", [file.objectId])).rows[0].count).toBe(0);
+    await role("authenticated", member, memberSession);
 
     // The member can obtain the inspection that renews the verdict, alone.
     const renewal = (await client.query(authorize, ["knowledge", byKind.knowledge.id])).rows[0].value;
     expect(renewal.attemptId, `member authorize returned ${JSON.stringify(renewal)}`).toBeTruthy();
     expect(renewal.bucketId).toBe("organization-knowledge");
     await role("service_role");
-    expect((await client.query(finish, [renewal.attemptId, "clean", digest])).rows[0].value.status).toBe("clean");
+    if (outcome === "unavailable") {
+      const complete = "select public.finish_private_upload_inspection($1,'unavailable',null,null,null,null,null) value";
+      const ledger = "select to_jsonb(scan) as value from private.private_upload_scans scan where object_id=$1";
+      await role("postgres");
+      const before = (await client.query(ledger, [file.objectId])).rows[0];
+      await role("authenticated", member, memberSession);
+      await denied(complete, [renewal.attemptId]);
+      await role("service_role");
+      expect((await client.query(complete, [renewal.attemptId])).rows[0].value.status).toBe("unavailable");
+      await denied(complete, [renewal.attemptId], "22023");
+      await role("postgres");
+      expect((await client.query(ledger, [file.objectId])).rows[0]).toEqual(before);
+      await foreignHarness.role("authenticated");
+      expect(await page(recoveryPage, filters)).toEqual([]);
+      await denied(authorize, ["knowledge", file.id]);
+      await role("authenticated", member, memberSession);
+      expect(await page(legacyPage, filters)).toEqual([]);
+      expect(await page(recoveryPage, filters)).toEqual([{ ...currentRow, needsRecheck: true }]);
+      await client.query("select set_config('storage.operation','storage.object.get_authenticated',true)");
+      expect((await client.query("select id from storage.objects where id=$1", [file.objectId])).rows).toEqual([]);
+      await denied("select public.download_resource_catalog_item($1)", [file.id], "P0002");
+      await denied("select public.get_knowledge_file_storage_target($1,$2,'catalog_download')", [file.id, file.storageHandle], "P0002");
+      await role("authenticated", ids.owner, ids.ownerSession);
+      await denied("select public.publish_steward_file_to_catalog($1,'general',$2)", [file.id, randomUUID()], "22023");
+      await role("authenticated", member, memberSession);
+      const retry = (await client.query(authorize, ["knowledge", file.id])).rows[0].value;
+      expect(retry.attemptId).toEqual(expect.any(String));
+      expect(retry.attemptId).not.toBe(renewal.attemptId);
+      await role("service_role");
+      await denied(complete, [renewal.attemptId], "22023");
+      expect((await client.query(finish, [retry.attemptId, "clean", digest])).rows[0].value.status).toBe("clean");
+    } else if (outcome === "clean") {
+      expect((await client.query(finish, [renewal.attemptId, outcome, digest])).rows[0].value.status).toBe(outcome);
+    } else {
+      // An ordinary failure or structural refusal still revokes the old verdict.
+      const complete = "select public.finish_private_upload_inspection($1,$2,null,null,null,null,null) value";
+      expect((await client.query(complete, [renewal.attemptId, outcome])).rows[0].value)
+        .toEqual({ status: outcome, cleanUntil: null });
+      await role("postgres");
+      expect((await client.query("select status, clean_until as \"cleanUntil\", sha256 from private.private_upload_scans where object_id=$1", [file.objectId])).rows[0])
+        .toEqual({ status: outcome, cleanUntil: null, sha256: digest });
+      await role("authenticated", member, memberSession);
+      expect(await page(recoveryPage, filters)).toEqual([]);
+      await denied("select public.download_resource_catalog_item($1)", [file.id], "P0002");
+      return;
+    }
     await role("authenticated", member, memberSession);
     expect((await client.query("select private.private_upload_is_current('organization-knowledge',$1) value", [byKind.knowledge.path])).rows[0].value)
       .toBe(true);
@@ -787,6 +1203,10 @@ databaseIt("lets a plain member renew a lapsed catalog verdict while the bytes s
       .map((row) => row.id)).toContain(byKind.knowledge.id);
     expect((await client.query("select public.download_resource_catalog_item($1) value", [byKind.knowledge.id])).rows[0].value.href)
       .toContain("knowledge:");
+    if (outcome === "unavailable") {
+      expect((await client.query("select id from storage.objects where id=$1", [file.objectId])).rows).toEqual([{ id: file.objectId }]);
+    }
+    expect((await checkParity(filters)).legacy).toContainEqual(currentRow);
 
     // A non-member of this organization is still refused outright.
     await role("authenticated", ids.owner, ids.ownerSession);
@@ -796,10 +1216,126 @@ databaseIt("lets a plain member renew a lapsed catalog verdict while the bytes s
     await role("authenticated", member, memberSession);
     expect((await client.query("select private.can_read_organization_knowledge_object('organization-knowledge',$1) value", [byKind.knowledge.path])).rows[0].value)
       .toBe(false);
+    await denied(recoveryPage, [null, null, null, null]);
   } finally {
     try { await client.query("rollback"); } finally { await client.end(); }
   }
 }, 120000);
+
+databaseIt("keeps never-clean, blocked, non-expired and removed Knowledge files outside outage recovery", async () => {
+  const client = connect();
+  await client.connect();
+  await client.query("begin");
+  const ids = makeIds("outage");
+  const { role, denied } = harness(client, ids);
+  const complete = "select public.finish_private_upload_inspection($1,'unavailable',null,null,null,null,null) value";
+  const list = "select public.list_resource_catalog_recovery_page(null,null,null,null) value";
+  try {
+    const { byKind } = await seed(client, ids, role);
+    const file = byKind.knowledge;
+    await publishKnowledge(client, role, ids, byKind);
+    // Older ledgers cannot prove an earlier clean verdict from the digest
+    // alone. Even a real clean verdict with a future expiry is ineligible if
+    // only its signature policy prevents it from being current.
+    const states = [
+      "status='pending', clean_until=null, sha256=null, engine=null, signature_version=null, signature_updated_at=null, scanned_at=null",
+      "status='blocked', clean_until=null",
+      "signature_updated_at=now()-interval '7 days'",
+    ];
+    for (const patch of states) {
+      await role("postgres");
+      await client.query("savepoint before_outage");
+      await client.query(`update private.private_upload_scans set ${patch} where object_id=$1`, [file.objectId]);
+      await role("authenticated");
+      const attempt = (await client.query(authorize, ["knowledge", file.id])).rows[0].value;
+      expect(attempt.attemptId).toEqual(expect.any(String));
+      await role("service_role");
+      expect((await client.query(complete, [attempt.attemptId])).rows[0].value)
+        .toEqual({ status: "failed", cleanUntil: null });
+      await role("authenticated");
+      expect((await client.query(list)).rows[0].value).toEqual([]);
+      await denied("select public.download_resource_catalog_item($1)", [file.id], "P0002");
+      await client.query("rollback to savepoint before_outage");
+      await client.query("release savepoint before_outage");
+    }
+
+    await role("postgres");
+    await client.query("update private.private_upload_scans set scanned_at=now()-interval '24 hours', clean_until=now() where object_id=$1", [file.objectId]);
+    await role("authenticated");
+    const stale = (await client.query(authorize, ["knowledge", file.id])).rows[0].value;
+    await role("postgres");
+    await client.query("update private.private_upload_inspection_attempts set expires_at=now()-interval '1 second' where id=$1", [stale.attemptId]);
+    await role("service_role");
+    await denied(complete, [stale.attemptId], "22023");
+
+    await role("authenticated");
+    const latest = (await client.query(authorize, ["knowledge", file.id])).rows[0].value;
+    await role("service_role");
+    await denied(complete, [stale.attemptId], "22023");
+    await denied("select public.finish_private_upload_inspection($1,'unavailable',$2,null,null,null,null)", [latest.attemptId, digest], "22023");
+
+    // Model a different Storage version without changing the live object or
+    // weakening its immutability trigger. The ledger and attempt are separate
+    // checks against the version now stored at the path.
+    await role("postgres");
+    await client.query("savepoint wrong_version");
+    await client.query("update private.private_upload_scans set object_version='different-version' where object_id=$1", [file.objectId]);
+    await role("service_role");
+    await denied(complete, [latest.attemptId], "22023");
+    await role("authenticated");
+    expect((await client.query(list)).rows[0].value).toEqual([]);
+    await client.query("rollback to savepoint wrong_version");
+    await client.query("release savepoint wrong_version");
+
+    await role("postgres");
+    await client.query("select set_config('storage.allow_delete_query','true',true)");
+    await client.query("delete from storage.objects where id=$1", [file.objectId]);
+    await role("service_role");
+    await denied(complete, [latest.attemptId], "22023");
+    await role("authenticated");
+    expect((await client.query(list)).rows[0].value).toEqual([]);
+    await denied(authorize, ["knowledge", file.id]);
+  } finally {
+    try { await client.query("rollback"); } finally { await client.end(); }
+  }
+}, 120000);
+
+databaseIt("binds ingest authorization to the current scan even without a registration digest", async () => {
+  const client = connect();
+  await client.connect();
+  await client.query("begin");
+  const ids = makeIds("ingestdigest");
+  const { role, denied } = harness(client, ids);
+  try {
+    const { byKind: { knowledge } } = await seed(client, ids, role);
+    await inspectClean(client, role, ids, knowledge);
+    await role("authenticated");
+    const { sourceId } = (await client.query(
+      "select public.complete_steward_library_upload($1,$2) value", [knowledge.id, randomUUID()],
+    )).rows[0].value;
+    const ingest = "select public.authorize_knowledge_ingest($1) value";
+    const registerDigest = async value => {
+      await role("postgres");
+      await client.query("update public.organization_knowledge_files set content_sha256=$1 where id=$2", [value, knowledge.id]);
+      await role("authenticated");
+    };
+    await registerDigest(null);
+    expect((await client.query(ingest, [sourceId])).rows[0].value).toMatchObject({
+      fileId: knowledge.id, objectName: knowledge.path, contentSha256: null, inspectedSha256: digest,
+    });
+    await registerDigest("c".repeat(64));
+    expect(await denied(ingest, [sourceId])).toBe("file inspection required");
+    await registerDigest(digest);
+    await role("postgres");
+    await client.query(`update private.private_upload_scans
+      set scanned_at=now()-interval '25 hours', clean_until=now()-interval '1 hour'
+      where object_id=$1`, [knowledge.objectId]);
+    await role("authenticated");
+    expect(await denied(ingest, [sourceId])).toBe("file inspection required");
+  } finally {
+    try { await client.query("rollback"); } finally { await client.end(); }
+  }
+});
 
 databaseIt("bounds the uploader's own knowledge cleanup window by ingest state rather than the retired scan_status", async () => {
   // Retiring scan_status as a verdict left `scan_status = 'pending'` permanently
@@ -864,67 +1400,26 @@ databaseIt("bounds the uploader's own knowledge cleanup window by ingest state r
   }
 }, 120000);
 
-databaseIt("refuses the legacy one-step registrations for bytes nothing has inspected, and keeps their grants and error shapes", async () => {
-  // Design decision A2 keeps public.register_member_case_file and
-  // public.register_chapter_task_file only for rolling-deploy compatibility and
-  // says they are "gated in slice 4 too". 20260906020000 gated the three
-  // confirm_* RPCs and missed these two, which mint an ALREADY-CONFIRMED row:
-  // there is no later confirmation for a gate to sit in, so the gate has to be
-  // inside the registration, over the row it just inserted. Nothing can hold a
-  // verdict at that moment — the RPC mints the object path itself — so the
-  // honest description of 20260906023000 is that a stale client now fails
-  // closed with the same typed refusal the inspected path raises, instead of
-  // publishing a confirmed, never-inspected attachment that `authenticated`
-  // reads through its direct SELECT grant. Byte access was never the exposure
-  // (private_upload_quarantine_read denies the download independently); the
-  // durable, coordinator-visible metadata row was.
+databaseIt("has no legacy one-step registration left, and the inspected two-phase path still completes", async () => {
+  // The one-step public.register_member_case_file and
+  // public.register_chapter_task_file (uuid, text, text, bigint) minted an
+  // already-confirmed row and then required an inspection verdict for an object
+  // that could not exist yet, so they refused every caller (20260906023000,
+  // 20261128101509).
+  // (#12749) dropped them; the begin_*_upload / confirm_* path is the only one.
   const client = connect();
   await client.connect();
   await client.query("begin");
   const ids = makeIds("legacy");
-  const { role, denied } = harness(client, ids);
+  const { role } = harness(client, ids);
   try {
     const { byKind } = await seed(client, ids, role);
-    await role("authenticated", ids.owner, ids.ownerSession);
-
-    // The grants are deliberately untouched: this is a runtime verdict gate,
-    // not a revoke. A revoked EXECUTE would refuse with a different error and
-    // would also refuse the service-role callers the contract still records.
-    expect((await client.query(
-      "select has_function_privilege('authenticated',$1,'execute') a,"
-      + " has_function_privilege('authenticated',$2,'execute') b",
-      ["public.register_member_case_file(uuid,text,text,bigint)", "public.register_chapter_task_file(uuid,text,text,bigint)"],
-    )).rows[0]).toEqual({ a: true, b: true });
-
-    // An ungated registration of an uninspected object must be refused, with
-    // the gate's exact shape: 42501 and 'file inspection required'.
-    expect(await denied("select public.register_member_case_file($1,'legacy.txt','text/plain',9)", [ids.case]))
-      .toContain("file inspection required");
-    expect(await denied("select public.register_chapter_task_file($1,'legacy.txt','text/plain',9)", [ids.task]))
-      .toContain("file inspection required");
-
-    // Nothing survives the refusal: no attachment row, and no 'file_added'
-    // activity row in the chapter-visible task timeline.
     await role("postgres");
-    expect((await client.query("select pg_catalog.count(*)::integer c from public.member_case_files where case_id=$1 and filename='legacy.txt'", [ids.case])).rows[0].c).toBe(0);
-    expect((await client.query("select pg_catalog.count(*)::integer c from public.chapter_task_files where task_id=$1 and filename='legacy.txt'", [ids.task])).rows[0].c).toBe(0);
-    expect((await client.query("select pg_catalog.count(*)::integer c from public.chapter_task_activity where task_id=$1 and action='file_added'", [ids.task])).rows[0].c).toBe(0);
+    expect((await client.query(
+      "select pg_catalog.to_regprocedure($1) a, pg_catalog.to_regprocedure($2) b",
+      ["public.register_member_case_file(uuid,text,text,bigint)", "public.register_chapter_task_file(uuid,text,text,bigint)"],
+    )).rows[0]).toEqual({ a: null, b: null });
 
-    // The refusal is the gate and nothing else: every earlier check still
-    // raises its own message, so the error shapes callers branch on survive.
-    await role("authenticated", ids.owner, ids.ownerSession);
-    expect(await denied("select public.register_member_case_file($1,'legacy.txt','text/plain',9)", [randomUUID()], "22023"))
-      .toContain("case unavailable");
-    expect(await denied("select public.register_member_case_file($1,'','text/plain',9)", [ids.case], "22023"))
-      .toContain("file name must be 1-160 characters");
-    expect(await denied("select public.register_member_case_file($1,'legacy.txt','text/plain',0)", [ids.case], "22023"))
-      .toContain("file must be between 1 byte and 10 MB");
-    await role("authenticated", ids.owner, ids.ownerSession, "aal1");
-    expect(await denied("select public.register_chapter_task_file($1,'legacy.txt','text/plain',9)", [ids.task]))
-      .toContain("authentication required");
-
-    // And the denial is specific, not a blanket one: the same actor, in the
-    // same transaction, still completes the inspected two-phase path.
     await inspectClean(client, role, ids, byKind.case);
     await role("authenticated", ids.owner, ids.ownerSession);
     expect((await client.query("select public.confirm_member_case_file_upload($1) value", [byKind.case.id])).rows[0].value.confirmedAt)
@@ -941,9 +1436,8 @@ databaseIt("states one accepted-type policy at the RPC boundary and the bucket b
   // boundary; five registration RPCs kept advertising image/heic in their own
   // per-call allowlist, so the RPC told the caller the type was fine, minted a
   // row and an object name, and Storage then refused the bytes with an
-  // unrelated error — and on register_member_case_file it left a confirmed row
-  // behind for an object that was never created. Both boundaries now state the
-  // same policy.
+  // unrelated error. Both boundaries now state the same policy. (The two
+  // one-step registrations were dropped by #12749.)
   const client = connect();
   await client.connect();
   await client.query("begin");
@@ -972,8 +1466,6 @@ databaseIt("states one accepted-type policy at the RPC boundary and the bucket b
       ["select public.begin_member_case_file_upload($1,$2,'photo.heic','image/heic',9)", [randomUUID(), ids.case]],
       ["select public.begin_chapter_task_file_upload($1,$2,'photo.heic','image/heic',9)", [randomUUID(), ids.task]],
       ["select public.register_member_form_file($1,'photo.heic','image/heic',9)", [ids.form]],
-      ["select public.register_member_case_file($1,'photo.heic','image/heic',9)", [ids.case]],
-      ["select public.register_chapter_task_file($1,'photo.heic','image/heic',9)", [ids.task]],
     ]) {
       expect(await denied(statement, params, "22023"), statement).toContain("file type is not accepted");
     }
@@ -1556,7 +2048,7 @@ databaseIt("keeps a lapsed source's canonical history off every surface after th
 }, 180000);
 
 databaseIt("keeps an omitted-clause retirement candidate on the article's own source and refuses it once that source lapses", async () => {
-  // The round-3 finding. replace_cba_knowledge_drafts stages a version-zero
+  // replace_cba_knowledge_drafts stages a version-zero
   // retirement candidate for a published clause the REPLACEMENT agreement omits
   // by copying the ARTICLE's own title/article_ref/body/keywords — text derived
   // from source A — and 20260906028000 stamped that copy
@@ -1940,8 +2432,8 @@ databaseIt("replays the 029000 backfill over real pre-migration history and with
     }
     // EVERY legacy retirement candidate is withheld — the one whose article
     // never moved (iv) exactly like the two whose articles did (i, ii). Where
-    // the copied text came from was never recorded, and the round-4 review
-    // showed that no timestamp on these rows can recover it, so the only fact
+    // the copied text came from was never recorded, and
+    // no timestamp on these rows can recover it, so the only fact
     // retained is the decision source the old writer left in the content
     // column: the replacement agreement that proposed the removal.
     for (const numeral of ["i", "ii", "iv"]) {
@@ -2233,7 +2725,7 @@ databaseIt("withholds a legacy retirement candidate whose article moved under an
 }, 180000);
 
 databaseIt("stores no article content in a restore receipt and revalidates every replay of it", async () => {
-  // The second round-2 finding. restore_chapter_kb_revision cached
+  // restore_chapter_kb_revision cached
   // `to_jsonb(restored)` — title, article_ref, body, keywords — and returned it
   // from the idempotency branch BEFORE the article lookup, the chapter/sample
   // check and both provenance checks. Replaying the key after the source went
@@ -2585,6 +3077,9 @@ async function truncateBefore028000(client) {
     }
   }
   await client.query("reset role");
+  // The replay brings back the article save as it was before #15730 gave it one
+  // more parameter; with both, a call would not know which one it means.
+  await client.query("drop function public.save_chapter_kb_article(uuid,text,text,text,text,text[],text,boolean,text,jsonb)");
   // The historical schema has no content_origin. Disable only the later
   // Compass ingestion trigger while replaying that schema; this entire proof
   // is rolled back. Restore it before asserting any current retrieval gate.

@@ -1,5 +1,9 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { applyRepositoryFloors, prefixClassesInSelector, scopeSelector, transformCss } from "../scripts/alt-design/import-design-css.mjs";
 
@@ -57,6 +61,42 @@ describe("design CSS import transform", () => {
     expect(strayVars, `unprefixed custom properties: ${[...new Set(strayVars)].slice(0, 10).join(", ")}`).toEqual([]);
     expect(css).not.toContain("@font-face");
     expect(classes.length).toBeGreaterThan(500);
+  });
+
+  it("keeps the checked-in stylesheet hand-maintained while its source export is unavailable", () => {
+    const css = readFileSync(new URL("../src/alt/styles/design.css", import.meta.url), "utf8");
+    expect(css.split("\n", 1)[0]).toMatch(/^\/\* Maintained by hand\./);
+    expect(css.match(/\/\*\s*generated\b/i)?.[0]).toBeUndefined();
+  });
+});
+
+describe("design CSS import command", () => {
+  it("writes a new comparison file without replacing the checked-in stylesheet", () => {
+    const workspace = mkdtempSync(join(tmpdir(), "alt-design-import-"));
+    try {
+      const stylesheet = "src/alt/styles/design.css";
+      const currentCss = ".ug-side-commands{display:flex}";
+      mkdirSync(join(workspace, dirname(stylesheet)), { recursive: true });
+      writeFileSync(join(workspace, stylesheet), currentCss);
+      writeFileSync(join(workspace, "export.html"), "<style>.side{display:grid}</style>");
+      const script = fileURLToPath(new URL("../scripts/alt-design/import-design-css.mjs", import.meta.url));
+      const run = (...args) => spawnSync(process.execPath, [script, "export.html", ...args], {
+        cwd: workspace,
+        encoding: "utf8",
+      });
+
+      const missingOutput = run();
+      expect(missingOutput.status).toBe(2);
+      expect(missingOutput.stderr).toContain("<new-out.css>");
+      expect(run(stylesheet).status).not.toBe(0);
+      expect(readFileSync(join(workspace, stylesheet), "utf8")).toBe(currentCss);
+
+      const comparison = run("comparison.css");
+      expect(comparison.status, comparison.stderr).toBe(0);
+      expect(readFileSync(join(workspace, "comparison.css"), "utf8")).toContain(".ug-side{display:grid}");
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
   });
 });
 

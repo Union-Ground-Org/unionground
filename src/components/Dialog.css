@@ -7,22 +7,26 @@
    only sets the size and keeps every line of text at the 13px base token or
    larger. Short forms and confirmations keep the 480px and 620px boxes. */
 .app-dialog__body[role="region"]:focus-visible { outline: 2px solid var(--ring); outline-offset: -4px; }
-.app-dialog.app-dialog--close-feedback { display: flex; flex-direction: column; }
-.app-dialog--close-feedback > :is(header, .app-dialog__close-status) { flex: 0 0 auto; }
-.app-dialog--close-feedback > .app-dialog__body { min-height: 0; }
-.app-dialog__close-status { margin: 0; color: var(--card-foreground); font-size: var(--sg-font-size-base); overflow-wrap: anywhere; }
+/* The question before typed words are lost (lib/leaveQuestion.jsx) is asked over
+   any window; the task window's layer is higher than a dialog's. */
+.leave-question { position: fixed; z-index: 1030; }
+.app-dialog__close-status { flex: 0 0 auto; margin: 0; color: var(--card-foreground); font-size: var(--sg-font-size-base); overflow-wrap: anywhere; }
 .app-dialog__close-status:not(:empty) { padding: 12px 20px 0; }
 .dialog-backdrop.dialog-backdrop--detail { padding: 12px 0 0; }
 .app-dialog.app-dialog--detail { display: flex; flex-direction: column; width: 100%; height: 100%; max-height: none; border-radius: 24px 24px 0 0; }
 .app-dialog--detail > header { flex: 0 0 auto; }
 .app-dialog--detail > header .eyebrow { font-size: var(--sg-font-size-base); }
 .app-dialog--detail .app-dialog__body { flex: 1 1 auto; min-height: 0; max-height: none; font-size: var(--sg-font-size-body); }
+.app-dialog--detail .app-dialog__body > .form-filing__hint { margin-block: 10px; }
+.app-dialog--detail .app-dialog__body > .form-filing__after { margin-block-end: 10px; }
 /* The chat-bubble, form, filing, composer and message-action rules these
    surfaces reuse were sized for the old box (11px names, times, labels and
    message actions; 12px text, filing and contact-note lines). */
 .app-dialog--detail :is(small, time, .eyebrow, .thread-message strong, .stack-form label, .cwk-btn, .cwk-chip, .cwk-empty, .cwk-note, .source-task__button, .inbox-msg-actions button, .inbox-composer-tools label, .cwk-contact-notes p, .form-filing__hint, .form-filing__success, .form-filing__warning, .form-filing__status) { font-size: var(--sg-font-size-base); }
-.app-dialog--detail .source-task--message :is([role="status"], [role="alert"]) { font-size: var(--sg-font-size-base); }
+.app-dialog--detail .source-task--message :is([aria-live="polite"], [role="alert"]) { font-size: var(--sg-font-size-base); }
 .app-dialog--detail .thread-message p { font-size: var(--sg-font-size-body); }
+
+.app-dialog--detail .thread-message :is(p, div:where([data-spoken])) { font-size: var(--sg-font-size-body); }
 
 /* A record's facts: a label above each value, laid out in as many columns as
    the surface holds, inside the same bordered card as the case history. */

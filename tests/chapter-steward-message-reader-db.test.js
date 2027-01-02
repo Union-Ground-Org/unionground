@@ -5,7 +5,7 @@
 // A "Chapter steward" conversation has no bound steward and is readable only
 // by a steward of the member's chapter or an organization-wide steward. When
 // nobody could read it, 20261006030000 refuses the message up front instead of
-// storing it as sent (owner ruling, October 5, 2026, 4:52 PM ET: option 1, refuse). Who
+// storing it as sent (October 5, 2026, 4:52 PM ET: option 1, refuse). Who
 // may read steward-addressed messages is unchanged. Fictional tenants; every
 // refusal has an allowed control; every row is rolled back.
 import { randomUUID } from "node:crypto";
@@ -14,6 +14,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { fnBody, loadMigrationSql, stripComments } from "./helpers/migration.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 const MIGRATION = "20261006030000_chapter_steward_message_requires_reader";
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
@@ -35,8 +36,9 @@ describe("chapter steward message reader (static)", () => {
   });
 
   it("pins the reader check and the refusal in the database contract", () => {
-    const writer = contract.functions.find((row) => row.sig === "public.send_member_message(p_conversation_id uuid, p_body text)");
-    expect(writer.bodyContains).toEqual(expect.arrayContaining(["private.chapter_steward_reader_exists(caller)", "'no steward assigned'"]));
+    const writer = contract.functions.find((row) => row.sig === "private.send_member_message_once(p_conversation_id uuid, p_body text)");
+    // Since 20261221067050 (#15944) the writer asks for the union of the conversation it writes in; that check asks this one.
+    expect(writer.bodyContains).toEqual(expect.arrayContaining(["private.conversation_steward_reader_exists(", "'no steward assigned'"]));
     expect(contract.functions.find((row) => row.sig === "private.chapter_steward_reader_exists(p_member uuid)")).toMatchObject({ secdef: true, exec: "" });
   });
 });
@@ -66,6 +68,7 @@ live("chapter steward message reader on a disposable database", () => {
       `insert into public.chapters(id,name,slug,region,organization_id,order_index)
        values ($1,'Harrow Bay Local',$1,'proof',$3,9981), ($2,'HHS Chapter',$2,'proof',$3,9982)`,
       [local, hhs, orgA]);
+    await client.query(OPEN_STEWARD_READING_SQL, [[orgA]]);
     return { orgA, local, hhs };
   }
 
@@ -172,9 +175,21 @@ live("chapter steward message reader on a disposable database", () => {
       await asOwner();
       expect(visible.value).toBe(1);
 
-      // An organization-wide steward with no membership in the member's chapter also reads it.
+      // An organization-wide steward with no membership in the member's chapter also reads it,
+      // through the chapter's steward assignment with retained coverage (#11078: the read rule
+      // of 20261113115000 admits an organization grant only through that assignment).
       const t2 = await tenants();
-      await person(t2, t2.hhs, { organizationRole: "steward", memberOf: [t2.hhs] });
+      const organizationSteward = await person(t2, t2.hhs, { organizationRole: "steward", memberOf: [t2.hhs] });
+      let unit = (await client.query("select id from private.chapter_units where chapter_id=$1 and is_default", [t2.local])).rows[0]?.id;
+      if (!unit) {
+        unit = randomUUID();
+        await client.query("insert into private.chapter_units(id,organization_id,chapter_id,name,kind) values ($1,$2,$3,'Reader proof unit','unit')", [unit, t2.orgA, t2.local]);
+      }
+      await client.query("set local session_replication_role=replica");
+      await client.query(
+        "insert into private.organization_steward_unit_assignments(organization_id,user_id,role,chapter_id,unit_id,legacy_chapter_coverage) values ($1,$2,'steward',$3,$4,true)",
+        [t2.orgA, organizationSteward, t2.local, unit]);
+      await client.query("set local session_replication_role=origin");
       const member2 = await person(t2, t2.local);
       await actAs(member2);
       const viaOrganization = await start("Hello");

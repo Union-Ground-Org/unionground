@@ -1,5 +1,5 @@
 // REQ-UG-ORG-RESOURCE-HTML-FORMS-20261030: an organization's own
-// fillable HTML forms (owner direction, October 30, 2026).
+// fillable HTML forms.
 //
 // An organization administrator imports the organization's form file. Before
 // it is stored, prepareBlankOrganizationForm() makes it a reusable blank
@@ -15,6 +15,7 @@
 // it is saved to their device as one self-contained HTML file, reopened from
 // that file, and never uploaded or turned back into a template.
 
+import { TWELVE_HOUR_CLOCK, localeFor } from "./i18n/format.js";
 import {
   ORG_FORM_ACTIONS_ID,
   ORG_FORM_FRAME_ATTRIBUTE,
@@ -39,8 +40,8 @@ export const ORG_FORM_FRAME_PATH = "/org-form-frame.html";
 // window would leave these limits, and the app's own Save and Email HTML
 // actions replace the form's email links. A frame can still navigate itself,
 // which no sandbox or CSP setting blocks, so only forms an organization
-// administrator imported under attestation run here and the parent sends the
-// frame nothing but that form document.
+// administrator imported under attestation run here. Reopen a saved form
+// using the published template, never the file's markup.
 export const ORG_FORM_FRAME_SANDBOX = "allow-scripts allow-downloads allow-forms allow-modals";
 
 export class OrganizationFormError extends Error {
@@ -200,10 +201,22 @@ export function prepareBlankOrganizationForm(html, { DOMParserImpl } = {}) {
   };
 }
 
-// The document a frame loads: the blank template or a member's saved file,
-// with the kit (and its copy) in place of any earlier copy of it.
-export function buildOrganizationFormFrameDocument(html, { copy = {}, embedded = true, DOMParserImpl } = {}) {
+const TEMPLATE_HASH = "data-ug-template-sha256";
+
+// The document a frame loads: the blank template or its restored answers,
+// with the kit (and its copy) in place of any earlier copy of it. catalogForm:
+// a page of the union catalog, not a form an organization laid out itself.
+export function buildOrganizationFormFrameDocument(html, { copy = {}, embedded = true, documentSha256, catalogForm = false, DOMParserImpl } = {}) {
   const doc = parse(html, DOMParserImpl, ORG_FORM_SAVED_MAX_BYTES);
+  if (documentSha256) doc.documentElement.setAttribute(TEMPLATE_HASH, documentSha256);
+  // Regenerate profile marks from our copy, never a file-supplied span.
+  for (const field of doc.querySelectorAll("input[data-ug-profile-filled], textarea[data-ug-profile-filled]")) {
+    if (field.nextElementSibling?.matches("span.ug-profile-filled")) continue;
+    const note = doc.createElement("span");
+    note.className = "ug-profile-filled";
+    note.textContent = copy.profileFilled;
+    field.after(note);
+  }
   for (const selector of [`#${ORG_FORM_KIT_ID}`, `#${ORG_FORM_KIT_STYLE_ID}`, `#${ORG_FORM_KIT_COPY_ID}`, `#${ORG_FORM_ACTIONS_ID}`]) {
     for (const node of doc.querySelectorAll(selector)) node.remove();
   }
@@ -213,10 +226,12 @@ export function buildOrganizationFormFrameDocument(html, { copy = {}, embedded =
   style.id = ORG_FORM_KIT_STYLE_ID;
   style.textContent = ORG_FORM_KIT_STYLE;
   (doc.head || doc.documentElement).appendChild(style);
+  // The kit writes the zone's short name behind it, as formatZoneInstant does.
+  const clock = { locale: localeFor(copy.lang), options: { dateStyle: "long", timeStyle: "short", hourCycle: TWELVE_HOUR_CLOCK } }; // zone-labelled
   const copyNode = doc.createElement("script");
   copyNode.setAttribute("type", "application/json");
   copyNode.id = ORG_FORM_KIT_COPY_ID;
-  copyNode.textContent = JSON.stringify(copy).replace(/</g, "\\u003c");
+  copyNode.textContent = JSON.stringify({ ...copy, clock, ...(catalogForm === true ? { catalogForm } : {}) }).replace(/</g, "\\u003c");
   doc.body.appendChild(copyNode);
   const kit = doc.createElement("script");
   kit.id = ORG_FORM_KIT_ID;
@@ -225,13 +240,140 @@ export function buildOrganizationFormFrameDocument(html, { copy = {}, embedded =
   return serialize(doc);
 }
 
-// A file a member chose to continue: only a completed organization form.
+// A completion marker identifies the file format, not who published it.
 export function readSavedOrganizationForm(html, { DOMParserImpl } = {}) {
   const doc = parse(html, DOMParserImpl, ORG_FORM_SAVED_MAX_BYTES);
   const completed = doc.documentElement.hasAttribute(ORG_FORM_INSTANCE_ATTRIBUTE) || Boolean(doc.getElementById(ORG_FORM_SIGNATURES_ID));
   if (!completed) throw new OrganizationFormError("not_saved_form");
   if (!doc.querySelector("input, textarea, select")) throw new OrganizationFormError("no_fields");
-  return { html, title: (doc.title || "").trim() };
+  return { doc, title: (doc.title || "").trim() };
+}
+
+// Keep common typed and pasted formatting, including paragraph boundaries,
+// but never copy a device node, its attributes or any active content.
+function copyEditableText(answer, field) {
+  const formatting = "br, p, div, span, b, strong, i, em, u, s, sub, sup, ul, ol, li, blockquote";
+  for (const child of answer.querySelectorAll("*")) {
+    if (child.namespaceURI !== "http://www.w3.org/1999/xhtml" || !child.matches(formatting)) return false;
+    for (const name of child.getAttributeNames()) child.removeAttribute(name);
+  }
+  const doc = field.ownerDocument;
+  const walker = doc.createTreeWalker(answer, 5); // SHOW_ELEMENT | SHOW_TEXT
+  const copies = new Map([[answer, field]]);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const copy = node.nodeType === 3 ? doc.createTextNode(node.data) : doc.createElement(node.localName);
+    copies.get(node.parentNode).appendChild(copy);
+    copies.set(node, copy);
+  }
+  return true;
+}
+
+// A published custom builder may relabel a field for printing. Ignore only
+// plain label text tied to the same unique control; restore the organization's
+// wording. A missing, moved or redacted field never gets a second source.
+function matchesTemplate(source, target) {
+  if (target.documentElement.isEqualNode(source.documentElement)) return true;
+  if (![...target.scripts].some((script) => script.textContent.includes("_buildSnapshotHTML"))) return false;
+  const comparison = source.cloneNode(true);
+  const labels = target.querySelectorAll("label[for]");
+  const exported = comparison.querySelectorAll("label[for]");
+  if (labels.length !== exported.length) return false;
+  const ids = new Set();
+  for (const node of target.querySelectorAll("[id]")) {
+    if (ids.has(node.id)) return false;
+    ids.add(node.id);
+  }
+  for (const [index, label] of labels.entries()) {
+    const other = exported[index];
+    if (label.htmlFor !== other.htmlFor || !label.control || label.childElementCount || other.childElementCount) continue;
+    other.textContent = label.textContent;
+  }
+  return target.documentElement.isEqualNode(comparison.documentElement);
+}
+
+// Project a file onto a fresh copy of the organization's form. Only ordinary
+// answer values may vary. Compare the rest of the DOM, including scripts,
+// event attributes and URLs, before returning the rebuilt document.
+function restoreAnswers(source, html) {
+  const target = parse(html);
+  const hosts = "div, p, span, section, article, aside, main, header, footer, address, blockquote, pre, li, dt, dd, td, th, caption, figcaption, h1, h2, h3, h4, h5, h6, b, i, em, strong, small, u, s, code, mark";
+  const selector = `input, textarea, select option, :is(${hosts})${EDITABLE_ANSWER_SELECTOR}`;
+  const answers = source.querySelectorAll(selector);
+  const fields = target.querySelectorAll(selector);
+  if (fields.length !== answers.length) return null;
+  for (const [index, field] of fields.entries()) {
+    const answer = answers[index];
+    if (field.tagName !== answer.tagName) return null;
+    const kind = answer.getAttribute("data-ug-profile-filled");
+    if (field.matches("input, textarea") && /^[a-z]+$/i.test(kind || "")) field.setAttribute("data-ug-profile-filled", kind);
+    if (field.tagName === "INPUT") {
+      if (field.type === "checkbox" || field.type === "radio") {
+        if (answer.hasAttribute("checked")) field.setAttribute("checked", "checked");
+      } else if (!VALUE_FREE_INPUTS.has(field.type) && answer.hasAttribute("value")) {
+        field.setAttribute("value", answer.getAttribute("value"));
+      }
+    } else if (field.tagName === "OPTION") {
+      if (answer.hasAttribute("selected")) field.setAttribute("selected", "selected");
+      else field.removeAttribute("selected");
+    } else if (field.tagName === "TEXTAREA") {
+      field.textContent = answer.textContent;
+    } else if (field.namespaceURI !== "http://www.w3.org/1999/xhtml" || !copyEditableText(answer, field)) {
+      return null;
+    }
+  }
+  if (!matchesTemplate(source, target)) return null;
+  target.documentElement.setAttribute(ORG_FORM_INSTANCE_ATTRIBUTE, "completed");
+  return target;
+}
+
+export async function matchSavedOrganizationForm(saved, api) {
+  const source = saved.doc.cloneNode(true);
+  const root = source.documentElement;
+  const hash = root.getAttribute(TEMPLATE_HASH);
+  root.removeAttribute(TEMPLATE_HASH);
+  root.removeAttribute(ORG_FORM_INSTANCE_ATTRIBUTE);
+  const signatures = saved.doc.getElementById(ORG_FORM_SIGNATURES_ID);
+  if (signatures && !signatures.matches('script[type="application/json"]')) return null;
+  source.getElementById(ORG_FORM_SIGNATURES_ID)?.remove();
+  for (const id of [ORG_FORM_KIT_ID, ORG_FORM_KIT_STYLE_ID, ORG_FORM_KIT_COPY_ID]) {
+    source.getElementById(id)?.remove();
+  }
+  for (const field of source.querySelectorAll("input, textarea")) {
+    field.removeAttribute("data-ug-af");
+    if (field.hasAttribute("data-ug-profile-filled") && field.nextElementSibling?.matches("span.ug-profile-filled")) field.nextElementSibling.remove();
+  }
+  // The hash is a lookup hint only. Older snapshots lack it. Both reads
+  // are scoped to active forms in the current member's organization.
+  const documents = await api.listOrganizationFormDocuments();
+  for (const entry of documents) {
+    if (hash && hash !== entry.documentSha256) continue;
+    const full = await api.getOrganizationFormDocument(entry.id);
+    const restored = restoreAnswers(source, full.html);
+    if (!restored) continue;
+    if (signatures) {
+      const data = restored.createElement("script");
+      data.id = ORG_FORM_SIGNATURES_ID;
+      data.type = "application/json";
+      data.textContent = JSON.stringify(JSON.parse(signatures.textContent)).replace(/</g, "\\u003c");
+      restored.body.appendChild(data);
+    }
+    const html = serialize(restored);
+    if (htmlByteLength(html) > ORG_FORM_SAVED_MAX_BYTES) return null;
+    return { html, title: full.title || saved.title, documentSha256: full.documentSha256 };
+  }
+  return null;
+}
+
+// Render as React text only: no frame, live controls or file-supplied URLs.
+export function savedOrganizationFormText({ doc }) {
+  for (const node of doc.querySelectorAll("script, style, template, noscript, iframe, object, input[type=hidden], input[type=password]")) node.remove();
+  for (const field of doc.querySelectorAll("input, textarea, select")) {
+    let value = field.value;
+    if (field.type === "checkbox" || field.type === "radio") value = field.checked ? "☑" : "☐";
+    if (field.tagName === "SELECT") value = [...field.selectedOptions].map((option) => option.textContent).join(", ");
+    field.replaceWith(" " + value + "\n");
+  }
+  return doc.body.textContent.trim();
 }
 
 export function organizationFormFileName(title) {

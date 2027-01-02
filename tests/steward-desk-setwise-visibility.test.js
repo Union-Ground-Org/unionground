@@ -93,9 +93,11 @@ describe("steward desk set-wise visibility migration", () => {
         (entry) => entry.table === table && entry.name === `${table}_select`,
       );
       expect(policy?.roles).toBe("authenticated");
-      expect(policy?.qual).toContain(
-        "private.staff_visible_member_ids('steward'::text)",
-      );
+      // The four item tables read it through private.steward_item_member_ids
+      // since 20261221067050 (#15944), which adds the item's own union.
+      expect(policy?.qual).toContain(table === "member_profiles"
+        ? "private.staff_visible_member_ids('steward'::text)"
+        : "private.steward_item_member_ids()");
       expect(policy?.qual).not.toContain("staff_can_see_user");
       expect(policy?.qualContains).toBeUndefined();
     }

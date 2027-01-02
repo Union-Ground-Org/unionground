@@ -39,7 +39,12 @@ describe("event scan tenant isolation migration", () => {
     // the tenant-first eligibility statement this file pins is unchanged.
     // 20261104110000 (REQ-UG-LEARNING-PERIOD-EVENTS-20261103) re-emits
     // it with only a learning-period journal call after a new check-in.
-    expect(later.map(({ name }) => name)).toEqual(["20261008235000_event_checkin_code_optional.sql", "20261104110000_learning_period_events.sql"]);
+    // The station adds two staff roles and a timestamp, retaining the same eligibility check.
+    expect(later.map(({ name }) => name)).toEqual([
+      "20261008235000_event_checkin_code_optional.sql",
+      "20261104110000_learning_period_events.sql",
+      "20261216120000_event_checkin_station.sql",
+    ]);
     for (const { sql: body } of later) {
       expect(stripComments(body)).toContain("private.member_can_access_event_scope_for_user(\n      tok.user_id, ev.chapter_id, ev.is_public, ev.is_public_across_agencies\n    )");
     }

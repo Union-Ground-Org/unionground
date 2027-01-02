@@ -1,6 +1,8 @@
 // This adapter never enters the messaging store, search, persistence or telemetry.
 // Its client is captured for one session by the host surface.
 
+import { isConflictRefusalCode } from "../../lib/memberApiError.js";
+
 /** @typedef {{ id: string, announcementId: string, revision: number, title: string, body: string, publishedAt: string, expiresAt: string, sourceType: 'platform-announcement' }} Announcement */
 /** @typedef {{ items: Announcement[], hidden: boolean, generation: number | null }} Feed */
 /** @typedef {{ enabled: boolean, generation: number, consentVersion: string, platformOrganizationId: string | null }} FollowSettings */
@@ -55,13 +57,21 @@ function cleanFeed(data) {
   return { items, hidden: data.hidden === true, generation: Number.isSafeInteger(data.generation) ? data.generation : null };
 }
 
+function publisherFailure(error) {
+  if (error?.code === "42501") return "denied";
+  if (isConflictRefusalCode(error?.code) && error.message === "platform update revision changed") return "changed";
+  if (error?.code === "22023" && error.message === "invalid platform update expiry") return "expiry";
+  if (error?.code === "23514") return "invalid";
+  return "unconfirmed";
+}
+
 /**
  * @param {{ rpc(name: string, args?: Record<string, unknown>): PromiseLike<{ data: unknown, error: unknown }> }} client
  * @param {string} organizationId
  * @returns {AnnouncementApi}
  */
 export function createAnnouncementApi(client, organizationId) {
-  async function call(name, args = {}) {
+  async function call(name, args = {}, publisherWrite = false) {
     try {
       if (!organizationId) throw new Error();
       const result = await client.rpc("platform_announcement_request", {
@@ -70,12 +80,14 @@ export function createAnnouncementApi(client, organizationId) {
       if (result.error || !result.data) {
         const error = new Error();
         error.denied = result.error?.code === "42501";
+        if (publisherWrite) error.publisherReason = publisherFailure(result.error);
         throw error;
       }
       return result.data;
     } catch (cause) {
       const error = new Error("Platform updates unavailable");
       error.denied = cause?.denied === true;
+      if (publisherWrite) error.publisherReason = cause?.publisherReason ?? "unconfirmed";
       throw error;
     }
   }
@@ -93,10 +105,10 @@ export function createAnnouncementApi(client, organizationId) {
       p_limit: ANNOUNCEMENT_PAGE, p_after_id: after, p_audit_before: auditBefore,
     }),
     followers: (after = null) => call("list_platform_follow_status", { p_after: after, p_limit: ANNOUNCEMENT_PAGE }),
-    save: draft => call("save_platform_announcement_draft", draft),
+    save: draft => call("save_platform_announcement_draft", draft, true),
     transition: (action, id, revision) => {
       if (!["review", "publish", "withdraw"].includes(action)) return Promise.reject(new Error("Platform updates unavailable"));
-      return call(`${action}_platform_announcement`, { p_id: id, p_expected_revision: revision });
+      return call(`${action}_platform_announcement`, { p_id: id, p_expected_revision: revision }, true);
     },
     hideLocal: id => call("hide_organization_platform_announcement", { p_id: id }),
   };

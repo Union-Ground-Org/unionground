@@ -1,14 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
+import { AUTH_PATHS, normalizeAppPath } from "./appRoutes.js";
 import { applyPageMetadata, setShellScreen } from "./pageMetadata.js";
 
-// MemberApp shows the landing page, the sign-in screen or the workspace at its
-// addresses (/, every /m page, /auth and its aliases) by session, not by
-// address, and keeps the address across signing in and out, while the
-// route-level usePageMetadata only reruns on a new pathname. So the head
-// follows the screen: "sign-in", "landing" or "workspace", or null while the
-// session is still settling, when the head is left as it is
-// (BUG-UG-PUBLIC-PAGE-TITLE-MEMBER-WORKSPACE-20261003,
-// BUG-UG-SIGN-IN-SCREEN-CARRIES-ANOTHER-PAGES-TAB-TITLE-20261122).
+// MemberApp chooses the landing page, sign-in screen or workspace from the
+// session. Route-level metadata only reruns on a new pathname, so this hook
+// also follows the active screen. A null screen keeps the current metadata
+// while the session settles..
 export function useSignInPathMetadata(screen) {
   useEffect(() => {
     if (!screen) return;
@@ -16,4 +13,15 @@ export function useSignInPathMetadata(screen) {
     applyPageMetadata(window.location.pathname);
   }, [screen]);
   useEffect(() => () => setShellScreen(null), []);
+}
+
+// Mounted with the workspace after the sign-in and setup screens are gone.
+// Finish on the workspace entrance while keeping an existing /m deep link.
+export function SignInWorkspaceAddress({ routeLocation, onReplace }) {
+  const syncRoute = useEffectEvent(onReplace);
+  useEffect(() => {
+    if (!AUTH_PATHS.has(normalizeAppPath(window.location.pathname))) return;
+    syncRoute();
+  }, [routeLocation]);
+  return null;
 }

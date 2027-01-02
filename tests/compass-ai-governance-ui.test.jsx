@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
@@ -8,7 +8,7 @@ import { AdminView } from "../src/views/AdminView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { catalogue } from "../src/lib/i18n.js";
 import { primeDemoHat } from "./helpers/demoHat.js";
-import { choosePage, findPageMenuTrigger } from "./helpers/workspacePageMenu.js";
+import { expectRefusedEveryWay } from "./helpers/blockedPress.js";
 import {
   attestCompassAiProvider,
   loadAdminDesk,
@@ -38,12 +38,13 @@ const desk = {
   compassAiGovernance: governance,
 };
 
-function wrap(api, lang = "en") {
+function wrap(api, lang = "en", sampleLive = false) {
   return render(
     <LanguageProvider lang={lang}>
       <AdminView
         data={{ member: { initials: "AR" } }}
         api={api}
+        sampleLive={sampleLive}
         onNotice={vi.fn()}
       />
     </LanguageProvider>,
@@ -74,7 +75,7 @@ function deskClient(compassResult = { data: governance, error: null }, platformR
   };
 }
 
-describe("Compass governance member API", () => {
+describe("Guide governance member API", () => {
   it("maps the governance read independently and preserves unavailable as null", async () => {
     const loaded = await loadAdminDesk(deskClient());
     expect(loaded.compassAiGovernance).toMatchObject({
@@ -160,7 +161,7 @@ describe("Compass governance member API", () => {
   });
 });
 
-describe("Compass governance admin UI", () => {
+describe("Guide governance admin UI", () => {
   it("renders the governance card from an explicitly injected unit fixture under Strict Mode", async () => {
     primeDemoData(fallbackData);
     primeDemoHat("member");
@@ -170,7 +171,14 @@ describe("Compass governance admin UI", () => {
       // Strict Mode bootstraps the lazy App before exposing the picker;
       // leave scheduling headroom on loaded runners without skipping it.
       fireEvent.change(await screen.findByRole("combobox", { name: "Switch role" }, { timeout: 15_000 }), { target: { value: "admin" } });
-      choosePage(await findPageMenuTrigger(), "/m/admin/compass-governance");
+      // #12804 (U01-69, U01-73): the demo navigation no longer offers Compass
+      // governance (no demo account is a platform operator), so the fixture
+      // opens it by its address, which still works.
+      await screen.findByRole("heading", { level: 1, name: "Campaign admin" }, { timeout: 8_000 });
+      act(() => {
+        window.history.pushState({}, "", "/m/admin/compass-governance?demo=1");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
       expect(await screen.findByRole("heading", { name: "Guide AI governance" }, { timeout: 8_000 })).toBeInTheDocument();
       expect(screen.getByText(/PREVIEW — these controls and attestations/)).toBeInTheDocument();
     } finally {
@@ -178,18 +186,28 @@ describe("Compass governance admin UI", () => {
     }
   });
 
+  it.each([
+    ["en", "Only Union Ground operators can change Guide settings for the whole platform. That role is unavailable in the demo.", "Back to Campaign admin"],
+    ["es", "Solo los operadores de Union Ground pueden cambiar la configuración de la Guía para toda la plataforma. Ese rol no está disponible en la demostración.", "Volver a Administración de la campaña"],
+  ])("explains unavailable Compass platform controls to a hosted demo visitor in %s", async (lang, reason, back) => {
+    wrap({ loadDesk: vi.fn().mockResolvedValue({ ...desk, compassAiGovernance: null }) }, lang, true);
+    expect(await screen.findByText(reason)).toHaveAttribute("role", "status");
+    const card = document.getElementById("admin-compass-governance");
+    const link = within(card).getByRole("link", { name: back });
+    expect(new URL(link.href).pathname).toBe("/m/admin");
+    expect(card.querySelector("button, input, select")).toBeNull();
+  });
+
   it("renders an honest unavailable state without an enabled-looking switch", async () => {
     wrap({ loadDesk: vi.fn().mockResolvedValue({ ...desk, compassAiGovernance: null }) });
     expect(await screen.findByRole("heading", { name: "Guide AI governance" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: /Compass/ })).not.toBeInTheDocument();
-    expect(screen.getByText(catalogue.en["admin.compassGovernanceUnavailable"])).toBeInTheDocument();
+    expect(screen.getByText("These platform controls require an operator of Union Ground's AI with a current MFA session. To turn the Guide off for this organization, an organization Admin switches off the Guide AI assistant in Feature switches & limits. Organization Admins can view provider status in Connected services.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enable the Guide" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Enable Compass/ })).not.toBeInTheDocument();
   });
 
-  it("shows paused/unattested state, six labelled limits, and refuses enablement", async () => {
-    wrap({ loadDesk: vi.fn().mockResolvedValue(desk) });
-    expect(await screen.findByText("Paused — a current owner/admin attestation is required before the Guide can be enabled.")).toBeInTheDocument();
+  it.each([false, true])("shows authorized governance data and refuses enablement when unattested (hosted demo: %s)", async (sampleLive) => {
+    wrap({ loadDesk: vi.fn().mockResolvedValue(desk) }, "en", sampleLive);
+    expect(await screen.findByText("Paused — a current provider attestation is required before the Guide can be enabled.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Enable the Guide" })).toBeDisabled();
     for (const label of ["Worker", "Committee", "Campaign lead", "Advisor", "Admin", "Campaign chair"]) {
       expect(screen.getByRole("spinbutton", { name: `${label} hourly limit` })).toHaveAttribute("min", "0");
@@ -231,16 +249,23 @@ describe("Compass governance admin UI", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Save Worker limit" })).toBeEnabled());
 
     fireEvent.change(screen.getByRole("textbox", { name: "Evidence reference" }), { target: { value: "Vercel contract review TKT-509" } });
+    const create = screen.getByRole("button", { name: "Create provider attestation" });
+    // An hour the clock skips is a typed time with a reason, not a missing one.
+    fireEvent.change(screen.getByLabelText("Attestation expires"), { target: { value: "2027-03-14T02:30" } });
+    expect(create).toHaveAccessibleDescription(/does not exist in this time zone/);
     fireEvent.change(screen.getByLabelText("Attestation expires"), { target: { value: "2026-09-01T12:00" } });
-    const create = screen.getByRole("button", { name: "Create owner/admin attestation" });
-    expect(create).toBeDisabled();
+    expect(create).toHaveAccessibleDescription("Tick both confirmations.");
     fireEvent.click(screen.getByRole("checkbox", { name: "I verified zero-data-retention coverage for the exact provider route and model above." }));
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(create);
+    expect(api.attestCompassAiProvider).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox", { name: "I verified that this provider path cannot train on worker prompts." }));
-    expect(create).toBeEnabled();
+    expect(create).not.toHaveAttribute("aria-disabled");
     fireEvent.click(create);
     await waitFor(() => expect(api.attestCompassAiProvider).toHaveBeenCalledWith(expect.objectContaining({
       evidenceRef: "Vercel contract review TKT-509",
+      // Noon on the organization's clock (#9446), Eastern here; the browser is in UTC.
+      expiresAt: "2026-09-01T16:00:00.000Z",
       confirmZeroDataRetention: true,
       confirmDisallowPromptTraining: true,
       status: "verified",

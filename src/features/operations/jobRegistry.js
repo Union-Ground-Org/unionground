@@ -23,6 +23,20 @@ export const JOB_REMEDIATIONS = Object.freeze(["acknowledge", "request_retry"]);
 
 export const PRODUCT_JOBS = Object.freeze([
   {
+    jobName: "coordinator-people-timeline-archive",
+    title: "Archive organizing contacts",
+    cadence: "30 3 * * *",
+    owner: "operations",
+    scope: "platform",
+  },
+  {
+    jobName: "weekly-checkin-tick",
+    title: "Weekly check-in weeks",
+    cadence: "2-52/10 * * * *",
+    owner: "voice",
+    scope: "platform",
+  },
+  {
     jobName: "mi1-job-health-sync",
     title: "Scheduled job health sync",
     cadence: "* * * * *",
@@ -60,9 +74,10 @@ export const PRODUCT_JOBS = Object.freeze([
     scope: "platform",
   },
   {
+    // Every 15 minutes; each notice waits for its recipient's 8 AM.
     jobName: "deadline-notices-tick",
     title: "Issue deadline notices",
-    cadence: "5 13 * * *",
+    cadence: "5-50/15 * * * *",
     owner: "casework",
     scope: "platform",
   },
@@ -76,7 +91,7 @@ export const PRODUCT_JOBS = Object.freeze([
   {
     jobName: "event-notices-tick",
     title: "Meeting notices",
-    cadence: "5-50/15 * * * *",
+    cadence: "4-59/5 * * * *",
     owner: "community_events",
     scope: "platform",
   },
@@ -238,17 +253,19 @@ export const PRODUCT_JOBS = Object.freeze([
     scope: "platform",
   },
   {
-    // Mondays every ten minutes from 9 AM ET: bounded continuation batches.
+    // Every ten minutes Sunday to Tuesday UTC, so each organization's own
+    // Monday 9 AM is reached: bounded continuation batches.
     jobName: "issue-intelligence-weekly-digest",
     title: "Weekly issue digest",
-    cadence: "8-58/10 13-23 * * 1",
+    cadence: "8-58/10 * * * 0,1,2",
     owner: "operations",
     scope: "platform",
   },
   {
+    // Every 20 minutes all day: each organization from its own 9 AM.
     jobName: "analytics-usage-digest",
     title: "Weekly and monthly usage digest",
-    cadence: "7-47/20 13-23 * * *",
+    cadence: "7-47/20 * * * *",
     owner: "operations",
     scope: "platform",
   },

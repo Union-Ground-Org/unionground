@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { fnBody, latestFnBody, loadMigrationSql } from "./helpers/migration.js";
 import { runnerTimeout } from "../scripts/lib/runner-timeout.mjs";
+import { floorKpis } from "./helpers/unfloored-coordinator-kpis.js";
 
 const predecessor = fnBody(loadMigrationSql("20261102005607"), "public.get_coordinator_kpis");
 const P = "a7593000";
@@ -20,8 +21,11 @@ const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 // Expose only the ids from each function's actual base CTE, retaining every
 // predicate. The public JSON remains the field/aggregate/ordering oracle.
 function rowOracle(definition, name) {
-  const start = definition.search(/with (?:tenant|coordinator_members) as materialized/);
-  const end = definition.indexOf("\n  select\n    pg_catalog.count", start);
+  const start = definition.search(/with (?:tenant|coordinator_members|active_grants) as materialized/);
+  // The aggregate select counts (the predecessor) or, since #13932, gathers
+  // each count's case ids for the partition-D guard.
+  const tail = start < 0 ? -1 : definition.slice(start).search(/\n {2}select\n {4}(?:pg_catalog\.count|coalesce\(pg_catalog\.jsonb_agg)/);
+  const end = tail < 0 ? -1 : start + tail;
   if (start < 0 || end < 0) throw new Error("KPI base CTE not found");
   const ctes = definition.slice(start, end).replace("select t.status, t.step, t.articles, t.deadline", "select t.id, t.status, t.step, t.articles, t.deadline");
   return `create function pg_temp.${name}() returns uuid[] language plpgsql stable security definer set search_path='' as $proof$
@@ -54,6 +58,13 @@ live("coordinator KPI statement scope (#7593)", () => {
     }
   };
   const kpis = "select public.get_coordinator_kpis() payload";
+  // #13913: the live read floors its counts; the predecessor does not. The
+  // predecessor's answer, floored, is the oracle for the live one.
+  const oldKpis = async () => {
+    const old = await result("select pg_temp.predecessor_kpis() payload");
+    // #15888: the live read also says that it counts by the next deadline.
+    return old.payload ? { payload: { ...floorKpis(old.payload), countsStepDeadlines: true } } : old;
+  };
 
   beforeAll(async () => {
     db = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), application_name: "coordinator-kpi-once-proof" });
@@ -147,13 +158,14 @@ live("coordinator KPI statement scope (#7593)", () => {
   it("preserves all fields, ordered arrays, aggregates, exact case rows and refusals across roles", async () => {
     for(let n=1;n<=20;n++) {
       await as(n,async()=>{
-        const old=await result("select pg_temp.predecessor_kpis() payload");
+        const unfloored=await result("select pg_temp.predecessor_kpis() payload");
+        const old=await oldKpis();
         const current=await result(kpis);
         expect(current,`actor ${n}`).toEqual(old);
         if(current.code) { expect(current.code).toBe("42501"); return; }
         const rows=(await db.query("select pg_temp.predecessor_ids() old,pg_temp.candidate_ids() current")).rows[0];
         expect(rows.current,`actor ${n} case ids`).toEqual(rows.old);
-        if(n===3||n===7) expect(current.payload.openCases).toBeGreaterThan(0);
+        if(n===3||n===7) expect(unfloored.payload.openCases).toBeGreaterThan(0);
       });
     }
     for(const n of [1,2,4,5,6,18]) {
@@ -161,7 +173,7 @@ live("coordinator KPI statement scope (#7593)", () => {
     }
     for(const options of [{aal:"aal1"},{anonymous:true},{role:"anon",anonymous:true}]) {
       await as(15,async()=>{
-        const old=await result("select pg_temp.predecessor_kpis() payload");
+        const old=await oldKpis();
         const current=await result(kpis);
         expect(current.code).toBe("42501");
         // anon fails EXECUTE on the public RPC, while the temporary oracle's
@@ -175,19 +187,19 @@ live("coordinator KPI statement scope (#7593)", () => {
     for(const grievance of [true,false]) {
       await db.query("update private.chapter_committees set grievance_access=$1 where id=$2",[grievance,id("e",1)]);
       await as(12,async()=>{
-        expect(await result(kpis)).toEqual(await result("select pg_temp.predecessor_kpis() payload"));
+        expect(await result(kpis)).toEqual(await oldKpis());
         const rows=(await db.query("select pg_temp.predecessor_ids() old,pg_temp.candidate_ids() current")).rows[0];
         expect(rows.current).toEqual(rows.old);
       });
     }
     await db.query("update private.chapter_committees set ends_on=current_date-1 where id=$1",[id("e",1)]);
-    await as(12,async()=>expect(await result(kpis)).toEqual(await result("select pg_temp.predecessor_kpis() payload")));
+    await as(12,async()=>expect(await result(kpis)).toEqual(await oldKpis()));
     const granted=await as(19,async()=>(await db.query("select pg_temp.candidate_ids() payload")).rows[0].payload);
     const ungranted=await as(20,async()=>(await db.query("select pg_temp.candidate_ids() payload")).rows[0].payload);
     expect(granted).toContain(caseId(1)); expect(ungranted).not.toContain(caseId(1));
     await db.query("update public.casework_access_grants set revoked_at=now(),revoked_by=$2 where id=$1",[id("a",1),user(3)]);
     await as(19,async()=>{
-      expect(await result(kpis)).toEqual(await result("select pg_temp.predecessor_kpis() payload"));
+      expect(await result(kpis)).toEqual(await oldKpis());
       expect((await db.query("select pg_temp.candidate_ids() payload")).rows[0].payload).not.toContain(caseId(1));
     });
   },120_000);
@@ -195,6 +207,12 @@ live("coordinator KPI statement scope (#7593)", () => {
   it("resolves chapter and coordinator-member authority once rather than per case at 1,000 accounts", async()=>{
     const population=(await db.query(`select count(*)::int n from auth.users where id::text like '${P}%'`)).rows[0].n;
     expect(population).toBe(1000);
+    const { protectedCases } = (await db.query(`
+      select count(*)::int as "protectedCases"
+      from private.case_identity_privacy privacy
+      join public.member_cases c on c.id = privacy.case_id
+      where c.organization_id = $1 and c.chapter_id = $2`, [organization(1), chapter(1)])).rows[0];
+    expect(protectedCases).toBeGreaterThan(0);
     const stats=async()=>(await db.query("select funcname,calls from pg_stat_xact_user_functions where schemaname='private'")).rows;
     await as(7,async()=>{
       for(let n=0;n<5;n++) {
@@ -206,7 +224,12 @@ live("coordinator KPI statement scope (#7593)", () => {
         expect(calls("casework_staff_can_read")).toBe(0);
         expect(calls("casework_staff_can_access")).toBe(0);
         expect(calls("actor_has_chapter_staff_role")).toBeLessThanOrEqual(1);
-        expect(calls("staff_visible_member_ids")).toBe(1);
+        // #16153: the desk asks about the case, not about the coordinator's members.
+        expect(calls("staff_visible_member_ids")).toBe(0);
+        expect(calls("coordinator_covers_case")).toBe(0);
+        expect(calls("case_scope_and_identity_allowed")).toBeGreaterThan(0);
+        expect(calls("case_scope_and_identity_allowed")).toBeLessThanOrEqual(protectedCases);
+        expect(calls("organization_steward_unassigned")).toBeLessThanOrEqual(protectedCases + 1);
         expect(ms).toBeLessThan(runnerTimeout(1000));
       }
     });

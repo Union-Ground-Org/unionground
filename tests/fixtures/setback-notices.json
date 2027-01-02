@@ -1,0 +1,74 @@
+[
+  {
+    "key": "requests.access.declined",
+    "kind": "general",
+    "en": [
+      "Role request not approved",
+      "Your request for a staff role in {chapter} was not approved. Check Requests or ask a committee member what you can do next."
+    ],
+    "es": [
+      "Solicitud de rol no aprobada",
+      "No se aprobó tu solicitud de un rol de personal en {chapter}. Revisa Solicitudes o pregunta a un miembro del comité qué puedes hacer ahora."
+    ]
+  },
+  {
+    "key": "requests.suggestion.declined",
+    "kind": "general",
+    "en": [
+      "Invitation suggestion not approved",
+      "Your suggestion to invite {name} to {chapter} was not approved. Check Requests or ask a committee member what you can do next."
+    ],
+    "es": [
+      "Sugerencia de invitación no aprobada",
+      "No se aprobó tu sugerencia de invitar a {name} a {chapter}. Revisa Solicitudes o pregunta a un miembro del comité qué puedes hacer ahora."
+    ]
+  },
+  {
+    "key": "governance.leadership_claim.rejected",
+    "kind": "general",
+    "en": [
+      "Campaign leadership claim not approved",
+      "An administrator did not approve your request to lead {chapter}. Ask an administrator at your organization about your options."
+    ],
+    "es": [
+      "Solicitud de liderazgo no aprobada",
+      "Un administrador no aprobó tu solicitud para dirigir {chapter}. Pregunta a un administrador de tu organización qué opciones tienes."
+    ]
+  },
+  {
+    "key": "governance.leadership_claim.lapsed",
+    "kind": "general",
+    "en": [
+      "Campaign leadership claim closed",
+      "Your request to lead {chapter} closed because the campaign no longer meets the requirements. Ask an administrator at your organization what changed."
+    ],
+    "es": [
+      "Solicitud de liderazgo cerrada",
+      "Tu solicitud para dirigir {chapter} se cerró porque la campaña ya no cumple los requisitos. Pregunta a un administrador de tu organización qué cambió."
+    ]
+  },
+  {
+    "key": "cosign.withdrew",
+    "kind": "forms",
+    "en": [
+      "Co-signer withdrew",
+      "Someone withdrew their signature from your alliance issue. Open Forms and ask a committee member to review the next step with you."
+    ],
+    "es": [
+      "Una cofirma se retiró",
+      "Alguien retiró su firma de tu asunto de alianza. Abre Formularios y pide a un miembro del comité que revise contigo el siguiente paso."
+    ]
+  },
+  {
+    "key": "poll.low_participation",
+    "kind": "general",
+    "en": [
+      "Low turnout on a poll",
+      "Your poll closed with low turnout. Ask campaign staff to review participation with you and plan how to reach more people next time."
+    ],
+    "es": [
+      "Poca participación en una encuesta",
+      "Tu encuesta cerró con poca participación. Pide al personal de la campaña que revise contigo la participación y te ayude a llegar a más personas la próxima vez."
+    ]
+  }
+]

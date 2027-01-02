@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createOrganizationIntelligenceAdapter } from "../src/features/organizationIntelligence/adapter.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 import { localeFor } from "../src/lib/i18n/format.js";
+import { IDENTITY_WORKSPACE_THEME, WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import * as organizationIntelligenceWiring from "../src/lib/organizationIntelligenceWiring.js";
 import {
   ORGANIZATION_INTELLIGENCE_PREVIEW_ORGANIZATION,
@@ -36,8 +37,10 @@ import {
   ringPillWidth,
 } from "../src/views/OrganizationIntelligenceView.jsx";
 import { nodes as seededChartNodes } from "./fixtures/pr1815-chart-nodes.js";
-import { localDateTimeInputToIso, localDateTimeInputValue } from "../src/lib/localDateTime.js";
-import { formatDateTimeWithZone } from "../src/lib/i18n/zonedDates.js";
+import { formatGroupMoment } from "../src/lib/i18n/zonedDates.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 function staff(overrides = {}) {
   return {
@@ -58,9 +61,83 @@ async function openOrganizationView(actor = staff(), props = {}) {
 }
 
 describe("organization intelligence web surface", () => {
+  it.each([
+    ["en", "The organization map isn’t set up yet.", "Try again"],
+    ["es", "El mapa de la organización aún no está listo.", "Intentar de nuevo"],
+  ])("explains the setup state in %s", async (lang, setupMessage, retry) => {
+    const adapter = createOrganizationIntelligenceAdapter();
+    render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} lang={lang} />);
+    const message = await screen.findByText(setupMessage);
+    expect(message).toBeVisible();
+    const status = message.closest('[aria-live="polite"]');
+    expect(within(status).getByRole("button", { name: retry })).toBeEnabled();
+  });
+
+  it.each([
+    ["en", "Neuro Map", "Leadership & payroll", "Unavailable", "Works with"],
+    ["es", "Mapa Neuro", "Liderazgo y nómina", "No disponible", "Trabaja con"],
+  ])("keeps the web map labels readable when records have unfamiliar values in %s", async (lang, mapTab, timelineTab, unavailable, worksWith) => {
+    const base = createOrganizationIntelligenceAdapter({
+      fetchIntelligence: async () => ({
+        ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
+        timeline: [
+          { id: "payroll", kind: "payroll_snapshot", title: "July payroll", effectiveOn: "2026-08-01", amountCents: 10000, sourceLabel: "Payroll file" },
+        ],
+      }),
+    });
+    const adapter = {
+      ...base,
+      async loadIntelligence(input) {
+        const model = await base.loadIntelligence(input);
+        return {
+          ...model,
+          relationships: {
+            ...model.relationships,
+            edges: model.relationships.edges.map((edge, index) => ({ ...edge, kind: index === 0 ? "older_relationship_code" : "works_with" })),
+            topics: model.relationships.topics.map((topic) => ({ ...topic, state: "older_topic_code" })),
+          },
+          timeline: model.timeline.map((item) => ({ ...item, kind: "older_timeline_code" })),
+        };
+      },
+    };
+    render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} lang={lang} />);
+    fireEvent.click(await screen.findByRole("button", { name: mapTab }));
+    expect(document.querySelector(".oi-edge-list")).toHaveTextContent(unavailable);
+    expect(document.querySelector(".oi-edge-list")).toHaveTextContent(worksWith);
+    expect(document.querySelector(".oi-progress")).toHaveTextContent(unavailable);
+    expect(screen.queryByText(/older_(relationship|topic)_code/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: timelineTab }));
+    const card = screen.getByRole("heading", { name: "July payroll" }).closest("article");
+    expect(within(card).getByText(unavailable)).toBeVisible();
+    expect(within(card).getByText("Payroll file")).toBeVisible();
+    expect(card.querySelector(".oi-money")).toHaveTextContent(/100/);
+    expect(card.querySelector(".oi-money")).not.toHaveTextContent("·");
+  });
+
+  it("summarizes only the loaded records for the active staff map page in Fern", async () => {
+    const adapter = createOrganizationIntelligenceAdapter({ fetchIntelligence: async () => ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT });
+    const { container } = render(
+      <WorkspaceThemeContext.Provider value={IDENTITY_WORKSPACE_THEME}>
+        <OrganizationIntelligenceView actor={staff()} adapter={adapter} />
+      </WorkspaceThemeContext.Provider>,
+    );
+    const figures = () => [...container.querySelectorAll(".fern-org-figures dt")].map((label) => [
+      label.textContent, Number(label.nextElementSibling.textContent),
+    ]);
+    await screen.findByRole("button", { name: "Organization charts" });
+    const agencySize = ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT.chartNodes.filter((node) => node.chartKind === "agency").length;
+    const unionSize = ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT.chartNodes.filter((node) => node.chartKind === "union").length;
+    expect(figures()).toEqual([["Agency positions", agencySize], ["Organization positions", unionSize]]);
+    fireEvent.click(screen.getByRole("button", { name: "Neuro Map" }));
+    expect(figures()).toEqual([["People listed", 4], ["Recorded relationships", 3]]);
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
+    expect(figures()).toHaveLength(0);
+  });
+
   it("renders persisted charts and edits existing and new nodes", async () => {
     await openOrganizationView();
-    expect(screen.getByRole("group", { name: "Agency persisted layout" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Agency" })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /Human Services Agency/ })[0]);
     expect(screen.getByRole("heading", { name: "Edit" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -69,7 +146,7 @@ describe("organization intelligence web surface", () => {
     fireEvent.change(within(form).getByLabelText("Chart"), { target: { value: "union" } });
     fireEvent.change(within(form).getByLabelText("Type"), { target: { value: "chapter" } });
     fireEvent.change(within(form).getByLabelText("Label"), { target: { value: "South Chapter" } });
-    fireEvent.change(within(form).getByLabelText("Subtitle"), { target: { value: "New chapter" } });
+    fireEvent.change(within(form).getByLabelText("Subtitle"), { target: { value: "New campaign" } });
     fireEvent.change(within(form).getByLabelText("Parent"), { target: { value: "union" } });
     fireEvent.change(within(form).getByLabelText("Horizontal position"), { target: { value: "42" } });
     fireEvent.change(within(form).getByLabelText("Vertical position"), { target: { value: "72" } });
@@ -85,9 +162,9 @@ describe("organization intelligence web surface", () => {
     expect(screen.getByRole("img", { name: /4 people connected by 3 relationships/ })).toBeInTheDocument();
     const mapRole = [...document.querySelectorAll(".oi-map__person")].find((pill) => pill.textContent.includes("Sam Okafor")).querySelector("small");
     const rosterRole = document.querySelector(".oi-person small");
-    expect(mapRole).toHaveTextContent("Steward");
+    expect(mapRole).toHaveTextContent("Committee member");
     expect(mapRole.parentElement).toHaveClass("oi-map__person");
-    expect(rosterRole).toHaveTextContent("Steward");
+    expect(rosterRole).toHaveTextContent("Committee member");
     expect(rosterRole.parentElement).toHaveClass("oi-person");
 
     const relationship = screen.getByRole("heading", { name: "Add relationship" }).closest("form");
@@ -106,6 +183,150 @@ describe("organization intelligence web surface", () => {
     fireEvent.change(within(topic).getByLabelText("Progress"), { target: { value: "90" } });
     fireEvent.submit(topic);
     expect(await screen.findByText(/Contract leadership · Ready/)).toBeInTheDocument();
+  });
+
+  describe.each([
+    {
+      lang: "en", tab: "Neuro Map", relationship: "Add relationship", topic: "Add topic progress",
+      source: "From", target: "To", member: "Worker", topicKey: "Topic key", topicLabel: "Topic",
+      keyHint: "Use 1–80 characters. Start with a–z or 0–9. Then use only a–z, 0–9, underscores, or hyphens.",
+      staleMember: "A selected person is no longer available in this organization. Refresh the map and check your selection.",
+    },
+    {
+      lang: "es", tab: "Mapa Neuro", relationship: "Agregar relación", topic: "Agregar progreso",
+      source: "Desde", target: "Hacia", member: "Trabajador", topicKey: "Clave del tema", topicLabel: "Tema",
+      keyHint: "Usa de 1 a 80 caracteres. Comienza con una letra de la a a la z o un número del 0 al 9. Después, puedes usar esos caracteres, guiones bajos o guiones.",
+      staleMember: "Una de las personas seleccionadas ya no está disponible en esta organización. Actualiza el mapa y revisa tu selección.",
+    },
+  ])("Neuro Map refusal feedback in $lang", ({ lang, tab, relationship, topic, source, target, member, topicKey, topicLabel, keyHint, staleMember }) => {
+    it("shows the key rule before saving and keeps an invalid topic draft", async () => {
+      const saveTopicProgress = vi.fn();
+      const adapter = createOrganizationIntelligenceAdapter({
+        fetchIntelligence: async () => ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
+        saveTopicProgress,
+      });
+      render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} lang={lang} />);
+      fireEvent.click(await screen.findByRole("button", { name: tab }));
+      const form = within(screen.getByRole("heading", { name: topic }).closest("form"));
+      const key = form.getByLabelText(topicKey);
+      expect(key).toHaveAccessibleDescription(keyHint);
+      const pattern = key.getAttribute("pattern");
+      expect(pattern).toBeTruthy();
+      const browserPattern = new RegExp(`^(?:${pattern})$`, "v");
+      for (const valid of ["a", "topic_key-1", "9".repeat(80)]) {
+        expect(valid).toMatch(browserPattern);
+      }
+      for (const invalid of ["", "-topic", "_topic", "Topic", "not valid", "ñ", "x".repeat(81)]) {
+        expect(invalid).not.toMatch(browserPattern);
+      }
+      fireEvent.change(form.getByLabelText(member), { target: { value: "maya" } });
+      fireEvent.change(form.getByLabelText(topicLabel), { target: { value: "My draft topic" } });
+      fireEvent.change(key, { target: { value: "Not valid" } });
+      fireEvent.submit(key.form);
+      expect(form.getByRole("alert")).toHaveTextContent(keyHint);
+      expect(key).toHaveAttribute("aria-invalid", "true");
+      expect(key).toHaveValue("Not valid");
+      expect(form.getByLabelText(topicLabel)).toHaveValue("My draft topic");
+      expect(saveTopicProgress).not.toHaveBeenCalled();
+      fireEvent.change(key, { target: { value: "topic_key-1" } });
+      expect(key).not.toHaveAttribute("aria-invalid");
+      expect(form.queryByRole("alert")).not.toBeInTheDocument();
+      fireEvent.change(key, { target: { value: "ñ" } });
+      fireEvent.invalid(key);
+      expect(form.getByRole("alert")).toHaveTextContent(keyHint);
+    });
+
+    it("shows the known member refusal in the relationship form and keeps the selection", async () => {
+      const saveRelationship = vi.fn().mockRejectedValue({ code: "42501", message: "relationship member out of scope" });
+      const adapter = createOrganizationIntelligenceAdapter({
+        fetchIntelligence: async () => ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
+        saveRelationship,
+      });
+      render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} lang={lang} />);
+      fireEvent.click(await screen.findByRole("button", { name: tab }));
+      const form = screen.getByRole("heading", { name: relationship }).closest("form");
+      const from = within(form).getByLabelText(source);
+      const to = within(form).getByLabelText(target);
+      fireEvent.change(from, { target: { value: "maya" } });
+      fireEvent.change(to, { target: { value: "nora" } });
+      fireEvent.submit(form);
+      expect(await within(form).findByRole("alert")).toHaveTextContent(staleMember);
+      expect(from).toHaveValue("maya");
+      expect(to).toHaveValue("nora");
+      expect(saveRelationship).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("explains why a relationship cannot be saved with only one person", async () => {
+    const saveRelationship = vi.fn();
+    const snapshot = { ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT, relationshipNodes: [{ id: "maya", label: "Maya" }] };
+    const adapter = createOrganizationIntelligenceAdapter({ fetchIntelligence: async () => snapshot, saveRelationship });
+    render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Neuro Map" }));
+    const form = screen.getByRole("heading", { name: "Add relationship" }).closest("form");
+    const save = within(form).getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveAccessibleDescription("You need at least two people on the map to add a relationship.");
+    fireEvent.click(save);
+    expect(within(form).getByRole("alert")).toHaveTextContent("You need at least two people on the map to add a relationship.");
+    expect(saveRelationship).not.toHaveBeenCalled();
+  });
+
+  it("asks for two distinct people before saving a relationship", async () => {
+    const saveRelationship = vi.fn();
+    const adapter = createOrganizationIntelligenceAdapter({
+      fetchIntelligence: async () => ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
+      saveRelationship,
+    });
+    render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Neuro Map" }));
+    const form = screen.getByRole("heading", { name: "Add relationship" }).closest("form");
+    fireEvent.change(within(form).getByLabelText("From"), { target: { value: "maya" } });
+    fireEvent.change(within(form).getByLabelText("To"), { target: { value: "maya" } });
+    fireEvent.submit(form);
+    expect(within(form).getByRole("alert")).toHaveTextContent("Choose two different people to add a relationship.");
+    expect(saveRelationship).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ code: "42501", message: "mfa required" }, "Your current access does not allow this save."],
+    [{ code: "22023", message: "invalid topic progress" }, "Check the topic key, label, state, and progress before saving again."],
+    [new TypeError("connection interrupted"), "The topic progress save could not be confirmed. Check the map before saving again."],
+  ])("keeps valid topic input when the save returns %j", async (failure, notice) => {
+    const saveTopicProgress = vi.fn().mockRejectedValue(failure);
+    const adapter = createOrganizationIntelligenceAdapter({
+      fetchIntelligence: async () => ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
+      saveTopicProgress,
+    });
+    render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Neuro Map" }));
+    const form = within(screen.getByRole("heading", { name: "Add topic progress" }).closest("form"));
+    const key = form.getByLabelText("Topic key");
+    fireEvent.change(form.getByLabelText("Worker"), { target: { value: "maya" } });
+    fireEvent.change(key, { target: { value: "meeting" } });
+    fireEvent.change(form.getByLabelText("Topic"), { target: { value: "Meeting notes" } });
+    fireEvent.submit(key.form);
+    expect(await form.findByRole("alert")).toHaveTextContent(notice);
+    expect(form.getByLabelText("Topic")).toHaveValue("Meeting notes");
+    expect(key).toHaveValue("meeting");
+  });
+
+  it.each([
+    ["en", "Leadership & payroll", "Aug 1, 2026", "Jul 31, 2026"],
+    ["es", "Liderazgo y nómina", "1 ago 2026", "31 jul 2026"],
+  ])("shows both timeline calendar days without shifting them in %s", async (lang, tab, effectiveDate, sourceDate) => {
+    const adapter = createOrganizationIntelligenceAdapter({
+      fetchIntelligence: async () => ({
+        ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
+        timeline: [{ id: "payroll", kind: "payroll_snapshot", title: "July payroll", effectiveOn: "2026-08-01",
+          amountCents: 10000, amountBasis: "Monthly aggregate", sourceLabel: "Payroll file", sourceAsOf: "2026-07-31" }],
+      }),
+    });
+    render(<OrganizationIntelligenceView actor={staff()} adapter={adapter} lang={lang} />);
+    fireEvent.click(await screen.findByRole("button", { name: tab }));
+    const card = (await screen.findByRole("heading", { name: "July payroll" })).closest("article");
+    expect(within(card).getByText(effectiveDate)).toHaveAttribute("datetime", "2026-08-01");
+    expect(within(card).getByText(`Payroll file · ${sourceDate}`)).toBeVisible();
   });
 
   it("adds a sourced payroll timeline event and renders Spanish read-only copy", async () => {
@@ -130,7 +351,7 @@ describe("organization intelligence web surface", () => {
     cleanup();
     render(<OrganizationIntelligenceView actor={staff({ selectedHat: "steward", organizationRoles: ["steward"], mfaSatisfied: false })} preview lang="es" />);
     await screen.findByText("Inteligencia organizacional");
-    expect(await screen.findByText(/Se requiere acceso de asesoría/)).toBeInTheDocument();
+    expect(await screen.findByText(/Se requiere acceso de Asesor\/a, Administrador\/a o presidencia de campaña/)).toBeInTheDocument();
   });
 
   it("defaults the timeline effective date to the local calendar day and recomputes it after save", async () => {
@@ -685,14 +906,69 @@ describe("organization intelligence snapshot sequencing", () => {
     await act(async () => { settle("org-auth", intelligenceSnapshot("org-auth", "Revoked union chart")); });
     await findChartLabel("Revoked union chart");
     expect(screen.queryByRole("heading", { name: "Add chart node" })).not.toBeInTheDocument();
-    expect(screen.getByText("Advisor, admin, or president access with two-step sign-in is required to edit.")).toBeInTheDocument();
+    const locked = screen.getByText("Advisor, Admin, or campaign chair access with two-step sign-in is required to edit.");
+    expect(locked).toBeInTheDocument();
+    // #12945 (U07-90): the read-only note is an inline lock line, not a
+    // dashed box that looks like a drop target.
+    expect(locked).toHaveClass("oi-callout");
+    expect(locked.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+    const css = (await import("node:fs")).readFileSync(`${process.cwd()}/src/features/organizationIntelligence/organization-intelligence.css`, "utf8");
+    const rule = /\n\.oi-callout \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("text-align: left");
+    expect(rule).not.toMatch(/dashed/);
+  });
+
+  // #12804 (U06-31, U06-43, U06-48, U07-117, U07-122, U07-124): the empty and
+  // status lines on Organize partners, the connection suggestions and the
+  // Organization map are a quiet solid panel, not a dashed drop zone.
+  it("draws every oi-state line as a solid, left-aligned panel", async () => {
+    const css = (await import("node:fs")).readFileSync(`${process.cwd()}/src/features/organizationIntelligence/organization-intelligence.css`, "utf8");
+    const rule = /\n\.oi-state \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("border: 1px solid var(--sg-color-border)");
+    expect(rule).toContain("text-align: left");
+    expect(css).not.toMatch(/border[^;{}]*dashed/);
   });
 });
 
 describe("collective actions web surface", () => {
-  it("round-trips local schedule fields through explicit UTC instants", () => {
-    const localValue = "2026-08-28T09:30";
-    expect(localDateTimeInputValue(localDateTimeInputToIso(localValue))).toBe(localValue);
+  it.each([
+    [false, "en", "Create action", "Title", "Summary", "Save action", "The change could not be saved.", "Saved."],
+    [true, "es", "Crear acción", "Título", "Resumen", "Guardar acción", "No se pudo guardar el cambio.", "Guardado."],
+  ])("reports a refused and accepted save inside the form (alternate=%s, %s)", async (alt, lang, heading, titleLabel, summaryLabel, saveLabel, failure, confirmed) => {
+    const saveAction = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "fixture", message: "refused" } })
+      .mockResolvedValue({ data: { saved: true }, error: null });
+    const client = { rpc: vi.fn((name, args) => name === "save_digital_action" ? saveAction(args) : Promise.resolve({
+      data: name === "get_collective_actions"
+        ? { organizationId: ORGANIZATION_INTELLIGENCE_PREVIEW_ORGANIZATION, actions: [] }
+        : [{ selected: true, organizationId: ORGANIZATION_INTELLIGENCE_PREVIEW_ORGANIZATION, organizationRoles: ["admin"], chapterRoles: [] }],
+      error: null,
+    })) };
+    render(<CollectiveActionsView alt={alt} lang={lang} actor={staff()} client={client} />);
+    const form = (await screen.findByRole("heading", { name: heading })).closest("form");
+    const fields = within(form);
+    const title = fields.getByLabelText(titleLabel);
+    const summary = fields.getByLabelText(summaryLabel);
+    const save = fields.getByRole("button", { name: saveLabel });
+    fireEvent.change(title, { target: { value: "Tamarack assembly" } });
+    fireEvent.change(summary, { target: { value: "Make a plan for the next assembly." } });
+    save.focus();
+    fireEvent.click(save);
+
+    expect(await fields.findByRole("alert")).toHaveTextContent(failure);
+    expect(screen.getAllByText(failure)).toHaveLength(1);
+    expect(title).toHaveValue("Tamarack assembly");
+    expect(summary).toHaveValue("Make a plan for the next assembly.");
+    expect(save).toHaveFocus();
+
+    fireEvent.click(save);
+    expect(await fields.findByText(confirmed)).toHaveAttribute("aria-live", "polite");
+    expect(screen.getAllByText(confirmed)).toHaveLength(1);
+    expect(fields.queryByRole("alert")).not.toBeInTheDocument();
+    expect(title).toHaveValue("");
+    expect(save).toHaveFocus();
+    expect(saveAction).toHaveBeenCalledTimes(2);
+    expect(saveAction.mock.calls[1]).toEqual(saveAction.mock.calls[0]);
   });
 
   it("fails closed when an export payload cannot be downloaded", async () => {
@@ -750,7 +1026,7 @@ describe("collective actions web surface", () => {
 
     const upcoming = await publishAction(form, { title: "Future rally", starts: "2099-01-01T10:00" });
     expect(within(upcoming).queryByRole("button", { name: "Join action" })).not.toBeInTheDocument();
-    expect(within(upcoming).getByText(`Opens ${formatDateTimeWithZone(localDateTimeInputToIso("2099-01-01T10:00"), "en")}`)).toBeInTheDocument();
+    expect(within(upcoming).getByText(`Opens ${formatGroupMoment("2099-01-01T15:00:00.000Z", "en")}`)).toBeInTheDocument();
     expect(within(upcoming).getByText("Published")).toBeInTheDocument();
 
     const ended = await publishAction(form, { title: "Past petition", starts: "2020-01-01T10:00", ends: "2020-01-02T10:00" });
@@ -774,7 +1050,7 @@ describe("collective actions web surface", () => {
     expect(within(card).queryByRole("button", { name: "Unirse" })).not.toBeInTheDocument();
     // Spanish Intl output carries no-break spaces ("10:00 a. m."), which the
     // text matcher's whitespace normalizer would fold, so compare textContent.
-    expect(card.querySelector(".oi-muted").textContent).toBe(`Abre el ${formatDateTimeWithZone(localDateTimeInputToIso("2099-01-01T10:00"), "es")}`);
+    expect(card.querySelector("[data-window=\"upcoming\"]").textContent).toBe(`Abre el ${formatGroupMoment("2099-01-01T15:00:00.000Z", "es")}`);
   });
 
   it("answers a server window refusal with window copy, not the generic save failure", async () => {
@@ -800,7 +1076,7 @@ describe("collective actions web surface", () => {
     const card = (await screen.findByRole("heading", { name: "Clock skew petition" })).closest("article");
     fireEvent.click(within(card).getByRole("button", { name: "Join action" }));
     const notice = await screen.findByText("This action isn’t accepting participation right now.");
-    expect(notice).toHaveAttribute("role", "status");
+    expect(notice).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByText("The change could not be saved.")).not.toBeInTheDocument();
     expect(screen.queryByText(/digital action is not accepting/)).not.toBeInTheDocument();
   });
@@ -966,7 +1242,7 @@ describe("collective actions web surface", () => {
     expect(screen.queryByRole("heading", { name: "Late previous page" })).not.toBeInTheDocument();
   });
 
-  it("creates and edits actions and downloads each protected participant kind", async () => {
+  it("edits an action and downloads the complete protected participant list", async () => {
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:export") });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
     const createObjectURL = vi.mocked(URL.createObjectURL);
@@ -975,9 +1251,9 @@ describe("collective actions web surface", () => {
     render(<CollectiveActionsView actor={staff()} preview />);
     const existing = await screen.findByRole("heading", { name: "Safe staffing commitment" });
     const card = existing.closest("article");
-    fireEvent.click(within(card).getByRole("button", { name: "Save action" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
 
-    const form = screen.getByRole("heading", { name: "Create action" }).closest("form");
+    const form = screen.getByRole("heading", { name: "Edit action: Safe staffing commitment" }).closest("form");
     fireEvent.change(within(form).getByLabelText("Title"), { target: { value: "Updated staffing action" } });
     fireEvent.change(within(form).getByLabelText("Summary"), { target: { value: "Updated summary" } });
     fireEvent.change(within(form).getByLabelText("Type"), { target: { value: "meeting" } });
@@ -990,19 +1266,17 @@ describe("collective actions web surface", () => {
 
     const updatedCard = screen.getByRole("heading", { name: "Updated staffing action" }).closest("article");
     fireEvent.click(within(updatedCard).getByText("Export participant list"));
-    for (const label of ["Signature", "Attendee", "Volunteer"]) {
-      fireEvent.click(within(updatedCard).getByRole("button", { name: label }));
-      await waitFor(() => expect(screen.getByText("Protected export downloaded.")).toBeInTheDocument());
-    }
-    expect(createObjectURL).toHaveBeenCalledTimes(3);
-    expect(click).toHaveBeenCalledTimes(3);
+    fireEvent.click(within(updatedCard).getByRole("button", { name: "All participants" }));
+    await waitFor(() => expect(screen.getByText("Protected export downloaded.")).toBeInTheDocument());
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(revokeObjectURL).toHaveBeenCalled());
   });
 
   it("renders Spanish read-only management boundaries and the empty organization state", async () => {
     render(<CollectiveActionsView actor={staff({ selectedHat: "advisor", organizationRoles: ["advisor"], mfaSatisfied: true })} preview lang="es" />);
     await screen.findByRole("heading", { name: "Acciones colectivas" });
-    expect((await screen.findAllByText(/Se requiere acceso de coordinación/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/Se requiere acceso de líder de campaña/)).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Crear acción" })).toBeInTheDocument();
 
     cleanup();
@@ -1053,11 +1327,9 @@ describe("collective actions web surface", () => {
     expect(await within(other).findByText(/Se unió a esta acción\.\s*·\s*Voluntariado/)).toBeInTheDocument();
 
     fireEvent.click(within(other).getByText("Exportar participantes"));
-    for (const kind of DIGITAL_ACTION_PARTICIPATION_KINDS) {
-      fireEvent.click(within(other).getByRole("button", { name: participationLabels[kind] }));
-      await waitFor(() => expect(screen.getByText("Se descargó la exportación protegida.")).toBeInTheDocument());
-    }
-    expect(downloads).toEqual(DIGITAL_ACTION_PARTICIPATION_KINDS.map((kind) => expect.stringMatching(new RegExp(`-${kind}\\.csv$`))));
+    fireEvent.click(within(other).getByRole("button", { name: "Todos los participantes" }));
+    await waitFor(() => expect(screen.getByText("Se descargó la exportación protegida.")).toBeInTheDocument());
+    expect(downloads).toEqual([expect.stringMatching(/-participants\.csv$/)]);
 
     const shell = screen.getByRole("region", { name: "Espacio de acciones colectivas" });
     for (const token of [...DIGITAL_ACTION_KINDS, ...DIGITAL_ACTION_PARTICIPATION_KINDS]) {
@@ -1079,7 +1351,7 @@ function largeOrganization({ people = 5000, relationships = 100, topics = 100 } 
   return {
     ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
     relationshipNodes: Array.from({ length: people }, (_, index) => ({
-      id: `person-${index}`, label: `Member ${String(index).padStart(4, "0")}`, roleLabel: "Member",
+      id: `person-${index}`, label: `Worker ${String(index).padStart(4, "0")}`, roleLabel: "Worker",
     })),
     relationships: Array.from({ length: relationships }, (_, index) => ({
       id: `relationship-${index}`, sourceId: `person-${index}`, targetId: `person-${index + 1}`,
@@ -1099,7 +1371,7 @@ function hubOrganization(contacts = 250) {
   return {
     ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
     relationshipNodes: [{ id: "hub", label: "Hub Person", roleLabel: "Steward" }, ...Array.from({ length: contacts }, (_, index) => ({
-      id: `contact-${index}`, label: `Contact ${String(index).padStart(3, "0")}`, roleLabel: "Member",
+      id: `contact-${index}`, label: `Contact ${String(index).padStart(3, "0")}`, roleLabel: "Worker",
     }))],
     relationships: Array.from({ length: contacts }, (_, index) => ({
       id: `hub-${index}`, sourceId: "hub", targetId: `contact-${index}`, kind: "works_with", strength: 1 + (index % 5),
@@ -1126,11 +1398,12 @@ describe("organization chart initial viewport (BUG-UG-WEB-ORG-CHART-OPENS-ON-EMP
       .mockImplementation(function clientWidth() { return this.classList.contains("oi-map-scroll") ? 400 : 0; });
     try {
       render(<OrganizationIntelligenceView actor={reader()} adapter={snapshotAdapter({ ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT, chartNodes: seededChartNodes })} />);
+      for (const button of await screen.findAllByRole("button", { name: "Diagram view" })) fireEvent.click(button);
       for (const [chart, root] of [["Agency", "Human Services Agency"], ["Organization", "Statewide Council"]]) {
-        const frame = await screen.findByRole("group", { name: `${chart} persisted layout` });
+        const frame = await screen.findByRole("group", { name: `Saved chart layout: ${chart}` });
         const canvasWidth = Number.parseFloat(frame.querySelector(".oi-map--chart").style.minWidth);
         expect(canvasWidth).toBeGreaterThan(400);
-        const rootCentre = (Number.parseFloat(within(frame).getByRole("button", { name: new RegExp(root) }).style.left) / 100) * canvasWidth;
+        const rootCentre = (Number.parseFloat(within(frame).getByText(root).closest(".oi-map__node").style.left) / 100) * canvasWidth;
         // The whole 150px root node is inside the 400px frame.
         expect(rootCentre - 75).toBeGreaterThanOrEqual(frame.scrollLeft);
         expect(rootCentre + 75).toBeLessThanOrEqual(frame.scrollLeft + 400);
@@ -1146,12 +1419,53 @@ describe("organization chart initial viewport (BUG-UG-WEB-ORG-CHART-OPENS-ON-EMP
       .mockImplementation(function clientWidth() { return this.classList.contains("oi-map-scroll") ? 2000 : 0; });
     try {
       await openOrganizationView(reader());
-      const frame = screen.getByRole("group", { name: "Agency persisted layout" });
+      fireEvent.click(screen.getAllByRole("button", { name: "Diagram view" })[0]);
+      const frame = screen.getByRole("group", { name: "Saved chart layout: Agency" });
       expect(frame.scrollLeft).toBe(0);
       expect(screen.queryByText("Scroll sideways to see the whole chart.")).toBeNull();
     } finally {
       frameWidth.mockRestore();
     }
+  });
+
+  it("opens the legacy diagram on its first card when the saved chart has no root or positions", async () => {
+    const chartNodes = [
+      { id: "agency-first", chartKind: "agency", nodeKind: "division", label: "First division", parentId: "agency-second", positionX: 0, positionY: 0 },
+      { id: "agency-second", chartKind: "agency", nodeKind: "division", label: "Second division", parentId: "agency-first", positionX: 0, positionY: 0 },
+    ];
+    const frameWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function clientWidth() { return this.classList.contains("oi-map-scroll") ? 180 : 0; });
+    try {
+      render(<OrganizationIntelligenceView actor={reader()} adapter={snapshotAdapter({ ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT, chartNodes })} />);
+      const fitted = await screen.findByRole("group", { name: "Agency" });
+      expect(within(fitted).getByText("First division")).toBeInTheDocument();
+      expect(within(fitted).getByText("Second division")).toBeInTheDocument();
+      fireEvent.click(within(fitted.closest("section")).getByRole("button", { name: "Diagram view" }));
+
+      const diagram = screen.getByRole("group", { name: "Saved chart layout: Agency" });
+      const canvas = diagram.querySelector(".oi-map--chart");
+      const first = within(diagram).getByText("First division").closest(".oi-map__node");
+      const second = within(diagram).getByText("Second division").closest(".oi-map__node");
+      expect(first.style.top).toBe("14%");
+      expect(second.style.top).toBe("14%");
+      expect(first.style.left).not.toBe(second.style.left);
+      const firstCentre = Number.parseFloat(first.style.left) / 100 * Number.parseFloat(canvas.style.minWidth);
+      expect(diagram.scrollLeft).toBeGreaterThan(0);
+      expect(firstCentre - 75).toBeGreaterThanOrEqual(diagram.scrollLeft);
+      expect(firstCentre + 75).toBeLessThanOrEqual(diagram.scrollLeft + diagram.clientWidth);
+    } finally {
+      frameWidth.mockRestore();
+    }
+  });
+
+  it("leaves an empty chart without a Diagram view control", async () => {
+    const chartNodes = seededChartNodes.filter(node => node.chartKind === "agency");
+    render(<OrganizationIntelligenceView actor={reader()} adapter={snapshotAdapter({ ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT, chartNodes })} />);
+
+    expect(await screen.findByRole("group", { name: "Agency" })).toBeInTheDocument();
+    const emptyChart = screen.getByRole("heading", { name: "Organization" }).closest("section");
+    expect(within(emptyChart).getByText("Nothing has been added yet.")).toBeInTheDocument();
+    expect(within(emptyChart).queryByRole("button", { name: "Diagram view" })).not.toBeInTheDocument();
   });
 
   it("keeps each visible root contained when the same frame narrows, without undoing user panning", async () => {
@@ -1166,11 +1480,12 @@ describe("organization chart initial viewport (BUG-UG-WEB-ORG-CHART-OPENS-ON-EMP
     });
     try {
       render(<OrganizationIntelligenceView actor={reader()} adapter={snapshotAdapter({ ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT, chartNodes: seededChartNodes })} />);
-      const frames = await Promise.all(["Agency", "Organization"].map(chart => screen.findByRole("group", { name: `${chart} persisted layout` })));
+      for (const button of await screen.findAllByRole("button", { name: "Diagram view" })) fireEvent.click(button);
+      const frames = await Promise.all(["Agency", "Organization"].map(chart => screen.findByRole("group", { name: `Saved chart layout: ${chart}` })));
       const roots = ["Human Services Agency", "Statewide Council"];
       const assertRootsVisible = () => frames.forEach((frame, index) => {
         const canvasWidth = Number.parseFloat(frame.querySelector(".oi-map--chart").style.minWidth);
-        const root = within(frame).getByRole("button", { name: new RegExp(roots[index]) });
+        const root = within(frame).getByText(roots[index]).closest(".oi-map__node");
         const centre = Number.parseFloat(root.style.left) / 100 * canvasWidth;
         expect(centre - 75).toBeGreaterThanOrEqual(frame.scrollLeft);
         expect(centre + 75).toBeLessThanOrEqual(frame.scrollLeft + visible);
@@ -1373,12 +1688,12 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
   it("numbers same-name people by id so a relationship edit cannot move the ordinal", () => {
     const tr = (_key, { n, total }) => `${n} of ${total}`;
     const people = [
-      { id: "b", label: "María García", roleLabel: "Member" },
-      { id: "a", label: "María García", roleLabel: "Member" },
-      { id: "c", label: "José Ortega", roleLabel: "Member" },
+      { id: "b", label: "María García", roleLabel: "Worker" },
+      { id: "a", label: "María García", roleLabel: "Worker" },
+      { id: "c", label: "José Ortega", roleLabel: "Worker" },
     ];
     const before = sameNameDetails(people, tr, "en");
-    expect(Object.fromEntries(before)).toEqual({ a: "Member, 1 of 2", b: "Member, 2 of 2" });
+    expect(Object.fromEntries(before)).toEqual({ a: "Worker, 1 of 2", b: "Worker, 2 of 2" });
     // A reload that reorders the map by link count gives the same answers.
     expect(sameNameDetails([...people].reverse(), tr, "en")).toEqual(before);
   });
@@ -1393,8 +1708,8 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
     expect(foldName("می\u200Cروم", "en")).not.toBe(foldName("میروم", "en"));
     const tr = (_key, { n, total }) => `${n} of ${total}`;
     const people = [
-      { id: "a", label: "Ana\uFEFFMarie", roleLabel: "Member" },
-      { id: "b", label: "Ana Marie", roleLabel: "Member" },
+      { id: "a", label: "Ana\uFEFFMarie", roleLabel: "Worker" },
+      { id: "b", label: "Ana Marie", roleLabel: "Worker" },
     ];
     // Different names: neither is numbered against the other.
     expect(sameNameDetails(people, tr, "en")).toEqual(new Map());
@@ -1407,15 +1722,15 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
     const nfd = nfc.normalize("NFD");
     expect(nfd).not.toBe(nfc);
     const details = sameNameDetails([
-      { id: "a", label: nfc, roleLabel: "Member" },
-      { id: "b", label: "Mar\u00eda  Garc\u00eda", roleLabel: "Member" },
+      { id: "a", label: nfc, roleLabel: "Worker" },
+      { id: "b", label: "Mar\u00eda  Garc\u00eda", roleLabel: "Worker" },
       { id: "c", label: nfd, roleLabel: "Steward" },
-      { id: "d", label: "Mar\u00eda\u00a0Garc\u00eda ", roleLabel: "Member" },
+      { id: "d", label: "Mar\u00eda\u00a0Garc\u00eda ", roleLabel: "Worker" },
     ], tr, "en");
-    expect(Object.fromEntries(details)).toEqual({ a: "Member, 1 of 4", b: "Member, 2 of 4", c: "Steward, 3 of 4", d: "Member, 4 of 4" });
+    expect(Object.fromEntries(details)).toEqual({ a: "Worker, 1 of 4", b: "Worker, 2 of 4", c: "Steward, 3 of 4", d: "Worker, 4 of 4" });
 
-    const extras = Array.from({ length: RELATIONSHIP_RING_MAX }, (_, index) => ({ id: `x-${index}`, label: `Extra ${index}`, roleLabel: "Member" }));
-    const nodes = [{ id: "hub", label: "Hub Person", roleLabel: "Steward" }, { id: "a", label: nfc, roleLabel: "Member" }, { id: "b", label: "Mar\u00eda  Garc\u00eda", roleLabel: "Member" }, ...extras];
+    const extras = Array.from({ length: RELATIONSHIP_RING_MAX }, (_, index) => ({ id: `x-${index}`, label: `Extra ${index}`, roleLabel: "Worker" }));
+    const nodes = [{ id: "hub", label: "Hub Person", roleLabel: "Steward" }, { id: "a", label: nfc, roleLabel: "Worker" }, { id: "b", label: "Mar\u00eda  Garc\u00eda", roleLabel: "Worker" }, ...extras];
     await openNeuroMap({
       ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
       relationshipNodes: nodes,
@@ -1426,7 +1741,7 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
     fireEvent.change(within(search).getByLabelText("Focus the map on one person"), { target: { value: "maria garcia" } });
     const buttons = within(search).getAllByRole("button", { name: /^Focus on Mar/ }).map((button) => button.textContent);
     expect(buttons).toHaveLength(2);
-    expect(buttons.every((name) => /\(Member, [12] of 2\)$/.test(name))).toBe(true);
+    expect(buttons.every((name) => /\(Worker, [12] of 2\)$/.test(name))).toBe(true);
     expect(new Set(buttons).size).toBe(2);
   });
 
@@ -1434,12 +1749,12 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
     const tr = (_key, { n, total }) => `${n} of ${total}`;
     const blank = sameNameDetails([
       { id: "a", label: "María García", roleLabel: "   " },
-      { id: "b", label: "María García", roleLabel: "Member" },
+      { id: "b", label: "María García", roleLabel: "Worker" },
     ], tr, "en");
     expect(blank.get("a")).toBe("1 of 2");
     const collide = sameNameDetails([
-      { id: "a", label: "Ana Ruiz", roleLabel: "Member" },
-      { id: "b", label: "Ana Ruiz", roleLabel: "Member" },
+      { id: "a", label: "Ana Ruiz", roleLabel: "Worker" },
+      { id: "b", label: "Ana Ruiz", roleLabel: "Worker" },
       { id: "c", label: "Ana Ruiz", roleLabel: "Member, 1 of 2" },
     ], tr, "en");
     expect(new Set(collide.values()).size).toBe(3);
@@ -1448,22 +1763,22 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
   it("never gives two Focus buttons one name, even when a label equals another person's generated name", async () => {
     // BUG-UG-NEURO-MAP-GENERATED-LABEL-COLLISION-20261008.
     const people = [
-      { id: "a", label: "Ana Ruiz", roleLabel: "Member" },
-      { id: "b", label: "Ana Ruiz", roleLabel: "Member" },
+      { id: "a", label: "Ana Ruiz", roleLabel: "Worker" },
+      { id: "b", label: "Ana Ruiz", roleLabel: "Worker" },
       { id: "c", label: "Ana Ruiz (Member, 1 of 2)", roleLabel: null },
     ];
     const tr = (key, vars) => (key === "focusOnDetail" ? `Focus on ${vars.name} (${vars.detail})`
       : key === "focusOn" ? `Focus on ${vars.name}` : `${vars.n} of ${vars.total}`);
     const names = focusButtonNames(people, tr, "en");
     expect(new Set(names.values()).size).toBe(3);
-    expect(names.get("b")).toBe("Focus on Ana Ruiz (Member, 2 of 2)");
+    expect(names.get("b")).toBe("Focus on Ana Ruiz (Worker, 2 of 2)");
     // Same input, same names: the id token is stable across reloads.
     expect(focusButtonNames([...people].reverse(), tr, "en")).toEqual(names);
     // A label built to equal the appended form still ends up distinct.
     const chained = focusButtonNames([...people, { id: "d", label: `Ana Ruiz (Member, 1 of 2) (a)`, roleLabel: null }], tr, "en");
     expect(new Set(chained.values()).size).toBe(4);
 
-    const extras = Array.from({ length: RELATIONSHIP_RING_MAX }, (_, index) => ({ id: `x-${index}`, label: `Extra ${index}`, roleLabel: "Member" }));
+    const extras = Array.from({ length: RELATIONSHIP_RING_MAX }, (_, index) => ({ id: `x-${index}`, label: `Extra ${index}`, roleLabel: "Worker" }));
     const nodes = [{ id: "hub", label: "Hub Person", roleLabel: "Steward" }, ...people, ...extras];
     await openNeuroMap({
       ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
@@ -1479,10 +1794,10 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
   });
 
   it("matches names without accents and pages matches past eight so every match can be chosen", async () => {
-    const twins = Array.from({ length: 9 }, (_, index) => ({ id: `mg-${index}`, label: "María García", roleLabel: index % 2 ? "Steward" : "Member" }));
+    const twins = Array.from({ length: 9 }, (_, index) => ({ id: `mg-${index}`, label: "María García", roleLabel: index % 2 ? "Steward" : "Worker" }));
     await openNeuroMap({
       ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
-      relationshipNodes: [{ id: "hub", label: "Hub Person", roleLabel: "Steward" }, { id: "jose", label: "José Ortega", roleLabel: "Member" }, ...twins],
+      relationshipNodes: [{ id: "hub", label: "Hub Person", roleLabel: "Steward" }, { id: "jose", label: "José Ortega", roleLabel: "Worker" }, ...twins],
       relationships: [{ id: "h-jose", sourceId: "hub", targetId: "jose", kind: "works_with", strength: 2 }, ...twins.map((twin, index) => ({ id: `h-${index}`, sourceId: "hub", targetId: twin.id, kind: "works_with", strength: 1 + (index % 5) }))],
       topicProgress: [],
     });
@@ -1543,7 +1858,7 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
     expect(pills).toHaveLength(101);
     expect(map.querySelectorAll("line")).toHaveLength(100);
     expect(new Set(pills.map((pill) => pill.querySelector("strong").textContent)).size).toBe(101);
-    expect(pills.every((pill) => /^Member 0(0\d\d|100)$/.test(pill.querySelector("strong").textContent))).toBe(true);
+    expect(pills.every((pill) => /^Worker 0(0\d\d|100)$/.test(pill.querySelector("strong").textContent))).toBe(true);
     expect(pills.every((pill) => pill.style.width === "calc(50% - 12px)")).toBe(true);
     expect(Number.parseFloat(map.style.minHeight)).toBe(relationshipGridLayout(101, 0, 54).height);
     const frame = screen.getByRole("region", { name: "Relationship map rows" });
@@ -1568,29 +1883,29 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
     const search = screen.getByRole("search");
     const input = within(search).getByLabelText("Focus the map on one person");
     expect(input).toHaveAccessibleDescription("Type a name to draw that person and everyone within two steps of them.");
-    fireEvent.change(input, { target: { value: "member 00" } });
-    expect(within(search).getAllByRole("button", { name: /^Focus on Member/ })).toHaveLength(8);
+    fireEvent.change(input, { target: { value: "worker 00" } });
+    expect(within(search).getAllByRole("button", { name: /^Focus on Worker/ })).toHaveLength(8);
     fireEvent.change(input, { target: { value: "zzz" } });
     expect(within(search).getByText("No one with a relationship matches “zzz”.")).toBeInTheDocument();
-    fireEvent.change(input, { target: { value: "member 0050" } });
-    fireEvent.click(within(search).getByRole("button", { name: "Focus on Member 0050" }));
+    fireEvent.change(input, { target: { value: "worker 0050" } });
+    fireEvent.click(within(search).getByRole("button", { name: "Focus on Worker 0050" }));
 
     const map = screen.getByRole("img", { name: "5 people connected by 4 relationships" });
-    expect(map).toHaveAccessibleDescription("The map shows Member 0050 and the 4 people within two steps of them. Everyone and every relationship is listed below.");
+    expect(map).toHaveAccessibleDescription("The map shows Worker 0050 and the 4 people within two steps of them. Everyone and every relationship is listed below.");
     expect([...map.querySelectorAll(".oi-map__person strong")].map((name) => name.textContent)).toEqual(
-      ["Member 0050", "Member 0051", "Member 0049", "Member 0052", "Member 0048"],
+      ["Worker 0050", "Worker 0051", "Worker 0049", "Worker 0052", "Worker 0048"],
     );
     expect(map.querySelectorAll("line")).toHaveLength(4);
-    expect(map.querySelector(".oi-map__person--focus")).toHaveTextContent("Member 0050");
+    expect(map.querySelector(".oi-map__person--focus")).toHaveTextContent("Worker 0050");
     expect(screen.queryByRole("region", { name: "Relationship map rows" })).toBeNull();
     expect(Number.parseFloat(map.style.minHeight)).toBe(relationshipMapHeight(5));
     expect(input).toHaveValue("");
-    expect(screen.getByText("The map shows Member 0050 and the 4 people within two steps of them. Everyone and every relationship is listed below.")).toBeInTheDocument();
+    expect(screen.getByText("The map shows Worker 0050 and the 4 people within two steps of them. Everyone and every relationship is listed below.")).toBeInTheDocument();
 
     // Enter takes the first match; Show everyone goes back to the whole map.
-    fireEvent.change(input, { target: { value: "Member 0007" } });
+    fireEvent.change(input, { target: { value: "Worker 0007" } });
     fireEvent.submit(search);
-    expect(map.querySelector(".oi-map__person--focus")).toHaveTextContent("Member 0007");
+    expect(map.querySelector(".oi-map__person--focus")).toHaveTextContent("Worker 0007");
     fireEvent.click(within(search).getByRole("button", { name: "Show everyone connected" }));
     const whole = screen.getByRole("img", { name: "101 people connected by 100 relationships" });
     expect(whole.querySelectorAll(".oi-map__person")).toHaveLength(101);
@@ -1601,7 +1916,7 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
   it("names a map with one drawn relationship in the singular", async () => {
     await openNeuroMap({
       ...ORGANIZATION_INTELLIGENCE_PREVIEW_SNAPSHOT,
-      relationshipNodes: [{ id: "a", label: "Ana Ruiz", roleLabel: "Member" }, { id: "b", label: "Bo Chen", roleLabel: "Steward" }],
+      relationshipNodes: [{ id: "a", label: "Ana Ruiz", roleLabel: "Worker" }, { id: "b", label: "Bo Chen", roleLabel: "Steward" }],
       relationships: [{ id: "a-b", sourceId: "a", targetId: "b", kind: "works_with", strength: 2 }],
       topicProgress: [],
     });
@@ -1613,11 +1928,11 @@ describe("Neuro Map drawing cap (BUG-UG-WEB-NEURO-MAP-DRAWS-EVERYONE-ON-ONE-RING
   it("labels the more-matches control with the eight names one activation reveals", async () => {
     await openNeuroMap(largeOrganization());
     const search = screen.getByRole("search");
-    fireEvent.change(within(search).getByLabelText("Focus the map on one person"), { target: { value: "Member" } });
-    expect(within(search).getAllByRole("button", { name: /^Focus on Member/ })).toHaveLength(8);
+    fireEvent.change(within(search).getByLabelText("Focus the map on one person"), { target: { value: "Worker" } });
+    expect(within(search).getAllByRole("button", { name: /^Focus on Worker/ })).toHaveLength(8);
     expect(within(search).queryByRole("button", { name: "Show 93 more matches" })).toBeNull();
     fireEvent.click(within(search).getByRole("button", { name: "Show 8 more matches" }));
-    expect(within(search).getAllByRole("button", { name: /^Focus on Member/ })).toHaveLength(16);
+    expect(within(search).getAllByRole("button", { name: /^Focus on Worker/ })).toHaveLength(16);
     expect(within(search).getByRole("button", { name: "Show 8 more matches" })).toBeInTheDocument();
   });
 
@@ -1693,29 +2008,29 @@ describe("Neuro Map lists (BUG-UG-WEB-ORG-MAP-RELATIONSHIPS-LISTS-EVERY-PERSON-2
     expect(edges.querySelectorAll("li")).toHaveLength(LIST_PAGE_SIZE);
     expect(document.querySelectorAll(".oi-progress")).toHaveLength(LIST_PAGE_SIZE);
     expect(document.querySelectorAll(".oi-person")).toHaveLength(LIST_PAGE_SIZE);
-    expect(within(screen.getByRole("navigation", { name: "People pages" })).getByRole("status")).toHaveTextContent("1–25 of 5,000");
-    expect(within(screen.getByRole("navigation", { name: "Relationship pages" })).getByRole("status")).toHaveTextContent("1–25 of 100");
-    expect(within(screen.getByRole("navigation", { name: "Topic pages" })).getByRole("status")).toHaveTextContent("1–25 of 100");
+    expect(within(screen.getByRole("navigation", { name: "People pages" })).getByText(SPOKEN)).toHaveTextContent("1–25 of 5,000");
+    expect(within(screen.getByRole("navigation", { name: "Relationship pages" })).getByText(SPOKEN)).toHaveTextContent("1–25 of 100");
+    expect(within(screen.getByRole("navigation", { name: "Topic pages" })).getByText(SPOKEN)).toHaveTextContent("1–25 of 100");
   });
 
   it("reaches every person, relationship and topic one page at a time", async () => {
     await openNeuroMap(largeOrganization());
     const people = walk("People pages", () => [...document.querySelectorAll(".oi-person strong")].map((node) => node.textContent));
     expect(new Set(people.seen).size).toBe(5000);
-    expect(within(people.pager).getByRole("status")).toHaveTextContent("4,976–5,000 of 5,000");
+    expect(within(people.pager).getByText(SPOKEN)).toHaveTextContent("4,976–5,000 of 5,000");
     // The boundary control stays focusable and says it cannot act.
     const next = within(people.pager).getByRole("button", { name: "Next" });
     expect(next).not.toBeDisabled();
     next.focus();
     fireEvent.click(next);
     expect(document.activeElement).toBe(next);
-    expect(within(people.pager).getByRole("status")).toHaveTextContent("4,976–5,000 of 5,000");
+    expect(within(people.pager).getByText(SPOKEN)).toHaveTextContent("4,976–5,000 of 5,000");
     fireEvent.click(within(people.pager).getByRole("button", { name: "Previous" }));
-    expect(within(people.pager).getByRole("status")).toHaveTextContent("4,951–4,975 of 5,000");
+    expect(within(people.pager).getByText(SPOKEN)).toHaveTextContent("4,951–4,975 of 5,000");
 
     const edges = walk("Relationship pages", () => [...document.querySelectorAll(".oi-edge-list li")].map((row) => row.textContent));
     expect(new Set(edges.seen).size).toBe(100);
-    expect(edges.seen).toContain("Member 0099Reports to · 1/5Member 0100");
+    expect(edges.seen).toContain("Worker 0099Reports to · 1/5Worker 0100");
     const topics = walk("Topic pages", () => [...document.querySelectorAll(".oi-progress strong")].map((name) => name.textContent));
     expect(new Set(topics.seen).size).toBe(100);
   }, 30000);

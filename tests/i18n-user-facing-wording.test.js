@@ -28,7 +28,9 @@ describe("user-facing empty-state wording", () => {
     for (const lang of ["en", "es"]) {
       const values = Object.values(catalogue[lang]);
       expect(values.join("\n")).not.toMatch(/\b(?:seeded|seeding)\b|intentional empty workspace|(?:espacio vacío es intencional|contenido pre-cargado|sin cargar datos ficticios)/i);
-      for (const key of ["clauses.sub", "clause.quickref.emptyCatalog", "coordination.emptyTabBody", "automation.pages.emptyWorkspace"]) {
+      // The clause catalog states what is published; mounted tests cover the
+      // separate authoring hint and who receives it.
+      for (const key of ["clauses.sub", "coordination.emptyTabBody", "automation.pages.emptyWorkspace"]) {
         expect(catalogue[lang][key]).toMatch(lang === "es" ? /puede|Elige/ : /can|Choose/);
       }
     }

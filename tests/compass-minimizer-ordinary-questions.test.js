@@ -28,7 +28,7 @@ const source = { kind: "contract", source_id: "kb:article-14", title: "Article 1
 // The record's withheld examples and the rule that caught each one.
 const REFUSED = [
   ["How long does it take?", "vocabulary: long, take"],
-  ["steps to open a case", "vocabulary: open, case outside a how-to form"],
+  ["steps to open an issue", "vocabulary: open, case outside a how-to form"],
   ["Which steps open a case?", "vocabulary: open, case outside a how-to form"],
   ["What are the steps to open a case?", "vocabulary: open, case outside a how-to form"],
   ["What are the steps to open a grievance case?", "vocabulary: open, case outside a how-to form"],
@@ -127,12 +127,12 @@ describe("the narrowed rules still withhold what they exist to block", () => {
   });
 
   it("opens product words to the steps form only, at the start of a sentence", () => {
-    for (const question of ["I want to open a case.", "Open a case for me.", "I know the steps to open a case.", "Take a case."]) {
+    for (const question of ["I want to open a case.", "Open an issue for me.", "I know the steps to open a case.", "Take a case."]) {
       expect(() => minimizeCompassQuestion(question), question).toThrow("Compass minimization failed");
     }
   });
 
-  it("widens the member question only: training and source text keep the stricter rules", () => {
+  it("widens the worker question only: training and source text keep the stricter rules", () => {
     for (const [question] of REFUSED) {
       expect(unchangedCompassTrainingText(question, 1200), question).toBeNull();
       expect(() => minimizeCompassEmbeddingSource(question), question).toThrow("Compass minimization failed");

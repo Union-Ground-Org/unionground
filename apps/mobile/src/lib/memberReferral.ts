@@ -1,24 +1,45 @@
-// REQ-UG-NATIVE-MEMBER-REFERRAL-CODE-20261111 (#8175): the native
-// twin of the web referral code, invitation field and recruited count
-// (#8152). The copy is the web English (rewards.referral*, inviteAccept.referral*,
-// rewards.kind.referral in src/lib/i18n/locales/en); native member copy is
-// English only by owner ruling (September 20, 2026, confirmed October 20, 2026).
+// REQ-UNIONGROUND-NATIVE-MEMBER-REFERRAL-CODE-20261111 (#8175): the native
+// twin of the web referral code and recruited count (#8152), carrying the
+// approved English and Spanish wording from src/lib/i18n/locales/{en,es}/dues.js
+// without importing the web i18n graph into Metro (standards-index.md 2.3).
+import type { NativeLanguage } from './nativeUiCopy';
 
 export type MemberReferralSummary = { code: string | null; recruitedYtd: number | null };
-export type ReferralRule = { points: number; weeklyCap: number | null };
 
-export const REFERRAL_COPY = {
+export type ReferralCopy = {
+  readonly title: string;
+  readonly share: string;
+  readonly shareMessage: (code: string) => string;
+  readonly codeLabel: (code: string) => string;
+  readonly count: (count: number) => string;
+  readonly bodyUnknown: string;
+  readonly homeLabel: string;
+};
+
+export const REFERRAL_COPY: ReferralCopy & { readonly homeLabel: 'Recruited this year' } = {
   title: 'Your referral code',
   share: 'Share code',
   shareMessage: (code: string) => `My Union Ground referral code is ${code}. Enter it when you accept your invitation.`,
   codeLabel: (code: string) => `Referral code ${code}`,
   count: (count: number) => `Workers recruited this year: ${count}`,
   // Shown when the referral rule could not be read: the terms sentence only.
-  bodyUnknown: 'When someone you bring in accepts their invitation from an administrator, they can enter this code.',
-  fieldLabel: 'Referral code (optional)',
-  fieldHint: 'If a worker of this organization brought you in, enter their code so they get credit.',
+  bodyUnknown: 'When someone you bring in accepts their invitation from an Admin, they can enter this code.',
   homeLabel: 'Recruited this year',
-} as const;
+};
+
+const REFERRAL_COPY_ES: ReferralCopy = {
+  title: 'Tu código de referido',
+  share: 'Compartir código',
+  shareMessage: (code: string) => `Mi código de referido de Union Ground es ${code}. Escríbelo cuando aceptes tu invitación.`,
+  codeLabel: (code: string) => `Código de referido ${code}`,
+  count: (count: number) => `Trabajadores reclutados este año: ${count}`,
+  bodyUnknown: 'Cuando alguien que traes acepta la invitación que le envía alguien con el rol de Administrador/a, puede escribir este código.',
+  homeLabel: REFERRAL_COPY.homeLabel,
+};
+
+export function referralCopyFor(language: NativeLanguage): ReferralCopy {
+  return language === 'es' ? REFERRAL_COPY_ES : REFERRAL_COPY;
+}
 
 function count(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
@@ -44,17 +65,4 @@ export function recruitedYtdFrom(summary: unknown): number | null {
 // Three groups of four, as the web Rewards card shows it.
 export function groupReferralCode(code: string): string {
   return code.match(/.{1,4}/g)?.join('-') ?? code;
-}
-
-// The live referral rule's terms (an administrator can change its points and
-// weekly cap), never fixed figures: null rule means referral points are off,
-// undefined means the rule could not be read.
-export function referralTermsText(rule: ReferralRule | null | undefined): string {
-  if (rule === undefined) return REFERRAL_COPY.bodyUnknown;
-  if (!rule || !(rule.points > 0)) {
-    return 'When someone you bring in accepts their invitation from an administrator, they can enter this code, and they count toward the workers you recruited. Referral points are off right now.';
-  }
-  return Number.isInteger(rule.weeklyCap) && (rule.weeklyCap as number) > 0
-    ? `${REFERRAL_COPY.bodyUnknown} You earn ${rule.points} points when they first check in at a meeting, up to ${rule.weeklyCap} a week.`
-    :`${REFERRAL_COPY.bodyUnknown} You earn ${rule.points} points when they first check in at a meeting.`;
 }

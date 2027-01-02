@@ -174,6 +174,9 @@ export type LearningDraftForm = Omit<LearningDraft, 'priority' | 'bullets' | 'to
   priority: string;
   revision: number | null;
   scope: LearningScope;
+  // The items on the list before a new draft was first sent (record 16114).
+  // They wait with the form and are never part of what is saved.
+  known?: readonly string[];
 };
 
 export function emptyLearningDraftForm(kind: LearningKind, locale: LearningLocale, scope: LearningScope): LearningDraftForm {
@@ -213,27 +216,6 @@ export function learningNextStoreKey(scope: LearningRotationScope): string {
 export function msUntilNextLocalDay(date: Date): number {
   const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 0, 0, 0, 0);
   return Math.max(1_000, next.getTime() - date.getTime());
-}
-
-// ---------------------------------------------------------------------------
-// Scheduling input. Native has no date-picker dependency, so a start or end is
-// typed as a device-local date and 24-hour time and parsed strictly.
-
-export function parseLearningLocalDateTime(date: string, time: string): Date | null {
-  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
-  const timeMatch = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
-  if (!dateMatch || !timeMatch) return null;
-  const year = Number(dateMatch[1]);
-  const month = Number(dateMatch[2]);
-  const day = Number(dateMatch[3]);
-  const hour = Number(timeMatch[1]);
-  const minute = Number(timeMatch[2]);
-  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59) return null;
-  const parsed = new Date(year, month - 1, day, hour, minute, 0, 0);
-  // Refuse roll-over dates such as February 31.
-  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day
-    || parsed.getHours() !== hour || parsed.getMinutes() !== minute) return null;
-  return parsed;
 }
 
 // ---------------------------------------------------------------------------

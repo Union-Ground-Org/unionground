@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// REQ-UG-LIST-ROW-DETAIL-TOGGLE-CHAPTER-AND-STEWARD-20261104 (#7043),
-// gate round 1 r1g2: the case screen keeps this card mounted when the route
+// REQ-UG-LIST-ROW-DETAIL-TOGGLE-CHAPTER-AND-STEWARD-20261104, #7043:
+// the case screen keeps this card mounted when the route
 // moves to another case, so every late answer must belong to the current key.
 const source = readFileSync(fileURLToPath(new URL('./CaseRowTopicCards.tsx', import.meta.url)), 'utf8');
 const hook = source.slice(source.indexOf('function useSetting'), source.indexOf('function SettingCard'));
@@ -40,15 +40,15 @@ describe('case-topic cards drop answers for an earlier issue', () => {
     expect(source).toContain('if (!value.canChange) return null;');
   });
 
-  it('keeps a refused save and a failed re-read apart (#7059 gate r2s1/r4s1)', () => {
+  it('keeps a refused save and a failed re-read apart (#7059)', () => {
     const change = hook.slice(hook.indexOf('async function change'));
     expect(change).toContain('const outcome = await saveThenReload(async () => {');
     expect(change).toContain('await save(writer, key, value);');
     expect(change).toContain("if (await checkBusinessContinuation(writer, current) !== 'current') throw new Error('Saved; refresh unavailable');");
-    expect(change).toContain("if (outcome.failure === 'save') setFailure('save');");
+    expect(change).toContain("if (!('setting' in outcome)) setFailure(outcome.failure);");
     expect(change).toContain('setSetting(outcome.setting);');
     expect(change).toContain('setFailure(outcome.failure);');
-    expect(source).toContain('{failure ? <Body>{SAVE_FAILURE_MESSAGES[failure]}</Body> : null}');
-    expect(source).toContain('note: caseTopicNote(value.chapterShown)');
+    expect(source).toContain('{failure ? <Notice>{t(SAVE_FAILURE_MESSAGES[failure])}</Notice> : null}');
+    expect(source).toContain('note: (language) => caseTopicNote(value.chapterShown, language)');
   });
 });

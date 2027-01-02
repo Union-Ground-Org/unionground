@@ -1,4 +1,5 @@
 import { isRequestTimeoutError } from "./outbox.js";
+import { isStepUpRequired } from "./sessionRestriction.js";
 
 // UB-EVT-05, finding 3: server refusals used to reach members as raw English.
 //
@@ -9,9 +10,8 @@ import { isRequestTimeoutError } from "./outbox.js";
 //
 // The database now stamps a stable machine token in the exception DETAIL field
 // (PostgREST hands it to supabase-js as `details`). This maps that token onto a
-// catalogue string. The English `error.message` stays as the fallback, so a
-// path that loses the detail field degrades to today's behaviour rather than to
-// nothing.
+// catalogue string. Refusals without a known token use a translated family
+// or the caller's catalogue fallback.
 //
 // The allowlist is deliberate and not a lookup on an arbitrary string: t() falls
 // back to the raw key when a key is missing, so an unrecognised token would
@@ -26,9 +26,11 @@ const TRANSLATED_TOKENS = new Set([
   "scan_event_cancelled",
   "event_cancelled",
   "event_has_attendance",
+  // delete_member_event waits until everybody has heard of the cancellation.
+  "event_people_being_told",
   // Event check-in refusals. One token for both windows (a door code or a
   // personal code outside 2 hours before to 4 hours after the start), and one
-  // for a wrong or locked-out code, which the owner ruled indistinguishable.
+  // for a wrong or locked-out code, which must not be told apart.
   "checkin_not_open",
   "checkin_code_invalid",
   // An event saved with no check-in code (a deadline or reminder) refuses
@@ -39,6 +41,11 @@ const TRANSLATED_TOKENS = new Set([
   // An event edit saved from a form opened before someone else's change (an
   // undo included) is refused rather than overwriting it.
   "event_changed",
+  // A case save from an older page, refused by the database or by the read before the save.
+  "case_settlement_changed",
+  "case_restriction_changed",
+  "case_coordinator_changed",
+  "case_deadline_changed",
   // submit_workload_log refuses a fourth log on the same Eastern day.
   "workload_daily_limit",
   // BUG-UG-STAFF-MESSAGES-TO-CHAPTER-STEWARD-UNDELIVERED-20261003: a
@@ -53,6 +60,7 @@ const TRANSLATED_TOKENS = new Set([
   "cross_chapter_peer_unavailable",
   "cross_chapter_recipients",
   "cross_chapter_contact_limit",
+  "cross_chapter_operation_mismatch",
   // Private-upload inspection outcomes. The client stamps these itself rather
   // than reading them off a database DETAIL, because the refusal is decided by
   // the inspection endpoint; the token shape is shared so one translation
@@ -62,13 +70,19 @@ const TRANSLATED_TOKENS = new Set([
   "private_file_rate_limited",
   "private_file_stale",
   "private_file_unavailable",
+  // A file staff open, before its entry in the access history.
+  "private_file_opening_refused",
+  "private_file_opening_unionless",
+  "private_file_opening_unrecorded",
   "private_file_unsupported_format",
   "casework_grant_reason_invalid",
   "casework_grantee_cannot_use_grant",
   "casework_grantee_outside_case_organization",
   "casework_restriction_self_lockout",
+  // restricting, lifting a restriction and granting access refuse a steward.
+  "casework_access_coordinator_only",
   // sign_member_form: another session saved the form after the signer
-  // reviewed it, so nothing was signed (r3s2).
+  // reviewed it, so nothing was signed.
   "form_changed_since_review",
   // save_form_draft: the form this editor saves was submitted or closed
   // elsewhere, so the change was not saved and no second draft was made (#8702).
@@ -79,6 +93,9 @@ const TRANSLATED_TOKENS = new Set([
   // save_form_draft: another session saved the draft after the answers this
   // save was based on, so nothing was written (#8719).
   "form_saved_elsewhere",
+  // A conversation a Steward opened from their own request takes no
+  // further message once that request is closed or handed on.
+  "steward_request_ended",
 ]);
 
 // BUG-UG-PAGES-FAIL-HARD-ON-MISSING-OR-SLOW-FUNCTION-20261003. A
@@ -95,14 +112,16 @@ export function isServiceBusyError(error) {
   return SERVICE_BUSY_CODES.has(String(error?.code ?? ""));
 }
 
-// `t` is the 2-arg component-level translator from LanguageContext.
-// `fallbackKey` is used only when the error carries no message at all.
-export function rpcErrorText(t, error, fallbackKey) {
-  const token = typeof error?.details === "string" ? error.details.trim() : "";
-  if (TRANSLATED_TOKENS.has(token)) return t(`rpcError.${token}`);
-  if (isRequestTimeoutError(error)) return t("error.requestTimedOut");
-  if (isServiceBusyError(error)) return t("error.serviceBusy");
-  return error?.message || (fallbackKey ? t(fallbackKey) : "");
+export function sharedDemoPracticeRefusalKey(error) {
+  return error?.code === "42501" && error?.hint === "shared-demo-practice-only"
+    ? "rpcError.sharedDemoPracticeOnly"
+    : null;
+}
+
+export function sharedDemoAccountRefusalKey(error) {
+  return error?.code === "42501" && error?.hint === "shared-demo-account"
+    ? "rpcError.sharedDemoAccountFrozen"
+    : null;
 }
 
 // SQLSTATE families a desk can explain without quoting the server. PostgREST
@@ -120,19 +139,11 @@ const REFUSAL_CODE_KEYS = Object.freeze({
   PT409: "rpcError.conflict", // the same refusal since 20261106220000 (HTTP 409, never retried)
 });
 
-// The key-returning sibling of rpcErrorText, for a surface that has catalogue
-// copy for every outcome it can reach.
-//
-// rpcErrorText falls back to `error.message`, which is right for the older
-// toast paths: without it they would go silent. A surface that can name every
-// failure wants the opposite contract, so this returns a KEY and `error.message`
-// is never one of the answers — the driver sentence cannot reach the DOM
-// through here at all, in any locale.
+// Return a catalogue key for the detail token, SQLSTATE family or surface
+// fallback. The driver's message is used only to identify a known refusal.
 export function rpcRefusalKey(error, fallbackKey) {
-  const token = typeof error?.details === "string" ? error.details.trim() : "";
-  if (TRANSLATED_TOKENS.has(token)) return `rpcError.${token}`;
-  if (isRequestTimeoutError(error)) return "error.requestTimedOut";
-  if (isServiceBusyError(error)) return "error.serviceBusy";
+  const key = rpcErrorKeyStrict(error);
+  if (key) return key;
   const code = error?.code == null ? "" : String(error.code);
   // SQLSTATE 42501 also covers an unfinished sign-in. MemberApiError may
   // prefix the server's exact message with the action label.
@@ -143,13 +154,18 @@ export function rpcRefusalKey(error, fallbackKey) {
   return Object.hasOwn(REFUSAL_CODE_KEYS, code) ? REFUSAL_CODE_KEYS[code] : fallbackKey;
 }
 
+// The person has to sign in, fully or again; what they may do is not in
+// question, so nothing on screen is out of date or out of reach.
+export function isSignInRefusal(error) {
+  return ["rpcError.authenticationRequired", "stepUp.notice"].includes(rpcRefusalKey(error, ""));
+}
+
 // BUG-UG-CASEWORK-PANELS-RAW-DRIVER-ERROR-TEXT-20260920. Some notice
 // surfaces must never show `error.message` at all: a refused write arrives
 // from PostgREST as raw English policy/constraint text ("new row violates
 // row-level security policy for table ..."), which is both untranslated and
-// an internal schema leak. Same token and timeout mapping as rpcErrorText,
-// but the fallback is caller-supplied translated catalogue copy, never the
-// raw message.
+// an internal schema leak. The fallback is translated catalogue copy supplied
+// by the caller.
 export function rpcErrorTextStrict(t, error, fallbackText) {
   const key = rpcErrorKeyStrict(error, null);
   return key ? t(key) : fallbackText ?? "";
@@ -157,8 +173,15 @@ export function rpcErrorTextStrict(t, error, fallbackText) {
 
 // Store a key without changing the strict surface's existing fallback mapping.
 export function rpcErrorKeyStrict(error, fallbackKey) {
+  const accountKey = sharedDemoAccountRefusalKey(error);
+  if (accountKey) return accountKey;
+  const practiceKey = sharedDemoPracticeRefusalKey(error);
+  if (practiceKey) return practiceKey;
   const token = typeof error?.details === "string" ? error.details.trim() : "";
   if (TRANSLATED_TOKENS.has(token)) return `rpcError.${token}`;
+  // A restricted PIN session: the password or a passkey fixes it, and neither
+  // "your role does not allow this" nor "that did not finish" says so.
+  if (error?.code === "42501" && isStepUpRequired(error)) return "stepUp.notice";
   if (isRequestTimeoutError(error)) return "error.requestTimedOut";
   if (isServiceBusyError(error)) return "error.serviceBusy";
   return fallbackKey ?? "";

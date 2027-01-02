@@ -23,21 +23,22 @@ function isoFromToday(days) {
 }
 
 function captionFromToday(days) {
-  return new Date(`${isoFromToday(days)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return new Date(`${isoFromToday(days)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 function caseRow(id, { status = "active", days = null, overdue = false } = {}) {
   const deadlineValue = days === null ? "" : isoFromToday(days);
-  return { id, reference: `GR-${id}`, title: `Case ${id}`, deadline: deadlineValue || "Not set", deadlineValue, type: "Discipline", articles: "Art. 12", step: "Step 1", status, overdue, updates: [] };
+  return { id, reference: `GR-${id}`, title: `Issue ${id}`, deadline: deadlineValue || "Not set", deadlineValue, type: "Discipline", articles: "Art. 12", step: "Step 1", status, overdue, updates: [] };
 }
 
 // One entry per rendered open-case card, in DOM order: the reference plus the
 // gold now-node's deadline line. Exact strings, exact order — the sample the
 // assertions compare against covers membership, ordering, and wording at once.
+// #12758 area 2: both looks show the Fern case cards.
 function dueLines(container) {
-  return [...container.querySelectorAll(".mcases-case")].map((card) => ({
-    ref: card.querySelector(".mcases-case__ref").textContent,
-    due: card.querySelector(".mcases-tl__due")?.textContent ?? null,
+  return [...container.querySelectorAll(".fern-case")].map((card) => ({
+    ref: card.querySelector(".fern-case__ref").textContent,
+    due: card.querySelector(".fern-case__deadline")?.textContent || null,
   }));
 }
 
@@ -56,7 +57,7 @@ describe("cases deadline honesty (wave 2b timeline)", () => {
     ]);
     // A deadline still ahead — today included — is never painted overdue.
     expect(container.textContent).not.toContain("Overdue");
-    expect(container.querySelector(".mcases-closed")).toBeNull();
+    expect(container.querySelector(".fern-cases__closed")).toBeNull();
   });
 
   it("separates past, future, resolved, and undated deadlines without inventing one", () => {
@@ -80,10 +81,10 @@ describe("cases deadline honesty (wave 2b timeline)", () => {
     ]);
     // The resolved case leaves the open queue for the Closed list — exactly
     // one row, Resolved chip, and NO deadline resurrected on it.
-    const closedRows = container.querySelectorAll(".mcases-closed__row");
+    const closedRows = container.querySelectorAll(".fern-cases__closed button");
     expect(closedRows).toHaveLength(1);
-    expect(closedRows[0].textContent).toContain("Case resolved-soon");
-    expect(closedRows[0].querySelector(".mcases-closed__chip").textContent).toBe("Resolved");
+    expect(closedRows[0].textContent).toContain("Issue resolved-soon");
+    expect(closedRows[0].querySelector("small").textContent).toContain("Resolved");
     expect(closedRows[0].textContent).not.toContain("Due");
   });
 
@@ -94,7 +95,7 @@ describe("cases deadline honesty (wave 2b timeline)", () => {
     expect(far.container.textContent).not.toContain("Overdue");
     // No cases at all: the computed empty state, not a fabricated queue.
     const empty = render(<CasesView data={{ member, cases: [] }} onCreateCase={() => {}} />);
-    expect(empty.container.querySelectorAll(".mcases-case")).toHaveLength(0);
+    expect(empty.container.querySelectorAll(".fern-case")).toHaveLength(0);
     expect(empty.container.querySelector(".mcases-empty")).not.toBeNull();
     expect(empty.container.textContent).toContain("No open issues — good.");
   });

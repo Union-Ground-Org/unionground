@@ -1,0 +1,11 @@
+{
+  "note": "#15813: the Advisor's counts for every chapter.",
+  "functions": {
+    "get_advisor_local_overview(p_chapter_id text)": {
+      "reason": "#15813: a chapter argument opens one chapter of the caller's own union. The probe passes the variant's chapter: the caller's own in the own variant, and the neighbour's in the neighbour variant, which is refused exactly like a missing one.",
+      "arguments": {
+        "p_chapter_id": "$chapterId"
+      }
+    }
+  }
+}

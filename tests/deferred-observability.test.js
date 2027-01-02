@@ -48,7 +48,9 @@ describe("the entry chunk", () => {
     expect(loader).toContain('import("./observability.js")');
     expect(loader).not.toMatch(/from "\.\/observability\.js"/);
     const app = readFileSync("src/App.jsx", "utf8");
-    expect(app).toMatch(/function ObservabilityStart\(\) \{\n {2}useEffect\(\(\) => \{ startObservability\(\); \}, \[\]\);/);
+    // #13140: the shell starts it at idle after the app-ready mark, or at the
+    // latest a fixed time after it commits.
+    expect(app).toMatch(/function ObservabilityStart\(\) \{\n {2}useEffect\(\(\) => \{[\s\S]*?void startObservability\(\);[\s\S]*?whenAppReadyAndIdle\(start\);[\s\S]*?window\.setTimeout\(start, OBSERVABILITY_START_LATEST_MS\);[\s\S]*?\}, \[\]\);/);
     // Rendered by the authenticated shell itself, not by a loading screen.
     expect(app.indexOf("<ObservabilityStart />")).toBeGreaterThan(app.indexOf('<a className="skip-link" href="#main-content">'));
     const main = readFileSync("src/main.jsx", "utf8");
@@ -66,6 +68,8 @@ describe("the deferred loader", () => {
     vi.clearAllMocks();
     idle = [];
     window.requestIdleCallback = vi.fn((callback) => { idle.push(callback); return idle.length; });
+    // #13140: an idle start waits for the first screen; these pages have one.
+    performance.mark("ug:app-ready");
     runtime = {
       initObservability: vi.fn(),
       syncObservabilityContext: vi.fn(),
@@ -84,6 +88,7 @@ describe("the deferred loader", () => {
   afterEach(() => {
     vi.doUnmock("../src/lib/observability.js");
     delete window.requestIdleCallback;
+    performance.clearMarks("ug:app-ready");
     window.localStorage.clear();
     vi.unstubAllEnvs();
   });
@@ -134,6 +139,115 @@ describe("the deferred loader", () => {
     const fresh = await loader();
     fresh.captureSanitizedDiagnostic({ kind: "boot_failed" });
     expect(idle).toHaveLength(1);
+  });
+
+  // #13140: never while the first screen loads.
+  it("waits for the app-ready mark before an idle start, and at most FIRST_SCREEN_LATEST_MS", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const observers = [];
+    const marks = [];
+    vi.stubGlobal("PerformanceObserver", class {
+      constructor(callback) { this.callback = callback; observers.push(this); }
+      observe() {}
+      disconnect() { this.disconnected = true; }
+    });
+    const getEntriesByName = vi.spyOn(performance, "getEntriesByName").mockImplementation((name) => marks.filter((mark) => mark.name === name));
+    try {
+      const observability = await loader();
+      observability.syncObservabilityContext({ userId: null, authPending: false, view: "home" });
+      expect(idle).toHaveLength(0);
+      marks.push({ name: "ug:app-ready" });
+      observers[0].callback({ getEntriesByName: (name) => marks.filter((mark) => mark.name === name) });
+      expect(idle).toHaveLength(1);
+      expect(observers[0].disconnected).toBe(true);
+
+      vi.resetModules();
+      idle = [];
+      marks.length = 0;
+      const fresh = await loader();
+      fresh.syncObservabilityContext({ userId: null, authPending: false, view: "home" });
+      expect(idle).toHaveLength(0);
+      vi.advanceTimersByTime(fresh.FIRST_SCREEN_LATEST_MS);
+      expect(idle).toHaveLength(1);
+    } finally {
+      getEntriesByName.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  // #15929: a test file can end, and its page go, before these timers fire.
+  // An error thrown then fails a file whose tests all passed.
+  it("does nothing when a timer fires after the page is gone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const page = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const getEntriesByName = vi.spyOn(performance, "getEntriesByName").mockReturnValue([]);
+    delete window.requestIdleCallback;
+    try {
+      const observability = await loader();
+      observability.syncObservabilityContext({ userId: null, authPending: false, view: "home" });
+      expect(vi.getTimerCount()).toBe(1);
+      delete globalThis.window;
+      expect(() => vi.advanceTimersByTime(observability.FIRST_SCREEN_LATEST_MS)).not.toThrow();
+      expect(vi.getTimerCount()).toBe(0);
+      Object.defineProperty(globalThis, "window", page);
+
+      // The idle start that follows an error, without requestIdleCallback.
+      vi.resetModules();
+      const fresh = await loader();
+      fresh.captureSanitizedDiagnostic({ kind: "boot_failed" });
+      expect(vi.getTimerCount()).toBe(1);
+      delete globalThis.window;
+      expect(() => vi.advanceTimersByTime(1)).not.toThrow();
+      Object.defineProperty(globalThis, "window", page);
+      vi.useRealTimers();
+      await new Promise((settled) => { setTimeout(settled, 20); });
+      expect(runtime.initObservability).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, "window", page);
+      getEntriesByName.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  // #13140 (#13488): a boot that hangs or dies before its first
+  // screen must not hold its error until the mark, or a tab closed meanwhile
+  // loses it. Errors start the load at idle; a public page still waits.
+  it("starts the load at idle for an early error before the app-ready mark, while a public page keeps waiting", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const observers = [];
+    vi.stubGlobal("PerformanceObserver", class {
+      constructor(callback) { this.callback = callback; observers.push(this); }
+      observe() {}
+      disconnect() { this.disconnected = true; }
+    });
+    const getEntriesByName = vi.spyOn(performance, "getEntriesByName").mockReturnValue([]);
+    try {
+      const observability = await loader();
+      observability.bootObservability();
+      observability.syncObservabilityContext({ userId: null, authPending: false, view: "home" });
+      expect(idle).toHaveLength(0);
+      const error = new Error("boot crash");
+      window.dispatchEvent(new ErrorEvent("error", { error }));
+      expect(idle).toHaveLength(1);
+      await idle[0]();
+      await vi.waitFor(() => expect(runtime.captureViewError).toHaveBeenCalledWith(error));
+      expect(runtime.initObservability).toHaveBeenCalledTimes(1);
+      // The page's own wait ends without a second load.
+      vi.advanceTimersByTime(observability.FIRST_SCREEN_LATEST_MS);
+      expect(idle).toHaveLength(1);
+
+      vi.resetModules();
+      idle = [];
+      const fresh = await loader();
+      fresh.captureSanitizedDiagnostic({ kind: "boot_failed" });
+      expect(idle).toHaveLength(1);
+      expect(runtime.initObservability).toHaveBeenCalledTimes(1);
+    } finally {
+      getEntriesByName.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("keeps at most the bound, dropping the oldest captures but never a context", async () => {

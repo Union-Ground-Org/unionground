@@ -168,3 +168,57 @@ describe("draft packet panel in a browser", () => {
     }
   }, 60_000);
 });
+
+// #12790 (U05-74, U05-78, U05-R2-33): the field notes index cut every title and
+// key line with an ellipsis and clipped the date mid-zone ("5:44 AM ED"). The
+// title takes two lines, the key line wraps, and the date stays whole.
+describe("field notes index rows in a browser", () => {
+  let browser;
+  beforeAll(async () => { browser = await chromium.launch({ headless: true }); }, BROWSER_HOOK_TIMEOUT);
+  afterAll(async () => { await browser?.close(); });
+
+  it("shows a long title on two lines and the latest note's whole date", async () => {
+    const view = render(
+      <TaskFieldNotesView
+        tasks={[{ id: "task-a", taskNumber: 204, title: "Sign-up table at County Garage – Depot Road for the overtime survey", status: "to_do", workstream: "Transportation and facilities organizing" }]}
+        comments={[{ ...comments[0], chapterId: "tv-transport-facilities", createdAt: "2026-11-20T10:44:00.000Z" }]}
+        commentsUnavailable={false}
+        commentsTruncated={false}
+        assignees={[{ id: "member-2", fullName: "Maria Santos" }]}
+        memberId="member-1"
+        chapterId="tv-transport-facilities"
+        doneVisible={false}
+        demo={false}
+        lang="en"
+        t={t}
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+        onAddComment={vi.fn()}
+      />,
+    );
+    const page = await browser.newPage({ viewport: { width: 1140, height: 900 }, reducedMotion: "reduce", colorScheme: "light" });
+    try {
+      await page.route("**/*", (route) => route.abort());
+      await page.setContent(`<div class="sg-app sg-app--desktop"><div class="tasks-screen tasks-screen--desktop-work" data-workspace-tasks>${view.container.innerHTML}</div></div>`);
+      await page.addStyleTag({ content: pageCss });
+      const measured = await page.evaluate(() => {
+        const button = document.querySelector(".tasks-field-notes__index button");
+        const lines = (node) => new Set([...(() => { const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects(); })()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
+        const title = button.querySelector("strong"), key = button.querySelector("small"), time = button.querySelector("time");
+        const b = button.getBoundingClientRect(), tm = time.getBoundingClientRect();
+        return {
+          titleLines: lines(title), titleCut: title.scrollHeight > title.clientHeight + 1,
+          keyCut: key.scrollWidth > key.clientWidth + 1,
+          timeText: time.textContent, timeLines: lines(time), timeInside: tm.right <= b.right + 0.5 && tm.left >= b.left - 0.5,
+        };
+      });
+      expect(measured.titleLines).toBeGreaterThan(1);
+      expect(measured.titleLines).toBeLessThanOrEqual(2);
+      expect(measured.titleCut).toBe(false);
+      expect(measured.keyCut).toBe(false);
+      expect(measured.timeText).toMatch(/[AP]M [A-Z]{2,5}$/u);
+      expect(measured.timeLines).toBe(1);
+      expect(measured.timeInside).toBe(true);
+    } finally { await page.close(); }
+  });
+});

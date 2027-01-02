@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { appDownloadUrl, getAppPageUrl } from "../../src/lib/appDownloads.js";
 import { authenticate, requestHostname, supabaseHeaders } from "./http.js";
+import { languageForCopy, usDateLocale } from "./languageCopy.js";
 import { requestNetworkBucket } from "./networkAddress.js";
 import { qrPng } from "./qrPng.js";
 import { emailedAuthLink } from "../../src/lib/emailedAuthLink.js";
@@ -108,7 +109,7 @@ const COPY = {
     founder: "Union Ground is inviting you to set up {organization} as its first administrator.",
     partner: "{chapter} asked Union Ground to invite you, so the two of you can work together here.",
     partnerOffer: "{chapter} also left a standing handshake offer for you: \"{offer}\". Once your organization is set up and verified on Union Ground, you can accept or decline it there. Nothing is accepted for you.",
-    body: "Union Ground is a workspace for your organization's messages, resources and chapter work. Accept this invitation to join {organization}. If you're new to Union Ground, accepting creates your account and we'll email your sign-in password separately. Then sign in on the website or phone app with your email address and password. {lifetime} If you did not expect this invitation, you can ignore this email.",
+    body: "Union Ground is a workspace for your organization's messages, resources and campaign work. Accept this invitation to join {organization}. If you're new to Union Ground, accepting creates your account and we'll email your sign-in password separately. Then sign in on the website or phone app with your email address and password. If you did not expect this invitation, you can ignore this email.",
     lifetime: "This private link expires in 15 minutes and works once.",
     rosterLifetime: "This private link expires in 7 days and works once.",
     organization: "your organization",
@@ -129,7 +130,7 @@ const COPY = {
     founder: "Union Ground te invita a configurar {organization} como su primera persona administradora.",
     partner: "{chapter} pidió a Union Ground que te invitara para que puedan trabajar juntos aquí.",
     partnerOffer: "{chapter} también dejó para ti una oferta de acuerdo permanente: \"{offer}\". Cuando tu organización esté configurada y verificada en Union Ground, podrás aceptarla o rechazarla allí. Nada se acepta en tu nombre.",
-    body: "Union Ground es un espacio para los mensajes, los recursos y el trabajo de los capítulos de tu organización. Acepta esta invitación para unirte a {organization}. Si es tu primera vez en Union Ground, al aceptar se crea tu cuenta y te enviaremos tu contraseña de acceso en otro correo. Después, entra en el sitio web o en la app con tu correo y contraseña. {lifetime} Si no esperabas esta invitación, puedes ignorar este correo.",
+    body: "Union Ground es un espacio para los mensajes, los recursos y el trabajo de las campañas de tu organización. Acepta esta invitación para unirte a {organization}. Si es tu primera vez en Union Ground, al aceptar se crea tu cuenta y te enviaremos tu contraseña de acceso en otro correo. Después, entra en el sitio web o en la app con tu correo y contraseña. Si no esperabas esta invitación, puedes ignorar este correo.",
     lifetime: "Este enlace privado vence en 15 minutos y funciona una sola vez.",
     rosterLifetime: "Este enlace privado vence en 7 días y funciona una sola vez.",
     organization: "tu organización",
@@ -169,7 +170,7 @@ const PASSWORD_COPY = {
 // 1:30:50 AM EDT comes before 1:30:10 AM EST, so the Eastern clock alone
 // cannot order two emails, while "YYYY-MM-DD hh:mm:ss.sss UTC" always can.
 function passwordSentAt(lang, sentAt) {
-  const eastern = sentAt.toLocaleString(lang === "es" ? "es-US" : "en-US", {
+  const eastern = sentAt.toLocaleString(usDateLocale(lang), {
     timeZone: "America/New_York", year: "numeric", month: "long", day: "numeric",
     hour: "numeric", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
     timeZoneName: "short",
@@ -217,27 +218,34 @@ function escapeHtml(value) {
 function appLinks(lang, appOrigin) {
   const copy = brandText(APPS_COPY[lang]);
   const origin = new URL(appOrigin);
+  const demo = origin.origin === SAMPLE_INVITATION_ORIGIN;
   return [
-    { label: copy.website, href: origin.toString(), text: origin.host },
+    { label: copy.website, href: origin.toString(), text: demo ? null : origin.host },
     ...["ios", "android"].flatMap((platform) => {
       const href = appDownloadUrl(platform);
       return href ? [{ label: copy[platform], href, text: new URL(href).host }] : [];
     }),
-    { label: copy.phone, href: getAppPageUrl(origin), text: `${origin.host}/get-app` },
+    { label: copy.phone, href: getAppPageUrl(origin), text: demo ? null : `${origin.host}/get-app` },
   ];
 }
 
 function appsText(lang, kind, appOrigin) {
   if (!appOrigin) return "";
   const copy = brandText(APPS_COPY[lang]);
-  const lines = appLinks(lang, appOrigin).map((link) => `${link.label}: ${link.href}`);
+  // Plain text cannot mask a URL behind a label. Keep the app-store links
+  // and the invitation action, without repeating the demo address in the footer.
+  const lines = appLinks(lang, appOrigin).filter(({ text }) => text !== null)
+    .map(({ label, href }) => `${label}: ${href}`);
   return `\n\n${copy.heading}\n${copy[kind]}\n\n${lines.join("\n")}`;
 }
 
 function appsHtml(lang, kind, appOrigin) {
   if (!appOrigin) return "";
   const copy = brandText(APPS_COPY[lang]);
-  const links = appLinks(lang, appOrigin).map((link) => `<p style="margin:0 0 6px;font-size:14px;line-height:1.5;color:#3d4a44">${escapeHtml(link.label)}: <a href="${escapeHtml(link.href)}" rel="noreferrer" style="color:#0e4034;font-weight:700">${escapeHtml(link.text)}</a></p>`).join("");
+  const links = appLinks(lang, appOrigin).map(({ label, href, text }) => {
+    const prefix = text === null ? "" : `${escapeHtml(label)}: `;
+    return `<p style="margin:0 0 6px;font-size:14px;line-height:1.5;color:#3d4a44">${prefix}<a href="${escapeHtml(href)}" rel="noreferrer" style="color:#0e4034;font-weight:700">${escapeHtml(text ?? label)}</a></p>`;
+  }).join("");
   // QR artwork is pure black on white (see CheckinQrCode.jsx); the text keeps
   // the template's checked dark-on-white pairs.
   return `<tr><td style="padding:0 32px 32px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #d1d1d1"><tr><td width="${APP_QR_SIZE}" valign="top" style="padding:22px 18px 0 0"><img src="cid:${APP_QR_CONTENT_ID}" width="${APP_QR_SIZE}" height="${APP_QR_SIZE}" alt="${escapeHtml(copy.qrAlt)}" style="display:block;border:0;background:#ffffff"></td><td valign="top" style="padding-top:22px"><h2 style="margin:0 0 8px;font-size:18px;line-height:1.3;color:#14201c">${escapeHtml(copy.heading)}</h2><p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:#3d4a44">${escapeHtml(`${copy[kind]} ${copy.scan}`)}</p>${links}</td></tr></table></td></tr>`;
@@ -297,7 +305,7 @@ async function invitationOrganizationName({ supabaseUrl, serviceKey, organizatio
 }
 
 export function invitationEmail(locale, link, appOrigin, names = {}) {
-  const lang = locale === "es" ? "es" : "en";
+  const lang = languageForCopy(COPY, locale);
   const localized = brandText(COPY[lang]);
   const organization = invitationName(names.organization, { allowAt: true }) || localized.organization;
   const named = invitationName(names.inviter);
@@ -308,8 +316,8 @@ export function invitationEmail(locale, link, appOrigin, names = {}) {
   // A roster-import invitation's link lasts 7 days (UX-UG-ROSTER-IMPORT-TAKES-DAYS-20261018);
   // every other invitation's lasts 15 minutes.
   const lifetime = names.rosterLink === true ? localized.rosterLifetime : localized.lifetime;
-  const fill = (value) => value.replace(/\{organization\}|\{inviter\}|\{lifetime\}/g,
-    (slot) => slot === "{organization}" ? organization : slot === "{lifetime}" ? lifetime : inviter);
+  const fill = (value) => value.replace(/\{organization\}|\{inviter\}/g,
+    (slot) => slot === "{organization}" ? organization : inviter);
   const source = ["scim", "founder", "member"].includes(names.source) ? names.source : "administrator";
   // A founder invitation a chapter asked for (REQ-UNIONGROUND-INVITE-AND-
   // STANDING-HANDSHAKE-FOR-PARTNERS-NOT-YET-ON-PLATFORM-20261031) names that
@@ -325,12 +333,13 @@ export function invitationEmail(locale, link, appOrigin, names = {}) {
   const safeLink = escapeHtml(link);
   return {
     subject: copy.subject,
-    text: `${copy.heading}\n\n${copy.body}\n\n${copy.action}: ${link}${appsText(lang, "invite", appOrigin)}`,
+    // #15826: how long the link works stands beside it, not inside the paragraph.
+    text: `${copy.heading}\n\n${copy.body}\n\n${copy.action}: ${link}\n${lifetime}${appsText(lang, "invite", appOrigin)}`,
     // Email clients do not reliably support app CSS variables, so this small
     // transactional template uses the same audited raw token values as the
     // existing mail renderer. Text is dark-on-white and the CTA is
     // #241a08-on-#efa738 (the repository's checked ink-on-gold pair).
-    html: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f2f2f2;color:#14201c;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #d1d1d1;border-radius:16px"><tr><td style="padding:32px"><p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.08em;color:#4b5851">${escapeHtml(brandText("UNION GROUND"))}</p><h1 style="margin:0 0 14px;font-size:24px;line-height:1.25;color:#14201c">${escapeHtml(copy.heading)}</h1><p style="margin:0 0 22px;font-size:16px;line-height:1.55;color:#3d4a44">${escapeHtml(copy.body)}</p><a href="${safeLink}" rel="noreferrer" style="display:inline-block;min-height:20px;padding:14px 24px;border-radius:10px;background:#efa738;color:#241a08;font-weight:700;text-decoration:none">${escapeHtml(copy.action)}</a></td></tr>${appsHtml(lang, "invite", appOrigin)}</table></td></tr></table></body></html>`,
+    html: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f2f2f2;color:#14201c;font-family:Arial,Helvetica,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #d1d1d1;border-radius:16px"><tr><td style="padding:32px"><p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.08em;color:#4b5851">${escapeHtml(brandText("UNION GROUND"))}</p><h1 style="margin:0 0 14px;font-size:24px;line-height:1.25;color:#14201c">${escapeHtml(copy.heading)}</h1><p style="margin:0 0 22px;font-size:16px;line-height:1.55;color:#3d4a44">${escapeHtml(copy.body)}</p><a href="${safeLink}" rel="noreferrer" style="display:inline-block;min-height:20px;padding:14px 24px;border-radius:10px;background:#efa738;color:#241a08;font-weight:700;text-decoration:none">${escapeHtml(copy.action)}</a><p style="margin:14px 0 0;font-size:16px;line-height:1.55;font-weight:700;color:#14201c">${escapeHtml(lifetime)}</p></td></tr>${appsHtml(lang, "invite", appOrigin)}</table></td></tr></table></body></html>`,
   };
 }
 
@@ -361,7 +370,7 @@ export function generateMemberPassword() {
 // `reissuedAt` (a Date) marks an administrator reissue: the email then says it
 // replaces every earlier temporary password and when it was sent.
 export function signInPasswordEmail(locale, password, appOrigin, { reissuedAt = null } = {}) {
-  const lang = locale === "es" ? "es" : "en";
+  const lang = languageForCopy(PASSWORD_COPY, locale);
   const copy = brandText(PASSWORD_COPY[lang]);
   const replaces = reissuedAt ? copy.replaces.replace("{time}", passwordSentAt(lang, reissuedAt)) : "";
   return {

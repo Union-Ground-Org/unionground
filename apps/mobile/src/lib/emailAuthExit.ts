@@ -1,6 +1,6 @@
 // Leaving the secure email screen for sign-in
-// (UX-UG-NATIVE-LINK-FAILURE-ASK-ADMINISTRATOR-20261018, gate rounds
-// on #5036). A signed-in member who opened a link must be signed out first,
+// (UX-UG-NATIVE-LINK-FAILURE-ASK-ADMINISTRATOR-20261018, #5036).
+// A signed-in member who opened a link must be signed out first,
 // and signOut() can return without signing out (a refused teardown, a boot
 // still in progress). So the navigation never follows the promise: it
 // follows the committed app mode. The exit is remembered; while the app is

@@ -1,0 +1,292 @@
+.sg-app[data-fern-layout] .fern-operations-tool {
+  --fern-operations-gap: clamp(12px, 2vw, 24px);
+  min-inline-size: 0;
+  color: var(--sg-light-ink);
+  overflow-wrap: anywhere;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] > .automation-pages {
+  display: grid;
+  gap: var(--fern-operations-gap);
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  margin-inline: auto;
+  padding: var(--fern-operations-gap);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* The Admin page hero is the one title on
+   Organization audit and Job health; their cards keep the card head. */
+.sg-app[data-fern-layout] :is(
+  .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__masthead,
+  .fern-operations-tool[data-mi1-surface="integrations"] > .phead
+) {
+  position: relative;
+  inset-block-start: auto;
+  margin-block: 0;
+  padding: clamp(16px, 3vw, 30px);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  /* The one flat the workspace layout hero, as on every other page. */
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] :is(
+  .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__masthead h1,
+  .fern-operations-tool[data-mi1-surface="integrations"] > .phead .phead__title
+) {
+  margin: 0;
+  color: var(--sg-light-on-primary);
+  font: 800 clamp(24px, 3vw, 40px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.04em);
+}
+
+.sg-app[data-fern-layout] :is(
+  .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__masthead p,
+  .fern-operations-tool[data-mi1-surface="integrations"] > .phead .phead__sub
+) {
+  max-width: 72ch;
+  margin-block-start: 4px;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="integrations"] {
+  display: grid;
+  gap: var(--fern-operations-gap);
+  box-sizing: border-box;
+  width: min(100%, var(--ug-wrap));
+  margin-inline: auto;
+  padding: var(--fern-operations-gap);
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__nav, .fern-operations-tool[data-mi1-surface="integrations"] .workspace-subpages) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 0 var(--fern-operations-gap);
+  padding: 8px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__nav {
+  margin-block-end: 0;
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__nav, .fern-operations-tool[data-mi1-surface="integrations"] .workspace-subpages) > a {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--sg-corner-control);
+  color: var(--sg-light-ink-2);
+  font-size: 14px;
+  text-decoration: none;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__nav, .fern-operations-tool[data-mi1-surface="integrations"] .workspace-subpages) > a:is(:hover, [aria-current="page"]) {
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__nav, .fern-operations-tool[data-mi1-surface="integrations"] .workspace-subpages) > a[aria-current="page"] {
+  border-color: var(--sg-light-brand);
+  font-weight: 800;
+}
+
+.sg-app[data-fern-layout] :is(
+  .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__body,
+  .fern-operations-tool[data-mi1-surface="integrations"] .xus-card,
+  .fern-operations-tool[data-mi1-surface="operations-health"] .xus-card
+) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__body {
+  padding: var(--fern-operations-gap);
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] :is(.automation-pages__summary, .automation-pages__setup) {
+  background: var(--sg-light-fill);
+  color: var(--sg-light-ink);
+}
+
+/* The cards of a row are one height, and each card's last item
+   (its action row) sits at the card's foot, so the buttons of a row line up
+   whatever the title and description lengths. */
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: stretch;
+  gap: 12px;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__list > li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-card-2);
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__list > li > :last-child {
+  margin-top: auto;
+}
+
+/* A result count is plain muted text beside the filters, not
+   a tinted pill that reads as a button. The run-count summary keeps its panel. */
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .fern-automation-match-count {
+  margin-block: 0;
+  color: var(--sg-light-ink-2);
+  font-weight: 600;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .fern-automation-run-counts {
+  width: fit-content;
+  margin-block: 0;
+  padding: 10px 12px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+  font-weight: 700;
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="integrations"], .fern-operations-tool[data-mi1-surface="operations-health"]) :is(.xus-cardhead, .xus-cardbody) {
+  min-width: 0;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool :is(.xus-btn, input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, summary) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool :is(.xus-note--error, .automation-pages__error, .automation-pages__source-unavailable) {
+  color: var(--sg-light-danger);
+}
+
+/* The workspace layout eyebrows are sentence case in every language
+   (this was Spanish only), so "Shared staff workspace" matches the hero's. */
+.sg-app[data-fern-layout] .fern-operations-tool :is(.automation-discover__eyebrow, .xus-eyebrow) {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="integrations"], .fern-operations-tool[data-mi1-surface="operations-health"]) .fern-operations-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="operations-health"] .fern-operations-figures {
+  margin: var(--fern-operations-gap);
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="integrations"], .fern-operations-tool[data-mi1-surface="operations-health"]) .fern-operations-figures > div {
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-deep);
+}
+
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="operations-health"] .fern-operations-figures > [data-tone="danger"] {
+  background: var(--sg-light-danger-soft);
+  color: var(--sg-light-danger);
+}
+/* The other job health figures take their status tone. */
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="operations-health"] .fern-operations-figures > [data-tone="ok"] {
+  background: var(--sg-light-brand-tint-2);
+  color: var(--sg-light-brand-text);
+}
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="operations-health"] .fern-operations-figures > [data-tone="due"] {
+  background: var(--sg-light-due-soft);
+  color: var(--sg-light-due);
+}
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="operations-health"] .fern-operations-figures > [data-tone="info"] {
+  background: var(--sg-light-info-soft);
+  color: var(--sg-light-info);
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="integrations"], .fern-operations-tool[data-mi1-surface="operations-health"]) .fern-operations-figures dt {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="integrations"], .fern-operations-tool[data-mi1-surface="operations-health"]) .fern-operations-figures dd {
+  margin: 4px 0 0;
+  font: 800 clamp(24px, 3vw, 36px)/1.15 var(--sg-font-family-display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The Integrations counters
+   ("In use", "Not in use") are counts, not statuses, so they take the staff
+   desks' shared figure tile (src/components/staffDesk/staffDeskFigures.css,
+   .ug-desk-tile) instead of a flat mint slab. Operations health keeps its
+   status tones above. */
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="integrations"] .fern-operations-figures > div {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--card-foreground);
+}
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="integrations"] .fern-operations-figures dt {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="integrations"] .fern-operations-figures dd {
+  font-size: 1.75rem;
+  font-weight: 750;
+}
+
+@media (max-width: 600px) {
+  .sg-app[data-fern-layout] :is(.fern-operations-tool[data-mi1-surface="integrations"], .fern-operations-tool[data-mi1-surface="operations-health"]) :is(.xus-btnrow, .xus-inline, .xus-arow, .xus-erow) {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .sg-app[data-fern-layout] .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app[data-fern-layout] :is(
+    .fern-operations-tool[data-mi1-surface="automation-control-room"] .automation-pages__masthead,
+    .fern-operations-tool[data-mi1-surface="integrations"] > .phead
+  ) {
+    animation: sg-rise var(--sg-motion-duration-slow) var(--sg-motion-ease-emphasized) backwards;
+  }
+}
+
+/* In every look a job's action buttons sit a set gap
+   under its last-run time instead of touching it. */
+#admin-job-health .xus-atime + .xus-inline,
+#admin-job-health .xus-arow > .xus-inline { margin-top: var(--sg-space-s8); }

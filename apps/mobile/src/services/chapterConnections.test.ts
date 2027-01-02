@@ -56,7 +56,7 @@ describe('native campaign connection backend contract', () => {
 
   it('allows only known aggregate issue topics into native rendering', () => {
     const result = normalizeConnectionWorkspace({ ...workspace(), analysis: { latest: { topics: [
-      { key: 'staffing' }, { key: 'Private grievance narrative' }, { key: '<unsafe>' }, { key: 7 }, { key: 'pay' },
+      { key: 'staffing' }, { key: 'Private issue narrative' }, { key: '<unsafe>' }, { key: 7 }, { key: 'pay' },
     ] } } });
     expect(result.analysis.latest?.topics).toEqual([{ key: 'staffing' }, { key: 'pay' }]);
   });

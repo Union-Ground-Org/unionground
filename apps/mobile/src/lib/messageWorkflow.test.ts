@@ -5,13 +5,13 @@ import { describe, expect, it } from 'vitest';
 import type { MemberConversation } from '../models/member';
 import type { MessageInboxItem } from './messageInbox';
 import {
+  buildMessageSections,
   findNativeStewardConversation,
+  messageLayoutDefault,
+  messageLayoutKeys,
+  messagesHomeCopy,
   nativeStewardContactRoute,
-  groupNativeMessageItems,
-  messageWorkflowCopy,
-  messageWorkflowDefault,
-  messageWorkflowKeys,
-  normalizeMessageWorkflow,
+  normalizeMessageLayout,
 } from './messageWorkflow';
 import { messageInboxCopy } from './messageInboxCopy';
 
@@ -25,32 +25,86 @@ function conversation(id: string, title: string, counterpartRole?: 'steward', st
   return { id, counterpartRole, stewardUserId, title, initials: 'CS', createdAt: '', updatedAt: '', unreadCount: 0, latestMessage: null };
 }
 
-describe('native messaging workflow model', () => {
-  it('words the layout picker as product copy, like the web picker', () => {
-    const en = messageWorkflowCopy.en;
-    expect(en.conLabel).toBe('Keep in mind');
-    const english = JSON.stringify(en, (_key, value: unknown) => (typeof value === 'function' ? undefined : value));
-    expect(english).not.toMatch(/tradeoff/i);
-    expect(english).not.toMatch(/mental model/i);
+// REQ-UNIONGROUND-MESSAGES-HOME-SECTIONS-WITH-NEWEST-FIRST-SWITCH-20261209 (#13571).
+describe('Messages home in sections, with Newest first as the other layout', () => {
+  const mentioned: MessageInboxItem = { key: 'channel-m', id: 'm', kind: 'channel', title: '# stewards', meta: '', preview: '', initials: null, unread: 1, timestamp: 4, fallbackTime: '' };
+  const steward: MessageInboxItem = { key: 'direct-s', id: 's', kind: 'direct', title: 'Dana R.', meta: '', preview: '', initials: 'DR', unread: 0, timestamp: 0, fallbackTime: '' };
+
+  it('offers two layouts and reads any stored workflow from before, or nothing, as Sections', () => {
+    expect(messageLayoutKeys).toEqual(['sections', 'newest']);
+    expect(messageLayoutDefault).toBe('sections');
+    for (const stored of [null, undefined, '', 'people-spaces-work', 'attention', 'workstreams', 'unknown']) {
+      expect(normalizeMessageLayout(stored)).toBe('sections');
+    }
+    expect(normalizeMessageLayout('newest')).toBe('newest');
   });
 
-  it('exposes workflow choices as selected radio options', () => {
-    const picker = readFileSync(fileURLToPath(new URL('../components/MessageWorkflowPicker.tsx', import.meta.url)), 'utf8');
-    expect(picker).toContain('accessibilityRole="radio"');
-    expect(picker).toContain('accessibilityState={{ selected }}');
-    expect(picker).not.toContain('accessibilityState={{ checked: selected }}');
+  it('puts each conversation in exactly one section, in the order Unread, Mentions, Direct messages, Channels', () => {
+    const sections = buildMessageSections([...items, mentioned], { mentionedAt: new Map([['m', ['2026-12-09T20:00:00Z']]]), stewardConversationID: null });
+    expect(sections.map((section) => section.key)).toEqual(['unread', 'mentions', 'direct', 'channels']);
+    expect(sections.map((section) => section.items.map((item) => item.key))).toEqual([['direct-unread'], ['channel-m'], ['direct-read'], ['channel']]);
+    const placed = sections.flatMap((section) => section.items.map((item) => item.key));
+    expect(new Set(placed).size).toBe(placed.length);
   });
 
-  it('uses workflow 2 whenever the stored value is absent or invalid', () => {
-    expect(normalizeMessageWorkflow(null)).toBe(messageWorkflowDefault);
-    expect(normalizeMessageWorkflow('unknown')).toBe(messageWorkflowDefault);
-    expect(messageWorkflowDefault).toBe('people-spaces-work');
+  it('leaves out a section with nothing in it, and guesses no mentions while they are unknown', () => {
+    const sections = buildMessageSections([...items, mentioned], { mentionedAt: null, stewardConversationID: null });
+    expect(sections.map((section) => section.key)).toEqual(['unread', 'direct', 'channels']);
+    expect(sections[0]!.items.map((item) => item.key)).toEqual(['direct-unread', 'channel-m']);
+    expect(buildMessageSections([], { mentionedAt: new Map(), stewardConversationID: null })).toEqual([]);
   });
 
-  it.each(messageWorkflowKeys)('keeps every authorized item exactly once in %s', (workflow) => {
-    const grouped = groupNativeMessageItems(items, workflow).flatMap((group) => group.items.map((item) => item.key));
-    expect(grouped).toHaveLength(items.length);
-    expect(new Set(grouped)).toEqual(new Set(items.map((item) => item.key)));
+  // Mentions holds only channels with an unread mention;
+  // a mentioned channel that has been read returns to Channels.
+  it('keeps only channels with an unread mention under Mentions', () => {
+    const readMention: MessageInboxItem = { ...mentioned, key: 'channel-read-m', id: 'read-m', unread: 0 };
+    const sections = buildMessageSections([mentioned, readMention], { mentionedAt: new Map([['m', ['2026-12-09T20:00:00Z']], ['read-m', ['2026-12-09T20:00:00Z']]]), stewardConversationID: null });
+    expect(sections.map((section) => [section.key, section.items.map((item) => item.key)])).toEqual([
+      ['mentions', ['channel-m']],
+      ['channels', ['channel-read-m']],
+    ]);
+  });
+
+  // #13639 (#13604): a mention the person has read
+  // does not bring the channel back into Mentions when a newer post that does
+  // not mention them arrives; a mention newer than the read marker does.
+  it('counts only mentions newer than the channel\'s read marker', () => {
+    const readSince: MessageInboxItem = { ...mentioned, key: 'channel-old', id: 'old', readCursor: '2026-12-09T21:00:00Z' };
+    const newMention: MessageInboxItem = { ...mentioned, key: 'channel-new', id: 'new', readCursor: '2026-12-09T21:00:00Z' };
+    const sections = buildMessageSections([readSince, newMention], {
+      mentionedAt: new Map([['old', ['2026-12-09T20:00:00Z']], ['new', ['2026-12-09T20:00:00Z', '2026-12-09T22:00:00Z']]]),
+      stewardConversationID: null,
+    });
+    expect(sections.map((section) => [section.key, section.items.map((item) => item.key)])).toEqual([
+      ['unread', ['channel-old']],
+      ['mentions', ['channel-new']],
+    ]);
+  });
+
+  it('puts the person\'s committee member first among the direct messages', () => {
+    const sections = buildMessageSections([...items, steward], { mentionedAt: new Map(), stewardConversationID: 's' });
+    expect(sections.find((section) => section.key === 'direct')!.items.map((item) => item.key)).toEqual(['direct-s', 'direct-read']);
+  });
+
+  it('names the layouts and sections in English and Spanish', () => {
+    expect(messagesHomeCopy.en.layouts).toEqual({ sections: 'Sections', newest: 'Newest first' });
+    expect(messagesHomeCopy.es.layouts).toEqual({ sections: 'Secciones', newest: 'Lo más reciente primero' });
+    expect(messagesHomeCopy.en.sections).toEqual({ unread: 'Unread', mentions: 'Mentions', direct: 'Direct messages', channels: 'Channels' });
+    expect(messagesHomeCopy.es.sections).toEqual({ unread: 'Sin leer', mentions: 'Menciones', direct: 'Mensajes directos', channels: 'Canales' });
+  });
+
+  it('retires the three workflows, their first-visit sheet and the Account setting (W12)', () => {
+    const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+    const messages = read('../../app/messages.tsx');
+    const account = read('../../app/(tabs)/account.tsx');
+    for (const source of [messages, account]) {
+      expect(source).not.toMatch(/MessageWorkflowPicker|To-do inbox|Workstream Threads|workflowOnboarded/);
+    }
+    // Nothing a person could do is lost: Write to an officer, Reminders, the staff briefing and task discussions stay.
+    expect(messages).toContain("router.push('/officer-contact' as never)");
+    expect(messages).toContain("router.push('/reminders' as never)");
+    expect(messages).toContain('homeCopy.briefing.title');
+    expect(messages).toContain('<TaskDiscussionsSection');
   });
 
   it('targets the committee member thread instead of the first unrelated thread', () => {
@@ -62,7 +116,7 @@ describe('native messaging workflow model', () => {
     expect(findNativeStewardConversation([selected, conversation('general', 'Campaign committee member', 'steward')])?.id).toBe('general');
     expect(findNativeStewardConversation([selected])).toBeNull();
     const union = readFileSync(fileURLToPath(new URL('../../app/(tabs)/campaign.tsx', import.meta.url)), 'utf8');
-    expect(union).toContain('findNativeStewardConversation(dashboard?.conversations ?? [])');
+    expect(union).toContain('findNativeStewardConversation(dashboard?.conversations ?? [], null, stewardUnions.opens)');
     expect(union).not.toContain('conversations[0]');
   });
 });
@@ -104,9 +158,9 @@ describe('selected-steward contact routing', () => {
 // copy may not speak in access-control or data-pipeline terms.
 describe('Messages and My campaign read like a product to a first-time viewer', () => {
   const jargon = /authoriz|metadata|presentation only|reserved ingest/i;
-  it('keeps that jargon out of the English workflow and inbox copy a viewer reads', () => {
-    const { onboardingBody, settingsBody, briefing } = messageWorkflowCopy.en;
-    for (const text of [onboardingBody, settingsBody, briefing.body, briefing.changedValue(1), briefing.changedValue(3),
+  it('keeps that jargon out of the English Messages and inbox copy a viewer reads', () => {
+    const { briefing } = messagesHomeCopy.en;
+    for (const text of [briefing.body, briefing.changedValue(1), briefing.changedValue(3),
       messageInboxCopy.en.composerBody, messageInboxCopy.en.authorizedMessages]) {
       expect(text).not.toMatch(jargon);
     }

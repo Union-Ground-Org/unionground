@@ -2,3 +2,16 @@
 .sg-chip--good,.sg-chip--done{background:var(--green-soft);color:var(--green)}
 .sg-chip--bad,.sg-chip--late{background:var(--sg-color-danger-soft);color:var(--destructive)}
 .sg-chip--tag{background:var(--secondary);color:var(--secondary-foreground)}
+/* The four status tones, a word on its soft colour,
+   from each theme's own status tokens. Ok takes the stronger brand tint:
+   in the workspace layout the plain tint (and --green-soft on some pages) is the same grey
+   as a neutral chip. Contrast in Union green and the workspace layout: ok 8.5 and 6.4:1,
+   due 5.1 and 6.8:1, danger 6.8 and 6.8:1, info 5.5 and 5.6:1. Two classes,
+   so the civic sheet's .civic-chip (the Chip carries that class too, and
+   that sheet loads once a civic page has been opened) never repaints them. */
+.sg-chip.sg-chip--ok{background:var(--sg-light-brand-tint-2);color:var(--sg-light-brand-text)}
+.sg-chip.sg-chip--due{background:var(--sg-light-due-soft);color:var(--sg-light-due)}
+.sg-chip.sg-chip--danger{background:var(--sg-light-danger-soft);color:var(--sg-light-danger)}
+.sg-chip.sg-chip--info{background:var(--sg-light-info-soft);color:var(--sg-light-info)}
+/* The dense row size, the same metrics as the workspace row chips. */
+.sg-chip.sg-chip--compact{min-height:0;padding:4px 10px;font-family:var(--display);font-size:11px;font-weight:800;letter-spacing:.04em;white-space:nowrap}

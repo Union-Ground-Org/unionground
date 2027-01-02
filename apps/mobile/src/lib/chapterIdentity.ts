@@ -1,5 +1,4 @@
-// REQ-UNION-BASE-MULTI-CHAPTER-MEMBERSHIP-20260818, finding F3 (lanes ANDROID6
-// and IPHONE7, 2026-09-26): the authenticated Home rendered no chapter rail.
+// The authenticated Home rendered no chapter rail.
 // ChapterRail already implements the live branch (every active membership,
 // search over name and region, pinned first, current/switch labels, the calm
 // single-chapter note), but only PrototypeHome mounted it, so on SAMPLE the
@@ -30,7 +29,7 @@ const OPEN_RAIL_HINT = 'Opens the campaign rail';
 // was never in a chapter has nothing to "restore", and SCIM and founder
 // invitations have no human inviter to name, so the organization's
 // administrator is the contact. Home and the rail share this one sentence.
-export const NO_CHAPTER_SUBTITLE = 'You\u2019re not in a campaign yet. Your campaign administrator can add you to one.';
+export const NO_CHAPTER_SUBTITLE = 'You\u2019re not in a campaign yet. Your campaign Admin can add you to one.';
 
 export function chapterIdentityPresentation(
   memberships: readonly ChapterIdentitySource[],
@@ -44,7 +43,7 @@ export function chapterIdentityPresentation(
   if (memberships.length === 0) {
     return {
       title: spanish ? 'Sin membresía activa en una campaña' : 'No active campaign membership',
-      subtitle: spanish ? 'Aún no perteneces a una campaña. El administrador de tu organización puede agregarte a uno.' : NO_CHAPTER_SUBTITLE,
+      subtitle: spanish ? 'Aún no perteneces a una campaña. Quien sea Administrador/a de tu organización puede agregarte a una.' : NO_CHAPTER_SUBTITLE,
       accessibilityLabel: spanish ? 'Campaña, sin membresía activa' : 'Campaign, no active membership',
       accessibilityHint: hint,
     };
@@ -61,12 +60,12 @@ export function chapterIdentityPresentation(
       accessibilityHint: hint,
     };
   }
-  const count = spanish ? `${memberships.length} campañas autorizados` : `${memberships.length} authorized campaigns`;
+  const count = spanish ? `${memberships.length} campañas autorizadas` : `${memberships.length} authorized campaigns`;
   if (!current) {
     return {
       title: spanish ? 'Elige una campaña' : 'Choose a campaign',
       subtitle: count,
-      accessibilityLabel: spanish ? `Campaña, ninguno seleccionado, ${count}` : `Campaign, none selected, ${count}`,
+      accessibilityLabel: spanish ? `Campaña, ninguna seleccionada, ${count}` : `Campaign, none selected, ${count}`,
       accessibilityHint: hint,
     };
   }

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { KnowledgeConversionReviewCard } from "../src/features/knowledge/KnowledgeConversionReviewCard.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { BusyTestHost, expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 
@@ -25,7 +26,8 @@ const approved = {
 function show(props = {}) {
   return render(
     <LanguageProvider lang={props.lang || "en"}>
-      <KnowledgeConversionReviewCard
+      <GroupTimeZonesProvider value={{ zones: { released: true, organization: { timeZone: props.timeZone || "America/Los_Angeles" }, chapters: [], units: [] } }}><KnowledgeConversionReviewCard
+        fileNames={props.fileNames}
         conversions={props.conversions ?? [pending, failed, rejected, approved]}
         working={props.working || false}
         reviewColumnsAvailable={props.reviewColumnsAvailable}
@@ -33,12 +35,24 @@ function show(props = {}) {
         onApprove={props.onApprove || vi.fn()}
         onReject={props.onReject || vi.fn()}
         onLoadMore={props.onLoadMore || vi.fn()}
-      />
+      /></GroupTimeZonesProvider>
     </LanguageProvider>,
   );
 }
 
 describe("knowledge conversion review card", () => {
+  it.each(["en", "es"])("names identical attempts by their file and conversion time in the organization zone (%s)", (lang) => {
+    const a = { ...pending, id: "conv-a", attempt: 2, fileId: "file-a", convertedAt: "2026-12-11T20:00:00Z" };
+    const b = { ...pending, id: "conv-b", attempt: 2, sourceId: "source-b", convertedAt: "2026-12-12T01:00:00Z" };
+    const { container } = show({ lang, conversions: [a, b], fileNames: { "file-a": "Harbor contract.pdf", "source-b": "Riverside schedule.pdf" } });
+    expect(screen.getByText(/Harbor contract.pdf/)).toBeInTheDocument();
+    expect(screen.getByText(/Riverside schedule.pdf/)).toBeInTheDocument();
+    const times = [...container.querySelectorAll("time")];
+    expect(times).toHaveLength(2);
+    expect(times[0]).toHaveAttribute("datetime", a.convertedAt);
+    expect(times[0]).toHaveTextContent(/12:00.*PST/);
+    expect(times[1]).toHaveTextContent(/5:00.*PST|17:00.*PST/);
+  });
   it("shows pending, failed, approved, and rejected conversions distinctly", () => {
     show();
     expect(screen.getByRole("heading", { name: "Conversion review" })).toBeInTheDocument();
@@ -54,17 +68,20 @@ describe("knowledge conversion review card", () => {
   // UX-UG-KNOWLEDGE-CONVERSION-CARD-POLISH-20260917. The pill used to be
   // applied to the refusal alone, so three of four states rendered as bare
   // text; inside one list that reads as an inconsistency, not as emphasis.
-  it("renders every one of the four states through the same status element and class", () => {
+  it("renders every one of the four states through the same status element, each with its tone", () => {
     show();
     const labels = ["Awaiting review", "Failed", "Approved", "Rejected"];
     const statuses = labels.map((label) => screen.getByText(label));
+    // Record 12826: one status
+    // chip for all four, each with its tone: waiting amber, failed red,
+    // approved green, rejected neutral.
+    const tones = ["sg-chip--due", "sg-chip--danger", "sg-chip--ok", "sg-chip--neutral"];
     for (const [index, status] of statuses.entries()) {
       expect(status.tagName, labels[index]).toBe("SPAN");
-      expect(status.className, labels[index]).toBe("knowledge-workspace__status knowledge-workspace__status--phrase");
+      expect(status, labels[index]).toHaveClass("sg-chip", "knowledge-workspace__status", "knowledge-workspace__status--phrase", tones[index]);
     }
-    // One element, one class list, for all four -- asserted as a set so a later
-    // per-state modifier cannot slip back in.
-    expect(new Set(statuses.map((status) => `${status.tagName}.${status.className}`)).size).toBe(1);
+    const base = (status) => [...status.classList].filter((name) => !/^(?:sg-chip--|civic-tone-)/u.test(name)).join(" ");
+    expect(new Set(statuses.map((status) => `${status.tagName}.${base(status)}`)).size).toBe(1);
   });
 
   // The card used to re-implement the panel's card and empty markup verbatim.
@@ -123,7 +140,7 @@ describe("knowledge conversion review card", () => {
     const onReject = vi.fn();
     show({ conversions: [pending], onReject });
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(screen.getByRole("button", { name: "Save denial" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save denial" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Save denial" }));
     expect(onReject).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Reason for denial"), {
@@ -131,6 +148,29 @@ describe("knowledge conversion review card", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save denial" }));
     expect(onReject).toHaveBeenCalledWith(pending, "Extracted text does not match the signed agreement.");
+  });
+
+  it("approves the conversion whose button was pressed", () => {
+    const onApprove = vi.fn();
+    const onReject = vi.fn();
+    const second = { ...pending, id: "conv-second", attempt: 5 };
+    show({ conversions: [pending, second], onApprove, onReject });
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[1]);
+    expect(onApprove).toHaveBeenCalledTimes(1);
+    expect(onApprove).toHaveBeenCalledWith(second);
+    expect(onReject).not.toHaveBeenCalled();
+  });
+
+  it("cancels a denial without saving it and starts the next one empty", async () => {
+    const onReject = vi.fn();
+    show({ conversions: [pending], onReject });
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    fireEvent.change(screen.getByLabelText("Reason for denial"), { target: { value: "Unreadable scan." } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText("Reason for denial")).not.toBeInTheDocument());
+    expect(onReject).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(screen.getByLabelText("Reason for denial")).toHaveValue("");
   });
 
   it("lets a reviewer reject a failed conversion so it does not stay pending", () => {

@@ -285,9 +285,9 @@ export function createSmallNewOrganizationBackend(options) {
   const answerRpc = backend.client.rpc;
   backend.client.rpc = (name, args) => Object.assign(answerRpc(name, args), { setHeader() { return this; } });
   // Two-step sign-in, as Supabase answers it: the current level is the
-  // signed-in token's own aal claim, the next level is aal2 once the user has
-  // a verified factor, and the factor list is the user's. Each read of the
-  // list is counted (one per mount of the two-step panel).
+  // signed-in token's own aal claim. The next level starts there and rises
+  // to aal2 once the user has a verified factor, as in the SDK. Each read
+  // of the user's factor list is counted (one per two-step panel mount).
   const verifiedFactors = () => (backend.state.session?.user?.factors ?? []).filter((factor) => factor.status === "verified");
   Object.assign(backend.client.auth, {
     setSession: async (candidate) => {
@@ -296,13 +296,13 @@ export function createSmallNewOrganizationBackend(options) {
     },
     getUser: async () => ({ data: { user: backend.state.session?.user ?? null }, error: null }),
     mfa: {
-      getAuthenticatorAssuranceLevel: async () => ({
-        data: {
-          currentLevel: tokenClaims(backend.state.session?.access_token).aal ?? "aal1",
-          nextLevel: verifiedFactors().length > 0 ? "aal2" : "aal1",
-        },
-        error: null,
-      }),
+      getAuthenticatorAssuranceLevel: async () => {
+        const currentLevel = tokenClaims(backend.state.session?.access_token).aal ?? "aal1";
+        return {
+          data: { currentLevel, nextLevel: verifiedFactors().length > 0 ? "aal2" : currentLevel },
+          error: null,
+        };
+      },
       listFactors: async () => {
         backend.state.factorReads += 1;
         const all = verifiedFactors().map((factor) => ({ ...factor }));

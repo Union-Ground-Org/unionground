@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BusyButton } from "../components/BusyControls.jsx";
+import { ActionPlanner, ActionPlanTools } from "../features/compass/ActionPlanner.jsx";
+import { useActionPlanner } from "../features/compass/useActionPlanner.js";
+import { usePlanLeaveGuard } from "../features/compass/usePlanLeaveGuard.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import {
   CalendarDays,
@@ -19,13 +22,16 @@ import {
   NotebookPen,
   Search,
   Settings2,
-  Trash2,
+  Archive,
   X,
 } from "lucide-react";
+import { MyWorkAlsoNeedsYou } from "../components/MyWorkAlsoNeedsYou.jsx";
 import { rpcRefusalKey } from "../lib/rpcErrorText.js";
+import { taskStatusFailureText } from "../lib/i18n/taskStatusWrite.js";
 import { characterShortcutStorageKey, readCharacterShortcuts, writeCharacterShortcuts } from "../lib/taskCharacterShortcuts.js";
 import { useKeyboardShortcutsEnabled } from "../lib/keyboardShortcuts.js";
 import { useDeviceParityState } from "../lib/deviceParity.js";
+import { useGroupCalendarDay } from "../lib/useGroupCalendarDay.js";
 import { RoutedTabLink, useRoutedTab, useWorkspace } from "../components/WorkspacePages.jsx";
 import { localTaskRowWins, mergeExistingRows } from "../lib/boardSync.js";
 import {
@@ -60,10 +66,14 @@ import {
   parseLocalDateKey as localDate,
   taskDateSpan,
 } from "../lib/taskSchedule.js";
+import { usePhoneWidth } from "../lib/usePhoneWidth.js";
 import { KanbanBoard } from "./KanbanBoard.jsx";
 import { KanbanList } from "./KanbanList.jsx";
 import { KanbanCalendar } from "./KanbanCalendar.jsx";
+import { GoneTaskWords } from "../components/KeptGoneWords.jsx";
 import { TaskModal } from "./TaskModal.jsx";
+import { inlineEditableFields, useTaskInlineEdit } from "../components/TaskInlineEdit.jsx";
+import { TaskArchivePanel } from "./TaskArchivePanel.jsx";
 import { TaskDeadlinesView } from "./TaskDeadlinesView.jsx";
 import { TaskDesktopTimeline } from "./TaskDesktopTimeline.jsx";
 import { TaskFieldNotesView } from "./TaskFieldNotesView.jsx";
@@ -71,13 +81,22 @@ import { TaskFieldNotesView } from "./TaskFieldNotesView.jsx";
 const TITLED_VIEWS = new Set(["deadlines", "field_notes"]);
 import { TaskTemplateDialog } from "./TaskTemplateDialog.jsx";
 import { TasksReport } from "./TasksReport.jsx";
+import { CompletedTaskHistory } from "./CompletedTaskHistory.jsx";
 import { WorkstreamSettings } from "./WorkstreamSettings.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "./fernTaskWorkspace.css";
+import { prefersReducedMotion } from "../lib/reducedMotion.js";
+import { searchFinds } from "../lib/nameSearch.js";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 const SCOPE_IDS = ["mine", "all", "owned", "assigned"];
 const PRIORITY_IDS = ["all", "high", "medium", "low"];
 const DESKTOP_WORK_VIEW_MIN_PX = 44;
 const DESKTOP_WORK_VIEW_MAX_PX = 156;
 const DESKTOP_WORK_VIEW_RESERVE_PX = 88;
+// The least room under a toolbar popover's trigger before it opens upward:
+// enough for its title and a few options.
+const POPOVER_MIN_ROOM = 240;
 
 export function desktopWorkViewWidth(contentWidth) {
   const width = Number(contentWidth);
@@ -129,7 +148,7 @@ const VIEW_SHORTCUTS = SHARED_TASK_VIEW_SHORTCUTS;
 const DESKTOP_VIEW_SHORTCUTS = DESKTOP_TASK_VIEW_SHORTCUTS;
 const DESKTOP_VIEW_HELP_KEYS = ["B", "L", "T", "C", "D", "F", "P", "R"];
 
-function isTaskOverdue(task, today = isoDate(new Date())) {
+function isTaskOverdue(task, today) {
   return task.status !== "done" && Boolean(task.dueDate) && task.dueDate < today;
 }
 
@@ -140,6 +159,13 @@ function formatShortDate(value, lang) {
 function average(values) {
   if (!values.length) return 0;
   return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+}
+
+// A done task counts as finished whatever its last progress
+// value was, so the ring, the workload rows and "4 / 20 complete" read the same
+// tasks the same way.
+function taskProgress(task) {
+  return task.status === "done" ? 100 : Number(task.progress) || 0;
 }
 
 function taskMessagesForMember(taskId, memberId, messages) {
@@ -254,10 +280,19 @@ function Popover({ open, label, onClose, className = "", children }) {
     if (!anchor) return;
     openerRef.current = anchor.querySelector(":scope > button");
     const rect = anchor.getBoundingClientRect();
+    // A fixed panel stays inside the viewport however low its toolbar sits
+    // (the About this page panel above a workspace page moves the toolbar
+    // down): it opens upward when the room below its trigger is short and
+    // the room above is larger, and past its room it scrolls within itself.
+    const below = window.innerHeight - rect.bottom - 18;
+    const above = rect.top - 18;
+    const up = below < POPOVER_MIN_ROOM && above > below;
+    const side = rect.left + (rect.width / 2) < window.innerWidth / 2 ? "left" : "right";
     setPos({
-      top: rect.bottom + 6,
+      ...(up ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+      room: Math.max(0, up ? above : below),
       right: Math.max(12, window.innerWidth - rect.right),
-      origin: rect.left + (rect.width / 2) < window.innerWidth / 2 ? "top left" : "top right",
+      origin: `${up ? "bottom" : "top"} ${side}`,
     });
   }, [presence.mounted, open]);
 
@@ -307,9 +342,11 @@ function Popover({ open, label, onClose, className = "", children }) {
       className={className ? `kan-popover ${className}` : "kan-popover"}
       style={pos ? {
         position: "fixed",
-        top: pos.top,
+        top: pos.top ?? "auto",
+        bottom: pos.bottom ?? "auto",
         right: pos.right,
         left: "auto",
+        maxHeight: `min(420px, 60dvh, ${pos.room}px)`,
         transformOrigin: pos.origin,
       } : undefined}
       role="group"
@@ -327,11 +364,14 @@ function Popover({ open, label, onClose, className = "", children }) {
 
 
 export function TasksView({
+  planAccess = null,
   data,
+  conversationItemsApi = null,
   unitSettingsApi = null,
   // The alternate shell's Work page draws its own find box in the work bar
   // and hides this tool's; it passes this so "/" focuses that box instead.
   onFocusSearch = null,
+  retrySnapshot = null,
   renderAutomationLink = null,
   renderConnectedActions = null,
   renderConnectedMessageActions = null,
@@ -341,6 +381,11 @@ export function TasksView({
   onSetTaskAssignees = null,
   onMoveTask = null,
   onDeleteTask,
+  onLoadArchivedTasks = null,
+  onLoadArchivedTaskParts = null,
+  onRestoreArchivedTaskPart = null,
+  onReportTaskPartArchiveFailure = null,
+  onRestoreArchivedTask = null,
   onSendTaskMessage,
   onAddTaskComment = null,
   onAddTaskAttachment = null,
@@ -361,6 +406,9 @@ export function TasksView({
   onRenameWorkstream = null,
   onPreviewMergeWorkstreams = null,
   onMergeWorkstreams = null,
+  onArchiveWorkstream = null,
+  onListArchivedWorkstreams = null,
+  onRestoreWorkstream = null,
   onCreateTaskFromTemplate = null,
   onUpdateTaskTemplateDetails = null,
   onConvertTaskToTemplate = null,
@@ -368,9 +416,16 @@ export function TasksView({
   fieldNotesPacket = null,
   desktopShell = false,
   demo = false,
-  checkoffClient = null,
+  checkoffClient: taskClient = null,
+  // area 5: the rest of My work above the views. Reminders come from the connected API;
+  // in-app paths open through the shell's navigation.
+  loadMyWorkReminders = null,
+  onOpenMyWorkPath = null,
+  // Reads one task by its id, also one the list does not hold.
+  onFindTask = null,
 }) {
   const { lang, t } = useLang();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   const [tasks, setTasks] = useState(data.tasks || []);
   const [taskMessages, setTaskMessages] = useState(data.taskMessages || []);
   const [sharedView, setSharedView] = useDeviceParityState("tasks.view", "board");
@@ -393,9 +448,8 @@ export function TasksView({
     setDesktopFocusedView(view);
     if (isSharedTaskView(view)) setSharedFocusedView(view);
   }, [workspace, view, setSharedFocusedView]);
-  // The Green desktop List and Timeline each own their honest empty state.
-  // Non-desktop keeps the shared Purple guard and its existing copy/action.
-  const desktopViewOwnsEmptyState = desktopShell && (view === "list" || view === "timeline");
+  const listOrTimeline = view === "list" || view === "timeline";
+  const desktopViewOwnsEmptyState = desktopShell && listOrTimeline;
   const [scope, setScope] = useDeviceParityState("tasks.scope", "mine");
   const [search, setSearch] = useDeviceParityState("tasks.search", "");
   const [priority, setPriority] = useDeviceParityState("tasks.priority", "all");
@@ -431,6 +485,7 @@ export function TasksView({
   // character key fires and the board choice cannot be changed; while it is
   // on, the character keys still also need the board choice.
   const keyboardShortcutsOn = useKeyboardShortcutsEnabled();
+  const shortcutsOffId = useId();
   const characterKeysActive = keyboardShortcutsOn && characterShortcutsEnabled;
   function openShortcuts(opener = document.activeElement) {
     shortcutsOpenerRef.current = opener;
@@ -438,6 +493,7 @@ export function TasksView({
     setShortcutsOpen(true);
   }
   const [error, setError] = useState("");
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [liveMessage, setLiveMessage] = useState("");
   const [doneToast, setDoneToast] = useState(null);
   const [confirmTask, setConfirmTask] = useDeviceParityState("tasks.confirmTask", null);
@@ -499,6 +555,9 @@ export function TasksView({
     mq.addListener(onChange);
     return () => mq.removeListener(onChange);
   }, []);
+  // On a phone the board comes right after the view tabs and the search; what
+  // stands beside the work follows it.
+  const boardFirst = usePhoneWidth();
   const [desktopViewWidth, setDesktopViewWidth] = useState(DESKTOP_WORK_VIEW_MIN_PX);
   const [desktopViewLabelsVisible, setDesktopViewLabelsVisible] = useState(false);
   useLayoutEffect(() => {
@@ -626,10 +685,12 @@ export function TasksView({
   // Staff capability: App passes the resolved answer (which knows about the
   // demo hats); a real data.roles check is the fallback for direct renders.
   const isStaff = staffAccess ?? (data.roles || []).some((role) => STAFF_TOOL_ROLES.includes(role));
+  const canAddFirstWorkstream = isStaff && Boolean(onAddWorkstream);
 
   // Task keys ("WOR-42") are minted from the chapter id; a profile without one
   // (pre-migration fixtures) simply renders keyless cards.
   const chapterId = data.member.chapterId || "";
+  const todayKey = useGroupCalendarDay({ chapterId });
 
   // The chapter's workstream vocabulary. The per-chapter entity list is
   // authoritative; the strings on loaded cards are the rollout-safe fallback
@@ -656,6 +717,23 @@ export function TasksView({
     Promise.resolve().then(onEnsureDefaultWorkstream).catch(() => {});
   }, [onEnsureDefaultWorkstream, workstreamListLoaded, workstreamNames.length]);
 
+  const [planSource, setPlanSource] = useState(null);
+  const planner = useActionPlanner(lang, planAccess?.scope, planAccess && {
+    ...planAccess, tasks, source: tasks.find(row => row.id === planSource) ?? null,
+    openTask: async id => {
+      const target = tasks.find(row => row.id === id);
+      if (target) openTaskModal(target);
+      else await planAccess.openTask(id);
+      planner.exit();
+    },
+  });
+  // Leaving Tasks ends the plan it holds, open or put aside. Another
+  // Tasks page keeps it; a link to one task reopens the board and does not.
+  const planGuard = usePlanLeaveGuard(planner, Boolean(planAccess && !planAccess.temporary), ({ path = "", scopeChange }) => {
+    const target = new URL(path, window.location.origin);
+    return Boolean(scopeChange) || !/^\/m\/tasks(\/|$)/.test(target.pathname) || target.searchParams.has("task");
+  });
+  const planIds = planner.work.ids;
   const scopeCounts = useMemo(
     () => Object.fromEntries(SCOPE_IDS.map((id) => [id, tasks.filter((task) => taskInScope(task, id, data.member.id)).length])),
     [data.member.id, tasks],
@@ -664,6 +742,7 @@ export function TasksView({
   const filteredTasks = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return tasks.filter((task) => {
+      if (planIds && !planIds.has(task.id)) return false;
       if (!taskInScope(task, scope, data.member.id)) return false;
       if (priority !== "all" && task.priority !== priority) return false;
       if (workstream !== "all" && task.workstream !== workstream) return false;
@@ -671,10 +750,9 @@ export function TasksView({
       if (!needle) return true;
       // A pasted "wor-42" finds its card before the free-text fields do.
       if (matchesTaskKey(task, chapterId, needle)) return true;
-      return [task.title, task.description, task.assigneeName, ...(task.assigneeNames || []), task.workstream]
-        .some((value) => String(value || "").toLowerCase().includes(needle));
+      return searchFinds(search, task.title, task.description, task.assigneeName, ...(task.assigneeNames || []), task.workstream);
     });
-  }, [assigneeFilter, chapterId, data.member.id, priority, scope, search, tasks, workstream]);
+  }, [assigneeFilter, chapterId, data.member.id, planIds, priority, scope, search, tasks, workstream]);
 
   // The tile row is gone (t0ggles boards are clean); what survives of the old
   // summary is exactly what the chrome still prints — the header subline's
@@ -693,13 +771,13 @@ export function TasksView({
     const counts = new Map();
     for (const task of tasks) {
       if (task.status === "done") continue;
+      if (planIds && !planIds.has(task.id)) continue;
       if (!taskInScope(task, scope, data.member.id)) continue;
       if (priority !== "all" && task.priority !== priority) continue;
       if (workstream !== "all" && task.workstream !== workstream) continue;
       if (needle) {
         const matchesKey = matchesTaskKey(task, chapterId, needle);
-        const matchesText = [task.title, task.description, task.assigneeName, ...(task.assigneeNames || []), task.workstream]
-          .some((value) => String(value || "").toLowerCase().includes(needle));
+        const matchesText = searchFinds(search, task.title, task.description, task.assigneeName, ...(task.assigneeNames || []), task.workstream);
         if (!matchesKey && !matchesText) continue;
       }
       for (const assigneeId of taskAssigneeIds(task)) {
@@ -709,7 +787,7 @@ export function TasksView({
     return (data.taskAssignees || [])
       .map((person) => ({ ...person, openCount: counts.get(person.id) || 0 }))
       .sort((a, b) => b.openCount - a.openCount || a.fullName.localeCompare(b.fullName));
-  }, [chapterId, data.member.id, data.taskAssignees, priority, scope, search, tasks, workstream]);
+  }, [chapterId, data.member.id, data.taskAssignees, planIds, priority, scope, search, tasks, workstream]);
   const topMembers = memberFilterList.filter((person) => person.openCount > 0).slice(0, 3);
   const overflowMembers = memberFilterList.filter((person) => person.openCount > 0 && !topMembers.some((top) => top.id === person.id));
 
@@ -725,7 +803,34 @@ export function TasksView({
     onExited: finishTaskModalClose,
   });
   const modalTask = modalPresence.value;
-  const confirmPresence = useRetainedTransition(confirmTask, {
+  // Closing the planner returns focus to what opened it: a board control, or
+  // the card of the task whose workspace offered it.
+  const planOpeners = useRef({ start: null, resume: null, last: "start" });
+  const planning = planner.open && !modalPresence.mounted;
+  const wasPlanning = useRef(false);
+  useLayoutEffect(() => {
+    const closed = wasPlanning.current && !planner.open;
+    wasPlanning.current = planning;
+    if (!closed || modalPresence.mounted) return;
+    const { start, resume, last } = planOpeners.current;
+    const row = last === "task" ? [...document.querySelectorAll("[data-task-id]")].find((node) => node.dataset.taskId === planSource) : null;
+    // A Timeline row is not focusable itself; its first button opens the task.
+    const card = row?.tabIndex === 0 ? row : row?.querySelector("button");
+    (card ?? (last === "resume" ? resume : null) ?? start)?.focus();
+  }, [modalPresence.mounted, planSource, planner.open, planning]);
+  // Reconcile confirmTask against live tasks on same-chapter refreshes
+  // so a card removed elsewhere closes the archive confirmation and announces
+  // why, instead of staying open for a silent no-op click.
+  const liveConfirmTask = confirmTask
+    ? tasks.find((task) => task.id === confirmTask.id && (isStaff || task.createdBy === data.member.id))
+      || (pendingDeleteTask?.id === confirmTask.id ? pendingDeleteTask : null)
+    : null;
+  useEffect(() => {
+    if (!confirmTask || liveConfirmTask || pendingDeleteTask?.id === confirmTask.id) return;
+    setConfirmTask(null);
+    setError(t("tasks.deleteClosedUnavailable"));
+  }, [confirmTask, liveConfirmTask, pendingDeleteTask, setConfirmTask, t]);
+  const confirmPresence = useRetainedTransition(liveConfirmTask, {
     exitMs: 200,
     onExited: finishConfirmClose,
   });
@@ -794,7 +899,7 @@ export function TasksView({
     }
     return counts;
   }, [data.taskAttachments]);
-  const unfiltered = scope === "mine" && !search.trim() && priority === "all" && workstream === "all" && !assigneeFilter;
+  const unfiltered = !planIds && scope === "mine" && !search.trim() && priority === "all" && workstream === "all" && !assigneeFilter;
 
   // Deep links ride the query string with history.replaceState, NEVER
   // navigate(): pathname routing has no params here and navigate() resets
@@ -842,6 +947,7 @@ export function TasksView({
   }
 
   function openDeleteConfirm(task) {
+    setError("");
     confirmTriggerRef.current = document.activeElement;
     setConfirmTask(task);
   }
@@ -947,11 +1053,7 @@ export function TasksView({
       setPopover(null);
     }
     const update = () => commitView(nextView);
-    let reduced = false;
-    try {
-      reduced = typeof window.matchMedia === "function"
-        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    } catch { /* keep the immediate fallback */ }
+    const reduced = prefersReducedMotion();
     if (!reduced && typeof document.startViewTransition === "function") {
       const transition = document.startViewTransition(update);
       // Chromium rejects `ready` with AbortError when a newer view transition
@@ -1017,7 +1119,7 @@ export function TasksView({
   // when it may exit focus mode.
   useEffect(() => {
     function onKeyDown(event) {
-      if (event.defaultPrevented) return;
+      if (planner.open || event.defaultPrevented) return;
       const target = event.target;
       const tag = target?.tagName || "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
@@ -1073,7 +1175,7 @@ export function TasksView({
     // state they read is already in this list, so re-subscribing on them too
     // would just churn the listener on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [characterKeysActive, confirmPresence.mounted, confirmTask, desktopShell, focusWorkstream, modalPresence.mounted, onFocusSearch, openTaskId, popover, shortcutsExit.shown, t, view, workstreamNames, workstreamsOpen, keyboardShortcutsOn]);
+  }, [planner.open, characterKeysActive, confirmPresence.mounted, confirmTask, desktopShell, focusWorkstream, modalPresence.mounted, onFocusSearch, openTaskId, popover, shortcutsExit.shown, t, view, workstreamNames, workstreamsOpen, keyboardShortcutsOn]);
 
   // The shortcuts dialog owns its Escape (modal, via the shared stack) so the
   // keymap above never sees the same press and the non-modal Compass panel
@@ -1181,8 +1283,8 @@ export function TasksView({
     else pendingTaskPatchesRef.current.delete(taskId);
   }
 
-  async function writeTask(taskId, patch, run) {
-    setError("");
+  async function writeTask(taskId, patch, run, { reportFailure = true } = {}) {
+    if (reportFailure) setError("");
     const pending = { patch };
     pendingTaskPatchesRef.current.set(taskId, [...(pendingTaskPatchesRef.current.get(taskId) || []), pending]);
     setTasks((current) => current.map((task) => (task.id === taskId ? { ...task, ...patch } : task)));
@@ -1213,7 +1315,8 @@ export function TasksView({
       setTasks((current) => sourceTask
         ? current.map((task) => (task.id === taskId ? withPendingTaskPatches(restoredTask) : task))
         : current.filter((task) => task.id !== taskId));
-      setError(t(rpcRefusalKey(cause, "tasks.errorUpdate")));
+      // A change made in a list row says its failure in that row.
+      if (reportFailure) setError(taskStatusFailureText(lang, patch, cause) ?? t(rpcRefusalKey(cause, "tasks.errorUpdate")));
       // Rethrow the ORIGINAL error: the modal maps SQLSTATE codes to named
       // copy, and a synthetic wrapper here was exactly what erased them.
       throw cause;
@@ -1222,7 +1325,7 @@ export function TasksView({
     }
   }
 
-  function updateTask(taskId, patch, contentVersion) {
+  function updateTask(taskId, patch, contentVersion, writeOptions) {
     const contentWrite = Object.hasOwn(patch, "title") || Object.hasOwn(patch, "description");
     return writeTask(taskId, patch, () => {
       if (!contentWrite) return onUpdateTask(taskId, patch);
@@ -1238,8 +1341,29 @@ export function TasksView({
         throw Object.assign(new Error("task content changed"), { code: "40001" });
       }
       return onUpdateTask(taskId, patch, current.updatedAt ?? null);
-    });
+    }, writeOptions);
   }
+
+  // status, priority, assignee and due date change from a list row.
+  // The writes are the task screen's own, so they are audited the same way.
+  const inlineEditor = useTaskInlineEdit({
+    t,
+    lang,
+    people: data.taskAssignees || [],
+    updateTask: (taskId, patch) => updateTask(taskId, patch, undefined, { reportFailure: false }),
+    setAssignees: async (taskId, ids) => {
+      if (!onSetTaskAssignees) throw Object.assign(new Error("not permitted"), { code: "42501" });
+      return onSetTaskAssignees(taskId, ids);
+    },
+  });
+  const inlineEdit = isStaff ? {
+    editableFields: (task) => inlineEditableFields(task, { canEdit: true, canAssign: Boolean(onSetTaskAssignees) }),
+    describe: inlineEditor.describe,
+    people: data.taskAssignees || [],
+    onChange: (task, field, value) => { void inlineEditor.change(withPendingTaskPatches(task), field, value); },
+    report: inlineEditor.report,
+    onUndo: inlineEditor.undoLast,
+  } : null;
 
   // A board move changes STATUS ONLY. The server forces progress=100 on Done —
   // that is the one automatic write, it is announced, and Undo restores status
@@ -1588,7 +1712,10 @@ export function TasksView({
     // so a realtime/rerender update cannot be overwritten on rollback.
     const task = taskId ? tasks.find((item) => item.id === taskId) || null : null;
     setConfirmTask(null);
-    if (!task) return;
+    if (!task) {
+      setError(t("tasks.deleteClosedUnavailable"));
+      return;
+    }
     try {
       await removeTask(task);
     } catch {
@@ -1596,11 +1723,11 @@ export function TasksView({
     }
   }
 
-  async function sendMessage(taskId, body) {
-    const created = await onSendTaskMessage(taskId, body);
+  async function sendMessage(taskId, body, operationKey = null) {
+    const created = await onSendTaskMessage(taskId, body, false, operationKey);
     if (created) {
       setTaskMessages((current) => [...current.filter((message) => message.id !== created.id), created]);
-      setLiveMessage(t("toast.taskMessageSent"));
+      setLiveMessage(t(created.practice ? "inbox.demoMessagePractice" : "toast.taskMessageSent"));
     }
     return created;
   }
@@ -1623,7 +1750,9 @@ export function TasksView({
       await onAddWorkstream(name);
       setFirstWorkstream("");
     } catch (cause) {
-      setError(cause?.code === "23505" ? t("tasks.workstreamExists", { name }) : t("tasks.errorSave"));
+      // The board has no active workstream, so the name is held by an
+      // archived one.
+      setError(cause?.code === "23505" ? t("tasks.firstWorkstreamArchivedName", { name }) : t("tasks.errorSave"));
     } finally {
       setFirstWorkstreamBusy(false);
     }
@@ -1658,18 +1787,24 @@ export function TasksView({
   // there are none (REQ-UG-STALE-OR-CONTRADICTORY-STATE-AFTER-SAVE-20261030).
   const hiddenByFilters = tasks.length - filteredTasks.length;
   function showAllChapterTasks() {
+    planner.work.update({ filter: "" });
     setScope("all");
     setPriority("all");
     setWorkstream("all");
     setAssigneeFilter(null);
     setSearch("");
   }
-  const hiddenTasksNote = hiddenByFilters > 0 && filteredTasks.length === 0 ? <>
+  const hiddenTasksNote = hiddenByFilters > 0 ? <>
     <p>{hiddenByFilters === 1 ? t("tasks.emptyHiddenOne") : t("tasks.emptyHidden", { count: hiddenByFilters })}</p>
     <button type="button" onClick={showAllChapterTasks}>{t("tasks.showAllChapterTasks")}</button>
   </> : null;
+  // Board keeps its columns when no cards match. List and Timeline already
+  // have a place for the note in their empty states.
+  const showHiddenTasksBanner = view === "board" || (view !== "report" && filteredTasks.length > 0);
+  const emptyHiddenTasksNote = filteredTasks.length === 0 ? hiddenTasksNote : null;
 
   function clearFilters() {
+    planner.work.update({ filter: "" });
     setScope("mine");
     setPriority("all");
     setWorkstream("all");
@@ -1687,23 +1822,44 @@ export function TasksView({
     : view === "report"
       ? chapterLabel
       : t("wtk.headerSub", { chapter: chapterLabel, count: summary.total - summary.done });
+  const canOpenArchive = isStaff && onLoadArchivedTasks && onRestoreArchivedTask;
+  if (planning) return <><ActionPlanner planner={planner} fromTasks />{planGuard.question}</>;
+  if (archiveOpen && canOpenArchive) {
+    return <div className="screen tasks-screen">
+      <PlaneHeader title={t("staff.chapterWork")} sub={chapterLabel} />
+      <TaskArchivePanel key={`${data.member.id}:${data.member.chapterId}`} t={t}
+        onLoad={onLoadArchivedTasks} onRestore={onRestoreArchivedTask} onClose={() => setArchiveOpen(false)} />
+      {planGuard.question}
+    </div>;
+  }
+
+  const hiddenTasksBanner = showHiddenTasksBanner && hiddenTasksNote && <div className="tasks-hidden-note">{hiddenTasksNote}</div>;
+  const planAndArchive = <>
+    <ActionPlanTools planner={planner} report={view === "report"} openers={planOpeners} onEnter={() => setPlanSource(null)} />
+    {canOpenArchive && <button className="kan-pill tasks-archive-open" type="button" onClick={() => setArchiveOpen(true)}>{t("tasks.archived")}</button>}
+  </>;
+  const alsoNeedsYou = scope === "mine" && !planIds && (
+    <MyWorkAlsoNeedsYou data={data} chapterId={chapterId} lang={lang} t={t} loadReminders={loadMyWorkReminders} onOpen={onOpenMyWorkPath} retrySnapshot={retrySnapshot} />
+  );
 
   return (
     <div
       className={desktopShell ? "screen tasks-screen tasks-screen--desktop-work" : "screen tasks-screen"}
+      data-fern-work={fern || undefined}
       data-workspace-tasks={workspace ? "true" : undefined}
     >
       {/* Board moves, deletes and sends are announced here — the quick-action
           circle and the drag engine are pointer-first surfaces, and silence
           would be the only feedback a screen reader gets. */}
-      <p className="visually-hidden" role="status" aria-live="polite">{liveMessage}</p>
+      <SpokenMessage className="visually-hidden">{liveMessage}</SpokenMessage>
 
       {/* Creation stays beside the work itself: each lane and every empty
           state owns a New task entrance, so the plane header carries no
           duplicate action. */}
       {/* Every mode draws a tab-level heading under the page heading; the two
           views with their own visible title supply it. */}
-      <PlaneHeader title={workspace || desktopShell ? t("tasks.workTitle") : t("tasks.title")} sub={headerSub} />
+      <PlaneHeader title={t("staff.chapterWork")} sub={headerSub} />
+      {!boardFirst && planAndArchive}
       {!TITLED_VIEWS.has(view) ? <h2 className="visually-hidden">{t(`tasks.view.${view}`)}</h2> : null}
 
       {/* The t0ggles top bar: view pills, live search, member quick-filter,
@@ -1734,6 +1890,7 @@ export function TasksView({
               const Icon = VIEW_ICONS[id];
               return (
                 <RoutedTabLink group="tasks" value={id}
+                  ownMotion
                   key={id}
                   type="button"
                   className="kan-pill"
@@ -1754,7 +1911,10 @@ export function TasksView({
                     <span className="kan-pill__label">{t(`tasks.view.${id}`)}</span>
                   )}
                   {desktopShell && (
-                    <span className="kan-pill__measure" aria-hidden="true">
+                    // The probe is fixed by its sheet; the inline position says so
+                    // to the motion set too, so a card holding it never lifts
+                    // (src/lib/viewMotion.css; tooling ledger 1539).
+                    <span className="kan-pill__measure" aria-hidden="true" style={{ position: "fixed" }}>
                       {t(`tasks.view.${id}`)}
                     </span>
                   )}
@@ -1868,6 +2028,7 @@ export function TasksView({
                 className="kan-pill kan-pill--icon"
                 aria-expanded={popover === "filter"}
                 aria-label={t("kanban.filterTitle")}
+                title={t("kanban.filterTitle")}
                 onClick={() => setPopover((current) => (current === "filter" ? null : "filter"))}
               >
                 <Funnel size={16} aria-hidden="true" />
@@ -1952,6 +2113,7 @@ export function TasksView({
               className="kan-pill kan-pill--icon"
               aria-expanded={popover === "settings"}
               aria-label={t("kanban.viewSettings")}
+              title={t("kanban.viewSettings")}
               onClick={() => setPopover((current) => (current === "settings" ? null : "settings"))}
             >
               <Settings2 size={16} aria-hidden="true" />
@@ -1963,9 +2125,9 @@ export function TasksView({
               </div>
               <div className="kan-popover__row">
                 <span>{t("kanban.characterShortcuts")}</span>
-                <Switch label={t("kanban.characterShortcuts")} checked={characterKeysActive} disabled={!keyboardShortcutsOn} onChange={setCharacterShortcuts} />
+                <Switch label={t("kanban.characterShortcuts")} checked={characterKeysActive} aria-disabled={!keyboardShortcutsOn || undefined} aria-describedby={!keyboardShortcutsOn ? shortcutsOffId : undefined} onChange={setCharacterShortcuts} />
               </div>
-              {!keyboardShortcutsOn ? <p className="kan-popover__note">{t("keyboardShortcuts.offHint")}</p> : null}
+              {!keyboardShortcutsOn ? <p className="kan-popover__note" id={shortcutsOffId}>{t("keyboardShortcuts.offHint")}</p> : null}
               {/* Help stays reachable while the character keys are off. It
                   lives here, not in the toolbar, so the toolbar never wraps;
                   closing the sheet returns focus to the settings trigger. */}
@@ -1985,6 +2147,7 @@ export function TasksView({
       )}
 
       {doneToast && (
+        // Silent in Orca on purpose: "Moved to Done" is said by the line above at the same moment.
         <div className="tasks-donetoast" role="status">
           <span>{t("tasks.doneToast")}</span>
           <button className="task-owned" type="button" onClick={undoDone}>{t("tasks.undo")}</button>
@@ -1992,7 +2155,10 @@ export function TasksView({
       )}
 
       {error && <p className="tasks-error" role="alert">{error}</p>}
+      <GoneTaskWords tasks={data.tasks} findTask={onFindTask} />
 
+      {!boardFirst && hiddenTasksBanner}
+      {!boardFirst && alsoNeedsYou}
       <div
         key={view}
         className="kan-viewstage"
@@ -2004,6 +2170,7 @@ export function TasksView({
       >
       {view === "board" && workstreamNames.length > 0 && (
         <KanbanBoard
+          fern={fern}
           tasks={filteredTasks}
           workstreamNames={workstreamNames}
           chapterId={chapterId}
@@ -2029,8 +2196,11 @@ export function TasksView({
       )}
       {view === "board" && workstreamNames.length === 0 && (
         <div className="tasks-empty">
-          <p>{unfiltered ? t("tasks.emptyMine") : t("tasks.empty")}</p>
-          {isStaff && onAddWorkstream ? (
+          <p>{t("tasks.emptyChapter")}</p>
+          <BusyButton type="button" disabled disabledReason={t(canAddFirstWorkstream ? "tasks.firstWorkstreamRequired" : "tasks.firstWorkstreamNeedsStaff")}>
+            {t("tasks.new")}
+          </BusyButton>
+          {canAddFirstWorkstream && (
             <div className="kan-firstws">
               <label>
                 <span className="visually-hidden">{t("tasks.workstreamName")}</span>
@@ -2041,27 +2211,31 @@ export function TasksView({
                   maxLength={60}
                 />
               </label>
-              <BusyButton className="task-owned" type="button" onClick={addFirstWorkstream} pending={firstWorkstreamBusy} disabled={!firstWorkstream.trim()}>
+              <BusyButton className="task-owned" type="button" onClick={addFirstWorkstream} pending={firstWorkstreamBusy} disabled={!firstWorkstream.trim()} disabledReason={t("tasks.workstreamNeedsName")}>
                 {t("tasks.workstreamSave")}
               </BusyButton>
             </div>
-          ) : (
-            <button type="button" onClick={openDefaultComposer}>{t("tasks.new")}</button>
           )}
         </div>
       )}
 
       {!desktopViewOwnsEmptyState && view !== "report" && view !== "board" && view !== "calendar" && view !== "deadlines" && view !== "field_notes" && filteredTasks.length === 0 && (
         <div className="tasks-empty">
-          <p>{unfiltered ? t("tasks.emptyMine") : t("tasks.empty")}</p>
-          {hiddenTasksNote}
+          {listOrTimeline ? (
+            hiddenTasksNote ?? <p>{t("tasks.emptyChapter")}</p>
+          ) : (
+            <>
+              <p>{unfiltered ? t("tasks.emptyMine") : t("tasks.empty")}</p>
+              {hiddenTasksNote}
+            </>
+          )}
           <button type="button" onClick={openDefaultComposer}>{t("tasks.new")}</button>
         </div>
       )}
       {view === "list" && (desktopShell || filteredTasks.length > 0) && (
         <KanbanList
           tasks={filteredTasks}
-          emptyNote={hiddenTasksNote}
+          emptyNote={emptyHiddenTasksNote}
           workstreamNames={workstreamNames}
           chapterId={chapterId}
           t={t}
@@ -2069,6 +2243,7 @@ export function TasksView({
           doneVisible={doneVisible}
           onOpenTask={(task) => openTaskModal(task)}
           onCycleStatus={cycleStatus}
+          inlineEdit={inlineEdit}
           onCreateInline={createInline}
           onCreateDefault={desktopShell ? openDefaultComposer : undefined}
           depCounts={depCounts}
@@ -2093,6 +2268,7 @@ export function TasksView({
       {view === "timeline" && desktopShell && (
         <TaskDesktopTimeline
           tasks={filteredTasks}
+          emptyNote={emptyHiddenTasksNote}
           chapterId={chapterId}
           t={t}
           lang={lang}
@@ -2103,6 +2279,7 @@ export function TasksView({
       )}
       {view === "timeline" && !desktopShell && filteredTasks.length > 0 && (
         <TimelineView
+          todayKey={todayKey}
           tasks={filteredTasks}
           lang={lang}
           t={t}
@@ -2143,7 +2320,7 @@ export function TasksView({
       {filteredTasks.length > 0 && view === "progress" && (
         <>
           <p className="tasks-window-label">{t("tasks.progressNote")}</p>
-          <ProgressView tasks={filteredTasks} t={t} summary={progressSummary(filteredTasks)} />
+          <ProgressView tasks={filteredTasks} t={t} summary={progressSummary(filteredTasks, todayKey)} />
         </>
       )}
       {view === "report" && (
@@ -2151,11 +2328,20 @@ export function TasksView({
           t={t}
           lang={lang}
           chapterName={data.member.chapterName || t("tasks.chapter")}
+          chapterId={data.member.chapterId ?? null}
           onLoadReport={onLoadReport}
+          history={isStaff && !demo && taskClient && data.member.chapterId ? (
+            <CompletedTaskHistory key={`${data.member.id}:${data.member.chapterId}`}
+              client={taskClient} chapterId={data.member.chapterId} lang={lang} t={t} />
+          ) : null}
         />
       )}
       </div>
+      {boardFirst && hiddenTasksBanner}
+      {boardFirst && alsoNeedsYou}
+      {boardFirst && planAndArchive}
 
+      {planGuard.question}
       {modalPresence.mounted && modalTask && (
         <TaskModal
           // Keyed by the task: navigating to another card (dependency rows,
@@ -2164,8 +2350,17 @@ export function TasksView({
           // re-enters the dialog instead of dropping to <body>.
           key={modalTask.id}
           task={modalTask}
+          fern={fern}
+          renderPlanTools={beforeEnter => <ActionPlanTools planner={planner} task={modalTask} onEnter={async () => {
+            if (!await beforeEnter()) return false;
+            setPlanSource(modalTask.id);
+            planOpeners.current.last = "task";
+            closeTaskModal();
+            return true;
+          }} />}
           automationLink={renderAutomationLink?.(modalTask.id)}
           connectedActions={renderConnectedActions?.(modalTask)}
+          conversationItemsApi={conversationItemsApi}
           renderConnectedMessageActions={renderConnectedMessageActions}
           onOpenSourceRecord={onOpenSourceRecord}
           chapterId={chapterId}
@@ -2194,6 +2389,9 @@ export function TasksView({
           onSendMessage={sendMessage}
           onAddComment={onAddTaskComment}
           onAddAttachment={onAddTaskAttachment}
+          onLoadArchivedParts={isStaff && onLoadArchivedTaskParts}
+          onRestoreArchivedPart={isStaff && onRestoreArchivedTaskPart}
+          onReportArchiveFailure={onReportTaskPartArchiveFailure}
           onRemoveAttachment={onRemoveTaskAttachment}
           onAddFile={(file, options) => onAddTaskFile(modalTask.id, file, options)}
           onRemoveFile={onRemoveTaskFile}
@@ -2219,7 +2417,7 @@ export function TasksView({
           deleteBusy={pendingDeleteTask?.id === modalTask.id}
           template={(data.taskTemplates || []).find((item) => item.key === modalTask.taskType) || null}
           templateDetails={(data.taskTemplateDetails || []).find((item) => item.taskId === modalTask.id) || null}
-          checkoffClient={demo ? null : checkoffClient}
+          checkoffClient={demo ? null : taskClient}
           onUpdateTemplateDetails={onUpdateTaskTemplateDetails ? updateTemplateDetails : null}
           templates={data.taskTemplates || []}
           onConvertType={onConvertTaskToTemplate ? (conversion) => convertTaskType(modalTask.id, conversion) : null}
@@ -2244,6 +2442,10 @@ export function TasksView({
           templates={data.taskTemplates || []}
           workstreams={workstreamNames}
           assignees={data.taskTemplateReviewers || []}
+          templatesUnavailable={data.taskTemplatesUnavailable}
+          reviewersUnavailable={data.taskTemplateReviewersUnavailable}
+          onRetryTemplates={retrySnapshot ? () => retrySnapshot("rpc:list_chapter_task_templates") : null}
+          onRetryReviewers={retrySnapshot ? () => retrySnapshot("rpc:list_chapter_task_template_reviewers") : null}
           lang={lang}
           t={t}
           onClose={() => setTemplateDialogOpen(false)}
@@ -2264,7 +2466,7 @@ export function TasksView({
           onMouseDown={(event) => event.target === event.currentTarget && !confirmPresence.closing && setConfirmTask(null)}
         >
           <section ref={confirmDialogRef} className="task-confirm" role="alertdialog" aria-modal="true" aria-labelledby="task-confirm-title" aria-describedby="task-confirm-body" tabIndex={-1}>
-            <p className="visually-hidden" role="status" aria-live="polite">{liveMessage}</p>
+            <SpokenMessage className="visually-hidden">{liveMessage}</SpokenMessage>
             <h2 id="task-confirm-title">{t("tasks.deleteTitle", { title: presentedConfirmTask.title })}</h2>
             <div id="task-confirm-body">
               <p>{t("tasks.deleteScope", { chapter: deleteContext.chapter })}</p>
@@ -2274,8 +2476,10 @@ export function TasksView({
             </div>
             <footer>
               {/* The safe path is first, and it is a decision, not a cancel. */}
+              {/* blocked-control: only while the dialog plays its closing animation and leaves the screen */}
               <button type="button" className="task-confirm__keep" autoFocus disabled={confirmPresence.closing} onClick={() => setConfirmTask(null)}>{t("tasks.deleteKeep")}</button>
-              <button type="button" className="task-editor__delete" disabled={confirmPresence.closing} onClick={confirmRemove}><Trash2 size={16} /> {t("tasks.removeIt")}</button>
+              {/* blocked-control: only while the dialog plays its closing animation and leaves the screen */}
+              <button type="button" className="task-editor__delete" disabled={confirmPresence.closing} onClick={confirmRemove}><Archive size={16} aria-hidden="true" /> {t("tasks.removeIt")}</button>
             </footer>
           </section>
         </div>
@@ -2283,6 +2487,7 @@ export function TasksView({
 
       {workstreamsOpen && (
         <WorkstreamSettings
+          key={`${data.member?.id}:${data.member?.organizationId}:${data.member?.chapterId}`}
           t={t}
           workstreams={workstreamEntities}
           tasks={tasks}
@@ -2290,11 +2495,14 @@ export function TasksView({
             setWorkstreamsOpen(false);
             const trigger = wsTriggerRef.current;
             wsTriggerRef.current = null;
-            window.setTimeout(() => trigger?.focus?.(), 0);
+            restoreFocusWhenInteractive(trigger);
           }}
           onRename={onRenameWorkstream}
           onPreviewMerge={onPreviewMergeWorkstreams}
           onMerge={onMergeWorkstreams}
+          onArchive={onArchiveWorkstream}
+          onListArchive={onListArchivedWorkstreams}
+          onRestore={onRestoreWorkstream}
         />
       )}
 
@@ -2355,21 +2563,22 @@ export function TasksView({
 
 // The Progress view still wants the old wide summary; it is computed here, on
 // demand, instead of on every render of the board the tiles no longer sit on.
-function progressSummary(filteredTasks) {
-  const open = filteredTasks.filter((task) => task.status !== "done");
+function progressSummary(filteredTasks, todayKey) {
   return {
     total: filteredTasks.length,
     done: filteredTasks.filter((task) => task.status === "done").length,
     inProgress: filteredTasks.filter((task) => task.status === "in_progress").length,
     blocked: filteredTasks.filter((task) => task.blocked).length,
-    overdue: filteredTasks.filter((task) => isTaskOverdue(task)).length,
-    progress: average(open.length ? open.map((task) => task.progress) : filteredTasks.map((task) => task.progress)),
+    overdue: filteredTasks.filter((task) => isTaskOverdue(task, todayKey)).length,
+    // Every task in view, as "done / total" counts them; it used to average only
+    // the open ones, so the ring said 33% beside 4 / 20 complete.
+    progress: average(filteredTasks.map(taskProgress)),
   };
 }
 
-function TimelineView({ tasks, lang, t, onEdit, onUpdate }) {
+function TimelineView({ tasks, lang, t, onEdit, onUpdate, todayKey }) {
   const [windowStart, setWindowStart] = useDeviceParityState("tasks.timeline.windowStart", () => {
-    const current = new Date();
+    const current = localDate(todayKey);
     current.setHours(12, 0, 0, 0);
     current.setDate(current.getDate() - ((current.getDay() + 6) % 7));
     return isoDate(current);
@@ -2484,13 +2693,13 @@ function ProgressView({ tasks, t, summary }) {
       name: person.name,
       count: person.tasks.length,
       blocked: person.tasks.filter((task) => task.blocked).length,
-      progress: average(person.tasks.map((task) => task.progress)),
+      progress: average(person.tasks.map(taskProgress)),
     }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name) || String(a.id).localeCompare(String(b.id)));
   const byWorkstream = [...new Set(tasks.map((task) => task.workstream))]
     .map((name) => {
       const rows = tasks.filter((task) => task.workstream === name);
-      return { name, count: rows.length, done: rows.filter((task) => task.status === "done").length, progress: average(rows.map((task) => task.progress)) };
+      return { name, count: rows.length, done: rows.filter((task) => task.status === "done").length, progress: average(rows.map(taskProgress)) };
     })
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
@@ -2507,10 +2716,10 @@ function ProgressView({ tasks, t, summary }) {
           style={{ "--task-progress": `${summary.progress * 3.6}deg` }}
         >
           <i className="tasks-progress-ring__art" aria-hidden="true" />
-          <span><strong className="task-owned">{summary.progress}%</strong><small className="task-owned">{t("tasks.overall")}</small></span>
+          <span><strong className="task-owned">{summary.progress}%</strong><small className="task-owned">{t("tasks.overallShort")}</small></span>
         </div>
         <div>
-          <span className="eyebrow">{t("tasks.deliveryHealth")} · {t("tasks.window60")}</span>
+          <span className="eyebrow">{t("tasks.deliveryHealth")}</span>
           <h3 className="task-owned">{summary.done} / {summary.total} {t("tasks.complete")}</h3>
           <p className="task-owned">{summary.overdue === 1 ? t("tasks.overdueOne") : summary.overdue > 1 ? t("tasks.overdueCount", { count: summary.overdue }) : t("tasks.onSchedule")}</p>
         </div>

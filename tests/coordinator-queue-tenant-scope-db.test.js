@@ -106,11 +106,13 @@ describe("coordinator queue tenant-scope migration", () => {
       "member_has_role(array['coordinator'])",
       "c.organization_id = (select private.current_member_organization())",
       "c.chapter_id = (select private.current_member_chapter())",
-      // #8568 part B: the seven-day due window starts on the Eastern day;
-      // #9446 part 4a: on each case's own zone.
-      "c.deadline between (pg_catalog.now() at time zone c.time_zone)::date and (pg_catalog.now() at time zone c.time_zone)::date + 6",
+      // #15888: due within seven days by the case's next deadline, an open
+      // step's or its own, each on its own zone (private.case_next_deadline).
+      // #16347: in the order of that deadline, from the page's start on.
+      "due_ids := private.coordinator_due_case_page(p_after_deadline, p_after_id);",
+      "and (p_focus <> 'due' or c.id = any(due_ids))",
       "c.step ~* 'arb' or c.step = 'Step 4'",
-      "order by c.deadline asc nulls last, c.id asc",
+      "c.deadline asc nulls last, c.id asc",
     ]));
     expect(entry.bodyForbids).toEqual(expect.arrayContaining(["security definer"]));
     // Since 20261022053100 the pager calls private.casework_staff_can_access on
@@ -120,8 +122,11 @@ describe("coordinator queue tenant-scope migration", () => {
     expect(entry.bodyContains).toContain("and private.casework_staff_can_access(c.id)");
     expect(entry.bodyMd5).toMatch(/^[0-9a-f]{32}$/);
     const scope = contract.functions.find((row) => row.sig === "private.casework_dashboard_open_cases()");
-    expect(scope.bodyContains).toContain("c.organization_id = (select private.current_member_organization())");
-    expect(scope.bodyContains).toContain("c.chapter_id = (select private.current_member_chapter())");
+    expect(scope.bodyContains).toEqual(expect.arrayContaining([
+      "candidates as materialized",
+      "c.organization_id = caller.organization_id",
+      "c.chapter_id = caller.chapter_id",
+    ]));
   });
 });
 

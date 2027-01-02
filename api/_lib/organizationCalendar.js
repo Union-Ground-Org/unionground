@@ -230,10 +230,21 @@ export async function applyCalendarOperation({ fetchImpl = fetch, accessToken, o
  */
 export async function runOrganizationCalendarPush({ service, config, fetchImpl = fetch, budgetMs = 45_000, now = () => Date.now() }) {
   const startedAt = now();
-  const summary = { organizations: 0, upserted: 0, deleted: 0, failed: 0, tokenFailures: 0, skippedBudget: 0 };
+  const summary = { organizations: 0, upserted: 0, deleted: 0, failed: 0, tokenFailures: 0, runStatusFailures: 0, skippedBudget: 0 };
+  const recordRun = async (organizationId, status, errorCode = null) => {
+    try {
+      await service("record_organization_calendar_push_run", {
+        p_organization_id: organizationId, p_status: status, p_error_code: errorCode,
+      });
+    } catch {
+      // The event outcome may already be saved. Report the status write
+      // failure without resending the event or interrupting other calendars.
+      summary.runStatusFailures += 1;
+    }
+  };
   const work = await service("list_organization_calendar_push_work", { p_organization_limit: 10, p_operation_limit: 25 });
-  const organizations = Array.isArray(work) ? work : [];
-  for (const organization of organizations) {
+  if (!Array.isArray(work)) throw new Error("invalid_calendar_push_work_list");
+  for (const organization of work) {
     if (now() - startedAt > budgetMs) {
       summary.skippedBudget += 1;
       continue;
@@ -245,11 +256,7 @@ export async function runOrganizationCalendarPush({ service, config, fetchImpl =
       accessToken = await refreshOrganizationCalendarToken({ fetchImpl, config, refreshToken: credential?.refreshToken });
     } catch (error) {
       summary.tokenFailures += 1;
-      await service("record_organization_calendar_push_run", {
-        p_organization_id: organization.organizationId,
-        p_status: "error",
-        p_error_code: error?.code === "grant_revoked" ? "grant_revoked" : "token_refresh_failed",
-      }).catch(() => {});
+      await recordRun(organization.organizationId, "error", error?.code === "grant_revoked" ? "grant_revoked" : "token_refresh_failed");
       continue;
     }
     let succeeded = 0;
@@ -285,11 +292,8 @@ export async function runOrganizationCalendarPush({ service, config, fetchImpl =
         }).catch(() => {});
       }
     }
-    await service("record_organization_calendar_push_run", {
-      p_organization_id: organization.organizationId,
-      p_status: failed > 0 && succeeded === 0 ? "error" : "ok",
-      p_error_code: failed > 0 && succeeded === 0 ? "push_failed" : null,
-    }).catch(() => {});
+    const noneSucceeded = failed > 0 && succeeded === 0;
+    await recordRun(organization.organizationId, noneSucceeded ? "error" : "ok", noneSucceeded ? "push_failed" : null);
   }
   return summary;
 }

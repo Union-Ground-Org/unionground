@@ -1,0 +1,20 @@
+/* Tooling ledger 1583: unpinning a Compass answer
+   removes it from Home, so Unpin is button system B's red-edged destructive kind in every signed-in
+   look, including the workspace layout, on the classic Home and the alternate shell's Home alike. Scoped to the
+   pinned answers card itself, not to the Home that holds it. */
+.sg-app.sg-app:not(.sg-app--public) .compass-pins .outline-pill.outline-pill--destructive {
+  min-height: 48px;
+  border: var(--sg-button-edge) solid var(--sg-button-destructive-edge);
+  border-radius: var(--sg-corner-control);
+  background: var(--sg-button-secondary-fill);
+  color: var(--sg-button-destructive-label);
+  font-weight: 600;
+}
+.sg-app.sg-app:not(.sg-app--public) .compass-pins .outline-pill.outline-pill--destructive:not(:disabled, [aria-disabled="true"]):is(:hover, :active) { background: var(--sg-button-destructive-hover); }
+.sg-app.sg-app:not(.sg-app--public) .compass-pins .outline-pill.outline-pill--destructive:is(:disabled, [aria-disabled="true"], [data-blocked-reason]):not([aria-busy="true"]) {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--sg-button-disabled-edge);
+  background: var(--sg-button-disabled-fill);
+  color: var(--sg-button-disabled-label);
+}

@@ -55,8 +55,17 @@ export const CATALOGUE_MODULE = /^src\/lib\/i18n(?:\.js|\/.+\.js)$/;
 // bytes, not the compressed/Hermes bundle. The separate full-barrel ban remains
 // absolute. The web barrel was 947,785 bytes (about 926 KiB) on 2026-09-25;
 // importing it therefore still fails both the explicit ban and this bound.
+// On 2026-12-18 the native case screen gains two reviewed reaches at once: the
+// case packet's outcome labels (src/lib/i18n/caseOutcome.js, 2,672 bytes) and
+// the pay and proof panel's audience copy (src/lib/i18n/caseReadableAudience.js,
+// 2,410 bytes). Each fits under 40 KiB alone; together native reach is 41,770
+// bytes, so the bound is 42 KiB.
+// On 2026-12-29 the case outcome labels (src/lib/i18n/caseOutcome.js) grow by
+// 301 bytes, from 2,672 to 2,973, for the lost case reply copy (#16676). Native
+// reach goes from 42,990 to 43,291 bytes, 283 over 42 KiB, so the bound is
+// 44 KiB. The ban on the full catalogue stays absolute.
 // Keep catalogue byte measurements here so chunk comments cannot drift.
-export const MOBILE_CATALOGUE_BYTE_BUDGET = 40 * 1024;
+export const MOBILE_CATALOGUE_BYTE_BUDGET = 44 * 1024;
 
 export function mobileRouteEntries(root) {
   const appDirectory = join(root, "apps/mobile/app");

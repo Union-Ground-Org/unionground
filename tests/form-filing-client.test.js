@@ -86,6 +86,50 @@ function rpcClient({ uploadError = null, confirmError = null, confirmSequence = 
 }
 
 describe("member form file adapters", () => {
+
+  it.each(["codeless", "disconnected", "aborted", "empty"])("reuses the committed registration when its reply is %s", async (lostReply) => {
+    const mock = rpcClient();
+    const file = new File(["pdf"], "proof.pdf", { type: "application/pdf" });
+    const registrations = new Map();
+    mock.rpc.mockImplementation(async (name, args) => {
+      if (name === "confirm_member_form_file") return { data: { id: args.p_file_id } };
+      expect(name).toBe("register_member_form_file");
+      // Model the keyed endpoint and the old endpoint: without a key, each
+      // call gets a new row even if the staged file is exactly the same.
+      const key = args.p_operation_id ?? Symbol();
+      if (!registrations.has(key)) {
+        const id = registrations.size === 0 ? FORM_FILE_ID : "298c801e-3582-4d09-90ef-ac6dbe5e244d";
+        registrations.set(key, { id, formId: "form-1", bucketId: "member-form-files",
+          objectName: `form-1/${id}/proof.pdf`, filename: "proof.pdf", mimeType: "application/pdf" });
+      }
+      if (mock.rpc.mock.calls.length === 1) {
+        if (lostReply === "disconnected") throw new TypeError("Failed to fetch");
+        if (lostReply === "aborted") throw new DOMException("Request aborted", "AbortError");
+        return { data: null, error: lostReply === "empty" ? null : { code: "", message: "Failed to fetch" } };
+      }
+      return { data: registrations.get(key), error: null };
+    });
+    const failure = await addMemberFormFile(mock.client, "form-1", file).catch((error) => error);
+    expect(failure).toMatchObject({ details: "form_file_registration_unconfirmed" });
+    expect(mock.upload).not.toHaveBeenCalled();
+    await expect(addMemberFormFile(mock.client, "other-form", file, { retryUpload: failure.retryUpload }))
+      .rejects.toThrow("Upload retry does not belong to this record.");
+    const attached = await addMemberFormFile(mock.client, "form-1", file, { retryUpload: failure.retryUpload });
+    expect(registrations.size).toBe(1);
+    expect(attached.id).toBe(FORM_FILE_ID);
+    expect(mock.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a coded refusal of the registration", async () => {
+    const mock = rpcClient();
+    mock.rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", details: "private_file_unsupported_format", message: "Unsupported" } });
+    const failure = await addMemberFormFile(mock.client, "form-1", new File(["pdf"], "proof.pdf", { type: "application/pdf" }))
+      .catch((error) => error);
+    expect(failure).toMatchObject({ code: "22023", details: "private_file_unsupported_format" });
+    expect(failure.retryUpload).toBeUndefined();
+    expect(mock.upload).not.toHaveBeenCalled();
+  });
+
   it("resumes the same registered form file after an unfinished check", async () => {
     const mock = rpcClient({ inspection: inspectionServer(jsonResponse(429, {})) });
     const file = new File(["pdf"], "proof.pdf", { type: "application/pdf" });
@@ -111,6 +155,7 @@ describe("member form file adapters", () => {
     expect(mock.formQuery.eq).toHaveBeenCalledWith("id", "form-1");
     expect(mock.rpc).toHaveBeenNthCalledWith(1, "register_member_form_file", {
       p_form_id: "form-1", p_filename: "proof.pdf", p_mime_type: "application/pdf", p_size_bytes: 3,
+      p_operation_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     expect(mock.upload).toHaveBeenCalledWith(`form-1/${FORM_FILE_ID}/proof.pdf`, file, { contentType: "application/pdf", upsert: false });
     expect(mock.rpc).toHaveBeenNthCalledWith(2, "confirm_member_form_file", { p_file_id: FORM_FILE_ID });
@@ -146,6 +191,7 @@ describe("member form file adapters", () => {
     await addMemberFormFile(mock.client, "form-1", { name: "proof.pdf", type: "application/pdf", size: 10485760 });
     expect(mock.rpc).toHaveBeenNthCalledWith(1, "register_member_form_file", {
       p_form_id: "form-1", p_filename: "proof.pdf", p_mime_type: "application/pdf", p_size_bytes: 10485760,
+      p_operation_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
   });
 
@@ -160,7 +206,7 @@ describe("member form file adapters", () => {
   });
 
   it("retries an ambiguous confirmation and never removes bytes the server may already have accepted", async () => {
-    // The round-2 P3. An ambiguous confirmation failure says nothing about
+    // An ambiguous confirmation failure says nothing about
     // whether the statement committed, and this path used to answer it by
     // deleting the row and the object. The case and task paths reconcile
     // instead; so does this one now.
@@ -294,7 +340,7 @@ describe("member form file adapters", () => {
     expect(mock.createSignedUrl).not.toHaveBeenCalled();
   });
 
-  it("reports a 4xx from Storage as a stale verdict the member can re-check", async () => {
+  it("reports a 4xx from Storage as a stale verdict the worker can re-check", async () => {
     const mock = rpcClient();
     mock.download.mockResolvedValueOnce({ data: null, error: { message: "denied", status: 400 } });
     await expect(memberFormFileBlob(mock.client, { formId: "form-1", bucketId: "member-form-files", objectName: "path" }))

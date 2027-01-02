@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { memberResourcesForRoute } from "../src/lib/memberSessionLoader.js";
+import { t as translate } from "../src/lib/i18n.js";
 import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
 keepKeyboardShortcutsOn();
@@ -50,6 +51,7 @@ beforeEach(() => {
     session: { user: backend.user("model-a"), access_token: "model-token" },
     loader: null, pending: [], operations: [], hold: false, holdResource: null, fail: null, failAfterRightsWrite: false, holdReply: false, replyPending: null, subscribers: [], namedSubscribers: {}, feeds: [], liveSequences: new Map(),
     rows: {
+      "rpc:get_member_organization_configuration": { regionalFormats: { country: "US" } },
       "table:member_rights_lessons": [{ id: "lesson", label: "Model lesson", title: "Model lesson", steps: ["One"], order_index: 1 }],
       "table:member_rights_progress": [{ lesson_id: "lesson", completed_steps: [] }],
       "table:member_guide_threads": [{ id: "guide", title: "Retained model conversation" }],
@@ -98,11 +100,11 @@ it('R5 adversarial: retained Rights data and a failed refresh expose a retry tog
  const state=backend.state;
  render(<App/>);await screen.findByRole('heading',{name:/Model/});
  await flush(()=>go('rights'));
- await screen.findByRole('heading',{name:'Learn'});
+ await screen.findByRole('heading',{name:'Organizing rights'});
  state.fail='table:member_rights_lessons';
  await act(async()=>{await state.loader.loadRoute('rights',{force:true});});
  expect(state.loader.failuresForResources(['table:member_rights_lessons'])).toHaveLength(1);
- expect(screen.getByRole('heading',{name:'Learn'})).toBeVisible();
+ expect(screen.getByRole('heading',{name:'Organizing rights'})).toBeVisible();
  expect(screen.queryByRole('button',{name:'Try again'})).not.toBeNull();
 });
 
@@ -110,7 +112,7 @@ it('R5 adversarial: saved Rights progress survives a failed read and offers retr
  const state=backend.state;
  render(<App/>);await screen.findByRole('heading',{name:/Model/});
  await flush(()=>go('rights'));
- await screen.findByRole('heading',{name:'Learn'});
+ await screen.findByRole('heading',{name:'Organizing rights'});
  const start=document.querySelector('.learn-hero__cta');if(start)fireEvent.click(start);
  await waitFor(()=>expect(document.querySelector('.learn-step')).not.toBeNull());
  state.failAfterRightsWrite=true;
@@ -232,8 +234,8 @@ it("confirmed Rights progress persists across navigation and is replaced only by
   render(<App />);
   await screen.findByRole("heading", { name: /Model/ });
   await flush(() => go("rights"));
-  await screen.findByRole("heading", { name: "Learn" });
-  fireEvent.click(document.querySelector(".learn-hero__cta"));
+  await screen.findByRole("heading", { name: "Organizing rights" });
+  fireEvent.click(await screen.findByRole("button", { name: /^(Start|Continue) the walkthrough$/ }));
   state.failAfterRightsWrite = true;
   fireEvent.click(document.querySelector(".learn-step"));
   await screen.findByRole("button", { name: "Try again" });
@@ -241,8 +243,8 @@ it("confirmed Rights progress persists across navigation and is replaced only by
   await flush(() => go("today"));
   await screen.findByRole("heading", { name: /Model/ });
   await flush(() => go("rights"));
-  await screen.findByRole("heading", { name: "Learn" });
-  fireEvent.click(document.querySelector(".learn-hero__cta"));
+  await screen.findByRole("heading", { name: "Organizing rights" });
+  fireEvent.click(await screen.findByRole("button", { name: /^(Start|Continue) the walkthrough$/ }));
   expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "true");
   const before = state.operations.length;
   await flush(); await flush();
@@ -253,8 +255,8 @@ it("confirmed Rights progress persists across navigation and is replaced only by
   await waitFor(() => expect(state.loader.inspect().get("table:member_rights_progress")?.status).toBe("loaded"));
   // Refresh retains the open lesson instead of returning to the Learn index.
   await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
-  if (!document.querySelector(".learn-step")) fireEvent.click(document.querySelector(".learn-hero__cta"));
-  expect(document.querySelector(".learn-step")).toHaveAttribute("aria-pressed", "false");
+  // The retry alert can clear before the lesson applies the returned progress.
+  await waitFor(() => expect(screen.getByRole("button", { name: "One" })).toHaveAttribute("aria-pressed", "false"));
 });
 
 it("palette hydration cannot publish the old identity's private search rows", async () => {
@@ -317,4 +319,204 @@ it("old board callbacks cannot publish or reconcile under a new member", async (
   });
   expect(state.loader.revision).toBe(revision);
   expect(screen.queryByText('Private old board change')).toBeNull();
+});
+
+// #16797: late answers about a block, in the app itself: two private chats and a channel with the blocked person's post.
+const PERSON = "00000000-0000-4000-8000-000000000002";
+const LOST_READ = { code: "57014", message: "canceling statement" };
+const blockAnswer = (blocked) => ({ id: "peer-1", state: blocked ? "blocked_by_viewer" : "open", ...(blocked ? { blockedId: PERSON, chapterId: "chapter-model" } : { blockedId: null, unblockedId: PERSON }) });
+async function openChats(lang, blocked) {
+  const state = backend.state;
+  const thread = "00000000-0000-4000-8000-000000000006";
+  Object.assign(state.rows, {
+    "table:chapter_spaces": [{ id: "space-1", chapter_id: "chapter-model", name: "Safety", visibility: "chapter", archived_at: null }],
+    "table:chapter_threads": [{ id: thread, space_id: "space-1", chapter_id: "chapter-model", title: "Loading dock", kind: "topic", status: "open", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-24T14:12:00Z" }],
+    "table:chapter_thread_posts": [{ id: "post-1", thread_id: thread, chapter_id: "chapter-model", author_id: PERSON, author_name: "Pat Tamarack", written_in_office: false, body: "Words of the blocked person", mentioned_user_ids: [], created_at: "2026-12-24T14:12:00Z" }],
+    "rpc:get_my_channel_blocks": { people: blocked ? [PERSON] : [], official: [], chapterId: "chapter-model" },
+    "rpc:list_reward_peer_contact": { available: true, canRequest: false, code: "", incoming: [], outgoing: [], conversations: [{ id: "peer-1", peerName: "Pat Tamarack", peerInitials: "PT", state: blocked ? "blocked_by_viewer" : "open", messages: [], updatedAt: "2026-12-24T14:00:00Z", unreadCount: 0 }] },
+  });
+  state.profiles = { "model-a": { id: "model-a", first_name: "Model", full_name: "Model Member", initials: "MM", language: lang, chapter_id: "chapter-model" } };
+  render(<App />);
+  await screen.findByRole("heading", { name: /Model/ });
+  const say = (key, values) => translate(lang, key, values);
+  const press = async (key, values) => { const button = await screen.findByRole("button", { name: say(key, values) }); await flush(() => { fireEvent.click(button); }); };
+  const chat = async () => {
+    await flush(() => go("messages"));
+    fireEvent.click((await screen.findAllByRole("button", { name: /Pat Tamarack/ }))[0]);
+  };
+  const block = async () => { await press("inbox.peerBlock", { name: "Pat Tamarack" }); await press("inbox.peerBlockYes"); };
+  const answer = async (request, data) => { await flush(() => { request.resolve({ data, error: null }); }); await flush(); };
+  const failing = () => { state.errors = { "rpc:get_my_channel_blocks": LOST_READ, "rpc:list_reward_peer_contact": LOST_READ }; };
+  const topic = () => screen.findByRole("button", { name: /Loading dock/ });
+  return { state, say, press, chat, block, answer, failing, topic };
+}
+afterEach(() => { delete backend.state.errors; delete backend.state.profiles; });
+
+it.each(["en", "es"])("never shows a blocked person again when an earlier Unblock is answered after the Block (%s)", async (lang) => {
+  const { state, say, press, chat, block, answer, failing, topic } = await openChats(lang, true);
+  await chat();
+  state.holdResource = "rpc:set_peer_conversation_block";
+  await press("inbox.peerUnblock");
+  await waitFor(() => expect(state.pending).toHaveLength(1));
+  state.holdResource = null;
+  await flush(() => go("today"));
+  await chat();
+  state.rows["rpc:set_peer_conversation_block"] = blockAnswer(false);
+  state.rows["rpc:get_my_channel_blocks"] = { people: [], official: [], chapterId: "chapter-model" };
+  state.rows["rpc:list_reward_peer_contact"].conversations[0].state = "open";
+  await press("inbox.peerUnblock");
+  await screen.findByLabelText(say("inbox.peerComposer"));
+  failing();
+  state.rows["rpc:set_peer_conversation_block"] = blockAnswer(true);
+  await block();
+  expect(await screen.findByRole("button", { name: say("inbox.peerUnblock") })).toBeInTheDocument();
+  await answer(state.pending[0], blockAnswer(false));
+  expect(screen.getByRole("button", { name: say("inbox.peerUnblock") })).toBeInTheDocument();
+  expect(screen.queryByLabelText(say("inbox.peerComposer"))).toBeNull();
+  await flush(() => go("organize/organize"));
+  expect(await topic()).toHaveTextContent(/0$/);
+  fireEvent.click(await topic());
+  expect(await screen.findByRole("dialog", { name: "Loading dock" })).toHaveTextContent(say("channelBlocks.blocked"));
+  expect(screen.queryByText("Words of the blocked person")).toBeNull();
+});
+
+// Tab A pressed Unblock and its answer is slow; another tab or device blocked again. Coming back here asks for both lists.
+it.each(["en", "es"].flatMap((lang) => [[lang, "good"], [lang, "failed"]]))("keeps a Block made elsewhere when this page's older Unblock is answered (%s, refresh %s)", async (lang, refresh) => {
+  const { state, say, press, chat, answer, failing, topic } = await openChats(lang, true);
+  await chat();
+  state.holdResource = "rpc:set_peer_conversation_block";
+  await press("inbox.peerUnblock");
+  await waitFor(() => expect(state.pending).toHaveLength(1));
+  state.holdResource = null;
+  if (refresh === "failed") failing();
+  await flush(() => { window.dispatchEvent(new Event("focus")); });
+  await flush();
+  failing();
+  await answer(state.pending[0], blockAnswer(false));
+  expect(screen.queryByLabelText(say("inbox.peerComposer"))).toBeNull();
+  await flush(() => go("organize/organize"));
+  expect(await topic()).toHaveTextContent(/0$/);
+  fireEvent.click(await topic());
+  expect(await screen.findByRole("dialog", { name: "Loading dock" })).toHaveTextContent(say("channelBlocks.blocked"));
+  expect(screen.queryByText("Words of the blocked person")).toBeNull();
+});
+
+it.each(["en", "es"])("brings the person back with the good read after Unblock, in the chat and in Organize (%s)", async (lang) => {
+  const { state, say, press, chat, failing, topic } = await openChats(lang, true);
+  await chat();
+  state.rows["rpc:set_peer_conversation_block"] = blockAnswer(false);
+  failing();
+  await press("inbox.peerUnblock");
+  const line = await screen.findByText(`${say("inbox.peerUnread.nothing", { name: "Pat Tamarack" })} ${say("inbox.peerHidden.nothing")}`);
+  const again = within(line.closest(".peer-thread__safety")).getByRole("button", { name: say("app.tryAgain") });
+  expect(screen.queryByLabelText(say("inbox.peerComposer"))).toBeNull();
+  delete state.errors;
+  state.rows["rpc:get_my_channel_blocks"] = { people: [], official: [], chapterId: "chapter-model" };
+  state.rows["rpc:list_reward_peer_contact"].conversations[0].state = "open";
+  await flush(() => { fireEvent.click(again); });
+  expect(await screen.findByLabelText(say("inbox.peerComposer"))).toBeInTheDocument();
+  await flush(() => go("organize/organize"));
+  fireEvent.click(await topic());
+  await screen.findByRole("dialog", { name: "Loading dock" });
+  expect(await screen.findByText("Words of the blocked person")).toBeInTheDocument();
+});
+
+// #16465: a block made in another tab or on a phone counts in an open Organize when the reader comes back to it.
+it("asks again whom the reader blocked, and only that, when they come back to Organize", async () => {
+  const state = backend.state;
+  render(<App />);
+  await screen.findByRole("heading", { name: /Model/ });
+  await flush(() => go("organize/organize"));
+  await waitFor(() => expect(state.loader.inspect().get("rpc:get_my_channel_blocks")?.status).toBe("loaded"));
+  await flush();
+  const asked = () => state.operations.map((operation) => operation.resource);
+  const { length } = asked();
+  await flush(() => { window.dispatchEvent(new Event("focus")); });
+  await waitFor(() => expect(asked().length).toBeGreaterThan(length));
+  await flush();
+  expect(new Set(asked().slice(length))).toEqual(new Set(["rpc:get_my_channel_blocks"]));
+  // Not on a page without channels.
+  await flush(() => go("voting"));
+  await flush();
+  const before = asked().filter((name) => name === "rpc:get_my_channel_blocks").length;
+  await flush(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
+  expect(asked().filter((name) => name === "rpc:get_my_channel_blocks")).toHaveLength(before);
+});
+
+it.each(["messages", "organize/organize"])("reads once per return to %s even when the prior return is still waiting", async (view) => {
+  const state = backend.state;
+  const resource = "rpc:get_my_channel_blocks";
+  render(<App />);
+  await screen.findByRole("heading", { name: /Model/ });
+  await flush(() => go(view));
+  await waitFor(() => expect(state.loader.inspect().get(resource)?.status).toBe("loaded"));
+  const reads = () => state.operations.filter(op => op.resource === resource).length;
+  const before = reads();
+  state.holdResource = resource;
+  // Timestamp each pair together even if rendering in the test takes a while.
+  const pair = async (first, second) => {
+    for (const event of [new Event(first), new Event(second)]) {
+      await flush(() => (event.type === "focus" ? window : document).dispatchEvent(event));
+    }
+  };
+  await pair("visibilitychange", "focus");
+  expect(reads()).toBe(before + 1);
+  state.holdResource = null;
+  window.dispatchEvent(new Event("blur"));
+  await pair("focus", "visibilitychange");
+  expect(reads()).toBe(before + 2);
+  await flush(() => state.pending[0].resolve({ data: state.pending[0].data, error: null }));
+});
+
+// #16797: the block was made on a phone while Home was open, and the return to the tab found Home, where nothing asks.
+// Opening a thread saves the read mark and loads the list with it; the topic list has no such save, and the save can fail.
+it.each([["en", "You blocked this person."], ["es", "Bloqueaste a esta persona."]])("asks for the list again when Organize is opened from another page of the site (%s)", async (lang, line) => {
+  const state = backend.state;
+  const [person, thread] = ["00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000006"];
+  Object.assign(state.rows, {
+    "table:chapter_spaces": [{ id: "space-1", chapter_id: "chapter-model", name: "Safety", visibility: "chapter", archived_at: null }],
+    "table:chapter_threads": [{ id: thread, space_id: "space-1", chapter_id: "chapter-model", title: "Loading dock", kind: "topic", status: "open", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-24T14:12:00Z" }],
+    "table:chapter_thread_posts": [{ id: "post-1", thread_id: thread, chapter_id: "chapter-model", author_id: person, author_name: "Pat Tamarack", written_in_office: false, body: "Words of the blocked person", mentioned_user_ids: [], created_at: "2026-12-24T14:12:00Z" }],
+  });
+  state.profiles = { "model-a": { id: "model-a", first_name: "Model", full_name: "Model Member", initials: "MM", language: lang, chapter_id: "chapter-model" } };
+  state.fail = "rpc:mark_chapter_space_read";
+  render(<App />);
+  await screen.findByRole("heading", { name: /Model/ });
+  const asked = () => state.operations.filter((operation) => operation.resource === "rpc:get_my_channel_blocks").length;
+  const topic = () => screen.findByRole("button", { name: /Loading dock/ });
+  await flush(() => go("organize/organize"));
+  expect(await topic()).toHaveTextContent(/1$/);
+  // The first opening asks once: the page's own load does it.
+  expect(asked()).toBe(1);
+  await flush(() => go("today"));
+  state.rows["rpc:get_my_channel_blocks"] = { people: [person], official: [], chapterId: "chapter-model" };
+  await flush(() => { window.dispatchEvent(new Event("focus")); });
+  expect(asked()).toBe(1);
+  await flush(() => go("organize/organize"));
+  await waitFor(async () => expect(await topic()).toHaveTextContent(/0$/));
+  expect(asked()).toBe(2);
+  fireEvent.click(await topic());
+  expect(await screen.findByRole("dialog", { name: "Loading dock" })).toHaveTextContent(line);
+  expect(screen.queryByText("Words of the blocked person")).toBeNull();
+});
+
+it.each(["en", "es"])("lets the list asked for when Organize opened bring nobody back who was blocked meanwhile (%s)", async (lang) => {
+  const { state, say, chat, block, answer, failing, topic } = await openChats(lang, false);
+  await chat();
+  state.holdResource = "rpc:set_peer_conversation_block";
+  await block();
+  await waitFor(() => expect(state.pending).toHaveLength(1));
+  // Organize asks whom the reader blocked before the Block is stored.
+  state.holdResource = "rpc:get_my_channel_blocks";
+  await flush(() => go("organize/organize"));
+  await waitFor(() => expect(state.pending).toHaveLength(2));
+  expect(state.pending[1]).toMatchObject({ resource: "rpc:get_my_channel_blocks", data: { people: [] } });
+  state.holdResource = null;
+  failing();
+  await answer(state.pending[0], blockAnswer(true));
+  await answer(state.pending[1], state.pending[1].data);
+  expect(await topic()).toHaveTextContent(/0$/);
+  fireEvent.click(await topic());
+  expect(await screen.findByRole("dialog", { name: "Loading dock" })).toHaveTextContent(say("channelBlocks.blocked"));
+  expect(screen.queryByText("Words of the blocked person")).toBeNull();
 });

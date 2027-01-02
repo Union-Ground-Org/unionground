@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import type { ExactSessionIdentity } from '../services/sessionResume';
-import { createAccountSessionIdentity } from './accountSessionIdentity';
+import { createAccountSessionIdentity, type AuthenticatedSessionGuard } from './accountSessionIdentity';
 
 const SID_A = '11111111-1111-4111-8111-111111111111';
 const SID_B = '22222222-2222-4222-8222-222222222222';
@@ -102,7 +102,7 @@ function provider() {
   }) as {
     observedAuthIdentity: ReturnType<typeof createAccountSessionIdentity>;
     account(userID: string | null): () => boolean;
-    transition(): () => boolean;
+    transition(): AuthenticatedSessionGuard;
   };
   callbacks.observedAuthIdentity.current = identity('user-a');
   return { ...callbacks, activeUserID, sessionTransition };
@@ -116,8 +116,24 @@ describe('AppProvider capture ownership', () => {
     f.sessionTransition.current++;
     expect(account()).toBe(true);
     expect(transition()).toBe(false);
+    expect(transition.accountChanged?.()).toBe(false);
     f.observedAuthIdentity.current = identity('user-a', SID_A, 2);
     expect(account()).toBe(true);
+  });
+  it('can identify a different signed-in account without treating sign-out as an account switch', () => {
+    const f = provider();
+    const transition = f.transition();
+    f.sessionTransition.current++;
+    f.activeUserID.current = 'user-b';
+    expect(transition()).toBe(false);
+    expect(transition.accountChanged?.()).toBe(true);
+    f.activeUserID.current = null;
+    expect(transition()).toBe(false);
+    expect(transition.accountChanged?.()).toBe(false);
+    const withoutAccount = f.transition();
+    f.activeUserID.current = 'user-a';
+    expect(withoutAccount()).toBe(false);
+    expect(withoutAccount.accountChanged?.()).toBe(false);
   });
   it('refuses a mismatched rendered user and a cleared active user', () => {
     const f = provider();

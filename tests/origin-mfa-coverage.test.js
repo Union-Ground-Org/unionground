@@ -83,6 +83,23 @@ describe("admin reset outcomes", () => {
     expect(await run(adminReset, { userId: USER })).toEqual({ status: 403, body: { error: "not-permitted" } });
     expect(calls.map(c => c.key)).toEqual(["user", "authorize_mfa_reset"]);
   });
+  it.each([
+    ["authorize_mfa_reset", "a timeout", () => new DOMException("timed out", "TimeoutError")],
+    ["authorize_mfa_reset", "a 503", () => reply({}, 503)],
+    ["authorize_mfa_reset", "an unreadable reply", () => new Response("not json")],
+    ["begin_mfa_reset", "a lost reply", () => new TypeError("offline")],
+    ["begin_mfa_reset", "a 500", () => reply({}, 500)],
+  ])("answers an outage of %s (%s) as unavailable without touching a factor", async (rpc, _kind, failure) => {
+    const calls = upstream({ [rpc]: () => failure() });
+    expect(await run(adminReset, { userId: USER })).toEqual({ status: 503, body: { error: "auth-service-unavailable" } });
+    expect(calls.map(c => c.key)).toEqual(["user", "authorize_mfa_reset", ...(rpc === "begin_mfa_reset" ? [rpc] : [])]);
+  });
+  // "unknown member" is a 22023 (400) and an outranked or foreign target a
+  // 42501 (403): the caller reads the same flat answer for each.
+  it.each([["22023", "unknown member", 400], ["42501", "admin rank insufficient", 403]])("keeps SQLSTATE %s (%s) on the flat refusal", async (code, message, status) => {
+    upstream({ authorize_mfa_reset: reply({ code, message }, status) });
+    expect(await run(adminReset, { userId: USER })).toEqual({ status: 403, body: { error: "not-permitted" } });
+  });
   it("refuses the authenticated caller's own id even if authorization RPCs would succeed", async () => {
     const calls = upstream({ user: { id: USER } });
     expect(await run(adminReset, { userId: USER })).toEqual({ status: 403, body: { error: "not-permitted" } });

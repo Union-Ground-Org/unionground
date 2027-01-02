@@ -117,7 +117,7 @@ describe("loadAdminDesk MFA degrade + mapping", () => {
     expect(desk.roster).toHaveLength(1);
   });
 
-  it("maps verifiedAt to a localized label and coerces the org count", async () => {
+  it("keeps verifiedAt for the page to print and coerces the org count", async () => {
     const { loadAdminDesk } = await import("../src/lib/memberApi.js");
     const client = {
       rpc: async (name) => baseRpc(name) ?? {
@@ -130,7 +130,8 @@ describe("loadAdminDesk MFA degrade + mapping", () => {
     };
     const desk = await loadAdminDesk(client);
     expect(desk.mfa.enrolledMembers).toBe(3);
-    expect(desk.mfa.staff[0].verifiedLabel).toContain("Jul");
+    expect(desk.mfa.staff[0].verifiedAt).toBe("2026-07-12T10:00:00Z");
+    expect(desk.mfa.staff[0]).not.toHaveProperty("verifiedLabel");
   });
 });
 
@@ -142,12 +143,12 @@ describe("loadAdminDesk MFA degrade + mapping", () => {
 const MFA_CARD_FIXTURE = {
   enrolledMembers: 214,
   staff: [
-    { userId: "staff-an", fullName: "Avery Nguyen", initials: "AN", roles: ["advisor"], totpVerified: false, verifiedLabel: "", otherFactors: 0 },
-    { userId: "staff-so", fullName: "Sam Okafor", initials: "SO", roles: ["steward"], totpVerified: false, verifiedLabel: "", otherFactors: 1 },
-    { userId: "staff-jp", fullName: "Jordan Patel", initials: "JP", roles: ["coordinator"], totpVerified: false, verifiedLabel: "", otherFactors: 0 },
-    { userId: "staff-tm", fullName: "Taylor Morgan", initials: "TM", roles: ["vp"], totpVerified: false, verifiedLabel: "", otherFactors: 0 },
-    { userId: "staff-ar", fullName: "Alex Rivera", initials: "AR", roles: ["admin"], totpVerified: true, verifiedLabel: "Jul 12", otherFactors: 0 },
-    { userId: "staff-pc", fullName: "Priya Chandran", initials: "PC", roles: ["steward"], totpVerified: true, verifiedLabel: "Jun 30", otherFactors: 0 },
+    { userId: "staff-an", fullName: "Avery Nguyen", initials: "AN", roles: ["advisor"], totpVerified: false, verifiedAt: null, otherFactors: 0 },
+    { userId: "staff-so", fullName: "Sam Okafor", initials: "SO", roles: ["steward"], totpVerified: false, verifiedAt: null, otherFactors: 1 },
+    { userId: "staff-jp", fullName: "Jordan Patel", initials: "JP", roles: ["coordinator"], totpVerified: false, verifiedAt: null, otherFactors: 0 },
+    { userId: "staff-tm", fullName: "Taylor Morgan", initials: "TM", roles: ["vp"], totpVerified: false, verifiedAt: null, otherFactors: 0 },
+    { userId: "staff-ar", fullName: "Alex Rivera", initials: "AR", roles: ["admin"], totpVerified: true, verifiedAt: "2026-07-12T10:00:00Z", otherFactors: 0 },
+    { userId: "staff-pc", fullName: "Priya Chandran", initials: "PC", roles: ["steward"], totpVerified: true, verifiedAt: "2026-06-30T15:00:00Z", otherFactors: 0 },
   ],
 };
 const MFA_POLICY_CARD_FIXTURE = { requireStaffMfa: false, staffTotal: 6, staffEnrolled: 2, callerEnrolled: true };
@@ -185,15 +186,27 @@ describe("admin view MFA status card", () => {
     return api;
   }
 
-  it("summarizes staff coverage and the org-wide count, on-status chips per person", async () => {
+  it("names what the organization counts and each status measures", async () => {
     renderAdmin(adminDeskWithMfaFixture());
-    expect(await screen.findByText("2 of 6 staff members have two-step sign-in on · 214 workers in all have it on")).toBeInTheDocument();
+    expect(await screen.findByText("Entire organization: 2 of 6 staff members have a verified authenticator app · 214 workers have a verified app (including staff)")).toBeInTheDocument();
     const mfa = within(document.getElementById("admin-mfa"));
-    expect(mfa.getByText("On · Jul 12")).toBeInTheDocument();
-    expect(mfa.getAllByText("Off").length).toBe(4);
+    expect(mfa.getByText("App verified · Jul 12")).toBeInTheDocument();
+    expect(mfa.getAllByText("No verified app").length).toBe(4);
+    expect(mfa.getByText("This roster shows verified authenticator apps. An app code is the only supported second step; codes sent to your phone aren’t supported.")).toBeVisible();
+    expect(mfa.queryByText(/passkey|security key/i)).toBeNull();
     // A verified factor this client cannot challenge must be visible, not
     // silently counted as protection.
     expect(mfa.getByText("1 other two-step method this app can't use")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Reset two-step sign-in for Avery Nguyen", "A reset can still clear unfinished setup or a recovery lock and block existing sign-in sessions."],
+    ["es", "Restablecer el inicio en dos pasos para Avery Nguyen", "Restablecer el acceso aún puede borrar una configuración incompleta o un bloqueo de recuperación, y bloquear las sesiones abiertas."],
+  ])("explains why a row without a verified app still offers a two-step reset (%s)", async (lang, action, note) => {
+    renderAdmin(adminDeskWithMfaFixture(), lang);
+    await screen.findByRole("button", { name: new RegExp(action) });
+    const card = within(document.getElementById("admin-mfa"));
+    expect(card.getByText(note)).toBeVisible();
   });
 
   it("says 'unavailable', not 'off for everyone', when the MFA reader fails", async () => {
@@ -201,7 +214,7 @@ describe("admin view MFA status card", () => {
     seed.mfa = null;
     renderAdmin(seed);
     expect(await screen.findByText("Two-step status could not be loaded.")).toBeInTheDocument();
-    expect(screen.queryByText(/staff members have two-step sign-in on/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/staff members have a verified authenticator app/)).not.toBeInTheDocument();
   });
 
   it("explains an empty roster instead of rendering a blank card", async () => {
@@ -212,12 +225,12 @@ describe("admin view MFA status card", () => {
   });
 
   // #9533 A-1: "35 members org-wide" beside 66 staff read as the organization's
-  // size; it counts members with two-step on. The "staff must set up" line
+  // size; it counts members with a verified app. The "staff must set up" line
   // said nothing of the staff still Off. The reset stays on every other row:
   // the endpoint deletes every factor GoTrue lists (unverified ones too) and
   // releases recovery locks and sessions, while a row counts verified factors
-  // only, so no row can show there is nothing to reset (gate read of 28640011).
-  it("keeps the reset on Off rows, rows without indicators and verified rows, and counts staff still to set up", async () => {
+  // only, so no row can show there is nothing to reset.
+  it("keeps the reset on rows without a verified app, rows without indicators and verified rows, and counts staff still to set up", async () => {
     const desk = adminDeskWithMfaFixture();
     desk.mfaPolicy = { ...MFA_POLICY_CARD_FIXTURE, requireStaffMfa: true };
     // Avery's row carries no indicators at all; Jordan's carries nulls.
@@ -225,32 +238,32 @@ describe("admin view MFA status card", () => {
     delete avery.totpVerified; delete avery.otherFactors;
     Object.assign(desk.mfa.staff.find((row) => row.userId === "staff-jp"), { totpVerified: null, otherFactors: null });
     renderAdmin(desk);
-    await screen.findByText(/workers in all have it on/);
+    await screen.findByText(/workers have a verified app/);
     const mfa = within(document.getElementById("admin-mfa"));
     const resetFor = (name) => mfa.queryByRole("button", { name: new RegExp(`Reset two-step sign-in for ${name}`) });
     for (const name of ["Avery Nguyen", "Jordan Patel", "Taylor Morgan", "Sam Okafor", "Alex Rivera", "Priya Chandran"]) {
       expect(resetFor(name)).not.toBeNull();
     }
-    expect(screen.getByText("4 of 6 staff members have not set it up yet, so they cannot use their staff roles until they do.")).toBeInTheDocument();
+    expect(screen.getByText("This check did not confirm setup for 4 of 6 staff members.")).toBeInTheDocument();
   });
 
   // #9533 verify read: with one staff member in all, "1 of 1 staff members"
   // read wrong; the note names the only staff member instead.
   it.each([
-    ["en", "Your one staff member has not set it up yet, so they cannot use a staff role until they do."],
-    ["es", "La única persona del personal todavía no lo ha configurado, así que no puede usar sus roles hasta entonces."],
+    ["en", "This check did not confirm setup for your only staff member."],
+    ["es", "Esta revisión no pudo confirmar la configuración de la única persona del personal."],
   ])("says the only staff member is waiting when the staff total is one (%s)", async (lang, waiting) => {
     const desk = adminDeskWithMfaFixture();
     desk.mfa = { enrolledMembers: 0, staff: MFA_CARD_FIXTURE.staff.slice(0, 1) };
     desk.mfaPolicy = { requireStaffMfa: true, staffTotal: 1, staffEnrolled: 0, callerEnrolled: true };
     renderAdmin(desk, lang);
     expect(await screen.findByText(waiting)).toBeInTheDocument();
-    expect(screen.queryByText(/^1 (of|de) 1 /)).toBeNull();
+    expect(screen.queryByText(/\b1 (of|de) 1 /)).toBeNull();
   });
 
   it.each([
-    ["en", "1 of 2 staff members have two-step sign-in on · 1 worker in all has it on", "1 of 2 staff members has not set it up yet, so that person cannot use a staff role until they do."],
-    ["es", "1 de 2 integrantes del personal tienen el inicio en dos pasos activo · 1 trabajador en total lo tiene activo", "1 de 2 integrantes del personal todavía no lo ha configurado, así que no puede usar sus roles hasta entonces."],
+    ["en", "Entire organization: 1 of 2 staff members have a verified authenticator app · 1 worker has a verified app (including staff)", "This check did not confirm setup for 1 of 2 staff members."],
+    ["es", "Toda la organización: 1 de 2 integrantes del personal tienen una app de autenticación verificada · 1 trabajador tiene una app verificada (incluido el personal)", "Esta revisión no pudo confirmar la configuración de 1 de 2 integrantes del personal."],
   ])("says one member and one waiting staff member in the singular (%s)", async (lang, summary, waiting) => {
     const desk = adminDeskWithMfaFixture();
     desk.mfa = { enrolledMembers: 1, staff: MFA_CARD_FIXTURE.staff.slice(4, 5).concat(MFA_CARD_FIXTURE.staff.slice(0, 1)) };
@@ -262,8 +275,10 @@ describe("admin view MFA status card", () => {
 
   it("renders the card in Spanish", async () => {
     renderAdmin(adminDeskWithMfaFixture(), "es");
-    expect(await screen.findByText("2 de 6 integrantes del personal tienen el inicio en dos pasos activo · 214 trabajadores en total lo tienen activo")).toBeInTheDocument();
-    expect(screen.getByText("Activo · Jul 12")).toBeInTheDocument();
+    expect(await screen.findByText("Toda la organización: 2 de 6 integrantes del personal tienen una app de autenticación verificada · 214 trabajadores tienen una app verificada (incluido el personal)")).toBeInTheDocument();
+    expect(screen.getByText("App verificada · 12 jul")).toBeInTheDocument();
+    expect(screen.getAllByText("Sin app verificada")).toHaveLength(4);
+    expect(screen.getByText("Esta lista muestra las apps de autenticación verificadas. Solo se admite un código de la app como segundo paso; no se admiten códigos enviados a tu teléfono.")).toBeVisible();
   });
 });
 

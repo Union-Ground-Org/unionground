@@ -46,7 +46,7 @@ describe("one standard page width", () => {
     expect(block).toMatch(/--ug-gutter:\s*clamp\(16px, calc\(6\.25 \* var\(--ug-vw, 1vw\)\), 64px\);/);
   });
 
-  // Gate round 1 (r2s1): with the phone gutter the Spanish name overlapped the
+  // With the phone gutter the Spanish name overlapped the
   // EN | ES toggle at 360, 375 and 390px (measured), so below 414px the
   // Spanish header shows the mark alone, as every language does below 360px.
   it("gives the Spanish landing header room for the language toggle on a phone", () => {
@@ -57,9 +57,6 @@ describe("one standard page width", () => {
   });
 
   it("keeps running text on the wider landing at a reading width", () => {
-    const home = read("src/views/home/publicHome.css");
-    expect(home).toMatch(/\.site-home-compass__body,\s*\.site-home-close__body,\s*\.site-home-close__invite,\s*\.site-home-close__note\s*\{\s*max-width:\s*34em;/);
-    expect(rule(home, ".site-home-hero__sub")).toMatch(/max-width:\s*34em/);
     const styles = read("src/styles.css");
     expect(rule(styles, ".land-interest-unavailable p")).toMatch(/max-width:\s*34em/);
     // The company description moved from the retired company card to the

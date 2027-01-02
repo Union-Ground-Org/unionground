@@ -24,7 +24,7 @@ const CONVERSATION_SENDERS = new Set(["member", "steward"]);
  * Actions slot) is offered on them, so the control always names one exact row.
  */
 export function isDeliveredMessage(message) {
-  if (!message?.id || message.pending) return false;
+  if (!message?.id || message.pending || message.practice) return false;
   if (String(message.id).startsWith("local-")) return false;
   if (message.redacted_at || message.redactedAt || message.deleted_at) return false;
   return true;

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { BusySelect } from "./BusyControls.jsx";
+import { useLang } from "../lib/LanguageContext.jsx";
 import { AUTOFILL_PREFERENCES } from "../lib/formAutofill.js";
+import { lookup } from "../lib/i18n/runtime.js";
 import "../lib/i18n/features/formAutofillStrings.js";
 
 // REQ-UG-FORMS-OFFER-WORKPLACE-AUTOFILL-20261030: the member's standing
@@ -12,7 +14,19 @@ const OPTION_KEY = {
   never: "formAutofill.prefNever",
 };
 
+const SAVE_FAILURE = {
+  en: {
+    saveError: "We couldn’t confirm your choice was saved. Reload the page to check your saved choice.",
+    saveSignIn: "Your choice wasn’t saved. Verify your sign-in, then try again.",
+  },
+  es: {
+    saveError: "No pudimos confirmar si se guardó tu elección. Vuelve a cargar la página para comprobarla.",
+    saveSignIn: "Tu elección no se guardó. Verifica tu inicio de sesión y vuelve a intentarlo.",
+  },
+};
+
 export function FormAutofillSetting({ api, uid, t }) {
+  const { lang } = useLang();
   const [preference, setPreference] = useState(null);
   const [state, setState] = useState("loading");
   useEffect(() => {
@@ -33,16 +47,21 @@ export function FormAutofillSetting({ api, uid, t }) {
     try {
       await api.savePreference(next);
       setState("saved");
-    } catch {
+    } catch (error) {
       setPreference(previous);
-      setState("saveError");
+      // Only these two RPC refusals prove the sign-in check stopped the write.
+      // A lost response can also follow a successful save.
+      const message = error?.cause?.message;
+      setState(error?.code === "42501" && (message === "authentication required" || message === "step-up required")
+        ? "saveSignIn" : "saveError");
     }
   };
   const id = `${uid}-form-autofill`;
+  const saveFailure = Object.hasOwn(SAVE_FAILURE.en, state) ? lookup(SAVE_FAILURE, lang, state) : "";
   return (
     <section className="setin-card form-autofill-setting" aria-labelledby={`${id}-title`}>
       <div className="setin-card__head">
-        <h3 id={`${id}-title`}>{t("formAutofill.settingTitle")}</h3>
+        <h2 id={`${id}-title`}>{t("formAutofill.settingTitle")}</h2>
         <p>{t("formAutofill.disclosure")}</p>
       </div>
       {state === "loading" && <p role="status">{t("formAutofill.settingLoading")}</p>}
@@ -56,7 +75,7 @@ export function FormAutofillSetting({ api, uid, t }) {
         </label>
       )}
       {state === "saved" && <p role="status">{t("formAutofill.settingSaved")}</p>}
-      {state === "saveError" && <p role="alert">{t("formAutofill.settingSaveError")}</p>}
+      {saveFailure && <p role="alert">{saveFailure}</p>}
     </section>
   );
 }

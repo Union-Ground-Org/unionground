@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #8725 (G7-8723 P3-e): a filing font that cannot be read never fails the
+// #8725, #8723: a filing font that cannot be read never fails the
 // download; the copy is built with [U+XXXX] codes and the copy's note.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

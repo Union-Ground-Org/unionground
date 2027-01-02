@@ -5,31 +5,37 @@ import { exportMemberDirectoryCsv, loadAdminMemberDirectory, loadMemberDirectory
 import { PLANE_CARD_CLASS } from "../lib/staffPlaneStyles.js";
 import { WorkspaceCardHead } from "./WorkspacePages.jsx";
 
-// REQ-UG-OFFICER-MEMBER-ROSTER-AND-EXPORT-20261030: a chapter
-// President or Secretary-Treasurer reads and exports the member directory of
-// their own chapter through the office, without the admin role. The database
-// decides (get_member_directory_access); anyone else sees nothing here, and a
-// web deployment ahead of the migration renders nothing either.
+// A chapter
+// President or Secretary-Treasurer reads the member directory of their own
+// chapter through the office, without the admin role; the President also
+// exports it. The Secretary-Treasurer budget office lost the export, so it gets no export control. The database decides
+// (get_member_directory_access); anyone else sees nothing here, and a web
+// deployment ahead of the migration renders nothing either.
 const HIDDEN_PROBE_CODES = new Set(["42501", "PGRST202", "42883"]);
 
-export function OfficerMemberDirectory({ client, sectionName = null }) {
+export function OfficerMemberDirectory({ client, sectionName = null, rosterOffice = false }) {
   const { t } = useLang();
   const api = useMemo(() => (client?.rpc ? {
     loadMemberDirectory: (query, after) => loadAdminMemberDirectory(client, { query, after, limit: 25 }),
     exportMemberDirectory: (context, locale) => exportMemberDirectoryCsv(client, context, locale),
   } : null), [client]);
   // hidden | ready | failed: a failed first page offers Retry, not a dead card.
-  const [state, setState] = useState({ status: "hidden", page: null });
+  const [state, setState] = useState({ status: "hidden", page: null, canExport: false });
   const [attempt, setAttempt] = useState(0);
+  // One card API per access answer, so the card's page loader
+  // keeps its identity across renders when export is not offered.
+  const cardApi = useMemo(() => (api && !state.canExport ? { loadMemberDirectory: api.loadMemberDirectory } : api), [api, state.canExport]);
 
   useEffect(() => {
     let live = true;
-    setState({ status: "hidden", page: null });
+    setState({ status: "hidden", page: null, canExport: false });
     if (!api) return undefined;
     (async () => {
+      let canExport;
       try {
         const access = await loadMemberDirectoryAccess(client);
         if (!access.canRead) return;
+        canExport = access.canExport;
       } catch (failure) {
         // Hidden on a refusal or before the probe is deployed; a transient
         // failure offers Retry like a failed directory page.
@@ -38,7 +44,7 @@ export function OfficerMemberDirectory({ client, sectionName = null }) {
       }
       try {
         const page = await api.loadMemberDirectory("", null);
-        if (live) setState({ status: "ready", page });
+        if (live) setState({ status: "ready", page, canExport });
       } catch {
         if (live) setState({ status: "failed", page: null });
       }
@@ -58,5 +64,5 @@ export function OfficerMemberDirectory({ client, sectionName = null }) {
     </article>;
   }
   if (state.status !== "ready") return null;
-  return <DirectoryCard initial={state.page} api={api} officer sectionName={sectionName} />;
+  return <DirectoryCard initial={state.page} api={cardApi} officer sectionName={sectionName} rosterOffice={rosterOffice} />;
 }

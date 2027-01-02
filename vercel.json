@@ -20,9 +20,11 @@
     { "path": "/api/google-activations", "schedule": "*/15 * * * *" },
     { "path": "/api/platform-announcements-dispatch", "schedule": "*/5 * * * *" },
     { "path": "/api/scheduled-job-alerts", "schedule": "4-59/5 * * * *" },
-    { "path": "/api/intake-topic-send-dispatch", "schedule": "*/2 * * * *" }
+    { "path": "/api/intake-topic-send-dispatch", "schedule": "*/2 * * * *" },
+    { "path": "/api/private-upload-signature-observer", "schedule": "*/5 * * * *" }
   ],
   "functions": {
+    "api/app-feedback.js": {"includeFiles": "{content/legal/**,src/lib/{legal*.js,i18n{.js,/es.js}},apps/mobile/src/lib/legal*.ts,src/data/telemetry*.json,docs/legal/*.md,config/{legal-catalogue-pins,telemetry-disclosure-sources.d}/**,supabase/migrations/*.sql}"},
     "api/guide.js": { "maxDuration": 90 },
     "api/account-lifecycle.js": { "maxDuration": 95 },
     "api/account-deletion-reconcile.js": { "maxDuration": 60 },
@@ -308,6 +310,14 @@
     { "source": "/m/admin/roster-import", "destination": "/index.html" },
     { "source": "/m/admin/people-waiting", "destination": "/index.html" },
     { "source": "/m/vp/invitations", "destination": "/index.html" },
+    { "source": "/m/steward/workplace-issues", "destination": "/index.html" },
+    { "source": "/m/coordinator/people", "destination": "/index.html" },
+    { "source": "/m/advisor/roles", "destination": "/index.html" },
+    { "source": "/m/advisor/invite", "destination": "/index.html" },
+    { "source": "/m/admin/people-lists", "destination": "/index.html" },
+    { "source": "/m/vp/history", "destination": "/index.html" },
+    { "source": "/m/vp/handshake-documents", "destination": "/index.html" },
+    { "source": "/m/vp/other-chapters", "destination": "/index.html" },
     { "source": "/m/vp/member-directory", "destination": "/index.html" },
     { "source": "/m/settings/requests", "destination": "/index.html" },
     { "source": "/m/pulse", "destination": "/index.html" },

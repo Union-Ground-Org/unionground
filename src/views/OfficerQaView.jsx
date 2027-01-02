@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useKeptAgain } from "../lib/keptDrafts.jsx";
 import { OfficerQaQueue } from "../features/qa/OfficerQaQueue.jsx";
 import { qaFailureText } from "../features/qa/copy.js";
 import { qaContentFingerprint, qaIdempotencyKeyFor } from "../features/qa/idempotency.js";
 import { useOrganizationTranslator } from "../lib/LanguageContext.jsx";
 import { useQaScopedActorState, useStableQaApi } from "../lib/mi1QaWiring.js";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "./fern-help-workspaces.css";
 
 const AUTHORIZATION_QUEUE_CODES = new Set([
   "mfa_required",
@@ -21,6 +24,7 @@ function keepOfficerQueueOnFailure(result, { append = false, preserveNotice = fa
 
 export function OfficerQaView({ lang = "en", actor, client, api = null, embedded = false, onOpenQuestion = null }) {
   const t = useOrganizationTranslator(lang);
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   const qaApi = useStableQaApi(client, api);
   const { actor: scopeActor, scopeSettled } = useQaScopedActorState(client, actor);
   const [state, setState] = useState("loading");
@@ -31,6 +35,9 @@ export function OfficerQaView({ lang = "en", actor, client, api = null, embedded
   const [nextCursor, setNextCursor] = useState(null);
   const requestSequence = useRef(0);
   const mounted = useRef(true);
+  const scope = JSON.stringify([scopeActor.userId, scopeActor.organizationId, scopeActor.chapterId]);
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
   const replyKeys = useRef(new Map());
 
   const refresh = useCallback(async ({ preserveNotice = false, append = false, cursor = null } = {}) => {
@@ -69,19 +76,40 @@ export function OfficerQaView({ lang = "en", actor, client, api = null, embedded
       requestSequence.current += 1;
     };
   }, [refresh]);
+  useKeptAgain("qa:", () => refresh({ preserveNotice: true }));
 
+  const errorText = error ? qaFailureText(lang, error, t, error.write ? "writeUnconfirmed" : undefined) : null;
   return (
-    <div className={embedded ? "" : "screen"} data-mi1-surface="officer-qa">
-      {!embedded && <h1>{t("nav.qaQueue")}</h1>}
+    <div className={`${embedded ? "" : "screen"}${fern ? " fern-help-officer" : ""}`.trim()} data-mi1-surface="officer-qa">
+      {!embedded && <h1 className={fern ? "fern-help-officer-title fern-help-hero" : undefined}>{t("nav.qaQueue")}</h1>}
       <OfficerQaQueue
         lang={lang}
         actor={scopeActor}
         scopeSettled={scopeSettled}
         questions={questions}
         state={state}
-        error={error ? qaFailureText(lang, error, t, error.write ? "writeUnconfirmed" : undefined) : null}
+        error={error?.write ? null : errorText}
+        replyError={error?.write ? { questionId: error.questionId, message: errorText } : null}
         notice={notice ? t(notice) : null}
         noticeKey={noticeVersion}
+        onRemove={async (input) => {
+          const sequence = requestSequence.current;
+          setError(null);
+          const result = await qaApi.removeQuestion(input);
+          if (!mounted.current || currentScope.current !== scope) return false;
+          if (!result.ok) {
+            if (sequence === requestSequence.current) setError({ ...result, write: true, questionId: input.questionId });
+            return false;
+          }
+          // Invalidate any queue read started before the receipt; it must not
+          // put the removed row back while the fresh list is in flight.
+          requestSequence.current += 1;
+          setQuestions((current) => current.filter((question) => question.id !== input.questionId));
+          setNotice("qaRemoval.saved");
+          setNoticeVersion((value) => value + 1);
+          await refresh({ preserveNotice: true });
+          return true;
+        }}
         onReply={(input) => {
           setError(null);
           setNotice(null);
@@ -98,7 +126,7 @@ export function OfficerQaView({ lang = "en", actor, client, api = null, embedded
           else {
             setNotice(null);
             // A failed reply is a write: its unknown cause is not a failed load.
-            setError({ ...result, write: true });
+            setError({ ...result, write: true, questionId: operation });
           }
           return result.ok ? result : false;
           });

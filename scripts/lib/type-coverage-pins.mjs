@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { pinHash, pinName, readPins } from "./source-pins.mjs";
 
 export const COVERAGE_PINS = "type-coverage-ratchets";
@@ -159,9 +159,28 @@ export function loadCoveragePins(baselinePath) {
     Object.hasOwn(head.rows, key) ? head.admissions[key] : currentAdmission]));
   return composeCoveragePins(baseline, rows, admissions);
 }
-export function appendCoveragePin(baselinePath, previous, next) {
+// Measurements cover the whole mobile program. A delivery may only raise
+// file floors for its own changes, including staged, working and new files.
+// Read from the invoking checkout, not --baseline's optional fixture path.
+function changedCoverageFiles() {
+  try {
+    const git = (...args) => execFileSync("git", args, { encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+    const root = git("rev-parse", "--show-toplevel").trim();
+    const base = git("-C", root, "merge-base", "HEAD", "refs/remotes/origin/main").trim();
+    const touched = git("-C", root, "diff", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", base, "--");
+    const untracked = git("-C", root, "ls-files", "--others", "--exclude-standard", "-z", "--");
+    return new Set((touched + untracked).split("\0").filter(Boolean)
+      .map(path => relative(join(root, "apps/mobile"), resolve(root, path)).split("\\").join("/")));
+  } catch {
+    throw new Error("TYPE_COVERAGE_FAIL: cannot determine the change scope; fetch origin/main in the invoking checkout");
+  }
+}
+
+export function appendCoveragePin(baselinePath, previous, next, changedFiles = changedCoverageFiles()) {
+  const changed = new Set(changedFiles);
   const files = Object.fromEntries(Object.entries(next.files).filter(([path, floor]) =>
-    !Object.hasOwn(previous.files, path) || previous.files[path] !== floor).sort(([a], [b]) => a.localeCompare(b)));
+    changed.has(path) && (!Object.hasOwn(previous.files, path) || previous.files[path] !== floor)).sort(([a], [b]) => a.localeCompare(b)));
   const row = { schema: 1, minimum_coverage_percent: next.minimum_coverage_percent,
     maximum_suppressions: next.maximum_suppressions, files };
   if (!Object.keys(files).length && next.minimum_coverage_percent === previous.minimum_coverage_percent

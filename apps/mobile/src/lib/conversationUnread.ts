@@ -52,6 +52,19 @@ export const conversationUnreadStore = {
   },
 };
 
+// Each check for new messages that came back, whether or not it found one. A
+// page whose own read failed reads again then (workspaceReading.ts).
+const checkListeners = new Set<Listener>();
+
+export function onMessageCheck(listener: Listener): () => void {
+  checkListeners.add(listener);
+  return () => { checkListeners.delete(listener); };
+}
+
+export function sameConversations(shown: readonly MemberConversation[], next: readonly MemberConversation[]): boolean {
+  return shown.length === next.length && JSON.stringify(shown) === JSON.stringify(next);
+}
+
 export type ConversationUnreadLoad = (userID: string) => Promise<readonly MemberConversation[]>;
 
 export type ConversationUnreadPollerOptions = {
@@ -62,6 +75,9 @@ export type ConversationUnreadPollerOptions = {
   // fresh projection into its dashboard snapshot for consumers that read
   // dashboard.conversations directly (the inbox screen, Home's metric).
   onPublished?: (conversations: readonly MemberConversation[]) => void;
+  // True when the check found what is already shown. Nothing is published then,
+  // so no screen draws or reads again because of a check without news.
+  unchanged?: (conversations: readonly MemberConversation[]) => boolean;
   // When this value moves while a load awaits (a Steward Direct role refusal)
   // and the load still returns rows, those rows were read before the refusal
   // and are not published. An empty result is always published: it is what a
@@ -118,8 +134,11 @@ export function createConversationUnreadPoller(
       // captured session's projection must not publish into a newer source.
       if (capturedGeneration !== generation) return null;
       if (conversations.length > 0 && options.refusalEpoch && options.refusalEpoch() !== capturedEpoch) return null;
-      conversationUnreadStore.publish(conversations);
-      options.onPublished?.(conversations);
+      if (!options.unchanged?.(conversations)) {
+        conversationUnreadStore.publish(conversations);
+        options.onPublished?.(conversations);
+      }
+      checkListeners.forEach((listener) => listener());
       return conversations;
     } catch {
       return null;

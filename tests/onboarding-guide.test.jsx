@@ -26,6 +26,9 @@ import {
 } from "../src/lib/onboardingGuide.js";
 import { GUIDE_RECONNECT_RETRY_LIMIT, useMemberOnboardingGuide } from "../src/lib/useMemberOnboardingGuide.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const READY = Object.freeze({
   state: "ready",
   applies: true,
@@ -282,7 +285,7 @@ describe("shell guide hook", () => {
     ])(`describes the actual navigation in ${lang} for %s`, (_name, accountCreatedAt, memberOnly, showAll, guided) => {
       const navigationGuide = withNewMemberGuidedNav(INACTIVE_GUIDE, { accountCreatedAt, memberOnly, now: Date.parse("2026-10-23") });
       render(<LanguageProvider lang={lang}><OnboardingHud guide={INACTIVE_GUIDE} navigationGuide={navigationGuide} showAll={showAll} loadFailed onRetry={() => {}} /></LanguageProvider>);
-      const copy = screen.getByRole("status").textContent;
+      const copy = screen.getByText(SPOKEN).textContent;
       const controlName = lang === "en" ? "Show everything" : "Mostrar todo";
       if (guided) expect(copy).toContain(controlName);
       else {
@@ -304,7 +307,7 @@ describe("shell guide hook", () => {
     const items = [{ key: "today" }, { key: "voting" }];
     expect(guidedNavItems(items, guide, result.current.showAll)).toEqual([{ key: "today" }]);
     render(<LanguageProvider lang={lang}><OnboardingHud guide={guide} loadFailed onRetry={result.current.retry} /></LanguageProvider>);
-    const copy = screen.getByRole("status").textContent;
+    const copy = screen.getByText(SPOKEN).textContent;
     expect(copy).toContain(lang === "en" ? "Show everything" : "Mostrar todo");
     expect(copy).not.toContain(lang === "en" ? "Your full navigation is open" : "Tienes toda la navegación abierta");
     act(() => result.current.setShowAll(true));
@@ -360,7 +363,7 @@ describe("shell guide hook", () => {
     expect(member.result.current.showAll).toBe(false);
     // The shell derives the default from the live sample backend and the signed-in persona's own email.
     const appSource = (await import("node:fs")).readFileSync("src/App.jsx", "utf8");
-    expect(appSource).toContain("showAllByDefault: sampleLive && samplePersonas().some((persona) => persona.email === session?.user?.email),");
+    expect(appSource).toContain("showAllByDefault: sampleLive && isSamplePersonaEmail(session?.user?.email),");
   });
 
   it("fails open to the full navigation when the read fails", async () => {

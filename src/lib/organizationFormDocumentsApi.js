@@ -1,4 +1,4 @@
-// REQ-UG-ORG-RESOURCE-HTML-FORMS-20261030: the four organization form
+// The organization form
 // document functions (supabase/migrations/20261030201500_organization_form_documents.sql).
 // There is no table read or write path: every call is a role-gated RPC scoped
 // to the caller's selected organization. Each call names its function
@@ -27,5 +27,12 @@ export function createOrganizationFormDocumentsApi(client) {
       p_attested: fields.attested === true,
     })),
     retireOrganizationFormDocument: async (id) => resultOrThrow(await client.rpc("retire_organization_form_document", { p_id: id })),
+    // "Stop offering" archives; administrators list and restore.
+    listArchivedOrganizationFormDocuments: async (cursor = null) => resultOrThrow(await client.rpc("list_archived_organization_form_documents", {
+      p_after_archived_at: cursor?.afterArchivedAt ?? null,
+      p_after_id: cursor?.afterId ?? null,
+      p_limit: 50,
+    })),
+    restoreOrganizationFormDocument: async (id) => resultOrThrow(await client.rpc("restore_organization_form_document", { p_id: id })),
   };
 }

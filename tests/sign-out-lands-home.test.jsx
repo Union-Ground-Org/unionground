@@ -1,7 +1,14 @@
-import { createExactSessionStorage } from "../src/lib/exactSessionStorage.js";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createExactSessionStorage, readAuthStorageSessionLineage } from "../src/lib/exactSessionStorage.js";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentLegalVersions } from "../src/lib/legalInstruments.js";
+import { clearPayMarksForUser, payMarkStorageKey, usePayMark } from "../src/lib/payMark.js";
+
+// BUG-UG-SIGN-OUT-KEEPS-THE-LAST-PAGE-ADDRESS-20261006: after an
+// explicit sign-out the address bar stayed on the last page (/m/settings) and
+// the sign-in screen promised to return there. The same App harness as
+// membership-card-purge-boundary.test.jsx, with the local session clear
+// reporting success so the signed-out branch actually renders.
 
 // BUG-UG-SIGN-OUT-KEEPS-THE-LAST-PAGE-ADDRESS-20261006: after an
 // explicit sign-out the address bar stayed on the last page (/m/settings) and
@@ -22,6 +29,8 @@ const stubs = vi.hoisted(() => ({
   loadShell: vi.fn(),
   loadRoute: vi.fn(),
   requestAccountDeletion: vi.fn(),
+  clearSession: vi.fn(),
+  payWriter: vi.fn(),
   signOut: vi.fn().mockResolvedValue({ error: null }),
 }));
 
@@ -45,14 +54,23 @@ vi.mock("../src/lib/supabase.js", () => ({
   appBackendIsSampleProject: false,
   appAuthStorageKey: "test-auth-key",
   appAuthStorageUnavailable: false,
-  appAuthSessionIsClosed: () => false,
+  appAuthSessionIsClosed: (current) => createExactSessionStorage(localStorage).isSessionClosed(authStorageKey, current),
   authStorageAdapter: () => localStorage,
-  clearCapturedAppSessionLocally: vi.fn().mockResolvedValue(true),
+  clearCapturedAppSessionLocally: stubs.clearSession,
   createCapturedAppSessionRpcClient: vi.fn(() => ({ rpc: vi.fn().mockResolvedValue({ data: { serverCleanupComplete: true }, error: null }) })),
   verifyCapturedAppSession: vi.fn(),
   hasAppBackend: true,
   appSupabase: supabase,
   supabase,
+}));
+
+// Capture the actual hook and App's write guard before navigating to Settings.
+vi.mock("../src/views/PayToolsView.jsx", () => ({
+  PayToolsView({ actor, canSavePayMark, authKey }) {
+    const pay = usePayMark({ userId: actor.userId, organizationId: "org-1", canSave: canSavePayMark, authKey });
+    stubs.payWriter(pay.save);
+    return null;
+  },
 }));
 
 vi.mock("../src/lib/accountLifecycleApi.js", async (importOriginal) => ({
@@ -100,6 +118,13 @@ vi.stubEnv("MODE", "production");
 const [{ App }, { fallbackData }] = await Promise.all([
   import("../src/AppRouter.jsx"),
   import("./fixtures/retired-pre-bot/src/data/fallback.js"),
+  // The router loads the member app, and the app loads each page, lazily.
+  // Loading the pages this file reaches before any render keeps a lookup from
+  // racing their compile under a loaded worker.
+  import("../src/App.jsx"),
+  import("../src/views/TodayView.jsx"),
+  import("../src/views/SettingsView.jsx"),
+  import("../src/views/MessagesView.jsx"),
 ]);
 
 const member = {
@@ -128,12 +153,32 @@ async function goBack() {
   await settle();
 }
 
+// Model the per-name FIFO shared by two tabs. A different name does not
+// serialize, and a request inside a locked turn queues behind that turn.
+function installLocks() {
+  const tails = new Map();
+  const request = vi.fn((name, options, work) => {
+    const next = (tails.get(name) ?? Promise.resolve()).then(() => work({ name, mode: options.mode }));
+    tails.set(name, next.catch(() => {}));
+    return next;
+  });
+  const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  return { request, restore() {
+    if (original) Object.defineProperty(navigator, "locks", original);
+    else delete navigator.locks;
+  } };
+}
+
+let locks;
 beforeEach(() => {
+  locks = installLocks();
   localStorage.clear();
   sessionStorage.clear();
   // The public front door at "/" never reads the session, so a queued one-shot
   // restore result from an earlier test would otherwise leak into this one.
   supabase.auth.getSession.mockReset();
+  stubs.clearSession.mockReset().mockResolvedValue(true);
   supabase.auth.getSession.mockResolvedValue({ data: { session }, error: null });
   supabase.rpc.mockImplementation(async (name) => ({ data: name === "get_my_legal_acceptance_state"
     ? { versions: currentLegalVersions() }
@@ -147,6 +192,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  locks.restore();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   window.history.replaceState({}, "", "/");
@@ -161,7 +207,7 @@ describe("explicit sign-out", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm sign out everywhere" }));
     expect(await screen.findByRole("heading", { name: "Sign in to Union Ground" })).toBeInTheDocument();
     expect(supabase.auth.admin.signOut).toHaveBeenCalledWith(session.access_token, "global");
-    expect(screen.queryByRole("heading", { name: "Member data is unavailable" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Campaign data is unavailable" })).toBeNull();
     expect(window.location.pathname).toBe("/");
   });
   it.each([null, session, "returned-error", "rejected-promise"])("an explicit sign-out during initial restore ends the visit despite restore %s", async (restored) => {
@@ -276,6 +322,254 @@ describe("explicit sign-out", () => {
     expect(document.head.querySelector('link[rel="canonical"]')).toBeNull();
     await goBack();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe("/");
+  });
+
+  // #16170: practice marks stay in memory; real marks last until sign-out.
+  const payOwner = { userId: session.user.id, organizationId: "org-1", authKey: authStorageKey };
+  const payKey = payMarkStorageKey(payOwner.userId, payOwner.organizationId);
+  const secondKey = payMarkStorageKey(payOwner.userId, "org-2");
+  const choice = { grade: "A", stepNumber: 1 };
+
+  const clearExact = (captured, options) =>
+    createExactSessionStorage(localStorage).removeSessionIfMatches(authStorageKey, captured, options);
+
+  it("purges the departing account if another account signs in before the comparison", async () => {
+    const finish = await startDelayedSignOut();
+    const next = { ...session, user: { ...session.user, id: "another-user" },
+      access_token: `header.${btoa(JSON.stringify({ session_id: "10000000-0000-4000-8000-000000000002" }))}.sig` };
+    const otherKey = payMarkStorageKey(next.user.id, payOwner.organizationId);
+    localStorage.setItem(payKey, JSON.stringify(choice));
+    localStorage.setItem(secondKey, JSON.stringify(choice));
+    await createExactSessionStorage(localStorage).setItem(authStorageKey, JSON.stringify(next));
+    localStorage.setItem(otherKey, JSON.stringify(choice));
+    await finish();
+    expect(localStorage.getItem(otherKey)).toEqual(JSON.stringify(choice));
+    expect(localStorage.getItem(authStorageKey)).toEqual(JSON.stringify(next));
+    expect([localStorage.getItem(payKey), localStorage.getItem(secondKey)]).toEqual([null, null]);
+  });
+
+  it("serializes a first save attempted between cleanup and the closed-session fence", async () => {
+    seedSession();
+    const canSave = () => readAuthStorageSessionLineage(localStorage, authStorageKey) === SESSION_LINEAGE;
+    const pay = renderHook(() => usePayMark({ ...payOwner, canSave }));
+    let attempt;
+    await act(async () => {
+      await clearExact(session, { explicitSignOut: true, onMatched() {
+        clearPayMarksForUser(payOwner.userId);
+        attempt = pay.result.current.save(choice);
+      } });
+    });
+    expect(localStorage.getItem(payKey)).toBeNull();
+    expect(await attempt).toBe(false);
+  });
+
+  it("serializes the whole change, even if sign-out starts at the comparison", async () => {
+    seedSession();
+    localStorage.setItem(payKey, JSON.stringify(choice));
+    const auth = createExactSessionStorage(localStorage);
+    let close;
+    const canSave = () => {
+      close = auth.removeSessionIfMatches(authStorageKey, session, {
+        explicitSignOut: true, onMatched: () => clearPayMarksForUser(payOwner.userId),
+      });
+      return true;
+    };
+    const pay = renderHook(() => usePayMark({ ...payOwner, canSave }));
+    await act(async () => {
+      expect(await pay.result.current.save({ grade: "B", stepNumber: 2 })).toBe(true);
+      await close;
+    });
+    expect(locks.request.mock.calls.map(([name]) => name)).toEqual(Array(2).fill(`union-ground-auth-storage:${authStorageKey}`));
+    expect(localStorage.getItem(payKey)).toBeNull();
+  });
+
+  it("compares against the choice left by the preceding tab inside the lock", async () => {
+    seedSession();
+    localStorage.setItem(payKey, JSON.stringify(choice));
+    const canSave = () => readAuthStorageSessionLineage(localStorage, authStorageKey) === SESSION_LINEAGE;
+    const one = renderHook(() => usePayMark({ ...payOwner, canSave }));
+    const two = renderHook(() => usePayMark({ ...payOwner, canSave }));
+    const next = { grade: "B", stepNumber: 2 };
+    await act(async () => {
+      const change = one.result.current.save(next);
+      const remove = two.result.current.save(null);
+      expect(await Promise.all([change, remove])).toEqual([true, false]);
+    });
+    expect(localStorage.getItem(payKey)).toEqual(JSON.stringify(next));
+  });
+
+  it.each([null, choice])("rechecks the login when a queued save follows replacement, prior mark: %j", async (prior) => {
+    seedSession();
+    if (prior) localStorage.setItem(payKey, JSON.stringify(prior));
+    const canSave = () => readAuthStorageSessionLineage(localStorage, authStorageKey) === SESSION_LINEAGE;
+    const pay = renderHook(() => usePayMark({ ...payOwner, canSave }));
+    const next = { ...session, access_token: `header.${btoa(JSON.stringify({ session_id: "10000000-0000-4000-8000-000000000002" }))}.sig` };
+    const replace = createExactSessionStorage(localStorage).setItem(authStorageKey, JSON.stringify(next));
+    const save = pay.result.current.save({ grade: "B", stepNumber: 2 });
+    await replace;
+    expect(await save).toBe(false);
+    expect(localStorage.getItem(payKey)).toBe(prior ? JSON.stringify(prior) : null);
+  });
+
+  it("clears the former owner on an account switch without a pending sign-out", async () => {
+    seedSession();
+    window.history.replaceState({}, "", "/m/settings");
+    render(<App />);
+    await screen.findByRole("button", { name: "Sign out" });
+    localStorage.setItem(payKey, JSON.stringify(choice));
+    const next = { ...session, user: { ...session.user, id: "another-user" },
+      access_token: `header.${btoa(JSON.stringify({ session_id: "10000000-0000-4000-8000-000000000002" }))}.sig` };
+    const otherKey = payMarkStorageKey(next.user.id, payOwner.organizationId);
+    await createExactSessionStorage(localStorage).setItem(authStorageKey, JSON.stringify(next));
+    localStorage.setItem(otherKey, JSON.stringify(choice));
+    const notify = supabase.auth.onAuthStateChange.mock.calls.at(-1)[0];
+    await act(async () => { notify("SIGNED_IN", next); });
+    expect(localStorage.getItem(payKey)).toBeNull();
+    expect(localStorage.getItem(otherKey)).toBe(JSON.stringify(choice));
+  });
+
+  it.each([false, true])("removes a second tab's first pay mark during delayed sign-out (early auth event: %s)", async (earlyEvent) => {
+    const canSave = () => readAuthStorageSessionLineage(localStorage, authStorageKey) === SESSION_LINEAGE;
+    const pay = renderHook(() => usePayMark({ ...payOwner, canSave }));
+    const finish = await startDelayedSignOut();
+    await act(async () => { await pay.result.current.save(choice); });
+    expect(localStorage.getItem(payKey)).toEqual(JSON.stringify(choice));
+    if (earlyEvent) {
+      const auth = createExactSessionStorage(localStorage);
+      await auth.getItem(authStorageKey);
+      await auth.removeItem(authStorageKey);
+      expect(localStorage.getItem(authStorageKey)).toBeNull();
+      expect(auth.isSessionClosed(authStorageKey, session)).toBe(true);
+      const notify = supabase.auth.onAuthStateChange.mock.calls.at(-1)[0];
+      await act(async () => { notify("SIGNED_OUT", null); });
+      expect(localStorage.getItem(payKey)).toBeNull();
+    }
+    await finish();
+    if (earlyEvent) expect(await stubs.clearSession.mock.results.at(-1).value).toBe(false);
+    if (!earlyEvent) expect(await screen.findByRole("heading", { name: "Sign in to Union Ground" })).toBeVisible();
+    expect(localStorage.getItem(payKey)).toBeNull();
+    expect(await pay.result.current.save(choice)).toBe(false);
+    expect(localStorage.getItem(payKey)).toBeNull();
+  });
+
+  it("blocks the departing tab's first write and allows it again if sign-out fails", async () => {
+    const finish = await startDelayedSignOut({ captureWriter: true });
+    const save = stubs.payWriter.mock.calls.at(-1)[0];
+    expect(await save(choice)).toBe(false);
+    expect(localStorage.getItem(payKey)).toBeNull();
+    await finish(new Error("offline"));
+    expect(stubs.clearSession).not.toHaveBeenCalled();
+    expect(await save(choice)).toBe(true);
+    expect(localStorage.getItem(payKey)).toEqual(JSON.stringify(choice));
+    // The other tab's storage event can arrive after the member presses Save.
+    localStorage.removeItem(payKey);
+    localStorage.setItem(`${authStorageKey}.closed-session.${SESSION_LINEAGE}`, "closed");
+    expect(await save(choice)).toBe(false);
+    expect(localStorage.getItem(payKey)).toBeNull();
+  });
+
+  async function startDelayedSignOut({ captureWriter = false, clear = clearExact } = {}) {
+    localStorage.setItem(authStorageKey, JSON.stringify(session));
+    window.history.replaceState({}, "", captureWriter ? "/m/pay" : "/m/settings");
+    stubs.clearSession.mockImplementationOnce(clear);
+    const transport = Promise.withResolvers();
+    supabase.auth.admin.signOut.mockReturnValueOnce(transport.promise);
+    render(<App />);
+    if (captureWriter) {
+      await waitFor(() => expect(stubs.payWriter).toHaveBeenCalled());
+      window.history.pushState({}, "", "/m/settings");
+      fireEvent(window, new PopStateEvent("popstate"));
+    }
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(supabase.auth.admin.signOut).toHaveBeenCalledOnce());
+    return async (error = null) => {
+      await act(async () => { transport.resolve({ error }); });
+      await settle();
+    };
+  }
+
+  it.each([[session.user.id, true], [session.user.id, false], ["another-user", true]])("clears old marks across organizations on replacement by %s, new write: %s", async (userId, writes) => {
+    const previous = JSON.stringify({ grade: "B", stepNumber: 2 });
+    localStorage.setItem(payKey, previous);
+    localStorage.setItem(secondKey, previous);
+    const replacement = { ...session, user: { ...session.user, id: userId },
+      access_token: `header.${btoa(JSON.stringify({ session_id: "10000000-0000-4000-8000-000000000002" }))}.sig` };
+    const nextKey = payMarkStorageKey(userId, payOwner.organizationId);
+    const finish = await startDelayedSignOut({ captureWriter: true, clear: async (captured, options) => {
+      // A write from the second tab while the local clear waits for its lock.
+      localStorage.setItem(secondKey, JSON.stringify(choice));
+      const cleared = await clearExact(captured, options);
+      expect(cleared).toBe(true);
+      expect(localStorage.getItem(payKey)).toBeNull();
+      expect(localStorage.getItem(secondKey)).toBeNull();
+      localStorage.setItem(authStorageKey, JSON.stringify(replacement));
+      if (writes) localStorage.setItem(nextKey, JSON.stringify(choice));
+      return cleared;
+    } });
+    await finish();
+    expect(localStorage.getItem(authStorageKey)).toEqual(JSON.stringify(replacement));
+    if (writes) expect(localStorage.getItem(nextKey)).toEqual(JSON.stringify(choice));
+    if (userId !== payOwner.userId || !writes) expect.soft(localStorage.getItem(payKey)).toBeNull();
+    expect(localStorage.getItem(secondKey)).toBeNull();
+    expect(await stubs.payWriter.mock.calls.at(-1)[0](choice)).toBe(false);
+  });
+
+  it("keeps earlier marks when sign-out fails without closing the login", async () => {
+    const saved = JSON.stringify(choice);
+    localStorage.setItem(payKey, saved);
+    const finish = await startDelayedSignOut();
+    await finish(new Error("offline"));
+    expect(stubs.clearSession).not.toHaveBeenCalled();
+    expect(localStorage.getItem(payKey)).toBe(saved);
+  });
+
+  it("keeps the mark on passive expiry even when the adapter has fenced the login", async () => {
+    seedSession();
+    localStorage.setItem(payKey, JSON.stringify(choice));
+    window.history.replaceState({}, "", "/m/settings");
+    render(<App />);
+    await screen.findByRole("button", { name: "Sign out" });
+    const auth = createExactSessionStorage(localStorage);
+    await auth.getItem(authStorageKey);
+    await auth.removeItem(authStorageKey);
+    const notify = supabase.auth.onAuthStateChange.mock.calls.at(-1)[0];
+    await act(async () => { notify("SIGNED_OUT", null); });
+    expect(localStorage.getItem(payKey)).toEqual(JSON.stringify(choice));
+  });
+
+  it.each(["before", "after"])("forgets a pay mark held in this tab when another tab signs out, explicit marker %s its closure event", async (order) => {
+    seedSession();
+    window.history.replaceState({}, "", "/m/settings");
+    render(<App />);
+    await screen.findByRole("button", { name: "Sign out" });
+    const pay = renderHook(() => usePayMark({ ...payOwner, demo: true }));
+    act(() => { pay.result.current.save({ grade: "A", stepNumber: 1 }); });
+    expect(pay.result.current.mark).toEqual({ grade: "A", stepNumber: 1 });
+    const closure = { key: `${authStorageKey}.closed-session.${SESSION_LINEAGE}`, newValue: "closed", oldValue: null };
+    const explicit = { key: `${authStorageKey}.explicit-sign-out`, newValue: SESSION_LINEAGE, oldValue: null };
+    localStorage.setItem(closure.key, "closed");
+    for (const event of order === "before" ? [explicit, closure] : [closure, explicit]) {
+      await act(async () => { window.dispatchEvent(new StorageEvent("storage", event)); });
+      await settle();
+    }
+    expect(pay.result.current.mark).toBeNull();
+  });
+
+  it("keeps the browser's pay mark when the session only ends, and removes it at sign-out", async () => {
+    seedSession();
+    stubs.clearSession.mockImplementationOnce(clearExact);
+    window.history.replaceState({}, "", "/m/settings");
+    render(<App />);
+    const signOut = await screen.findByRole("button", { name: "Sign out" });
+    localStorage.setItem(payKey, JSON.stringify({ grade: "A", stepNumber: 1 }));
+    const notify = supabase.auth.onAuthStateChange.mock.calls.at(-1)[0];
+    await act(async () => { notify("SIGNED_OUT", null); });
+    await settle();
+    expect(localStorage.getItem(payKey)).not.toBeNull();
+    await act(async () => { notify("SIGNED_IN", session); });
+    await settle();
+    fireEvent.click(signOut.isConnected ? signOut : await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(localStorage.getItem(payKey)).toBeNull());
   });
 
   it("does not reset a replacement login when an old explicit marker arrives late", async () => {
@@ -460,7 +754,7 @@ describe("explicit sign-out", () => {
   });
 
   it("leaves another tab's address and return-to alone when its session closes elsewhere", async () => {
-    // Gate round 2 on #4112: the closed-session tombstone is also written on
+    // #4112: the closed-session tombstone is also written on
     // session expiry, revocation and a new login, where resuming the
     // requested page is intended, so only the tab that clicked Sign out moves.
     seedSession();

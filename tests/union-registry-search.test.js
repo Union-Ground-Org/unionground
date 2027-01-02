@@ -27,7 +27,7 @@ function fakeClient(respond) {
       const call = [["from", [table]]];
       calls.push(call);
       const builder = {};
-      for (const method of ["select", "eq", "or", "order", "range"]) {
+      for (const method of ["select", "eq", "not", "or", "order", "range"]) {
         builder[method] = (...args) => { call.push([method, args]); return builder; };
       }
       builder.then = (resolve, reject) => Promise.resolve().then(() => respond(call)).then(resolve, reject);

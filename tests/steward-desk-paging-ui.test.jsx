@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { StewardView } from "../src/views/StewardView.jsx";
 import { QueuePager } from "../src/components/QueuePager.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { loadStewardThreadMessages, loadStewardThreads } from "../src/lib/memberApi.js";
 import { afterRenderingUpdate, enableFocusFixup } from "./helpers/focusFixup.js";
 
 const baseDesk = {
@@ -62,6 +63,35 @@ function renderDesk(desk, api = makeApi(desk)) {
 const requestsSection = () => document.getElementById("steward-requests");
 
 describe("steward desk paged queues", () => {
+  it.each([
+    ["en", "Message removed", "No messages yet"],
+    ["es", "Mensaje eliminado", "Todavía no hay mensajes"],
+  ])("shows a removed message in the steward list and open thread (%s)", async (lang, removed, empty) => {
+    const updatedAt = "2026-11-24T22:17:00Z";
+    const conversation = { id: "removed-thread", member_name: "Fictional Member", updated_at: updatedAt, last_body: "", last_sender_kind: "steward", message_count: 1, total_count: 2 };
+    const emptyConversation = { ...conversation, id: "empty-thread", member_name: "Empty Thread", last_body: null, last_sender_kind: null, message_count: 0 };
+    const message = { id: "removed-message", body: "", sender_kind: "steward", sender_name: "Fictional Steward", created_at: updatedAt, total_count: 1 };
+    // The paged reader can have the old document beside the empty body.
+    message.resource = { documentId: "doc-1", title: "Shift roster", documentType: "PDF" };
+    const client = { rpc: vi.fn(async (name) => {
+      if (name === "list_steward_conversations") return { data: [conversation, emptyConversation], error: null };
+      if (name === "list_steward_thread_messages") return { data: [message], error: null };
+      return { data: [], error: null };
+    }) };
+    const page = await loadStewardThreads(client);
+    const api = makeApi({ ...baseDesk, threads: page.rows, threadsTotal: page.total });
+    api.loadThreadMessages = (id) => loadStewardThreadMessages(client, id);
+    render(<LanguageProvider lang={lang}><StewardView data={{ member: { initials: "FS" } }} api={api} /></LanguageProvider>);
+
+    const thread = await screen.findByRole("button", { name: /Fictional Member/ });
+    expect.soft(thread).toHaveTextContent(removed);
+    expect.soft(thread).not.toHaveTextContent(empty);
+    expect.soft(screen.getByRole("button", { name: /Empty Thread/ })).toHaveTextContent(empty);
+    fireEvent.click(thread);
+    expect(await within(screen.getByRole("dialog")).findByText(removed)).toBeInTheDocument();
+    expect(screen.queryByText("Shift roster")).not.toBeInTheDocument();
+  });
+
   it("renders the effect-seeded pager, appends the next keyset page, and guards the double click", async () => {
     const desk = { ...baseDesk, queue: queueRows, queueCursor: { createdAt: "2026-08-06T10:00:00Z", id: "r2" }, queueTotal: 5 };
     const api = makeApi(desk);

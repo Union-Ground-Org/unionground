@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nextHeldScope } from './heldScreenScope';
 
-// #9227 round 1 (r1s1): the scope a two-person screen keys its content by.
+// #9227: the scope a two-person screen keys its content by.
 describe('nextHeldScope', () => {
   const person = 'user-1';
   const signedIn = nextHeldScope(null, false, [person, 'conversation-1'], ['org-1', 'chapter-1']);

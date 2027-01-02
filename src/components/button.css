@@ -1,5 +1,4 @@
 .sg-button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:48px;min-height:48px;padding:0 16px;border:0;border-radius:12px;background:var(--primary);color:var(--primary-foreground);font:700 15px/1.2 var(--sg-font-family-body);text-decoration:none;cursor:pointer;max-width:100%;text-align:center}
-.sg-button--accent{background:var(--accent);color:var(--accent-foreground)}
 .sg-button--secondary{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--border)}
 .sg-button--quiet{background:var(--secondary);color:var(--secondary-foreground)}
 .sg-button--text{background:transparent;color:var(--primary);padding-inline:8px}
@@ -9,5 +8,30 @@
 .sg-button__spinner{width:18px;height:18px;flex:none;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sg-button-spin .8s linear infinite}
 @keyframes sg-button-spin{to{transform:rotate(360deg)}}
 .sg-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px;box-shadow:0 0 0 4px var(--secondary)}
-.sg-button:disabled,.sg-button[aria-disabled="true"]{background:var(--muted);color:var(--sec);box-shadow:inset 0 0 0 1px var(--border);cursor:default}
+.sg-button:disabled,.sg-button[aria-disabled="true"]{background:var(--muted);color:var(--sg-light-placeholder);box-shadow:inset 0 0 0 1px var(--border);cursor:default}
 .sg-visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* The workspace list pager's buttons are the shared small secondary (its own sheet still sets a 6px box); Previous and Next sit with the page count at the start, under a light rule. */
+.workspace-list-pager>.sg-button{min-height:48px;padding:0 12px;border:0;border-radius:10px;background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--border);font:700 13px/1.2 var(--sg-font-family-body)}
+.workspace-list-pager>.sg-button:disabled{background:transparent;color:var(--sec);box-shadow:inset 0 0 0 1px var(--sg-color-border)}
+.workspace-list-pager:has(>.sg-button){justify-content:flex-start;border-top-color:var(--sg-color-border)}
+/* Button system B, in look, including the workspace layout: the rules above stay the workspace layout's, and these follow them at the same specificity. Four kinds through the --sg-button-* role tokens in one 10px shape: primary green, secondary white with a 1.5px green edge, tertiary underlined text (--text), destructive white with a red edge; no tinted rest fill. Disabled: a dashed pale edge and a grey label, its reason written under it (BusyButton). */
+.sg-button{border:var(--sg-button-edge) solid var(--sg-button-primary-fill);border-radius:var(--sg-corner-control);background:var(--sg-button-primary-fill);color:var(--sg-button-primary-label);font-weight:600;box-shadow:none;transition:background-color 200ms cubic-bezier(.23,1,.32,1),border-color 200ms cubic-bezier(.23,1,.32,1)}
+.sg-button:where(:not(:disabled, [aria-disabled="true"])):hover{background:var(--sg-button-primary-hover);border-color:var(--sg-button-primary-hover)}
+.sg-button:where(:not(:disabled, [aria-disabled="true"])):active{background:var(--sg-button-primary-pressed);border-color:var(--sg-button-primary-pressed);transition-duration:160ms}
+.sg-button--secondary{background:var(--sg-button-secondary-fill);border-color:var(--sg-button-secondary-edge);color:var(--sg-button-secondary-label);box-shadow:none}
+.sg-button--secondary:where(:not(:disabled, [aria-disabled="true"])):hover{background:var(--sg-button-secondary-hover);border-color:var(--sg-button-secondary-edge)}
+.sg-button--secondary:where(:not(:disabled, [aria-disabled="true"])):active{background:var(--sg-button-secondary-pressed);border-color:var(--sg-button-secondary-edge)}
+.sg-button--text{padding-inline:8px;background:transparent;border-color:transparent;color:var(--sg-button-tertiary-label);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.sg-button--text:where(:not(:disabled, [aria-disabled="true"])):hover{background:transparent;border-color:transparent;text-decoration-thickness:2px}
+.sg-button--text:where(:not(:disabled, [aria-disabled="true"])):active{background:var(--sg-button-tertiary-pressed);border-color:transparent}
+.sg-button--destructive{background:var(--sg-button-secondary-fill);border-color:var(--sg-button-destructive-edge);color:var(--sg-button-destructive-label);box-shadow:none}
+.sg-button--destructive:where(:not(:disabled, [aria-disabled="true"])):is(:hover,:active){background:var(--sg-button-destructive-hover);border-color:var(--sg-button-destructive-edge)}
+/* The top bar's account control is a plain fill with no edge (2.17, fill-only controls), not a System B button. */
+.sg-button--quiet,.sg-button--quiet:where(:not(:disabled, [aria-disabled="true"])):is(:hover,:active){background:var(--secondary);border-color:transparent;color:var(--secondary-foreground)}
+.sg-button:focus-visible{outline:2px solid var(--ring,var(--primary));outline-offset:2px;box-shadow:none}
+.sg-button:is(:disabled,[aria-disabled="true"]){border-style:dashed;border-color:var(--sg-button-disabled-edge);background:var(--sg-button-disabled-fill);color:var(--sg-button-disabled-label);box-shadow:none;text-decoration:none}
+.sg-button--text:is(:disabled,[aria-disabled="true"]){background:transparent}
+@media (prefers-reduced-motion:reduce){.sg-button{transition:none}}
+/* The workspace list pager's Previous and Next: the shared small secondary, in every look. */
+.workspace-list-pager>.sg-button{border:var(--sg-button-edge) solid var(--sg-button-secondary-edge);border-radius:var(--sg-corner-control);background:var(--sg-button-secondary-fill);color:var(--sg-button-secondary-label);box-shadow:none;font-weight:600}
+.workspace-list-pager>.sg-button:disabled{border-style:dashed;border-color:var(--sg-button-disabled-edge);background:var(--sg-button-disabled-fill);color:var(--sg-button-disabled-label);box-shadow:none}

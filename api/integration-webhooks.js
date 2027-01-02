@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { resolveSupabaseBackend } from "./_lib/backend.js";
-import { authenticate, bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { authenticateCaller, bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import { dispatchClaimedIntegrationWebhook } from "./_lib/integrationWebhooks.js";
 
 function bodyOf(request) {
@@ -17,7 +17,9 @@ export default async function handler(request, response) {
   const backend = resolveSupabaseBackend(request);
   if (requireEnv([backend.url, backend.publishableKey, backend.serviceRoleKey], () => json(response, 503, { ok: false }))) return;
   const token = bearerToken(request);
-  if (!token || !(await authenticate(backend.url, backend.publishableKey, token))) {
+  const caller = token ? await authenticateCaller(backend.url, backend.publishableKey, token) : null;
+  if (caller?.outcome === "unavailable") return json(response, 503, { ok: false, reason: "enqueue_failed" });
+  if (!caller?.user) {
     json(response, 401, { ok: false });
     return;
   }

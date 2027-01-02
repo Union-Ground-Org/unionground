@@ -1,4 +1,6 @@
 import NativeCalendarExportModule from '../../modules/native-calendar-export/src/NativeCalendarExportModule';
+import type { AuthenticatedSessionGuard } from '../lib/accountSessionIdentity';
+import { CalendarExportAuthorizationError } from '../lib/calendarExportFailure';
 import type { LivedInEvent } from './livedIn';
 import type { MobileAppointment } from './supabase';
 
@@ -89,15 +91,19 @@ export function isCalendarExportAvailable(): boolean {
 
 export async function exportToDeviceCalendar(
   payload: CalendarExportPayload,
-  isCurrent: () => boolean,
+  isCurrent: AuthenticatedSessionGuard,
 ): Promise<CalendarExportResult> {
   let current = false;
+  let accountChanged = false;
   try {
     current = isCurrent();
+    accountChanged = !current && isCurrent.accountChanged?.() === true;
   } catch {
     current = false;
   }
-  if (!current) throw new Error('Calendar export authorization changed.');
+  if (!current) {
+    throw new CalendarExportAuthorizationError(accountChanged ? 'account-changed' : 'unverified', 'Calendar export authorization changed.');
+  }
   if (!NativeCalendarExportModule) return 'unavailable';
   try {
     return await NativeCalendarExportModule.presentEventComposerAsync(

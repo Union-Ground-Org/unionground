@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyMeetingDraft } from './chapterMeeting';
 import {
-  confirmResumeDraftMemberships, defineRetainedSurface, discardOwnHeldText, noteResumeDraftReadFailure, readOwnHeldText, readResumeDraft, readRetainedDraft, resumeDraftIsCurrent, resumeDraftKey,
-  retainedDraftKey, retireRefusedResumeDraftScope, retireResumeDraft, retireResumeDraftScope, settleResumeDraft, settleRetainedDraft,
-  syncResumeDraftContext, writeResumeDraft, writeRetainedDraft, type NoticeResumeDraft, type ResumeScopeKind,
+  beginResumeDraftChapterSwitch, confirmResumeDraftMemberships, defineRetainedSurface, discardOwnHeldText, dropRetainedDraft, noteResumeDraftReadFailure, readOwnHeldText, readResumeDraft, readRetainedDraft, readSheetWords, resumeDraftIsCurrent, resumeDraftKey,
+  retainedDraftKey, retainedWordsWait, retireRefusedResumeDraftScope, retireResumeDraft, retireResumeDraftScope, settleResumeDraft, settleRetainedDraft, subscribeResumeDrafts,
+  syncResumeDraftContext, watchDroppedWords, writeResumeDraft, writeRetainedDraft, writeSheetWords, type NoticeResumeDraft, type ResumeScopeKind,
 } from './resumeDraftHolder';
 import { ReadDeadlineError } from './readDeadline';
+import { memberCaseFilingSurface } from './memberCaseFilingDraft';
+import { EMPTY_MEMBER_CASE_DRAFT } from '../services/memberCaseFiling';
 import { normalizeChannelSetting } from './channelControlsShared';
 import { beginNoticeSend, readPendingNoticeSend, retirePendingNoticeSends, updateNoticeSend, type NoticeAttempt } from '../features/noticePendingSend';
 
@@ -62,6 +64,41 @@ describe('the memory-only resume draft boundary', () => {
     expect(resumeDraftIsCurrent(pending)).toBe(true);
     syncResumeDraftContext(context()); expect(readResumeDraft(key)?.pending).toBe(true);
   });
+  // #16042, seen on Android: a return to the app confirms every read while the
+  // mode is still booting, and the provider names no organization until it is not.
+  it.each([true, false])('keeps work through a return whose reads are confirmed while the mode still boots (still a member: %s)', (member) => {
+    const reads = { dashboard: true, memberships: true, staff: true };
+    const back = { ...context(), dashboard: { member: { chapterID: 'chapter-a' } }, resumeDraftReads: reads };
+    syncResumeDraftContext(back);
+    const key = resumeDraftKey(back, 'meeting', 'new')!;
+    writeResumeDraft(key, draft());
+    const booting = { ...back, mode: 'booting', organizationID: null, authorizedRoles: [], chapterRoles: [], organizationRoles: [], chosenStaffRole: null };
+    syncResumeDraftContext({ ...booting, dashboard: null, chapterMemberships: [], resumeDraftReads: { dashboard: false, memberships: false, staff: false } });
+    syncResumeDraftContext(booting);
+    expect(readResumeDraft(key)).toBeNull();
+    if (!member) syncResumeDraftContext({ ...back, organizationID: null });
+    syncResumeDraftContext(back);
+    expect(readResumeDraft(key) !== null).toBe(member);
+  });
+  it('keeps the words of a closed sheet while a refresh has no answer, and nothing after a refusal or for another role', () => {
+    const surface = defineRetainedSurface<string>('sheet-probe');
+    const key = retainedDraftKey(context(), surface, 'case-1', 'chapter')!;
+    const refreshing = { ...context(), dashboard: { member: { chapterID: 'chapter-a' } }, resumeDraftReads: { dashboard: false, memberships: false, staff: false } };
+    syncResumeDraftContext(refreshing);
+    writeSheetWords(key, 'typed offline');
+    expect(readSheetWords(key)).toBe('typed offline');
+    expect(readRetainedDraft(key)).toBeNull();
+    retireRefusedResumeDraftScope('person-a', { code: '42501' });
+    writeSheetWords(key, 'after the refusal');
+    expect(readSheetWords(key)).toBeNull();
+    syncResumeDraftContext(context());
+    expect(readSheetWords(key)).toBeNull();
+    writeSheetWords(key, 'typed as this role');
+    retireResumeDraftScope('person-a');
+    expect(readSheetWords(key)).toBeNull();
+    syncResumeDraftContext(context());
+    expect(readSheetWords(key)).toBeNull();
+  });
   it.each(['organization', 'chapter', 'account'])('retires a known %s change even during incomplete bootstrap', (changed) => {
     const key = resumeDraftKey(context(), 'meeting', 'new')!;
     const pending = writeResumeDraft(key, draft(), true)!;
@@ -113,6 +150,64 @@ describe('the memory-only resume draft boundary', () => {
     expect(settleResumeDraft(old, null)).toBe(false);
     expect(settleResumeDraft(old, draft())).toBe(false);
     expect(readResumeDraft(key)?.value.draft.title).toBe('Replacement');
+  });
+});
+
+describe('worker filing ownership', () => {
+  const filingContext = (organizationID = 'org-a', chapterID = 'chapter-a') => ({
+    ...context(), sessionID: 'login-a', organizationID,
+    chapterMemberships: [{ chapterID, organizationID, selected: true }],
+    confirmedMembershipScope: [{ chapterID, organizationID }],
+    resumeDraftReads: { dashboard: true, memberships: true, staff: true },
+  });
+  const value = {
+    value: { ...EMPTY_MEMBER_CASE_DRAFT, title: 'Held worker filing' }, attempt: 'original-attempt',
+    uncertain: true, failed: null, basis: null,
+  };
+  function holdFiling() {
+    const app = filingContext();
+    syncResumeDraftContext(app);
+    const key = retainedDraftKey(app, memberCaseFilingSurface, 'case', 'member-chapter');
+    const ticket = writeRetainedDraft(key, value)!;
+    expect(readRetainedDraft(key)?.value).toEqual(value);
+    return { app, key, ticket };
+  }
+
+  it('keeps the same filing and retry lock through staff hat retirement, then an unrelated read refusal', () => {
+    const { app, key, ticket } = holdFiling();
+    const staff = resumeDraftKey(app, 'meeting', 'new');
+    writeResumeDraft(staff, draft());
+    retireResumeDraftScope(app.session.user.id);
+    const newHat = { ...app, chosenStaffRole: 'vp', authorizedRoles: ['vp'] };
+    syncResumeDraftContext(newHat);
+    const memberKey = retainedDraftKey(newHat, memberCaseFilingSurface, 'case', 'member-chapter');
+    const newStaffKey = resumeDraftKey(newHat, 'meeting', 'new');
+    expect(readResumeDraft(staff)).toBeNull();
+    expect(readRetainedDraft(memberKey)).toBe(ticket);
+    writeResumeDraft(newStaffKey, draft());
+    retireRefusedResumeDraftScope(app.session.user.id, { code: '42501' }, 'dashboard');
+    syncResumeDraftContext({ ...newHat, resumeDraftReads: { dashboard: false, memberships: true, staff: true } });
+    expect(readRetainedDraft(key)).toBeNull();
+    syncResumeDraftContext(newHat);
+    expect(readResumeDraft(newStaffKey)).toBeNull();
+    expect(readRetainedDraft(memberKey)).toBe(ticket);
+    expect(readRetainedDraft(memberKey)?.value).toEqual(value);
+  });
+
+  it.each([
+    ['sign-out', () => syncResumeDraftContext({ mode: 'signedOut', session: null, organizationID: null })],
+    ['actor', () => syncResumeDraftContext({ ...filingContext(), session: { user: { id: 'person-b' } } })],
+    ['login', () => syncResumeDraftContext({ ...filingContext(), sessionID: 'login-b' })],
+    ['organization', () => syncResumeDraftContext(filingContext('org-b'))],
+    ['chapter', () => syncResumeDraftContext(filingContext('org-a', 'chapter-b'))],
+    ['chapter-switch intent', () => { beginResumeDraftChapterSwitch('person-a', 'login-a')(); }],
+    ['membership refusal', () => retireRefusedResumeDraftScope('person-a', { code: '42501' })],
+  ] satisfies [string, () => void][])('retires both filing text and the retry lock at a change of %s', (_change, changeScope) => {
+    const { app, key, ticket } = holdFiling();
+    changeScope();
+    syncResumeDraftContext(app);
+    expect(readRetainedDraft(key)).toBeNull();
+    expect(settleRetainedDraft(ticket, value)).toBe(false);
   });
 });
 
@@ -209,6 +304,14 @@ describe('retained surfaces and scope kinds', () => {
       });
     }
   }
+  it('keeps every draft through a read refused only for the password (#15526)', () => {
+    const start = chapterless();
+    syncResumeDraftContext(start);
+    const key = retainedDraftKey(start, surface, 'item', 'organization')!;
+    writeRetainedDraft(key, { text: 'Unsent' });
+    retireRefusedResumeDraftScope('person-a', { code: '42501', message: 'step-up required' });
+    expect(readRetainedDraft(key)?.value).toEqual({ text: 'Unsent' });
+  });
   it('retires organization work when a standalone membership answer selects a first campaign, without reporting a change the provider cannot reload', () => {
     syncResumeDraftContext(chapterless());
     const key = retainedDraftKey(chapterless(), surface, 'item', 'organization')!;
@@ -316,7 +419,7 @@ describe('own held text after a no-answer read (#9369)', () => {
     expect(readResumeDraft(key)?.value.body).toBe('Replacement words');
   });
 
-  // Gate r1s1/r2s1 of #9417: an attempted notice lives in two holders.
+  // #9417: an attempted notice lives in two holders.
   const attemptedNotice = (operationKey: string) => {
     const attempt: NoticeAttempt = { title: 'My title', body: 'My own words', locale: 'en', operationKey };
     const held = beginNoticeSend('person-a|chapter-a',
@@ -367,7 +470,7 @@ describe('own held text after a no-answer read (#9369)', () => {
     expect(readOwnHeldText('person-a')).toEqual([]);
   });
 
-  // Gate r1s2/r2s2 of #9417: companion send entries decide the line.
+  // #9417: companion send entries decide the line.
   it.each<'pending' | 'failed'>(['pending', 'failed'])('a reminder shows the uncertainty line while its send is %s', (state) => {
     const key = resumeDraftKey(confirmed(), 'workflowReminder', 'task:task-a')!;
     const sendKey = resumeDraftKey(confirmed(), 'workflowReminderSend', 'task:task-a')!;
@@ -434,7 +537,7 @@ describe('own held text after a no-answer read (#9369)', () => {
     expect(shown[0]!.uncertain).toBe(true);
   });
 
-  // #9426 round 1: a failed companion whose outcome is known (a confirmed
+  // #9426: a failed companion whose outcome is known (a confirmed
   // rejection) does not carry the uncertainty line either.
   it('a channel keyword whose save failed with a known outcome shows no uncertainty line', () => {
     const key = resumeDraftKey(confirmed(), 'channelSettings', 'space-a')!;
@@ -519,5 +622,41 @@ describe('own held text after a no-answer read (#9369)', () => {
     syncResumeDraftContext({ ...checking(), session: { user: { id: 'person-b' } } });
     expect(readOwnHeldText('person-b')).toEqual([]);
     expect(readOwnHeldText('person-a')).toEqual([]);
+  });
+});
+
+// #16739: a page listens to the holder and asks, at each word from it, whether its own words went.
+describe('words dropped because the server took their record away', () => {
+  const surface = defineRetainedSurface<string>('dropped-words-probe');
+  const watched = (item: string) => {
+    const key = retainedDraftKey(context(), surface, item, 'chapter')!;
+    const watch = watchDroppedWords(() => Number(retainedWordsWait(surface, (id, words) => id === item && words.trim() !== '')));
+    const heard: [boolean, boolean][] = [];
+    const stops = [watch.start(), subscribeResumeDrafts(() => { heard.push([readRetainedDraft(key) !== null, watch.dropped()]); })];
+    return { key, watch, heard, stop: () => { for (const stop of stops) stop(); } };
+  };
+
+  it('says it once, with the words gone and the watch already marked', () => {
+    const { key, watch, heard, stop } = watched('task-1');
+    writeRetainedDraft(key, 'Agenda printed.');
+    heard.length = 0;
+    dropRetainedDraft(key);
+    expect(heard).toEqual([[false, true]]);
+    dropRetainedDraft(key);
+    dropRetainedDraft(null);
+    expect(heard).toHaveLength(1);
+    expect(watch.dropped()).toBe(true);
+    stop();
+  });
+
+  it('marks no page without words of its own, and not a discard', () => {
+    const [blank, other, discarded] = [watched('task-1'), watched('task-2'), watched('task-3')];
+    writeRetainedDraft(blank.key, '  ');
+    writeRetainedDraft(other.key, 'Room booked.');
+    writeRetainedDraft(discarded.key, 'Never mind.');
+    dropRetainedDraft(blank.key);
+    retireResumeDraft(discarded.key);
+    expect([blank, other, discarded].map(({ watch }) => watch.dropped())).toEqual([false, false, false]);
+    for (const { stop } of [blank, other, discarded]) stop();
   });
 });

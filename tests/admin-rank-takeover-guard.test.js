@@ -85,8 +85,13 @@ describe("admin rank guard migration (static)", () => {
 
   it.each(Object.entries(GUARDED))("%s is the installed body plus the rank check, before any write", (sig, { previous, beforeWrite }) => {
     const declared = fnBody(loadMigrationSql(MIGRATION), sig);
-    // The live definition after every migration is this one.
-    expect(latestFnBody(sig)).toBe(fnBody(stripComments(loadMigrationSql(MIGRATION)), sig));
+    // The live definition came later (20261220208000): it asks the same rule by
+    // its new name, before any write, and still marks its answer.
+    const live = stripComments(latestFnBody(sig));
+    expect(live).toMatch(/if not private\.admin_recovery_reaches\(caller, /);
+    expect(live).toContain("'adminRank', 'checked'");
+    expect(live.indexOf("private.admin_recovery_reaches(")).toBeLessThan(live.indexOf(beforeWrite));
+    expect(stripComments(latestFnBody("private.admin_recovery_reaches("))).toMatch(/select private\.admin_rank_permits\(p_actor, p_target, p_org\);/);
     const code = stripComments(declared);
     expect(code).toContain("private.admin_rank_permits(caller, ");
     expect(code).toContain("'adminRank', 'checked'");
@@ -109,7 +114,7 @@ describe("admin rank guard migration (static)", () => {
     for (const sig of Object.keys(GUARDED)) {
       const entry = contract.functions.find((row) => row.sig === sig);
       expect(entry, sig).toBeDefined();
-      expect(entry.bodyContains, sig).toContain("private.admin_rank_permits(caller, ");
+      expect(entry.bodyContains.some((part) => part.startsWith("private.admin_recovery_reaches(caller, ")), sig).toBe(true);
     }
     for (const sig of [
       "private.admin_rank_in_organization(p_user_id uuid, p_organization_id uuid)",
@@ -359,7 +364,7 @@ live("admin rank guard on a disposable database", () => {
     return { signin, reissue, mfa, mfaBegin };
   }
 
-  it("ranks organization admins, chapter admins and members", async () => {
+  it("ranks organization admins, chapter admins and workers", async () => {
     await client.query("begin");
     try {
       const t = await organization();

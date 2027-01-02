@@ -13,15 +13,17 @@
 // meet on one element, so design classes in VotingView.jsx would pin its
 // route sheet's rules back into the critical sheet.
 import { useEffect, useRef, useState } from "react";
+import { BallotRetaliationNote } from "../../components/BallotRetaliationNote.jsx";
 import { BusyButton } from "../../components/BusyControls.jsx";
 import { RadioGroup } from "../../components/RadioGroup.jsx";
 import { OfficerRemovalSummary } from "../../features/governance/OfficerRemovalEditor.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
 import { formatDateTimeWithZone } from "../../lib/i18n.js";
+import { formatGroupMoment } from "../../lib/i18n/zonedDates.js";
 import { verifyBallotReceipt } from "../../lib/memberApi.js";
 import { supabase } from "../../lib/supabase.js";
 import { Icon } from "../icons.jsx";
-import { formatClock, formatDay } from "../format.js";
+import { FernBallotGrid } from "../../views/FernBallotGrid.jsx";
 import { Countdown } from "./Countdown.jsx";
 import { TakePartHero } from "./TakePartHero.jsx";
 import { quorumTurnoutText } from "../../lib/quorumTurnout.js";
@@ -30,6 +32,8 @@ import "../../lib/i18n/features/altTakePartStrings.js";
 
 export function VotesPage({
   demo = false,
+  sharedVoteNotice = null,
+  fernBallotProps = null,
   primary = null,
   primaryClose = null,
   primaryQuorumPct = null,
@@ -45,15 +49,24 @@ export function VotesPage({
   noStewardNote = null,
   onOpenHome = null,
   verifyReceipt = null,
+  // The retaliation guide under each open ballot's secrecy line.
+  onOpenRetaliationGuide = null,
   focusPast = false,
+  receiptsError = null,
   dialogs = null,
   // REQ-UG-ELECTIONS-MINUTES-NOMINATIONS-FORMS-20261030: the
   // nominations card and the staff way to the ballot tools.
   extra = null,
+  // The quarterly check-in and other organization surveys, ahead of the polls.
+  organizationSurveys = null,
+  // The same open-votes and surveys line Home and classic Voting show.
+  availability = "",
+  // The older-ballot history under Past votes, as classic Voting shows.
+  pastExtra = null,
 }) {
   const { t, lang } = useLang();
+  const pageName = t("nav.voting");
   const [picks, setPicks] = useState({});
-  const [pickError, setPickError] = useState("");
   const [receiptInput, setReceiptInput] = useState("");
   const receiptLookupRef = useRef(false);
   const [receiptCheck, setReceiptCheck] = useState(null);
@@ -141,16 +154,13 @@ export function VotesPage({
         </div>
       ) : <p className="ug-ta-muted ug-ta-gap">{t("altTakePart.votesNoTurnout")}</p>}
       <p className="ug-ta-muted">
-        {primaryClose != null ? `${t("altTakePart.votesPollsClose", { when: `${formatDay(primaryClose, lang, { year: true })} · ${formatClock(primaryClose, lang)}` })} ` : ""}
+        {primaryClose != null ? `${t("altTakePart.votesPollsClose", { when: formatGroupMoment(primaryClose, lang, primary.timeZone) })} ` : ""}
         {quorum ? <button type="button" className="ug-link" onClick={() => onQuorum(primary)}>{t("voting.quorumTitle")}</button> : null}
       </p>
       {primary.receiptCode ? (
-        <div className="ug-note ug-ta-gap"><Icon name="check" /><span><b>{t("altTakePart.votesBallotIn")}</b> {receiptLine(primary.receiptCode)}</span></div>
+        <div className="ug-note ug-ta-gap"><Icon name="check" /><span><b>{sharedVoteNotice || t("altTakePart.votesBallotIn")}</b> {receiptLine(primary.receiptCode)}</span></div>
       ) : (
-        <div className="ug-btn-row ug-ta-cast">
-          <button type="button" className="ug-btn ug-btn-dark" onClick={() => onCast(primary)}><Icon name="ballot" />{t("voting.castVote")}</button>
-          <button type="button" className="ug-btn ug-btn-soft" onClick={() => onDetail(primary)}>{t("voting.readSummary")}</button>
-        </div>
+        ballotForm(primary)
       )}
     </article>
   ) : (
@@ -161,18 +171,52 @@ export function VotesPage({
     </article>
   );
 
-  const officialPanel = (item) => {
-    const pick = picks[item.id] ?? "";
+  function ballotForm(item) {
     const options = item.options || [];
-    const submitBallot = (event) => {
-      event.preventDefault();
-      if (options.length && !pick) {
-        setPickError(item.id);
-        return;
-      }
-      setPickError("");
-      onCast(item, pick || undefined);
-    };
+    const picked = options.find((option) => option.id === picks[item.id]);
+    const promptId = `ug-votes-choice-prompt-${item.id}`;
+    const finalityId = `ug-votes-finality-${item.id}`;
+    return (
+      <form className="ug-ta-form" onSubmit={(event) => {
+        event.preventDefault();
+        if (picked) onCast(item, picked.id);
+      }}>
+        {options.length ? (
+          <>
+            <p id={promptId} className="ug-ta-muted">{t("dialogs.ballotPrompt")}</p>
+            <RadioGroup className="ug-ta-opts" aria-label={item.title} aria-describedby={promptId}>
+              {options.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={picked?.id === option.id}
+                  className="ug-opt"
+                  onClick={() => setPicks((current) => ({ ...current, [item.id]: option.id }))}
+                >
+                  <span className="ug-ta-grow"><b>{option.label}</b></span>
+                  <span className="ug-box ug-round"><Icon name="check" /></span>
+                </button>
+              ))}
+            </RadioGroup>
+          </>
+        ) : null}
+        <p id={finalityId} className="ug-ta-muted">{t("dialogs.ballotFinalNote")}</p>
+        <div className="ug-btn-row">
+          <BusyButton
+            type="submit"
+            className="ug-btn ug-btn-dark ug-btn-sm"
+            aria-describedby={finalityId}
+            disabled={!picked}
+            disabledReason={t(options.length ? "voting.pickAnswerFirst" : "voting.ballotOptionsUnavailable")}
+          >{t("voting.reviewSubmit")}</BusyButton>
+          <button type="button" className="ug-btn ug-btn-soft ug-btn-sm" onClick={() => onDetail(item)}>{t("voting.readSummary")}</button>
+        </div>
+      </form>
+    );
+  }
+
+  const officialPanel = (item) => {
     return (
       <article className="ug-panel ug-ta-ballot" key={item.id} aria-labelledby={`ug-vote-${item.id}`}>
         <div className="ug-ta-card-top">
@@ -182,40 +226,19 @@ export function VotesPage({
         <h2 id={`ug-vote-${item.id}`}>{item.title}</h2>
         <div className="ug-legacy"><OfficerRemovalSummary chapterId={item.chapterId} detail={item.officerRemoval} /></div>
         <p className="ug-ta-panel-lede">{item.body || t("voting.officialSub")}</p>
+        {item.quorum?.quorumTarget ? <p className="ug-ta-muted">{quorumTurnoutText(t, item.quorum)}</p> : null}
         {item.receiptCode ? (
           <div className="ug-note"><Icon name="check" /><span><b>{t("altTakePart.votesSubmitted")}</b> {receiptLine(item.receiptCode)} {t("altTakePart.votesChoicePrivate")}</span></div>
         ) : (
-          <form className="ug-ta-form" onSubmit={submitBallot}>
-            {options.length ? (
-              <RadioGroup className="ug-ta-opts" aria-label={item.title}>
-                {options.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={pick === option.id}
-                    className="ug-opt"
-                    onClick={() => { setPicks((current) => ({ ...current, [item.id]: option.id })); setPickError(""); }}
-                  >
-                    <span className="ug-ta-grow"><b>{option.label}</b></span>
-                    <span className="ug-box ug-round"><Icon name="check" /></span>
-                  </button>
-                ))}
-              </RadioGroup>
-            ) : null}
-            {pickError === item.id ? <p className="ug-ta-err" role="alert">{t("altTakePart.votesPickFirst")}</p> : null}
-            <div className="ug-btn-row">
-              <button type="submit" className="ug-btn ug-btn-dark ug-btn-sm">{t("altTakePart.votesSubmit")}</button>
-              <button type="button" className="ug-btn ug-btn-soft ug-btn-sm" onClick={() => onDetail(item)}>{t("voting.readSummary")}</button>
-            </div>
-          </form>
+          ballotForm(item)
         )}
         <p className="ug-ta-anon"><Icon name="lock" />{t("voting.anonMode")}</p>
+        {!item.receiptCode && <BallotRetaliationNote t={t} onOpen={onOpenRetaliationGuide} className="ug-ta-muted" />}
       </article>
     );
   };
 
-  const surveyPanel = ({ item, recorded }) => (
+  const surveyPanel = ({ item, recorded, earlier = null }) => (
     <article className="ug-panel ug-ta-ballot" key={item.id} id={`survey-${item.id}`} aria-labelledby={`ug-survey-${item.id}`}>
       <div className="ug-ta-card-top">
         <span className="ug-ta-who"><span className="ug-tag ug-t-action">{t("altTakePart.votesSurveyTag")}</span></span>
@@ -235,6 +258,7 @@ export function VotesPage({
       ) : null}
       {item.selectedOption ? <div className="ug-note"><Icon name="check" /><span>{item.closed ? closedPollRecordedLine(lang, recorded) : t("voting.pulseRecorded", { label: recorded })}</span></div> : null}
       {!item.selectedOption && item.closed ? <p className="ug-ta-muted">{t("altTakePart.pastClosed")}</p> : null}
+      {earlier}
     </article>
   );
 
@@ -262,17 +286,26 @@ export function VotesPage({
   return (
     <div className="ug-ta-page ug-ta-votes">
       <TakePartHero
-        crumb={t("altTakePart.votesCrumb")}
-        lead={t("altTakePart.votesH1Lead")}
-        accent={t("altTakePart.votesH1Accent")}
+        crumb={pageName}
+        accent={pageName}
         lede={t("altTakePart.votesLede")}
         onOpenHome={onOpenHome}
-      />
+      >{availability ? <p className="ug-ta-muted ug-ta-votes-availability">{availability}</p> : null}</TakePartHero>
+      {fernBallotProps && <div className="ug-wrap">
+        <FernBallotGrid {...fernBallotProps} renderReceipt={receiptLine} renderCountdown={(item) => (
+          item.id === primary?.id && primaryClose != null ? (
+            <span className="fern-ballot__countdown">{t("altTakePart.votesClosesIn")} <Countdown target={primaryClose} /></span>
+          ) : null
+        )} />
+      </div>}
       <section className="ug-wrap ug-split ug-ta-split" aria-label={t("voting.tabBallots")}>
         <div className="ug-ta-col">
-          {primaryCard}
-          {extraOpen.map(officialPanel)}
+          {!fernBallotProps && <>
+            {!receiptsError ? primaryCard : !focusPast && receiptsError}
+            {extraOpen.map(officialPanel)}
+          </>}
           {extra}
+          {organizationSurveys}
           {surveys.map(surveyPanel)}
         </div>
         <aside className="ug-ta-col" aria-label={t("altTakePart.votesAside")}>
@@ -297,17 +330,11 @@ export function VotesPage({
                   <button type="button" role="radio" aria-checked={poll.scope === "chapter"} className="ug-chip" onClick={() => poll.setScope("chapter")}>{t("altTakePart.scopeChapter")}</button>
                   <button type="button" role="radio" aria-checked={poll.scope === "local"} className="ug-chip" onClick={() => poll.setScope("local")}>{t("altTakePart.scopeLocal")}</button>
                 </RadioGroup>
-                <BusyButton type="submit" className="ug-btn ug-btn-dark ug-btn-sm ug-ta-start" pending={poll.busy} disabled={!poll.draft.trim()}>{t("altTakePart.askSubmit")}</BusyButton>
+                <BusyButton type="submit" className="ug-btn ug-btn-dark ug-btn-sm ug-ta-start" pending={poll.busy} disabled={!poll.draft.trim()} disabledReason={t("voting.submitReviewNeedsQuestion")}>{t("altTakePart.askSubmit")}</BusyButton>
               </form>
             ) : null}
             {/* #9595: with no steward named, "Questions you send go to a
                 steward" is untrue; the note says who can name one instead. */}
-            {noStewardNote ? null : (
-              <>
-                <h4 className="ug-ta-h4">{t("altTakePart.askQueueTitle")}</h4>
-                <ul className="ug-list"><li className="ug-li ug-ta-li-1"><span><b>{t("altTakePart.askQueueEmpty")}</b><span>{t("altTakePart.askQueueEmptySub")}</span></span></li></ul>
-              </>
-            )}
             {noStewardNote || onMessageSteward ? <h4 className="ug-ta-h4">{t("voting.questionsTitle")}</h4> : null}
             {noStewardNote ?? (onMessageSteward ? (
               <>
@@ -337,7 +364,8 @@ export function VotesPage({
                   </li>
                 ))}
               </ul>
-            ) : <p className="ug-ta-muted">{t("voting.pastEmpty")}</p>}
+            ) : receiptsError ? (focusPast && receiptsError) : <p className="ug-ta-muted">{t("voting.pastEmpty")}</p>}
+            {pastExtra}
           </div>
           <div className="ug-panel" id="ug-votes-verify">
             <h2>{t("altTakePart.verifyTitle")}</h2>
@@ -356,7 +384,7 @@ export function VotesPage({
                 <div aria-live="polite">{receiptOut}</div>
               </form>
             )}
-            <h4 className="ug-ta-h4">{t("altTakePart.rulesTitle")}</h4>
+            <h3 className="ug-ta-h4">{t("altTakePart.rulesTitle")}</h3>
             <ul className="ug-checks ug-ta-checks">
               {rules.map((rule) => <li key={rule}><Icon name="check" /><span>{rule}</span></li>)}
             </ul>

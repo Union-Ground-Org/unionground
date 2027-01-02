@@ -24,7 +24,7 @@ import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 export const DATA_API_ROLES = Object.freeze(["anon", "authenticated", "service_role"]);
-// MAIN 99 ruling, October 22, 2026, 3:42 PM ET: a new public table must grant
+// A new public table must grant
 // authenticated and service_role; anon is optional, and a table that grants
 // neither (or has no ACL at all) fails unless documented as an exemption.
 export const REQUIRED_ROLES = Object.freeze(["authenticated", "service_role"]);

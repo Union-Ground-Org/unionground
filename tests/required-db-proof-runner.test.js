@@ -23,6 +23,8 @@ import {
   relatedDbProofPlan,
   requiredDbProofVitestArgs,
   PRISTINE_DB_PROOFS,
+  SENSITIVE_ROLLOUT_PROOF_FILE,
+  SHARD_ZERO_DB_PROOFS,
   runRequiredDbProofPhases,
   DB_PROOF_SHARDS_FOR_WHOLE_PLAN,
   DB_PROOF_HOME_SHARDS,
@@ -36,6 +38,7 @@ import {
   shardDbProofPlan,
 } from "../scripts/run-required-db-proofs.mjs";
 import { dbProofShardMatrix } from "../scripts/db-proof-shard-count.mjs";
+import { repositoryReader, repositoryTestFiles, undeclaredDatabaseTests } from "../scripts/lib/database-gated-tests.mjs";
 
 const runnerSource = readFileSync(
   new URL("../scripts/run-required-db-proofs.mjs", import.meta.url),
@@ -64,7 +67,10 @@ describe("schema-wide DB proof selection", () => {
 
   it("keeps the whole plan for every discovered, named, manual-only or new DB proof", () => {
     const plan = requiredDbProofPlan(provisioned);
-    for (const file of [...PROOF_FILES, ...Object.keys(MANUAL_ONLY_DB_PROOF_FILES), "tests/new-proof-db.test.js", "tests/new-proof-db.test.jsx"]) {
+    // A manual-only file without the -db name runs in no DB lane, so its own
+    // change plans nothing extra.
+    const manualProofs = Object.keys(MANUAL_ONLY_DB_PROOF_FILES).filter(file => /-db\.test\.jsx?$/.test(file));
+    for (const file of [...PROOF_FILES, ...manualProofs, "tests/new-proof-db.test.js", "tests/new-proof-db.test.jsx"]) {
       expect(relatedDbProofPlan(plan, [file], unrelated), file).toEqual({ ...plan, scope: "full", changed: 1 });
     }
   });
@@ -264,23 +270,6 @@ describe("scanner-lane deferral", () => {
   });
 });
 
-// SYS-UG-DB-PROOF-FLOOR-RATCHET-LAG-20260919 required every file to
-// collect exactly its hand-listed floor.
-// (pipeline loosening, wave 5) replaced that per-file ratchet with a fixed
-// minimum: cases above REQUIRED_DB_PROOF_FLOOR are allowed, and every planned
-// file must collect at least one. `vitest list` runs no case and no hook, so
-// this needs no database.
-
-// One `vitest list` collection over all 245 planned proof files backs both
-// bounds below. Measured October 21, 2026: about 70 s alone on the DGX Spark
-// (20 cores) on both main 7882a262d and PR #15 41d6697bb, with vitest 4.1.11
-// and 4.1.12 alike, so neither the code nor the vitest bump changes the work.
-// On GitHub's 2-vCPU runner it shares the CPU with the full root suite: 87 s
-// on main, 128 s and 139 s on PR #15, whose ports add 33 root test files and
-// grow 44 more in that parallel load. The budget is headroom for that
-// contention, not more collection work.
-const PROOF_COLLECTION_TIMEOUT_MS = 240_000;
-
 describe("executed proof-case count against the floor", () => {
   const configuredPlan = requiredDbProofPlan({ PRIVATE_FILE_PIPELINE_SCANNER_DIR: "/tmp/collection-only", PRIVATE_FILE_PIPELINE_CLAMD_PORT: "1" });
   const executedPlan = requiredDbProofPlan({});
@@ -314,7 +303,7 @@ describe("executed proof-case count against the floor", () => {
         configured,
         executed,
         report: instruction => [
-          `measured at this head: ${configured} configured / ${executed} executed across ${executedPlan.files.length} files (scanner proof deferred: ${collected.byFile[PIPELINE_PROOF_FILE]} case in ${PIPELINE_PROOF_FILE})`,
+          `measured at this head: ${configured} configured / ${executed} executed across ${executedPlan.files.length} files (scanner proof deferred: ${collected.byFile[PIPELINE_PROOF_FILE]} issue in ${PIPELINE_PROOF_FILE})`,
           `floor constants: ${REQUIRED_DB_PROOF_FLOOR} configured / ${executedPlan.floor} executed`,
           instruction,
           `per file: ${Object.entries(collected.byFile).map(([file, count]) => `${count} ${file}`).join(", ")}`,
@@ -400,9 +389,41 @@ describe("database proof file inventory", () => {
       "these -db proof files are neither planned by name discovery nor declared in MANUAL_ONLY_DB_PROOF_FILES (scripts/run-required-db-proofs.mjs), so they skip in every required lane").toEqual([]);
   });
 
+  // #15477: the -db name is a convention, not a fact. Six files without it held
+  // database cases that CI reported as skipped and never ran.
+  it("plans every test file whose cases wait for a database, whatever its name, or declares why it stays manual", () => {
+    expect(undeclaredDatabaseTests()).toEqual([]);
+  });
+
+  it("fails on an unlisted file, naming it and where to list it", () => {
+    const file = "tests/brand-new-feature.test.jsx";
+    const repository = repositoryReader();
+    const read = path => path === file
+      ? 'import { describe } from "vitest";\nconst live = process.env.SUPABASE_DB_URL ? describe : describe.skip;\nlive("rows", () => {});'
+      : repository(path);
+    const failures = undeclaredDatabaseTests({ files: [...repositoryTestFiles(), file], read });
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain(`${file}: its cases gated on SUPABASE_DB_URL skip in every CI run`);
+    for (const place of ["scripts/run-required-db-proofs.mjs", "NAMED_PROOF_FILES", "MANUAL_ONLY_DB_PROOF_FILES"]) expect(failures[0]).toContain(place);
+    expect(undeclaredDatabaseTests({ files: [file], read, planned: [file] })).toEqual([]);
+    expect(undeclaredDatabaseTests({ files: [file], read, manual: { [file]: "reason" } })).toEqual([]);
+  });
+
+  it("would have failed on the four files CI skipped, and plans them now", () => {
+    const skipped = [
+      "tests/automation-scope-options-author-gate-migration.test.js",
+      "tests/production-residue-case-owner-migration.test.js",
+      "tests/pulse-prompt-org-wide-uniqueness.test.js",
+      "tests/steward-case-intake.test.jsx",
+    ];
+    for (const file of skipped) expect(PROOF_FILES).toContain(file);
+    expect(undeclaredDatabaseTests({ files: skipped, planned: [] }).map(line => line.split(":")[0])).toEqual(skipped);
+  });
+
   it("keeps every manual-only file declaration live, reasoned, and out of the plan", () => {
+    const testFiles = repositoryTestFiles();
     for (const [file, reason] of Object.entries(MANUAL_ONLY_DB_PROOF_FILES)) {
-      expect(dbFiles, `MANUAL_ONLY_DB_PROOF_FILES declares ${file}, which no longer exists; delete the entry`).toContain(file);
+      expect(testFiles, `MANUAL_ONLY_DB_PROOF_FILES declares ${file}, which no longer exists; delete the entry`).toContain(file);
       expect(PROOF_FILES, `${file} is both planned and declared manual-only; delete the declaration`).not.toContain(file);
       expect(reason.length, `MANUAL_ONLY_DB_PROOF_FILES["${file}"] needs a reason and how it is run instead`).toBeGreaterThan(40);
     }
@@ -453,7 +474,7 @@ describe("database proof file inventory", () => {
 
 describe("pristine bootstrap proof sequencing", () => {
   const plan = requiredDbProofPlan({});
-  const pristine = ["tests/connected-automation-v2-db.test.js", "tests/case-dashboard-aggregates-db.test.js", "tests/physical-db-baseline-retirement-window-db.test.js"];
+  const pristine = ["tests/connected-automation-v2-db.test.js", "tests/case-dashboard-aggregates-db.test.js", "tests/physical-db-baseline-retirement-window-db.test.js", "tests/mi1-organization-scope-live-db.test.js"];
   const reportFor = (phase) => ({
     numTotalTests: phase.floor, numPassedTests: phase.floor,
     numFailedTests: 0, numPendingTests: 0, numTodoTests: 0,
@@ -471,7 +492,7 @@ describe("pristine bootstrap proof sequencing", () => {
         expect(PRISTINE_DB_PROOFS).toEqual(pristine);
         expect(phase.files).toEqual(pristine);
         expect(phase.floor).toBe(PRISTINE_DB_PROOF_FLOOR);
-        expect(PRISTINE_DB_PROOF_FLOOR).toBe(8);
+        expect(PRISTINE_DB_PROOF_FLOOR).toBe(9);
       } else {
         expect(seen).toEqual(pristine);
         organizations += 1; // Later concurrency proofs commit their fixtures.
@@ -545,8 +566,25 @@ describe("required DB proofs split across parallel jobs", () => {
       expect(shard).toEqual(plan.files.filter(file => shard.includes(file)));
     }
     expect(partitionDbProofFiles([...plan.files], count)).toEqual(shards);
-    for (const file of [...PRISTINE_DB_PROOFS, PIPELINE_PROOF_FILE]) expect(shards[0]).toContain(file);
+    for (const file of [...PRISTINE_DB_PROOFS, ...SHARD_ZERO_DB_PROOFS]) expect(shards[0]).toContain(file);
     for (const shard of shards.slice(1)) for (const file of PRISTINE_DB_PROOFS) expect(shard).not.toContain(file);
+  });
+
+  // ci.yml starts the ClamAV daemon and the second Supabase stack on shard 0
+  // only, so the two proofs that need them may never land anywhere else.
+  it("pins the two proofs that own shard 0's containers to shard 0 on every shard count", () => {
+    expect(PIPELINE_PROOF_FILE).toBe("tests/private-file-pipeline-db.test.js");
+    expect(SENSITIVE_ROLLOUT_PROOF_FILE).toBe("tests/sensitive-rollout-db.test.js");
+    expect(SHARD_ZERO_DB_PROOFS).toEqual([PIPELINE_PROOF_FILE, SENSITIVE_ROLLOUT_PROOF_FILE]);
+    for (const file of SHARD_ZERO_DB_PROOFS) {
+      expect(plan.files).toContain(file);
+      expect(DB_PROOF_HOME_SHARDS).not.toHaveProperty([file]);
+      for (let count = 1; count <= 8; count += 1) expect(dbProofShardOf(file, count), `${file} of ${count}`).toBe(0);
+    }
+    // No other planned proof uses the daemon or the prepared second stack.
+    const users = plan.files.filter((file) => /PRIVATE_FILE_PIPELINE_CLAMD_PORT|preStartedSensitiveProofStack/
+      .test(readFileSync(new URL(`../${file}`, import.meta.url), "utf8")));
+    expect(users.sort()).toEqual([...SHARD_ZERO_DB_PROOFS].sort());
   });
 
   // A database proof job runs only its share of the files, so a proof cannot
@@ -577,6 +615,13 @@ describe("required DB proofs split across parallel jobs", () => {
       expect(home).toBeLessThan(DB_PROOF_SHARDS_FOR_WHOLE_PLAN);
       expect(shards[home]).toContain(file);
     }
+    // Shard 2 is reserved for its home files on the 4-shard whole-plan matrix
+    // so hash-placed files do not stack behind the ~750 s non-interference proof.
+    const shard2Homes = Object.entries(DB_PROOF_HOME_SHARDS)
+      .filter(([, home]) => home === 2)
+      .map(([file]) => file)
+      .sort();
+    expect([...shards[2]].sort()).toEqual(shard2Homes);
   });
 
   // OPS-UG-DB-PROOF-SHARD-STABLE-PLACEMENT-20261113 (G109): the greedy

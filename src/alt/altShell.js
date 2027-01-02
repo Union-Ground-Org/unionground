@@ -129,11 +129,7 @@ export function withShellParam(path, search = typeof window === "undefined" ? ""
   return `${base}${base.includes("?") ? "&" : "?"}${SHELL_QUERY_PARAM}=${choice}${hash ? `#${hash}` : ""}`;
 }
 
-// An explicit "open the task board" entrance (REQ-UG-ALT-SHELL-CASE-DESK-20261030).
-// Under the alternate shell plain /m/tasks opens Work on the case board, so the
-// entrance names the Work page's Tasks tab (view=tasks, the prototype's own
-// #/work?view=tasks); the classic shell keeps /m/tasks.
-export function tasksBoardHref({ demo = false, alt = false } = {}) {
-  const query = [demo ? "demo=1" : "", alt ? "view=tasks" : ""].filter(Boolean).join("&");
-  return query ? `/m/tasks?${query}` : "/m/tasks";
+// Work entrances share the same task address in both shells.
+export function tasksBoardHref({ demo = false } = {}) {
+  return demo ? "/m/tasks?demo=1" : "/m/tasks";
 }

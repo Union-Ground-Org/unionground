@@ -2,10 +2,13 @@
 // member service request offers no Dues category, and its default description
 // does not name dues, for an organization that runs no dues; an organization
 // that runs dues (or an unknown answer) keeps both.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { catalogue } from "../src/lib/i18n.js";
 import { FORM_TEMPLATES, formTemplatesForDues, templateFromDbRow } from "../src/lib/formTemplates.js";
 import { FORM_TEMPLATES as NATIVE_FORM_TEMPLATES, formTemplateBlurb } from "../apps/mobile/src/lib/featureCatalog.ts";
+import { render, screen } from "@testing-library/react";
+import { FormsView } from "../src/views/FormsView.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
 const service = (templates) => templates.find((template) => template.key === "service_request");
 const categories = (template) => template.steps[0].fields.find((field) => field.key === "category").options.map((option) => option.value);
@@ -14,6 +17,7 @@ const categories = (template) => template.steps[0].fields.find((field) => field.
 const registryRow = {
   key: "service_request", version: 1, label_en: "Member service request", label_es: "Solicitud de servicio",
   blurb_en: "Ask the chapter for help with dues, benefits, or training.", blurb_es: "Pide ayuda al capítulo con cuotas, beneficios o capacitación.",
+  organization_id: null, is_platform_seed: true,
   icon: "🧰", points: 10,
   field_schema: { steps: [{ title: { en: "Your request", es: "Tu solicitud" }, fields: [
     { key: "category", type: "select", label: { en: "Category", es: "Categoría" }, required: true, options: [
@@ -42,6 +46,22 @@ describe("service request for an organization without dues", () => {
     expect(formTemplatesForDues([custom], false)[0].blurbKey).toBe("Questions for the office.");
   });
 
+
+  it.each([
+    ["en", catalogue.en["forms.blurb.service_request"], registryRow.blurb_en],
+    ["es", catalogue.es["forms.blurb.service_request"], registryRow.blurb_es],
+  ])("uses this edition's words for the built-in registry description only (%s)", (lang, stockBlurb, authoredBlurb) => {
+    const labelOverrides = { "term.chapter": "branch" };
+    const page = (row) => <LanguageProvider lang={lang} labelOverrides={labelOverrides}>
+      <FormsView data={{ member: { initials: "MG" }, forms: [], formTemplates: [templateFromDbRow(row, lang)] }}
+        onSaveDraft={vi.fn()} onSubmit={vi.fn()} dues />
+    </LanguageProvider>;
+    const { rerender } = render(page(registryRow));
+    expect(screen.getByText(stockBlurb)).toBeVisible();
+    // An organization can deliberately copy the stock wording into its own version.
+    rerender(page({ ...registryRow, organization_id: "test-org", is_platform_seed: false }));
+    expect(screen.getByText(authoredBlurb)).toBeVisible();
+  });
 
   it("gives the iOS forms list the same description rule", () => {
     const native = NATIVE_FORM_TEMPLATES.find((template) => template.key === "service_request");

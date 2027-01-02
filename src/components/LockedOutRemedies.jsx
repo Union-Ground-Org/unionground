@@ -8,10 +8,9 @@ import { publicContact } from "../lib/publicContact.js";
 // words as before, one case per line instead of one six-line paragraph.
 const CASES = Object.freeze(["password", "authenticator", "inbox"]);
 
-// `recoveryCodes`: the sign-in screen and the reset link's challenge step can
-// tell a member to use a saved recovery code; the other reset screens and the
-// enrolment step (an account with no two-step has no codes) name the
-// administrator reset alone.
+// `recoveryCodes`: general help includes a saved recovery code, which a member
+// can use at a two-step challenge. Only reset enrolment knows the account has
+// no prior two-step setup, so it names the administrator reset alone.
 //
 // `collapsed` (the sign-in card, REQ-UG-SIGNIN-SIMPLE-OTHER-OPTIONS-20261102):
 // the same help behind one "Locked out?" disclosure, so the card leads with

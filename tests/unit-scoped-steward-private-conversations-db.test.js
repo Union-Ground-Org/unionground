@@ -19,6 +19,7 @@
 // (allowed), and the four leaking functions also as the conversation's own
 // steward (allowed). Everything runs in one transaction that is rolled back.
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
@@ -100,6 +101,8 @@ live("unit-scoped stewards and private conversations on a disposable database", 
     await db.query("set local lock_timeout = '15s'");
     await db.query("insert into public.organizations(id,slug,name) values($1::uuid,$1::text,'Fictional Harbor Local')", [f.org]);
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'Harbor Main',$1,$2,9991)", [f.chapter, f.org]);
+    // #14837: steward writes follow the steward read rule (#14648); this proof's subject is not that default, so its chapters open steward reading as before.
+    await db.query(OPEN_STEWARD_READING_SQL, [[f.org]]);
     for (const name of ["admin", "stewardA", "stewardB", "eventAdmin", "memberA", "memberB"]) {
       const id = randomUUID(), session = randomUUID();
       f.people[name] = { id, session };
@@ -217,30 +220,30 @@ live("unit-scoped stewards and private conversations on a disposable database", 
       .toEqual([{ body: "Private words of memberB", redacted_at: null }]);
   });
 
-  it("still redacts the unit steward's own unit's private message", async () => {
+  it("refuses the unit steward's removal of their own unit's private message too (#12620: only members remove)", async () => {
     const result = await attempt("stewardA", "select public.redact_member_message($1) v", [f.msg.memberA]);
-    allowed("redaction inside the steward's unit", result);
-    expect(result.value).toMatchObject({ redacted: true, reasonCode: "staff_removed", message: { body: "" } });
-    expect(result.value.message.redacted_at).toBeTruthy();
+    expect(result).toMatchObject({ ok: false, code: "42501" });
+    expect((await db.query("select body,redacted_at from public.member_messages where id=$1", [f.msg.memberA])).rows)
+      .toEqual([{ body: "Private words of memberA", redacted_at: null }]);
   });
 
-  it("preserves member-own removal and existing admin and coordinator moderation", async () => {
+  it("preserves member-own removal and refuses admin and coordinator removal (#12620)", async () => {
     const own = await attempt("memberA", "select public.redact_member_message($1) v", [f.msg.memberA]);
     allowed("member removes their own message", own);
     expect(own.value).toMatchObject({ redacted: true, reasonCode: "sender_removed" });
     const admin = await attempt("admin", "select public.redact_member_message($1) v", [f.msg.memberB]);
-    allowed("organization admin moderates in the chapter", admin);
-    expect(admin.value).toMatchObject({ redacted: true, reasonCode: "staff_removed" });
+    expect(admin, "organization admin no longer removes a member's message").toMatchObject({ ok: false, code: "42501" });
     await owner();
     await db.query("delete from public.organization_role_grants where user_id=$1 and role='admin'", [f.people.admin.id]);
     await db.query("insert into public.member_roles(user_id,role,chapter_id) values($1,'coordinator',$2)", [f.people.admin.id, f.chapter]);
     await db.query("insert into public.member_role_chapters(user_id,role,chapter_id) values($1,'coordinator',$2)", [f.people.admin.id, f.chapter]);
     const coordinator = await attempt("admin", "select public.redact_member_message($1) v", [f.msg.memberB]);
-    allowed("chapter coordinator moderates in the chapter", coordinator);
-    expect(coordinator.value).toMatchObject({ redacted: true, reasonCode: "staff_removed" });
+    expect(coordinator, "chapter coordinator no longer removes a member's message").toMatchObject({ ok: false, code: "42501" });
+    expect((await db.query("select body,redacted_at from public.member_messages where id=$1", [f.msg.memberB])).rows)
+      .toEqual([{ body: "Private words of memberB", redacted_at: null }]);
   });
 
-  it("keeps legacy no-organization staff moderation within its existing reader coverage", async () => {
+  it("refuses legacy no-organization staff removal too (#12620)", async () => {
     await owner();
     const chapter = `legacy-private-${randomUUID()}`;
     // Stage one historical chapter, as the other legacy fixtures do. New
@@ -265,8 +268,8 @@ live("unit-scoped stewards and private conversations on a disposable database", 
     const conversation = (await db.query("insert into public.member_conversations(user_id,title,steward_user_id) values($1,'Fictional legacy private thread',$2) returning id", [f.people.legacyMember.id, f.people.legacySteward.id])).rows[0].id;
     const message = (await db.query("insert into public.member_messages(conversation_id,user_id,sender_kind,sender_name,body,sender_id) values($1,$2,'member','Fictional legacy member','Fictional legacy body',$2) returning id", [conversation, f.people.legacyMember.id])).rows[0].id;
     const result = await attempt("legacySteward", "select public.redact_member_message($1) v", [message]);
-    allowed("legacy steward moderates within existing read coverage", result);
-    expect(result.value).toMatchObject({ redacted: true, reasonCode: "staff_removed" });
+    expect(result, "a legacy steward no longer removes a member's message").toMatchObject({ ok: false, code: "42501" });
+    expect((await db.query("select body from public.member_messages where id=$1", [message])).rows).toEqual([{ body: "Fictional legacy body" }]);
   });
 
   // The eleven other callers of the same helper.

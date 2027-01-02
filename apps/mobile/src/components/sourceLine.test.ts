@@ -32,10 +32,11 @@ describe('native SourceLine', () => {
     expect(sourceLineModel({ ...record, source: { ...record.source, url: 'javascript:alert(1)' } })).toBeNull();
   });
 
-  it('reaches the sourceLine chunk, never the web catalogue barrel', () => {
+  it('uses bounded native copy and the shared model, never the web catalogue', () => {
     const source = readFileSync(fileURLToPath(new URL('./SourceLine.tsx', import.meta.url)), 'utf8');
-    expect(source).toContain("from '../../../../src/lib/i18n/sourceLine.js'");
-    expect(source).not.toMatch(/src\/lib\/i18n(?:\.js)?'/);
+    expect(source).toContain("from '../lib/nativeUiCopy'");
+    expect(source).toContain("from '../../../../src/lib/sourceLine.js'");
+    expect(source).not.toMatch(/src\/lib\/i18n(?:\/|\.js)/u);
     expect(source).toContain("accessibilityRole=\"alert\"");
   });
 });

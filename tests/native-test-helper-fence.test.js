@@ -15,7 +15,8 @@ function metroConfig() {
     process: { env: {} },
     require: (name) => name === "expo/metro-config"
       ? { getDefaultConfig: () => ({ transformer: {}, resolver: {} }) }
-      : name === "path" ? { resolve, join: (...parts) => resolve(...parts), sep: "/" } : undefined,
+      : name === "./scripts/legal-reader-spanish.cjs" ? { metroModule: () => ({}) }
+        : name === "path" ? { resolve, join: (...parts) => resolve(...parts), sep: "/" } : undefined,
   }, { filename: configFile });
   return module.exports;
 }

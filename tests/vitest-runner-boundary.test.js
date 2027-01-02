@@ -27,6 +27,20 @@ describe("Vitest runner boundary", () => {
     expect(config).toMatch(/testTimeout:\s*runnerTimeout\(process\.env\.CI \? 30_000 : 10_000\)/);
   });
 
+  it("loads one worker for the memory-limited request and preserves existing fallbacks", () => {
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import configure from './vite.config.mjs';
+      const results = [];
+      for (const value of [undefined, '1', '2', '8', 'invalid']) {
+        if (value === undefined) delete process.env.CI_ASSURANCE_WORKERS;
+        else process.env.CI_ASSURANCE_WORKERS = value;
+        results.push(configure({ mode: 'test', command: 'serve' }).test.maxWorkers);
+      }
+      console.log(JSON.stringify(results));
+    `], { encoding: "utf8" });
+    expect(JSON.parse(output.trim())).toEqual([2, 1, 2, 4, 2]);
+  });
+
   // A host in Pacific/Kiritimati (UTC+14) formatted this instant as Aug 3 and
   // failed tests/case-dashboards.test.jsx for an environmental reason.
   it.skipIf(process.env.VITEST_KEEP_TZ)("runs every worker in UTC whatever the host zone", () => {

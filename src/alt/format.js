@@ -1,9 +1,10 @@
 // Relative and clock formatting for the alternate shell. The design's `fmt`
 // module wrote English only and assumed Eastern wall-clock timestamps; here
 // the words come from the altShell catalogue (English and Spanish) and the
-// instants are real dates, formatted in the member's locale. The side clock
-// alone is pinned to Eastern time, labelled ET, as the design specifies.
+// instants are real dates, formatted in the member's locale and group zone.
 import { localeFor } from "../lib/i18n.js";
+import { regionalDateTimeFormat } from "../lib/regionalFormats.js";
+import { isTimeZone, zoneLabel } from "../lib/zoneTime.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -54,33 +55,47 @@ function relativeFuture(date, t, now) {
   return t("altShell.inWeeks", { count: Math.round(days / 7) });
 }
 
-export function formatDay(value, lang, { year = false } = {}) {
-  const date = toDate(value);
-  if (!date) return "";
-  return date.toLocaleDateString(localeFor(lang), { month: "long", day: "numeric", ...(year ? { year: "numeric" } : {}) });
+// A day is the reader's group-clock day when the caller gives a zone
+// this engine knows, never the device's: a record or notice at 11 PM Eastern
+// keeps its Eastern day on a Pacific or UTC device. A missing or unknown zone
+// gives the device's day, as before the group clock.
+export function usableZone(timeZone) {
+  return isTimeZone(timeZone) ? timeZone : undefined;
 }
 
-export function formatShortDay(value, lang) {
-  const date = toDate(value);
-  if (!date) return "";
-  return date.toLocaleDateString(localeFor(lang), { month: "short", day: "numeric" });
+// The reader's zone for day labels: their own clock when it is set for this
+// chapter, else the chapter's zone, else the organization's, as
+// homeViewerTimeZone resolves it. Null until the zones arrive or when the
+// resolved zone is unknown, so callers keep the device's day rather than the
+// Eastern or UTC stand-ins that groupTimeZone answers for those cases.
+export function readerDayZone(zones, chapterId) {
+  if (!zones?.released) return null;
+  const memberClock = zones.memberClock;
+  const zone = memberClock && memberClock.chapterId === chapterId
+    ? memberClock.timeZone
+    : zones.chapters?.find((row) => row.chapterId === chapterId)?.timeZone ?? zones.organization?.timeZone;
+  return usableZone(zone) ?? null;
 }
 
-export function formatClock(value, lang) {
+export function formatDay(value, lang, { year = false, timeZone } = {}) {
   const date = toDate(value);
   if (!date) return "";
-  return date.toLocaleTimeString(localeFor(lang), { hour: "numeric", minute: "2-digit" });
+  const zone = usableZone(timeZone);
+  return date.toLocaleDateString(localeFor(lang), { month: "long", day: "numeric", ...(year ? { year: "numeric" } : {}), ...(zone ? { timeZone: zone } : {}) });
 }
 
-// The side nav clock: Eastern time, labelled ET, whatever the device's zone.
-export function formatEasternClock(value, lang) {
+export function formatShortDay(value, lang, timeZone) {
   const date = toDate(value);
   if (!date) return "";
-  try {
-    return date.toLocaleTimeString(localeFor(lang), { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
-  } catch {
-    return formatClock(date, lang);
-  }
+  const zone = usableZone(timeZone);
+  return date.toLocaleDateString(localeFor(lang), { month: "short", day: "numeric", ...(zone ? { timeZone: zone } : {}) });
+}
+
+export function formatClock(value, lang, timeZone, regionalFormats) {
+  const date = toDate(value);
+  if (!date) return "";
+  const clock = regionalDateTimeFormat(lang, { timeZone, hour: "numeric", minute: "2-digit" }, regionalFormats).format(date); // zone-labelled
+  return `${clock} ${zoneLabel(date, timeZone)}`;
 }
 
 export function formatNumber(value, lang) {

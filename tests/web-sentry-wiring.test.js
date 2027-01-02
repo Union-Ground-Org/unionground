@@ -23,6 +23,12 @@ describe("web Sentry activation", () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
+  it("does not initialize without a DSN", async () => {
+    const { initObservability } = await import("../src/lib/observability.js");
+    initObservability({ hostname: "Union Ground public site", automated: false });
+    expect(sdk.init).not.toHaveBeenCalled();
+  });
+
   it.each(["", "   "])("does not initialize with an empty or whitespace DSN: %j", async (dsn) => {
     vi.stubEnv("VITE_SENTRY_DSN", dsn);
     const { initObservability } = await import("../src/lib/observability.js");
@@ -49,7 +55,7 @@ describe("web Sentry activation", () => {
     expect(sdk.init.mock.calls[0][0].integrations(defaults)).toEqual(allowed.map((name) => ({ name })));
   });
 
-  // G7-8346-01: Sentry 11 renamed the default InboundFilters to EventFilters.
+  // #8346: Sentry 11 renamed the default InboundFilters to EventFilters.
   // An allowlist that names only the old one silently drops the error filter
   // ("Script error." and similar noise), so check it against the real defaults.
   it("keeps the browser error filter and the other allowlisted defaults Sentry actually ships", async () => {
@@ -109,7 +115,7 @@ describe("web PostHog error tracking beside Sentry", () => {
   beforeEach(() => {
     vi.resetModules(); vi.clearAllMocks();
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "phc_fixture");
-    vi.stubEnv("VITE_POSTHOG_HOST", "https://e.unionground.net");
+    vi.stubEnv("VITE_POSTHOG_HOST", "https://e.example.org");
     vi.stubEnv("VITE_SENTRY_DSN", "");
     vi.stubEnv("VITE_SENTRY_PREVIEW_ENABLED", "0");
   });
@@ -128,7 +134,7 @@ describe("web PostHog error tracking beside Sentry", () => {
     const [token, options, name] = diagnosticsInits()[0];
     expect([token, name]).toEqual(["phc_fixture", "diagnostics"]);
     expect(options).toMatchObject({
-      api_host: "https://e.unionground.net", autocapture: false, capture_pageview: false, capture_pageleave: false, capture_exceptions: true,
+      api_host: "https://e.example.org", autocapture: false, capture_pageview: false, capture_pageleave: false, capture_exceptions: true,
       capture_heatmaps: false, capture_performance: false, disable_session_recording: true, disable_compression: true, disable_surveys: true,
       disable_web_experiments: true, disable_external_dependency_loading: true, advanced_disable_flags: true, persistence: "memory",
       disable_persistence: true, disable_cookie: true, save_referrer: false, save_campaign_params: false, mask_all_text: true,

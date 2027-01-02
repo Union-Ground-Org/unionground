@@ -70,9 +70,10 @@ describe('Home handle offset after a content-size change', () => {
 
   it('reports Home\'s viewport and content sizes from its scroll view only', () => {
     const ui = readFileSync(join(__dirname, '../components/ui.tsx'), 'utf8');
-    expect(ui).toContain('onLayout={scrollsTopChrome ? (event) => syncHomeScrollBounds({ viewportHeight: event.nativeEvent.layout.height }) : undefined}');
-    // The same callback also relays to the keyboard reveal's retry (
-    // on #6938) and to a screen that keeps its reader in place (#8068);
+    expect(ui).toContain("onLayout={layout === 'panel' || scrollsTopChrome ? handleScreenLayout : undefined}");
+    expect(ui).toContain('if (scrollsTopChrome) syncHomeScrollBounds({ viewportHeight: event.nativeEvent.layout.height });');
+    // The same callback also relays to the keyboard reveal's retry (#6938)
+    // and to a screen that keeps its reader in place (#8068);
     // content sizes are still reported for Home only.
     expect(ui).toContain('onContentSizeChange={(_width, height) => {\n          if (scrollsTopChrome) syncHomeScrollBounds({ contentHeight: height });\n          contentSizeListenerRef.current?.(height);\n          contentHeightListener.current?.(height);\n        }}');
   });

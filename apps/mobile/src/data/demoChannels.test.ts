@@ -29,7 +29,7 @@ describe('preview organizing fiction', () => {
   });
 
   it('carries no existing-union vocabulary in any seeded name, topic, author or message', () => {
-    const banned = /steward|grievance|chapter|dues|weingarten|worcester|okafor|509|contract art/i;
+    const banned = /steward|grievance|chapter|dues|weingarten|worc[e]ster|okafor|509|contract art/i;
     for (const channel of channelStore.channels()) {
       const text = [channel.name, channel.topic, ...channel.messages.flatMap((message) => [message.author, message.role ?? '', message.body, message.attachment?.name ?? '', message.attachment?.meta ?? ''])];
       for (const entry of text) expect(entry, channel.name).not.toMatch(banned);

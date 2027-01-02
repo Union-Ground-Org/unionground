@@ -1,11 +1,12 @@
-import { formatEasternTimestamp } from "./easternTimestamp.js";
-
-const PAGE_WIDTH = 612;
-const PAGE_HEIGHT = 792;
-const MARGIN = 48;
-const TOP = PAGE_HEIGHT - MARGIN;
-const BOTTOM = 48;
-const TEXT_WIDTH = PAGE_WIDTH - (2 * MARGIN);
+import { textInLanguage } from "./bilingualContent.js";
+import { DEFAULT_LANGUAGE, SHIPPED_LANGUAGES, isShippedLanguage } from "./languages.js";
+import { formatGroupTimestamp } from "./easternTimestamp.js";
+import { formatCalendarDay } from "./i18n/zonedDates.js";
+import { shownTemplateVersion } from "./formTemplateScope.js";
+import {
+  TOP, MARGIN, BOTTOM, TEXT_WIDTH, SHAPED_FONTS, pageLabels,
+  winAnsi, winAnsiCovers, unicodeCode, pdfString, pdfEscape, infoString, utf16Hex, writePages,
+} from "./pdfPages.js";
 
 const copy = {
   en: {
@@ -22,7 +23,7 @@ const copy = {
     unsigned: "unsigned",
     typed: "Typed signature",
     typedNote: "Signed by typing this name and ticking the consent box. Not a drawn signature.",
-    typedCodes: "Characters this copy cannot draw are written as their Unicode code in brackets, such as [U+0915], never replaced by another character.",
+    ...pageLabels.en,
     invited: "Invited",
     declined: "Declined",
     withdrawn: "Withdrawn",
@@ -35,7 +36,6 @@ const copy = {
     approvedAt: "Approved at",
     note: "Review note",
     digest: "Artifact digest",
-    page: "Page",
     empty: "Not provided",
   },
   es: {
@@ -52,7 +52,7 @@ const copy = {
     unsigned: "sin firma",
     typed: "Firma escrita",
     typedNote: "Firmado escribiendo este nombre y marcando la casilla de consentimiento. No es una firma dibujada.",
-    typedCodes: "Los caracteres que esta copia no puede dibujar se escriben con su código Unicode entre corchetes, como [U+0915]; nunca se sustituyen por otro carácter.",
+    ...pageLabels.es,
     invited: "Invitación pendiente",
     declined: "Rechazado",
     withdrawn: "Retirado",
@@ -65,52 +65,30 @@ const copy = {
     approvedAt: "Aprobado el",
     note: "Nota de revisión",
     digest: "Resumen criptográfico del documento",
-    page: "Página",
     empty: "No proporcionado",
   },
 };
 
-const winAnsiMap = new Map([
-  [0x2013, 150], [0x2014, 151], [0x2018, 145], [0x2019, 146],
-  [0x201c, 147], [0x201d, 148], [0x2022, 149], [0x2026, 133],
-]);
-
-function winAnsi(value) {
-  let out = "";
-  for (const char of String(value ?? "")) {
-    const code = char.codePointAt(0);
-    if (winAnsiMap.has(code)) out += String.fromCharCode(winAnsiMap.get(code));
-    else if (winAnsiCovers(code)) out += char;
-    else if (code === 10 || code === 13 || code === 9) out += " ";
-    else out += unicodeCode(code);
-  }
-  return out.replace(/\s+/g, " ").trim();
-}
-
-// A character the copy cannot draw is written as its code, never as "?" or
-// another character .
-function unicodeCode(code) {
-  return `[U+${code.toString(16).toUpperCase().padStart(4, "0")}]`;
-}
-
-function pdfString(value) {
-  return pdfEscape(winAnsi(value));
-}
-
-// Escapes text that is already WinAnsi-encoded (wrap() output); encoding it
-// twice would turn a mapped character such as the em dash into a code.
-function pdfEscape(encoded) {
-  return encoded.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-}
-
+// A value kept by language code: the reader's version, else the first
+// shipped language that has text, in the shared list's order.
 function localized(value, lang) {
   if (typeof value === "string") return value;
   if (!value || typeof value !== "object") return "";
-  return value[lang] || value.en || value.es || "";
+  const fallback = SHIPPED_LANGUAGES.map((code) => value[code]).find(Boolean);
+  return textInLanguage(lang, fallback, value) || "";
 }
 
-function filingTimestamp(value, lang) {
-  const timestamp = formatEasternTimestamp(value, lang);
+// The form's name in the reader's language. A label that is
+// missing, empty or only spaces reads as "Form", never the
+// form's key and never a blank heading.
+function filingName(template, lang, labels) {
+  const text = (value) => (typeof value === "string" ? value.trim() : "");
+  return localized({ en: text(template.label_en), es: text(template.label_es) }, lang).trim() || labels.form;
+}
+
+// `timeZone` is the filing group's, once the server names it; until then ET.
+function filingTimestamp(value, lang, timeZone) {
+  const timestamp = formatGroupTimestamp(value, lang, timeZone);
   return timestamp ? `${timestamp.text} (UTC: ${timestamp.dateTime})` : copy[lang].empty;
 }
 
@@ -130,6 +108,9 @@ function answerText(field, answer, lang, labels) {
   if (["select", "radio"].includes(field?.type)) return optionLabel(answer);
   if (typeof answer === "object") return JSON.stringify(answer);
   if (typeof answer === "boolean") return answer ? (lang === "es" ? "Sí" : "Yes") : "No";
+  // A date answer prints as a written date in the packet's language; a stored
+  // value that is not a date prints as is.
+  if (field?.type === "date") return formatCalendarDay(String(answer), lang) || String(answer);
   return String(answer);
 }
 
@@ -145,10 +126,6 @@ export function signatureMaterial(strokes) {
   return null;
 }
 
-function winAnsiCovers(code) {
-  return winAnsiMap.has(code) || (code >= 32 && code <= 126) || (code >= 160 && code <= 255);
-}
-
 // The whitespace the copy treats as a plain space: tab, newline, carriage
 // return and space. Other Unicode spaces (U+202F, U+FEFF, U+3000 ...) are
 // characters: drawn by the embedded font, or written as a code with the note.
@@ -162,15 +139,9 @@ function needsUnicode(text) {
   return false;
 }
 
-// A PDF metadata string: literal when WinAnsi carries it, else UTF-16BE.
-function infoString(value) {
-  const clean = String(value ?? "").replace(/\s+/g, " ").trim();
-  return needsUnicode(clean) ? `<FEFF${utf16Hex(clean)}>` : `(${pdfString(clean)})`;
-}
-
 // A typed name as the units it is drawn in: each character the font (or,
 // without one, WinAnsi) can draw, or the whole "[U+XXXX]" code of one it cannot.
-// Nothing is ever drawn as a different character ( gate r1s1).
+// Nothing is ever drawn as a different character.
 function typedNameUnits(name, font) {
   const units = [];
   let uncovered = false;
@@ -234,8 +205,11 @@ function cosignerState(row, labels) {
   return labels[row?.status] || winAnsi(row?.status || labels.invited);
 }
 
+// Every line of `text`, however long: a filing copy never leaves out the end
+// of an answer. The database keeps the answers of a form to 20,000
+// characters in all, so even with each one written as a code this stays small.
 function wrap(text, maxChars) {
-  const clean = winAnsi(text).slice(0, 24000);
+  const clean = winAnsi(text);
   if (!clean) return [""];
   const words = clean.split(" ");
   const lines = [];
@@ -261,9 +235,6 @@ function wrap(text, maxChars) {
   if (line) lines.push(line);
   return lines.length ? lines : [""];
 }
-
-// Fonts a shaper (api/_lib/filingShaper.js) draws with, by PDF resource name.
-const SHAPED_FONTS = ["latin", "arabic", "hebrew", "devanagari", "cjk"];
 
 function buildPages(payload, lang, font = null, shaper = null) {
   // Glyph ids the embedded font draws, with the text each stands for.
@@ -423,10 +394,12 @@ function buildPages(payload, lang, font = null, shaper = null) {
   const answers = form.answers && typeof form.answers === "object" ? form.answers : {};
   line(labels.title, { size: 18, bold: true, gap: 7 });
   if (payload?.demo) line(labels.demo, { size: 11, bold: true, gap: 7 });
-  line(`${localized({ en: template.label_en, es: template.label_es }, lang) || form.template_key || labels.form}`,
+  // A form whose template row is missing reads "Form", never its
+  // registry key, here and in the Subject below.
+  line(filingName(template, lang, labels),
     { size: 13, bold: true });
   line(`${labels.form}: ${form.id || ""}`);
-  line(`${labels.version}: ${form.template_version ?? ""}    ${labels.status}: ${labels.approved}`);
+  line(`${labels.version}: ${shownTemplateVersion(form.template_version) ?? ""}    ${labels.status}: ${labels.approved}`);
   line(`${labels.digest}: ${payload?.approval?.artifactDigest || form.artifact_digest || ""}`, { size: 8 });
 
   heading(labels.answers);
@@ -449,7 +422,7 @@ function buildPages(payload, lang, font = null, shaper = null) {
   const filerMaterial = signatureMaterial(payload?.filerSignature?.strokes);
   if (filerMaterial && payload.filerSignature.signatureDigest) {
     signed(`${labels.filer} - ${payload?.filer?.name || payload?.filer?.id || ""}`, filerMaterial);
-    line(`${labels.signed}: ${filingTimestamp(payload.filerSignature.signedAt, lang)}    ${labels.digest}: ${payload.filerSignature.signatureDigest}`,
+    line(`${labels.signed}: ${filingTimestamp(payload.filerSignature.signedAt, lang, payload.timeZone)}    ${labels.digest}: ${payload.filerSignature.signatureDigest}`,
       { size: 8, indent: 8 });
   } else {
     line(`${labels.filer} - ${labels.unsigned}`, { indent: 8 });
@@ -459,7 +432,7 @@ function buildPages(payload, lang, font = null, shaper = null) {
     const state = cosignerState(row, labels);
     if (state === labels.signed) {
       signed(`${name} - ${labels.signed}`, signatureMaterial(row.strokes));
-      line(`${labels.signed}: ${filingTimestamp(row.signedAt, lang)}    ${labels.digest}: ${row.signatureDigest || ""}`,
+      line(`${labels.signed}: ${filingTimestamp(row.signedAt, lang, payload.timeZone)}    ${labels.digest}: ${row.signatureDigest || ""}`,
         { size: 8, indent: 8 });
     } else {
       line(`${name} - ${state} - ${labels.unsigned}`, { indent: 8 });
@@ -477,61 +450,12 @@ function buildPages(payload, lang, font = null, shaper = null) {
 
   heading(labels.approval, 90);
   line(`${labels.approvedBy} ${payload?.approval?.reviewerName || payload?.approval?.approvedBy || ""}`);
-  line(`${labels.approvedAt}: ${filingTimestamp(payload?.approval?.approvedAt, lang)}`);
+  line(`${labels.approvedAt}: ${filingTimestamp(payload?.approval?.approvedAt, lang, payload?.timeZone)}`);
   if (payload?.approval?.note) line(`${labels.note}: ${payload.approval.note}`);
   line(`${labels.digest}: ${payload?.approval?.artifactDigest || ""}`, { size: 8 });
   if (codesWritten) line(labels.typedCodes, { size: 8 });
 
   return { pages, labels, usedGlyphs, shapedGlyphs };
-}
-
-function binaryString(bytes) {
-  let text = "";
-  for (let at = 0; at < bytes.length; at += 8192) {
-    text += String.fromCharCode(...bytes.subarray(at, at + 8192));
-  }
-  return text;
-}
-
-function utf16Hex(text) {
-  let hex = "";
-  for (let index = 0; index < text.length; index += 1) hex += text.charCodeAt(index).toString(16).toUpperCase().padStart(4, "0");
-  return hex;
-}
-
-// The embedded font as a Type0/Identity-H font: glyph widths for the glyphs
-// drawn, and a ToUnicode map so the copy's text reads back exactly.
-function embeddedFontObjects(font, usedGlyphs, firstId) {
-  const [type0, cidFont, descriptor, file, toUnicode] = [0, 1, 2, 3, 4].map((offset) => firstId + offset);
-  const glyphs = [...usedGlyphs.keys()].sort((a, b) => a - b);
-  const widths = glyphs.map((glyph) => `${glyph} [${font.advance(glyph)}]`).join(" ");
-  // A font read with `deflate` carries its FlateDecode stream (api/_lib/filingFont.js).
-  const fontBytes = binaryString(font.deflated || font.bytes);
-  const filter = font.deflated ? " /Filter /FlateDecode" : "";
-  // A glyph with no text of its own (part of a cluster whose letters sit on
-  // another glyph) maps to a zero-width space, so a reader neither repeats
-  // the cluster nor guesses a letter for it.
-  const pairs = glyphs.map((glyph) => `<${glyph.toString(16).toUpperCase().padStart(4, "0")}> <${utf16Hex(usedGlyphs.get(glyph) || "\u200b")}>`);
-  const chunks = [];
-  for (let at = 0; at < pairs.length; at += 100) chunks.push(`${pairs.slice(at, at + 100).length} beginbfchar\n${pairs.slice(at, at + 100).join("\n")}\nendbfchar`);
-  const cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
-    + "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
-    + "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"
-    + `${chunks.join("\n")}\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n`;
-  // A CFF font (the CJK font) is a CIDFontType0 whose program is its bare
-  // CFF table; its codes are CIDs, which for it equal the glyph ids drawn.
-  const cff = Boolean(font.cff);
-  return new Map([
-    [type0, `<< /Type /Font /Subtype /Type0 /BaseFont /${font.postScriptName} /Encoding /Identity-H /DescendantFonts [${cidFont} 0 R] /ToUnicode ${toUnicode} 0 R >>`],
-    [cidFont, `<< /Type /Font /Subtype /CIDFontType${cff ? "0" : "2"} /BaseFont /${font.postScriptName} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${descriptor} 0 R${cff ? "" : " /CIDToGIDMap /Identity"} /DW 1000 /W [${widths}] >>`],
-    [descriptor, `<< /Type /FontDescriptor /FontName /${font.postScriptName} /Flags 32 /FontBBox [${font.bbox.join(" ")}] /ItalicAngle 0 /Ascent ${font.ascent} /Descent ${font.descent} /CapHeight ${font.capHeight} /StemV 80 /FontFile${cff ? "3" : "2"} ${file} 0 R >>`],
-    [file, `<< /Length ${fontBytes.length}${cff ? " /Subtype /CIDFontType0C" : ` /Length1 ${font.bytes.length}`}${filter} >>\nstream\n${fontBytes}\nendstream`],
-    [toUnicode, `<< /Length ${cmap.length} >>\nstream\n${cmap}endstream`],
-  ]);
-}
-
-function object(id, body) {
-  return `${id} 0 obj\n${body}\nendobj\n`;
 }
 
 // `options.font` (readFilingFont) prints typed signature names exactly; the
@@ -543,58 +467,10 @@ function object(id, body) {
 // the glyphs drawn; every other line is drawn as without it. The official
 // copy passes it when it loads.
 export function renderFormFilingPdf(payload, requestedLang = "en", { font = null, shaper = null } = {}) {
-  const lang = requestedLang === "es" ? "es" : "en";
+  const lang = isShippedLanguage(requestedLang) && Object.hasOwn(copy, requestedLang) ? requestedLang : DEFAULT_LANGUAGE;
   const { pages, labels, usedGlyphs, shapedGlyphs } = buildPages(payload, lang, font, shaper);
-  const embedded = font && usedGlyphs.size > 0;
-  const fontId = 5 + (pages.length * 2);
-  // Shaped fonts follow the unshaped one, five objects each, in a fixed order.
-  const shapedIds = new Map();
-  let nextId = fontId + (embedded ? 5 : 0);
-  for (const key of SHAPED_FONTS) {
-    if (shapedGlyphs.has(key)) { shapedIds.set(key, nextId); nextId += 5; }
-  }
-  const objects = new Map();
-  const pageIds = pages.map((_, index) => 5 + (index * 2));
-  objects.set(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  objects.set(2, `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`);
-  objects.set(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  objects.set(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-  pages.forEach((commands, index) => {
-    const pageId = pageIds[index];
-    const contentId = pageId + 1;
-    // fixed-zone: ET here is the PDF end-text operator, not a time zone
-    const footer = `BT /F1 8 Tf ${PAGE_WIDTH - 100} 24 Td (${pdfString(`${labels.page} ${index + 1}/${pages.length}`)}) Tj ET`;
-    const stream = `${commands.join("\n")}\n${footer}\n`;
-    const shapedResources = [...shapedIds].map(([key, id]) => ` /S${SHAPED_FONTS.indexOf(key) + 1} ${id} 0 R`).join("");
-    const fonts = `/F1 3 0 R /F2 4 0 R${embedded ? ` /F3 ${fontId} 0 R` : ""}${shapedResources}`;
-    objects.set(pageId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << ${fonts} >> >> /Contents ${contentId} 0 R >>`);
-    objects.set(contentId, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
-  });
-
-  if (embedded) for (const [id, body] of embeddedFontObjects(font, usedGlyphs, fontId)) objects.set(id, body);
-  for (const [key, id] of shapedIds) {
-    const used = shapedGlyphs.get(key);
-    for (const [objectId, body] of embeddedFontObjects(shaper.embed(key, [...used.keys()]), used, id)) objects.set(objectId, body);
-  }
-
   const form = payload?.form || {};
-  const template = payload?.template || {};
-  const filingLabel = localized({ en: template.label_en, es: template.label_es }, lang)
-    || form.template_key || labels.form;
-  const infoId = Math.max(...objects.keys()) + 1;
-  objects.set(infoId, `<< /Title ${infoString(`${labels.title} - ${form.id || ""}`)} /Author (Union Ground) /Subject ${infoString(`${labels.approved} ${filingLabel}, ${labels.version.toLowerCase()} ${form.template_version ?? ""}`)} /Creator (Union Ground filing renderer) >>`);
-
-  const maxId = Math.max(...objects.keys());
-  // ActualText (shaped lines) is PDF 1.5; every other copy stays 1.4.
-  let binary = `%PDF-${shapedIds.size ? "1.5" : "1.4"}\n%\xE2\xE3\xCF\xD3\n`;
-  const offsets = [0];
-  for (let id = 1; id <= maxId; id += 1) {
-    offsets[id] = binary.length;
-    binary += object(id, objects.get(id));
-  }
-  const xref = binary.length;
-  binary += `xref\n0 ${maxId + 1}\n0000000000 65535 f \n`;
-  for (let id = 1; id <= maxId; id += 1) binary += `${String(offsets[id]).padStart(10, "0")} 00000 n \n`;
-  binary += `trailer\n<< /Size ${maxId + 1} /Root 1 0 R /Info ${infoId} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0) & 0xff);
+  const filingLabel = filingName(payload?.template || {}, lang, labels);
+  const info = `<< /Title ${infoString(`${labels.title} - ${form.id || ""}`)} /Author (Union Ground) /Subject ${infoString(`${labels.approved} ${filingLabel}, ${labels.version.toLowerCase()} ${shownTemplateVersion(form.template_version) ?? ""}`)} /Creator (Union Ground filing renderer) >>`;
+  return writePages(pages, labels, info, { font, usedGlyphs, shaper, shapedGlyphs });
 }

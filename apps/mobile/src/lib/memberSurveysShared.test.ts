@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  classifyQuarterlyGate, gateLocksPage, missingRequiredQuestions, nextQuarterlyGateVisit, normalizeMemberSurveySnapshot, normalizeQuarterlyGate, quarterLabel,
+  classifyQuarterlyGate, gateLocksPage, localizeSurvey, missingRequiredQuestions, nextQuarterlyGateVisit, normalizeMemberSurveySnapshot, normalizeQuarterlyGate, quarterLabel,
   quarterlyGateContextKey, quarterlyGateStatusFor, surveyChoices, surveyKicker, surveySessionStatus, visibleQuestions,
   type QuarterlyGateCheck, type QuarterlyGateVisit,
 } from './memberSurveysShared';
+import { nativeUiText } from './nativeUiCopy';
 
 // DEBT-UG-MOBILE-MEMBER-PULSES-AND-WEB-VOICE-SURVEYS-ARE-TWO-DISCONNECTED-DATA-MODELS-20260921
 //: the native app reads organization_surveys through
@@ -35,8 +36,13 @@ describe('native worker surveys share the web model', () => {
     const quarterly = value.surveys[0]!;
     expect(quarterly.questions.map((question) => question.id)).toEqual(['q1', 'q2']);
     expect(quarterly.session?.answers).toEqual({ q1: 'yes', q2: ['pay'] });
-    expect(surveyKicker(quarterly)).toBe('2026-Q3');
+    expect(surveyKicker(quarterly)).toBe('Q3 2026');
     expect(surveyKicker(value.surveys[1]!)).toBe('Worker survey');
+    // The line above a survey's title is in the reader's language.
+    const es = nativeUiText('es');
+    expect(surveyKicker(quarterly, es)).toBe('T3 de 2026');
+    expect(surveyKicker({ ...quarterly, periodKey: null }, es)).toBe('Encuesta trimestral');
+    expect(surveyKicker(value.surveys[1]!, es)).toBe('Encuesta de trabajadores');
     expect(surveySessionStatus(quarterly)).toBe('in_progress');
     expect(surveySessionStatus(value.surveys[1]!)).toBe('submitted');
     expect(normalizeMemberSurveySnapshot(null)).toEqual({ surveys: [], quarterlyGate: { periodKey: null, surveyId: null, required: false, completed: false, unlocked: true } });
@@ -51,7 +57,20 @@ describe('native worker surveys share the web model', () => {
     expect(missingRequiredQuestions(quarterly, { q1: 'no' })).toEqual([]);
   });
 
-  it('reads and answers organization_surveys through the web RPCs and retires the member_surveys pulse path', () => {
+  it('keeps the translated question and its canonical value after normalization', () => {
+    const quarterly = normalizeMemberSurveySnapshot({ surveys: [{
+      id: 'bilingual', title: 'Quarterly voice', translations: { es: { title: 'Encuesta trimestral' } },
+      questions: [{ id: 'q1', type: 'radio', label: 'Shift?', translations: { es: { label: '¿Turno?' } },
+        options: [{ value: 'night', label: 'Night', translations: { es: { label: 'Nocturno' } } }],
+      }],
+    }] }).surveys[0]!;
+    const spanish = localizeSurvey(quarterly, 'es');
+    expect(spanish.title).toBe('Encuesta trimestral');
+    expect(spanish.questions[0]?.label).toBe('¿Turno?');
+    expect(surveyChoices(spanish.questions[0])).toEqual([{ value: 'night', label: 'Nocturno' }]);
+  });
+
+  it('reads and answers organization surveys through their existing web RPCs', () => {
     const shared = readFileSync(new URL('./memberSurveysShared.ts', import.meta.url), 'utf8');
     const service = readFileSync(new URL('../services/memberSurveys.ts', import.meta.url), 'utf8');
     const livedIn = readFileSync(new URL('../services/livedIn.ts', import.meta.url), 'utf8');
@@ -67,11 +86,11 @@ describe('native worker surveys share the web model', () => {
       expect(screens, legacy).not.toContain(legacy);
     }
     expect(screens).toContain('loadMobileMemberSurveys');
-    expect(screens).toContain('<Heading level={2}>Your surveys</Heading>');
-    // Review threads on: refreshes keep every card mounted, hidden
+    expect(screens).toContain('loadMobileChapterSurveys(writer, language)');
+    expect(screens).toContain("<Heading level={2}>{t('Your surveys')}</Heading>");
+    // #3442: refreshes keep every card mounted, hidden
     // descendants are pruned before save/submit, and the quarterly notice
     // needs its survey to be open to this member.
-    expect(screens).toContain('if (reload === 0) setSnapshot(null);');
     expect(screens).toContain('pruneHiddenAnswers(survey, answers) as SurveyAnswers');
     expect(screens).toContain('{gate?.required && !gate.completed && gateSurveyOpen ? <Card>');
     expect(screens).not.toContain('Worker pulses');
@@ -161,5 +180,26 @@ describe('native quarterly survey gate', () => {
     expect(gate).toContain('}, [attempt, focused, key, mode]);');
     // No post-paint reset that leaves the previous answer on screen.
     expect(gate).not.toContain("setStatus('checking');");
+  });
+});
+
+// #14696: the survey's decision guide survives the adapter, checked with the
+// website's reader; a guide it refuses is marked, never drawn in part, and a
+// survey without one carries neither field.
+describe('the survey decision guide', () => {
+  const guide = { version: 1, title: 'Before you answer', start: 'Read the question', finish: 'Answer the survey', steps: [{ type: 'action', label: 'Check your schedule' }] };
+  const base = { id: 's1', title: 'Meeting times', questions: [] };
+  it('keeps a valid guide, marks an unreadable one and adds nothing when there is none', () => {
+    const [kept, refused, none] = normalizeMemberSurveySnapshot({ surveys: [
+      { ...base, decisionGuide: guide },
+      { ...base, id: 's2', decisionGuide: { ...guide, steps: [{ type: 'vote', label: 'Pick one' }] } },
+      { ...base, id: 's3', decisionGuide: null },
+    ] }).surveys;
+    expect(kept?.decisionGuide).toEqual(guide);
+    expect(kept?.decisionGuideUnreadable).toBeUndefined();
+    expect(refused?.decisionGuide).toBeUndefined();
+    expect(refused?.decisionGuideUnreadable).toBe(true);
+    expect(none && 'decisionGuide' in none).toBe(false);
+    expect(localizeSurvey(kept!, 'es').decisionGuide).toEqual(guide);
   });
 });

@@ -5,7 +5,8 @@
 // `{ status, error, reason }`, so the page never reads a raw Response. Nothing
 // here logs or stores a body.
 
-import { csvEscape } from "../../lib/caseExport.js";
+import { csvEscape } from "../../lib/csvEscape.js";
+import { formatExportMoment } from "../../lib/zoneTime.js";
 
 export const INTAKE_REVIEW_PATH = "/api/intake-review";
 export const INTAKE_KINDS = Object.freeze(["updates", "invite", "join"]);
@@ -115,14 +116,19 @@ export const EXPORT_COLUMNS = Object.freeze([
   "kind", "status", "name", "email", "topic", "organizationName", "role", "sizeBand", "state", "phone",
   "note", "operatorNote", "locale", "campaignCode", "createdAt", "lastSubmittedAt", "statusChangedAt",
 ]);
+const EXPORT_TIMESTAMP_COLUMNS = new Set(["createdAt", "lastSubmittedAt", "statusChangedAt"]);
 
 // The CSV the export downloads: a header row of column names, then the rows
 // the server returned for the filters, each cell escaped against spreadsheet
 // formula injection.
-export function intakeCsv(rows) {
+export function intakeCsv(rows, lang) {
   const lines = [EXPORT_COLUMNS.join(",")];
   for (const row of Array.isArray(rows) ? rows : []) {
-    lines.push(EXPORT_COLUMNS.map((column) => csvEscape(row?.[column])).join(","));
+    lines.push(EXPORT_COLUMNS.map((column) => {
+      const value = row?.[column];
+      // fixed-zone: intake exports use the platform operator's clock
+      return csvEscape(EXPORT_TIMESTAMP_COLUMNS.has(column) ? formatExportMoment(value, lang, EASTERN) : value);
+    }).join(","));
   }
   return `${lines.join("\r\n")}\r\n`;
 }

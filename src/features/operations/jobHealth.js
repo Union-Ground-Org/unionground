@@ -20,6 +20,11 @@ export const JOB_FAILURE_CODES = Object.freeze([
   "unknown",
 ]);
 
+// A run deferred, not failed: a scheduled run that waited
+// out a migration's lock is recorded as skipped with code lock_busy. It is
+// named as a deferral in its own sentence and never as a failure cause.
+const JOB_DEFERRAL_CODES = Object.freeze(["lock_busy"]);
+
 const SECRETISH = /(bearer\s+[a-z0-9._~+/-]+=*|eyj[a-z0-9._-]+|sk-[a-z0-9]+)/i;
 const EMAILISH = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 const URLISH = /https?:\/\/\S+/i;
@@ -49,7 +54,10 @@ function normalizeJobRun(row) {
   if (row.status && !JOB_STATUSES.includes(row.status)) return null;
   const redacted = redactJobFailure(row.errorMessage);
   const inferredFailureCode = row.status === "failed" ? redacted.failureCode : null;
-  const failureCode = JOB_FAILURE_CODES.includes(row.failureCode)
+  const deferralCode = row.status === "skipped" && JOB_DEFERRAL_CODES.includes(row.failureCode)
+    ? row.failureCode
+    : null;
+  const failureCode = deferralCode ? null : JOB_FAILURE_CODES.includes(row.failureCode)
     ? row.failureCode
     : inferredFailureCode || (row.failureCode ? "unknown" : null);
   return Object.freeze({
@@ -60,6 +68,10 @@ function normalizeJobRun(row) {
     status: row.status ?? null,
     durationMs: Number.isSafeInteger(row.durationMs) ? row.durationMs : null,
     failureCode,
+    deferralCode,
+    // True only when the run row stored a code this release recognizes; a code
+    // guessed from the error text (classifyFailure) is not a stated cause, so the panel names a cause only for a stored one.
+    failureCodeStored: JOB_FAILURE_CODES.includes(row.failureCode),
     failureSummary: redacted.failureSummary,
     organizationId: isUuid(row.organizationId) ? row.organizationId : null,
   });

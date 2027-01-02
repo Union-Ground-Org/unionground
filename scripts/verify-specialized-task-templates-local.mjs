@@ -98,13 +98,13 @@ try {
   for (const [index, id] of Object.values(ids).entries()) {
     await client.query("insert into auth.users (id, email) values ($1, $2)", [id, `template-proof-${index}@example.invalid`]);
   }
-  await client.query("update public.member_profiles set chapter_id = 'wor', full_name = case id when $2 then 'Admin Reviewer' when $3 then 'Advisor Reviewer' when $4 then 'Steward Reviewer' when $5 then 'Coordinator Reviewer' when $6 then 'VP Reviewer' else 'Worcester template proof' end where id = any($1::uuid[])", [[ids.worAdmin, ids.worMember, ids.foreignScopedAdmin, ids.unenrolledStaff, ids.worSteward, ids.worCoordinator, ids.worVp], ids.worAdmin, ids.unenrolledStaff, ids.worSteward, ids.worCoordinator, ids.worVp]);
+  await client.query("update public.member_profiles set chapter_id = 'wor', full_name = case id when $2 then 'Admin Reviewer' when $3 then 'Advisor Reviewer' when $4 then 'Steward Reviewer' when $5 then 'Coordinator Reviewer' when $6 then 'VP Reviewer' else 'Harborview template proof' end where id = any($1::uuid[])", [[ids.worAdmin, ids.worMember, ids.foreignScopedAdmin, ids.unenrolledStaff, ids.worSteward, ids.worCoordinator, ids.worVp], ids.worAdmin, ids.unenrolledStaff, ids.worSteward, ids.worCoordinator, ids.worVp]);
   await client.query("update public.member_profiles set chapter_id = 'bos', full_name = 'Boston template proof' where id = any($1::uuid[])", [[ids.bosAdmin, ids.bosMember]]);
   await client.query(`
     insert into auth.mfa_factors (
       id, user_id, friendly_name, factor_type, status, created_at, updated_at
     ) values
-      ('50900000-0000-4000-8000-000000000085', $1, 'Template proof Worcester', 'totp', 'verified', now(), now()),
+      ('50900000-0000-4000-8000-000000000085', $1, 'Template proof Harborview', 'totp', 'verified', now(), now()),
       ('50900000-0000-4000-8000-000000000086', $2, 'Template proof Boston', 'totp', 'verified', now(), now()),
       ('50900000-0000-4000-8000-000000000088', $3, 'Template proof foreign scope', 'totp', 'verified', now(), now())
   `, [ids.worAdmin, ids.bosAdmin, ids.foreignScopedAdmin]);

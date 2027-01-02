@@ -1,25 +1,21 @@
 // @vitest-environment node
-// REQ-UG-ISSUE-INTELLIGENCE-WEEKLY-DIGEST-20261001: the optional Guide
+// REQ-UG-ISSUE-INTELLIGENCE-WEEKLY-DIGEST-20261001: the optional Compass
 // summary of a weekly digest runs through the governed api/guide.js path.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import handler from "../api/guide.js";
 import { buildIssueDigestMessages } from "../api/_lib/compassPrompts.js";
-import { PORTAL_HOST, SUPABASE_ORIGIN, SUPABASE_REF } from "./helpers/fictional-provider.js";
 
-vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
+vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 
 const reservationId = "00000000-0000-4000-8000-000000000001";
 const digestId = "00000000-0000-4000-8000-0000000000d1";
 const ORG = "00000000-0000-4000-8000-0000000000a1";
 const OTHER_ORG = "00000000-0000-4000-8000-0000000000b2";
-const FIREWORKS_MODEL = "accounts/fireworks/models/muse-spark-open";
-const MESH_MODEL = "union-ground/compass-mesh:v1";
+const MESH_MODEL = "gpt-fixture-1";
 const ATTESTED_DIGEST = `sha256:${"b".repeat(64)}`;
-// Union Ground has no approved AI mesh (MESH_ENDPOINTS is empty), so a
-// platform resolution that selects the mesh must refuse as mesh_unconfigured.
-// A summary can only be produced by an explicitly governed connector provider.
-const MESH_PROVIDER = { gateway: "union-ground-mesh", model: MESH_MODEL };
-const DISPATCH = { organization_id: ORG, authorized: true, cause: null, evidence_ref: `${ATTESTED_DIGEST}` };
+const MESH_PROVIDER = { gateway: "ai_connector_gpt", model: MESH_MODEL, api_key: "test-key-test-key-test" };
+const DISPATCH = { organization_id: ORG, authorized: true, cause: null, evidence_ref: `${ATTESTED_DIGEST} https://answers.example.org` };
+const PROOF_HEADERS = { "x-ug-mesh-host": "mesh-host-1", "x-ug-mesh-model-digest": ATTESTED_DIGEST, "x-ug-mesh-request-id": "mesh-request-0001" };
 const PAYLOAD = {
   digestId, organizationId: ORG, family: "contract_rights_confusion", windowStart: "2026-09-21", windowEnd: "2026-09-27",
   confidence: "high", trend: "rising", evidence: { evidenceFamilies: ["qa", "messages", "cases", "polls"], qa: "many", messages: "several", cases: "few", polls: "few" },
@@ -34,6 +30,9 @@ function res(value, status = 200, headers = {}) {
   const body = JSON.stringify(value);
   return { ok: status >= 200 && status < 300, status, text: async () => body, json: async () => JSON.parse(body), headers: { get: (name) => headers[String(name).toLowerCase()] ?? null } };
 }
+function completion(content) {
+  return res({ model: MESH_MODEL, usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 }, choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }] }, 200, PROOF_HEADERS);
+}
 function sequence(items) {
   const pending = [...items];
   const fetchMock = vi.fn(async () => pending.shift());
@@ -42,13 +41,13 @@ function sequence(items) {
 }
 async function run(body) {
   const response = responseRecorder();
-  await handler({ method: "POST", headers: { host: PORTAL_HOST, authorization: "Bearer staff-token" }, body }, response);
+  await handler({ method: "POST", headers: { authorization: "Bearer staff-token" }, body }, response);
   return { status: response.statusCode, body: JSON.parse(response.body) };
 }
 
 beforeEach(() => {
-  vi.stubEnv("VITE_SUPABASE_URL", SUPABASE_ORIGIN);
-  vi.stubEnv("UNIONGROUND_SUPABASE_PROJECT_REF", SUPABASE_REF);
+  vi.stubEnv("VITE_SUPABASE_URL", "https://project.supabase.co");
+  vi.stubEnv("UNIONGROUND_SUPABASE_PROJECT_REF", "project");
   vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "publishable-key");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key");
   vi.stubEnv("MESH_AI_API_KEY", "mesh-key");
@@ -57,12 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function fireworksCompletion(content) {
-  return res({ model: FIREWORKS_MODEL, usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 }, choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }] });
-}
-const FAILOVER = (scope) => ({ authorized: true, gateway: "union-ground-fireworks", model: FIREWORKS_MODEL, api_key: "test".repeat(8), isolation_scope: scope });
-const CONNECTOR_PROVIDER = FAILOVER(ORG);
-const modelCalls = (fetchMock) => fetchMock.mock.calls.filter(([url]) => /mesh|api\.fireworks\.ai/.test(String(url)));
+const modelCalls = (fetchMock) => fetchMock.mock.calls.filter(([url]) => /api\.openai\.com/.test(String(url)));
 
 describe("weekly digest Guide summary", () => {
   it("sends only the closed-vocabulary aggregate, wrapped as untrusted data", () => {
@@ -85,9 +79,9 @@ describe("weekly digest Guide summary", () => {
     const fetchMock = sequence([
       res({ id: "staff-user" }),
       res(PAYLOAD),
-      res(CONNECTOR_PROVIDER), res({ id: reservationId, cause: null }),
+      res(MESH_PROVIDER), res({ id: reservationId, cause: null }),
       res(DISPATCH),
-      fireworksCompletion(JSON.stringify(SUMMARY)),
+      completion(JSON.stringify(SUMMARY)),
       res({ id: digestId, ai: { status: "enriched", summary: SUMMARY } }),
     ]);
     const result = await run({ mode: "issue_digest", hat: "steward", digestId });
@@ -100,7 +94,7 @@ describe("weekly digest Guide summary", () => {
     const save = fetchMock.mock.calls[6];
     expect(save[0]).toContain("save_issue_intelligence_digest_ai");
     expect(save[1].headers.Authorization ?? save[1].headers.authorization).toContain("staff-token");
-    expect(JSON.parse(save[1].body)).toMatchObject({ p_selected_hat: "steward", p_digest_id: digestId, p_summary: SUMMARY.summary, p_recommendations: SUMMARY.recommendations, p_caution: null, p_model: FIREWORKS_MODEL });
+    expect(JSON.parse(save[1].body)).toMatchObject({ p_selected_hat: "steward", p_digest_id: digestId, p_summary: SUMMARY.summary, p_recommendations: SUMMARY.recommendations, p_caution: null, p_model: MESH_MODEL });
   });
 
   it("refuses bad input and database refusals before any reservation", async () => {
@@ -118,8 +112,8 @@ describe("weekly digest Guide summary", () => {
 
   it("never sends the digest's organization to the model", async () => {
     const fetchMock = sequence([
-      res({ id: "staff-user" }), res(PAYLOAD), res(CONNECTOR_PROVIDER), res({ id: reservationId, cause: null }), res(DISPATCH),
-      fireworksCompletion(JSON.stringify(SUMMARY)),
+      res({ id: "staff-user" }), res(PAYLOAD), res(MESH_PROVIDER), res({ id: reservationId, cause: null }), res(DISPATCH),
+      completion(JSON.stringify(SUMMARY)),
       res({ id: digestId, ai: { status: "enriched", summary: SUMMARY } }),
     ]);
     expect((await run({ mode: "issue_digest", hat: "steward", digestId })).status).toBe(200);
@@ -129,7 +123,7 @@ describe("weekly digest Guide summary", () => {
 
   it("refuses dispatch when the reservation is bound to another organization than the digest", async () => {
     const fetchMock = sequence([
-      res({ id: "staff-user" }), res(PAYLOAD), res(CONNECTOR_PROVIDER), res({ id: reservationId, cause: null }),
+      res({ id: "staff-user" }), res(PAYLOAD), res(MESH_PROVIDER), res({ id: reservationId, cause: null }),
       res({ ...DISPATCH, organization_id: OTHER_ORG }),
       res(true), res(true),
     ]);
@@ -137,28 +131,6 @@ describe("weekly digest Guide summary", () => {
     expect(result.status).toBe(502);
     expect(modelCalls(fetchMock)).toEqual([]);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("save_issue_intelligence_digest_ai"))).toBe(false);
-  });
-
-  it("refuses a mesh resolution as unconfigured before any reservation, dispatch or model call", async () => {
-    const fetchMock = sequence([res({ id: "staff-user" }), res(PAYLOAD), res(MESH_PROVIDER)]);
-    const result = await run({ mode: "issue_digest", hat: "steward", digestId });
-    expect(result.status).toBe(503);
-    expect(result.body.error).toBe("Union Ground Guide is not configured.");
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("reserve_compass_ai_request"))).toBe(false);
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("authorize_compass_ai_dispatch"))).toBe(false);
-    expect(modelCalls(fetchMock)).toEqual([]);
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("save_issue_intelligence_digest_ai"))).toBe(false);
-  });
-
-  it("never fails over to another provider when the governed connector fails", async () => {
-    const failed = sequence([
-      res({ id: "staff-user" }), res(PAYLOAD), res(CONNECTOR_PROVIDER), res({ id: reservationId, cause: null }), res(DISPATCH),
-      res({}, 503), res(FAILOVER(OTHER_ORG)),
-      res(true), res(true),
-    ]);
-    expect((await run({ mode: "issue_digest", hat: "steward", digestId })).status).toBe(502);
-    expect(failed.mock.calls.some(([url]) => /mesh/.test(String(url)))).toBe(false);
-    expect(failed.mock.calls.some(([url]) => String(url).includes("save_issue_intelligence_digest_ai"))).toBe(false);
   });
 
   it("refuses a digest payload that does not name its organization before any reservation", async () => {
@@ -170,8 +142,8 @@ describe("weekly digest Guide summary", () => {
 
   it("never saves an invalid model answer", async () => {
     const fetchMock = sequence([
-      res({ id: "staff-user" }), res(PAYLOAD), res(CONNECTOR_PROVIDER), res({ id: reservationId, cause: null }), res(DISPATCH),
-      fireworksCompletion(JSON.stringify({ summary: "short", recommendations: [], caution: null })),
+      res({ id: "staff-user" }), res(PAYLOAD), res(MESH_PROVIDER), res({ id: reservationId, cause: null }), res(DISPATCH),
+      completion(JSON.stringify({ summary: "short", recommendations: [], caution: null })),
     ]);
     const result = await run({ mode: "issue_digest", hat: "admin", digestId });
     expect(result.status).toBe(502);

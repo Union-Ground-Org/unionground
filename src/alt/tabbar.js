@@ -4,6 +4,7 @@
 // Work is the production Tasks tool, offered only to an account whose roles
 // open it, and the badge counts the member's own open tasks due by the day
 // after tomorrow.
+import { tasksBoardHref } from "./altShell.js";
 import { STAFF_TOOL_ROLES } from "../lib/staffPlanes.js";
 
 const DUE_SOON_DAYS = 2;
@@ -26,5 +27,5 @@ export function dueSoonCount(tasks, memberId, now = new Date()) {
 export function workTab({ roles = [], tasks = [], memberId = null, now = new Date() } = {}) {
   if (!Array.isArray(roles) || !roles.some((role) => STAFF_TOOL_ROLES.includes(role))) return null;
   const badge = dueSoonCount(tasks, memberId, now);
-  return { viewKey: "tasks", path: "/m/tasks", badge: badge || null };
+  return { viewKey: "tasks", path: tasksBoardHref(), badge: badge || null };
 }

@@ -120,7 +120,7 @@ describe("SAMPLE staff Voice studio", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Weekly pool" }));
     const weekly = screen
-      .getByText("Should the chapter publish a monthly staffing snapshot?")
+      .getByText("Should the campaign publish a monthly staffing snapshot?")
       .closest("article");
     fireEvent.click(within(weekly).getByRole("button", { name: "Publish" }));
     expect(within(weekly).getByText("Published")).toBeInTheDocument();
@@ -196,7 +196,8 @@ describe("SAMPLE staff Voice studio", () => {
   it("supports the manual builder fields, branching, and cancellation", () => {
     render(<DemoVoiceStudio />);
     fireEvent.click(screen.getByRole("button", { name: "New survey" }));
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save draft" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("A draft needs a survey title and at least one question.")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Survey title"), {
       target: { value: "Member scheduling pulse" },
     });
@@ -345,6 +346,8 @@ describe("SAMPLE staff Voice studio", () => {
     });
     expect(screen.getByText("Survey owner reassigned.")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Audience confirmed"));
+    // Already distributed: the distribution history line says so, so the
+    // button stays natively disabled with no second reason (#15410 area 6).
     expect(screen.getByRole("button", { name: "Distribute" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText("Audience confirmed"));
     fireEvent.click(
@@ -357,7 +360,9 @@ describe("SAMPLE staff Voice studio", () => {
     expect(screen.getByText(/2 reminder run/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
     expect(screen.getByText(/moved to reporting/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Deactivate" })).toBeDisabled();
+    const deactivate = screen.getByRole("button", { name: "Deactivate" });
+    expect(deactivate).toHaveAttribute("aria-disabled", "true");
+    expect(deactivate).toHaveAccessibleDescription("Only an active survey can be deactivated.");
   });
 
   it("enforces one weekly priority while supporting every editorial outcome", () => {
@@ -411,10 +416,12 @@ describe("SAMPLE staff Voice studio", () => {
     const before = voteTotal();
     fireEvent.click(screen.getByRole("button", { name: "Activate" }));
     expect(screen.getByLabelText("Poll prompt")).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Draft poll with the Guide" }),
-    ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Save schedule" })).toBeDisabled();
+    const redraft = screen.getByRole("button", { name: "Draft poll with the Guide" });
+    expect(redraft).toHaveAttribute("aria-disabled", "true");
+    expect(redraft).toHaveAccessibleDescription("A live or archived poll cannot be redrafted.");
+    const schedule = screen.getByRole("button", { name: "Save schedule" });
+    expect(schedule).toHaveAttribute("aria-disabled", "true");
+    expect(schedule).toHaveAccessibleDescription("The schedule is locked once the poll is live, archived or has votes.");
     fireEvent.click(screen.getByRole("button", { name: "Simulate live votes" }));
     const after = voteTotal();
     expect(after - before).toBe(3);
@@ -665,19 +672,19 @@ describe("SAMPLE staff Voice studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Weekly pool" }));
     expect(
       screen.getByRole("heading", {
-        name: "Which shift needs a steward walk-through next?",
+        name: "Which shift needs a committee walk-through next?",
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Day · Evening · Overnight · 18/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: "Should the chapter publish a monthly staffing snapshot?",
+        name: "Should the campaign publish a monthly staffing snapshot?",
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Yes · No · Discuss first · 11/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: "What training would help new stewards most?",
+        name: "What training would help new committee members most?",
       }),
     ).toBeInTheDocument();
     expect(
@@ -690,19 +697,19 @@ describe("SAMPLE staff Voice studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preguntas semanales" }));
     expect(
       screen.getByRole("heading", {
-        name: "¿Qué turno necesita un recorrido del delegado a continuación?",
+        name: "¿Qué turno necesita un recorrido del comité a continuación?",
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Día · Tarde · Noche · 18/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: "¿Debería el capítulo publicar un resumen mensual de dotación?",
+        name: "¿Debería la campaña publicar un resumen mensual de dotación?",
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Sí · No · Discutir primero · 11/)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: "¿Qué capacitación ayudaría más a los nuevos delegados?",
+        name: "¿Qué capacitación ayudaría más a los nuevos integrantes del comité?",
       }),
     ).toBeInTheDocument();
     expect(
@@ -710,7 +717,7 @@ describe("SAMPLE staff Voice studio", () => {
     ).toBeInTheDocument();
     expect(es.container.textContent).not.toContain("[object Object]");
     expect(es.container.textContent).not.toContain(
-      "Which shift needs a steward walk-through next?",
+      "Which shift needs a committee walk-through next?",
     );
   });
 });

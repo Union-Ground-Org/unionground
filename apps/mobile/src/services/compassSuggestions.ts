@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 
 import type { OrganizationSwitchConfiguration, SettingValue } from '../lib/featureSwitches';
 import { memberNudgesFrom, type CompassNudge } from '../lib/compassNudges';
-import { createCapturedSessionRpcClient } from './supabase';
+import { checkCompassSuggestions, createCapturedSessionRpcClient } from './supabase';
 
 export type CompassConfigurationRpcClient = {
   rpc(name: string): PromiseLike<{ data: unknown; error: unknown }>;
@@ -31,4 +31,26 @@ export async function loadCompassMemberNudges(
   const { data, error } = await client.rpc('get_compass_nudges');
   if (error) return [];
   return memberNudgesFrom(data);
+}
+
+// #14106, phone half, and LEDGER-1694/1698: which starters Compass's own
+// question path grounds. The portal's suggestion check
+// (api/_lib/compassSuggestionCheck.js) runs the query, the read and the source
+// rule a sent question gets: the organization's articles and documents, the
+// bundled rights lessons where they apply, and the minimizer's refusals. The
+// phone has no Our numbers mode, so every question it sends takes that path,
+// figures topic words included. A failed check returns null, and the panel
+// then offers nothing.
+export type CompassSuggestionCheck = (session: Session, questions: readonly string[]) => Promise<string[]>;
+
+export async function loadCompassGroundedQuestions(
+  session: Session,
+  questions: readonly string[],
+  check: CompassSuggestionCheck = checkCompassSuggestions,
+): Promise<Set<string> | null> {
+  try {
+    return new Set(await check(session, questions));
+  } catch {
+    return null; // swallow-ok: an unchecked starter is never offered; typed questions still go to Compass
+  }
 }

@@ -1,0 +1,92 @@
+/* The
+   integrations pages (connections, providers, webhooks, jobs, API keys, SCIM,
+   SSO) put their rows in bare lists, so a browser disc sat before every service
+   and endpoint, and the webhook delivery history was a raw numbered list. The
+   rows keep their xus-row and xus-erow look; these rules only take the list
+   markers away, draw the history as a ruled table, and set the failover status
+   as one label and chip row.
+   :where keeps the list reset at zero specificity, so it never competes with
+   a row or route rule; it only has to beat the browser's own list style. */
+:where(.integration-rows) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* In Union green the integrations
+   cards are the theme's soft card (light line and shadow) with the 24px
+   section gap between them, not near-black outlines butted edge to edge. */
+.sg-app[data-workspace-theme="union-ground"] article.xus-card[id^="integration-"] {
+  border-color: var(--sg-light-line);
+  box-shadow: var(--sg-shadow-card);
+  margin-block-end: var(--sg-space-s24);
+}
+
+.integration-history {
+  min-width: 0;
+  max-block-size: min(28rem, 60vh);
+  margin: 12px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.integration-history:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.integration-history__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--sg-type-size-meta);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.integration-history__table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--sec);
+  font-weight: 700;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.integration-history__table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--ink);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.integration-history__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.integration-history__table :is(th, td).integration-history__num {
+  text-align: end;
+}
+
+/* A long result ("Skipped (the webhook was paused ...)") wraps inside its chip. */
+.integration-history__chip {
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* A full-width field in an integrations form (API key name,
+   webhook endpoint, SSO and SCIM fields) is its label stacked above a
+   full-width input with the form's field gap, not the label text glued to the
+   left of a clipped input. */
+.xus-form > label.setin-quiet-wide { display: grid; gap: 6px; }
+.xus-form > label.setin-quiet-wide > :is(input, select, textarea) { width: 100%; min-width: 0; }
+
+/* Load older sits a set gap from the list
+   above it and from the form or button row below it. */
+#integration-webhooks .xus-btn + .xus-form { margin-top: var(--sg-space-s20); }
+#integration-jobs :is(ul, .xus-btn) + :is(.xus-btn, .xus-btnrow) { margin-top: var(--sg-space-s12); }

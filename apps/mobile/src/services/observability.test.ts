@@ -1,4 +1,5 @@
 import { ErrorTracking } from '@posthog/core';
+import { makeFetchTransport } from '@sentry/browser';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -113,14 +114,58 @@ describe('native error monitoring', { timeout: 30_000 }, () => {
       dsn: `https://public@o0.ingest.us.sentry.io/${os === 'ios' ? 1 : 2}`,
       sendDefaultPii: false, enableNative: false, autoInitializeNativeSdk: false,
       enableNativeCrashHandling: false, attachScreenshot: false, attachViewHierarchy: false,
+      enableAutoSessionTracking: false, enableAutoPerformanceTracing: false,
+      enableAppStartTracking: false, enableJsHangTracking: false, enableAutoBreadcrumbTracking: false,
+      enableLogs: false, enableMetrics: false, sendClientReports: false, defaultIntegrations: false,
+      integrations: [{ name: 'ReactNativeErrorHandlers', options: { onerror: true, onunhandledrejection: false, patchGlobalPromise: false } }],
       tracesSampleRate: 0, replaysSessionSampleRate: 0, replaysOnErrorSampleRate: 0,
     });
-    const event = { user: { id: 'native-member-id', name: 'Taylor Example' }, message: 'private medical grievance', extra: { arbitrary: 'Taylor Example' } };
+    const event = { user: { id: 'native-member-id', name: 'Taylor Example' }, message: 'private medical issue', extra: { arbitrary: 'Taylor Example' } };
     const serialized = JSON.stringify(config.beforeSend(event));
     expect(serialized).not.toContain('native-member-id');
     expect(serialized).not.toContain('Taylor Example');
     expect(serialized).not.toContain('medical');
     expect(config.beforeBreadcrumb({ message: 'Taylor Example' })).toBeNull();
+  });
+
+  it.each(['ios', 'android'])('sends one scrubbed development error via the installed JS transport on %s', async os => {
+    platform.OS = os;
+    vi.stubGlobal('__DEV__', true);
+    vi.stubEnv('EXPO_PUBLIC_SENTRY_DSN_IOS', 'https://public@ios.example.invalid/1');
+    vi.stubEnv('EXPO_PUBLIC_SENTRY_DSN_ANDROID', 'https://public@android.example.invalid/2');
+    const { initNativeObservability, reportNativeRenderError } = await import('./observability');
+    expect(initNativeObservability()).toBe(true);
+
+    // Exercise the SDK's real envelope serialization and fetch options without
+    // loading a native bridge or sending anything over the network.
+    const sent = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 }));
+    const browser = await vi.importActual<typeof import('@sentry/browser')>('@sentry/browser');
+    vi.mocked(makeFetchTransport).mockImplementationOnce(options => browser.makeFetchTransport(options, sent));
+    const options = sdk.init.mock.calls[0]?.[0] as ConstructorParameters<typeof browser.BrowserClient>[0];
+    const client = new browser.BrowserClient({ ...options, integrations: [], stackParser: browser.defaultStackParser });
+    client.init();
+    try {
+      sdk.captureException.mockImplementationOnce((error: unknown) => client.captureException(error, {
+        attachments: [{ filename: 'private.txt', data: 'private attachment' }],
+      }));
+      expect(reportNativeRenderError(new Error('private render details'))).toBe(true);
+      expect(await client.flush(2000)).toBe(true);
+      expect(sent).toHaveBeenCalledTimes(1);
+      const [url, request] = sent.mock.calls[0]!;
+      expect(String(url)).toContain(`https://${os}.example.invalid/api/${os === 'ios' ? 1 : 2}/envelope/`);
+      expect(request).toMatchObject({ method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const body = String(request?.body);
+      expect(body).not.toContain('private render details');
+      expect(body).not.toContain('private attachment');
+      const lines = body.split('\n').map(line => JSON.parse(line) as unknown);
+      expect(lines).toEqual([
+        expect.objectContaining({ sdk: expect.objectContaining({ settings: { infer_ip: 'never' } }) }),
+        { type: 'event' },
+        expect.objectContaining({ message: 'Application error', tags: { surface: os }, environment: 'development', user: { geo: { lookup: 'disabled' } } }),
+      ]);
+    } finally {
+      await client.close();
+    }
   });
 
   it('reports a caught render error only once monitoring is on', async () => {
@@ -260,7 +305,7 @@ describe('one shared Hermes promise-rejection dispatcher', { timeout: 30_000 }, 
     expect(posthog.instances).toHaveLength(1);
     // Each SDK's own registration is off, so Hermes was given exactly one tracker: the dispatcher.
     expect(posthog.instances[0]?.options).toMatchObject({ errorTracking: { autocapture: { unhandledRejections: false } } });
-    expect(sdk.reactNativeErrorHandlersIntegration).toHaveBeenCalledWith({ onunhandledrejection: false });
+    expect(sdk.reactNativeErrorHandlersIntegration).toHaveBeenCalledWith({ onerror: true, onunhandledrejection: false, patchGlobalPromise: false });
     expect(registrations).toHaveLength(1);
     expect(registrations[0]?.allRejections).toBe(true);
     // The intrinsic is unchanged.
@@ -348,16 +393,16 @@ describe('native pseudonymous product analytics', { timeout: 30_000 }, () => {
     expect(observability.captureNativeScreen('cases')).toBe(false);
     await preference.productAnalyticsEnabled();
     await observability.setNativeAnalyticsMember({ userID: USER, organizationID: ORG });
-    // The recorder hands over its page key; only the feature label is captured (#6247 round 1).
+    // The recorder hands over its page key; only the feature label is captured (#6247).
     expect(observability.captureNativeScreen('/native/cases')).toBe(true);
-    // The capture is stamped with its identity and generation (#6432 round 3).
+    // The capture is stamped with its identity and generation (#6432).
     const [, captured] = client.capture.mock.calls.at(-1) as [string, Record<string, unknown>];
     expect(captured).toEqual({ view: 'cases', $ug_member: hash(USER), $ug_organization: hash(ORG), $ug_generation: expect.stringMatching(/^\d+:\d+$/) });
 
     const calls: Array<[string, RequestInit]> = [];
     // Event sends only; the flag bootstrap of a later member (#6248) is not one.
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => { if (!url.includes('/flags/')) calls.push([url, init]); return { status: 200, ok: true, text: async () => '{}' }; }));
-    const body = JSON.stringify({ api_key: 'phc_fixture', batch: [{ event: '$screen', properties: { ...captured, $screen_name: 'Taylor grievance', $device_id: 'd-1', distinct_id: 'device-1' } }] });
+    const body = JSON.stringify({ api_key: 'phc_fixture', batch: [{ event: '$screen', properties: { ...captured, $screen_name: 'Taylor issue', $device_id: 'd-1', distinct_id: 'device-1' } }] });
     await client.fetch('https://e.unionground.example/batch/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     expect(calls).toHaveLength(1);
     const [event] = (JSON.parse(String(calls[0]?.[1].body)) as { batch: Array<{ distinct_id: string; properties: Record<string, unknown> }> }).batch;
@@ -396,7 +441,7 @@ describe('native pseudonymous product analytics', { timeout: 30_000 }, () => {
     expect(observability.currentNativeAnalyticsIdentity()).toMatchObject({ distinctId: '101d416dd5dd9ab0bf6980455be199ced4548c0977f97d915c6178517ed96ce1', organization: null });
   });
 
-  // #6432 round 3 (P2): a screen opened while the digest runs is sent once the
+  // #6432: a screen opened while the digest runs is sent once the
   // identity is ready, and dropped if the member changes first.
   it('holds a screen opened while the identity digest runs for that identity only', async () => {
     const observability = await import('./observability');

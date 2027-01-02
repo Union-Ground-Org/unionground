@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { PDFDocument } from "pdf-lib";
 import { renderFormFilingPdf } from "../src/lib/formFilingPdf.js";
 import { filingFont } from "../api/_lib/filingFont.js";
 
@@ -16,7 +17,7 @@ const payload = {
     },
   },
   template: {
-    label_en: "Alliance grievance",
+    label_en: "Group workplace issue",
     label_es: "Queja de la alianza",
     field_schema: {
       steps: [{
@@ -82,9 +83,34 @@ describe("renderFormFilingPdf", () => {
     const pdf = textOf(renderFormFilingPdf(payload, "en"));
     expect(pdf).toContain("/Title (Union Ground official filing copy - f2010001-1111-4111-8111-111111111111)");
     expect(pdf).toContain("/Author (Union Ground)");
-    expect(pdf).toContain("/Subject (Approved Alliance grievance, version 4)");
+    expect(pdf).toContain("/Subject (Approved Group workplace issue, version 4)");
     expect(pdf).toContain("/Creator (Union Ground filing renderer)");
     expect(pdf).toMatch(/\/Info \d+ 0 R/);
+  });
+
+  // #9300: an organization's own number carries a fixed code a reader never sees.
+  it("shows the version a person counts for an organization's own number", () => {
+    const own = { ...payload, form: { ...payload.form, template_version: 3_004_217 } };
+    for (const lang of ["en", "es"]) expect(textOf(renderFormFilingPdf(own, lang))).not.toContain("3004217");
+    expect(textOf(renderFormFilingPdf(own, "en"))).toContain("/Subject (Approved Group workplace issue, version 3)");
+  });
+
+  // Ledger 1555: a form whose template row is missing never shows its key.
+  it("names a form with no template label as a form, never by its registry key", () => {
+    const keyed = { form: { ...payload.form, template_key: "alliance_grievance_hidden_key" }, template: { field_schema: payload.template.field_schema } };
+    const english = textOf(renderFormFilingPdf(keyed, "en"));
+    expect(english).toContain("/Subject (Approved Form, version 4)");
+    expect(english).not.toContain("alliance_grievance_hidden_key");
+    expect(textOf(renderFormFilingPdf(keyed, "es"))).toContain("Formulario, ");
+  });
+
+  // Ledger 1555 (#13824): a label of spaces is no name either.
+  it("names a form whose labels are only spaces as a form, never a blank", () => {
+    const blank = { form: payload.form, template: { label_en: "   ", label_es: " \t ", field_schema: payload.template.field_schema } };
+    expect(textOf(renderFormFilingPdf(blank, "en"))).toContain("/Subject (Approved Form, version 4)");
+    expect(textOf(renderFormFilingPdf(blank, "es"))).toContain("Formulario, ");
+    const spanishOnlyBlank = { form: payload.form, template: { label_en: "Group workplace issue", label_es: "  ", field_schema: payload.template.field_schema } };
+    expect(textOf(renderFormFilingPdf(spanishOnlyBlank, "es"))).toContain("Group workplace issue");
   });
 
   it("renders localized schema order, choice labels, and Spanish fallback", () => {
@@ -145,7 +171,7 @@ describe("renderFormFilingPdf", () => {
     });
   };
 
-  it("prints filer and co-signer typed names outside WinAnsi exactly in the embedded font (#8701 gate r1s1)", () => {
+  it("prints filer and co-signer typed names outside WinAnsi exactly in the embedded font (#8701)", () => {
     const typed = structuredClone(payload);
     typed.filerSignature.strokes = { kind: "typed", name: "\u0141ukasz Kowalski" };
     typed.cosigners[0].strokes = { kind: "typed", name: "\u0422\u0430\u0442\u044c\u044f\u043d\u0430 \u0160\u0165astn\u00e1 \u1ea0nh" };
@@ -173,7 +199,7 @@ describe("renderFormFilingPdf", () => {
     expect(plain).not.toContain("/F3");
   });
 
-  it("sizes the typed-signature frame to a wrapped name and keeps the note below it (#8701 gate r1s2)", () => {
+  it("sizes the typed-signature frame to a wrapped name and keeps the note below it (#8701)", () => {
     const typed = structuredClone(payload);
     const name = "Alexandria Catherine Elizabeth Francesca Genevieve Henrietta Isabella Josephine Katherine Louise";
     typed.filerSignature.strokes = { kind: "typed", name };
@@ -505,6 +531,34 @@ describe("filing copy text outside WinAnsi", () => {
     }
   });
 
+  // Ledger 220 (2): these printable characters belong to the PDF font's
+  // WinAnsiEncoding. They do not require the optional Unicode font.
+  it.each([
+    ["€", 0x80], ["‚", 0x82], ["ƒ", 0x83], ["„", 0x84],
+    ["†", 0x86], ["‡", 0x87], ["ˆ", 0x88], ["‰", 0x89],
+    ["Š", 0x8a], ["‹", 0x8b], ["Œ", 0x8c], ["Ž", 0x8e],
+    ["˜", 0x98], ["™", 0x99], ["š", 0x9a], ["›", 0x9b],
+    ["œ", 0x9c], ["ž", 0x9e], ["Ÿ", 0x9f],
+  ])("draws WinAnsi %s in an answer with or without the Unicode font", (symbol, encoded) => {
+    const copy = structuredClone(payload);
+    copy.form.answers.summary = `Symbol ${symbol}`;
+    const withoutFont = renderFormFilingPdf(copy, "en");
+    const pdf = Buffer.from(withoutFont).toString("latin1");
+    expect(pdf).toContain(`(Summary: Symbol ${String.fromCharCode(encoded)}) Tj`);
+    expect(pdf).not.toContain("[U+");
+    expect(pdf).not.toContain("Characters this copy cannot draw");
+    expect(Buffer.from(renderFormFilingPdf(copy, "en", { font: filingFont() }))).toEqual(Buffer.from(withoutFont));
+  });
+
+  it("draws WinAnsi symbols in a typed signature when the Unicode font is unavailable", () => {
+    const copy = structuredClone(payload);
+    copy.filerSignature.strokes = { kind: "typed", name: "Œuvre Šimek" };
+    const pdf = Buffer.from(renderFormFilingPdf(copy, "en")).toString("latin1");
+    expect(pdf).toContain("(\x8cuvre \x8aimek) Tj");
+    expect(pdf).not.toContain("[U+");
+    expect(pdf).not.toContain("Characters this copy cannot draw");
+  });
+
   it("never splits a [U+XXXX] code across lines without the font (#8725, G7-8723 P3-b)", () => {
     const copy = structuredClone(payload);
     copy.form.answers.summary = "\u0928\u092e\u0938\u094d\u0924\u0947".repeat(8);
@@ -521,5 +575,55 @@ describe("filing copy text outside WinAnsi", () => {
     const pdf = textOf(renderFormFilingPdf(unicode(), "en", { font: filingFont() }));
     const subject = /\/Subject <FEFF([0-9A-F]+)>/.exec(pdf)[1];
     expect(String.fromCharCode(...subject.match(/.{4}/g).map((unit) => parseInt(unit, 16)))).toBe("Approved Służba request, version 4");
+  });
+
+  // PDF Info strings use PDFDocEncoding, which differs from the page font's
+  // WinAnsiEncoding. Read the document property through an independent PDF
+  // reader, rather than decoding the whole file as Windows-1252 text.
+  it.each([
+    "Safety™ check", "Pay € total", "Shift – cover", "Quote “turn”",
+    "Œuvre Šimek", "Role\u00adnotes", "😀 safety", "Résumé (C:\\Staff)",
+  ])("keeps the template label %s in the PDF Subject in both languages", async (label) => {
+    const copy = structuredClone(payload);
+    copy.template.label_en = label;
+    copy.template.label_es = label;
+    for (const [lang, expected] of [
+      ["en", `Approved ${label}, version 4`],
+      ["es", `Aprobado ${label}, versión 4`],
+    ]) {
+      const document = await PDFDocument.load(renderFormFilingPdf(copy, lang));
+      expect(document.getSubject()).toBe(expected);
+    }
+  });
+
+  it("keeps compatible Latin-1 document properties as literal strings", async () => {
+    const copy = structuredClone(payload);
+    copy.template.label_en = "¡Revisión ÿ!";
+    const bytes = renderFormFilingPdf(copy, "en");
+    expect(Buffer.from(bytes).toString("latin1")).toContain("/Subject (Approved ¡Revisión ÿ!, version 4)");
+    expect((await PDFDocument.load(bytes)).getSubject()).toBe("Approved ¡Revisión ÿ!, version 4");
+  });
+});
+
+// #16052: without a readable font file each letter becomes a code of 8 or more
+// characters. The copy kept the first 24,000 characters of them, so the end of
+// a very long answer was lost without a word.
+describe("a very long answer without the font", () => {
+  it.each([
+    ["Polish", "zażółć gęślą jaźń ", "żółw"],
+    ["Cyrillic", "сверхурочная работа ", "конец"],
+    ["Arabic", "العمل الإضافي ", "انتهى"],
+    ["Chinese, with no spaces", "加班工资", "完"],
+  ])("prints 19,800 characters in %s to the last word", (_name, piece, last) => {
+    const answer = `${piece.repeat(Math.ceil(19_800 / piece.length)).slice(0, 19_800 - last.length)}${last}`;
+    const pdf = Buffer.from(renderFormFilingPdf({
+      form: { id: "long", template_version: 1, answers: { description: answer } },
+      template: { label_en: "Service request", field_schema: { steps: [{ title: { en: "Request" }, fields: [{ key: "description", label: { en: "Description" } }] }] } },
+      cosigners: [], attachments: [], approval: { artifactDigest: "artifact" },
+    }, "en")).toString("latin1");
+    const printed = [...pdf.matchAll(/^BT \/F1 10 Tf .*? Td \((.*)\) Tj ET$/gm)].map((match) => match[1]).join("");
+    const read = printed.replace(/\[U\+([0-9A-F]{4,6})\]/g, (_code, hex) => String.fromCodePoint(parseInt(hex, 16)));
+    expect(read.replace(/ /g, "")).toContain(answer.replace(/ /g, ""));
+    expect(pdf).toContain("Characters this copy cannot draw are written as their Unicode code in brackets");
   });
 });

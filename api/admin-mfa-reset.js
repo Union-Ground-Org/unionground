@@ -1,5 +1,5 @@
 import {
-  authenticate,
+  authenticateCaller,
   bearerToken,
   json,
   methodGuard,
@@ -79,8 +79,8 @@ export default async function handler(request, response) {
 
   // Authenticate independently of the authorization RPC. Never trust a decoded
   // claim to grant access; the earlier subject check is only a cheap refusal.
-  let caller;
-  try { caller = await authenticate(supabaseUrl, publishableKey, token); } catch { /* deny */ }
+  const { outcome, user: caller } = await authenticateCaller(supabaseUrl, publishableKey, token);
+  if (outcome === "unavailable") return json(response, 503, { error: "auth-service-unavailable" });
   if (!UUID.test(caller?.id || "")) return json(response, 401, { error: "unauthenticated" });
   if (caller.id.toLowerCase() === userId.toLowerCase()) {
     return json(response, 403, { error: "not-permitted" });
@@ -89,17 +89,31 @@ export default async function handler(request, response) {
   // 1. May this caller do this, to this member? Runs as the caller. The same
   //    transaction records a reset boundary before any factor can disappear,
   //    so already-issued target JWTs stay denied even if provider logout fails.
+  let resetAt;
   try {
     const authorization = await supabaseRpc(supabaseUrl, publishableKey, token, "authorize_mfa_reset", { p_user_id: userId });
-    if (authorization?.authorized !== true) throw new Error("not-authorized");
+    if (authorization?.authorized !== true) throw Object.assign(new Error("not-authorized"), { status: 403 });
     // The database refuses an administrator of equal or lower rank than the
     // target (api/_lib/adminRank.js); without its marker it predates that
     // guard, so nothing is reset.
-    if (!adminRankChecked(authorization)) throw new Error("admin-rank-unchecked");
+    if (!adminRankChecked(authorization)) throw Object.assign(new Error("admin-rank-unchecked"), { status: 403 });
     // Do not replace this with authorization alone: it reconciles recovery
     // locks and closes old sessions and push targets before provider mutation.
-    await supabaseRpc(supabaseUrl, publishableKey, token, "begin_mfa_reset", { p_user_id: userId });
-  } catch {
+    const boundary = await supabaseRpc(supabaseUrl, publishableKey, token, "begin_mfa_reset", { p_user_id: userId });
+    resetAt = boundary?.resetAt;
+  } catch (error) {
+    // Only begin_mfa_reset, after authorization, can return this specific refusal.
+    if (error?.hint === "admin-approval-required") return json(response, 403, { error: "admin-approval-required" });
+    // A timeout, a lost reply or a 5xx carries no verdict, so it is an outage,
+    // not a refusal. No factor was touched, but when begin_mfa_reset's reply is
+    // lost its reset boundary may already be committed, with the member's
+    // sessions closed.
+    // Every refusal these two functions raise is a 42501 or a 22023, which
+    // PostgREST answers as a 4xx, so none of them can arrive here as a 5xx.
+    const status = Number(error?.status);
+    if (!Number.isInteger(status) || status >= 500 || status === 408 || status === 429) {
+      return json(response, 503, { error: "auth-service-unavailable" });
+    }
     // Deliberately flat: an admin-only endpoint should not distinguish "you are
     // not an admin" from "that member does not exist" from "you cannot reset
     // yourself", or it becomes a membership oracle for whoever can reach it.
@@ -113,25 +127,14 @@ export default async function handler(request, response) {
   try {
     factors = await adminListFactors(supabaseUrl, serviceRoleKey, userId);
   } catch {
-    // BUG-UG-MFA-RESET-FOURTH-EXIT-NO-NOTICE-NO-DEBT-20260918: the
-    // member's sessions and push targets are already closed, but no factor
-    // was touched. The pending-notice debt is NOT used here: it drains as
-    // "an administrator removed the authenticator", which is false on this
-    // exit. This notice says what did happen — signed out, reset unfinished,
-    // authenticator still there.
-    let notified = false;
-    try {
-      const notice = await supabaseRpc(supabaseUrl, publishableKey, token, "notify_member_mfa_reset_incomplete", {
-        p_user_id: userId,
-      });
-      notified = notice?.notified === true || notice?.duplicate === true;
-    } catch { /* the response says the member was not told */ }
+    // No factor was touched. The ordinary debt says the authenticator was
+    // removed, so this exit has its own queue and its own truthful notice.
+    const notice = await incompleteNotice(supabaseUrl, publishableKey, token, userId, resetAt);
     json(response, 502, {
       error: "auth-service-unavailable",
       removed: 0,
       staleSessionsBlocked: true,
-      notified,
-      pendingNotice: false,
+      ...notice,
     });
     return;
   }
@@ -298,6 +301,33 @@ async function adminDeleteFactor(supabaseUrl, serviceRoleKey, userId, factorId) 
     signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error("delete-factor-failed");
+}
+
+// Commit the mark first. A timeout after either commit can safely race the
+// next account-notice sweep. Until the database returns the reset instant,
+// preserve the original immediate attempt without promising a retry.
+async function incompleteNotice(url, key, token, userId, resetAt) {
+  let pendingNotice = false;
+  for (const queueOnly of resetAt ? [true, false] : [false]) {
+    try {
+      const notice = await supabaseRpc(url, key, token, "notify_member_mfa_reset_incomplete",
+        { p_user_id: userId }, { resetAt, queueOnly });
+      if (notice?.notified === true || notice?.duplicate === true) {
+        return { notified: true, pendingNotice: false };
+      }
+      // A confirmed settlement supersedes the earlier mark without
+      // claiming delivery. An incomplete reply still preserves the mark.
+      if (notice?.notified === false && notice.duplicate === false && notice.pending === false) {
+        return { notified: false, pendingNotice: false };
+      }
+      pendingNotice ||= notice?.pending === true;
+    } catch {
+      // A missed queue must not prevent delivery; a missed delivery must
+      // not erase a confirmed mark.
+      if (!queueOnly) return { notified: false, pendingNotice };
+    }
+  }
+  return { notified: false, pendingNotice };
 }
 
 // The member's out-of-band notice, made durable.

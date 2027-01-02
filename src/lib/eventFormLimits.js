@@ -3,6 +3,7 @@ import { webNameFrom } from "./webName.js";
 const ID = { min: 3, max: 64 };
 const CODE = { min: 3, max: 12 };
 const TITLE = { min: 3, max: 120 };
+export const EVENT_DRAFT_ACTIVE_LIMIT = 100;
 
 export const EVENT_FORM_LIMITS = {
   id: {
@@ -16,7 +17,7 @@ export const EVENT_FORM_LIMITS = {
     pattern: `SG-[0-9A-Za-z]{${CODE.min},${CODE.max}}`,
     rule: "admin.eventCodeRule",
   },
-  occurrences: { min: 1, max: 12, rule: "admin.eventRepeatRule" },
+  occurrences: { min: 1, max: 52, rule: "admin.eventRepeatRule" },
 };
 
 export const MESSAGE_EVENT_CODE_LIMIT = {

@@ -2,8 +2,7 @@
 // for every desktop rail row: a 24-unit box, 1.75 stroke, round caps and joins,
 // no fill, currentColor. UX-UG-FOLDED-RAIL-AND-COMMAND-PALETTE-ICONS-REPEAT-20261122
 // (#9565): folded, the rail is read by its icons, and six Admin pages drew one
-// people icon. The owner chose option A ("rail icons A", Mon Nov 23, 2026, about
-// 3:06 PM ET): every row its own icon, drawn from the package, with the missing
+// people icon. Every row has its own icon, drawn from the package, with the missing
 // ones drawn into the package first. tests/desktop-rail-distinct-icons.test.jsx
 // renders every role's rail from the navigation definitions and fails when a
 // row has no icon here or two rows that open different pages share one.
@@ -97,36 +96,38 @@ export const RAIL_ICON_FOR = {
   messages: "messages", requests: "cases", hub: "hand", "events-desk": "calendar-check", campaigns: "megaphone",
   coordination: "linked", "member-support": "lifering", analytics: "chart", "organization-map": "map",
   actions: "fist", clauses: "contract", civic: "civic", "qa-queue": "question", integrations: "plug",
-  dues: "receipt", pay: "wallet", automations: "robot", tasks: "tasks",
+  dues: "receipt", pay: "wallet", automations: "robot", tasks: "tasks", "workload-history": "history",
   // steward
   steward: "desk-steward", "steward-caseload": "folder", "steward-requests": "chapters", "steward-appointments": "calendar",
   "steward-forms": "form", "steward-messages": "mail", "steward-checkins": "signin", "steward-broadcasts": "bell",
-  "steward-qa": "bulb", "steward-email-intake": "inbox", "steward-workload": "clock", "steward-casework-hub": "grid",
+  "steward-qa": "bulb", "steward-email-intake": "inbox", "steward-workload": "clock", "steward-workplace-issues": "checklist", "steward-casework-hub": "grid",
   // coordinator
   coordinator: "desk-coordinator", "coordinator-cases": "cases", "coordinator-deadlines": "clock", "coordinator-funnel": "funnel",
-  "coordinator-articles": "poll", "coordinator-appointments": "calendar", "coordinator-settings": "settings",
-  "coordinator-macros": "copy", "coordinator-casework-hub": "grid",
+  "chapter-notices": "bell", "coordinator-articles": "poll", "coordinator-appointments": "calendar", "coordinator-settings": "settings",
+  "coordinator-macros": "copy", "coordinator-casework-hub": "grid", "coordinator-people": "chapters",
   // advisor
   advisor: "desk-advisor", "advisor-workload": "clock", "advisor-turnout": "poll", "advisor-risks": "bell",
-  "advisor-leadership": "chapters", "advisor-appointments": "calendar",
-  // admin: the owner's choice page, except its desk row, Set up your organization (the Member desk row has home) and the shared Dues
+  "advisor-regions": "layers", "advisor-roles": "person-gear", "advisor-invite": "person-plus", "advisor-leadership": "chapters", "advisor-appointments": "calendar",
+  // admin: one icon per page, except its desk row, Set up your organization (the Member desk row has home) and the shared Dues
   admin: "desk-admin", "admin-access": "chapters", "admin-mfa": "signin", "admin-events": "calendar-check",
-  "admin-form-templates": "form", "admin-rewards": "star", "admin-audit": "history", "admin-organization-audit": "poll",
+  "admin-form-templates": "form", "admin-audit": "history", "admin-organization-audit": "poll",
   "admin-job-health": "pulse", "admin-member-directory": "search", "admin-organization": "layers",
   "admin-chapter-handshake": "globe", "admin-handshake-documents": "copy", "admin-chapter-memberships": "memberships",
   "admin-configuration": "settings", "admin-labels": "menu", "admin-failed-logins": "bell", "admin-lifecycle": "replay",
   "admin-invitations": "person-plus", "admin-roster-import": "upload", "admin-signin-recovery": "key",
   "admin-governance": "rights", "admin-compass-governance": "compass-shield", "admin-evidence-operations": "folder",
   "admin-member-operations": "person-gear", "admin-retention-engine": "clock", "admin-leadership-reviews": "open",
-  "admin-reward-economy": "star-lines", "admin-appointments": "calendar", "admin-setup-review": "checklist",
+  "admin-appointments": "calendar", "admin-setup-review": "checklist",
   "admin-catalog-verification": "seal-check", "admin-catalog-vouch": "thumb", "admin-catalog-verifier": "seal-stack",
-  "admin-people-waiting": "person-clock",
+  "admin-people-waiting": "person-clock", "admin-people-lists": "grid", "admin-billing": "card",
+  "member-imports": "inbox", "roster-officer": "mail",
   // vp
   vp: "desk-vp", "vp-trend": "pulse", "vp-attention": "bell", "vp-leadership": "chapters", "vp-priorities": "star",
-  "vp-events": "week", "vp-invitations": "person-plus", "vp-member-directory": "search",
+  "vp-events": "week", "vp-history": "person-clock", "vp-invitations": "person-plus", "vp-member-directory": "search", "vp-handshake-documents": "copy",
+  "vp-other-chapters": "globe", "record-roles": "person-gear", "record-budget": "layers", "vp-notices": "mail",
   // Palette commands without an ordinary rail row.
   "find-steward": "chapters", "support-handoffs": "chev-right",
-  "coordination-mobilize": "compass", "campaigns-polls": "vote",
+  "coordination-mobilize": "compass", "campaigns-polls": "vote", "vp-search-record": "folder", "vp-search-library": "form", "vp-search-pulse": "poll",
   "attention:attention": "search", "attention:actions": "open", "attention:risk": "rights",
 };
 

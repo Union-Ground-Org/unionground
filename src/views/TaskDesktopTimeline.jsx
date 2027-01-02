@@ -4,11 +4,11 @@ import { runBusyWrite } from "../lib/busyWrite.js";
 import { ChevronLeft, ChevronRight, Diamond } from "lucide-react";
 import { localeFor } from "../lib/i18n.js";
 import { taskKey } from "../lib/kanban.js";
+import { useGroupCalendarDay } from "../lib/useGroupCalendarDay.js";
 import {
   addLocalDays,
   classifyDeadline,
   clipTaskDateSpan,
-  localDateKey,
   monthDateWindow,
   parseLocalDateKey,
   shiftTaskDateSpan,
@@ -25,8 +25,8 @@ function formatDay(dateKey, lang) {
     .format(parseLocalDateKey(dateKey));
 }
 
-function formatWeekday(dateKey, lang) {
-  return new Intl.DateTimeFormat(localeFor(lang), { weekday: "short" })
+function formatWeekday(dateKey, lang, weekday = "short") {
+  return new Intl.DateTimeFormat(localeFor(lang), { weekday })
     .format(parseLocalDateKey(dateKey));
 }
 
@@ -39,13 +39,14 @@ function urgencyLabel(urgency, t) {
 }
 
 function emptyCopy(tasks, datedCount, t) {
-  if (tasks.length === 0) return t("tasks.timeline.empty");
+  if (tasks.length === 0) return t("tasks.emptyChapter");
   if (datedCount === 0) return t("tasks.timeline.undated");
   return t("tasks.timeline.outside");
 }
 
 export function TaskDesktopTimeline({
   tasks,
+  emptyNote,
   chapterId,
   t,
   lang,
@@ -53,7 +54,7 @@ export function TaskDesktopTimeline({
   onUpdateTask,
   onCreateDefault,
 }) {
-  const todayKey = localDateKey();
+  const todayKey = useGroupCalendarDay({ chapterId });
   const [anchorKey, setAnchorKey] = useState(todayKey);
   const [pending, setPending] = useState(() => new Set());
   const busyWriteRef = useRef(new Set());
@@ -116,7 +117,8 @@ export function TaskDesktopTimeline({
         </nav>
       </header>
 
-      <div className="kan-timeline__scroll">
+      {/* Scrolls sideways, and a month without tasks holds nothing else to focus. */}
+      <div className="kan-timeline__scroll" role="group" tabIndex={0} aria-label={t("tasks.timeline.title")}>
         <div className="kan-timeline__canvas" style={{ "--timeline-days": monthWindow.dayCount }}>
           <div className="kan-timeline__calendar-head">
             <span>{t("tasks.task")}</span>
@@ -134,7 +136,12 @@ export function TaskDesktopTimeline({
                     data-weekend={String(weekend)}
                     data-today={isToday ? "true" : undefined}
                   >
-                    <small className="task-owned">{formatWeekday(dateKey, lang)}</small>
+                    {/* One letter on screen so the whole month
+                        fits the desk; the short name stays for screen readers. */}
+                    <small className="task-owned">
+                      <span aria-hidden="true">{formatWeekday(dateKey, lang, "narrow")}</span>
+                      <span className="sr-only">{formatWeekday(dateKey, lang)}</span>
+                    </small>
                     <strong className="task-owned">{date.getDate()}</strong>
                   </span>
                 );
@@ -142,12 +149,7 @@ export function TaskDesktopTimeline({
             </div>
           </div>
 
-          {scheduled.length === 0 ? (
-            <div className="kan-timeline__empty">
-              <p>{emptyCopy(tasks, datedCount, t)}</p>
-              <button className="task-owned" type="button" onClick={onCreateDefault}>{t("tasks.new")}</button>
-            </div>
-          ) : (
+          {scheduled.length > 0 && (
             <div className="kan-timeline__rows">
               {scheduled.map(({ task, clipped, urgency }) => {
                 const busy = pending.has(task.id);
@@ -156,12 +158,10 @@ export function TaskDesktopTimeline({
                   clipped.clippedStart ? t("tasks.timeline.continuesBefore") : null,
                   clipped.clippedEnd ? t("tasks.timeline.continuesAfter") : null,
                 ].filter(Boolean);
-                // The bar shows the key (or the title when there is none).
-                const barTask = key ? `${key} ${task.title}` : task.title;
                 const openLabel = clipped.halfDated
-                  ? t("tasks.timeline.openDay", { task: barTask, date: formatDay(clipped.startDate, lang) })
+                  ? t("tasks.timeline.openDay", { task: task.title, date: formatDay(clipped.startDate, lang) })
                   : t("tasks.timeline.openSpan", {
-                    task: barTask,
+                    task: task.title,
                     start: formatDay(clipped.startDate, lang),
                     end: formatDay(clipped.endDate, lang),
                   });
@@ -204,14 +204,17 @@ export function TaskDesktopTimeline({
                       </span>
                     </div>
                     <div className="kan-timeline__track">
-                      {monthWindow.dates.map((dateKey) => {
+                      {/* Each day cell names its own column.
+                          Auto-placed cells skipped the bar's columns, so every cell after the
+                          bar shifted by its length and the row stopped matching the header. */}
+                      {monthWindow.dates.map((dateKey, index) => {
                         const date = parseLocalDateKey(dateKey);
                         const weekend = date.getDay() === 0 || date.getDay() === 6;
-                        return <i key={dateKey} className={weekend ? "kan-timeline__cell--weekend" : ""} aria-hidden="true" />;
+                        return <i key={dateKey} className={weekend ? "kan-timeline__cell--weekend" : ""} style={{ gridColumn: index + 1 }} aria-hidden="true" />;
                       })}
                       <button
                         type="button"
-                        className={`kan-timeline__bar kan-timeline__bar--${task.status}${task.milestone ? " kan-timeline__bar--milestone" : ""}`}
+                        className={`kan-timeline__bar kan-timeline__bar--${task.status}${task.milestone ? " kan-timeline__bar--milestone" : ""}${clipped.clippedStart ? " kan-timeline__bar--from-before" : ""}${clipped.clippedEnd ? " kan-timeline__bar--past-end" : ""}`}
                         style={{ gridColumn: `${clipped.startOffsetDays + 1} / span ${clipped.visibleDayCount}` }}
                         onClick={() => onOpenTask(task)}
                         aria-label={fullBarLabel}
@@ -221,8 +224,12 @@ export function TaskDesktopTimeline({
                         data-half-dated={String(clipped.halfDated)}
                         data-milestone={task.milestone ? "true" : undefined}
                       >
+                        {/* A bar that began before this month, or runs past
+                            it, says so at its edge instead of looking like a short task. */}
+                        {clipped.clippedStart && <ChevronLeft className="kan-timeline__bar-edge" size={14} aria-hidden="true" />}
                         {task.milestone && <Diamond size={14} aria-hidden="true" />}
-                        <span>{key || task.title}</span>
+                        <span>{task.title}</span>
+                        {clipped.clippedEnd && <ChevronRight className="kan-timeline__bar-edge" size={14} aria-hidden="true" />}
                       </button>
                     </div>
                   </article>
@@ -232,6 +239,12 @@ export function TaskDesktopTimeline({
           )}
         </div>
       </div>
+      {scheduled.length === 0 && (
+        <div className="kan-timeline__empty">
+          {emptyNote ?? <p>{emptyCopy(tasks, datedCount, t)}</p>}
+          <button className="task-owned" type="button" onClick={onCreateDefault}>{t("tasks.new")}</button>
+        </div>
+      )}
       <p className="kan-timeline__hint">{t("tasks.timelineHint")}</p>
     </section>
   );

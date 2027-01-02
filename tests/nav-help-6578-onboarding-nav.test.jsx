@@ -121,7 +121,7 @@ describe("one Home in the member rail", () => {
   });
 
   it("keeps the logo named Home on a staff desk, which has no Home link", () => {
-    rail({ active: "committee member", activeHat: "committee member", staffPlanes: [{ key: "committee member", labelKey: "demo.hatSteward", view: "committee member", path: "/m/steward" }] });
+    rail({ active: "steward", activeHat: "steward", staffPlanes: [{ key: "steward", labelKey: "demo.hatSteward", view: "steward", path: "/m/steward" }] });
     const nav = screen.getByRole("navigation", { name: translate("en", "nav.primary") });
     expect(within(nav).getByRole("button", { name: "Home" })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: "Home" })).not.toBeInTheDocument();

@@ -44,7 +44,7 @@ describe("demo Messages", () => {
     await waitFor(() => expect(composer).toHaveValue(""));
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     const layer = dialog.closest(".sg-detail-layer");
-    expect(layer).toHaveAttribute("data-state", "closing");
+    await waitFor(() => expect(layer).toHaveAttribute("data-state", "closing"));
     // The prototype's modal keeps focus inside while its scrim fades.
     expect(layer).not.toHaveAttribute("inert");
     fireEvent.transitionEnd(layer);
@@ -91,7 +91,7 @@ describe("demo Messages", () => {
     };
     render(<MessagesView data={data} onProfile={vi.fn()} onAssistant={vi.fn()} onSendMessage={vi.fn()} onStartConversation={vi.fn()} onReadConversation={vi.fn()} onReadBroadcast={vi.fn()} onOpenTopics={vi.fn()} onOpenCases={vi.fn()} onOpenRights={vi.fn()} />);
     expect(screen.getByText(/2 items/)).toBeInTheDocument();
-    expect(screen.getByText("# Parking changes")).toBeInTheDocument();
+    expect(screen.getByText("Parking changes")).toBeInTheDocument();
     expect(screen.getByText("July committee meeting")).toBeInTheDocument();
     expect(screen.queryByText(/No private threads yet/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("First message to your committee contact")).not.toBeInTheDocument();
@@ -107,7 +107,7 @@ describe("demo Messages", () => {
     expect(screen.getByText(/Send a first message/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "I need help understanding a deadline." } });
     fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
-    await waitFor(() => expect(onStartConversation).toHaveBeenCalledWith("I need help understanding a deadline."));
+    await waitFor(() => expect(onStartConversation).toHaveBeenCalledWith("I need help understanding a deadline.", expect.any(String)));
     fireEvent.click(screen.getByRole("button", { name: "Go to My issues" }));
     expect(onOpenCases).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Request a committee contact" }));

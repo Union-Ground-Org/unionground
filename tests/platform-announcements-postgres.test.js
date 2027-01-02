@@ -69,6 +69,11 @@ describe("private opt-in platform announcements, real PostgreSQL", () => {
     // The first legal release (privacy 1.4.0, OPS-UG-FIRST-LEGAL-RELEASE-FOLDS-SIX-PENDING-DECLARATIONS-20261112)
     // re-pins the validator again; the contract describes that body.
     await db.query(fnBody(loadMigrationSql("20261113125500_"), "private.legal_acceptance_versions"));
+    // The second legal release (privacy 1.5.0, UX-UG-DEVELOPER-TEXT-REMAINING-SCREENS-20261204)
+    // re-pins it once more.
+    await db.query(fnBody(loadMigrationSql("20261206050000_"), "private.legal_acceptance_versions"));
+    // The third legal release (privacy 1.6.0, retention schedule 1.2.0) re-pins it again.
+    await db.query(fnBody(loadMigrationSql("20261210140000_"), "private.legal_acceptance_versions"));
     // The learning period journals the preference writer (20261105182000).
     // Its journal helpers are controlled inputs here: no period runs, so
     // nothing is journalled; the writer itself is the real re-emitted one.
@@ -80,6 +85,21 @@ describe("private opt-in platform announcements, real PostgreSQL", () => {
     const conflicts = loadMigrationSql("20261106220000_");
     for (const name of ["public.save_platform_announcement_draft", "public.review_platform_announcement", "public.publish_platform_announcement",
       "public.withdraw_platform_announcement", "public.set_platform_announcement_follow"]) await db.query(fnBody(conflicts, name));
+    // #12677 re-emits two of them with their table-free refusals ahead of the case-graph gate.
+    const refuseFirst = loadMigrationSql("20261206104020_");
+    for (const name of ["public.platform_announcement_request", "public.set_platform_announcement_follow"]) await db.query(fnBody(refuseFirst, name));
+    // #9520 database step A (20261206104040) gives the database one language
+    // list and re-emits the feed reader to ask it. The registry, its checker and
+    // the reader are the migration's own declarations.
+    const languages = loadMigrationSql("20261206104040_");
+    await db.query(languages.slice(languages.indexOf("create table private.languages ("), languages.indexOf("-- The member profile language references this table")));
+    await db.query(fnBody(languages, "private.is_language"));
+    await db.query(fnBody(languages, "public.list_my_platform_announcements"));
+    // #12895's closing slice (20261206104240) re-emits the dispatcher: its four
+    // read actions take the shared read admission, and every write action keeps
+    // the exclusive gate. The admission stub takes the same shared graph lock.
+    await db.query("create function private.lock_case_graph_read() returns void language sql as $$ select pg_advisory_xact_lock_shared(509,700) $$;");
+    await db.query(fnBody(loadMigrationSql("20261206104240_"), "public.platform_announcement_request"));
   }, 120_000);
   afterAll(async () => { await database?.close(); });
   beforeEach(async () => {
@@ -240,11 +260,20 @@ describe("private opt-in platform announcements, real PostgreSQL", () => {
     } finally { for(const client of clients){await client.query("rollback");await client.end();} }
   });
   it("requires a dedicated publisher grant as well as MFA and platform membership", async () => {
+    const readers = [
+      "select public.get_platform_announcement_publisher_workspace()",
+      "select public.list_platform_follow_status()",
+    ];
     await db.query("update private.platform_announcement_publishers set revoked_at=now()");
     await expect(publish()).rejects.toMatchObject({code:"42501"});
+    const denied = {code:"42501",message:"platform updates unavailable"};
+    for (const sql of readers) await expect(as(publisher,"platform",sql)).rejects.toMatchObject(denied);
     await db.query("update private.platform_announcement_publishers set revoked_at=null");
-    await expect(as(publisher,"platform","select public.get_platform_announcement_publisher_workspace()",[],{mfa:false})).rejects.toMatchObject({code:"42501"});
-    await expect(as(publisher,"a","select public.get_platform_announcement_publisher_workspace()")).rejects.toMatchObject({code:"42501"});
+    for (const sql of readers) {
+      await expect(as(publisher,"platform",sql)).resolves.toHaveLength(1);
+      await expect(as(publisher,"platform",sql,[],{mfa:false})).rejects.toMatchObject(denied);
+      await expect(as(publisher,"a",sql)).rejects.toMatchObject(denied);
+    }
   });
   it("refuses AAL1, missing factors and revoked/expired/banned publisher sessions", async () => {
     for(const options of [{aal:"aal1"},{factor:false}]) await expect(as(publisher,"platform","select public.get_platform_announcement_publisher_workspace()",[],options)).rejects.toMatchObject({code:"42501"});
@@ -378,6 +407,21 @@ describe("private opt-in platform announcements, real PostgreSQL", () => {
     }
     await expect(as(publisher,"platform","select public.dispatch_platform_announcements(1)")).rejects.toMatchObject({code:"42501"});
   });
+  it("takes the shared graph lock for a read action and the exclusive gate for a write action (#12895)", async () => {
+    const graphLocks = async () => (await db.query(`select mode from pg_locks where locktype='advisory' and classid=509 and objid=700
+      and pid=pg_backend_pid() order by mode`)).rows.map(row => row.mode);
+    // The fixture writes take the exclusive gate through their tables' triggers;
+    // commit them so this transaction holds only what the dispatcher takes. The
+    // next test's setup truncates every table again.
+    await db.query("commit; begin;");
+    expect(await graphLocks()).toEqual([]);
+    await as(member,null,`select public.platform_announcement_request($1,'list_my_platform_announcements','{"p_locale":"en"}'::jsonb) result`,[a]);
+    await as(admin,null,"select public.platform_announcement_request($1,'get_platform_announcement_follow_settings','{}'::jsonb) result",[a]);
+    expect(await graphLocks()).toEqual(["ShareLock"]);
+    await as(admin,null,`select public.platform_announcement_request($1,'set_platform_announcement_follow',
+      '{"p_enabled":true,"p_expected_generation":0,"p_consent_version":"platform-updates-v1"}'::jsonb) result`,[a]);
+    expect(await graphLocks()).toContain("ExclusiveLock");
+  });
   it("installs every RLS/MFA/graph/boundary/lifecycle safeguard and maps account deletion", async () => {
     const objects=(await db.query("select relname,relrowsecurity,relforcerowsecurity from pg_class where relnamespace='private'::regnamespace and relname=any($1)",[tables])).rows;
     expect(objects).toHaveLength(7); expect(objects.every(x=>x.relrowsecurity&&x.relforcerowsecurity)).toBe(true);
@@ -393,7 +437,8 @@ describe("private opt-in platform announcements, real PostgreSQL", () => {
   });
   it("matches the captured database contract's live function bodies and ACLs", async () => {
     const contract=JSON.parse(readFileSync(new URL("../scripts/db-contract.json",import.meta.url),"utf8"));
-    const entries=contract.functions.filter(f=>f.sig.includes("platform_announcement")||f.sig.startsWith("public.list_platform_follow_status("));
+    // The dispatcher's run recorder (#12637) is a scheduled-job function, not part of this feature's schema.
+    const entries=contract.functions.filter(f=>(f.sig.includes("platform_announcement")&&!f.sig.startsWith("public.record_platform_announcements_dispatch_run("))||f.sig.startsWith("public.list_platform_follow_status("));
     expect(entries).toHaveLength(16);
     const live=(await db.query(`select n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')' sig,
       md5(pg_get_functiondef(p.oid)) hash,

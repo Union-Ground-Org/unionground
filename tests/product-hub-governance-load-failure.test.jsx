@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.jsx";
 import { createMemberSessionLoader } from "../src/lib/memberSessionLoader.js";
@@ -133,6 +133,28 @@ describe("governance transport deadline", () => {
       expect((await loader.loadRoute("hub")).product.governance).toEqual([harness.request]);
     } finally { loader.dispose(); }
   });
+});
+
+it.each([
+  ["en", "Data rights", ["Access", "Correction", "Export", "Deletion", "Retention question"], ["Submitted", "Reviewing", "Fulfilled", "Denied", "Cancelled"]],
+  ["es", "Derechos sobre los datos", ["Acceso", "Corrección", "Exportación", "Eliminación", "Pregunta de retención"], ["Enviada", "En revisión", "Completada", "Denegada", "Cancelada"]],
+])("labels data request rows in %s", (lang, tab, types, statuses) => {
+  const typeCodes = ["access", "correction", "export", "deletion", "retention_question", "legacy_type"];
+  const statusCodes = ["submitted", "reviewing", "fulfilled", "denied", "cancelled", "legacy_status"];
+  const governance = typeCodes.map((request_type, i) => ({
+    id: `request-${i}`, request_type, status: statusCodes[i],
+    details: `Fixture request ${i}`, response: `Fixture response ${i}`,
+  }));
+  render(<LanguageProvider lang={lang}><ProductHubView
+    data={{ member: { id: "member-1" }, roles: [], product: { governance } }}
+  /></LanguageProvider>);
+  fireEvent.click(screen.getByRole("button", { name: tab }));
+  for (const [i, request] of governance.entries()) {
+    const row = within(screen.getByText(request.details).closest("article"));
+    expect(row.getByText(types[i] ?? request.request_type)).toBeVisible();
+    expect(row.getByText(statuses[i] ?? request.status)).toBeVisible();
+    expect(row.getByText(request.response)).toBeVisible();
+  }
 });
 
 it("announces the failure in Spanish and refuses repeated retry while pending", async () => {

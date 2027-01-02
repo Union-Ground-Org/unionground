@@ -1,0 +1,27 @@
+{
+  "note": "#16067: single-draft lookup and atomic prepared-announcement publish, using the area D announcement draft fixture (@b8359d__draft) and stored chapter-notice operation key.",
+  "functions": {
+    "get_announcement_draft(p_draft_id uuid)": {
+      "reason": "Chapter staff with notice permission read one prepared announcement draft of their own chapter by id; another organization's or chapter's draft is refused identically as draft unavailable.",
+      "arguments": {
+        "p_draft_id": "@b8359d__draft"
+      }
+    },
+    "publish_announcement_draft(p_draft_id uuid, p_title text, p_body text, p_locale text, p_audience_scope text, p_chapter text, p_unit uuid, p_committee uuid, p_group uuid, p_decision_guide jsonb, p_idempotency_key uuid)": {
+      "reason": "Chapter staff with notice permission lock and check one prepared announcement draft of their own chapter under a non-null operation key; because @b8359d__draft has no live member_events row it returns a deterministic event_cancelled draft answer without sending a duplicate broadcast, while another organization's or chapter's draft is refused identically as draft unavailable.",
+      "arguments": {
+        "p_draft_id": "@b8359d__draft",
+        "p_title": "Fictional area D notice",
+        "p_body": "Fictional area D notice body",
+        "p_locale": "en",
+        "p_audience_scope": "chapter",
+        "p_chapter": "$chapterId",
+        "p_unit": null,
+        "p_committee": null,
+        "p_group": null,
+        "p_decision_guide": null,
+        "p_idempotency_key": "b8359d00-0000-4000-8000-000000000241"
+      }
+    }
+  }
+}

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FormsView } from "../src/views/FormsView.jsx";
 import { createMemberSessionLoader } from "../src/lib/memberSessionLoader.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
-import { hydrateSealedFormAnswers, saveFormDraft, SEALED_FORM_TEMPLATE_KEYS } from "../src/lib/memberApi.js";
+import { hydrateSealedFormAnswers, loadStewardDesk, loadStewardForms, openListedFormAnswers, saveFormDraft, SEALED_FORM_TEMPLATE_KEYS } from "../src/lib/memberApi.js";
 import { SEALED_FORM_TEMPLATES } from "../api/_lib/sensitiveContent.js";
 import { endFormDraftSession, memberDraftSaves } from "../src/lib/formDraftSessions.js";
 
@@ -46,7 +46,50 @@ describe("sealed FMLA client transport", () => {
       args: { templateKey: "fmla_self", answers: { reason: "private" }, step: 1, expectedDataVersion: marker.dataVersion } });
   });
 
-  // #6363 round 2: a caller without a draft id prepares the draft first and
+  it.each([
+    [409, "unexpected-conflict"],
+    [503, "sensitive-data-conflict"],
+  ])("keeps an unrelated sealed save refusal generic (%s, %s)", async (status, error) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error }), { status })));
+    await expect(saveFormDraft(session, { templateKey: "fmla_self", answers: {}, step: 0 }))
+      .rejects.toMatchObject({ code: "SENSITIVE_DATA_UNAVAILABLE" });
+  });
+
+  // Ledger 1658: a sealed save's failure keeps the server's cause, so the
+  // editor can tell "try again" (no connection, an outage) from "this will
+  // not work as it is" (signed out, refused, not accepted as sent).
+  it.each([
+    ["signed out (401)", () => new Response(JSON.stringify({ error: "not-authorized" }), { status: 401 }), "SEALED_SAVE_SIGNED_OUT"],
+    ["refused access (403)", () => new Response(JSON.stringify({ error: "not-authorized" }), { status: 403 }), "SEALED_SAVE_REFUSED"],
+    ["refused write (403)", () => new Response(JSON.stringify({ error: "sensitive-data-write-refused" }), { status: 403 }), "SEALED_SAVE_REFUSED"],
+    ["invalid input (400)", () => new Response(JSON.stringify({ error: "invalid-input" }), { status: 400 }), "SEALED_SAVE_INVALID"],
+    ["too large (413, not JSON)", () => new Response("Request Entity Too Large", { status: 413 }), "SEALED_SAVE_INVALID"],
+    ["an outage (503)", () => new Response(JSON.stringify({ error: "sensitive-data-key-or-backfill-unavailable" }), { status: 503 }), "SENSITIVE_DATA_UNAVAILABLE"],
+    ["no connection", () => { throw new TypeError("Failed to fetch"); }, "SENSITIVE_DATA_UNAVAILABLE"],
+    ["an unreadable reply (200)", () => new Response("<html>", { status: 200 }), "SENSITIVE_DATA_UNAVAILABLE"],
+  ])("keeps the cause of a failed sealed save: %s", async (_name, reply, code) => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply()));
+    await expect(saveFormDraft(session, { formId: "open-fmla", templateKey: "fmla_self", answers: {}, step: 0, expectedDataVersion: null }))
+      .rejects.toMatchObject({ code });
+  });
+
+  it("reports a sealed save with no session as signed out before sending anything", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const signedOut = { auth: { getSession: vi.fn(async () => ({ data: { session: null } })) } };
+    const { sensitiveContentRpc } = await import("../src/lib/sensitiveContentApi.js");
+    expect((await sensitiveContentRpc(signedOut, "save_sealed_form_draft", { templateKey: "fmla_self" })).error.code).toBe("SEALED_SAVE_SIGNED_OUT");
+    expect((await sensitiveContentRpc(signedOut, "get_sealed_forms", { formIds: ["open-fmla"] })).error.code).toBe("SENSITIVE_DATA_UNAVAILABLE");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other sensitive read's failures as they were", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "not-authorized" }), { status: 403 })));
+    const { sensitiveContentRpc } = await import("../src/lib/sensitiveContentApi.js");
+    expect((await sensitiveContentRpc(session, "get_sealed_forms", { formIds: ["open-fmla"] })).error.code).toBe("SENSITIVE_DATA_UNAVAILABLE");
+  });
+
+  // #6363: a caller without a draft id prepares the draft first and
   // learns its id before any answers are sent.
   it("prepares an unbound FMLA draft and reports its id before sending answers", async () => {
     const order = [];
@@ -59,7 +102,7 @@ describe("sealed FMLA client transport", () => {
     expect(order).toEqual(["prepare_sealed_form", "bound form-7", "save_sealed_form_draft"]);
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ operation: "prepare_sealed_form", args: { templateKey: "fmla_self" } });
     expect(JSON.parse(fetcher.mock.calls[1][1].body).args).not.toHaveProperty("onFormId");
-    // The save names the prepared draft, so the API can refuse a retarget (#6363 r3s2).
+    // The save names the prepared draft, so the API can refuse a retarget (#6363).
     expect(JSON.parse(fetcher.mock.calls[1][1].body).args.formId).toBe("form-7");
   });
 
@@ -80,7 +123,7 @@ describe("sealed FMLA client transport", () => {
     expect(onFormId).not.toHaveBeenCalled();
   });
 
-  // #6363 round 3 (P0): member A's save is in flight when another tab signs A
+  // #6363: member A's save is in flight when another tab signs A
   // out and member B in. A's answers must never be sent under B's session.
   describe("an account switch during a sealed save", () => {
     const signedIn = (id) => ({ data: { session: { access_token: `token-${id}`, user: { id } } } });
@@ -167,7 +210,7 @@ describe("sealed FMLA client transport", () => {
     expect(shape(seed)).toEqual({ answers: { seedSequence: 2 } });
   });
 
-  // #5827 final (Sol 6.1) P1: the session loader hands loadMemberApp a scoped
+  // #5827: the session loader hands loadMemberApp a scoped
   // client; the sealed transport needs the member's own session token from it,
   // or every sealed form is marked unavailable without a decryption request.
   it("opens a sealed draft through the member session loader's forms route", async () => {
@@ -198,7 +241,7 @@ describe("sealed FMLA client transport", () => {
     expect(fetcher.mock.calls[0][1].headers.Authorization).toBe("Bearer loader-token");
   });
 
-  // #6329 (#6289 round 2 P2): answers.sealed is encryption metadata only on a
+  // #6329 (#6289): answers.sealed is encryption metadata only on a
   // sealed template; an ordinary checkbox named "sealed" is a plain answer.
   it("hydrates an ordinary template whose answers include a field named sealed as plain answers", async () => {
     const fetcher = stubApi(() => []);
@@ -206,6 +249,23 @@ describe("sealed FMLA client transport", () => {
     const shape = await hydrateSealedFormAnswers(session, [grievance]);
     expect(fetcher).not.toHaveBeenCalled();
     expect(shape(grievance)).toEqual({ answers: { sealed: true, summary: "Plain grievance text" } });
+  });
+
+  // #15959: a list of other people's forms is not a look at each of them.
+  it.each(["the inbox", "the whole desk"])("lists encrypted forms closed for %s, and opens the one that is asked for", async (surface) => {
+    const base = { user_id: "member-1", member_name: "Mira", template_version: 1, status: "submitted", submitted_at: "2026-12-22T16:40:00Z" };
+    const listed = [{ ...base, id: "form-1", template_key: "fmla_self", answers: marker }, { ...base, id: "form-2", template_key: "fmla_family", answers: marker },
+      { ...base, id: "form-3", template_key: "fmla_self", answers: { reason: "legacy plaintext" } }, { ...base, id: "form-4", template_key: "grievance", answers: { summary: "Plain" } }];
+    const chain = new Proxy(function query() {}, { get: (_target, name) => (name === "then" ? (resolve) => resolve({ data: [], error: null }) : () => chain) });
+    const client = { ...session, from: () => chain, rpc: vi.fn(async (name) => ({ data: name === "list_steward_forms" ? structuredClone(listed) : [], error: null })) };
+    const fetcher = stubApi(({ args }) => args.formIds.map((id) => ({ id, answers: { reason: `opened ${id}` }, dataVersion: "v2" })));
+    const forms = surface === "the inbox" ? (await loadStewardForms(client)).rows : (await loadStewardDesk(client)).formsInbox;
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(forms.map(({ answers, answersUnread, answersVersion, answersUnavailable }) => ({ answers, answersUnread, answersVersion, answersUnavailable }))).toEqual([
+      { answers: {}, answersUnread: true, answersVersion: marker.dataVersion }, { answers: {}, answersUnread: true, answersVersion: marker.dataVersion },
+      { answers: {}, answersUnavailable: true }, { answers: { summary: "Plain" } }]);
+    expect(await openListedFormAnswers(client, forms[1])).toEqual({ answers: { reason: "opened form-2" }, dataVersion: "v2", sealed: true });
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).args.formIds)).toEqual([["form-2"]]);
   });
 
   it("makes no API call when no row is sealed", async () => {
@@ -217,15 +277,58 @@ describe("sealed FMLA client transport", () => {
 });
 
 describe("sealed FMLA editor guard", () => {
-  function renderDraft(onSaveDraft, answers = { reason: "Original reason", condition_type: "continuous" }) {
+  function renderDraft(onSaveDraft, answers = { reason: "Original reason", condition_type: "continuous" }, lang = "en") {
     return render(
-      <LanguageProvider lang="en">
+      <LanguageProvider lang={lang}>
         <FormsView data={{ member: { id: "fmla-member", initials: "MV" }, forms: [{ id: "open-fmla", templateKey: "fmla_self", status: "draft",
           step: 0, sealed: true, cosigners: [], answers }] }}
           focus={{ templateKey: "fmla_self", formId: "open-fmla" }} onSaveDraft={onSaveDraft} onSubmit={vi.fn()} />
       </LanguageProvider>,
     );
   }
+
+  it.each([
+    ["en", "Close form", "The saved form has changed, so your latest answers were not saved. Your edits are still here."],
+    ["es", "Cerrar formulario", "El formulario guardado cambió, así que tus últimas respuestas no se guardaron. Tus cambios siguen aquí."],
+  ])("explains an exact sealed draft conflict in %s and keeps the edit", async (lang, close, message) => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: "sensitive-data-conflict" }), { status: 409 }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = { ...session, rpc: vi.fn() };
+    renderDraft((fields) => saveFormDraft(client, fields), undefined, lang);
+
+    fireEvent.change(screen.getByDisplayValue("Original reason"), { target: { value: "My edited reason" } });
+    fireEvent.click(screen.getByRole("button", { name: `← ${close}`, exact: true }));
+
+    const alert = await screen.findByText(message);
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(screen.getByDisplayValue("My edited reason")).toBeVisible();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
+      operation: "save_sealed_form_draft", args: { formId: "open-fmla", answers: { reason: "My edited reason" } },
+    });
+    expect(client.rpc).not.toHaveBeenCalled();
+  });
+
+  // Ledger 1658: the editor names the cause of a failed sealed save in both
+  // languages and keeps the edit; an outage keeps the "try again" line.
+  it.each([
+    ["en", "Close form", 401, "not-authorized", "Your latest answers were not saved because you are signed out. Your edits are still here. Sign in again, then save."],
+    ["es", "Cerrar formulario", 401, "not-authorized", "Tus últimas respuestas no se guardaron porque se cerró tu sesión. Tus cambios siguen aquí. Vuelve a iniciar sesión y guarda de nuevo."],
+    ["en", "Close form", 403, "not-authorized", "Your latest answers were not saved because your current sign-in can’t save this form. Your edits are still here. Sign in again; if it still can’t be saved, ask your campaign for help."],
+    ["es", "Cerrar formulario", 403, "sensitive-data-write-refused", "Tus últimas respuestas no se guardaron porque tu sesión actual no puede guardar este formulario. Tus cambios siguen aquí. Vuelve a iniciar sesión; si aún no se puede guardar, pide ayuda a tu campaña."],
+    ["en", "Close form", 400, "invalid-input", "Your latest answers were not saved because they could not be accepted as sent. Your edits are still here. Shorten any very long answer and try again, or ask your campaign for help."],
+    ["es", "Cerrar formulario", 400, "invalid-input", "Tus últimas respuestas no se guardaron porque no se pudieron aceptar tal como se enviaron. Tus cambios siguen aquí. Acorta cualquier respuesta muy larga e inténtalo de nuevo, o pide ayuda a tu campaña."],
+    ["en", "Close form", 503, "sensitive-data-key-or-backfill-unavailable", "Your latest answers could not be saved. Keep this form open and try closing it again to save your changes."],
+  ])("names the cause of a failed sealed save in %s (%s %s) and keeps the edit", async (lang, close, status, error, message) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error }), { status })));
+    const client = { ...session, rpc: vi.fn() };
+    renderDraft((fields) => saveFormDraft(client, fields), undefined, lang);
+    fireEvent.change(screen.getByDisplayValue("Original reason"), { target: { value: "My edited reason" } });
+    fireEvent.click(screen.getByRole("button", { name: `← ${close}`, exact: true }));
+    const alert = await screen.findByText(message);
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(screen.getByDisplayValue("My edited reason")).toBeVisible();
+  });
 
   it("serializes overlapping FMLA autosaves and flushes the latest edit on Close after Next clears the timer", async () => {
     vi.useFakeTimers();
@@ -339,7 +442,7 @@ describe("sealed FMLA editor guard", () => {
     expect(writes).toEqual(["B", "C"]);
   });
 
-  // #5827 final (Sol 6.1) P2: StrictMode replays the unmount cleanup once on
+  // #5827: StrictMode replays the unmount cleanup once on
   // mount; the debounce guard must be reset by the effect setup or no
   // autosave ever fires in development.
   it("still autosaves after a debounce under StrictMode's effect replay", async () => {
@@ -394,7 +497,7 @@ describe("sealed FMLA editor guard", () => {
     expect(JSON.parse(fetcher.mock.calls[1][1].body).args.answers.reason).toBe("Retained edit");
   });
 
-  // #5827 round 7 (Sol 6.1) r7s2: a remounted editor shows answers transferred
+  // #5827: a remounted editor shows answers transferred
   // from the shared queue; when their save fails with 503, Close must retry
   // them rather than close over the persisted older answers.
   it("keeps transferred answers after a 503 and retries them when the reopened editor closes", async () => {
@@ -429,8 +532,8 @@ describe("sealed FMLA editor guard", () => {
     expect(sent).toEqual(["Autosave A", "Transferred B", "Transferred B", "Transferred B"]);
   });
 
-  // BUG-UG-FORM-DRAFT-SNAPSHOT-SESSION-SCOPE-20261027 (#6205, #5827
-  // round 8 r8s1): a rejected snapshot belongs to one authentication session
+  // BUG-UG-FORM-DRAFT-SNAPSHOT-SESSION-SCOPE-20261027 (#6205, #5827):
+  // a rejected snapshot belongs to one authentication session
   // and never overrides answers the server got from elsewhere.
   function rejectingTransport(rejections) {
     const sent = [];
@@ -488,7 +591,7 @@ describe("sealed FMLA editor guard", () => {
     expect(sent).not.toContain("Original reason");
   });
 
-  // #5827 round 9 (Sol 6.1) r9s1: the fresh-load reconciliation also covers a
+  // #5827: the fresh-load reconciliation also covers a
   // snapshot whose retry is still pending, and a failed retry never replays it.
   it("keeps newer server answers when a reopened editor loads them while the rejected snapshot's retry is pending", async () => {
     let failRetry;
@@ -540,7 +643,7 @@ describe("sealed FMLA editor guard", () => {
   });
 
   // SEC-UG-FORM-DRAFT-BASELINE-LIFECYCLE-AND-HYDRATION-VERSION-20261027
-  // (#6281, #5827 round 11): the lane's baseline follows the server's
+  // (#6281, #5827): the lane's baseline follows the server's
   // answers/version pair across submissions, lost save responses and
   // hydration. The fake below keeps the locked compare's contract: one open
   // draft per template, a save naming any other version is refused with 409,
@@ -563,7 +666,7 @@ describe("sealed FMLA editor guard", () => {
         // prepare_sealed_form: an unbound lane learns the draft's id before its answers are sent.
         let named = draft.formId;
         if (!named && draft.onFormId) { named = prepare().id; draft.onFormId(named); await server.afterPrepare?.(named); }
-        // save_sealed_form_draft prepares again and refuses a save naming any other draft (#6363 r3s2).
+        // save_sealed_form_draft prepares again and refuses a save naming any other draft (#6363).
         const form = prepare();
         sent.push({ reason: draft.answers.reason, expected: draft.expectedDataVersion });
         server.named.push(named ?? null);
@@ -606,7 +709,7 @@ describe("sealed FMLA editor guard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(server.forms[0]?.dataVersion).toBe("v1"));
     signForm();
-    const submit = await screen.findByRole("button", { name: "Submit for committee review" });
+    const submit = await screen.findByRole("button", { name: "Submit for committee member review" });
     await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
     await waitFor(() => expect(server.forms[0].status).toBe("submitted"));
@@ -664,7 +767,7 @@ describe("sealed FMLA editor guard", () => {
     expect(server.sent.at(-1)).toEqual({ reason: "Edited C", expected: "v1" });
   });
 
-  it("withdraws rejected B when another device restores historical A at a new version (r1s1)", async () => {
+  it("withdraws rejected B when another device restores historical A at a new version", async () => {
     const server = sealedServer({ id: "open-fmla", answers: { reason: "Original A" }, dataVersion: "v0" });
     const first = renderSealed(server, { ...server.current() });
     server.writeElsewhere({ reason: "Elsewhere C" });
@@ -682,7 +785,7 @@ describe("sealed FMLA editor guard", () => {
     expect(server.sent).toHaveLength(2); // an untouched reopen never replays rejected B
   });
 
-  it("initializes from the confirmed answers/version pair when a projection lags (r1s2)", async () => {
+  it("initializes from the confirmed answers/version pair when a projection lags", async () => {
     const server = sealedServer({ id: "open-fmla", answers: { reason: "Original A", start_date: "2026-11-01" }, dataVersion: "v0" });
     const stale = structuredClone(server.current());
     const template = { ...reasonTemplate, steps: [{ ...reasonTemplate.steps[0], fields: [
@@ -702,7 +805,7 @@ describe("sealed FMLA editor guard", () => {
     expect(server.sent.at(-1).expected).toBe("v1");
   });
 
-  it("fences an old acknowledgement after a newer load reconciles the lane (r1s3)", async () => {
+  it("fences an old acknowledgement after a newer load reconciles the lane", async () => {
     const server = sealedServer({ id: "open-fmla", answers: { reason: "Original A" }, dataVersion: "v0" });
     let release;
     const reply = new Promise((resolve) => { release = resolve; });
@@ -744,7 +847,7 @@ describe("sealed FMLA editor guard", () => {
   });
 
   // SEC-UG-FORM-DRAFT-LANE-RETIRE-ELSEWHERE-AND-LEGACY-SEALED-SAVE-20261028
-  // (#6329, #6289 round 2 P1): the lane belongs to one form, and a projection
+  // (#6329, #6289): the lane belongs to one form, and a projection
   // showing that form submitted elsewhere starts it again.
   function renderProjection(server, focus) {
     const forms = server.forms.map((form) => ({ templateKey: "fmla_self", templateVersion: 1, step: 0, sealed: true, cosigners: [], ...form }));
@@ -784,7 +887,7 @@ describe("sealed FMLA editor guard", () => {
     expect(server.forms[0]).toMatchObject({ status: "submitted", answers: { reason: "First leave" } });
   });
 
-  // #6363 round 1: a lost first-save reply leaves the lane without a form id;
+  // #6363: a lost first-save reply leaves the lane without a form id;
   // the closed form's answers still identify it, so they never resume into a
   // new draft.
   it("does not resume a submitted form's answers into a new draft when the first save reply was lost", async () => {
@@ -807,7 +910,7 @@ describe("sealed FMLA editor guard", () => {
     expect(server.sent.map((entry) => entry.reason)).not.toContain(undefined);
   });
 
-  // #6363 round 2: the other device edits B to C before submitting, so the
+  // #6363: the other device edits B to C before submitting, so the
   // answers no longer match; the lane still retires because it learned the
   // form's id before the lost save was sent.
   it("retires a lost-reply lane by form identity after the other device edits and submits", async () => {

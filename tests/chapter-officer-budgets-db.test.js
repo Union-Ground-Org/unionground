@@ -107,7 +107,7 @@ live("officer budgets on a disposable database", () => {
              'public.get_chapter_budget_access(uuid,text,integer)'::regprocedure,
              'public.set_chapter_budget_office(uuid,text,uuid,text)'::regprocedure,
              'public.list_chapter_budgets(uuid,text,integer)'::regprocedure,
-             'public.save_chapter_budget(uuid,text,uuid,integer,text,date,date,text,jsonb)'::regprocedure,
+             'public.save_chapter_budget(uuid,text,uuid,integer,text,date,date,text,jsonb,text)'::regprocedure,
              'private.account_lifecycle_export_member_chapter_memberships(uuid)'::regprocedure]) order by signature`,
           `select tgenabled, pg_catalog.pg_get_triggerdef(oid) as definition from pg_catalog.pg_trigger
            where tgrelid = 'public.member_chapter_memberships'::regclass and tgname = 'b15_clear_budget_office'`,
@@ -168,7 +168,7 @@ live("officer budgets on a disposable database", () => {
       expect(await one("select private.has_second_factor($1) v", [people.memberNoFactor.id])).toBe(false);
       await as("memberNoFactor", "aal1");
       expect(await one("select public.get_chapter_budget_access($1,$2,0) v", [org,chapter]))
-        .toEqual({canRead:false,canAssign:false,members:[]});
+        .toEqual({canRead:false,canWrite:false,canAssign:false,members:[]});
       expect((await refused("select public.list_chapter_budgets($1,$2,0)", [org,chapter])).code).toBe("42501");
       expect((await refused("select public.save_chapter_budget($1,$2,null,0,'Private','2026-10-01','2026-10-31','', '[]')", [org,chapter])).code).toBe("42501");
       expect((await refused("select public.set_chapter_budget_office($1,$2,$3,'treasurer')", [org,chapter,people.memberNoFactor.id])).code).toBe("42501");
@@ -190,7 +190,7 @@ live("officer budgets on a disposable database", () => {
       await db.query("create or replace function private.member_pin_session_restricted() returns boolean language sql stable security definer set search_path='' as 'select true'");
       await as("member");
       expect(await one("select public.get_chapter_budget_access($1,$2,0) v", [org,chapter]))
-        .toEqual({canRead:false,canAssign:false,members:[]});
+        .toEqual({canRead:false,canWrite:false,canAssign:false,members:[]});
       for (const name of ["member", "president", "admin", "officer"]) {
         await as(name);
         if (name !== "member") expect((await refused("select public.get_chapter_budget_access($1,$2,0)", [org,chapter])).message).toBe("step-up required");
@@ -202,14 +202,14 @@ live("officer budgets on a disposable database", () => {
   });
   it("refuses Treasurer and Secretary display titles without an explicit budget office", async () => {
     await fixture(async ({db,as,owner,org,chapter,people,one,refused,save}) => {
-      await as("president"); const existing = await save();
+      await as("admin"); const existing = await save();
       for (const [name,title] of [["titleTreasurer","Treasurer"],["titleSecretary","Secretary"]]) {
         await owner();
         expect((await db.query("select display_title, budget_office from public.member_chapter_memberships where user_id=$1 and chapter_id=$2", [people[name].id,chapter])).rows)
           .toEqual([{display_title:title,budget_office:null}]);
         await as(name);
         expect(await one("select public.get_chapter_budget_access($1,$2,0) v", [org,chapter]))
-          .toEqual({canRead:false,canAssign:false,members:[]});
+          .toEqual({canRead:false,canWrite:false,canAssign:false,members:[]});
         expect((await refused("select public.list_chapter_budgets($1,$2,0)", [org,chapter])).code).toBe("42501");
         const write = "select public.save_chapter_budget($1,$2,$3,$4,'Title-only budget','2026-10-01','2026-10-31','', $5::jsonb)";
         for (const [id,revision] of [[null,0],[existing.id,existing.revision]]) {
@@ -221,18 +221,85 @@ live("officer budgets on a disposable database", () => {
     });
   });
 
-  it("lets each explicitly assigned office and this chapter's President read and write", async () => {
-    await fixture(async ({as,assign,list,save}) => {
-      await as("president"); const first=await save(); expect(first.revision).toBe(1);
+  // #11327: a budget names the currency its amounts were typed in, and takes
+  // that currency's own smallest unit (whole yen).
+  it("refuses a budget in another currency than the organization's, and fractions of a yen", async () => {
+    await fixture(async ({db,as,owner,one,refused,org,chapter,people}) => {
+      await owner();
+      await db.query("insert into public.organization_setting_values(organization_id,setting_key,value,updated_by) values ($1,'limits.money.currency','\"JPY\"',$2)", [org, people.admin.id]);
+      await as("admin");
+      const write = "select public.save_chapter_budget($1,$2,null,0,'Yen budget','2026-10-01','2026-10-31','',$3::jsonb,$4) v";
+      const items = (planned) => JSON.stringify([{name:"Meeting room",planned,actual:0}]);
+      expect((await refused(write, [org,chapter,items(13),null])).message).toBe("money currency mismatch");
+      expect((await refused(write, [org,chapter,items(13),"USD"])).message).toBe("money currency mismatch");
+      expect((await refused(write, [org,chapter,items(12.5),"JPY"])).message).toBe("invalid budget amount");
+      expect((await one(write, [org,chapter,items(13),"JPY"])).items[0].planned).toBe(13);
+    });
+  });
+
+  // #14851: the right to write decides, not the role. Each person is
+  // asked on their own: what the website is told, and what a save does.
+  const REFUSED = "budget writes belong to an Admin or the Treasurer";
+  it("lets an Admin and the Treasurer save, and keeps everyone else to reading", async () => {
+    await fixture(async ({db,as,owner,assign,list,save,refused,one,org,chapter,people}) => {
+      const access = () => one("select public.get_chapter_budget_access($1,$2,0) v",[org,chapter]);
+      const grant = async (name,role) => { await owner();
+        await db.query("insert into public.member_roles(user_id,role,chapter_id) values ($1,$2,$3)", [people[name].id,role,chapter]);
+        await db.query("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,$2,$3)", [people[name].id,role,chapter]); };
+      const revoke = async (name,role) => { await owner();
+        await db.query("delete from public.member_role_chapters where user_id=$1 and role=$2 and chapter_id=$3", [people[name].id,role,chapter]);
+        await db.query("delete from public.member_roles where user_id=$1 and role=$2", [people[name].id,role]); };
+      const duty = async (enabled) => { await owner();
+        await db.query(`insert into private.chapter_role_settings(chapter_id,role,capability,enabled) values ($1,'treasurer','finance_records',$2)
+          on conflict (chapter_id,role,capability) do update set enabled=excluded.enabled`, [chapter,enabled]); };
+      await as("admin"); const kept = await save();
+      const rewrite = "select public.save_chapter_budget($1,$2,$3,$4,'Rewritten','2026-10-01','2026-10-31','changed',$5::jsonb)";
+      const reads = async (name,legacyRead=true) => {
+        await as(name);
+        expect(await access(), name).toMatchObject({canRead:true,canWrite:false,legacyRead});
+        for (const [id,revision] of [[null,0],[kept.id,kept.revision]]) {
+          expect(await refused(rewrite,[org,chapter,id,revision,JSON.stringify(kept.items)]), name).toMatchObject({code:"42501",message:REFUSED});
+        }
+        expect(await list(), name).toEqual([kept]); // nothing added, nothing changed
+      };
+      const saves = async (name,legacyRead) => {
+        await as(name);
+        expect(await access(), name).toMatchObject({canRead:true,canWrite:true,legacyRead});
+        await db.query("savepoint allowed");
+        expect((await save()).items[0].planned, name).toBe(125.25);
+        await db.query("rollback to savepoint allowed");
+      };
+      await saves("admin",false);
+      await reads("president");
       for (const office of ["treasurer","secretary_treasurer","secretary"]) {
-        await as("admin"); await assign(office); await as("officer");
-        expect((await list()).some((row) => row.id === first.id)).toBe(true); const saved=await save(); expect(saved.items[0].planned).toBe(125.25);
+        await as("admin"); await assign(office); await reads("officer");
       }
+      await as("admin"); await assign(null);
+      // The Treasurer role alone, with no budget office beside it.
+      await grant("officer","treasurer"); await saves("officer",false);
+      await duty(false); await as("officer");
+      expect(await access()).toMatchObject({canRead:false,canWrite:false});
+      expect((await refused(rewrite,[org,chapter,null,0,JSON.stringify(kept.items)])).code).toBe("42501");
+      // With an office the same Treasurer reads on while the duty is off.
+      await as("admin"); await assign("treasurer"); await reads("officer");
+      // Two roles: a President who is also Treasurer follows that duty.
+      await grant("president","treasurer"); await reads("president");
+      await duty(true); await saves("president",true); await revoke("president","treasurer");
+      await grant("president","admin"); await saves("president",true); await revoke("president","admin");
+      await reads("president");
+      // An organization Admin without a chapter role.
+      await owner(); await db.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values ($1,$2,'admin',$2)", [org,people.titleSecretary.id]);
+      await saves("titleSecretary",false);
+      // Who acts as President reads like one, and saves no more than one.
+      await db.query("reset role");
+      await db.query(`insert into private.acting_officer_terms(organization_id,chapter_id,role,officer_id,user_id,zone,starts_on,through_on,starts_at,ends_at,named_by)
+        values ($1,$2,'vp',$3,$4,'UTC',current_date-1,current_date+1,now()-interval '1 day',now()+interval '1 day',$3)`, [org,chapter,people.president.id,people.member.id]);
+      await reads("member");
     });
   });
   it("refuses ordinary members and direct table access while retaining Admin oversight", async () => {
     await fixture(async ({as,one,org,chapter,people,refused,save}) => {
-      await as("president"); await save();
+      await as("admin"); await save();
       for (const role of ["member"]) {
         await as(role); expect((await refused("select public.list_chapter_budgets($1,$2,0)",[org,chapter])).code).toBe("42501");
         expect((await refused("select public.save_chapter_budget($1,$2,null,0,'Private','2026-10-01','2026-10-31','', '[]')",[org,chapter])).code).toBe("42501");
@@ -244,12 +311,12 @@ live("officer budgets on a disposable database", () => {
       expect((await refused("select * from private.chapter_budgets")).code).toBe("42501");
       await as("member"); expect((await refused("update public.member_chapter_memberships set budget_office='treasurer' where user_id=$1",[people.member.id])).code).toBe("42501");
       const access=await one("select public.get_chapter_budget_access($1,$2,0) v",[org,chapter]);
-      expect(access).toEqual({canRead:false,canAssign:false,members:[]});
+      expect(access).toEqual({canRead:false,canWrite:false,canAssign:false,members:[]});
     });
   });
   it("binds reads and writes to the exact chapter and organization, excluding organization-wide role grants", async () => {
     await fixture(async ({db,as,owner,org,otherOrg,chapter,sibling,foreign,people,refused,save,list}) => {
-      await as("president"); const budget=await save();
+      await as("admin"); const budget=await save();
       expect((await refused("select public.list_chapter_budgets($1,$2,0)",[otherOrg,foreign])).code).toBe("42501");
       expect((await refused("select public.set_chapter_budget_office($1,$2,$3,'treasurer')",[org,sibling,people.officer.id])).code).toBe("42501");
       await owner(); await db.query("update public.member_profiles set chapter_id=$2 where id=$1",[people.president.id,sibling]);
@@ -259,14 +326,14 @@ live("officer budgets on a disposable database", () => {
       await as("president"); expect((await list())[0].id).toBe(budget.id);
       await owner(); const foreignBudget=randomUUID();
       await db.query("insert into private.chapter_budgets(id,organization_id,chapter_id,title,period_start,period_end,items) values ($1,$2,$3,'Foreign financial contents','2026-10-01','2026-10-31',$4::jsonb)",[foreignBudget,otherOrg,foreign,JSON.stringify(budget.items)]);
-      await as("president");
+      await as("admin");
       expect((await refused("select public.save_chapter_budget($1,$2,$3,1,'Wrong budget','2026-10-01','2026-10-31','', $4::jsonb)",[org,chapter,foreignBudget,JSON.stringify(budget.items)])).code).toBe("PT409");
       expect((await refused("select public.save_chapter_budget($1,$2,$3,1,'Cross scope','2026-10-01','2026-10-31','', $4::jsonb)",[otherOrg,foreign,budget.id,JSON.stringify([{name:'Rent',planned:1,actual:1}])])).code).toBe("42501");
     });
   });
   it("refuses revoked offices, ended memberships, aal1 and PIN-restricted sessions", async () => {
     await fixture(async ({db,as,owner,org,chapter,people,refused,assign,save}) => {
-      await as("admin"); await assign("treasurer"); await as("officer"); await save();
+      await as("admin"); await assign("treasurer"); await save(); await as("officer");
       await as("officer","aal1"); expect((await refused("select public.list_chapter_budgets($1,$2,0)",[org,chapter])).code).toBe("42501");
       await as("admin"); await assign(null); await as("officer");
       expect((await refused("select public.list_chapter_budgets($1,$2,0)",[org,chapter])).code).toBe("42501");
@@ -284,7 +351,7 @@ live("officer budgets on a disposable database", () => {
   });
   it("rejects stale writes and malformed amounts without changing the document or leaking financial audit data", async () => {
     await fixture(async ({as,save,org,chapter,one,refused}) => {
-      await as("president"); const budget=await save(); await save(budget.id,1);
+      await as("admin"); const budget=await save(); await save(budget.id,1);
       const write="select public.save_chapter_budget($1,$2,$3,$4,'Test','2026-10-01','2026-10-31','', $5::jsonb)";
       expect((await refused(write,[org,chapter,budget.id,1,JSON.stringify(budget.items)])).code).toBe("PT409");
       for (const items of [[],[{name:"Bad",planned:1.001,actual:1}],[{name:"Bad",planned:"1",actual:1}],[{name:"Bad",planned:1,actual:1,extra:"private"}]]) {
@@ -295,7 +362,7 @@ live("officer budgets on a disposable database", () => {
   });
   it("caps lists at twenty plus a sentinel and pins RLS and content-free audit rows on the installed schema", async () => {
     await fixture(async ({db,as,owner,org,chapter,one,save}) => {
-      await as("president"); for (let i=0;i<22;i+=1) await save();
+      await as("admin"); for (let i=0;i<22;i+=1) await save();
       expect((await one("select public.list_chapter_budgets($1,$2,0) v",[org,chapter])).length).toBe(21);
       expect((await one("select public.list_chapter_budgets($1,$2,1) v",[org,chapter])).length).toBe(2);
       await owner();

@@ -1,0 +1,8 @@
+/* Who may post in a channel, on its card in the Engagement studio. */
+.channel-rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.channel-rule__label { font-weight: 700; font-size: 13px; color: var(--ink); }
+.channel-rule__choice { width: 100%; max-width: 420px; min-height: 48px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--input); color: var(--ink); font: inherit; font-size: 15px; }
+.channel-rule__line { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.channel-rule__buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.channel-rule__buttons .sg-button { padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
+.channel-rule p.channel-rule__failure { margin: 0; color: var(--destructive); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }

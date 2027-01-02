@@ -3,6 +3,7 @@ import { productionBackendFromEnv, sampleBackendFromEnv } from "./backend.js";
 import { requestHostname } from "./http.js";
 import { TRUSTED_BACKEND_PORTALS } from "../../src/lib/trustedBackends.js";
 import { pinnedSampleSupabaseOrigin } from "../../src/lib/sampleBackend.js";
+import { RUNTIME_CONFIG_NAME } from "../../src/lib/runtimeConfigName.js";
 import { isServerOnlySupabaseKey } from "../../src/lib/providerContract.js";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -97,8 +98,8 @@ export function runtimeConfigForRequest(request, env = process.env) {
   };
 }
 
-// OPS-UG-POSTHOG-FLAGS-EXPERIMENTS-SURVEYS-HEATMAPS-20261027 (#6248),
-// MAIN 121 ruling: public-page heatmaps stay off until the owner sets this
+// OPS-UG-POSTHOG-FLAGS-EXPERIMENTS-SURVEYS-HEATMAPS-20261027, #6248:
+// public-page heatmaps stay off until the owner sets this
 // server switch, after the privacy text that describes them is published.
 // Anything but the exact value "on" is off.
 export function publicHeatmapsSwitchOn(env = process.env) {
@@ -110,5 +111,5 @@ export function serializeRuntimeConfig(config) {
     .replaceAll("<", "\\u003c")
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029");
-  return `globalThis.__UNIONGROUND_RUNTIME_CONFIG__=Object.freeze(${json});\n`;
+  return `globalThis.${RUNTIME_CONFIG_NAME}=Object.freeze(${json});\n`;
 }

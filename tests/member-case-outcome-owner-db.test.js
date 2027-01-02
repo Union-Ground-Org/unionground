@@ -22,6 +22,9 @@ const squash = (text) => text.replace(/\s+/g, " ").trim();
 const flat = squash(sql);
 const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
 
+// The body without the notice it sent before #16618.
+const withoutNotice = (body) => body.replace(/ if c\.status is distinct from 'resolved' or prior\.case_id is null or prior\.outcome is distinct from saved\.outcome or prior\.summary is distinct from saved\.summary then perform private\.notify_member\(c\.user_id, 'case\.resolved', '\{\}'::jsonb, 'cases'\); end if;/, "");
+
 describe("member case outcome owner read and resolution notice migration", () => {
   it("merges an owner branch, bound to both the row and the parent case owner, into the one permissive SELECT policy", () => {
     expect(flat).toContain("if observed is distinct from array['member_case_outcomes_select_coordinator'] then");
@@ -49,22 +52,25 @@ describe("member case outcome owner read and resolution notice migration", () =>
     // The notice is sent after every write the action makes, and the rest of
     // the reviewed 20261104123000 body is unchanged.
     expect(body.indexOf("'case.resolved'")).toBeGreaterThan(body.indexOf("'outcome_recorded'"));
-    expect(squash(latestFnBody("public.coordinator_record_case_outcome"))).toBe(body);
+    // #16618: closing the case now tells the Steward too, through one writer; the rest of the body is the same.
+    const now = squash(latestFnBody("public.coordinator_record_case_outcome"));
+    const telling = now.match(/ if c\.status is distinct from 'resolved' then told := .*? end if;/)[0];
+    expect(telling).toContain("elsif prior.case_id is null or prior.outcome is distinct from saved.outcome or prior.summary is distinct from saved.summary then");
+    expect(now.replace(telling, "").replace("told jsonb := '[]'::jsonb; ", "").replace(",'told',told)", ")")).toBe(withoutNotice(body));
     const previous = squash(stripComments(fnBody(loadMigrationSql("20261104123000_learning_period_case_workflow"), "public.coordinator_record_case_outcome")));
-    const withoutNotice = body.replace(/ if c\.status is distinct from 'resolved' or prior\.case_id is null or prior\.outcome is distinct from saved\.outcome or prior\.summary is distinct from saved\.summary then perform private\.notify_member\(c\.user_id, 'case\.resolved', '\{\}'::jsonb, 'cases'\); end if;/, "");
-    expect(withoutNotice).toBe(previous);
+    expect(withoutNotice(body)).toBe(previous);
   });
 
   it("pins the owner policy and the notice in the database contract", () => {
     const permissive = contract.policies.filter((row) => row.table === "member_case_outcomes" && row.permissive !== false);
     expect(permissive.map((row) => row.name)).toEqual(["member_case_outcomes_select"]);
     expect(permissive[0]).toMatchObject({ cmd: "r", roles: "authenticated" });
+    // #15854: the second reader is the coordinator of the case, not whoever may see the member.
     expect(squash(permissive[0].qual)).toBe(squash(
-      "(((user_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE ((c.id = member_case_outcomes.case_id) AND (c.user_id = ( SELECT auth.uid() AS uid)))))) OR (staff_can_see_user(user_id, 'coordinator'::text) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE (c.id = member_case_outcomes.case_id)))))",
+      "(((user_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE ((c.id = member_case_outcomes.case_id) AND (c.user_id = ( SELECT auth.uid() AS uid)))))) OR (private.coordinator_covers_case_id(case_id) AND (EXISTS ( SELECT 1 FROM member_cases c WHERE (c.id = member_case_outcomes.case_id)))))",
     ));
     const writer = contract.functions.find((row) => row.sig === "public.coordinator_record_case_outcome(p_case_id uuid, p_outcome text, p_summary text)");
-    expect(writer.bodyContains).toContain("private.notify_member(c.user_id, 'case.resolved', '{}'::jsonb, 'cases')");
-    expect(writer.bodyContains).toContain("if c.status is distinct from 'resolved' or prior.case_id is null");
+    expect(writer.bodyContains).toContain("if c.status is distinct from 'resolved' then\n    told := private.tell_case_status_change(");
   });
 });
 
@@ -93,7 +99,7 @@ live("a case owner reads their recorded outcome and hears once that the case was
   const notices = async () => {
     await client.query("reset role");
     return (await client.query(
-      "select title, body, kind, copy_key from public.member_notifications where user_id = $1 and copy_key = 'case.resolved' order by created_at, id",
+      "select title, body, kind, copy_key from public.member_notifications where user_id = $1 and copy_key in ('case.resolved', 'case.member.outcome') order by created_at, id",
       [id.owner],
     )).rows;
   };
@@ -171,7 +177,7 @@ live("a case owner reads their recorded outcome and hears once that the case was
 
   it("sends the owner one resolution notice with no case content, and another only when the outcome changes", async () => {
     const first = await notices();
-    expect(first).toEqual([{ title: "Your case was resolved", body: "Open Cases to see how it ended.", kind: "cases", copy_key: "case.resolved" }]);
+    expect(first).toEqual([{ title: "Your issue was resolved", body: "Open Issues to see how it ended.", kind: "cases", copy_key: "case.resolved" }]);
     for (const text of [reference, "settled", "Back pay"]) {
       expect(`${first[0].title} ${first[0].body}`).not.toContain(text);
     }
@@ -179,7 +185,7 @@ live("a case owner reads their recorded outcome and hears once that the case was
     expect(await notices()).toHaveLength(1);
     await record("settled", "Back pay restored for the missed shifts, with interest.");
     expect(await notices()).toHaveLength(2);
-    // Gate r1s1/r2s1: the owner reopens the case (the outcome row stays),
+    // The owner reopens the case (the outcome row stays),
     // and the identical outcome resolves it again, which is a new resolution.
     await act(id.owner, id.ownerSession);
     await client.query("select public.update_my_member_case($1, 'active', null)", [id.case]);
@@ -195,7 +201,9 @@ live("a case owner reads their recorded outcome and hears once that the case was
     // one is found by content rather than by position.
     const all = await notices();
     expect(all).toHaveLength(4);
-    expect(all).toContainEqual({ title: "Tu caso se resolvió", body: "Abre Casos para ver cómo terminó.", kind: "cases", copy_key: "case.resolved" });
+    // #16618: the case was closed already, so this is news about its outcome and not a second closing.
+    expect(all).toContainEqual({ title: "Hay novedades sobre cómo terminó tu asunto", body: "Abre Mis asuntos para leerlas.", kind: "cases", copy_key: "case.member.outcome" });
+    expect(all.map((notice) => notice.copy_key).sort()).toEqual(["case.member.outcome", "case.member.outcome", "case.resolved", "case.resolved"]);
     // The coordinator's own notices are untouched.
     expect((await client.query("select count(*)::int as n from public.member_notifications where user_id = $1 and copy_key = 'case.resolved'", [id.coordinator])).rows[0].n).toBe(0);
   });

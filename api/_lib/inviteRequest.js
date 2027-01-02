@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { brandText } from "./brand.js";
 import { waitUntil } from "@vercel/functions";
+import { languageNameInEnglish, languageOrDefault } from "./languageCopy.js";
 
 // Request an invite: accounts are invitation-only (the "Invitation-only
 // accounts contract"), so a person without an invitation asks the Union Ground
-// team. Since November 18, 2026 (owner choice, REQ-UNIONGROUND-INTAKE-QUEUE-
-// STORE-INVITE-REQUESTS-AND-OPERATOR-READ-20261118) the request is stored for
+// team. Since November 18, 2026 (REQ-UNIONGROUND-INTAKE-QUEUE-STORE-INVITE-REQUESTS-AND-OPERATOR-READ-20261118)
+// the request is stored for
 // the platform operator's intake queue and also emailed to the team's support
 // mailbox. Nothing is ever sent to the address the requester typed, so the form
 // cannot be used to mail a third party.
@@ -45,7 +46,7 @@ export function inviteRequestFields(body) {
     email,
     organization,
     note: note.replace(/\r\n?/g, "\n"),
-    locale: body?.locale === "es" ? "es" : "en",
+    locale: languageOrDefault(body?.locale),
   };
 }
 
@@ -65,7 +66,7 @@ export function inviteRequestEmail(request, receivedAt) {
     ["Name", request.name],
     ["Email", request.email],
     ["Organization", request.organization],
-    ["Language", request.locale === "es" ? "Spanish" : "English"],
+    ["Language", languageNameInEnglish(request.locale)],
     ["Received", receivedAt],
   ];
   const note = request.note || "(none)";
@@ -86,18 +87,29 @@ export function inviteRequestIdempotencyKey(request, day) {
   return `ug-invite-request-${digest.slice(0, 40)}`;
 }
 
-// The email after a stored request is best effort and never awaited: the
-// stored row is the record, so a mail failure never fails the request and the
-// answer takes the same time whether or not a row was stored. waitUntil keeps
-// the function alive after the response on Vercel; anywhere else the promise
-// simply runs detached. Returns the promise so tests can await the outcome.
+// waitUntil keeps the mail and any slot release alive after the response on
+// Vercel. Outside that runtime the promise runs detached. onRefusal is only
+// called after an explicit provider refusal, never for an unknown outcome.
 export function scheduleInviteRequestEmail(options) {
-  const pending = sendInviteRequestEmail(options).catch(() => false); // swallow-ok: the stored row is the record; a failed notice never fails it
+  const pending = sendInviteRequestEmail(options)
+    .then(async (accepted) => {
+      if (accepted === false) await options.onRefusal?.();
+      return accepted;
+    })
+    .catch(() => false); // swallow-ok: a failed send or release does not change the public answer
   try { (options.waitUntilImpl || waitUntil)(pending); } catch { /* swallow-ok: outside the Vercel runtime the promise runs detached */ }
   return pending;
 }
 
-export async function sendInviteRequestEmail({ resendKey, from, to, request, now = new Date() }) {
+// The email-only path (store held) gives send and quiet the same response
+// floor after checking the limit (#9538).
+export function inviteRequestAnswerFloorMs() {
+  return 1500;
+}
+
+// true: the provider accepted; false: it answered and refused. A thrown error
+// (timeout, network) is unknown: the email may have gone out.
+async function sendInviteRequestEmail({ resendKey, from, to, request, now = new Date() }) {
   const receivedAt = `${now.toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" })} ET`;
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",

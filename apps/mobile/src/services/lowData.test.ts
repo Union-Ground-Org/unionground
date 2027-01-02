@@ -127,10 +127,16 @@ function createNative(options: { deferRead?: boolean; failRead?: boolean; failSu
   return harness;
 }
 
-async function loadService(native: NativeHarness | null) {
+// Low data is held until released (#12991); these cases test it released
+// unless a case asks for the hold.
+async function loadService(native: NativeHarness | null, storeDemo = false, released = true) {
   vi.resetModules();
   vi.doMock(NATIVE_MODULE_PATH, () => ({ default: native?.module ?? null }));
-  return import('./lowData');
+  const { settleDeviceStoreSpace } = await import('../lib/deviceStoreSpace');
+  settleDeviceStoreSpace(storeDemo);
+  const service = await import('./lowData');
+  if (released) (await import('./phoneFeatureRelease')).setPhoneFeatureReleasesForTests(['phone_offline_and_low_data']);
+  return service;
 }
 
 /** Drains every pending microtask chain; the service schedules no timers. */
@@ -598,6 +604,37 @@ const moduleConfig: unknown = JSON.parse(readFileSync(join(moduleRoot, 'expo-mod
 const moduleBridgeSource = readFileSync(join(moduleRoot, 'src/NetworkPolicyModule.ts'), 'utf8');
 const podspecSource = readFileSync(join(moduleRoot, 'ios/NetworkPolicy.podspec'), 'utf8');
 
+describe('low data while it is held (#12991)', () => {
+  it('uses normal data whatever the stored choice, keeps the choice, and follows the release', async () => {
+    storage.values.set(MODE_KEY, 'on');
+    const service = await loadService(null, false, false);
+    const stop = service.startLowDataMonitoring();
+    await settle();
+    expect(service.getLowDataSnapshot()).toMatchObject({ enabled: false, mode: 'off' });
+    await service.setLowDataMode('on');
+    expect(service.getLowDataSnapshot()).toMatchObject({ enabled: false, mode: 'off' });
+    expect(storage.values.get(MODE_KEY)).toBe('on');
+    const release = await import('./phoneFeatureRelease');
+    release.setPhoneFeatureReleasesForTests(['phone_offline_and_low_data']);
+    expect(service.getLowDataSnapshot()).toMatchObject({ enabled: true, mode: 'on' });
+    release.setPhoneFeatureReleasesForTests([]);
+    expect(service.getLowDataSnapshot()).toMatchObject({ enabled: false, mode: 'off' });
+    stop();
+  });
+
+  it('is held when the release read fails or names only the other feature', async () => {
+    const service = await loadService(null, false, false);
+    await service.setLowDataMode('on');
+    const release = await import('./phoneFeatureRelease');
+    await release.refreshPhoneFeatureReleases({ rpc: async () => { throw new Error('offline'); } });
+    expect(service.getLowDataSnapshot().enabled).toBe(false);
+    await release.refreshPhoneFeatureReleases({ rpc: async () => ({ data: { released: ['phone_widgets_and_shortcuts'] }, error: null }) });
+    expect(service.getLowDataSnapshot().enabled).toBe(false);
+    await release.refreshPhoneFeatureReleases({ rpc: async () => ({ data: { released: ['phone_offline_and_low_data'] }, error: null }) });
+    expect(service.getLowDataSnapshot().enabled).toBe(true);
+  });
+});
+
 describe('network policy module boundaries', () => {
   it('registers one optional module under the same name on both platforms', () => {
     expect(moduleConfig).toEqual({
@@ -778,4 +815,15 @@ describe('network policy module boundaries', () => {
     // The Data Saver receiver is runtime-registered only.
     expect(kotlinSource).toContain('host.registerReceiver(receiver');
   });
+});
+
+it('keeps the worker’s Low data choice independent of the store demo across restarts', async () => {
+  storage.values.set(MODE_KEY, 'on');
+  const demo = await loadService(null, true);
+  await expect(demo.loadLowDataMode()).resolves.toBe('auto');
+  await demo.setLowDataMode('off');
+
+  const production = await loadService(null);
+  await expect(production.loadLowDataMode()).resolves.toBe('on');
+  expect(storage.values.get(MODE_KEY)).toBe('on');
 });

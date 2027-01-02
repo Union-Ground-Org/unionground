@@ -12,6 +12,9 @@ import { directoryReadIsCurrent, mergeDirectoryPages, retainedMemberSelection, c
 import { settleMemberSupportCommit } from './memberSupportNotice';
 import { retainedDraftHandlerNames, retainedDraftStub } from '../testing/retainedDraftStub';
 import { useBusinessDraftState } from '../lib/useBusinessDraftState';
+import { chapterHealthReadMessage } from '../lib/chapterHealth';
+import { withReadDeadline } from '../lib/readDeadline';
+import { refusedSince, stewardAlertAccess } from '../../../../src/features/memberSupport/stewardAlertAccess.js';
 
 const port = vi.hoisted(() => ({ grant: false }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => ({ mode: 'authenticated',
@@ -65,7 +68,7 @@ function membershipAcceptanceState() {
   }) as [boolean, Dispatch<SetStateAction<boolean>>];
 }
 const acceptedStates = [
-  ['leadership', '../components/ChapterLeadershipCard.tsx', 'accepted', true],
+  ['leadership', '../components/ChapterLeadershipCard.tsx', 'saved', true],
   ['memberships', './ChapterMembershipsScreen.tsx', 'needsRefresh', true],
   ['partners', './FeatureScreen.tsx', 'unconfirmedWrite', true],
   ['map', './mi1/OrganizationIntelligenceScreens.tsx', 'needsRefresh', true],
@@ -109,7 +112,7 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
       const [failure, setError] = useBusinessDraftState<string | null>('Could not read leadership.');
       saved = accepted; error = failure;
       refresh = production({ path: '../components/ChapterLeadershipCard.tsx', component: 'ChapterLeadershipCard', name: 'refresh', counter: 'reads' }, {
-        requests, reads, setAccepted, setError, setRecovery: vi.fn(),
+        requests, reads, setAccepted, setError, setRecovery: vi.fn(), setReadAt: vi.fn(), setReadFailed: vi.fn(),
         loadMobileLeadershipRecovery: async () => ({ claim: null }),
       });
       return null;
@@ -133,10 +136,10 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
     let counter = { current: 0 };
     function Probe() {
       const requests = useBusinessRequests({}); counter = useRef(0);
-      const setters = Object.fromEntries('setNeedsRefresh setRecovery setAccepted setError setItems setTargets setBinding setDocuments setPartnerOrgID setSelectedDocumentID setUnconfirmedWrite setNotice setChapters setSnapshot setState setAuditEvents setJobRows setHeldScope setLoadError setLoading setSubmittedQuery setMembers setNextCursor setPagesLoaded setUserID setRows setTotal setLoadingMore'.split(' ').map(name => [name, installed]));
+      const setters = Object.fromEntries('setNeedsRefresh setRecovery setReadAt setReadFailed setAccepted setError setItems setTargets setBinding setDocuments setPartnerOrgID setSelectedDocumentID setUnconfirmedWrite setNotice setChapters setSnapshot setState setAuditEvents setAuditPageError setJobRows setHeldScope setLoadError setLoading setSubmittedQuery setMembers setNextCursor setPagesLoaded setUserID setRows setTotal setLoadingMore'.split(' ').map(name => [name, installed]));
       run = production(row, { ...setters, requests, [row.counter]: counter,
         loadMobileLeadershipRecovery: read, loadMobileHandshakes: read, loadMobileHandshakeTargets: read,
-        loadMobileChapterBinding: read, loadMobileHandshakeDocuments: read, loadMobileHealthPortfolio: read,
+        loadMobileChapterBinding: read, loadMobileHandshakeDocuments: read, loadMobileHealthPortfolio: read, chapterHealthReadMessage,
         loadMobileOperationsAudit: read, loadMobileOperationsJobHealth: read, loadMobileAdminListedSettingKeys: read,
         loadMobileCompassPlatformOperator: read, loader: read,
         searchMobileAdminMemberDirectory: async () => { await read(); return { members: [], nextCursor: null }; },
@@ -144,7 +147,7 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
         failedRefreshRef: { current: null }, cursorRef: { current: null }, loadingMoreRef: { current: false }, rowsRef: { current: [] },
         appendRows: (before: unknown[], after: unknown[]) => [...before, ...after],
         chapterID: 'chapter-a', mounted: { current: true }, live: true, authorized: true,
-        UNREAD_HELD_JOB_SCOPE: {}, DIRECTORY_MAX_PAGES: 10, directoryReadIsCurrent, mergeDirectoryPages, retainedMemberSelection,
+        UNREAD_HELD_JOB_SCOPE: {}, DIRECTORY_MAX_PAGES: 10, directoryReadIsCurrent, mergeDirectoryPages, retainedMemberSelection, withReadDeadline,
         copy: { refreshError: 'Could not refresh' }, leadershipFailureCopy: () => 'Could not refresh', leadershipFailureReason: () => 'other',
       });
       return null;
@@ -182,11 +185,12 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
       const context = { mode: 'authenticated', requests, busy, operate, needsRefresh, setNeedsRefresh, acceptedOperations, setAcceptedOperations,
         acceptedRequests: acceptedRows, setAcceptedRequests: setAcceptedRows, acceptedForms: acceptedRows, setAcceptedForms: setAcceptedRows, refusedForms: {},
         writer: { check: async () => proof, isCurrent: async () => proof === 'current' },
-        setActionError: vi.fn(), setError: vi.fn(), setNotice: vi.fn(), setOpenID: vi.fn(), setNote: vi.fn(),
+        setActionError: vi.fn(), setError: vi.fn(), setNotice: vi.fn(), setOpenID: vi.fn(), setNote: vi.fn(), setFinished: vi.fn(),
         triageStewardRequest: write, reviewStewardForm: write, acknowledgeMobileOperationsJob: write, requestMobileOperationsJobRetry: write,
         queue: { reread: read, refreshThrough: read }, retry: read, refresh: read,
-        haptics: { success: vi.fn() }, t: (line: string) => line, note: '',
+        setOutcome: vi.fn(), haptics: { success: vi.fn() }, t: (line: string) => line, note: '',
         BUSINESS_SAVED_STALE, checkBusinessContinuation, settleBusinessWrite,
+        press: () => (_outcome: string, draw: () => void) => { draw(); return true; },
         StewardFormChangedError: class extends Error {}, StewardFormReturnBlockedError: class extends Error {}, isMfaRequiredRpcError: () => false,
       };
       run = production({ path, component, name, counter: '' }, context);
@@ -207,16 +211,19 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
   });
 
   it('Worker Support keeps an accepted reread newer than its initial background load', async () => {
-    setPlatform(platform); const initial = held(); const model = vi.fn(); let calls = 0;
+    setPlatform(platform); const initial = held(); const model = vi.fn(); const workspaceFailed = vi.fn(); let calls = 0;
     const loadWorkspace = async () => { if (++calls === 1) { await initial.promise; return { state: 'ready', marker: 'old' }; } return { state: 'ready', marker: 'accepted' }; };
     let commit: (...args: unknown[]) => Promise<unknown> = async () => {};
     let start: () => (() => void) | void = () => {};
     function Probe() {
       const requests = useBusinessRequests({}); const workspaceReads = useRef(0);
       const [busy, setBusy] = useBusinessState(false); const [control] = useBusinessState(() => ({ current: false }));
-      const context = { mode: 'authenticated', requests, workspaceReads, control, unconfirmedWrite: false, setBusy,
-        setUnconfirmedWrite: vi.fn(), publishNotice: vi.fn(), setModel: model, loadWorkspace, adapter: {}, actor: {},
+      const context = { mode: 'authenticated', requests, workspaceReads, pageReading: { current: null }, control, unconfirmedWrite: false, setBusy,
+        alertControl: { current: false, begun: 0 }, checkControl: { current: false }, setAlerting: vi.fn(), tellOthers: vi.fn(),
+        setUnconfirmedWrite: vi.fn(), publishNotice: vi.fn(), setModel: model, setWorkspaceFailed: workspaceFailed, loadWorkspace, loadStewardAlertWords: async () => null, setAlertWords: vi.fn(), adapter: {}, actor: {},
+        access: stewardAlertAccess(null, {}), refusedSince, settleLostAlerts: vi.fn(),
         writer: { check: async () => 'current', isCurrent: async () => true },
+        answered: { confirmed: new Set<string>(), changed: new Set<string>() }, displayed: { current: [] }, pageNow: { current: null }, stillOpen: () => true,
         checkBusinessContinuation, settleMemberSupportCommit, BUSINESS_SAVED_STALE, t: (line: string) => line,
         haptics: { success: vi.fn(), warning: vi.fn() },
       };
@@ -225,7 +232,7 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
       const f = ts.createSourceFile('MemberSupportScreen.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
       let expression = '';
       function visit(n: ts.Node) {
-        if (ts.isCallExpression(n) && n.expression.getText(f) === 'useEffect' && n.arguments[0]?.getText(f).includes('void loadWorkspace(adapter, actor)')) expression = n.arguments[0].getText(f);
+        if (ts.isCallExpression(n) && n.expression.getText(f) === 'useEffect' && n.arguments[0]?.getText(f).includes('loadWorkspace(adapter, actor, answered)')) expression = n.arguments[0].getText(f);
         ts.forEachChild(n, visit);
       }
       visit(f); if (!expression) throw new Error('Initial support load effect missing');
@@ -238,6 +245,7 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
     expect(model.mock.calls.at(-1)?.[0]).toEqual({ state: 'ready', marker: 'accepted' });
     await act(async () => initial.release()); await settle();
     expect(model.mock.calls.at(-1)?.[0]).toEqual({ state: 'ready', marker: 'accepted' });
+    expect(workspaceFailed.mock.calls).toEqual([[false]]);
     if (cleanup.current) cleanup.current();
   });
 
@@ -257,7 +265,7 @@ describe.each(['ios', 'android'] as const)('organization/staff continuation owne
         userID: 'member-a', chapterID: 'chapter-a', selected: { fullName: 'Worker' }, pagesLoaded: 1, submittedQuery: '',
         target: { current: { userID: 'member-a', chapterID: 'chapter-a' } }, mounted: { current: true },
         writer: { check: async () => proof }, chapterMembershipTargetReady, completionStillCurrent, classifyMembershipFailure,
-        checkBusinessContinuation, readDirectory: async () => { const okay = await read(); if (okay) setNeedsRefresh(false); return okay; }, setMessage: vi.fn(), report: vi.fn(),
+        checkBusinessContinuation, readDirectory: async () => { const okay = await read(); if (okay) setNeedsRefresh(false); return okay; }, setMessage: vi.fn(), setPlace: vi.fn(), report: vi.fn(),
         setConfirmingRevoke: vi.fn(), setUnitID: vi.fn(), setUnitRevision: vi.fn(), haptics: { success: vi.fn() },
       };
       run = production({ path: './ChapterMembershipsScreen.tsx', component: 'ChapterMembershipsScreen', name: 'act', counter: '' }, context);
@@ -330,7 +338,8 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('partners and health follow
       refresh = production(row, { ...setters, requests, readSequence, chapterID: 'chapter-a', copy: { refreshError: 'Could not refresh' }, BUSINESS_SAVED_STALE,
         // #9240 pull request C: a failed read hands its error to the held drafts.
         refusedDrafts: { current: () => undefined },
-        loadMobileHandshakes: read, loadMobileHandshakeTargets: read, loadMobileChapterBinding: read, loadMobileHandshakeDocuments: read, loadMobileHealthPortfolio: read });
+        loadMobileHandshakes: read, loadMobileHandshakeTargets: read, loadMobileChapterBinding: read, loadMobileHandshakeDocuments: read,
+        loadMobileHealthPortfolio: read, chapterHealthReadMessage });
       return null;
     }
     view = await render(h(Probe));
@@ -354,14 +363,14 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('partners and health follow
         run = production(partnersRow(name), {
           requests, operate, unconfirmedWrite: false, writer: { check: async () => 'current' },
           handshakes: { transition: write, request: write, shareDocument: write }, requestMobileChapterBinding: write,
-          partnerOrgID: 'org-b', title: 'Shared grievance files', purpose: 'Coordinate the joint filing', dataScope: 'docs_only',
+          partnerOrgID: 'org-b', title: 'Shared issue files', purpose: 'Coordinate the joint filing', dataScope: 'docs_only',
           selectedOrganizationID: 'org-b', selectedDocumentID: 'document-a',
           setError: vi.fn(), setNotice, setUnconfirmedWrite: vi.fn(), setConfirming: vi.fn(), setTitle: vi.fn(), setPurpose: vi.fn(), setDataScope: vi.fn(), setComposing: vi.fn(),
           copy: { transitionError: 'x', requestError: 'x', bindingRequestError: 'x', bindingRequested: 'Binding requested', documentError: 'x', documentShared: 'Document shared' },
           refresh: async (): Promise<RefreshResult> => refreshResult, haptics: { success },
           settleBusinessWrite, checkBusinessContinuation, BUSINESS_SAVED_STALE,
           // #9240 pull request C: the held request the screen hands its send.
-          partnership: retainedDraftStub({ open: true, partnerOrgID: 'org-b', title: 'Shared grievance files', purpose: 'Coordinate the joint filing', dataScope: 'docs_only' }),
+          partnership: retainedDraftStub({ open: true, partnerOrgID: 'org-b', title: 'Shared issue files', purpose: 'Coordinate the joint filing', dataScope: 'docs_only' }),
           requestMobileHandshake: write, ...retainedDraftHandlerNames,
         });
         return null;

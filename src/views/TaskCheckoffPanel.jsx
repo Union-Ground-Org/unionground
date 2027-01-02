@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { BusyButton } from "../components/BusyControls.jsx";
 import { runBusyWrite } from "../lib/busyWrite.js";
+import { useAccessEnd } from "../lib/accessEnd.js";
+import { useKeptAgain, useKeptForm, useKeptNames } from "../lib/keptDrafts.jsx";
+import { reloadAccessEnded } from "../lib/reloadAccess.js";
 import { useLang } from "../lib/LanguageContext.jsx";
 import {
   CHECKOFF_FILTERS,
@@ -15,19 +18,29 @@ import {
   setTaskCheckoffListStatus,
 } from "../lib/taskCheckoff.js";
 import "./taskCheckoff.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 // REQ-UG-COOP-CHECKOFF-LISTS-20261001. A member check-off list attached to
 // one ordinary task (the old app/dashboard/tasks/coop screens). The panel
 // renders nothing while the organization switch is off; every write is
 // re-checked by the database.
+const listName = (taskId) => `task:${taskId}:checkoff-list`;
 const STATUS_ACTIONS = Object.freeze(["done", "unreachable", "follow_up"]);
 
-function BuildForm({ candidates, busy, onCancel, onCreate, t }) {
+function BuildForm({ taskId, candidates, busy: running, onCancel, onCreate, t }) {
   const formId = useId();
   const [mode, setMode] = useState("split_even");
   const [members, setMembers] = useState(() => new Set());
   const [stewards, setStewards] = useState(() => new Set());
   const [manual, setManual] = useState({});
+  const choose = (picked) => { setMode(picked.mode); setMembers(new Set(picked.members)); setStewards(new Set(picked.stewards)); setManual(picked.manual); };
+  // The choices of a long list stay over a menu press (keptDrafts.jsx).
+  const { forget, leave, save, saving } = useKeptForm(listName(taskId), {
+    read: () => (members.size || stewards.size ? { mode, members: [...members], stewards: [...stewards], manual } : null),
+    restore: choose, label: () => t("leave.checkoffList"),
+    reset: () => choose({ mode: "split_even", members: [], stewards: [], manual: {} }),
+  });
+  const busy = running || saving;
   const roster = candidates.members;
   const stewardOptions = roster.filter((person) => person.steward);
   const toggle = (setter, id) => setter((current) => {
@@ -52,8 +65,8 @@ function BuildForm({ candidates, busy, onCancel, onCreate, t }) {
   return (
     <form className="task-checkoff__build" onSubmit={(event) => {
       event.preventDefault();
-      if (!ready) return;
-      onCreate({ mode, memberIds: chosenMembers, stewardIds: chosenStewards, manual });
+      if (!ready || saving) return;
+      void save(() => onCreate({ mode, memberIds: chosenMembers, stewardIds: chosenStewards, manual }, forget));
     }}>
       <fieldset>
         <legend>{t("taskCheckoff.mode")}</legend>
@@ -111,16 +124,24 @@ function BuildForm({ candidates, busy, onCancel, onCreate, t }) {
       ) : null}
       <div className="task-checkoff__actions">
         <BusyButton type="submit" className="hub2-btn hub2-btn--primary" pending={busy} disabled={!ready} disabledReason={blockedReason}>{t("taskCheckoff.create")}</BusyButton>
-        <BusyButton type="button" className="hub2-btn hub2-btn--ghost" pending={busy} onClick={onCancel}>{t("taskCheckoff.cancel")}</BusyButton>
+        <BusyButton type="button" className="hub2-btn hub2-btn--ghost" pending={busy} onClick={() => leave(onCancel)}>{t("taskCheckoff.cancel")}</BusyButton>
       </div>
     </form>
   );
 }
 
-function EntryRow({ entry, list, memberId, busy, onSet, t }) {
+function EntryRow({ taskId, entry, list, memberId, busy: running, onSet, t }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState(entry.note || "");
   const noteId = useId();
+  const { forget, save, saving } = useKeptForm(`task:${taskId}:checkoff:${entry.id}`, {
+    read: () => (note.trim() && note !== (entry.note || "") ? note : null),
+    restore: (kept) => { setNote(kept); setNoteOpen(true); },
+    label: () => t("leave.checkoffNote", { name: entry.memberName || t("tasks.chapterMember") }),
+    reset: () => { setNote(entry.note || ""); setNoteOpen(false); },
+  });
+  const busy = running || saving;
+  const set = (status, words) => { if (!saving) void save(() => onSet(entry, status, words, () => forget((kept) => kept === words))); };
   const allowed = (nextStatus) => evaluateCheckoff({
     actorId: memberId, isManager: list.canManage === true, listStatus: list.status, entry, nextStatus,
   }).allowed;
@@ -145,7 +166,7 @@ function EntryRow({ entry, list, memberId, busy, onSet, t }) {
           {actions.map((status) => (
             <BusyButton key={status} type="button" className="hub2-btn hub2-btn--ghost" pending={busy}
               aria-label={`${t(`taskCheckoff.action.${status}`)}: ${name}`}
-              onClick={() => onSet(entry, status, note)}>
+              onClick={() => set(status, note)}>
               {t(`taskCheckoff.action.${status}`)}
             </BusyButton>
           ))}
@@ -158,7 +179,7 @@ function EntryRow({ entry, list, memberId, busy, onSet, t }) {
           {canReset ? (
             <BusyButton type="button" className="hub2-btn hub2-btn--ghost" pending={busy}
               aria-label={`${t("taskCheckoff.reset")}: ${name}`}
-              onClick={() => onSet(entry, "pending", entry.note || "")}>
+              onClick={() => set("pending", entry.note || "")}>
               {t("taskCheckoff.reset")}
             </BusyButton>
           ) : null}
@@ -171,7 +192,7 @@ function EntryRow({ entry, list, memberId, busy, onSet, t }) {
             <textarea maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
           </label>
           {entry.status !== "pending" && canNote ? (
-            <BusyButton type="button" className="hub2-btn hub2-btn--ghost" pending={busy} onClick={() => onSet(entry, entry.status, note)}>
+            <BusyButton type="button" className="hub2-btn hub2-btn--ghost" pending={busy} onClick={() => set(entry.status, note)}>
               {t("taskCheckoff.saveNote")}
             </BusyButton>
           ) : <small>{t("taskCheckoff.noteWithAction")}</small>}
@@ -183,9 +204,24 @@ function EntryRow({ entry, list, memberId, busy, onSet, t }) {
 
 export function TaskCheckoffPanel({ client, taskId, memberId }) {
   const { t } = useLang();
-  const [state, setState] = useState({ status: "loading", data: null });
+  // stale: the last read failed, so the list on the page is the one before it.
+  const [state, setState] = useState({ status: "loading", data: null, stale: false });
+  // The latest list, read without waiting for a state update to render.
+  const shownRef = useRef(state);
+  shownRef.current = state;
+  // Try again leaves the page once the list is read. The list takes its focus,
+  // and only when Try again still held it.
+  const panelRef = useRef(null);
+  const retryRef = useRef(null);
+  const focusPanelRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusPanelRef.current) return;
+    focusPanelRef.current = false;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [state]);
   const [candidates, setCandidates] = useState(null);
   const [building, setBuilding] = useState(false);
+  const unfinished = useKeptNames(listName(taskId)).length > 0;
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   // Synchronous write lock (#8435): refuses a second activation before
@@ -193,32 +229,57 @@ export function TaskCheckoffPanel({ client, taskId, memberId }) {
   const busyWriteRef = useRef(new Set());
   const [error, setError] = useState("");
 
+  const access = useAccessEnd(`checkoff:${taskId}`, [`task:${taskId}:checkoff`], () => {
+    setState({ status: "unavailable", data: null, stale: false });
+  }, () => load());
   const load = useCallback(async () => {
+    const read = access.current.begin();
     try {
-      setState({ status: "ready", data: await loadTaskCheckoff(client, taskId) });
-    } catch {
-      // The switch starts off and the read can predate a hosted migration, so
-      // a failed read must not put an error into every task. Show nothing.
-      setState({ status: "unavailable", data: null });
+      const data = await loadTaskCheckoff(client, taskId);
+      if (!read.allowed()) return false;
+      focusPanelRef.current = Boolean(retryRef.current) && retryRef.current === document.activeElement;
+      setState({ status: "ready", data, stale: false });
+      return false;
+    } catch (error) {
+      // A read that only failed keeps the last list, and what is typed in it,
+      // on the page. An answer that ends this person's access clears it. A
+      // failed first read still shows nothing: the switch starts off and the
+      // read can predate a hosted migration, so it must not put an error into
+      // every task.
+      if (reloadAccessEnded(error) && read.end()) return false;
+      const current = shownRef.current;
+      const kept = current.status === "ready" && Boolean(current.data);
+      setState(kept ? { ...current, stale: true } : { status: "unavailable", data: null, stale: false });
+      return kept;
     }
-  }, [client, taskId]);
+  }, [client, taskId, access]);
 
   useEffect(() => { void load(); }, [load]);
+  useKeptAgain(`task:${taskId}:checkoff`, () => load());
 
-  function run(action) {
-    return runBusyWrite(busyWriteRef, "checkoff", () => runNow(action));
+  // `done` is told before the new list is drawn: its text is saved.
+  function run(action, done) {
+    return runBusyWrite(busyWriteRef, "checkoff", () => runNow(action, done));
   }
 
-  async function runNow(action) {
+  async function runNow(action, done = () => {}) {
     setBusy(true);
-    setError("");
+    // A write answers with the list: it may not reopen one that a refusal took
+    // away since the write was sent.
+    const read = access.current.begin();
     try {
       const data = await action();
-      if (data) setState({ status: "ready", data });
+      done();
+      if (data && read.allowed()) setState({ status: "ready", data, stale: false });
+      setError("");
       return true;
     } catch (failure) {
-      setError(t(`taskCheckoff.error.${failure?.reason || "failed"}`));
-      if (failure?.reason === "stale") await load();
+      if (failure?.reason === "stale") {
+        // The list could not be read again, so the stale sentence says that
+        // instead of claiming the list was refreshed.
+        const kept = await load();
+        setError(t(kept ? "taskCheckoff.staleNotReadAgain" : `taskCheckoff.error.${failure.reason}`));
+      } else setError(t(`taskCheckoff.error.${failure?.reason || "failed"}`));
       return false;
     } finally {
       setBusy(false);
@@ -242,20 +303,28 @@ export function TaskCheckoffPanel({ client, taskId, memberId }) {
     }
   }
 
+  // A list that was being put together opens again with its choices.
+  const reopen = unfinished && state.data?.enabled === true && !state.data.list;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the first read says there is no list yet.
+  useEffect(() => { if (reopen) void openBuilder(); }, [reopen]);
+
   if (state.status !== "ready" || state.data?.enabled !== true) return null;
   const list = state.data.list;
   const progress = list ? checkoffProgress(list.entries) : null;
   const rows = list ? filterCheckoffEntries(list.entries, filter) : [];
 
   return (
-    <section className="kan-modal__card task-checkoff" aria-label={t("taskCheckoff.title")}>
+    <section className="kan-modal__card task-checkoff" ref={panelRef} tabIndex={-1} aria-label={t("taskCheckoff.title")}>
       <h3>{t("taskCheckoff.title")}</h3>
       {error ? <p role="alert">{error}</p> : null}
+      {/* The alert leaves while the list is read, so a second failure is announced. */}
+      {state.stale && !error ? <p role="alert">{t("taskCheckoff.notReadAgain")}</p> : null}
+      {state.stale ? <BusyButton ref={retryRef} className="cwk-btn cwk-btn--soft" type="button" pending={busy} onClick={() => { setError(""); void load(); }}>{t("taskCheckoff.retry")}</BusyButton> : null}
       {!list ? (
         building && candidates ? (
-          <BuildForm candidates={{ members: Array.isArray(candidates.members) ? candidates.members : [] }} busy={busy} t={t}
+          <BuildForm taskId={taskId} candidates={{ members: Array.isArray(candidates.members) ? candidates.members : [] }} busy={busy} t={t}
             onCancel={() => setBuilding(false)}
-            onCreate={async (input) => { if (await run(() => createTaskCheckoff(client, { taskId, ...input }))) setBuilding(false); }} />
+            onCreate={async (input, done) => { if (await run(() => createTaskCheckoff(client, { taskId, ...input }), done)) setBuilding(false); }} />
         ) : (
           <>
             <p>{t("taskCheckoff.empty")}</p>
@@ -264,11 +333,11 @@ export function TaskCheckoffPanel({ client, taskId, memberId }) {
         )
       ) : (
         <>
-          <p role="status">
+          <SpokenMessage>
             {t("taskCheckoff.progress", { completed: progress.completed, total: progress.total })}
             {" · "}{t(`taskCheckoff.mode.${list.mode}`)}
             {list.status === "closed" ? ` · ${t("taskCheckoff.closed")}` : ""}
-          </p>
+          </SpokenMessage>
           <ul className="task-checkoff__summary">
             {progress.perSteward.map((bucket) => (
               <li key={bucket.stewardId || "shared"}>
@@ -294,10 +363,10 @@ export function TaskCheckoffPanel({ client, taskId, memberId }) {
           {rows.length === 0 ? <p>{t("taskCheckoff.noneInFilter")}</p> : (
             <ul className="task-checkoff__rows">
               {rows.map((entry) => (
-                <EntryRow key={`${entry.id}:${entry.status}:${entry.note}`} entry={entry} list={list} memberId={memberId} busy={busy} t={t}
-                  onSet={(row, status, note) => void run(() => setTaskCheckoffEntry(client, {
+                <EntryRow key={`${entry.id}:${entry.status}:${entry.note}`} taskId={taskId} entry={entry} list={list} memberId={memberId} busy={busy} t={t}
+                  onSet={(row, status, note, done) => run(() => setTaskCheckoffEntry(client, {
                     entryId: row.id, status, note, expectedStatus: row.status,
-                  }))} />
+                  }), done)} />
               ))}
             </ul>
           )}

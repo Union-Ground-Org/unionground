@@ -70,6 +70,14 @@ describe("webhook test endpoint behavior behind the Origin boundary", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("answers a sign-in outage as unavailable and queues nothing", async () => {
+    for (const outage of [() => Promise.reject(new Error("offline")), () => Promise.resolve(reply({}, 503))]) {
+      fetcher.mockReset().mockImplementationOnce(outage);
+      expect(await invoke()).toMatchObject({ statusCode: 503, body: { ok: false, reason: "enqueue_failed" } });
+      expect(fetcher).toHaveBeenCalledOnce();
+    }
+  });
+
   it("requires complete backend configuration", async () => {
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
     expect(await invoke()).toMatchObject({ statusCode: 503, body: { ok: false } });

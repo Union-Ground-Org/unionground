@@ -160,6 +160,30 @@ live("template-driven filer signature (live)", () => {
     expect(payload.filerSignature ?? null).toBeNull();
   });
 
+  it.each([
+    ["en", "Form approved", " — reviewed and approved by your committee member. Your Union Ground official filing copy is ready to download. Open Forms to read your committee member's note."],
+    ["es", "Formulario aprobado", " — revisado y aprobado por tu miembro del comité. Ya puedes descargar tu copia oficial de Union Ground. Abre Formularios para leer la nota de tu miembro del comité."],
+  ])("stores the current form-approval brand and keeps the steward's note private (%s)", async (lang, title, suffix) => {
+    await admin.query("update public.member_profiles set language=$2 where id=$1", [ids.other, lang]);
+    const formId = await completeDraft(other, ids.other, ids.otherSession, "service_request");
+    const submitted = await call(other, ids.other, ids.otherSession, "select public.submit_form($1)", [formId]);
+    expect(submitted.code, submitted.message).toBeUndefined();
+
+    const approved = await call(steward, ids.steward, ids.stewardSession, "select public.approve_form($1, $2)", [formId, "Private review note"]);
+    expect(approved.code, approved.message).toBeUndefined();
+    expect(await row(formId)).toEqual({ status: "approved" });
+
+    const { rows: [form] } = await admin.query(
+      "select private.form_template_label_localized(template_key, template_version, $2) as label from public.member_forms where id=$1",
+      [formId, lang],
+    );
+    const { rows: notices } = await admin.query(
+      "select title, body from public.member_notifications where user_id=$1 and kind='forms' and title=$2",
+      [ids.other, title],
+    );
+    expect(notices).toEqual([{ title, body: form.label + suffix }]);
+  });
+
   it("still requires the drawn signature for a grievance, on submit and in its filing status", async () => {
     const formId = await completeDraft(member, ids.member, ids.memberSession, "grievance");
     expect((await filingStatus(formId))?.signatureRequired).toBe(true);

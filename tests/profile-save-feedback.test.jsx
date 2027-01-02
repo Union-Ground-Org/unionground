@@ -16,6 +16,18 @@ const member = { firstName: "Renata", fullName: "Renata Silva", initials: "RS", 
 describe.each(["en", "es"])("member card save refusal (%s)", (lang) => {
   const tr = (key) => catalogue[lang][key];
 
+  it("keeps personal fields out of the shared demo profile", () => {
+    const onSave = vi.fn();
+    render(<LanguageProvider lang={lang}>
+      <ProfileDialog member={member} onClose={vi.fn()} onSave={onSave} practiceOnly />
+    </LanguageProvider>);
+    const dialog = within(screen.getByRole("dialog", { name: tr("header.profile") }));
+    expect(dialog.getByText(tr("rpcError.sharedDemoPracticeOnly"))).toHaveAttribute("role", "status");
+    expect(dialog.queryByLabelText(tr("dialogs.firstName"))).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: tr("dialogs.saveProfile") })).not.toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it("profile save refusal announces inside the member card and preserves edits", async () => {
     const onClose = vi.fn();
     const onSave = vi.fn()

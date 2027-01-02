@@ -1,0 +1,30 @@
+.directory-roles,
+.directory-roles__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sg-space-s12);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.directory-roles__item {
+  border-top: 1px solid var(--sg-color-border);
+  padding-block: var(--sg-space-s12);
+}
+.directory-roles :is(p, div:where([data-spoken]), ul) { margin-block: 0; }
+.directory-roles .sg-button { justify-self: start; }
+.directory-roles__check,
+.directory-roles__line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sg-space-s8);
+  min-height: 48px;
+}
+.directory-roles__check { cursor: pointer; }
+.directory-roles__line > span { flex: 1 1 12rem; }
+.directory-roles__line > select { flex: 0 1 10rem; }
+.directory-roles :is(.xus-input, .xus-field) {
+  min-width: 0;
+  max-width: 100%;
+}
+.directory-roles .xus-input { width: 100%; min-height: 48px; }

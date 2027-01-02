@@ -214,7 +214,7 @@ export function PlacementCard({ api, organizationId, catalogClient = null, catal
         <label className="xus-field">{t("unions.placement.searchLabel")}
           <input className="xus-input" type="search" value={query} minLength="2" maxLength="80" onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <BusyButton className="xus-btn" type="submit" pending={busy !== null} disabled={query.trim().length < 2}>{t("unions.placement.searchButton")}</BusyButton>
+        <BusyButton className="xus-btn" type="submit" pending={busy !== null} disabled={query.trim().length < 2} disabledReason={t("unions.placement.searchNeeds")}>{t("unions.placement.searchButton")}</BusyButton>
         <p className="xus-note" role="status" aria-live="polite">{results === null ? "" : results.length
           ? t(`unions.placement.searchCount.${results.length === 1 ? "one" : "other"}`, { count: results.length })
           : t("unions.placement.searchNoMatches")}</p>
@@ -224,7 +224,7 @@ export function PlacementCard({ api, organizationId, catalogClient = null, catal
           <input type="radio" name="placement-parent" checked={picked?.key === row.key} onChange={() => setPicked(row)} />
           <span lang={dataLang}>{row.name}{row.city || row.state ? ` · ${[row.city, row.state].filter(Boolean).join(", ")}` : ""}</span>
         </label>)}
-        <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={!picked} onClick={saveParent}>{t("unions.placement.save")}</BusyButton>
+        <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={!picked} disabledReason={t("unions.placement.saveNeeds")} onClick={saveParent}>{t("unions.placement.save")}</BusyButton>
       </fieldset>}
       <div className="xus-btnrow">
         <button type="button" className="xus-btn" aria-expanded={addOpen} onClick={() => setAddOpen((open) => !open)}>{t("unions.placement.notListed")}</button>
@@ -245,7 +245,7 @@ export function PlacementCard({ api, organizationId, catalogClient = null, catal
           <input type="checkbox" checked={unlisted.identity} onChange={(event) => setUnlisted((value) => ({ ...value, identity: event.target.checked }))} />
           <span>{t("unions.placement.identityUnlisted")}</span>
         </label>}
-        <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy !== null} disabled={unlistedInvalid}>{t("unions.placement.unlistedSubmit")}</BusyButton>
+        <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy !== null} disabled={unlistedInvalid} disabledReason={unlistedName ? null : t("unions.placement.unlistedNeeds")}>{t("unions.placement.unlistedSubmit")}</BusyButton>
       </form>}
     </>}
     {confirmParent && <Dialog title={t("unions.placement.parentChangeTitle")} onClose={() => setConfirmParent(null)}>

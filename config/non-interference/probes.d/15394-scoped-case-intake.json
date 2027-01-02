@@ -1,0 +1,50 @@
+{
+  "note": "#15394: the chapter-scoped case intake, evidence and assignment entry points. Each probe reaches the own-chapter answer; the neighbour variant names the neighbour's object, person and chapter, which must be refused the same way whether or not that neighbour exists.",
+  "functions": {
+    "assign_member_case(p_case_id uuid, p_steward uuid, p_coordinator uuid, p_expected_steward_id uuid)": {
+      "reason": "#15394: the three-argument probe's case and calling coordinator, with the still-unassigned steward as the expected current steward. Generic arguments name the caller as the expected steward, which the unassigned case refuses.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_steward": null,
+        "p_coordinator": "$callerId",
+        "p_expected_steward_id": null
+      }
+    },
+    "begin_member_case_file_upload(p_file_id uuid, p_case_id uuid, p_filename text, p_mime_type text, p_size_bytes bigint, p_expected_chapter_id text)": {
+      "reason": "#15394: the five-argument probe's open case and fixed file id, with the chapter the caller started in. Generic arguments pass no file id or file name.",
+      "arguments": {
+        "p_file_id": "c0000000-0000-4000-8000-0000000000f1",
+        "p_case_id": "@member_cases",
+        "p_filename": "fictional-note.pdf",
+        "p_mime_type": "application/pdf",
+        "p_size_bytes": 1024,
+        "p_expected_chapter_id": "$chapterId"
+      }
+    },
+    "casework_get_intake_deadline_config(p_member_id uuid, p_chapter_id text, p_case_type text, p_acting_role text)": {
+      "reason": "#15394: a steward previews the deadline rule for a member of their own chapter. Generic arguments pass no case type.",
+      "arguments": {
+        "p_member_id": "$userId",
+        "p_chapter_id": "$chapterId",
+        "p_case_type": "Discipline",
+        "p_acting_role": "steward"
+      }
+    },
+    "confirm_member_case_file_upload(p_file_id uuid, p_expected_chapter_id text)": {
+      "reason": "#15394: the one-argument probe's uploader-owned file with its real clean inspection, with the chapter the caller started in. Generic arguments name a file with no stored object.",
+      "arguments": {
+        "p_file_id": "@b28__file",
+        "p_expected_chapter_id": "$chapterId"
+      }
+    },
+    "convert_steward_intake_report(p_report_id uuid, p_target text, p_expected_chapter_id text, p_space_id uuid)": {
+      "reason": "#15394: a chapter steward turns a new intake report of their own chapter into a case. Generic arguments pass no conversion target.",
+      "arguments": {
+        "p_report_id": "@b8359i__intake",
+        "p_target": "case",
+        "p_expected_chapter_id": "$chapterId",
+        "p_space_id": null
+      }
+    }
+  }
+}

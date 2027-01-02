@@ -149,9 +149,9 @@ function messagesData(extra = []) {
     conversations: [{
       id: "conv-1", counterpartRole: "steward", sender: "Chapter steward", initials: "CS", preview: "Second note", dateLabel: "Jul 12", unread: 0,
       messages: [
-        { id: "m-old", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "First note", created_at: "2026-07-12T09:00:00.000Z" },
+        { id: "m-old", conversation_id: "conv-1", sender_kind: "member", sender_name: "Worker", body: "First note", created_at: "2026-07-12T09:00:00.000Z" },
         { id: "m-steward", conversation_id: "conv-1", sender_kind: "steward", sender_name: "Chapter steward", body: "Noted, thanks", created_at: "2026-07-12T10:00:00.000Z" },
-        { id: "m-new", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "Second note", created_at: "2026-07-12T11:00:00.000Z" },
+        { id: "m-new", conversation_id: "conv-1", sender_kind: "member", sender_name: "Worker", body: "Second note", created_at: "2026-07-12T11:00:00.000Z" },
         ...extra,
       ],
     }],
@@ -208,9 +208,9 @@ describe("Messages: the common control on each exact private message", () => {
   it("passes no pending, client-made or removed row to the callback, and gives those rows no control", () => {
     const renderConnectedActions = connectedFactory();
     const data = messagesData([
-      { id: "m-pending", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "still sending", created_at: "2026-07-12T12:00:00.000Z", pending: true },
-      { id: "local-resource-1", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "shared file", created_at: "2026-07-12T12:01:00.000Z" },
-      { id: "m-gone", conversation_id: "conv-1", sender_kind: "member", sender_name: "Member", body: "", redacted_at: "2026-07-12T12:02:00.000Z", redaction_reason: "sender_removed", created_at: "2026-07-12T12:02:00.000Z" },
+      { id: "m-pending", conversation_id: "conv-1", sender_kind: "member", sender_name: "Worker", body: "still sending", created_at: "2026-07-12T12:00:00.000Z", pending: true },
+      { id: "local-resource-1", conversation_id: "conv-1", sender_kind: "member", sender_name: "Worker", body: "shared file", created_at: "2026-07-12T12:01:00.000Z" },
+      { id: "m-gone", conversation_id: "conv-1", sender_kind: "member", sender_name: "Worker", body: "", redacted_at: "2026-07-12T12:02:00.000Z", redaction_reason: "sender_removed", created_at: "2026-07-12T12:02:00.000Z" },
     ]);
     renderMessages({ data, renderConnectedActions, messagingApi: fallbackApi() });
     const pane = openConversation();
@@ -302,7 +302,7 @@ function stewardDesk() {
       id: "conv-1", memberName: "Renata Cole", memberInitials: "RC", preview: "Newest from Renata", updatedAt: "2026-07-21T09:00:00Z", awaitingReply: true,
       messages: [
         { id: "m-old", conversation_id: "conv-1", sender_kind: "member", sender_name: "Renata Cole", body: "Earliest from Renata", created_at: "2026-07-21T08:00:00Z" },
-        { id: "m-reply", conversation_id: "conv-1", sender_kind: "steward", sender_name: "Sam Okafor", body: "Steward reply text", created_at: "2026-07-21T08:30:00Z" },
+        { id: "m-reply", conversation_id: "conv-1", sender_kind: "steward", sender_name: "Sam Okafor", body: "Committee member reply text", created_at: "2026-07-21T08:30:00Z" },
         { id: "m-new", conversation_id: "conv-1", sender_kind: "member", sender_name: "Renata Cole", body: "Newest from Renata", created_at: "2026-07-21T09:00:00Z" },
       ],
     }],
@@ -337,7 +337,7 @@ describe("the steward thread: the common control on each exact private message",
   it("leaves a row standalone when the callback returns nothing for it, and everything standalone without a callback", async () => {
     const renderConnectedActions = vi.fn((kind, record) => (record.id === "m-reply" ? null : <ConnectedDouble kind={kind} record={record} onPress={vi.fn()} />));
     const dialog = await openThread({ renderConnectedActions, onCreateTaskFromSource: vi.fn() });
-    const reply = within(dialog).getByText("Steward reply text").closest("article");
+    const reply = within(dialog).getByText("Committee member reply text").closest("article");
     expect(within(reply).getByRole("button", { name: "Remind me…" })).toBeInTheDocument();
     expect(within(reply).getByRole("button", { name: "Create task" })).toBeInTheDocument();
     expect(within(reply).queryByRole("button", { name: "Actions" })).toBeNull();
@@ -363,7 +363,7 @@ const hubThread = {
   ],
 };
 const hubData = {
-  member: { id: "user-1", initials: "MV", fullName: "Member Voice" },
+  member: { id: "user-1", initials: "MV", fullName: "Worker Voice" },
   roles: ["steward"], conversations: [], broadcasts: [],
   product: { spaces: [{ id: "space-1", name: "Workplace issues", description: "", visibility: "chapter", threads: [hubThread] }], documents: [], records: [], intake: [], handshakes: [], governance: [], partnerOrgs: [] },
 };

@@ -30,7 +30,9 @@ describe("issue remedy hints speak to the right audience", () => {
     const member = wrap(<CasesView data={data} onCreateCase={vi.fn()} onMessages={() => {}} />, lang);
     fireEvent.click(screen.getAllByRole("button", { name: t(lang, "mcases.startCase") })[0]);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText(label)).toHaveAccessibleDescription(own + limit);
+    fireEvent.change(within(dialog).getByLabelText(t(lang, "caseIntake.title")), { target: { value: "Issue title" } });
+    for (let step = 0; step < 2; step++) fireEvent.click(within(dialog).getByRole("button", { name: t(lang, "caseIntake.wizard.next") }));
+    expect(within(dialog).getByLabelText(label)).toHaveAccessibleDescription(own + limit + (lang === "es" ? " El texto pegado que supere el límite se recorta." : " Pasted text beyond the limit is cut."));
     expect(within(dialog).queryByText(staff)).not.toBeInTheDocument();
     member.unmount();
 

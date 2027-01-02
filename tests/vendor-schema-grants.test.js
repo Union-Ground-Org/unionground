@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { NET_TABLES, openNetTriggers } from "../scripts/lib/net-table-public-rights.mjs";
+import { expectedVendorPrivileges } from "../scripts/verify-db-contract.mjs";
 import { loadMigrationSql, stripComments } from "./helpers/migration.js";
 
 // REQ-UG-STORAGE-SCHEMA-GRANTS-20260726. Text pins are a tripwire, not a
@@ -98,6 +100,42 @@ describe("vendor-schema contract entries", () => {
     }
   });
 
+  it("expects the net pairs without TRIGGER, REFERENCES and TRUNCATE from server 17.12 on, and as recorded before (#8015)", () => {
+    const sorted = (value) => value.split(",").sort().join(",");
+    const fixed = ["SELECT", "INSERT", "UPDATE", "DELETE", "MAINTAIN"];
+    const net = vendor.entries.filter((entry) => NET_TABLES.includes(entry.table));
+    expect(net).toHaveLength(4);
+    for (const entry of net) {
+      const expected = (live, version) => sorted(expectedVendorPrivileges(entry, live, version));
+      // Before the upgrade: the full set, or a database repaired early.
+      expect(expected(VOCAB, 170006)).toBe(sorted(entry.privileges));
+      expect(expected(fixed, 170006)).toBe(sorted(fixed.join()));
+      // After it: the narrow set, whatever the catalog shows, so a right that
+      // stayed or came back disagrees and the drift check fails.
+      for (const version of [170012, 180001, undefined]) {
+        expect(expected(fixed, version)).toBe(sorted(fixed.join()));
+        expect(expected(VOCAB, version)).toBe(sorted(fixed.join()));
+        expect(expected([...fixed, "TRIGGER"], version)).toBe(sorted(fixed.join()));
+      }
+      // Half a repair on an older server matches neither list.
+      expect(expected([...fixed, "TRIGGER"], 170006)).toBe(sorted(entry.privileges));
+    }
+    const other = vendor.entries.find((entry) => entry.table === "cron.job_run_details");
+    expect(expectedVendorPrivileges(other, ["SELECT"], 170012), "no other pair depends on the version").toBe(other.privileges);
+    expect(verifierSrc).toContain("sortedList(expectedVendorPrivileges(entry, row.privileges, server?.version_num))");
+  });
+
+  it("names the net tables on which a client role can still attach a trigger, for the drift check's warning (#8015)", () => {
+    const roles = ["anon", "authenticated"];
+    const live = (rights) => new Map(NET_TABLES.flatMap((table) => roles.map((role) => [`${table}|${role}`, { privileges: rights(table, role) }])));
+    expect(openNetTriggers(live(() => VOCAB), roles)).toEqual([...NET_TABLES]);
+    expect(openNetTriggers(live(() => ["SELECT", "INSERT", "UPDATE", "DELETE", "MAINTAIN"]), roles)).toEqual([]);
+    expect(openNetTriggers(live((table, role) => (table === NET_TABLES[1] && role === "authenticated" ? ["TRIGGER"] : ["SELECT"])), roles)).toEqual([NET_TABLES[1]]);
+    expect(openNetTriggers(new Map(), roles)).toEqual([]);
+    expect(verifierSrc, "keyed as the verifier keys its rows").toContain("new Map(vendorGrants.map((row) => [`${row.tbl}|${row.role}`, row]))");
+    expect(verifierSrc).toContain('openNetTriggers(vendorLive, ["anon", "authenticated"])');
+  });
+
   it("keeps the two SSRF-shaped net pairs recorded with their full privilege set", () => {
     // net.http_request_queue grants INSERT to anon with RLS OFF, and
     // net.http_post is SECURITY INVOKER with EXECUTE to both client roles.
@@ -158,16 +196,21 @@ describe("schema USAGE is the control that keeps cron unreachable", () => {
 });
 
 describe("roleSettings pins the PostgREST exposed-schema lever", () => {
-  it("pins authenticator's setconfig exactly, with no pgrst.* present", () => {
+  it("pins authenticator's setconfig exactly, with only the demo-mode pre-request hook among pgrst.*", () => {
     const auth = contract.roleSettings.find((e) => e.role === "authenticator");
     expect(auth, "the authenticator pin is the whole point of this section").toBeTruthy();
+    // #12624 (20261208113010_demo_act_as_and_audit.sql) adds the one pgrst.*
+    // setting this repository owns: the demo-mode audit hook. Exposed schemas,
+    // the anon role and every other PostgREST lever stay unset.
     expect(auth.settings).toEqual([
       "lock_timeout=8s",
+      "pgrst.db_pre_request=public.demo_request_audit",
       "session_preload_libraries=supautils, safeupdate",
       "statement_timeout=8s",
     ]);
     for (const entry of contract.roleSettings) {
       for (const setting of entry.settings) {
+        if (entry.role === "authenticator" && setting === "pgrst.db_pre_request=public.demo_request_audit") continue;
         expect(setting, `${entry.role} already carries a pgrst.* setting`).not.toMatch(/^pgrst\./);
       }
     }

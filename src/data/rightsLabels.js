@@ -65,3 +65,18 @@ export function rightsLessonFallback(lang) {
 // The English shape, kept as a named export because the demo fixture composes
 // it (src/data/fallback.js) and the demo is English-only by construction.
 export const RIGHTS_LESSON_FALLBACK = FALLBACK.en;
+
+const TOPIC_KEYS = new Map([
+  ["harassment", "learn.topicHarassment"],
+  ["pip", "learn.topicPerformanceNotice"],
+  ["safety", "learn.topicSafety"],
+  // The sixth built-in guide (20261211232000).
+  ["retaliation", "learn.topicRetaliation"],
+]);
+
+// The stored label still identifies the lesson for selection and deep links.
+export function rightsLessonTopicLabel(lesson, t) {
+  const key = TOPIC_KEYS.get(lesson.id);
+  const translated = key && t(key);
+  return translated && translated !== key ? translated : lesson.label;
+}

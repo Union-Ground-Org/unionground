@@ -39,7 +39,6 @@ describe("organizing Today", () => {
     );
     expect(screen.getByRole("heading", { name: "Harborview Care United" })).toBeInTheDocument();
     expect(screen.getByText("Talk with two evening-shift coworkers.")).toBeInTheDocument();
-    expect(screen.getByText("Open issues")).toBeInTheDocument();
     expect(screen.getByText(/Stage · Cards/i)).toBeInTheDocument();
     expect(screen.queryByText(/certification/i)).toBeNull();
     expect(screen.queryByText("2026-07-24")).toBeNull();

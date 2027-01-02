@@ -85,10 +85,19 @@ export function samplePersonas() {
 const NATIVE_HAT_ALIASES = Object.freeze({ organizer: "organize" });
 
 // Whether a session email belongs to one of the seeded personas. The retired
-// preview host loads only those; any other restored session is refused there
-// (BUG-UG-REMOVE-RETIRED-PREVIEW-INVITATION-20261020).
+// preview host loads only those; any other restored session is refused there.
+// Letter case is ignored exactly as admission ignores it
+// (retiredHostRefusesSession lowercases the stored email), so every admitted
+// spelling of a persona counts as that shared persona, wearing that
+// persona's hat.
+export function samplePersonaForEmail(email) {
+  if (typeof email !== "string") return null;
+  const lowered = email.toLowerCase();
+  return samplePersonas().find((persona) => persona.email.toLowerCase() === lowered) ?? null;
+}
+
 export function isSamplePersonaEmail(email) {
-  return typeof email === "string" && samplePersonas().some((persona) => persona.email === email);
+  return samplePersonaForEmail(email) !== null;
 }
 
 // Whether an email belongs to a fictional SAMPLE organization account. Only
@@ -163,8 +172,7 @@ export function samplePortalOrigin() {
 // its bearer, the revocation names its own token, and the local clear is the
 // lineage compare-and-swap, so a slot that holds another session is left to
 // its owner. The refusal already happened in React state, so each step is
-// best-effort and a failure never skips the next (gate round 2 on #5285,
-// ).
+// best-effort and a failure never skips the next (#5285).
 // The result says what actually happened: a revocation that resolves with an
 // error (the SDK's admin sign-out reports refusals that way) counts as not
 // revoked, and never skips the local clear or reaches for the mutable

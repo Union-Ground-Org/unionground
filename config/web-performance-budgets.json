@@ -61,35 +61,35 @@
     "scenarios": {
       "saas-public-mobile": {
         "measured": {
-          "rawBytes": 3952788,
-          "gzipBytes": 1011636
+          "rawBytes": 4105103,
+          "gzipBytes": 1058874
         },
-        "rawBytes": 4031844,
-        "gzipBytes": 1031869
+        "rawBytes": 4187206,
+        "gzipBytes": 1080052
       },
       "saas-signin-desktop": {
         "measured": {
-          "rawBytes": 3952788,
-          "gzipBytes": 1011636
+          "rawBytes": 4105103,
+          "gzipBytes": 1058874
         },
-        "rawBytes": 4031844,
-        "gzipBytes": 1031869
+        "rawBytes": 4187206,
+        "gzipBytes": 1080052
       },
       "sample-member-mobile": {
         "measured": {
-          "rawBytes": 4707063,
-          "gzipBytes": 1250457
+          "rawBytes": 4663645,
+          "gzipBytes": 1230933
         },
-        "rawBytes": 4801205,
-        "gzipBytes": 1275467
+        "rawBytes": 4756918,
+        "gzipBytes": 1255552
       },
       "sample-staff-desktop": {
         "measured": {
-          "rawBytes": 4660475,
-          "gzipBytes": 1217417
+          "rawBytes": 4951915,
+          "gzipBytes": 1313003
         },
-        "rawBytes": 4753685,
-        "gzipBytes": 1241766
+        "rawBytes": 5050954,
+        "gzipBytes": 1339264
       }
     },
     "correction": {
@@ -202,23 +202,133 @@
         "saas-public-mobile",
         "saas-signin-desktop"
       ]
+    },
+    "rebase8040": {
+      "record": "#8040",
+      "decision": "project decision",
+      "measuredAt": "2026-12-18 2:08 PM ET",
+      "baseSha": "7da02121fc1ea4e675c964128cf9808c73df21df",
+      "previousScenarios": {
+        "saas-public-mobile": {
+          "measured": {
+            "rawBytes": 3952788,
+            "gzipBytes": 1011636
+          },
+          "rawBytes": 4031844,
+          "gzipBytes": 1031869
+        },
+        "saas-signin-desktop": {
+          "measured": {
+            "rawBytes": 3952788,
+            "gzipBytes": 1011636
+          },
+          "rawBytes": 4031844,
+          "gzipBytes": 1031869
+        },
+        "sample-member-mobile": {
+          "measured": {
+            "rawBytes": 4707063,
+            "gzipBytes": 1250457
+          },
+          "rawBytes": 4801205,
+          "gzipBytes": 1275467
+        },
+        "sample-staff-desktop": {
+          "measured": {
+            "rawBytes": 4660475,
+            "gzipBytes": 1217417
+          },
+          "rawBytes": 4753685,
+          "gzipBytes": 1241766
+        }
+      }
+    }
+  },
+  "timeCeilings": {
+    "decision": "the maintainers, December 31, 2026 (#8040): the check serves the build over HTTP/2, as the live site does, and the largest-paint limits come down in the same change, per page and mode. They can only tighten a profile's own limit. Raised only on purpose, in a pull request that says why.",
+    "method": "Largest paint, nine rounds per page and protocol in turn, on two cores of one test machine (taskset -c 2,3), the finished build of Main df34d96e2706 served by this check's own code, December 31, 2026, 9:39 to 9:54 AM ET. After every load the measured page had to show its own line of text. A load counted only on an otherwise idle machine; none had to be left out. Limit = the slowest round plus 15 percent, at least 150 ms, rounded up to the next 50 ms.",
+    "scenarios": {
+      "saas-public-mobile": {
+        "cold": {
+          "measured": {
+            "lcpMs": 1007,
+            "slowestLcpMs": 1059
+          },
+          "lcpMs": 1250
+        },
+        "warm": {
+          "measured": {
+            "lcpMs": 1039,
+            "slowestLcpMs": 1166
+          },
+          "lcpMs": 1350
+        }
+      },
+      "saas-signin-desktop": {
+        "cold": {
+          "measured": {
+            "lcpMs": 1168,
+            "slowestLcpMs": 1173
+          },
+          "lcpMs": 1350
+        },
+        "warm": {
+          "measured": {
+            "lcpMs": 365,
+            "slowestLcpMs": 388
+          },
+          "lcpMs": 550
+        }
+      },
+      "sample-member-mobile": {
+        "cold": {
+          "measured": {
+            "lcpMs": 6904,
+            "slowestLcpMs": 6930
+          },
+          "lcpMs": 8000
+        },
+        "warm": {
+          "measured": {
+            "lcpMs": 1397,
+            "slowestLcpMs": 1482
+          },
+          "lcpMs": 1750
+        }
+      },
+      "sample-staff-desktop": {
+        "cold": {
+          "measured": {
+            "lcpMs": 1388,
+            "slowestLcpMs": 1418
+          },
+          "lcpMs": 1650
+        },
+        "warm": {
+          "measured": {
+            "lcpMs": 468,
+            "slowestLcpMs": 494
+          },
+          "lcpMs": 650
+        }
+      }
     }
   },
   "ratchet": {
     "decision": "Each ceiling drops 5% per whole calendar month toward its target. The scenario ratchet uses startsOn. The bundle ratchet uses bundleStartsOn and begins at the measured size plus 2% headroom.",
     "startsOn": "2026-10-11",
-    "bundleStartsOn": "2026-11-10",
+    "bundleStartsOn": "2026-12-28",
     "monthlyReduction": 0.05,
     "bundleHeadroom": 0.02,
     "bundleMeasuredBytes": {
-      "allJavaScriptAndCssRawBytes": 16424596,
-      "allJavaScriptAndCssGzipBytes": 4137586
+      "allJavaScriptAndCssRawBytes": 19483802,
+      "allJavaScriptAndCssGzipBytes": 5147042
     },
     "bundle": {
-      "allJavaScriptAndCssRawBytes": 16753088,
-      "allJavaScriptAndCssGzipBytes": 4220338
+      "allJavaScriptAndCssRawBytes": 19873479,
+      "allJavaScriptAndCssGzipBytes": 5249983
     },
-    "bundleMeasured": "the weekly job's own method (every emitted JS and CSS in dist/assets, raw and gzip level 9) on local builds of Main d41f28e723af, November 10, 2026, 11:48 AM ET, identical to scheduled run 42854767626 on the same commit; larger surface used: SAMPLE fixture build 16,424,596 raw / 4,137,586 gzip, SaaS 16,238,333 raw / 4,077,970 gzip; the start values in bundle add the 2 percent headroom. The October 11 start was 6,869,628 raw / 1,821,406 gzip (Main 075428ac4 and PR #4395 at a5c6223c0); the first November 10 start, at Main 1b8c75801bce with no headroom, was 16,408,491 raw / 4,132,828 gzip",
+    "bundleMeasured": "December 28, 2026, 2:29 PM ET: Main 4cae471021c771fd64f05c29543912e06e95f7f0 (empty merge queue), using the weekly builds and counting each JS and CSS file in dist/assets raw and separately at gzip level 9; SaaS 19,300,428 raw / 5,089,031 gzip, SAMPLE 19,483,802 raw / 5,147,042 gzip. Each ceiling is the larger measurement times 1.02, rounded up. Earlier: December 18, 2026, 2:08 PM ET: the weekly job's own method (npm run perf:web, every emitted JS and CSS in dist/assets, raw and gzip level 9) on local builds of Main 7da02121fc1ea4e675c964128cf9808c73df21df; SaaS 16,714,374 raw / 4,285,717 gzip, SAMPLE fixture build 16,893,805 raw / 4,341,610 gzip; the larger of each is the start value and the bundle start values add the 2 percent headroom. Earlier: the weekly job's own method (every emitted JS and CSS in dist/assets, raw and gzip level 9) on local builds of Main d41f28e723af, November 10, 2026, 11:48 AM ET, identical to scheduled run 42854767626 on the same commit; larger surface used: SAMPLE fixture build 16,424,596 raw / 4,137,586 gzip, SaaS 16,238,333 raw / 4,077,970 gzip; the start values in bundle add the 2 percent headroom. The October 11 start was 6,869,628 raw / 1,821,406 gzip (Main 075428ac4 and PR #4395 at a5c6223c0); the first November 10 start, at Main 1b8c75801bce with no headroom, was 16,408,491 raw / 4,132,828 gzip",
     "scenarios": {
       "sample-member-mobile": {
         "warm": {
@@ -226,7 +336,42 @@
         }
       }
     },
-    "scenariosMeasured": "warm median total blocking time from the last weekly run, 37486281533 (October 6, 2026); the only scenario metric over its target. Keyed by mode: the cold median (651.5 ms) is within its 750 ms target and keeps it."
+    "scenariosMeasured": "warm median total blocking time from the last weekly run, 37486281533 (October 6, 2026); the only scenario metric over its target. Keyed by mode: the cold median (651.5 ms) is within its 750 ms target and keeps it.",
+    "rebase8040": {
+      "record": "#8040",
+      "decision": "project decision",
+      "measuredAt": "2026-12-18 2:08 PM ET",
+      "baseSha": "7da02121fc1ea4e675c964128cf9808c73df21df",
+      "previous": {
+        "bundleStartsOn": "2026-11-10",
+        "bundleMeasuredBytes": {
+          "allJavaScriptAndCssRawBytes": 16424596,
+          "allJavaScriptAndCssGzipBytes": 4137586
+        },
+        "bundle": {
+          "allJavaScriptAndCssRawBytes": 16753088,
+          "allJavaScriptAndCssGzipBytes": 4220338
+        }
+      }
+    },
+    "rebase8040Bundle": {
+      "record": "#8040",
+      "decision": "project decision",
+      "measuredAt": "2026-12-28 2:29 PM ET",
+      "baseSha": "4cae471021c771fd64f05c29543912e06e95f7f0",
+      "queuedPullRequests": 0,
+      "previous": {
+        "bundleStartsOn": "2026-12-18",
+        "bundleMeasuredBytes": {
+          "allJavaScriptAndCssRawBytes": 16893805,
+          "allJavaScriptAndCssGzipBytes": 4341610
+        },
+        "bundle": {
+          "allJavaScriptAndCssRawBytes": 17231682,
+          "allJavaScriptAndCssGzipBytes": 4428443
+        }
+      }
+    }
   },
   "scenarios": [
     {
@@ -234,28 +379,32 @@
       "surface": "saas",
       "path": "/",
       "profile": "mobile",
-      "inpTarget": "[role=\"tab\"][aria-selected=\"false\"]"
+      "inpTarget": "[role=\"tab\"][aria-selected=\"false\"]",
+      "shows": "Win recognition later."
     },
     {
       "id": "saas-signin-desktop",
       "surface": "saas",
       "path": "/signin",
       "profile": "desktop",
-      "inpTarget": ".sgauth-password-toggle"
+      "inpTarget": ".sgauth-password-toggle",
+      "shows": "Sign in to Union Ground"
     },
     {
       "id": "sample-member-mobile",
       "surface": "demo",
       "path": "/m/cases?demo=1",
       "profile": "mobile",
-      "inpTarget": ".mobile-top__bell, .desktop-rail__bell"
+      "inpTarget": ".mobile-top__bell, .fern-topbar__bell, .desktop-rail__bell",
+      "shows": "Follow your issues and requests, see where each issue stands"
     },
     {
       "id": "sample-staff-desktop",
       "surface": "demo",
       "path": "/m/steward?demo=1",
       "profile": "desktop",
-      "inpTarget": ".mobile-top__bell, .desktop-rail__bell"
+      "inpTarget": ".mobile-top__bell, .fern-topbar__bell, .desktop-rail__bell",
+      "shows": "Your committee member home: a quick read of open requests"
     }
   ]
 }

@@ -21,7 +21,7 @@ const signals = { enabled: true, viewer: "staff", signals: [
   { family: ISSUE_FAMILIES.contractRights, evidenceFamilies: ["cases"] },
   { family: ISSUE_FAMILIES.retaliation, evidenceFamilies: ["cases"] },
 ] };
-const show = (props = {}, lang = "en") => render(<LanguageProvider lang={lang}><StarterRecommendations {...props} /></LanguageProvider>);
+const show = (props = {}, lang = "en") => render(<LanguageProvider lang={lang}><StarterRecommendations hasChapter {...props} /></LanguageProvider>);
 
 describe("starter recommendation building", () => {
   it("uses sector, agency presence and safe catalog documents without carrying employer prose", async () => {
@@ -96,8 +96,8 @@ describe("starter recommendations in setup", () => {
     show();
     expect(screen.getByText(/Choose a public listing or answer a question/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "What would help your organization first?" }), { target: { value: "support" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Does your chapter have more than one unit?" }), { target: { value: "yes" } });
-    expect(screen.getByText(/Why: you chose member support/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Does your campaign have more than one unit?" }), { target: { value: "yes" } });
+    expect(screen.getByText(/Why: you chose worker support/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open form review and import" })).toHaveAttribute("href", "/m/admin/form-templates");
     expect(screen.getByRole("link", { name: "Open organization structure" })).toHaveAttribute("href", "/m/admin/organization");
     expect(screen.queryByRole("button")).toBeNull();
@@ -106,7 +106,7 @@ describe("starter recommendations in setup", () => {
   it("shows public source links and all reasons alongside server-protected case signals", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: signals, error: null });
     show({ catalog: starterCatalogContext(raw), issueSignals: { client: { rpc }, scopeKey: "org-a" } });
-    expect(await screen.findAllByText(/case.*in your organization\./)).toHaveLength(2);
+    expect(await screen.findAllByText(/issues.*in your organization\./)).toHaveLength(2);
     expect(rpc).toHaveBeenCalledExactlyOnceWith("get_issue_intelligence_signals", { p_selected_hat: "admin" });
     const contract = screen.getByRole("link", { name: "Example contract" });
     expect(contract).toHaveAttribute("href", "https://example.invalid/contract");
@@ -116,7 +116,7 @@ describe("starter recommendations in setup", () => {
 
   it("keeps starter suggestions available when the case service fails", async () => {
     show({ catalog: starterCatalogContext(raw), issueSignals: { client: { rpc: vi.fn().mockRejectedValue(new Error("unavailable")) } } });
-    await screen.findByText(/Case-based suggestions could not be loaded/);
+    await screen.findByText(/Issue-based suggestions could not be loaded/);
     expect(screen.getByRole("link", { name: "Example contract" })).toBeInTheDocument();
   });
 

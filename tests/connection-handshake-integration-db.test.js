@@ -31,6 +31,7 @@ live("published connections use the existing exact-chapter handshake lifecycle",
     const args = { hat: "admin", source: chapter, target, title: "Staffing collaboration", purpose: "Share published staffing resources", scope: "docs_only", key: randomUUID(), ...overrides };
     return call("select public.request_chapter_connection_handshake($1,$2,$3,$4,$5,$6,$7) data", [args.hat, args.source, args.target, args.title, args.purpose, args.scope, args.key], false, claims);
   };
+  const requestEventCount = async (key) => (await db.query("select count(*)::int n from public.chapter_handshake_events where idempotency_key=(select storage_key from private.scoped_operation_keys where namespace='chapter-handshake' and scope_key=$2::text || ':' || $3::text and request_key=$1::uuid)", [key, chapter, ids.admin])).rows[0].n;
   beforeAll(async () => {
     db = new pg.Client({ connectionString: assertDisposableProofUrl(process.env.SUPABASE_DB_URL), ssl: false, application_name: "connection-handshake-proof" });
     await db.connect(); await db.query("begin");
@@ -89,7 +90,7 @@ live("published connections use the existing exact-chapter handshake lifecycle",
     expect(first.code, first.message).toBe("");
     expect((await request({ key })).data.id).toBe(first.data.id);
     expect((await request({ key, title: "Changed" })).code).toBe("22023");
-    expect((await db.query("select count(*)::int n from public.chapter_handshake_events where idempotency_key=$1", [key])).rows[0].n).toBe(1);
+    expect(await requestEventCount(key)).toBe(1);
     expect((await db.query("select count(*)::int n from public.member_notifications where user_id=$1 and title='Partnership request received'", [ids.receiver])).rows[0].n).toBe(1);
     const legacy = await call("select public.request_chapter_handshake($1,'Legacy request','Review published documents','docs_only',$2) data", [partner, randomUUID()]);
     expect(legacy, legacy.message).toMatchObject({ code: "", data: { receiving_chapter_id: target, status: "requested" } });
@@ -111,7 +112,7 @@ live("published connections use the existing exact-chapter handshake lifecycle",
     expect(isConnectionHandshakeReceipt(replay.data, chapter, target)).toBe(true);
     expect(connectionHandshakeOutcome(replay.data)).toBe(status);
     expect((await db.query("select publication_status from private.chapter_connection_profiles where chapter_id=$1", [target])).rows[0].publication_status).toBe("published");
-    expect((await db.query("select count(*)::int n from public.chapter_handshake_events where idempotency_key=$1", [key])).rows[0].n).toBe(1);
+    expect(await requestEventCount(key)).toBe(1);
     expect((await db.query("select count(*)::int n from public.member_notifications where user_id=$1 and title='Partnership request received'", [ids.receiver])).rows[0].n).toBe(1);
   });
   it("rejects another source chapter and downgraded MFA", async () => {
@@ -131,7 +132,7 @@ live("published connections use the existing exact-chapter handshake lifecycle",
     expect((await request({ key })).code).toBe("");
     await db.query(sql, args);
     expect(await request({ key })).toMatchObject({ code: "22023", message: "target chapter unavailable" });
-    expect((await db.query("select count(*)::int n from public.chapter_handshake_events where idempotency_key=$1", [key])).rows[0].n).toBe(1);
+    expect(await requestEventCount(key)).toBe(1);
   });
   it("rejects unknown, self and nullable scope inputs without creating state", async () => {
     expect((await request({ target: `${prefix}-absent` })).code).toBe("22023");

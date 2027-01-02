@@ -1,5 +1,7 @@
 import { getSupabaseClient as businessTestClient } from './supabase';
 import { stubSessionWriter } from '../testing/stubSessionWriter';
+import { businessRpcProvenance } from './businessWriters';
+import { HANDSHAKE_LIST_LIMIT } from '../lib/chapterLifecycleCopy';
 const businessWriter = stubSessionWriter(() => businessTestClient());
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +30,7 @@ import {
   addMobileHealthCoaching,
   closeMobileHandshake,
   countersignMobileHandshake,
+  loadMobileHandshakeDocuments,
   loadMobileHandshakes,
   loadMobileHandshakeTargets,
   loadMobileHealthPortfolio,
@@ -45,10 +48,30 @@ describe('native handshake and chapter-health adapters', () => {
     backend.from.mockReset();
   });
 
+  it('applies the limit disclosed on the phone to both newest-first reads', async () => {
+    const reply = { data: [], error: null };
+    const limit = vi.fn(() => Object.assign(Promise.resolve(reply), { returns: async () => reply }));
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      order: vi.fn(() => ({ limit })),
+    };
+    backend.from.mockReturnValue(query);
+
+    await loadMobileHandshakes('chapter-current');
+    await loadMobileHandshakeDocuments('chapter-current');
+
+    expect(query.order.mock.calls).toEqual([
+      ['updated_at', { ascending: false }], ['updated_at', { ascending: false }],
+    ]);
+    expect(limit.mock.calls).toEqual([[HANDSHAKE_LIST_LIMIT], [HANDSHAKE_LIST_LIMIT]]);
+  });
+
   it('uses the nationwide catalog query for binding lookup by local number and city', async () => {
     const filters: unknown[][] = [];
     const query = {
       select: vi.fn(() => query),
+      not: vi.fn(() => query),
       or: vi.fn((value: string) => { filters.push(['or', value]); return query; }),
       eq: vi.fn((...args: unknown[]) => { filters.push(['eq', ...args]); return query; }),
       order: vi.fn(() => query),
@@ -67,47 +90,30 @@ describe('native handshake and chapter-health adapters', () => {
     expect(backend.from).not.toHaveBeenCalled();
   });
 
-  it('maps incoming and outgoing handshake rows against the verified-binding filter without widening partner identity', async () => {
+  it('maps incoming and outgoing handshake rows against the verified partner function without widening partner identity', async () => {
     const handshakeSelectCalls: unknown[][] = [];
-    const bindingEqCalls: unknown[][] = [];
-    const bindingInCalls: unknown[][] = [];
-    const bindingSelectCalls: unknown[][] = [];
     backend.from.mockImplementation((table: string) => {
-      if (table === 'chapter_handshakes') {
-        return {
-          select: (...selectArgs: unknown[]) => {
-            handshakeSelectCalls.push(selectArgs);
-            return { order: () => ({ limit: async () => ({
-              data: [
-                { id: 'incoming', chapter_id: 'chapter-a', receiving_chapter_id: 'chapter-current', title: 'Training', purpose: 'Share training', data_scope: 'docs_only', status: 'requested', updated_at: '2026-09-01T00:00:00Z', union_orgs: { name: 'Current organization' } },
-                { id: 'outgoing', chapter_id: 'chapter-current', receiving_chapter_id: 'chapter-b', title: 'Research', purpose: 'Compare aggregates', data_scope: 'aggregate_only', status: 'accepted', updated_at: '2026-08-31T00:00:00Z', union_orgs: { name: 'Partner B' } },
-              ], error: null,
-            }) }) };
-          },
-        };
-      }
+      expect(table).toBe('chapter_handshakes');
       return {
         select: (...selectArgs: unknown[]) => {
-          bindingSelectCalls.push(selectArgs);
-          return { eq: (...eqArgs: unknown[]) => {
-            bindingEqCalls.push(eqArgs);
-            return { in: async (...inArgs: unknown[]) => {
-              bindingInCalls.push(inArgs);
-              return { data: [{ chapter_id: 'chapter-a', union_orgs: { name: 'Partner A' } }], error: null };
-            } };
-          } };
+          handshakeSelectCalls.push(selectArgs);
+          return { order: () => ({ limit: async () => ({
+            data: [
+              { id: 'incoming', chapter_id: 'chapter-a', receiving_chapter_id: 'chapter-current', title: 'Training', purpose: 'Share training', data_scope: 'docs_only', status: 'requested', updated_at: '2026-09-01T00:00:00Z', union_orgs: { name: 'Current organization' } },
+              { id: 'outgoing', chapter_id: 'chapter-current', receiving_chapter_id: 'chapter-b', title: 'Research', purpose: 'Compare aggregates', data_scope: 'aggregate_only', status: 'accepted', updated_at: '2026-08-31T00:00:00Z', union_orgs: { name: 'Partner B' } },
+            ], error: null,
+          }) }) };
         },
       };
     });
+    backend.rpc.mockResolvedValue({ data: [{ chapter_id: 'chapter-a', id: 'org-a', name: 'Partner A', city: null, state: null, affiliation: null }], error: null });
 
     const rows = await loadMobileHandshakes('chapter-current');
-    // A mock that ignored these arguments would still pass even if the
-    // verified-status filter or the chapter scoping were dropped from
-    // loadMobileHandshakes, so the filter itself must be asserted.
+    // The verified-status filter and the column narrowing now live in
+    // list_verified_partner_chapters, so the reader must call that and
+    // nothing else for the partner name.
     expect(handshakeSelectCalls).toEqual([['id,chapter_id,receiving_chapter_id,title,purpose,data_scope,status,updated_at,union_orgs(name)']]);
-    expect(bindingEqCalls).toEqual([['status', 'verified']]);
-    expect(bindingInCalls).toEqual([['chapter_id', ['chapter-a', 'chapter-current']]]);
-    expect(bindingSelectCalls).toEqual([['chapter_id,union_orgs(name)']]);
+    expect(backend.rpc).toHaveBeenCalledWith('list_verified_partner_chapters');
     // toEqual (not toMatchObject) so a future field added to MobileHandshake
     // without updating this test fails instead of passing silently.
     expect(rows).toEqual([
@@ -133,8 +139,8 @@ describe('native handshake and chapter-health adapters', () => {
           }) }) }),
         };
       }
-      return { select: () => ({ eq: () => ({ in: async () => ({ data: [], error: null }) }) }) };
     });
+    backend.rpc.mockResolvedValue({ data: [], error: null });
 
     const rows = await loadMobileHandshakes('chapter-current');
     expect(rows).toEqual([
@@ -145,31 +151,75 @@ describe('native handshake and chapter-health adapters', () => {
     ]);
   });
 
-  it('excludes the current campaign and requires a verified binding for handshake targets', async () => {
-    const eqCalls: unknown[][] = [];
-    const selectCalls: unknown[][] = [];
+  it('reads the binding table for handshake targets when the partner function is missing', async () => {
+    backend.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'not found' } });
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      limit: vi.fn(async () => ({
+        data: [
+          { chapter_id: 'campaign-current', union_orgs: { id: 'org-current', name: 'Current organization', city: 'Here', state: 'ST', affiliation: 'Local 1' } },
+          { chapter_id: 'campaign-a', union_orgs: { id: 'org-a', name: 'Partner A', city: 'Elsewhere', state: 'OT', affiliation: 'Local 2' } },
+        ],
+        error: null,
+      })),
+    };
+    backend.from.mockReturnValue(query);
+    await expect(loadMobileHandshakeTargets('campaign-current')).resolves.toEqual([
+      { id: 'org-a', name: 'Partner A', location: 'Elsewhere, OT', affiliation: 'Local 2' },
+    ]);
+    expect(query.eq).toHaveBeenCalledWith('status', 'verified');
+  });
+
+  it('filters the binding-table fallback by chapter_id when loading handshakes without the partner function', async () => {
+    backend.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'not found' } });
+    const inFilter = vi.fn(async () => ({
+      data: [{ chapter_id: 'chapter-a', union_orgs: { id: 'org-a', name: 'Partner A', city: 'Elsewhere', state: 'OT', affiliation: 'Local 2' } }],
+      error: null,
+    }));
+    const bindingQuery = {
+      select: vi.fn(() => bindingQuery),
+      eq: vi.fn(() => bindingQuery),
+      in: inFilter,
+      limit: vi.fn(),
+    };
     backend.from.mockImplementation((table: string) => {
+      if (table === 'chapter_handshakes') {
+        return {
+          select: () => ({ order: () => ({ limit: async () => ({
+            data: [
+              { id: 'incoming', chapter_id: 'chapter-a', receiving_chapter_id: 'chapter-current', title: 'Training', purpose: 'Share training', data_scope: 'docs_only', status: 'requested', updated_at: '2026-09-01T00:00:00Z', union_orgs: { name: 'Current organization' } },
+            ], error: null,
+          }) }) }),
+        };
+      }
       expect(table).toBe('chapter_union_org_bindings');
-      return {
-        select: (...selectArgs: unknown[]) => {
-          selectCalls.push(selectArgs);
-          return { eq: (...eqArgs: unknown[]) => {
-            eqCalls.push(eqArgs);
-            return { limit: async () => ({
-              data: [
-                { chapter_id: 'chapter-current', union_orgs: { id: 'org-current', name: 'Current organization', city: 'Here', state: 'ST', affiliation: 'Local 1' } },
-                { chapter_id: 'chapter-a', union_orgs: { id: 'org-a', name: 'Partner A', city: 'Elsewhere', state: 'OT', affiliation: 'Local 2' } },
-                { chapter_id: 'chapter-b', union_orgs: null },
-              ], error: null,
-            }) };
-          } };
-        },
-      };
+      return bindingQuery;
+    });
+
+    const rows = await loadMobileHandshakes('chapter-current');
+    expect(inFilter).toHaveBeenCalledWith('chapter_id', ['chapter-a']);
+    expect(bindingQuery.limit).not.toHaveBeenCalled();
+    expect(rows).toEqual([
+      {
+        id: 'incoming', title: 'Training', purpose: 'Share training', dataScope: 'docs_only',
+        status: 'requested', direction: 'incoming', partnerName: 'Partner A', updatedAt: '2026-09-01T00:00:00Z',
+      },
+    ]);
+  });
+
+  it('excludes the current campaign and reads handshake targets from the verified partner function', async () => {
+    backend.rpc.mockResolvedValue({
+      data: [
+        { chapter_id: 'chapter-current', id: 'org-current', name: 'Current organization', city: 'Here', state: 'ST', affiliation: 'Local 1' },
+        { chapter_id: 'chapter-a', id: 'org-a', name: 'Partner A', city: 'Elsewhere', state: 'OT', affiliation: 'Local 2' },
+        { chapter_id: 'chapter-b', id: null, name: null },
+      ], error: null,
     });
 
     const targets = await loadMobileHandshakeTargets('chapter-current');
-    expect(eqCalls).toEqual([['status', 'verified']]);
-    expect(selectCalls).toEqual([['chapter_id,union_orgs(id,name,city,state,affiliation)']]);
+    expect(backend.from).not.toHaveBeenCalled();
+    expect(backend.rpc).toHaveBeenCalledWith('list_verified_partner_chapters');
     expect(targets).toEqual([
       { id: 'org-a', name: 'Partner A', location: 'Elsewhere, OT', affiliation: 'Local 2' },
     ]);
@@ -189,6 +239,13 @@ describe('native handshake and chapter-health adapters', () => {
       ['countersign_chapter_handshake', { p_handshake_id: 'handshake-c', p_idempotency_key: 'key-sign' }],
       ['close_chapter_handshake', { p_handshake_id: 'handshake-d', p_idempotency_key: 'key-close' }],
     ]);
+  });
+
+  it('preserves the partnership request refusal and its PostgREST status', async () => {
+    const error = { code: '22023', message: 'partner is not onboarded for two-sided requests', details: null, hint: null };
+    backend.rpc.mockResolvedValue({ data: null, error, status: 400 });
+    await expect(requestMobileHandshake(businessWriter, { partnerOrgID: 'org-b', title: 'Training', purpose: 'Share', dataScope: 'docs_only', idempotencyKey: 'key-request' })).rejects.toBe(error);
+    expect(businessRpcProvenance(error)).toEqual({ httpStatus: 400, postgrestShape: true });
   });
 
   it('loads the privacy-safe portfolio and preserves every coaching attention level', async () => {
@@ -223,6 +280,15 @@ describe('native handshake and chapter-health adapters', () => {
       p_communication_reach: 85,
       p_governance_readiness: 79,
     });
+  });
+
+  it.each([0, 401, 403, 429, 503])('retains the portfolio reply provenance for HTTP %s', async (status) => {
+    const error = { code: '42501', message: 'step-up required', details: null, hint: null };
+    backend.rpc.mockResolvedValue({ data: null, error, status });
+
+    await expect(loadMobileHealthPortfolio()).rejects.toBe(error);
+    expect(businessRpcProvenance(error)).toEqual({ httpStatus: status, postgrestShape: true });
+    expect(Object.keys(error)).toEqual(['code', 'message', 'details', 'hint']);
   });
 
   it('fails closed when the portfolio omits the database calendar date', async () => {
@@ -299,6 +365,8 @@ describe('native handshake and chapter-health adapters', () => {
     backend.rpc.mockResolvedValue({ data: null, error: new Error('denied') });
     await expect(respondMobileHandshake(businessWriter, 'handshake-a', 'accept', 'key')).rejects.toThrow('The request changed or is no longer authorized.');
     await expect(addMobileHealthCoaching(businessWriter, 'chapter-a', 'Capacity follow-up', '', 'support')).rejects.toThrow('The coaching note was not confirmed.');
+    // The answer goes along as the cause, so the screen can tell practice from an unconfirmed save (#16388).
+    await expect(addMobileHealthCoaching(businessWriter, 'chapter-a', 'Capacity follow-up', '', 'support')).rejects.toMatchObject({ cause: { message: 'denied' } });
     await expect(recordMobileHealthSnapshot(businessWriter, 'chapter-a', '2026-09-01', {
       participation: 80, caseTimeliness: 80, stewardCapacity: 80,
       trainingCoverage: 80, communicationReach: 80, governanceReadiness: 80,

@@ -1,5 +1,5 @@
-// BUG-UG-HOME-GUIDE-NAMES-PAUSED-STEWARD-20261103 (#6876), gate
-// rounds 1 and 2: the steward-message answer belongs to one member in one
+// BUG-UG-HOME-GUIDE-NAMES-PAUSED-STEWARD-20261103, #6876:
+// the steward-message answer belongs to one member in one
 // chapter of one organization, is read only while something needs it, is
 // re-read on member-data refreshes and on a new session token, and keeps the
 // last settled answer while a re-read runs.

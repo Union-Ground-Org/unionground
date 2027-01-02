@@ -3,8 +3,10 @@ import {
   ANALYTICS_AUDIT_METADATA_KEYS,
   ANALYTICS_EXPORT_TTL_MS,
 } from "./contract.js";
+import { attendanceEventName } from "./attendance.js";
 import { canExportOrganizationAnalytics } from "./authorization.js";
 import { redactExportValue } from "./privacy.js";
+import { formatExportMoment } from "../../lib/zoneTime.js";
 
 function csvEscape(value) {
   const raw = value == null ? "" : String(value);
@@ -13,7 +15,7 @@ function csvEscape(value) {
   return text;
 }
 
-export function flattenAnalyticsExportRows(model) {
+export function flattenAnalyticsExportRows(model, { lang, meetingWords } = {}) {
   const rows = [];
   const stats = model.stats || {};
   if (stats.overview) {
@@ -34,6 +36,7 @@ export function flattenAnalyticsExportRows(model) {
       section: "overview",
       label: "average_open_per_steward",
       value: stats.overview.averageOpenPerSteward,
+      ...(stats.overview.stewardCount === 0 ? { noteId: "noStewards" } : {}),
     });
   }
   for (const row of stats.comparison?.rows || []) {
@@ -80,15 +83,29 @@ export function flattenAnalyticsExportRows(model) {
     rows.push({
       surface: "attendance",
       section: "event",
-      label: row.id,
+      label: attendanceEventName(row, meetingWords, lang),
       value: row.suppressed ? { value: null, suppressed: true } : row.checkIns,
     });
   }
   return rows;
 }
 
-export function serializeAnalyticsCsv(rows) {
-  const header = ["surface", "section", "label", "value"];
+// The file says why a figure is not in it, so "suppressed" is never taken for
+// a zero. The page passes the reader's own words: the phone apps load this
+// module too, and must not load the website's language catalogue with it.
+export const EXPORT_NOTES = Object.freeze({
+  hidden: "Hidden to protect small groups. This does not mean zero, but a zero is also hidden.",
+  noStewards: "No committee members are counted in this organization's campaigns, so there is no average per committee member.",
+});
+
+function exportNote(row, notes) {
+  if (redactExportValue(row.value) !== "suppressed") return "";
+  const id = row.noteId || "hidden";
+  return notes?.[id] || EXPORT_NOTES[id];
+}
+
+export function serializeAnalyticsCsv(rows, { notes } = {}) {
+  const header = ["surface", "section", "label", "value", "note"];
   const lines = [header.join(",")];
   for (const row of rows) {
     lines.push([
@@ -96,12 +113,13 @@ export function serializeAnalyticsCsv(rows) {
       csvEscape(row.section),
       csvEscape(row.label),
       csvEscape(redactExportValue(row.value)),
+      csvEscape(exportNote(row, notes)),
     ].join(","));
   }
   return `${lines.join("\n")}\n`;
 }
 
-export function buildAnalyticsExport(model, viewer, { now = new Date(), format = "csv" } = {}) {
+export function buildAnalyticsExport(model, viewer, { now = new Date(), format = "csv", lang, notes, meetingWords } = {}) {
   if (!canExportOrganizationAnalytics(viewer)) {
     return {
       ok: false,
@@ -121,13 +139,13 @@ export function buildAnalyticsExport(model, viewer, { now = new Date(), format =
     };
   }
 
-  const rows = flattenAnalyticsExportRows(model);
+  const rows = flattenAnalyticsExportRows(model, { lang, meetingWords });
   const expiresAt = new Date(now.getTime() + ANALYTICS_EXPORT_TTL_MS).toISOString();
   const suppressedCount = rows.filter((row) => redactExportValue(row.value) === "suppressed").length;
-  const exportRows = rows.map((row) => ({ ...row, value: redactExportValue(row.value) }));
+  const exportRows = rows.map(({ noteId, ...row }) => ({ ...row, value: redactExportValue(row.value), note: exportNote({ ...row, noteId }, notes) }));
   const body = format === "json"
-    ? JSON.stringify({ organizationId: viewer.organizationId, expiresAt, rows: exportRows }, null, 2)
-    : serializeAnalyticsCsv(rows);
+    ? JSON.stringify({ organizationId: viewer.organizationId, expiresAt, expiresAtLabel: formatExportMoment(expiresAt, lang, model.timeZone), rows: exportRows }, null, 2)
+    : serializeAnalyticsCsv(rows, { notes });
 
   return {
     ok: true,

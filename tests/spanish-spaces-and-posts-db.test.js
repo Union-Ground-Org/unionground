@@ -170,8 +170,10 @@ describe.skipIf(!runLive)("Spanish versions of chapter spaces and posts on a liv
 
   it("saves a space's Spanish version with the space in one call, keeps it when omitted and clears it on empty", async () => {
     const save = (userId, args) => callAs(userId,
-      "select public.update_chapter_space_content($1, 'Night shift', 'Overnight staffing questions', $2, false, $3, $4) result",
-      [spaceId, args.visibility ?? "chapter", args.nameEs, args.descriptionEs]);
+      "select public.update_chapter_space_content($1, 'Night shift', 'Overnight staffing questions', $2, false, $3, $4, $5) result",
+      [spaceId, args.visibility ?? "chapter", args.nameEs, args.descriptionEs, args.seen ?? null]);
+    // Opening a staff space to the chapter again names what the person saw (#15730).
+    const staffSpace = JSON.stringify({ name: "Night shift", description: "Overnight staffing questions", visibility: "staff", name_es: "Solo personal", description_es: "Turnos", archived_at: null });
     const changed = await save(IDS.steward, { nameEs: " Turno nocturno ", descriptionEs: "" });
     expect(changed.code, changed.message).toBe("");
     expect(changed.rows[0].result).toMatchObject({ name_es: "Turno nocturno", description_es: null });
@@ -181,7 +183,7 @@ describe.skipIf(!runLive)("Spanish versions of chapter spaces and posts on a liv
     // Visibility and the Spanish version change together, or not at all.
     const together = await save(IDS.steward, { visibility: "staff", nameEs: "Solo personal", descriptionEs: "Turnos" });
     expect(together.rows[0].result).toMatchObject({ visibility: "staff", name_es: "Solo personal", description_es: "Turnos" });
-    const refused = await save(IDS.steward, { visibility: "chapter", nameEs: "x".repeat(81), descriptionEs: "Turnos" });
+    const refused = await save(IDS.steward, { visibility: "chapter", nameEs: "x".repeat(81), descriptionEs: "Turnos", seen: staffSpace });
     expect(refused.code).toBe("23514");
     const after = await client.query("select visibility, name_es from public.chapter_spaces where id = $1", [spaceId]);
     expect(after.rows).toEqual([{ visibility: "staff", name_es: "Solo personal" }]);
@@ -189,7 +191,7 @@ describe.skipIf(!runLive)("Spanish versions of chapter spaces and posts on a liv
       expect((await save(userId, { nameEs: "Cambiado", descriptionEs: "" })).code, userId).toBe("42501");
     }
     // Back to a chapter space, so the members in the cases below can post.
-    const restored = await save(IDS.steward, { visibility: "chapter", nameEs: "Turno de noche", descriptionEs: "" });
+    const restored = await save(IDS.steward, { visibility: "chapter", nameEs: "Turno de noche", descriptionEs: "", seen: staffSpace });
     expect(restored.code, restored.message).toBe("");
   });
 
@@ -198,7 +200,7 @@ describe.skipIf(!runLive)("Spanish versions of chapter spaces and posts on a liv
     expect(direct.code).toBe("42501");
     const signatures = await client.query(
       "select p.oid::regprocedure::text sig from pg_catalog.pg_proc p where p.proname = 'update_chapter_space_content' and p.pronamespace = 'public'::regnamespace");
-    expect(signatures.rows.map((row) => row.sig)).toEqual(["update_chapter_space_content(uuid,text,text,text,boolean,text,text)"]);
+    expect(signatures.rows.map((row) => row.sig)).toEqual(["update_chapter_space_content(uuid,text,text,text,boolean,text,text,jsonb)"]);
   });
 
   it("bounds the Spanish fields like the originals", async () => {

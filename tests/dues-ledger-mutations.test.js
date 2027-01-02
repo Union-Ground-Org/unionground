@@ -16,7 +16,7 @@ describe("dues ledger mutation migration", () => {
     expect(sql).toContain("chapter_membership.chapter_id = p_chapter_id");
   });
 
-  it("settles only through append-only integer events", () => {
+  it("settles only through append-only integer meetings", () => {
     expect(sql).toContain("for update");
     expect(sql).toContain("dues overpayment rejected");
     expect(sql).toContain("private.dues_receipt_number");

@@ -1,2 +1,3 @@
 **/*-gradle-plugin/.kotlin/**/*
 **/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
+**/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/gamma/tabs/container/CustomBottomNavigationView.kt

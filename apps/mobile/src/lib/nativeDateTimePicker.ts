@@ -8,7 +8,12 @@ export type NativeDateTimePickerProps = {
   value: Date;
   mode: 'date' | 'time' | 'datetime';
   minimumDate?: Date;
+  timeZoneName?: string;
   display?: 'default';
+  /** iPhone: the language the picker's own words are written in. */
+  locale?: string;
+  /** iPhone: the open button, the chosen day and the arrows take the app's colour, not the system blue. */
+  accentColor?: string;
   onChange: (event: NativePickerEvent) => void;
 };
 

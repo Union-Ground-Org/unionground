@@ -130,12 +130,27 @@
       }
     },
     "transition_member_mentorship_pair(p_pair_id uuid, p_status text, p_outcome text, p_idempotency_key uuid)": {
-      "reason": "#8359 batch 38: the seeded mentorship pair, completed by organization staff. The answer is the pair id, status completed and today's Eastern date.",
+      "reason": "#8359 batch 38: the seeded mentee is F.people.unitMember in F.unit. Both the chapter steward and F.people.unitSteward currently cover that mentee; organization staff retain their old authority. Require an answered own-argument close in every pair. Every neighbour-argument close remains refused, and the existing foreign-row snapshots remain unchanged.",
       "arguments": {
         "p_pair_id": "@b38__pair",
         "p_status": "completed",
         "p_outcome": "Fictional batch 38 outcome",
         "p_idempotency_key": "b38a0000-0000-4000-8000-000000000110"
+      }
+    },
+    "upsert_form_template(p_key text, p_label_en text, p_label_es text, p_blurb_en text, p_blurb_es text, p_icon text, p_points integer, p_sort smallint, p_active boolean, p_field_schema jsonb)": {
+      "reason": "#9300: an organization administrator saves a second version of the fresh organization's own test template. The number is that organization's own version with a fixed code from its id and the key, so the answer is the same whether or not a neighbour organization holds templates under the same key. The first version, a replay and foreign rows are proven in tests/form-templates-tenancy-db.test.js.",
+      "arguments": {
+        "p_key": "ni_b38_template",
+        "p_label_en": "Fictional batch 38 template",
+        "p_label_es": "Plantilla ficticia lote 38",
+        "p_blurb_en": null,
+        "p_blurb_es": null,
+        "p_icon": null,
+        "p_points": 15,
+        "p_sort": 9938,
+        "p_active": true,
+        "p_field_schema": "{\"steps\":[{\"title\":{\"en\":\"Question\",\"es\":\"Pregunta\"},\"fields\":[{\"key\":\"answer\",\"type\":\"text\",\"label\":{\"en\":\"Answer\",\"es\":\"Respuesta\"},\"required\":true}]}]}"
       }
     },
     "upsert_push_subscription(p_endpoint text, p_p256dh text, p_auth text)": {
@@ -154,11 +169,6 @@
     }
   },
   "stateControls": {
-    "add_member_mentorship_note(p_pair_id uuid, p_body text, p_idempotency_key uuid)": {
-      "refusedPairs": {
-        "unit": "organization staff and the chapter coordinator only; the unit pair's one persona is the unit steward"
-      }
-    },
     "deactivate_form_template(p_key text)": {
       "refusedPairs": {
         "chapter": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona",
@@ -196,18 +206,13 @@
     },
     "resolve_member_emergency_checklist(p_checklist_id uuid, p_idempotency_key uuid)": {
       "refusedPairs": {
-        "unit": "organization staff and the member who owns the seeded checklist only; the unit pair's one persona is the unit steward"
+        "unit": "#13841: the member who owns the seeded checklist and a steward who covers them only; the unit pair's one persona, the unit steward, does not cover that member"
       }
     },
     "revoke_reward(p_grant_id uuid, p_reason text)": {
       "refusedPairs": {
         "chapter": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona",
         "unit": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona"
-      }
-    },
-    "save_member_mentorship_goal(p_pair_id uuid, p_goal_id uuid, p_title text, p_completed boolean, p_idempotency_key uuid)": {
-      "refusedPairs": {
-        "unit": "organization staff and the chapter coordinator only; the unit pair's one persona is the unit steward"
       }
     },
     "save_organization_hr_directory(p_name text, p_title text, p_department text, p_email text, p_phone text, p_hours text, p_notes text, p_enabled boolean, p_idempotency_key uuid)": {
@@ -223,11 +228,10 @@
     },
     "transition_member_accommodation_request(p_request_id uuid, p_status text, p_staff_note text, p_idempotency_key uuid)": {
       "refusedPairs": {
-        "chapter": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona",
-        "unit": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona"
+        "unit": "#13841: only a steward who covers the request's member records an outcome; the unit pair's one persona, the unit steward, does not cover the seeded member"
       }
     },
-    "transition_member_mentorship_pair(p_pair_id uuid, p_status text, p_outcome text, p_idempotency_key uuid)": {
+    "upsert_form_template(p_key text, p_label_en text, p_label_es text, p_blurb_en text, p_blurb_es text, p_icon text, p_points integer, p_sort smallint, p_active boolean, p_field_schema jsonb)": {
       "refusedPairs": {
         "chapter": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona",
         "unit": "organization staff only; the chapter pair (member, steward, coordinator, former president) and the unit pair (unit steward) have no staff persona"

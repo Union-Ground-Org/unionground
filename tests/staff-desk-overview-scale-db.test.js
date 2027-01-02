@@ -199,7 +199,9 @@ live("staff desk overviews and caller helpers at organization scale (#7206)", ()
 
   it("answers every staff read and helper exactly as the predecessors did", async () => {
     const someCase = (await db.query("select id from public.member_cases where reference='b7206000-1'")).rows[0].id;
-    const reads = [...READS, ["list_member_case_assignment_candidates", "select public.list_member_case_assignment_candidates($1) value", [someCase]]];
+    // #15957 adds "refusals" to each person; the names, roles and order stay the predecessor's.
+    const reads = [...READS, ["list_member_case_assignment_candidates",
+      "select coalesce(pg_catalog.jsonb_agg(person.value - 'refusals' order by person.ordinality), '[]'::jsonb) value from pg_catalog.jsonb_array_elements(public.list_member_case_assignment_candidates($1)) with ordinality person", [someCase]]];
     const profiles = (await db.query("select id from public.member_profiles where id::text like 'b7206000-%' order by id")).rows.map((row) => row.id);
     const chapters = ["b7206000-ch-1", "b7206000-ch-2", "b7206000-ch-6"];
     const helperSql = `select
@@ -309,6 +311,45 @@ live("staff desk overviews and caller helpers at organization scale (#7206)", ()
     const candidates = await perProfileCalls(() => call(scale.callers.chapterCoordinator, "select public.list_member_case_assignment_candidates($1) value", [someCase]));
     expect(candidates.result.error).toBeUndefined();
     expect(candidates.calls).toBe(0);
+  }, runnerTimeout(120_000));
+
+  // #15823: attentionQueue sends every overdue case instead of six. 600 in one
+  // chapter of the 1,000-member organization, a third of them with the
+  // member's identity kept private (each asks the full access rule) and half
+  // already reviewed. A third are overdue only by an open step, and 400 more
+  // active cases with a step ahead are not overdue at all.
+  it("sends 600 overdue cases of one chapter within a second", async () => {
+    const chapter = "c7206000-ch-4";
+    await db.query("savepoint overdue_scale");
+    try {
+      await db.query("set local session_replication_role = replica");
+      await db.query(`insert into public.member_cases(id,user_id,reference,title,case_type,organization_id,chapter_id,step,articles,status,deadline,steward_user_id,is_restricted,created_at,updated_at)
+        select ('c7206fff-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,p.id,'c7206000-late-'||n,'Late case '||n,'grievance',$1,$2,'Step 2','Article 5','active',case when n>600 or n%3=1 then current_date+30 else (now() at time zone 'America/New_York')::date-1-(n%200) end,$3,false,now(),now()
+        from generate_series(1,1000) n
+        join lateral (select id from public.member_profiles where chapter_id=$2 order by id offset n%150 limit 1) p on true`, [scale.org, chapter, id("c7206000", 4)]);
+      await db.query(`insert into public.casework_deadlines(case_id,organization_id,chapter_id,kind,label,due_at,status,created_by)
+        select c.id,$1,$2,'response','Fictional step',now()+case when n>600 then 9 else -2-(n%50) end*interval '1 day','active',$3
+        from generate_series(1,1000) n join public.member_cases c on c.reference='c7206000-late-'||n where n>600 or n%3=1`, [scale.org, chapter, id("c7206000", 4)]);
+      await db.query("insert into private.case_identity_privacy(case_id) select id from public.member_cases where reference like 'c7206000-late-%' and right(id::text,3)::integer%3=0");
+      await db.query(`insert into public.member_vp_case_reviews(chapter_id,case_id,reviewed_by)
+        select chapter_id,id,$1 from public.member_cases where reference like 'c7206000-late-%' and right(id::text,3)::integer%2=0`, [scale.callers.orgVp.id]);
+      await db.query("set local session_replication_role = origin");
+      await db.query("analyze public.member_cases, private.case_identity_privacy, public.member_vp_case_reviews, public.casework_deadlines");
+      const { budget, calibrationMs } = await loadScaledBudget(db, 1_000, { label: "600 overdue cases" });
+      const read = () => call(scale.callers.orgVp, "select public.get_vp_overview() value");
+      const first = await read();
+      expect(first.error).toBeUndefined();
+      expect(first.value.attentionTotal).toBe(600);
+      expect(first.value.attentionQueue).toHaveLength(600);
+      expect(first.value.attention).toHaveLength(6);
+      expect(first.value.attentionQueue.map((row) => row.reviewed)).toEqual([...Array(300).fill(false), ...Array(300).fill(true)]);
+      const judged = await pairedFastest(db, first.ms, read, { baseMs: 1_000, budget });
+      reportPaired("staff desk overview, 600 overdue cases", judged.runs);
+      console.info("600 overdue cases", JSON.stringify({ calibrationMs, budget, firstMs: first.ms, bestMs: judged.best.ms, bytes: JSON.stringify(first.value.attentionQueue).length }));
+      expect(judged.best.ms, JSON.stringify(judged.runs)).toBeLessThan(judged.best.bound);
+    } finally {
+      await db.query("rollback to savepoint overdue_scale");
+    }
   }, runnerTimeout(120_000));
 
   it("keeps the converted helpers' exact query, settings and grants", async () => {

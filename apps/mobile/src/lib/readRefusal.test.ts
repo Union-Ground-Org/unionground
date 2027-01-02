@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { attachBusinessRpcProvenance } from '../services/businessWriters';
 import { isAuthoritativeReadRefusal, isReadRefusal } from './readRefusal';
 
 // BUG-UG-NATIVE-CONVERSATION-REFRESH-FAILURE-HIDES-LOADED-MESSAGES-20261115
@@ -58,5 +59,13 @@ describe('isReadRefusal', () => {
     }
     expect(isAuthoritativeReadRefusal(new TypeError('Network request failed'))).toBe(false);
     expect(isAuthoritativeReadRefusal({ cause: { cause: { cause: { cause: { code: '42501' } } } } })).toBe(false);
+  });
+  it('recognizes HTTP 401 and 403 carried on business RPC provenance', () => {
+    const unauth = attachBusinessRpcProvenance({ code: 'unauthorized', message: 'JWT rejected' }, 401);
+    const forbidden = attachBusinessRpcProvenance({ code: 'forbidden', message: 'Forbidden' }, 403);
+    expect(isReadRefusal(unauth)).toBe(true);
+    expect(isAuthoritativeReadRefusal(unauth)).toBe(false);
+    expect(isReadRefusal(forbidden)).toBe(true);
+    expect(isAuthoritativeReadRefusal(forbidden)).toBe(true);
   });
 });

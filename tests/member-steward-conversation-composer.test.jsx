@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { endMessageDraftSession } from "../src/lib/messageDrafts.js";
 
 // REQ-UG-MEMBER-FIND-MY-STEWARD-HOME-ENTRY-20260922, inbox half.
 //
@@ -37,6 +38,21 @@ function show({ focus = null, conversations = [], onStartStewardConversation = v
   return onStartStewardConversation;
 }
 
+const PRIYA = {
+  id: "conv-priya", counterpartRole: "steward", stewardUserId: "steward-priya",
+  sender: "Priya Chandran", initials: "PC", preview: "Hello", dateLabel: "Sep 22", unread: 0,
+  messages: [{ id: "m-1", conversation_id: "conv-priya", user_id: "member-1", sender_kind: "steward", sender_name: "Priya Chandran", body: "How did it go?", created_at: "2026-09-22T15:00:00Z", read_at: "2026-09-22T15:00:00Z" }],
+};
+const composer = () => document.querySelector('.inbox-composer [name="message"]');
+function page({ focus = stewardFocus, conversations = [], desktop = false, alt = false, onReadConversation = vi.fn().mockResolvedValue(null), onStartStewardConversation = vi.fn(), ...more } = {}) {
+  return <LanguageProvider lang="en">
+    <MessagesView data={makeData(conversations)} focus={focus} desktop={desktop} alt={alt}
+      onSendMessage={vi.fn().mockResolvedValue({})} onReadConversation={onReadConversation}
+      onReadBroadcast={vi.fn().mockResolvedValue(null)} onOpenTopics={vi.fn()}
+      onStartStewardConversation={onStartStewardConversation} {...more} />
+  </LanguageProvider>;
+}
+
 const stewardFocus = { view: "messages", startStewardUserId: "steward-priya", stewardName: "Priya Chandran" };
 
 describe("steward-addressed first message", () => {
@@ -54,20 +70,14 @@ describe("steward-addressed first message", () => {
   });
 
   it("sends the first message against that steward's id and opens the new thread", async () => {
-    const onStart = vi.fn().mockResolvedValue({ conversationId: "conv-priya" });
-    show({
-      focus: stewardFocus,
-      onStartStewardConversation: onStart,
-      conversations: [{
-        id: "conv-priya", counterpartRole: "steward", stewardUserId: "steward-priya",
-        sender: "Priya Chandran", initials: "PC", preview: "Hello", dateLabel: "Sep 22", unread: 0, messages: [],
-      }],
-    });
+    const onStart = vi.fn(async () => { view.rerender(page({ onStartStewardConversation: onStart, conversations: [PRIYA] })); return { conversationId: "conv-priya" }; });
+    const view = render(page({ onStartStewardConversation: onStart }));
     fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "Can we talk about my schedule?" } });
     fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
-    await waitFor(() => expect(onStart).toHaveBeenCalledWith("steward-priya", "Can we talk about my schedule?"));
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith("steward-priya", "Can we talk about my schedule?", expect.any(String)));
     // The composer closes once the bound conversation exists.
     await waitFor(() => expect(screen.queryByRole("heading", { name: /Start a conversation with/ })).toBeNull());
+    expect(composer()).toHaveValue("");
   });
 
   it("keeps the composer and shows an error when the send fails", async () => {
@@ -140,5 +150,83 @@ describe("steward-addressed first message", () => {
     const feed = document.querySelector(".inbox-feed") ?? document.body;
     expect(within(feed).getByText("Sam Okafor")).toBeInTheDocument();
     expect(within(feed).getByText("Priya Chandran")).toBeInTheDocument();
+  });
+});
+
+// Fault 5 of the member grade of December 24, 2026: Contact asked for a "first
+// message" to a Steward the member already writes to, in the narrow list
+// column, with the box below the window and the focus at the top of the page.
+describe("Contact on a Steward", () => {
+  afterEach(() => endMessageDraftSession());
+
+  it.each([[true, false], [true, true]])("opens the first message in the reading pane with the box focused (desktop=%s, alt=%s)", (desktop, alt) => {
+    render(page({ desktop, alt }));
+    const heading = screen.getByRole("heading", { name: "Start a conversation with Priya Chandran" });
+    expect(heading.closest(".inbox-detail, .ug-msg-thread")).not.toBeNull();
+    expect(heading.closest(".inbox-panel, .ug-msg-list")).toBeNull();
+    expect(screen.getByLabelText("First message to your committee contact")).toHaveFocus();
+    expect(document.querySelector(".message-panes")).toHaveAttribute("data-view", "thread");
+    expect(document.querySelector(".inbox-detail__empty, .ug-msg-empty")).toBeNull();
+  });
+
+  it("keeps it in the page, with the box focused, at phone width", () => {
+    render(page());
+    expect(screen.getByLabelText("First message to your committee contact")).toHaveFocus();
+  });
+
+  it.each([[false, false], [true, false], [true, true]])("opens the conversation they already have, ready to write (desktop=%s, alt=%s)", async (desktop, alt) => {
+    const onReadConversation = vi.fn().mockResolvedValue(null);
+    render(page({ desktop, alt, conversations: [PRIYA], onReadConversation }));
+    expect(screen.queryByRole("heading", { name: /Start a conversation with/ })).toBeNull();
+    expect(screen.getAllByText("How did it go?").length).toBeGreaterThan(0);
+    if (desktop) expect(composer()).toHaveFocus();
+    await waitFor(() => expect(onReadConversation).toHaveBeenCalledExactlyOnceWith("conv-priya"));
+  });
+
+  it("opens it when the conversations are read only after the page, and moves what was typed into the reply", () => {
+    const view = render(page({ desktop: true }));
+    fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "My schedule changed" } });
+    view.rerender(page({ desktop: true, conversations: [PRIYA] }));
+    expect(screen.queryByRole("heading", { name: /Start a conversation with/ })).toBeNull();
+    expect(composer()).toHaveValue("My schedule changed");
+    expect(composer()).toHaveFocus();
+  });
+
+  it("keeps a first message with no answer on show when its conversation turns up", async () => {
+    const onStart = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const view = render(page({ desktop: true, onStartStewardConversation: onStart }));
+    fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "Help" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    view.rerender(page({ desktop: true, onStartStewardConversation: onStart, conversations: [PRIYA] }));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByLabelText("First message to your committee contact")).toHaveValue("Help");
+  });
+
+  it("sends those words from the conversation as the first message whose answer was lost, never a second one", async () => {
+    const onStart = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const onSendMessage = vi.fn().mockResolvedValue({ messageId: "m-2" });
+    const view = render(page({ onStartStewardConversation: onStart, onSendMessage }));
+    fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "Can we talk?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start conversation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("If it already arrived, it is not sent twice.");
+    // Contact is pressed again once the list holds the conversation it started.
+    view.rerender(page({ onStartStewardConversation: onStart, onSendMessage, conversations: [PRIYA], focus: { ...stewardFocus, nonce: 2 } }));
+    await waitFor(() => expect(composer()).toHaveValue("Can we talk?"));
+    fireEvent.submit(composer().form);
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(onSendMessage).toHaveBeenCalledWith("conv-priya", "Can we talk?", false, null, onStart.mock.calls[0][2]);
+    await waitFor(() => expect(composer()).toHaveValue(""));
+  });
+
+  it("waits in the list while another conversation is open, with its text", () => {
+    const other = { ...PRIYA, id: "conv-general", stewardUserId: null, sender: "Campaign committee member", messages: [] };
+    render(page({ desktop: true, conversations: [other] }));
+    fireEvent.change(screen.getByLabelText("First message to your committee contact"), { target: { value: "Later today" } });
+    fireEvent.click(document.querySelector('[data-inbox-row="direct-conv-general"]'));
+    const box = screen.getByLabelText("First message to your committee contact");
+    expect(box).toHaveValue("Later today");
+    expect(box.closest(".inbox-panel")).not.toBeNull();
+    expect(box).not.toHaveFocus();
   });
 });

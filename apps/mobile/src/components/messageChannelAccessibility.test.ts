@@ -16,8 +16,12 @@ const mocks = vi.hoisted(() => ({
   mentionSearch: false,
   platform: 'ios',
 }));
-type HostProps = { children?: ReactNode; accessibilityLabel?: string; onPress?: () => void };
+type HostProps = { children?: ReactNode; accessibilityLabel?: string; accessibilityValue?: { text?: string }; onPress?: () => void };
 type ReactModule = typeof import('react');
+// Record #13572: Messages now draws the Catch up tile; this suite's stand-in has no press primitive, so the row is stood in.
+// The real Threads tile and transport have their own bounded screen proof.
+vi.mock('../features/useThreadsTile', () => ({ useThreadsTile: () => null }));
+vi.mock('./MessagesTileRow', () => ({ MessagesTileRow: () => null }));
 vi.mock('../features/guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null, NativeCoachMark: () => null, NativeOrgStartGuide: () => null }));
 vi.mock('react', async (original) => ({
   ...await original<ReactModule>(),
@@ -26,17 +30,19 @@ vi.mock('react', async (original) => ({
 vi.mock('react-native', () => {
   const Host = ({ children }: HostProps) => createElement('div', null, children);
   return {
+    // The Messages header's word fit reads the text size (ledger 1183).
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     Platform: { get OS() { return mocks.platform; } }, View: Host, ScrollView: Host,
     Text: ({ children }: HostProps) => createElement('span', null, children),
     TextInput: () => null,
-    Pressable: ({ children, accessibilityLabel, onPress }: HostProps) => {
+    Pressable: ({ children, accessibilityLabel, accessibilityValue, onPress }: HostProps) => {
       if (accessibilityLabel && onPress) mocks.presses.set(accessibilityLabel, onPress);
-      return createElement('button', { 'aria-label': accessibilityLabel }, children);
+      return createElement('button', { 'aria-label': accessibilityLabel, 'data-value': accessibilityValue?.text }, children);
     },
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
   };
 });
-vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+vi.mock('@expo/vector-icons', () => ({ Ionicons: ({ name }: { name: string }) => createElement('i', { 'data-icon': name }) }));
 vi.mock('./SupportLink', () => ({ SupportLink: () => null }));
 vi.mock('expo-router', () => ({ useNavigation: () => ({ setParams: vi.fn() }), useIsFocused: () => true, useRouter: () => ({ push: mocks.push }), Redirect: () => null, useLocalSearchParams: () => ({}) }));
 vi.mock('../data/useChannels', () => ({ useChannelStore: () => ({
@@ -57,9 +63,8 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('../lib/chrome', () => ({ useNativeTabContentInset: () => 0, screenBottomInset: () => 0 }));
 vi.mock('./PinnedHeader', () => ({ PinnedHeaderScreen: ({ children }: HostProps) => createElement('div', null, children) }));
 vi.mock('../services/haptics', () => ({ haptics: { select: mocks.select } }));
-vi.mock('../services/supabase', () => ({ startMemberConversation: vi.fn() }));
+vi.mock('../services/supabase', () => ({ startMemberConversation: vi.fn(), captureSessionWriter: vi.fn() }));
 vi.mock('../services/messageWorkflowPreference', () => ({}));
-vi.mock('./MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
 vi.mock('./FunctionDeck', () => ({ functionIcons: {} }));
 vi.mock('./NumberFlow', () => ({ NumberFlow: () => null }));
 vi.mock('./RowHighlight', () => {
@@ -74,13 +79,12 @@ vi.mock('./ui', () => {
       mocks.presses.set(label, onPress);
       return createElement('button', null, label);
     },
+    StatusPill: ({ label, tone }: { label: string; tone?: string }) => createElement('span', { 'data-tone': tone }, label),
     Body: Host, Card: Host, Heading: Host, Notice: Host, Screen: Host, StateMessage: Host };
 });
 
 import MessagesScreen from '../../app/messages';
-import { WorkWidgets } from './WorkWidgets';
 import { buildMessageInbox } from '../lib/messageInbox';
-import { MEMBER_WORK_WIDGETS } from '../lib/hatFunctions';
 
 beforeEach(() => {
   mocks.channels = [];
@@ -111,33 +115,51 @@ describe('native Messages follows the saved language on either platform', () => 
 
     const html = renderToStaticMarkup(createElement(MessagesScreen));
     for (const text of language === 'es'
-      ? ['Mensajes', 'Buscar mensajes', 'Recordatorios', 'RECIENTES', 'Conversación privada']
-      : ['Messages', 'Search messages', 'Reminders', 'Your mentions', 'RECENT',
-        'Private conversation', 'Filter inbox', 'All', 'Unread', 'Direct', 'Channels', 'Jan 2']) {
+      // #13571: Messages opens in sections; the filter chips belong to Newest first.
+      ? ['Mensajes', 'Buscar mensajes', 'Recordatorios', 'Tus menciones', 'Conversación privada', 'Sin leer', 'Mensajes directos']
+      : ['Messages', 'Search messages', 'Reminders', 'Your mentions',
+        'Private conversation', 'Unread', 'Direct messages', 'Jan 2']) {
       expect(html).toContain(text);
     }
     expect(mocks.presses.has(language === 'es'
       ? 'Anuncios, Canal de la campaña, Reunión de la campaña, 2 mensajes no leídos'
-      : 'Anuncios, Campaign channel, Reunión de la campaña, 2 unread messages')).toBe(true);
+      // #12858: an English reader is told the channel is written in Spanish.
+      : 'Anuncios, Campaign channel, Reunión de la campaña, in Spanish, 2 unread messages')).toBe(true);
+    if (language === 'en') expect(html).toContain('Spanish · Campaign channel');
+    else expect(html).not.toContain('Español ·');
+    expect(html).not.toContain('Inglés ·');
+    if (language === 'en') expect(html).toMatch(/data-value="Jan 2[^"]*"/u);
     expect(html).toContain('Nos vemos mañana');
     expect(html).toContain('Reunión de la campaña');
     mocks.presses.get(language === 'es' ? 'Recordatorios' : 'Reminders')?.();
     expect(mocks.push).toHaveBeenLastCalledWith('/reminders');
-    mocks.presses.get(language === 'es' ? 'Sus menciones' : 'Your mentions')?.();
+    mocks.presses.get(language === 'es' ? 'Tus menciones' : 'Your mentions')?.();
     expect(mocks.push).toHaveBeenLastCalledWith('/mentions');
     expect(JSON.stringify({ dashboard, channels: mocks.channels })).toBe(input);
+  });
+
+  // #13057: a Spanish reader is told a channel is written in English. The
+  // text is shown as written, never translated.
+  it.each(platforms)('tells the Spanish profile an English channel is in English on %s', (platform) => {
+    mocks.platform = platform;
+    mocks.dashboard!.member.language = 'es';
+    mocks.channels = [{ id: 'channel-id', name: 'Committee updates', topic: 'The meeting is at the hall on Tuesday.', unread: 2, messages: [] }];
+
+    const html = renderToStaticMarkup(createElement(MessagesScreen));
+    expect(html).toContain('Inglés · Canal de la campaña');
+    expect(html).toContain('The meeting is at the hall on Tuesday.');
+    expect(mocks.presses.has('Committee updates, Canal de la campaña, The meeting is at the hall on Tuesday., en inglés, 2 mensajes no leídos')).toBe(true);
   });
 });
 
 describe('authenticated channel row labels', () => {
-  // Equivalent to the retained a3.json inbox shape: channel title, preview,
-  // unread count, and separate recent/list buttons. Keep the real name's #21.
-  it.each([
+  // Equivalent to the retained a3.json inbox shape: channel title, preview and
+  // unread count (#13571 removed the Recent strip). Keep the real name's #21.
+  it.each<[string, string, number]>([
     ['Welcome, new workers · #21', 'Channel reply', 2],
     ['Questions & answers!', 'Meeting update', 0],
     ['#general', 'Latest post', 1],
-  ] as const)('preserves %s while removing only the added display prefix', (name, preview, unread) => {
-    const dashboard = mocks.dashboard!;
+  ])('preserves %s while removing only the added display prefix', (name, preview, unread) => {
     mocks.channels = [{ id: 'channel-id', name, topic: preview, unread, messages: [] }];
     const input = JSON.stringify(mocks.channels);
     const [channel] = buildMessageInbox([], mocks.channels);
@@ -145,32 +167,30 @@ describe('authenticated channel row labels', () => {
 
     const html = renderToStaticMarkup(createElement(MessagesScreen));
     const unreadSuffix = unread ? `, ${unread} unread ${unread === 1 ? 'message' : 'messages'}` : '';
-    const recentLabel = `${name}, ${preview}${unreadSuffix}`;
     const rowLabel = `${name}, Campaign channel, ${preview}${unreadSuffix}`;
-    expect([...mocks.presses.keys()]).toContain(recentLabel);
-    expect(mocks.presses.has(rowLabel)).toBe(true);
+    expect([...mocks.presses.keys()]).toContain(rowLabel);
     expect(mocks.presses.has(`# ${name}, Campaign channel, ${preview}${unreadSuffix}`)).toBe(false);
     expect(html).toContain(`<span># ${name.replaceAll('&', '&amp;')}</span>`);
-    for (const label of [recentLabel, rowLabel]) {
-      mocks.presses.get(label)?.();
-      expect(mocks.push).toHaveBeenLastCalledWith('/channel/channel-id');
-    }
-    expect(mocks.select).toHaveBeenCalledTimes(2);
+    mocks.presses.get(rowLabel)?.();
+    expect(mocks.push).toHaveBeenLastCalledWith('/channel/channel-id');
+    expect(mocks.select).toHaveBeenCalledTimes(1);
     expect(mocks.presses.has('# Real contact, Private conversation, Direct reply')).toBe(true);
 
-    mocks.presses.clear();
-    const messages = MEMBER_WORK_WIDGETS.find((item) => item.key === 'messages');
-    if (!messages) throw new Error('Missing Messages widget');
-    const widgetHtml = renderToStaticMarkup(createElement(WorkWidgets, {
-      dashboard, channels: mocks.channels, desk: null, items: [messages],
-    }));
-    expect(mocks.presses.has(`${name}. Channel. ${preview}`)).toBe(true);
-    expect(mocks.presses.has(`# ${name}. Channel. ${preview}`)).toBe(false);
-    expect(mocks.presses.has('# Real contact. Private conversation. Direct reply')).toBe(true);
-    expect(widgetHtml).toContain(`<span>${name.replaceAll('&', '&amp;')}</span>`);
-    expect(widgetHtml).not.toContain(`<span># ${name.replaceAll('&', '&amp;')}</span>`);
-    mocks.presses.get(`${name}. Channel. ${preview}`)?.();
-    expect(mocks.push).toHaveBeenLastCalledWith('/channel/channel-id');
     expect(JSON.stringify(mocks.channels)).toBe(input);
+  });
+});
+
+// #12808, #13540: the screen itself draws the due pill on a
+// conversation awaiting a reply and the lock on a staff-only channel in the
+// inbox row, never the member-visible "#" disc (#13571 removed the Recent strip).
+describe('native Messages marks awaiting-reply and staff-only rows', () => {
+  it('draws the due pill and the lock on the row', () => {
+    mocks.platform = 'ios';
+    mocks.dashboard!.conversations[0]!.awaitingReply = true;
+    mocks.channels = [{ id: 'staff-room', name: 'Committee members', topic: 'Staff room', unread: 0, locked: true, messages: [] }];
+    const html = renderToStaticMarkup(createElement(MessagesScreen));
+    expect(html).toContain('<span data-tone="due">Awaiting reply</span>');
+    expect(html.match(/data-icon="lock-closed"/gu)).toHaveLength(1);
+    expect(html).not.toMatch(/<span[^>]*>#<\/span>/u);
   });
 });

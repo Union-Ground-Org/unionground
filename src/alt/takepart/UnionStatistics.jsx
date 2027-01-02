@@ -12,6 +12,9 @@ import { localeFor } from "../../lib/i18n.js";
 import { MemberApiError } from "../../lib/memberApiError.js";
 import { formatNumber } from "../format.js";
 import { BarChart, DataTable, HBars } from "./charts.jsx";
+import { pulseRowLabel } from "../../features/pulse/pulseCharts.js";
+import { recentChange } from "../../features/pulse/pulseInsights.js";
+import { pulseCopy } from "../../features/pulse/pulseCopy.js";
 import "../../lib/i18n/features/altTakePartStrings.js";
 
 export const OUTCOMES = ["upheld", "settled", "withdrawn", "denied", "other"];
@@ -41,6 +44,29 @@ function Panel({ id, title, sub = null, tools = null, children }) {
       {children}
     </div>
   );
+}
+
+function MonthlyChange({ rows, floor, measure }) {
+  const { t, lang } = useLang();
+  if (!Number.isSafeInteger(floor) || floor < 10 || rows.some((row) => row.count > 0 && row.count < floor)) return null;
+  const trend = recentChange(rows.map(({ month, count }) => ({ label: month, value: count })));
+  if (!trend) return null;
+  const { current, previous, delta } = trend;
+  const copy = pulseCopy(t);
+  const label = pulseRowLabel(current.label, lang);
+  // Show just the released months behind this sentence. The full table
+  // also includes the in-progress month and the other measure.
+  const compared = rows.slice(trend.unusual ? -8 : -3, -1);
+  return <>
+    <p className="ug-ta-muted">{trend.unusual ? copy.benchmark(label, trend, lang)
+      : copy.monthChange(label, current.value, pulseRowLabel(previous.label, lang), delta)}</p>
+    <details className="ug-ta-comparison">
+      <summary>{t("pulse.viewMonths")} · {measure}</summary>
+      <DataTable head={[t("altTakePart.stats_monthCol"), measure]}
+        rows={compared.map((row) => [pulseRowLabel(row.month, lang), formatNumber(row.count, lang)])} />
+      {trend.unusual && <p className="ug-ta-muted">{copy.signalHelp}</p>}
+    </details>
+  </>;
 }
 
 function Empty({ title, body }) {
@@ -124,8 +150,10 @@ export function UnionStatistics({ client = null }) {
         <Panel id="monthly" title={t("altTakePart.stats_monthlyTitle")} sub={t("altTakePart.stats_monthlySub")} tools={months.length ? toggle("monthly") : null}>
           <h3 className="ug-ta-muted">{t("altTakePart.stats_monthlyWins")}</h3>
           {wins ? <BarChart bars={bars(wins)} color="var(--ug-hero)" label={t("altTakePart.stats_monthlyWins")} /> : withheld}
+          {wins && <MonthlyChange rows={wins} floor={value.privacyFloor} measure={t("altTakePart.stats_monthlyWins")} />}
           <h3 className="ug-ta-muted">{t("altTakePart.stats_monthlyActions")}</h3>
           {actions ? <BarChart bars={bars(actions)} color="var(--ug-act-text)" label={t("altTakePart.stats_monthlyActions")} /> : withheld}
+          {actions && <MonthlyChange rows={actions} floor={value.privacyFloor} measure={t("altTakePart.stats_monthlyActions")} />}
           {months.length ? (
             <div id="ug-report-table-monthly" hidden={!tables.monthly}>
               <DataTable

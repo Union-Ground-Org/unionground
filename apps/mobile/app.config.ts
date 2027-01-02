@@ -273,7 +273,18 @@ function resolvePhoneBrand(environment: NodeJS.ProcessEnv, storeBuild: boolean):
 }
 
 const brand = resolvePhoneBrand(process.env, releaseIdentity.storeBuild);
+// The link scheme: the service's own in an official build, else a word made from
+// the build's own name (the rule of plugins/babel-brand-name.js, which writes it
+// into the app's code).
+function linkScheme({ name, official }: PhoneBrand): string {
+  if (official) return 'unionground';
+  const word = name.replace(/\([^)]*\)/g, ' ').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 40);
+  return /^[a-z]/.test(word) && !/^(?:https?|file|mailto|tel|sms|data|about|blob|javascript)$/.test(word) ? word : `app${word}`;
+}
 const brandText = (text: string) => text.replaceAll(UNION_GROUND_NAME, brand.name);
+// The iPhone's camera prompt (NSCameraUsageDescription) covers the document
+// scan and the meeting check-in scan; locales/es.json carries the Spanish.
+export const CAMERA_USAGE = brandText('Union Ground uses the camera only when you choose Scan document for an issue or task attachment, or Scan or Start station to read a meeting check-in code, which is read on the phone and not saved.');
 const officialBrandingFile = (name: string) => `../../branding/official/${name}`;
 const appIcon = brand.official ? officialBrandingFile('mark-tile-1024.png') : './assets/icon.png';
 const androidForeground = brand.official ? officialBrandingFile('mark-tile-1024.png') : './assets/android-icon-foreground.png';
@@ -367,6 +378,8 @@ if (brand.official && backendInputPresent && !(supabaseUrl && officialDomains.su
   throw new Error('Official Union Ground builds talk only to the official service; this backend is not on config/official-domains.json.');
 }
 
+const spanishPrompts = JSON.parse(brandText(readFileSync(new URL('./locales/es.json', import.meta.url), 'utf8'))) as { ios: Record<string, string> };
+
 const config: MobileExpoConfig = {
   name: brand.name,
   slug: 'union-ground-mobile',
@@ -374,7 +387,7 @@ const config: MobileExpoConfig = {
   version: releaseIdentity.applicationVersion,
   platforms: ['ios', 'android'],
   orientation: 'portrait',
-  scheme: 'unionground',
+  scheme: linkScheme(brand),
   userInterfaceStyle: 'light',
   backgroundColor: '#F6F2E9',
   newArchEnabled: true,
@@ -388,6 +401,8 @@ const config: MobileExpoConfig = {
     fallbackToCacheTimeout: 0,
     ...(updateChannel ? { requestHeaders: { 'expo-channel-name': updateChannel } } : {}),
   },
+  // #14589: the Spanish camera prompt on iPhone (InfoPlist.strings), with this build's own name.
+  locales: { es: spanishPrompts },
   ios: {
     icon: appIcon,
     supportsTablet: false,
@@ -397,6 +412,13 @@ const config: MobileExpoConfig = {
       associatedDomains: appLinksPolicy.domains.map((domain) => `applinks:${domain}`),
     } : {}),
     infoPlist: {
+      // iPhone rotates independently of the Android portrait setting above.
+      UISupportedInterfaceOrientations: [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationPortraitUpsideDown',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
       NSMicrophoneUsageDescription: brandText('Union Ground records voice notes only while you are actively recording in the shortcuts panel.'),
     },
     // The app reaches cryptography only through the operating system (TLS,
@@ -423,6 +445,7 @@ const config: MobileExpoConfig = {
   },
   android: {
     icon: androidForeground,
+    allowBackup: false,
     package: releaseIdentity.applicationId,
     versionCode: 2,
     adaptiveIcon: {
@@ -474,8 +497,21 @@ const config: MobileExpoConfig = {
       'expo-image-picker',
       {
         photosPermission: false,
-        cameraPermission: brandText('Union Ground uses the camera only when you choose Scan document for an issue or task attachment.'),
+        cameraPermission: CAMERA_USAGE,
         microphonePermission: brandText('Union Ground records voice notes only while you are actively recording in the shortcuts panel.'),
+      },
+    ],
+    // The meetings desk's Scan and the check-in station read check-in QR codes.
+    // Same camera reason as the image picker (both write
+    // NSCameraUsageDescription), the voice-note microphone reason kept, and
+    // no extra Android audio permission. Spanish: locales/es.json.
+    [
+      'expo-camera',
+      {
+        cameraPermission: CAMERA_USAGE,
+        microphonePermission: brandText('Union Ground records voice notes only while you are actively recording in the shortcuts panel.'),
+        recordAudioAndroid: false,
+        barcodeScannerEnabled: true,
       },
     ],
     [
@@ -507,8 +543,14 @@ const config: MobileExpoConfig = {
     './modules/home-widgets/app.plugin.js',
     './modules/store-age-signal/app.plugin.js',
     './plugins/with-android-keep-rules.js',
-    // iOS 27 kills apps that keep the pre-scene life cycle; this registers
-    // Expo's scene delegate and hands it the React Native factory.
+    './plugins/with-android-hidden-tab-hit-testing.js',
+    './plugins/with-android-fold-config-changes.js',
+    './plugins/with-android-text-advance-width.js',
+    './plugins/with-android-send-writes-once.js',
+    './plugins/with-android-tab-past-greyed-buttons.js',
+    // iOS 27 kills apps that keep the pre-scene life cycle; this registers Expo's scene
+    // delegate and hands it the React Native factory (BUG-UG-MOBILE-IOS-27-LAUNCH-TRAP-
+    // NO-SCENE-LIFECYCLE-20260926).
     './plugins/with-ios-scene-lifecycle.js',
     // Reminders are scheduled on the device. No remote push service is
     // provisioned, so the unused aps-environment entitlement is removed.

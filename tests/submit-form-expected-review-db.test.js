@@ -1,8 +1,8 @@
 // @vitest-environment node
 //
 // BUG-UG-FORM-SUBMIT-FILES-CONTENT-THE-SUBMITTER-NEVER-SAW-20261114 (#8705).
-// Submitting a form files only what the submitter reviewed (gate stage 146 on
-// #8700, finding r8s1). submit_form filed the row as it stood with whatever
+// Submitting a form files only what the submitter reviewed (#8700).
+// submit_form filed the row as it stood with whatever
 // filer signature was current, so another session that replaced the answers
 // or attachments and signed the replacement after this device's last check
 // had its content filed by this device's Submit. It now takes an optional

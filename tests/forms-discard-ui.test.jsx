@@ -59,12 +59,12 @@ describe("discarding a saved draft", () => {
   });
 });
 
-// #8309 gate round 1: a discard coordinates with the template's save lane and
+// #8309: a discard coordinates with the template's save lane and
 // with offline replay. Each test uses its own member, since lanes outlive a
 // render.
-function lanes(memberId, forms, { onSaveDraft, onDiscardDraft, onCheckDraft = null }) {
+function lanes(memberId, forms, { onSaveDraft, onDiscardDraft, onCheckDraft = null, lang = "en" }) {
   const tree = (rows, focus = null) => (
-    <LanguageProvider lang="en">
+    <LanguageProvider lang={lang}>
       <FormsView data={{ member: { id: memberId }, forms: rows }} onSaveDraft={onSaveDraft} onSubmit={vi.fn()} onDiscardDraft={onDiscardDraft} onCheckDraft={onCheckDraft} focus={focus} />
     </LanguageProvider>
   );
@@ -72,15 +72,15 @@ function lanes(memberId, forms, { onSaveDraft, onDiscardDraft, onCheckDraft = nu
   return { rerender: (rows, focus) => view.rerender(tree(rows, focus)) };
 }
 const draft = (id, extra = {}) => ({ id, templateKey: "grievance", status: "draft", step: 0, answers: { summary: "Saved" }, cosigners: [], ...extra });
-async function confirmDiscard() {
-  fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
-  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+async function confirmDiscard(lang = "en") {
+  fireEvent.click(screen.getByRole("button", { name: lang === "es" ? "Descartar borrador" : "Discard draft" }));
+  fireEvent.click(screen.getByRole("button", { name: lang === "es" ? "Descartar" : "Discard" }));
   await flush();
 }
 
 describe("discarding coordinates with saving", () => {
 
-  it("keeps the saved baseline and the unsent edits when the editor's discard is refused (r1s2)", async () => {
+  it("keeps the saved baseline and the unsent edits when the editor's discard is refused", async () => {
     let saves = 0;
     const onSaveDraft = vi.fn(async () => ({ formId: "grv-kept", dataVersion: `v${(saves += 1) + 1}` }));
     const onDiscardDraft = vi.fn().mockRejectedValue(new Error("attachment not confirmed"));
@@ -99,7 +99,7 @@ describe("discarding coordinates with saving", () => {
       answers: expect.objectContaining({ narrative: "Unsent edit" }) }));
   });
 
-  it("waits for a save already sent before asking for the delete (r1s3, foreground)", async () => {
+  it("waits for a save already sent before asking for the delete (foreground)", async () => {
     let finishSave;
     const onSaveDraft = vi.fn(() => new Promise((resolve) => { finishSave = () => resolve({ formId: "grv-busy", dataVersion: null }); }));
     const onDiscardDraft = vi.fn().mockResolvedValue({ discarded: true });
@@ -115,7 +115,7 @@ describe("discarding coordinates with saving", () => {
     expect(onSaveDraft).toHaveBeenCalledTimes(1);
   });
 
-  it("does not replay a queued draft save that was removed while the pass was running (r1s3, replay)", async () => {
+  it("does not replay a queued draft save that was removed while the pass was running (replay)", async () => {
     const store = createMemoryStore();
     const userId = "lane-replay";
     const now = Date.now();
@@ -136,7 +136,7 @@ describe("discarding coordinates with saving", () => {
     expect(result.replayed).toBe(1);
   });
 
-  it("halts without sending a queued draft when the account changes while its entry is read (#8309 final r3s1)", async () => {
+  it("halts without sending a queued draft when the account changes while its entry is read (#8309)", async () => {
     const store = createMemoryStore();
     const userId = "lane-identity";
     const now = Date.now();
@@ -175,7 +175,7 @@ describe("discarding coordinates with saving", () => {
     expect(await store.getEntry(draftKey)).toEqual(expect.objectContaining({ writeToken: "new" }));
   });
 
-  it("does not save an edit made while the editor's discard is pending, once the discard succeeds (#8309 final r3s2)", async () => {
+  it("does not save an edit made while the editor's discard is pending, once the discard succeeds (#8309)", async () => {
     let finishDiscard;
     const onSaveDraft = vi.fn().mockResolvedValue({ formId: "grv-late", dataVersion: null });
     const onDiscardDraft = vi.fn(() => new Promise((resolve) => { finishDiscard = () => resolve({ discarded: true }); }));
@@ -213,7 +213,7 @@ describe("discarding coordinates with saving", () => {
   });
 });
 
-// #8309 final r6s1: a list discard with no save lane yet. No entry point may
+// #8309: a list discard with no save lane yet. No entry point may
 // open an editor on that draft until the discard settles, a discarded draft
 // never opens again from a stale list, and a discard made in the paired
 // desktop or phone tree fences an editor already open on the draft.
@@ -229,13 +229,20 @@ describe("no editor reaches a draft whose discard is pending or done", () => {
     return { onDiscardDraft, finish: () => finish(), refuse: () => refuse() };
   };
 
-  it("keeps Resume from opening the draft while its list discard is pending, with no save lane, and saves nothing", async () => {
+  it.each([
+    ["en", "Resume draft", "Wait for the draft discard to finish."],
+    ["es", "Continuar borrador", "Espera a que termine de descartarse el borrador."],
+  ])("explains why Resume is unavailable during a discard with no save lane in %s", async (lang, label, reason) => {
     const onSaveDraft = vi.fn().mockResolvedValue({ formId: "grv-nolane", dataVersion: null });
     const discard = pendingDiscard();
-    lanes("lane-r6s1-resume", [draft("grv-nolane")], { onSaveDraft, onDiscardDraft: discard.onDiscardDraft });
-    await confirmDiscard();
+    lanes(`lane-resume-${lang}`, [draft("grv-nolane")], { lang, onSaveDraft, onDiscardDraft: discard.onDiscardDraft });
+    await confirmDiscard(lang);
     expect(discard.onDiscardDraft).toHaveBeenCalledWith("grv-nolane", "grievance");
-    fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
+    const resume = screen.getByRole("button", { name: label });
+    expect(resume).toHaveAttribute("aria-disabled", "true");
+    expect(resume).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeVisible();
+    fireEvent.click(resume);
     await flush();
     expect(editorOpen()).toBe(false);
     await act(async () => { discard.finish(); });
@@ -245,20 +252,41 @@ describe("no editor reaches a draft whose discard is pending or done", () => {
   });
 
 
-  it("does not reopen a discarded draft from a list that has not refreshed yet", async () => {
+  it.each([
+    ["en", "Resume draft", "This draft was discarded."],
+    ["es", "Continuar borrador", "Este borrador se descartó."],
+  ])("explains why Resume is unavailable for a discarded draft in a stale list in %s", async (lang, label, reason) => {
     const onSaveDraft = vi.fn().mockResolvedValue({ formId: "grv-stale", dataVersion: null });
     const onDiscardDraft = vi.fn().mockResolvedValue({ discarded: true });
-    lanes("lane-r6s1-stale", [draft("grv-stale")], { onSaveDraft, onDiscardDraft });
-    await confirmDiscard();
-    fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
+    lanes(`lane-stale-${lang}`, [draft("grv-stale")], { lang, onSaveDraft, onDiscardDraft });
+    await confirmDiscard(lang);
+    const resume = screen.getByRole("button", { name: label });
+    expect(resume).toHaveAttribute("aria-disabled", "true");
+    expect(resume).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeVisible();
+    fireEvent.click(resume);
     await flush();
     expect(editorOpen()).toBe(false);
     expect(onSaveDraft).not.toHaveBeenCalled();
   });
 
+  it("makes Resume available again when the discard is refused", async () => {
+    const onSaveDraft = vi.fn();
+    const discard = pendingDiscard();
+    lanes("lane-resume-after-refusal", [draft("grv-resume")], { onSaveDraft, onDiscardDraft: discard.onDiscardDraft });
+    await confirmDiscard();
+    const resume = screen.getByRole("button", { name: "Resume draft" });
+    expect(resume).toHaveAccessibleDescription("Wait for the draft discard to finish.");
+    await act(async () => { discard.refuse(); });
+    expect(resume).not.toHaveAttribute("aria-disabled");
+    expect(resume).not.toHaveAccessibleDescription();
+    fireEvent.click(resume);
+    expect(editorOpen()).toBe(true);
+  });
+
   it("opens a draft with the same id again once a refreshed list showed it gone (a reset demo)", async () => {
     const onSaveDraft = vi.fn().mockResolvedValue({ formId: "grv-reset", dataVersion: null });
-    const view = lanes("lane-r6s1-reset", [draft("grv-reset")], { onSaveDraft, onDiscardDraft: vi.fn().mockResolvedValue({ discarded: true }) });
+    const view = lanes("lane-reset", [draft("grv-reset")], { onSaveDraft, onDiscardDraft: vi.fn().mockResolvedValue({ discarded: true }) });
     await confirmDiscard();
     view.rerender([]);
     await flush();
@@ -269,7 +297,7 @@ describe("no editor reaches a draft whose discard is pending or done", () => {
     expect(editorOpen()).toBe(true);
   });
 
-  // #8966 round 1 r1s2, the reviewer's scenario: tab A saves draft D and
+  // #8966: tab A saves draft D and
   // closes it, keeping its save lane; tab B discards D; tab A's list no longer
   // shows D and the member starts a fresh grievance. The fresh form checks D
   // directly before its first save and, finding it gone, starts a new draft:
@@ -279,7 +307,7 @@ describe("no editor reaches a draft whose discard is pending or done", () => {
   it("opens the draft again after a refused list discard", async () => {
     const onSaveDraft = vi.fn().mockResolvedValue({ formId: "grv-kept-list", dataVersion: null });
     const discard = pendingDiscard();
-    lanes("lane-r6s1-refused", [draft("grv-kept-list")], { onSaveDraft, onDiscardDraft: discard.onDiscardDraft });
+    lanes("lane-refused", [draft("grv-kept-list")], { onSaveDraft, onDiscardDraft: discard.onDiscardDraft });
     await confirmDiscard();
     await act(async () => { discard.refuse(); });
     await flush();
@@ -290,7 +318,7 @@ describe("no editor reaches a draft whose discard is pending or done", () => {
 
   it("fences an editor open on the draft when the paired tree discards it, and closes it without saving", async () => {
     const onSaveDraft = vi.fn().mockResolvedValue({ formId: "grv-paired", dataVersion: null });
-    lanes("lane-r6s1-paired", [draft("grv-paired")], { onSaveDraft, onDiscardDraft: vi.fn() });
+    lanes("lane-paired", [draft("grv-paired")], { onSaveDraft, onDiscardDraft: vi.fn() });
     fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
     await flush();
     expect(editorOpen()).toBe(true);

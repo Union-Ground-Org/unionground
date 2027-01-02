@@ -43,7 +43,7 @@ import {
 import { createCapturedSessionRpcClient } from './supabase';
 
 export type LearningRpcClient = {
-  rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }>;
+  rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown; status?: number }>;
 };
 
 export const LEARNING_RPC_NAMES: readonly string[] = [
@@ -63,9 +63,16 @@ export type LearningFailureKind = LearningErrorKind | 'contract';
 /** A refused, conflicting or unverifiable call; its message is never shown. */
 export class LearningRequestError extends Error {
   readonly kind: LearningFailureKind;
+  /** The answer's HTTP status: a 401 or 403 is a refusal whatever its code. */
+  readonly status: number | undefined;
+  /** The server's own code, without which nobody refused (writeWasNotAnswered, #17272). */
+  readonly code: string | undefined;
 
-  constructor(kind: LearningFailureKind, message: string) {
-    super(message);
+  constructor(kind: LearningFailureKind, message: string, options: { cause?: unknown; status?: number } = {}) {
+    super(message, { cause: options.cause });
+    this.status = options.status;
+    const code: unknown = typeof options.cause === 'object' && options.cause !== null ? Reflect.get(options.cause, 'code') : undefined;
+    this.code = typeof code === 'string' && code !== '' ? code : undefined;
     this.name = 'LearningRequestError';
     this.kind = kind;
   }
@@ -135,8 +142,8 @@ const STATUS_AFTER: Record<LearningTransition, LearningItem['status']> = {
 
 export function createLearningContentApi(client: LearningRpcClient, clock: () => number = () => Date.now()): LearningContentApi {
   async function call(name: string, args: Record<string, unknown>): Promise<unknown> {
-    const { data, error } = await client.rpc(name, args);
-    if (error) throw new LearningRequestError(learningErrorKind(error), `${name}_refused`);
+    const { data, error, status } = await client.rpc(name, args);
+    if (error) throw new LearningRequestError(learningErrorKind(error), `${name}_refused`, { cause: error, status });
     return data;
   }
 
@@ -182,7 +189,9 @@ export function createLearningContentApi(client: LearningRpcClient, clock: () =>
         p_scope: scope,
         p_offset: boundedOffset(offset),
       })), LEARNING_WORKSPACE_PAGE, 'learning_workspace');
-      if (!workspace.canManage || workspace.items.some((item) => item.scope !== scope)) throw new LearningContractError('learning_workspace_unverified');
+      // An answer that this person no longer manages the scope is a refusal.
+      if (!workspace.canManage) throw new LearningRequestError('forbidden', 'learning_workspace_refused', { cause: { code: 'not_authorized' } });
+      if (workspace.items.some((item) => item.scope !== scope)) throw new LearningContractError('learning_workspace_unverified');
       return workspace;
     },
 

@@ -141,6 +141,9 @@ const REVIEWED_EAS_PROFILES = Object.freeze({
     // Each profile reads only its own over-the-air update channel.
     channel: "production",
     autoIncrement: true,
+    // Record #12992: the EAS image with Xcode 27.2, so the store build uses the
+    // iOS 27 SDK Apple requires from April 2027. Not EAS's default image.
+    ios: { image: "macos-tahoe-26.6-xcode-27.2" },
     env: {
       MOBILE_BUILD_PROFILE: "production",
       MOBILE_RELEASE_ENV: "production",

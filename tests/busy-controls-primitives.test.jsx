@@ -5,7 +5,7 @@ import { BusyButton, BusyFieldset, BusyInput, BusyRegion, BusySelect, BusyTextar
 import { prepareBusyWrite, runBusyWrite } from "../src/lib/busyWrite.js";
 import { afterRenderingUpdate, enableFocusFixup } from "./helpers/focusFixup.js";
 
-describe("busy write controls keep the member's place", () => {
+describe("busy write controls keep the worker's place", () => {
   it.each([{ key: "Escape" }, { key: "Tab" }, { key: "c", ctrlKey: true }, { key: "a", metaKey: true }])("preserves navigation and copying through a pending field and boundary (%j)", key => {
     const navigate = vi.fn();
     render(<div onKeyDown={navigate}><BusyFieldset pending><BusyInput pending aria-label="Pending value" defaultValue="before" /></BusyFieldset></div>);

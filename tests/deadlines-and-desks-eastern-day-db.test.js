@@ -178,21 +178,21 @@ live("casework deadlines and the desks read the Eastern day on a disposable data
     }
   });
 
-  it("dates an evening discipline case and an evening grievance on their Eastern days in the timing detector (#8868)", async () => {
+  it("dates an evening grievance on its Eastern day and a discipline case on its own incident date in the timing detector (#8868, #16888)", async () => {
     for (const timeZone of ["UTC", offZone, "America/New_York"]) {
       const flag = await rolledBack(async () => {
-        for (const [id, suffix, title, type, at] of [
-          [ID.grievance, "G", "Evening scheduling grievance", "Scheduling", EVENING_GRIEVANCE],
-          [ID.discipline, "D", "Evening suspension", "Discipline", EVENING_INCIDENT],
+        for (const [id, suffix, title, type, at, incidentOn] of [
+          [ID.grievance, "G", "Evening scheduling grievance", "Scheduling", EVENING_GRIEVANCE, null],
+          [ID.discipline, "D", "Evening suspension", "Discipline", EVENING_INCIDENT, "2026-11-03"],
         ]) {
           await db.query(
-            `insert into public.member_cases(id, user_id, reference, title, case_type, organization_id, chapter_id, step, status, steward_user_id, created_at)
-             values ($1, $2, $3, $4, $5, $6, $7, 'Intake', 'active', $8, $9::timestamptz)`,
-            [id, ID.member, `EASTERN-${suffix}`, title, type, ID.org, CHAPTER, ID.steward, at],
+            `insert into public.member_cases(id, user_id, reference, title, case_type, organization_id, chapter_id, step, status, steward_user_id, created_at, incident_date)
+             values ($1, $2, $3, $4, $5, $6, $7, 'Intake', 'active', $8, $9::timestamptz, $10::date)`,
+            [id, ID.member, `EASTERN-${suffix}`, title, type, ID.org, CHAPTER, ID.steward, at, incidentOn],
           );
         }
         const adverse = (await db.query(
-          "select adverse_on::text from private.casework_retaliation_adverse_events('2026-10-01') where adverse_id = $1", [ID.discipline],
+          "select coalesce(adverse_typed_on, private.local_day('America/New_York', adverse_at))::text as adverse_on from private.casework_retaliation_adverse_events('2026-10-01') where adverse_id = $1", [ID.discipline],
         )).rows[0];
         await db.query("select private.casework_detect_retaliation_timing($1, $2, 200)", [ID.org, CHAPTER]);
         const stored = (await db.query(
@@ -407,8 +407,9 @@ live("casework deadlines and the desks read the Eastern day on a disposable data
     for (const timeZone of ["UTC", offZone, "America/New_York"]) {
       const found = await rolledBack(async () => {
         const id = await memberCase("Discipline", "Early morning suspension", "2025-11-02 00:30:00 America/New_York");
+        await db.query("update public.member_cases set incident_date = '2025-11-02' where id = $1", [id]);
         return (await db.query(
-          "select adverse_on::text from private.casework_retaliation_adverse_events('2026-11-02') where adverse_id = $1", [id],
+          "select coalesce(adverse_typed_on, private.local_day('America/New_York', adverse_at))::text as adverse_on from private.casework_retaliation_adverse_events('2026-11-02') where adverse_id = $1", [id],
         )).rows;
       }, timeZone);
       expect(found, timeZone).toEqual([{ adverse_on: "2025-11-02" }]);

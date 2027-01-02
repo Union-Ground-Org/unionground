@@ -34,13 +34,21 @@ describe("finding the invitation tool", () => {
 
   it("offers nothing to a role that cannot invite", () => {
     expect(tools([])).toEqual([]);
-    expect(tools(["committee member", "campaign lead", "advisor"])).toEqual([]);
+    expect(tools(["steward", "coordinator"])).toEqual([]);
+  });
+
+  // #14661: the Advisor desk's Invite people.
+  it("offers an Advisor the Advisor desk's invitation page", () => {
+    const [advisor] = tools(["advisor"]);
+    expect(advisor.focus.path).toBe("/m/advisor/invite");
+    expect(advisor.snippet).toBe("Advisor desk · invite people into the campaigns you manage");
+    expect(tools(["advisor"], es)[0].snippet).toBe("Escritorio de asesoría · invita a personas a las campañas que administras");
   });
 
   it("speaks Spanish", () => {
     const [president] = tools(["vp"], es);
     expect(president.title).toBe("Invitar a un trabajador");
-    expect(president.snippet).toBe("Escritorio de Presidente · envía una invitación para unirse");
+    expect(president.snippet).toBe("Escritorio de presidencia · envía una invitación para unirse");
   });
 });
 
@@ -53,7 +61,10 @@ describe("the President's invitation page", () => {
 
   it("shows the invitation card on that page as well as the overview, and the address reaches the app", () => {
     const view = readFileSync("src/views/VpView.jsx", "utf8");
-    expect(view).toContain('<WorkspaceSection name={["overview", "vp-invitations"]}><PresidentInvitations api={invitationApi} /></WorkspaceSection>');
+    // On the overview the card is one of the President's Home cards (#13183),
+    // and on its own page it stands alone.
+    expect(view).toContain('{ key: "vp-home-invitations", size: "wide", node: <PresidentInvitations api={invitationApi} /> }');
+    expect(view).toContain('<WorkspaceSection name="vp-invitations"><PresidentInvitations api={invitationApi} /></WorkspaceSection>');
     const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
     expect(vercel.rewrites).toContainEqual({ source: "/m/vp/invitations", destination: "/index.html" });
   });
@@ -76,7 +87,7 @@ describe("the President's Site guide", () => {
       expect(vp.body, lang).toContain(t("admin.inviteTitle"));
       expect(vp.body, lang).not.toMatch(/invitations are on the admin desk|ask your organization administrator for the Admin role|las invitaciones están en el panel de administración|pide el rol Admin/i);
     }
-    expect(buildSiteGuide({ t: en, roles: ["vp"] }).sections.find((section) => section.key === "vp").body).toMatch(/A Campaign chair invites plain workers only/);
+    expect(buildSiteGuide({ t: en, roles: ["vp"] }).sections.find((section) => section.key === "vp").body).toMatch(/A campaign chair invites plain workers only/);
     expect(buildSiteGuide({ t: es, roles: ["vp"] }).sections.find((section) => section.key === "vp").body).toMatch(/invita solo a trabajadores sin acceso de personal/);
   });
 });

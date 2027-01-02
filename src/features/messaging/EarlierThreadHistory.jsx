@@ -11,7 +11,7 @@ export function withCreatedAt(row) {
   return row.createdAt ? row : { ...row, createdAt: row.created_at };
 }
 
-function scrollParent(node) {
+export function scrollParent(node) {
   for (let element = node?.parentElement; element; element = element.parentElement) {
     if (/(auto|scroll)/.test(getComputedStyle(element).overflowY)) return element;
   }

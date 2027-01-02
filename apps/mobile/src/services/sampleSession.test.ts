@@ -35,8 +35,8 @@ function personaEmail(hat: string): string {
   return persona.email;
 }
 
-// UB-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107 (owner ruling, Nov 7,
-// 2026): the roster the hat switcher offers is the server's persona list, one
+// BUG-UG-NATIVE-DEMO-ENTRY-RESTORED-20261107:
+// the roster the hat switcher offers is the server's persona list, one
 // role per seeded account, named with role words only.
 describe('SAMPLE demo roster', () => {
   it('offers every role the server mints, in its order, named by role alone', () => {
@@ -142,6 +142,19 @@ describe('password-free native SAMPLE entry', () => {
     expect(auth.setSession).not.toHaveBeenCalled();
   });
 
+  it.each(['entry', 'switch'])('keeps the network limit on %s without retrying or adopting a session', async (action) => {
+    fetchMock.mockResolvedValue({ ok: false, status: 429, json: async () => ({ error: 'try-later' }) });
+    if (action === 'switch') {
+      auth.getSession.mockResolvedValueOnce({ data: { session: { user: { email: personaEmail('member') } } }, error: null });
+    }
+    const attempt = action === 'switch'
+      ? switchSampleSession(config, auth, 'member', 'steward', async () => {})
+      : openSampleSession(config, auth);
+    await expect(attempt).rejects.toThrow('This network has reached the demo sign-in limit. Wait 15 minutes before trying again.');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(auth.setSession).not.toHaveBeenCalled();
+  });
+
   it('retries a 503 (persona busy or taken by another visitor) once, then gives up', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'persona-unavailable' }) });
     await expect(openSampleSession(config, auth)).rejects.toThrow(SAMPLE_UNAVAILABLE);
@@ -220,9 +233,10 @@ describe('live SAMPLE identity switching', () => {
       events.push('mint');
       return { ok: true, status: 200, json: async () => minted };
     });
-    await switchSampleSession(config, client, 'member', 'steward', async () => {
+    // Record 14723: a real switch resolves true.
+    await expect(switchSampleSession(config, client, 'member', 'steward', async () => {
       events.push('cleanup'); session = null;
-    });
+    })).resolves.toBe(true);
     expect(events).toEqual(['cleanup', 'mint', 'adopt']);
   });
 
@@ -236,7 +250,7 @@ describe('live SAMPLE identity switching', () => {
   it('keeps the session and push installation when selecting the active hat', async () => {
     const cleanup = vi.fn();
     const client = { getSession: async () => ({ data: { session: steward }, error: null }), setSession: vi.fn() };
-    await expect(switchSampleSession(config, client, 'steward', 'steward', cleanup)).resolves.toBeUndefined();
+    await expect(switchSampleSession(config, client, 'steward', 'steward', cleanup)).resolves.toBe(false);
     expect(cleanup).not.toHaveBeenCalled();
     expect(client.setSession).not.toHaveBeenCalled();
   });

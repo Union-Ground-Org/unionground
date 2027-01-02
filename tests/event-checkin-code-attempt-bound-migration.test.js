@@ -6,8 +6,8 @@ import { caseGraphWrappedSource, parseFunctions, readMigrationFunctions } from "
 import { PROOF_FILES } from "../scripts/run-required-db-proofs.mjs";
 import { loadMigrationSql, stripComments } from "./helpers/migration.js";
 
-// SEC-UG-EVENT-CHECKIN-CODE-UNBOUNDED-GUESSES-20260920 (owner ruling
-// 2026-09-25): 10 wrong codes per (caller, event), 15 minutes of refusal,
+// SEC-UG-EVENT-CHECKIN-CODE-UNBOUNDED-GUESSES-20260920:
+// 10 wrong codes per (caller, event), 15 minutes of refusal,
 // bound refusal indistinguishable from a wrong code, every lockout audited,
 // staff notice on the events desk. These pins read the migration text; the
 // live behaviour is tests/event-checkin-code-attempt-bound-db.test.js.

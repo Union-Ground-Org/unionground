@@ -1,13 +1,13 @@
 // @vitest-environment node
 //
 // BUG-UG-FORM-SIGNATURE-SIGNS-ANSWERS-THE-SIGNER-NEVER-SAW-20261113 (#8702).
-// A form signature covers only what the signer reviewed (gate stage 138 on
-// #8700, r3s2; stage 139, r5s2 and r6s1). sign_member_form signed whatever the
+// A form signature covers only what the signer reviewed (#8700).
+// sign_member_form signed whatever the
 // row held when it took the form lock, so a save or an attachment from another
 // session between the reviewed save and the signature was signed unseen. It now
 // takes an optional p_expected (sealed: dataVersion; ordinary: answers; always
 // the confirmed attachment ids shown) and compares it under the form lock.
-// save_form_draft takes an optional expected form id (stage 139, r5s1), so a
+// save_form_draft takes an optional expected form id, so a
 // retried save never creates a second draft of a filed form. Null keeps the
 // previous behaviour for clients that do not send them yet.
 //
@@ -392,7 +392,7 @@ live("sign_member_form compares the reviewed version on a disposable database", 
       expectNotEditable(await saveExpecting(formId, { summary: "Fictional other template" }, "alliance_grievance"));
       expect(await openForms()).toEqual([]);
       // Without the expected id the old behaviour stays: a new draft carrying
-      // the filed answers is created (the duplicate filing r5s1 describes).
+      // the filed answers is created (the duplicate filing).
       const legacy = await saveOrdinary(tab, ids.tabSession, complete);
       expect(legacy).not.toBe(formId);
       expect(await openForms()).toEqual([legacy]);

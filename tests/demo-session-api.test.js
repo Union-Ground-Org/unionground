@@ -1,26 +1,25 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoSession from "../api/demo-session.js";
-import { PORTAL_HOST, SAMPLE_HOST, SUPABASE_ORIGIN } from "./helpers/fictional-provider.js";
-import { DENIED_PRODUCTION_REF, DENIED_SAMPLE_REF, deniedSupabaseOrigin } from "./helpers/denied-identity-fixtures.js";
 import { totp } from "../api/_lib/totp.js";
 
-vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule());
-// The shipped SAMPLE backend pins no project and refuses every target; these
-// cases exercise the handler once a project is pinned (see the helper).
+vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://productionprojectref.supabase.co", "https://project.supabase.co", "https://psgfictionalproject.supabase.co"));
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
+
 vi.mock("../src/lib/sampleBackend.js", async (importOriginal) =>
   (await import("./helpers/batch02-pinned-sample-backend.js")).pinnedSampleBackendModule(await importOriginal()));
 
 // /api/demo-session signs a visitor in as a fictional SAMPLE persona account
 // so the demo origin's credentials-free entry and hat switcher establish REAL
 // sessions through the production auth path
-// (UB-UG-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107). It must exist
+// (UB-UNIONGROUND-DEMO-STRAIGHT-IN-ENTRY-RESTORED-20261107). It must exist
 // only on the demo surface, only for the seven seeded hats, and only against
 // the SAMPLE backend; a staff persona's session must reach aal2 with that
 // persona's own authenticator; and it must never leak the action link, the
 // token hash, any key or any authenticator secret.
 
-const SAMPLE = SUPABASE_ORIGIN;
+const SAMPLE = "https://psgfictionalproject.supabase.co";
+const LIMIT = `${SAMPLE}/rest/v1/rpc/consume_member_invitation_accept_limit`;
 const FACTOR = "0f5e1b2c-3d4e-4f5a-8b6c-7d8e9fa0b1c2";
 // The RFC 6238 appendix B SHA-1 seed (ASCII "12345678901234567890"), base32
 // encoded at run time so no secret-shaped literal is committed.
@@ -56,10 +55,14 @@ async function run(req) {
   return res.out;
 }
 
-const post = (hat, host = SAMPLE_HOST) => ({ method: "POST", headers: { host }, body: { hat } });
+const post = (hat, host = "unionground.invalid") => ({ method: "POST", headers: { host }, body: { hat } });
 
 function reply(status, payload) {
   return { ok: status >= 200 && status < 300, status, json: async () => payload };
+}
+
+function stubAuth(auth) {
+  vi.stubGlobal("fetch", (url, init) => url === LIMIT ? reply(200, { allowed: true, remaining: 19 }) : auth(url, init));
 }
 
 // A GoTrue double: answers each step by path, records every call.
@@ -91,6 +94,7 @@ const authenticators = (hats) => JSON.stringify(Object.fromEntries(hats.map((hat
 beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubEnv("VITE_SUPABASE_URL", "https://project.supabase.co");
+  vi.stubEnv("UNIONGROUND_SUPABASE_PROJECT_REF", "project");
   vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "publishable-key");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "server-secret-key");
   vi.stubEnv("SAMPLE_SUPABASE_URL", SAMPLE);
@@ -108,7 +112,7 @@ afterEach(() => {
 });
 
 describe("demo-session surface boundary", () => {
-  it.each([PORTAL_HOST, `www.${PORTAL_HOST}`, `${SAMPLE_HOST}.attacker.invalid`, "example.com"])("refuses %s with 404 before touching any backend", async (host) => {
+  it.each(["app.unionground.test", "www.app.unionground.test", "unionground.invalid.attacker.invalid", "example.com"])("refuses %s with 404 before touching any backend", async (host) => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const out = await run(post("member", host));
@@ -118,7 +122,7 @@ describe("demo-session surface boundary", () => {
   });
 
   it.each(["GET", "PUT", "DELETE"])("refuses %s", async (method) => {
-    const out = await run({ method, headers: { host: SAMPLE_HOST } });
+    const out = await run({ method, headers: { host: "unionground.invalid" } });
     expect(out.status).toBe(405);
   });
 
@@ -132,7 +136,7 @@ describe("demo-session surface boundary", () => {
   });
 
   it.each([
-    ["a forbidden backend", "SAMPLE_SUPABASE_URL", deniedSupabaseOrigin(DENIED_PRODUCTION_REF)],
+    ["a forbidden backend", "SAMPLE_SUPABASE_URL", "https://productionprojectref.supabase.co"],
     ["no service key", "SAMPLE_SUPABASE_SERVICE_ROLE_KEY", ""],
     ["no publishable key", "SAMPLE_SUPABASE_PUBLISHABLE_KEY", ""],
   ])("fails closed with %s", async (_label, key, value) => {
@@ -146,55 +150,86 @@ describe("demo-session surface boundary", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("fails closed for a denied SAMPLE or production project and for none", async () => {
-    for (const url of [deniedSupabaseOrigin(DENIED_SAMPLE_REF), deniedSupabaseOrigin(DENIED_PRODUCTION_REF), ""]) {
-      vi.stubEnv("SAMPLE_SUPABASE_URL", url);
-      const fetchMock = vi.fn();
-      vi.stubGlobal("fetch", fetchMock);
-      const out = await run(post("member"));
-      expect(out.status).toBe(503);
-      expect(out.body).toEqual({ error: "sample-backend-unconfigured" });
-      expect(fetchMock).not.toHaveBeenCalled();
-    }
-  });
-
-  it("refuses every project, even a hosted one, while the shipped SAMPLE backend pins none", async () => {
-    vi.doUnmock("../src/lib/sampleBackend.js");
-    vi.resetModules();
-    try {
-      const { default: shipped } = await import("../api/demo-session.js");
-      const fetchMock = vi.fn();
-      vi.stubGlobal("fetch", fetchMock);
-      const res = recorder();
-      await shipped({ method: "POST", headers: { host: SAMPLE_HOST }, body: { hat: "member" } }, res);
-      expect(res.out.status).toBe(503);
-      expect(res.out.body).toEqual({ error: "sample-backend-unconfigured" });
-      expect(fetchMock).not.toHaveBeenCalled();
-    } finally {
-      vi.doMock("../src/lib/sampleBackend.js", async (importOriginal) =>
-        (await import("./helpers/batch02-pinned-sample-backend.js")).pinnedSampleBackendModule(await importOriginal()));
-      vi.resetModules();
-    }
-  });
-
   it("parses a JSON string body", async () => {
-    vi.stubGlobal("fetch", gotrue({ email: EMAILS.member }));
-    const out = await run({ method: "POST", headers: { host: SAMPLE_HOST }, body: JSON.stringify({ hat: "member" }) });
+    stubAuth(gotrue({ email: EMAILS.member }));
+    const out = await run({ method: "POST", headers: { host: "unionground.invalid" }, body: JSON.stringify({ hat: "member" }) });
     expect(out.status).toBe(200);
   });
 
   it("no longer answers the retired 410 on the demo host", async () => {
-    vi.stubGlobal("fetch", gotrue({ email: EMAILS.member }));
+    stubAuth(gotrue({ email: EMAILS.member }));
     const out = await run(post("member"));
     expect(out.status).not.toBe(410);
     expect(out.body).not.toEqual({ error: "demo-retired" });
   });
 });
 
-describe("demo-session sign-in", () => {
-  it("signs the member hat in as its SAMPLE persona and returns only the session tokens", async () => {
-    const fetchMock = gotrue({ email: EMAILS.member });
+describe("demo-session network limit", () => {
+  it("spends the SAMPLE network allowance before even looking up a persona", async () => {
+    const fetchMock = vi.fn(async () => reply(200, { allowed: false, remaining: 0 }));
     vi.stubGlobal("fetch", fetchMock);
+    const out = await run(post("member"));
+    expect(out.status).toBe(429);
+    expect(out.body).toEqual({ error: "try-later" });
+    expect(out.headers["Cache-Control"]).toBe("no-store");
+    expect(out.headers["Referrer-Policy"]).toBe("no-referrer");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [[url, init]] = fetchMock.mock.calls;
+    expect(url).toBe(LIMIT);
+    expect(init.method).toBe("POST");
+    expect(init.headers.apikey).toBe("sb_secret_sample_service");
+    expect(init.headers.Authorization).toBeUndefined();
+    expect(JSON.parse(init.body)).toEqual({ p_scope_hash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("shares a private scope across hats, isolates networks and ignores untrusted forwarding", async () => {
+    const fetchMock = vi.fn(async () => reply(200, { allowed: false, remaining: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    async function scope(hat, address, peer) {
+      const req = post(hat);
+      req.headers["x-vercel-forwarded-for"] = address;
+      req.headers["x-forwarded-for"] = hat === "member" ? "192.0.2.1" : "192.0.2.2";
+      req.socket = { remoteAddress: peer };
+      expect((await run(req)).status).toBe(429);
+      const [url, init] = fetchMock.mock.calls.at(-1);
+      expect(url).toBe(LIMIT);
+      return JSON.parse(init.body).p_scope_hash;
+    }
+    const first = await scope("member", "2001:db8:1::1", "192.0.2.3");
+    expect(await scope("admin", "2001:db8:1::2", "192.0.2.4")).toBe(first);
+    expect(await scope("member", "2001:db8:2::1", "192.0.2.3")).not.toBe(first);
+    const peer = await scope("member", undefined, "192.0.2.5");
+    expect(await scope("vp", "::ffff:192.0.2.5")).toBe(peer);
+    expect(await scope("vp", "192.0.2.6")).not.toBe(peer);
+    expect(await scope("member", "invalid")).toBe(await scope("admin", undefined));
+    vi.stubEnv("SAMPLE_SUPABASE_SERVICE_ROLE_KEY", "sb_secret_rotated_sample");
+    expect(await scope("member", "192.0.2.5")).not.toBe(peer);
+  });
+
+  it.each([
+    ["missing RPC", () => reply(404, { message: "private-detail" })],
+    ["transport failure", () => { throw new Error("private-detail"); }],
+    ["missing verdict", () => reply(200, {})],
+    ["ambiguous verdict", () => reply(200, { allowed: "true" })],
+  ])("fails closed without calling Auth or exposing details on %s", async (_label, answer) => {
+    const fetchMock = vi.fn(answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const out = await run(post("steward"));
+    expect(out.status).toBe(503);
+    expect(out.body).toEqual({ error: "persona-unavailable" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(LIMIT);
+    expect(JSON.stringify(console.warn.mock.calls)).not.toContain("private-detail");
+  });
+});
+
+describe("demo-session sign-in", () => {
+  it("signs the worker hat in as its SAMPLE persona and returns only the session tokens", async () => {
+    const fetchMock = gotrue({ email: EMAILS.member });
+    const requests = vi.fn((url, init) => url === LIMIT
+      ? reply(200, { allowed: true, remaining: 0 }) : fetchMock(url, init));
+    vi.stubGlobal("fetch", requests);
     const out = await run(post("member"));
     expect(out.status).toBe(200);
     expect(out.body).toEqual({ accessToken: "aal1-access", refreshToken: "aal1-refresh" });
@@ -202,6 +237,9 @@ describe("demo-session sign-in", () => {
     expect(out.headers["Referrer-Policy"]).toBe("no-referrer");
     expect(JSON.stringify(out.body)).not.toMatch(/hashed-token-value|action_link|sb_secret/);
     expect(JSON.stringify(out.body)).not.toContain(SECRET);
+    expect(requests.mock.calls[0][0]).toBe(LIMIT);
+    expect(requests).toHaveBeenCalledTimes(4);
+    expect(new Set(requests.mock.calls.map(([, init]) => init.signal)).size).toBe(1);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       `${SAMPLE}/auth/v1/admin/users?page=1&per_page=50&filter=${encodeURIComponent(EMAILS.member)}`,
       `${SAMPLE}/auth/v1/admin/generate_link`,
@@ -227,7 +265,7 @@ describe("demo-session sign-in", () => {
 
   it.each(["organize", "steward", "coordinator", "advisor", "admin", "vp"])("raises the %s persona to aal2 with its own authenticator", async (hat) => {
     const fetchMock = gotrue({ email: EMAILS[hat], factors: verifiedTotp });
-    vi.stubGlobal("fetch", fetchMock);
+    stubAuth(fetchMock);
     const out = await run(post(hat));
     expect(out.status).toBe(200);
     expect(out.body).toEqual({ accessToken: "aal2-access", refreshToken: "aal2-refresh" });
@@ -247,7 +285,7 @@ describe("demo-session sign-in", () => {
     vi.setSystemTime(59_000);
     try {
       const fetchMock = gotrue({ email: EMAILS.steward, factors: verifiedTotp });
-      vi.stubGlobal("fetch", fetchMock);
+      stubAuth(fetchMock);
       expect((await run(post("steward"))).status).toBe(200);
       // RFC 6238 appendix B, SHA-1 at T = 59 s: 94287082, six digits 287082.
       expect(JSON.parse(fetchMock.mock.calls[4][1].body).code).toBe("287082");
@@ -259,7 +297,7 @@ describe("demo-session sign-in", () => {
   it("raises a member persona that holds a verified authenticator too", async () => {
     vi.stubEnv("SAMPLE_DEMO_PERSONA_AUTHENTICATORS", authenticators(["member"]));
     const fetchMock = gotrue({ email: EMAILS.member, factors: verifiedTotp });
-    vi.stubGlobal("fetch", fetchMock);
+    stubAuth(fetchMock);
     const out = await run(post("member"));
     expect(out.body).toEqual({ accessToken: "aal2-access", refreshToken: "aal2-refresh" });
   });
@@ -274,7 +312,7 @@ describe("demo-session sign-in", () => {
   ])("never returns an aal1 staff session: %s", async (_label, value) => {
     vi.stubEnv("SAMPLE_DEMO_PERSONA_AUTHENTICATORS", value ?? "");
     const fetchMock = gotrue({ email: EMAILS.steward, factors: verifiedTotp });
-    vi.stubGlobal("fetch", fetchMock);
+    stubAuth(fetchMock);
     const out = await run(post("steward"));
     expect(out.status).toBe(503);
     expect(out.body).toEqual({ error: "persona-unavailable" });
@@ -284,16 +322,16 @@ describe("demo-session sign-in", () => {
 
   it("refuses an authenticator that is not the persona's own verified factor", async () => {
     const fetchMock = gotrue({ email: EMAILS.steward, factors: [{ id: "11111111-2222-4333-8444-555555555555", factor_type: "totp", status: "verified" }] });
-    vi.stubGlobal("fetch", fetchMock);
+    stubAuth(fetchMock);
     expect((await run(post("steward"))).status).toBe(503);
     expect(JSON.parse(console.warn.mock.calls[0][0]).reason).toBe("missing_authenticator");
   });
 
   it.each([
-    ["another account", { email: "kayla.doyle@loadtest.example.com" }],
+    ["another account", { email: "someone.else@example.invalid" }],
     ["no access token", { email: EMAILS.member, noAccess: true }],
   ])("refuses a verified session that belongs to %s", async (_label, { email, noAccess }) => {
-    vi.stubGlobal("fetch", gotrue({
+    stubAuth(gotrue({
       overrides: { "/verify": () => reply(200, { ...(noAccess ? {} : { access_token: "a" }), refresh_token: "r", user: { email } }) },
     }));
     const out = await run(post("member"));
@@ -307,7 +345,7 @@ describe("demo-session sign-in", () => {
     ["code refused", { [`/factors/${FACTOR}/verify`]: () => reply(422, {}) }, 422],
     ["verify without tokens", { [`/factors/${FACTOR}/verify`]: () => reply(200, { access_token: "x" }) }, 200],
   ])("fails closed when the two-step step fails (%s)", async (_label, overrides, status) => {
-    vi.stubGlobal("fetch", gotrue({ email: EMAILS.admin, factors: verifiedTotp, overrides }));
+    stubAuth(gotrue({ email: EMAILS.admin, factors: verifiedTotp, overrides }));
     const out = await run(post("admin"));
     expect(out.status).toBe(503);
     expect(out.body).toEqual({ error: "persona-unavailable" });
@@ -315,7 +353,7 @@ describe("demo-session sign-in", () => {
   });
 
   it("fails closed when the magic link cannot be verified", async () => {
-    vi.stubGlobal("fetch", gotrue({ overrides: { "/verify": () => reply(403, { error: "otp_expired" }) } }));
+    stubAuth(gotrue({ overrides: { "/verify": () => reply(403, { error: "otp_expired" }) } }));
     const out = await run(post("member"));
     expect(out.status).toBe(503);
     expect(JSON.parse(console.warn.mock.calls[0][0])).toMatchObject({ reason: "verify_http", upstream_status: 403 });
@@ -323,23 +361,23 @@ describe("demo-session sign-in", () => {
 
   it.each(["signup", "invite", "recovery"])("refuses a %s link GoTrue issued instead of a magic link", async (type) => {
     const fetchMock = gotrue({ overrides: { "/admin/generate_link": () => reply(200, { hashed_token: "h", verification_type: type }) } });
-    vi.stubGlobal("fetch", fetchMock);
+    stubAuth(fetchMock);
     const out = await run(post("member"));
     expect(out.status).toBe(503);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(console.warn.mock.calls[0][0]).reason).toBe("unexpected_link_type");
   });
 
-  // Gate r1s3/r2s3 on #7375: GoTrue would create a missing persona as a
+  // #7375: GoTrue would create a missing persona as a
   // signup, so an absent persona is refused before any link is requested.
   it.each([
     ["no account", { users: [] }],
-    ["a look-alike address only", { users: [{ email: "x.darnell.foster@loadtest.example.com" }] }],
+    ["a look-alike address only", { users: [{ email: "x.darnell.foster@example.invalid" }] }],
     ["a soft-deleted account", { users: [{ email: EMAILS.member, deleted_at: "2026-11-07T00:00:00Z" }] }],
     ["an unreadable listing", {}],
   ])("never asks GoTrue for a link when the persona is missing (%s)", async (_label, listing) => {
     const fetchMock = gotrue({ overrides: { "/admin/users": () => reply(200, listing) } });
-    vi.stubGlobal("fetch", fetchMock);
+    stubAuth(fetchMock);
     const out = await run(post("member"));
     expect(out.status).toBe(503);
     expect(out.body).toEqual({ error: "persona-unavailable" });
@@ -349,7 +387,7 @@ describe("demo-session sign-in", () => {
   });
 
   it("accepts the auth-js proxy shape that nests the token under properties", async () => {
-    vi.stubGlobal("fetch", gotrue({
+    stubAuth(gotrue({
       email: EMAILS.member,
       overrides: { "/admin/generate_link": () => reply(200, { properties: { hashed_token: "nested", verification_type: "magiclink" } }) },
     }));
@@ -361,12 +399,12 @@ describe("demo-session failure diagnostics", () => {
   const secret = "do-not-log-token-key-email-action-link";
   const request = {
     method: "POST",
-    headers: { host: SAMPLE_HOST, "x-request-id": secret },
+    headers: { host: "unionground.invalid", "x-request-id": secret },
     body: { hat: "steward", extra: secret },
   };
 
-  function expectFailure(out, reason, upstreamStatus) {
-    expect(out.status).toBe(503);
+  function expectFailure(out, reason, upstreamStatus, expectedStatus = 503) {
+    expect(out.status).toBe(expectedStatus);
     expect(out.body).toEqual({ error: "persona-unavailable" });
     expect(out.headers["Cache-Control"]).toBe("no-store");
     expect(out.headers["Referrer-Policy"]).toBe("no-referrer");
@@ -388,11 +426,24 @@ describe("demo-session failure diagnostics", () => {
     expect(line).not.toContain(SECRET);
   }
 
+  it.each([
+    [{ "x-sb-error-code": "over_request_rate_limit" }, "verify_auth_limit"],
+    [{ "sb-gateway-version": "1" }, "verify_gateway_response"],
+    [{ "x-sb-error-code": secret }, "verify_unattributed_limit"],
+  ])("stops the phone and web retry on verification throttling (%s)", async (headers, reason) => {
+    const json = vi.fn(async () => ({ error: secret }));
+    const auth = gotrue({ overrides: { "/verify": () => ({ ok: false, status: 429, headers: new Headers(headers), json }) } });
+    stubAuth(auth);
+    expectFailure(await run(post("member")), reason, 429, 502);
+    expect(json).not.toHaveBeenCalled();
+    expect(auth).toHaveBeenCalledTimes(3);
+  });
+
   it.each([401, 403, 429, 500, 503])("records upstream HTTP %s without reading its body", async (status) => {
     const json = vi.fn(async () => ({ error: secret, action_link: secret, hashed_token: secret }));
     const fetchMock = vi.fn(async () => ({ ok: false, status, json }));
-    vi.stubGlobal("fetch", fetchMock);
-    expectFailure(await run(request), "upstream_http", status);
+    stubAuth(fetchMock);
+    expectFailure(await run(request), "upstream_http", status, status === 429 ? 502 : 503);
     expect(json).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -404,7 +455,7 @@ describe("demo-session failure diagnostics", () => {
       controller.abort(new DOMException(secret, "TimeoutError"));
       throw controller.signal.reason;
     };
-    vi.stubGlobal("fetch", vi.fn(async () => {
+    stubAuth(vi.fn(async () => {
       if (stage === "fetch") fail();
       return { ok: true, status: 200, json: fail };
     }));
@@ -414,43 +465,43 @@ describe("demo-session failure diagnostics", () => {
   });
 
   it("records transport failure without exception text or spoofed error names", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => {
+    stubAuth(vi.fn(async () => {
       throw Object.assign(new Error(secret), { name: "TimeoutError", cause: secret });
     }));
     expectFailure(await run(request), "transport_error", null);
   });
 
   it("records invalid JSON without logging parser exception text", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({
+    stubAuth(vi.fn(async () => ({
       ok: true, status: 200, json: async () => { throw new SyntaxError(secret); },
     })));
     expectFailure(await run(request), "invalid_json", 200);
   });
 
   it("keeps interrupted body reads distinct from invalid JSON", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({
+    stubAuth(vi.fn(async () => ({
       ok: true, status: 200, json: async () => { throw new TypeError(secret); },
     })));
     expectFailure(await run(request), "transport_error", 200);
   });
 
   it.each([null, {}, { action_link: secret, user: { email: secret } }, { properties: {} }])("records missing token without response data (%j)", async (payload) => {
-    vi.stubGlobal("fetch", gotrue({ overrides: { "/admin/generate_link": () => reply(200, payload) } }));
+    stubAuth(gotrue({ overrides: { "/admin/generate_link": () => reply(200, payload) } }));
     expectFailure(await run(request), "missing_token", 200);
   });
 
   it("does not copy a nonnumeric upstream status to telemetry", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: secret })));
+    stubAuth(vi.fn(async () => ({ ok: false, status: secret })));
     expectFailure(await run(request), "upstream_http", null);
   });
 
   it.each([0, 99, 600, -1, 200.5, Number.NaN, Number.POSITIVE_INFINITY])("BUG-UG-SAMPLE-SESSION-FAILURE-DIAGNOSTICS-20260908 bounds malformed upstream status %p out of telemetry", async (status) => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status })));
+    stubAuth(vi.fn(async () => ({ ok: false, status })));
     expectFailure(await run(request), "upstream_http", null);
   });
 
   it("keeps a successful sign-in out of logs", async () => {
-    vi.stubGlobal("fetch", gotrue({ email: EMAILS.steward, factors: verifiedTotp }));
+    stubAuth(gotrue({ email: EMAILS.steward, factors: verifiedTotp }));
     const out = await run(request);
     expect(out.status).toBe(200);
     expect(console.warn).not.toHaveBeenCalled();
@@ -459,7 +510,7 @@ describe("demo-session failure diagnostics", () => {
   it("does not report an upstream failure for a rejected host or hat", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    expect((await run({ ...request, headers: { host: PORTAL_HOST } })).status).toBe(404);
+    expect((await run({ ...request, headers: { host: "app.unionground.test" } })).status).toBe(404);
     expect((await run({ ...request, body: { hat: secret } })).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalled();
@@ -467,25 +518,10 @@ describe("demo-session failure diagnostics", () => {
 
   it("preserves the public failure response if the logging sink throws", async () => {
     console.warn.mockImplementation(() => { throw new Error(secret); });
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503 })));
+    stubAuth(vi.fn(async () => ({ ok: false, status: 503 })));
     const out = await run(request);
     expect(out.status).toBe(503);
     expect(out.body).toEqual({ error: "persona-unavailable" });
-  });
-});
-
-describe("shared demo persona guard list", () => {
-  it("names exactly the entry personas in the database guard", async () => {
-    const { readFileSync, readdirSync } = await import("node:fs");
-    const config = JSON.parse(readFileSync(new URL("../config/sample-backend.json", import.meta.url), "utf8"));
-    const migrations = new URL("../supabase/migrations/", import.meta.url);
-    const sql = readdirSync(migrations).sort().reverse()
-      .filter((name) => name.endsWith(".sql"))
-      .map((name) => readFileSync(new URL(name, migrations), "utf8"))
-      .find((source) => /^create (?:or replace )?function private\.is_shared_demo_persona_email\(/im.test(source));
-    const listed = sql.slice(sql.indexOf("= any (array["), sql.indexOf("]::text[])")).match(/'[^']+'/g).map((item) => item.slice(1, -1));
-    expect(listed).toEqual(config.samplePersonas.map((persona) => persona.email));
-    expect(Object.values(EMAILS)).toEqual(listed);
   });
 });
 

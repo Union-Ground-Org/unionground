@@ -5,7 +5,7 @@ import { cosmeticCopyFor } from '../lib/freeCosmetics.js';
 import { formatGroupMoment } from '../lib/i18n/zonedDates.js';
 import './freeCosmetics.css';
 
-// Owner ruling, November 3, 2026: Union green
+// Union green
 // is the only theme, so a theme cosmetic is neither offered, applied nor
 // granted on the web; a stored theme choice renders nothing. Badges and the
 // native-only app icon are not themes and stay.
@@ -45,7 +45,7 @@ export function FreeCosmetics({ rewards }) {
         {/* BUG-UG-REWARDS-TIER-GATED-AND-DISABLED-APPLY-20261106: an
             unearned cosmetic shows its "Not earned yet" state, not a greyed
             control it can never use. */}
-        {item.kind === 'icon' ? <p>{c.iconWeb}</p> : !item.earned && !item.selected ? null : <BusyButton type="button" pending={rewards.busy} disabled={!item.earned}
+        {item.kind === 'icon' ? <p>{c.iconWeb}</p> : !item.earned && !item.selected ? null : <BusyButton type="button" pending={rewards.busy} disabled={!item.earned} disabledReason={c.locked}
           aria-label={`${item.selected ? c.remove : c.apply} ${label(item)}`}
           onClick={() => change(() => rewards.select(item.kind, item.selected ? null : item.key), c.saved)}>
           {rewards.busy ? c.busy : item.selected ? c.remove : c.apply}</BusyButton>}
@@ -65,7 +65,7 @@ export function FreeCosmetics({ rewards }) {
           {items.map((item) => <option key={item.key} value={item.key}>{label(item)}</option>)}
         </select></label>
         <label>{c.reason}<textarea value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={500} /></label>
-        <BusyButton pending={rewards.busy} disabled={!userId || !grantKey || !reason.trim()}>{rewards.busy ? c.busy : c.grant}</BusyButton>
+        <BusyButton pending={rewards.busy} disabled={!userId || !grantKey || !reason.trim()} disabledReason={c.grantNeeds}>{rewards.busy ? c.busy : c.grant}</BusyButton>
       </form>}
       <h3>{c.history}</h3>
       {!w.history.length ? <p>{c.empty}</p> : <ul>{w.history.map((award) => <li key={award.id}>

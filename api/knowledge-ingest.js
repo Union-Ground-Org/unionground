@@ -1,6 +1,6 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
 import { createHash } from "node:crypto";
-import { bearerToken, json, methodGuard, requireEnv, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { bearerToken, json, methodGuard, requireEnv, SHARED_DEMO_PRACTICE_ONLY_HINT, supabaseHeaders, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
 import {
   chunkKnowledgeText,
   extractKnowledgeText,
@@ -56,6 +56,15 @@ async function assertVerdictStillCurrent(backend, token, target, deadlineAt) {
 }
 
 async function downloadObject(backend, target, deadlineAt) {
+  // Registration may predate the optional file digest. Only the current
+  // inspection ledger can attest to the bytes; registration can only veto.
+  const { inspectedSha256, contentSha256 } = target;
+  if (typeof inspectedSha256 !== "string" || !/^[0-9a-f]{64}$/.test(inspectedSha256)) {
+    throw new Error("knowledge-verdict-unavailable");
+  }
+  if (contentSha256 != null && contentSha256 !== inspectedSha256) {
+    throw new Error("knowledge-storage-digest-mismatch");
+  }
   const path = String(target.objectName || "").split("/").map(encodeURIComponent).join("/");
   const response = await fetch(`${backend.url}/storage/v1/object/authenticated/${encodeURIComponent(target.bucketId)}/${path}`, {
     headers: supabaseHeaders(backend.serviceRoleKey, backend.serviceRoleKey),
@@ -71,7 +80,7 @@ async function downloadObject(backend, target, deadlineAt) {
   // describe the bytes that were converted rather than the bytes that were
   // expected — those are the same value only when nothing went wrong.
   const sourceSha256 = createHash("sha256").update(bytes).digest("hex");
-  if (target.contentSha256 && sourceSha256 !== target.contentSha256) {
+  if (sourceSha256 !== inspectedSha256) {
     throw new Error("knowledge-storage-digest-mismatch");
   }
   return { bytes, sourceSha256 };
@@ -159,7 +168,21 @@ export default async function handler(request, response) {
       return json(response, 429, { error: "knowledge ingestion is busy; try again later" });
     }
   } catch (error) {
-    return json(response, Number(error?.status || 403), { error: "not authorized" });
+    // A timeout throws with no status, and a 5xx, 408 or 429 means the
+    // permission call never gave a verdict. That is an outage: answer 503 and
+    // stop, with no ingest, no write and no paid call. A real refusal keeps
+    // its own status, except one: the function raises P0002 for a source that
+    // is missing or belongs to another organization, and PostgREST delivers
+    // P0002 as a 500. The code is the verdict there, so it answers the same
+    // flat 403 as any other source the caller may not ingest.
+    const status = error?.code === "P0002" ? 403 : Number(error?.status);
+    if (!Number.isInteger(status) || status >= 500 || status === 408 || status === 429) {
+      return json(response, 503, { error: "knowledge ingestion is unavailable right now; try again later" });
+    }
+    return json(response, status, {
+      error: "not authorized",
+      ...(error?.hint === SHARED_DEMO_PRACTICE_ONLY_HINT ? { hint: SHARED_DEMO_PRACTICE_ONLY_HINT } : {}),
+    });
   }
 
   // Carried out of the try so the failure path can record the same attempt it
@@ -205,8 +228,8 @@ export default async function handler(request, response) {
         p_error_code: null,
       }, { timeoutMs: remainingRequestMs(operationDeadlineAt) },
     );
-    // No contract-article drafts: Union Ground has no CBA ingest (owner
-    // decision D5), so replace_cba_knowledge_drafts stays inert and uncalled,
+    // No contract-article drafts: Union Ground has no CBA ingest,
+    // so replace_cba_knowledge_drafts stays inert and uncalled,
     // whatever category the document was filed under.
     return json(response, 200, { source: result });
   } catch (error) {

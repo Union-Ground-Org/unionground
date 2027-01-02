@@ -3,7 +3,7 @@ import { createChapterFinanceApi } from "../src/lib/chapterFinanceApi.js";
 const scope={organizationId:"org",chapterId:"chapter"};
 describe("chapter finance API",()=>{
   it("does not create a preview client",()=>expect(createChapterFinanceApi(null,scope)).toBeNull());
-  it("binds every query and mutation to the selected organization and chapter",async()=>{
+  it("binds every query and mutation to the selected organization and campaign",async()=>{
     const client={rpc:vi.fn(async name=>({data:name==='list_chapter_finance_members'?[]:{saved:true}}))},api=createChapterFinanceApi(client,scope);
     await api.load(2,3);expect(client.rpc).toHaveBeenLastCalledWith("get_chapter_finance_workspace",{p_org:"org",p_chapter:"chapter",p_page:2,p_request_page:3,p_authoring:false});
     await createChapterFinanceApi(client,scope,true).load(0,0);expect(client.rpc).toHaveBeenLastCalledWith("get_chapter_finance_workspace",expect.objectContaining({p_authoring:true}));

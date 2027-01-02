@@ -1,5 +1,5 @@
 import { eventCheckInCatalogueSpanish } from "./locales/es/namespaces/eventCheckIn.js";
-// Optional event check-in codes (BUG-UG-EVENT-SAVE-SILENT-WITHOUT-CHECKIN-CODE-20261006).
+// Optional event check-in codes.
 // Split out of the src/lib/i18n.js barrel like requestInvite.js. A deadline or
 // reminder saves with no code, and the database then refuses every check-in
 // for it with the checkin_not_offered token, on the door-code, personal-code
@@ -11,7 +11,7 @@ export const eventCheckInCatalogue = {
     "admin.fieldCodeRemoveHelp": "Clear it to remove the code. Without a code, nobody can check in.",
     "admin.eventNoCheckIn": "No check-in",
     "mevents.noCheckIn": "No check-in",
-    // REQ-UG-EVENTS-RSVP-CHECK-IN-AND-VISIBILITY-20261030: door code,
+    // Door code,
     // RSVP switch, staff-only drafts, time zone, past dates, required marks.
     "rpcError.rsvp_closed": "This meeting is not collecting RSVPs.",
     "mevents.rsvpClosed": "Not collecting RSVPs",
@@ -24,6 +24,8 @@ export const eventCheckInCatalogue = {
     "admin.eventRsvpOpenHelp": "Workers can say they are going, and staff see the count on this list.",
     "admin.eventRsvpClosed": "Not collecting RSVPs",
     "admin.eventRsvpUpdated": "Meeting updated.",
+    "admin.eventRsvpUnconfirmed": "The meeting details are saved. We couldn't confirm whether the meeting is collecting RSVPs.",
+    "admin.eventRsvpRetry": "Check the RSVP setting before saving again.",
     "admin.eventDoorCode": "Door check-in code",
     "admin.showDoorDisplay": "Show door display",
     "admin.doorDisplayLabel": "Door display for {title}",
@@ -38,8 +40,24 @@ export const eventCheckInCatalogue = {
     "admin.eventDraftUnscheduled": "No date yet",
     "admin.publishDraft": "Review and publish",
     "admin.publishEvent": "Publish",
-    "admin.deleteDraft": "Delete draft",
-    "admin.eventDraftDeleted": "Draft deleted.",
+    "admin.archiveEventDraft": "Archive draft",
+    "admin.eventDraftArchiveConfirm": "Archive {title}? Staff in your campaign can restore it later.",
+    "admin.eventDraftArchived": "Draft archived.",
+    "admin.restoreEventDraft": "Restore draft",
+    "admin.eventDraftRestored": "Draft restored. No meeting was published.",
+    "admin.eventDraftArchive": "Archived drafts",
+    "admin.eventDraftArchiveClose": "Hide archived drafts",
+    "admin.eventDraftArchiveHelp": "Restoring a draft returns it to the staff draft list.",
+    "admin.eventDraftLimit": "Each campaign can have up to {count} active drafts.",
+    "admin.eventDraftArchiveLoading": "Loading archived drafts…",
+    "admin.eventDraftArchiveEmpty": "There are no archived drafts in this campaign.",
+    "admin.eventDraftArchiveLoadFailed": "We could not load archived drafts. Try again.",
+    "admin.eventDraftArchiveRetry": "Retry",
+    "admin.eventDraftArchiveMore": "Load older drafts",
+    "admin.eventDraftLimitReached": "Archive an active draft before saving or restoring another.",
+    "admin.eventDraftChangeUnconfirmed": "We could not confirm the draft changed. Reload the list before trying again.",
+    "admin.eventDraftRemovalUnconfirmed": "The meeting was published, but we could not confirm that the draft was archived.",
+    "admin.eventNeedsChapter": "Choose a campaign before saving this meeting.",
   },
   get es() { return eventCheckInCatalogueSpanish; },
 };

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
 // Shared Reduce Motion probe. Motion primitives (pressed compression, dock
@@ -23,8 +23,16 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (!started) {
     started = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(publish).catch(() => undefined);
-    AccessibilityInfo.addEventListener('reduceMotionChanged', publish);
+    try {
+      if (typeof AccessibilityInfo?.isReduceMotionEnabled === 'function') {
+        void AccessibilityInfo.isReduceMotionEnabled().then(publish).catch(() => undefined);
+      }
+      if (typeof AccessibilityInfo?.addEventListener === 'function') {
+        AccessibilityInfo.addEventListener('reduceMotionChanged', publish);
+      }
+    } catch {
+      // Partial react-native mocks in tests may omit AccessibilityInfo.
+    }
   }
   return () => { listeners.delete(listener); };
 }
@@ -42,6 +50,15 @@ export function reduceMotionKnown(): boolean {
   return known;
 }
 
+/**
+ * Reduce Motion held on for one part of the page, whatever the phone says. The
+ * Component Kit (record #13242; standards list 2.16) shows each part with it
+ * on beside the same part moving; nothing in the product sets this, and it can
+ * only stop motion, never start it.
+ */
+export const HoldStillContext = createContext(false);
+
 export function useReduceMotion(): boolean {
-  return useSyncExternalStore(subscribe, read, read);
+  const held = useContext(HoldStillContext);
+  return useSyncExternalStore(subscribe, read, read) || held;
 }

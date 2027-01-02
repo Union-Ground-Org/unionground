@@ -11,6 +11,9 @@ export const OPERATIONS_RPCS = Object.freeze({
   // REQ-UG-ADMIN-OVERVIEW-GOALS-AND-ACTIVITY-LOG-20261030: the
   // display names of the ledger's actors, for an organization administrator.
   listActorNames: "list_organization_audit_actor_names",
+  // An organization
+  // Admin's CSV of the ledger for a period; it writes its own audit row.
+  exportAuditLedger: "export_organization_audit_ledger",
 });
 
 export const OPERATIONS_TABLES = Object.freeze([
@@ -50,6 +53,7 @@ export function isOperationsRpc(name) {
 export function clientMayCallRpc(name) {
   return name === OPERATIONS_RPCS.listAudit
     || name === OPERATIONS_RPCS.listActorNames
+    || name === OPERATIONS_RPCS.exportAuditLedger
     || name === OPERATIONS_RPCS.listJobHealth
     || name === OPERATIONS_RPCS.acknowledgeJob
     || name === OPERATIONS_RPCS.requestJobRetry
@@ -67,8 +71,10 @@ export function shapeAuditListRequest(session, filters = {}) {
     : { occurredAt: filters.before, id: filters.beforeId };
   return Object.freeze({
     p_limit: clampLimit(filters.limit, 50),
-    p_before: before.occurredAt ?? null,
-    p_before_id: before.id ?? null,
+    // The ledger reader takes no period, so its first page starts
+    // at the end of the To day; listAudit drops rows before the From day.
+    p_before: before.occurredAt ?? filters.until ?? null,
+    p_before_id: before.occurredAt != null ? before.id ?? null : null,
     p_domain: filters.domain ?? null,
     p_action: filters.action ?? null,
     organizationId: session.selectedOrganizationId,

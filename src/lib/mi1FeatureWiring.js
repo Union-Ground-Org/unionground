@@ -381,9 +381,6 @@ export function createSupabaseIntegrationStore(client, { apiRequest = null } = {
           organizationId: actor.selectedOrganizationId,
           persistence: "supabase",
           providers,
-          aiConnectors: Array.isArray(providersResult.data) ? persistedProviders
-            .filter((row) => ["ai_connector_gemini", "ai_connector_claude", "ai_connector_gpt", "ai_connector_fireworks"].includes(row?.provider))
-            .map((row) => ({ provider: row.provider, status: row.status, model: String(row.defaultSettings?.model || "").slice(0, 105) })) : null,
           jobs: jobs.map((job) => ({ ...job, kind: job.kind || job.jobKind || "unknown" })),
           jobCursor: jobsPage.nextBeforeCreatedAt && jobsPage.nextBeforeId
             ? { beforeCreatedAt: jobsPage.nextBeforeCreatedAt, beforeId: jobsPage.nextBeforeId }
@@ -424,37 +421,6 @@ export function createSupabaseIntegrationStore(client, { apiRequest = null } = {
           },
         },
       };
-    },
-
-    getCompassPlatformAi() {
-      return call("get_compass_platform_ai");
-    },
-
-    async enableFireworksConnector(_actor, { model, apiKey, termsAcknowledged } = {}) {
-      if (termsAcknowledged !== true || !/^accounts\/fireworks\/models\/(?![a-z0-9.-]*contributor)[a-z0-9.-]{1,80}$/.test(String(model || ""))
-        || typeof apiKey !== "string" || !/^[!-~]{16,512}$/.test(apiKey)) return { ok: false, reason: "invalid_input" };
-      return mutate("configure_compass_platform_fireworks", { p_model: model, p_api_key: apiKey, p_terms_acknowledged: true });
-    },
-
-    disableFireworksConnector() {
-      return mutate("disable_compass_platform_fireworks", {});
-    },
-
-    adoptFireworksConnector(actor, { termsAcknowledged } = {}) {
-      if (!actor?.selectedOrganizationId || termsAcknowledged !== true) return { ok: false, reason: "invalid_input" };
-      return mutate("adopt_compass_platform_fireworks", { p_organization_id: actor.selectedOrganizationId, p_terms_acknowledged: true });
-    },
-
-    // Extends the platform Fireworks attestation without touching the key.
-    // The server re-checks operator authority, MFA, the 1-90 day term and that
-    // failover is configured, and computes the expiry on its own clock: a
-    // client instant drifted past the strict bound on a fast browser clock.
-    // Both provider-control confirmations are the operator's explicit
-    // acknowledgement on the card, never assumed here.
-    renewFireworksAttestation(_actor, { days = 90, termsAcknowledged } = {}) {
-      if (termsAcknowledged !== true || !Number.isInteger(days) || days < 1 || days > 90) return { ok: false, reason: "invalid_input" };
-      return mutate("renew_compass_platform_fireworks_attestation",
-        { p_days: days, p_confirm_zero_data_retention: true, p_confirm_disallow_prompt_training: true });
     },
 
     requestActivation(actor, { provider } = {}) {

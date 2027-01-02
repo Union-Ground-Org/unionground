@@ -4,11 +4,11 @@ import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 
 describe.each([
-  ["en", "Contacts", "pending"],
-  ["es", "Contactos", "pendientes"],
-])("Contacts label in name (%s)", (lang, label, pending) => {
+  ["en", "Contacts", "request", "requests", "More in Messages", "contact request", "contact requests"],
+  ["es", "Contactos", "solicitud", "solicitudes", "Más en Mensajes", "solicitud de contacto", "solicitudes de contacto"],
+])("Contacts label in name (%s)", (lang, label, one, many, more, oneMore, manyMore) => {
   it.each([0, 1, 12].flatMap((count) => [false, true].map((desktop) => ({ count, desktop }))))(
-    "includes the visible label and count in order ($count pending, desktop=$desktop)",
+    "says how many requests wait ($count waiting, desktop=$desktop)",
     ({ count, desktop }) => {
       render(
         <LanguageProvider lang={lang}>
@@ -31,9 +31,17 @@ describe.each([
           />
         </LanguageProvider>,
       );
+      if (!desktop) {
+        // Phone width: Contacts waits behind More, which still counts requests.
+        expect(screen.queryByRole("button", { name: new RegExp(`^${label}`) })).toBeNull();
+        const toggle = screen.getByRole("button", { name: count ? `${more}, ${count} ${count === 1 ? oneMore : manyMore}` : more });
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+      }
       const button = screen.getByRole("button", { name: new RegExp(`^${label}`) });
       const visibleLabel = button.textContent;
-      expect(visibleLabel).toBe(count ? `${label} ${count} (${pending})` : label);
+      expect(visibleLabel).toBe(count ? `${label}, ${count} ${count === 1 ? one : many}` : label);
       expect(button).toHaveAccessibleName(visibleLabel);
       fireEvent.click(button);
       expect(screen.getByRole("dialog")).toBeInTheDocument();

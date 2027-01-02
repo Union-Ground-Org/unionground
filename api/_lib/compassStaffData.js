@@ -7,16 +7,21 @@
 // provider). Analytics cohorts must clear ANALYTICS_COHORT_FLOOR again here:
 // a snapshot that claims a different floor is refused, and any member, steward
 // or engagement count under the floor is dropped even if the RPC sent it.
-// Caseload and outcome counts describe cases the caller can already open
-// (private.casework_staff_can_access), not member cohorts, so they keep exact
-// values like the staff dashboards do.
+// Caseload counts keep exact values, as the staff dashboards do, only because
+// they are read for a Steward or Grievance coordinator, who can open the cases
+// counted. An Advisor, Admin or President is counted by the same database rule
+// but cannot open them, so guide.js never reads a case topic for them
+// (caseFigureAccess below, #15855). The outcomes topic's counts are
+// withheld under the organization's floor on the server (#13913, #13932), and
+// the recorded-outcome tallies are floored here again.
 import { ANALYTICS_COHORT_FLOOR } from "../../src/features/analytics/contract.js";
-import { STAFF_DATA_TOPICS } from "../../src/features/compass/dataTopics.js";
+import { CASE_FIGURE_ROLES, NO_CASE_FIGURE_ROLES, STAFF_DATA_TOPICS } from "../../src/features/compass/dataTopics.js";
 
 // Union Ground has no grievance steps, contract articles or legal filing
 // deadlines, so none of them crosses to the Guide: only the issue deadline
 // kinds the web offers (response, follow-up) are named.
-const DEADLINE_KINDS = new Set(["response", "follow_up"]);
+// "case" is a case date that is the case's next deadline on the overdue tile (#10235).
+const DEADLINE_KINDS = new Set(["response", "follow_up", "case"]);
 const OUTCOMES = ["upheld", "settled", "denied", "withdrawn", "other"];
 const WORKSPACE_STATUSES = new Set(["planning", "live", "paused", "tentative_agreement", "closed"]);
 const PROPOSAL_SIDES = new Set(["union", "management", "joint"]);
@@ -25,12 +30,27 @@ const ENGAGEMENT_EVENTS = new Set(["meeting_check_in", "qa_contribution", "poll_
 const HEALTH_DRIVERS = ["participation", "caseTimeliness", "stewardCapacity", "trainingCoverage", "communicationReach", "governanceReadiness"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function count(value) {
+// Whether case figures may be read for this caller (#15855). hasRole asks the
+// database's member_has_role as the caller: any of these roles, held for the
+// organization or in the selected chapter. The permitting role must be
+// confirmed too: member_has_role is false for everything when, for example, the
+// selected chapter has no active membership, and that must not read as "holds
+// none of the refused roles": it answers "unconfirmed", which gives no figure
+// either and has its own words. A failed or malformed check throws, and the
+// caller gives no figure.
+export async function caseFigureAccess(hasRole) {
+  const [permitted, refused] = await Promise.all([hasRole(CASE_FIGURE_ROLES), hasRole(NO_CASE_FIGURE_ROLES)]);
+  if (typeof permitted !== "boolean" || typeof refused !== "boolean") throw new Error("case-figure-role-unread");
+  if (refused) return "refused";
+  return permitted ? "allowed" : "unconfirmed";
+}
+
+export function count(value) {
   const number = typeof value === "string" && /^\d{1,9}$/.test(value) ? Number(value) : value;
   return Number.isSafeInteger(number) && number >= 0 && number <= 10_000_000 ? number : null;
 }
 
-function measure(value, maximum = 1_000_000) {
+export function measure(value, maximum = 1_000_000) {
   const number = typeof value === "string" && /^-?\d{1,9}(?:\.\d{1,6})?$/.test(value) ? Number(value) : value;
   return typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= maximum
     ? Math.round(number * 10) / 10
@@ -83,18 +103,26 @@ function caseload(data) {
 
 function outcomes(data) {
   if (!object(data) || data.unavailable === true) return { unavailable: true };
-  const byOutcome = Object.fromEntries(OUTCOMES.map((outcome) => [outcome, count(object(data.byOutcome)?.[outcome]) ?? 0]));
-  const recorded = OUTCOMES.reduce((sum, outcome) => sum + byOutcome[outcome], 0);
+  // #13932: the server names every outcome and withholds (null) a tally under
+  // the organization's floor, never under 25. A tally that is missing, or
+  // under that floor however it arrived, stays withheld here and is never
+  // read as 0; while any is withheld the total and the shares are too, so
+  // a withheld tally cannot be worked out from them.
+  const outcomeFloor = Number.isSafeInteger(data.floor) && data.floor > ANALYTICS_COHORT_FLOOR ? data.floor : ANALYTICS_COHORT_FLOOR;
+  const byOutcome = Object.fromEntries(OUTCOMES.map((outcome) => [outcome, floored(object(data.byOutcome)?.[outcome], outcomeFloor)]));
+  const withheld = OUTCOMES.filter((outcome) => byOutcome[outcome] === null);
+  const recorded = withheld.length ? null : OUTCOMES.reduce((sum, outcome) => sum + byOutcome[outcome], 0);
   return {
     openCases: count(data.openCases),
     resolvedCases: count(data.resolved),
     resolvedShareOfAllCasesPercent: measure(data.resolutionRate, 100),
     recordedOutcomes: byOutcome,
+    recordedOutcomeFloor: outcomeFloor,
     recordedOutcomeTotal: recorded,
     // The old app counted a sustained grievance as a win
     // (de7df4b57c^ lib/claude/tools/grievance-tools.ts:24-55).
-    upheldPercentOfRecordedOutcomes: share(byOutcome.upheld, recorded),
-    upheldOrSettledPercentOfRecordedOutcomes: share(byOutcome.upheld + byOutcome.settled, recorded),
+    upheldPercentOfRecordedOutcomes: recorded === null ? null : share(byOutcome.upheld, recorded),
+    upheldOrSettledPercentOfRecordedOutcomes: recorded === null ? null : share(byOutcome.upheld + byOutcome.settled, recorded),
   };
 }
 

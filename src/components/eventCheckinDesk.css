@@ -1,0 +1,82 @@
+/* The events desk check-in view and station. Light paper, a white card and a
+   framed camera window (1A); still corner marks and the existing live dot
+   (6A, 2.10); the green result card fills the window (2A). Colours are the
+   app's light tokens only. */
+
+.event-checkin { display: grid; gap: 16px; padding: 4px 0 24px; container-type: inline-size; }
+.event-checkin input:not([type="checkbox"], [type="radio"]) { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card2); color: var(--ink); font-family: inherit; font-size: 16px; }
+.event-checkin h2, .event-checkin h3 { margin: 0; color: var(--ink); }
+.event-checkin h2 { font-size: var(--sg-type-size-title); line-height: 1.25; }
+.event-checkin h3 { font-size: var(--sg-type-size-body); }
+.event-checkin__top { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "back" "head" "count" "station" "note"; gap: 12px; align-items: center; }
+.event-checkin__back { grid-area: back; justify-self: start; }
+.event-checkin__heading { grid-area: head; min-width: 0; }
+.event-checkin__when { margin: 4px 0 0; color: var(--sec); font-size: var(--sg-type-size-meta); }
+.event-checkin__count { grid-area: count; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.event-checkin__figure { font-size: 3rem; font-weight: 800; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.event-checkin__figure-label { font-size: var(--sg-type-size-body); font-weight: 700; color: var(--ink); }
+.event-checkin__walkins { flex-basis: 100%; font-size: var(--sg-type-size-meta); color: var(--sec); }
+.event-checkin__station { grid-area: station; justify-self: start; }
+.event-checkin__station-note { grid-area: note; margin: 0; font-size: var(--sg-type-size-meta); color: var(--sec); }
+.event-checkin__panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.event-checkin__pane { display: grid; align-content: start; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--sg-corner-card); background: var(--card); }
+.event-checkin__code { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.event-checkin__feedback { display: grid; gap: 8px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--card2); color: var(--ink); }
+.event-checkin__feedback p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.event-checkin__feedback--ok, .event-checkin__feedback--already { border-color: var(--sg-light-brand); background: var(--sg-light-brand-tint); }
+.event-checkin__feedback--refused, .event-checkin__feedback--unsaved, .event-checkin__feedback--unconfirmed { border-color: var(--sg-light-danger); background: var(--sg-light-danger-soft); }
+.event-checkin__feedback .cwk-btn { justify-self: start; }
+.event-checkin__walkin-help { margin: 0; color: var(--sec); font-size: var(--sg-type-size-meta); line-height: 1.5; }
+.event-checkin__list { display: grid; margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow-y: auto; }
+.event-checkin__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; min-height: 48px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.event-checkin__row:last-child { border-bottom: 0; }
+.event-checkin__name { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.event-checkin__state { color: var(--sec); font-size: var(--sg-type-size-meta); }
+.event-checkin__row--in .event-checkin__state { color: var(--sg-light-brand-text); font-weight: 700; }
+
+/* The count and Start station share a row once there is room. */
+@container (min-width: 480px) {
+  .event-checkin__top { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "back back" "head head" "count station" "note note"; }
+  .event-checkin__station-note { justify-self: end; text-align: right; }
+}
+
+/* 8A: once the view itself is 640px wide (a landscape tablet beside the
+   rail), camera left and list right, with the count as the headline figure
+   and Start station as the one gold action. Narrower, they stack. */
+@container (min-width: 640px) {
+  .event-checkin__panes { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .event-checkin__code { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+}
+
+/* The framed camera window, shared by the view and the station. */
+.cwk-camera--framed .cwk-camera__window { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 14px; background: var(--sg-light-fill-2); }
+.cwk-camera--framed .cwk-camera__preview { width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: cover; }
+.cwk-camera__corner { position: absolute; width: 36px; height: 36px; border: 4px solid var(--sg-light-brand); pointer-events: none; }
+.cwk-camera__corner--tl { top: 14px; left: 14px; border-right: 0; border-bottom: 0; border-top-left-radius: 10px; }
+.cwk-camera__corner--tr { top: 14px; right: 14px; border-left: 0; border-bottom: 0; border-top-right-radius: 10px; }
+.cwk-camera__corner--bl { bottom: 14px; left: 14px; border-right: 0; border-top: 0; border-bottom-left-radius: 10px; }
+.cwk-camera__corner--br { bottom: 14px; right: 14px; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; }
+.cwk-camera__live { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--card); color: var(--ink); font-size: var(--sg-type-size-meta); font-weight: 700; }
+
+/* The station (1A): light paper, a white card, nothing else on screen. */
+.event-station[open] { position: fixed; inset: 0; z-index: 1020; display: grid; place-items: center; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 16px; overflow-y: auto; background: var(--sg-light-canvas); }
+.event-station__card-shell { display: grid; gap: 14px; width: min(100%, 720px); padding: 20px; border: 1px solid var(--border); border-radius: 18px; background: var(--sg-light-card); color: var(--sg-light-ink); }
+.event-station__title { margin: 0; font-size: 1.5rem; line-height: 1.25; text-align: center; }
+.event-station__title:focus { outline: none; }
+.event-station__title:focus-visible { outline: 3px solid var(--sg-light-accent); outline-offset: 4px; }
+.event-station__prompt { margin: 0; text-align: center; color: var(--sec); }
+.event-station input { width: 100%; min-height: 56px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card2); color: var(--ink); font-family: inherit; font-size: 1.25rem; letter-spacing: .12em; text-align: center; text-transform: uppercase; }
+.event-station .event-checkin__code { grid-template-columns: minmax(0, 1fr); }
+.event-station__leave { justify-self: center; min-height: 48px; padding: 8px 16px; border: 0; background: none; color: var(--sec); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+/* 2A: the member's first name fills the camera window in a green card. */
+.event-station__card { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; padding: 16px; border: 0; background: var(--sg-light-brand); color: var(--sg-light-card); font: inherit; text-align: center; cursor: pointer; }
+.event-station__name { font-size: clamp(2.5rem, 9vw, 5rem); font-weight: 800; line-height: 1.05; overflow-wrap: anywhere; }
+.event-station__said { font-size: clamp(1.125rem, 3vw, 1.5rem); font-weight: 700; }
+
+/* 7A: leaving asks Stay or Leave. */
+.event-station__confirm-backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--sg-light-scrim); }
+.event-station__confirm { display: grid; gap: 12px; width: min(100%, 420px); padding: 20px; border-radius: 16px; background: var(--sg-light-card); color: var(--sg-light-ink); }
+.event-station__confirm h3 { margin: 0; font-size: 1.25rem; }
+.event-station__confirm p { margin: 0; color: var(--sec); }
+.event-station__confirm-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }

@@ -1,0 +1,4 @@
+{
+  "key": "src/lib/i18n.js#en:legal.changelog.note.release.20261206050000.terms-of-use",
+  "value": "Limit automated access to named search and link-preview fetchers, OpenAI's crawler for ad review, and the public logo exceptions. AI search and answer agents may no longer fetch the site; AI training, fine-tuning, retrieval, and dataset building require written permission."
+}

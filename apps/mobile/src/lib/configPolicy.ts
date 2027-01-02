@@ -20,6 +20,7 @@ export type MobileConfig = {
   // Set only on the unionground-production store build while it is in the
   // demo (lib/storeDemo); absent everywhere else.
   storeDemo?: { entry: 'pending' | 'open' };
+  // Only the Production launch following an isolated guide practice visit.
 };
 
 

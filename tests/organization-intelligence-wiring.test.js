@@ -70,11 +70,14 @@ describe("organization intelligence web and native wiring", () => {
     const sharedContract = readFileSync("src/features/organizationIntelligence/contract.js", "utf8");
     expect(catalog).toContain("'organization-map'");
     expect(catalog).toContain("'actions'");
-    expect(feature).toContain("<OrganizationIntelligenceScreen />");
-    expect(feature).toContain("<CollectiveActionsScreen />");
+    expect(feature).toContain("<OrganizationIntelligenceScreen key={partnerScope} />");
+    expect(feature).toContain("<CollectiveActionsPage key={partnerScope} />");
     expect(service).toContain("get_organization_intelligence_snapshot");
     expect(service).toContain("request_digital_action_participant_export");
-    expect(nativeScreens).toContain("DIGITAL_ACTION_PARTICIPATION_KINDS.map");
+    // #13789: a changed action type keeps earlier participants. One native
+    // share includes every audited list, matching the website's correction.
+    expect(nativeScreens).toContain("for (const kind of DIGITAL_ACTION_PARTICIPATION_KINDS)");
+    expect(nativeScreens).toContain("t('Share all participants')");
     expect(nativeScreens).toContain("ORGANIZATION_INTELLIGENCE_STAFF_HATS.includes(role)");
     expect(sharedContract).toContain("export const ORGANIZATION_INTELLIGENCE_STAFF_HATS");
     for (const role of ['steward', 'coordinator', 'advisor', 'admin', 'vp']) {
@@ -87,10 +90,10 @@ describe("organization intelligence web and native wiring", () => {
     // from free-text raw member id fields that no native screen exposes.
     expect(nativeScreens).not.toContain('Source member ID');
     expect(nativeScreens).not.toContain('Target member ID');
-    expect(nativeScreens).toContain('<OptionPicker label="Source worker"');
-    expect(nativeScreens).toContain('<OptionPicker label="Target worker"');
+    expect(nativeScreens).toContain("<OptionPicker label={t('Source worker')}");
+    expect(nativeScreens).toContain("<OptionPicker label={t('Target worker')}");
     expect(nativeScreens).not.toContain('Source worker ID');
-    // Codex round 1/3: options come from the mapped memberOptions list, with
+    // Options come from the mapped memberOptions list, with
     // collision-safe role/chapter/ordinal detail from the pure helper.
     expect(nativeScreens).toContain('options={memberOptions}');
     expect(nativeScreens).toContain('const relationshipNodes: RelationshipMemberNode[] = model?.relationships?.nodes ?? [];');
@@ -104,11 +107,11 @@ describe("organization intelligence web and native wiring", () => {
     expect(nativePicker).toContain('export function OptionPicker');
     expect(nativePicker).toContain('accessibilityState={{ selected }}');
     expect(nativePicker).toContain('role="group"');
-    // Codex round 1 P1: searchable, hard-capped option lists so a 5,000-node
+    // Searchable, hard-capped option lists so a 5,000-node
     // roster never mounts 10,000 controls inside the non-virtualized ScrollView.
     expect(nativePicker).toContain('filterOptionPickerOptions');
     expect(nativePicker).toContain('OPTION_PICKER_MAX_VISIBLE');
-    expect(nativePicker).toContain('`Search ${label}`');
+    expect(nativePicker).toContain("t('Search {label}', { label })");
     expect(nativePicker).toContain('keep typing to narrow');
     expect(nativePicker).toContain('option.detail');
     expect(nativePicker).toContain('optionPickerSearchNeedle');
@@ -118,7 +121,7 @@ describe("organization intelligence web and native wiring", () => {
     expect(nativeScreens).not.toContain("action.id, 'signature'");
     expect(nativeScreens).toContain("applyPreviewCollectiveActionJoin");
     expect(nativeScreens).toContain("participationKindForAction");
-    expect(nativeScreens).toContain("applyPreviewCollectiveActionJoin(current.actions as any[], action.id)");
+    expect(nativeScreens).toContain("applyPreviewCollectiveActionJoin([...actions], action.id)");
     expect(nativeScreens).toContain("participationKind: action.viewerParticipation ?? participationKindForAction(action.kind)");
     expect(nativeScreens).not.toContain("null : 'signature'");
     expect(nativeScreens).not.toContain("?? 'signature'");

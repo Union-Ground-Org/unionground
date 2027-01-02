@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "migration": "20261221067139_pulse_coverage_score_mix_glance.sql",
+  "migration_sha256": "6d6e8a62d08ac0b7ea08a4bd852b7a3774c4950f2ccb386abdf99c5820e0d43d",
+  "add": [
+    {
+      "child": "private.pulse_answer_keys",
+      "parent": "public.chapters",
+      "name": "pulse_answer_keys_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    },
+    {
+      "child": "private.pulse_answers",
+      "parent": "private.pulse_answer_keys",
+      "name": "pulse_answers_organization_id_chapter_id_fkey",
+      "columns": "{organization_id,chapter_id}",
+      "parent_columns": "{organization_id,chapter_id}",
+      "delete_rule": "CASCADE",
+      "update_rule": "CASCADE"
+    }
+  ],
+  "remove": []
+}

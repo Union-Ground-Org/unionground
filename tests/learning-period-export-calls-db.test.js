@@ -90,10 +90,11 @@ live("learning export calls on an owned disposable database", () => {
     await q("insert into public.organization_memberships(organization_id,user_id,status) values($1,$2,'active')", [org, user.id]);
     await q("insert into public.member_chapter_memberships(user_id,chapter_id,status) values($1,$2,'active')", [user.id, chapter]);
     await q("update public.member_profiles set chapter_id=$2,full_name='Fictional export proof' where id=$1", [user.id, chapter]);
-    if (staff) {
-      await q("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,'admin',$2)", [org, user.id]);
-      await q("insert into public.member_roles(user_id,role,chapter_id) values($1,'admin',$2)", [user.id, chapter]);
-      await q("insert into public.member_role_chapters(user_id,role,chapter_id) values($1,'admin',$2) on conflict do nothing", [user.id, chapter]);
+    // Coordinators too: only who works a case records its export (#16125).
+    if (staff) for (const role of ["admin", "coordinator"]) {
+      await q("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values($1,$2,$3,$2)", [org, user.id, role]);
+      await q("insert into public.member_roles(user_id,role,chapter_id) values($1,$2,$3)", [user.id, role, chapter]);
+      await q("insert into public.member_role_chapters(user_id,role,chapter_id) values($1,$2,$3) on conflict do nothing", [user.id, role, chapter]);
     }
     await q("insert into auth.sessions(id,user_id,aal,created_at,updated_at) values($1,$2,'aal2',now(),now())", [user.session, user.id]);
     await q("insert into auth.mfa_factors(id,user_id,factor_type,status,created_at,updated_at) values($1,$2,'totp','verified',now(),now())", [randomUUID(), user.id]);

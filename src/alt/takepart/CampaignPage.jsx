@@ -6,59 +6,85 @@
 // participation windows over the 30 days around today. The prototype's
 // campaign-day counter and campaign demand have no record behind them, so
 // they keep their place with an honest empty state.
-import { useState } from "react";
-import { DIGITAL_ACTION_PARTICIPATION_KINDS, digitalActionParticipationKind } from "../../features/organizationIntelligence/contract.js";
+import { useMemo, useState } from "react";
+import { digitalActionParticipationKind } from "../../features/organizationIntelligence/contract.js";
 import { StaffAuthoringHint } from "../../components/StaffAuthoringHint.jsx";
-import { formatDateTimeWithZone } from "../../lib/i18n/zonedDates.js";
-import { localeFor } from "../../lib/i18n.js";
-import { useLang } from "../../lib/LanguageContext.jsx";
+import { formatReaderMoment } from "../../lib/i18n/readerMoment.js";
+import { dateTimeFormatCore } from "../../lib/i18n/format.js";
+import { personZoneFromGroups, useGroupTimeZones, zoneForGroup } from "../../lib/groupTimeZones.js";
+import { addDays, groupTimeZone, zoneDay } from "../../lib/zoneTime.js";
+import { useLang, useOrganizationTranslator } from "../../lib/LanguageContext.jsx";
 import { Icon } from "../icons.jsx";
-import { formatDay, formatNumber, formatShortDay } from "../format.js";
+import { formatNumber } from "../format.js";
 import { TakePartHero } from "./TakePartHero.jsx";
 import "../../lib/i18n/features/altTakePartStrings.js";
 import { BusyButton } from "../../components/BusyControls.jsx";
+import { ArrivalCount, ChartArrival } from "../../components/ChartArrival.jsx";
+import SpokenMessage from "../../components/SpokenMessage.jsx";
 
 const STRIP_DAYS = 30;
 // Days before today on the strip; the rest are today and what is coming.
 const STRIP_LEAD = 7;
 const STATUS_TAG = { published: "ug-t-win", closed: "ug-t-vote", draft: "ug-t-meeting", cancelled: "ug-t-rights" };
 
-const stamp = (value) => {
-  const ms = value ? Date.parse(value) : NaN;
-  return Number.isFinite(ms) ? ms : null;
-};
-
-// The strip's days: each lists the published (or closed) actions whose
-// participation window touches it, and which of them open or close that day.
-// An action with neither a start nor an end has no place on a calendar.
-export function stripDays(actions, now = new Date()) {
-  const scheduled = actions.filter((action) => (action.status === "published" || action.status === "closed") && (stamp(action.startsAt) != null || stamp(action.endsAt) != null));
+// Today is the reader's day; an action opens and closes on the day of the
+// chapter or organization it belongs to. Compare calendar days
+// inclusively so an action is still listed on the day its window closes.
+export function stripDays(actions, now = new Date(), zone = groupTimeZone(), zoneOf = (_action) => zone) {
+  const today = zoneDay(now, zone);
+  const scheduled = actions.filter((action) => action.status === "published" || action.status === "closed")
+    .map((action) => ({ action, from: zoneDay(action.startsAt, zoneOf(action)), to: zoneDay(action.endsAt, zoneOf(action)) }))
+    .filter(({ from, to }) => from || to);
   return Array.from({ length: STRIP_DAYS }, (_, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + index - STRIP_LEAD);
-    const start = date.getTime();
-    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + index - STRIP_LEAD + 1).getTime();
-    const running = scheduled.filter((action) => {
-      const from = stamp(action.startsAt);
-      const to = stamp(action.endsAt);
-      return (from == null || from < end) && (to == null || to >= start);
-    });
-    const within = (value) => value != null && value >= start && value < end;
+    const date = addDays(today, index - STRIP_LEAD);
+    const running = scheduled.filter(({ from, to }) => (!from || from <= date) && (!to || to >= date));
     return {
       index,
-      date,
+      date: new Date(`${date}T00:00:00Z`), // Carry the civil day for formatting, without shifting it.
       today: index === STRIP_LEAD,
       future: index > STRIP_LEAD,
-      running,
-      opens: running.filter((action) => within(stamp(action.startsAt))),
-      closes: running.filter((action) => within(stamp(action.endsAt))),
+      running: running.map(({ action }) => action),
+      opens: running.filter(({ from }) => from === date).map(({ action }) => action),
+      closes: running.filter(({ to }) => to === date).map(({ action }) => action),
     };
   });
 }
 
-export function CampaignPage({ lang, copy, model, loading, stateMessage, notice, busyKey, onRetry, onToggleJoin, onEdit, onExport, onLoadMore, moreFailed = false, createForm, onOpenHome, windowOf, now = null }) {
+export function FernActionFigures({ model, windowOf, lang }) {
+  const t = useOrganizationTranslator(lang);
+  const published = model.actions.filter((action) => action.status === "published");
+  const open = published.filter((action) => windowOf(action) === "open");
+  const joined = model.actions.filter((action) => action.viewerParticipation).length;
+  const reported = published.filter((action) => Number.isFinite(action.participantCount));
+  const figures = [
+    ["altTakePart.kpi_open", open.length, t("altTakePart.kpi_openSub", { count: formatNumber(published.length, lang) })],
+    ["altTakePart.kpi_joined", joined, t("altTakePart.kpi_joinedSub", {
+      joined: formatNumber(open.filter((action) => action.viewerParticipation).length, lang),
+      open: formatNumber(open.length, lang),
+    })],
+  ];
+  if (reported.length) {
+    figures.push(["altTakePart.kpi_reportedJoins", reported.reduce((total, action) => total + action.participantCount, 0),
+      t(reported.length === 1 ? "altTakePart.kpi_reportedJoinsOne" : "altTakePart.kpi_peopleSub", { count: formatNumber(reported.length, lang) })]);
+  }
+  return <>
+    {model.hasMore && <p className="fern-action-figure-caption">{t("altTakePart.actionFiguresScope")}</p>}
+    <ChartArrival as="dl" name="fern-collective-action-figures" className="fern-action-figures" aria-label={t("altTakePart.campaignFigures")}>
+      {figures.map(([key, value, description], index) => <div className="fern-action-figure" key={key}>
+        <dt>{t(key)}</dt>
+        <dd><b><ArrivalCount value={formatNumber(value, lang)} index={index} /></b><span>{description}</span></dd>
+      </div>)}
+    </ChartArrival>
+  </>;
+}
+
+export function CampaignPage({ lang, copy, model, loading, stateMessage, notice, participationNotice, busyKey, onRetry, onToggleJoin, onEdit, onExport, onLoadMore, moreFailed = false, createForm, onOpenHome, windowOf, now = null, fern = false }) {
   const { t } = useLang();
+  const pageName = t("nav.collectiveActions");
+  const accentStart = pageName.lastIndexOf(" ") + 1;
   const [picked, setPicked] = useState(STRIP_LEAD);
   const ready = model?.state === "ready";
+  const unread = !ready && !loading;
   const actions = ready ? model.actions : [];
   const live = actions.filter((action) => action.status === "published");
   const openNow = live.filter((action) => windowOf(action) === "open");
@@ -66,11 +92,24 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
   const joinedAll = actions.filter((action) => action.viewerParticipation).length;
   const counted = live.filter((action) => typeof action.participantCount === "number");
   const people = counted.reduce((sum, action) => sum + action.participantCount, 0);
-  const days = stripDays(actions, now ?? new Date());
+  const zones = useGroupTimeZones()?.zones;
+  const zoneOf = (action) => zoneForGroup(zones, { chapterId: action.chapterId });
+  const viewerZone = personZoneFromGroups(zones);
+  const days = stripDays(actions, now ?? new Date(), viewerZone, zoneOf);
   const day = days[picked];
   const share = openNow.length ? Math.round((100 * joinedOpen) / openNow.length) : 0;
   const kindOf = (kind) => copy.participationKinds[kind] || kind;
-  const weekday = (date, style) => date.toLocaleDateString(localeFor(lang), { weekday: style });
+  const labels = useMemo(() => {
+    // The strip already chose each civil day. Read it as stored in the carrier Date.
+    const format = (options) => dateTimeFormatCore(lang, { ...options, timeZone: "UTC" });
+    return {
+      long: format({ weekday: "long", month: "long", day: "numeric", year: "numeric" }),
+      weekday: format({ weekday: "short" }),
+      day: format({ day: "numeric" }),
+      short: format({ month: "short", day: "numeric" }),
+    };
+  }, [lang]);
+  const boundaryTime = (key, action, instant) => `${t(key)}: ${formatReaderMoment(instant, lang, viewerZone, zoneOf(action))}`;
   const number = (value) => (ready ? formatNumber(value, lang) : "—");
 
   const kpi = (key, value, sub, extra = null) => (
@@ -121,46 +160,47 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
           </BusyButton>
         ) : null}
         {joined && joinWindow !== "open" ? <p className="ug-ta-muted">{copy.joined} · {kindOf(action.viewerParticipation)}</p> : null}
-        {joinWindow === "upcoming" ? <p className="ug-ta-muted">{copy.windowOpens.replace("{date}", formatDateTimeWithZone(action.startsAt, lang))}</p> : null}
+        {joinWindow === "upcoming" ? <p className="ug-ta-muted">{copy.windowOpens.replace("{date}", formatReaderMoment(action.startsAt, lang, viewerZone, zoneOf(action)))}</p> : null}
         {joinWindow === "ended" ? <p className="ug-ta-muted">{copy.windowEnded}</p> : null}
-        {action.viewerCanEdit ? <button type="button" className="ug-btn ug-btn-soft ug-btn-xs ug-ta-gap" onClick={() => onEdit(action)}>{copy.save}</button> : null}
+        {action.viewerCanEdit ? <button type="button" className="ug-btn ug-btn-soft ug-btn-xs ug-ta-gap" onClick={() => onEdit(action)}>{copy.edit}</button> : null}
         {model.exportAllowed ? (
           <details className="ug-ta-export">
             <summary>{copy.export}</summary>
+            <p className="ug-ta-muted">{copy.exportHint}</p>
             <div className="ug-btn-row">
-              {DIGITAL_ACTION_PARTICIPATION_KINDS.map((kind) => <BusyButton key={kind} type="button" className="ug-link" pending={Boolean(busyKey)} onClick={() => onExport(action, kind)}>{kindOf(kind)}</BusyButton>)}
+              <BusyButton type="button" className="ug-link" pending={Boolean(busyKey)} onClick={() => onExport(action)}>{busyKey === `export-${action.id}-all` ? copy.exporting : copy.exportAll}</BusyButton>
             </div>
           </details>
-        ) : model.manageAllowed ? <p className="ug-ta-muted">{model.manageScope === "chapter" ? copy.exportOrganizationOnly : copy.exportDenied}</p> : null}
+        ) : null}
       </article>
     );
   };
 
   const dayTitle = (item) => item.opens[0]?.title ?? item.closes[0]?.title ?? "";
   const dayLabel = (item) => [
-    `${weekday(item.date, "long")}, ${formatDay(item.date, lang, { year: true })}${item.today ? ` · ${t("altTakePart.today")}` : ""}`,
+    `${labels.long.format(item.date)}${item.today ? ` · ${t("altTakePart.today")}` : ""}`,
     item.running.length ? item.running.map((action) => action.title).join(", ") : t("altTakePart.dayNothing"),
   ].join(": ")
     + (item.opens.length ? `, ${t("altTakePart.dayOpens")}` : "")
     + (item.closes.length ? `, ${t("altTakePart.dayCloses")}` : "");
 
   return (
-    <div className="ug-ta-page ug-ta-campaign" data-mi1-surface="collective-actions">
+    <div className="ug-ta-page ug-ta-campaign" data-mi1-surface="collective-actions" data-fern-campaign-workspace={fern ? "" : undefined}>
       <TakePartHero
-        crumb={t("altTakePart.campaignCrumb")}
-        lead={t("altTakePart.campaignH1Lead")}
-        accent={t("altTakePart.campaignH1Accent")}
+        crumb={pageName}
+        lead={pageName.slice(0, accentStart)}
+        accent={pageName.slice(accentStart)}
         lede={t("altTakePart.campaignLede")}
         onOpenHome={onOpenHome}
       />
-      <section className="ug-wrap" aria-label={t("altTakePart.campaignFigures")}>
-        <dl className="ug-kpis ug-ta-kpis">
+      <section className="ug-wrap" aria-label={fern ? undefined : t("altTakePart.campaignFigures")}>
+        {fern ? ready && <FernActionFigures model={model} windowOf={windowOf} lang={lang} /> : <dl className="ug-kpis ug-ta-kpis">
           {kpi("day", "—", t("altTakePart.kpi_daySub"))}
           {kpi("open", number(openNow.length), ready ? t("altTakePart.kpi_openSub", { count: formatNumber(live.length, lang) }) : "")}
           {kpi("joined", number(joinedAll), ready ? t("altTakePart.kpi_joinedSub", { joined: formatNumber(joinedOpen, lang), open: formatNumber(openNow.length, lang) }) : "",
             ready ? <div className="ug-progress ug-ta-kpi-bar" aria-hidden="true"><i style={{ width: `${share}%` }} /></div> : null)}
           {kpi("people", ready && counted.length ? formatNumber(people, lang) : "—", ready ? (counted.length ? t("altTakePart.kpi_peopleSub", { count: formatNumber(counted.length, lang) }) : t("altTakePart.kpi_peopleNone")) : "")}
-        </dl>
+        </dl>}
         <div className="ug-panel ug-ta-strip" aria-labelledby="ug-campaign-days">
           <div className="ug-tl-head ug-ta-report-head">
             <h2 id="ug-campaign-days">{t("altTakePart.daysTitle")}</h2>
@@ -179,14 +219,14 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
                 aria-label={dayLabel(item)}
                 onClick={() => setPicked(item.index)}
               >
-                <small><span className="ug-d30-l">{weekday(item.date, "short")} </span>{item.date.getDate()}</small>
+                <small><span className="ug-d30-l">{labels.weekday.format(item.date)} </span>{labels.day.format(item.date)}</small>
                 <b>{dayTitle(item)}</b>
                 <span className="ug-dd">
                   <span className="ug-pips" aria-hidden="true">
                     {item.opens.length ? <i style={{ background: "var(--ug-act)" }} /> : null}
                     {item.closes.length ? <i style={{ background: "var(--ug-terra)" }} /> : null}
                   </span>
-                  <span>{formatShortDay(item.date, lang)}</span>
+                  <span>{labels.short.format(item.date)}</span>
                 </span>
               </button>
             ))}
@@ -194,7 +234,7 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
         </div>
         <div className="ug-panel-w ug-ta-day" aria-live="polite">
           <div className="ug-ta-card-top">
-            <h3>{weekday(day.date, "long")}, {formatDay(day.date, lang, { year: true })}{day.today ? ` · ${t("altTakePart.today")}` : ""}</h3>
+            <h3>{labels.long.format(day.date)}{day.today ? ` · ${t("altTakePart.today")}` : ""}</h3>
           </div>
           {day.running.length ? (
             <ul className="ug-list">
@@ -204,7 +244,10 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
                   <span>
                     <b>{action.title}</b>
                     <span>
-                      {day.opens.includes(action) ? t("altTakePart.dayOpens") : day.closes.includes(action) ? t("altTakePart.dayCloses") : t("altTakePart.dayRunning")}
+                      {[
+                        day.opens.includes(action) && boundaryTime("altTakePart.dayOpens", action, action.startsAt),
+                        day.closes.includes(action) && boundaryTime("altTakePart.dayCloses", action, action.endsAt),
+                      ].filter(Boolean).join(" · ") || t("altTakePart.dayRunning")}
                     </span>
                   </span>
                   <span className="ug-tag ug-t-action">{copy.kinds[action.kind] || action.kind}</span>
@@ -217,9 +260,11 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
       <section className="ug-wrap ug-split ug-ta-split" aria-label={t("altTakePart.partTitle")}>
         <div className="ug-panel ug-ta-part">
           <h2>{t("altTakePart.partTitle")}</h2>
-          {notice ? <div className="ug-note ug-ta-gap-b" role="status"><Icon name="info" /><span>{notice}</span></div> : null}
+          {notice ? <div className="ug-note ug-ta-gap-b" aria-live={unread ? undefined : "polite"} aria-atomic={unread ? undefined : "true"}><Icon name="info" /><span>{notice}</span></div> : null}
+          {/* A saved answer and a list that could not be read come together: one line says both. */}
+          {notice && unread ? <SpokenMessage className="sr-only">{`${notice} ${stateMessage}`}</SpokenMessage> : null}
           {!ready || loading ? (
-            <div className="ug-empty ug-ta-empty" role="status">
+            <div className="ug-empty ug-ta-empty" aria-live={notice ? undefined : "polite"} aria-atomic={notice ? undefined : "true"}>
               <b>{stateMessage}</b>
               {!loading ? <button type="button" className="ug-btn ug-btn-soft ug-btn-sm ug-ta-gap" onClick={onRetry}>{copy.retry}</button> : null}
             </div>
@@ -227,6 +272,11 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
           {ready ? (
             <>
               <p className="ug-ta-panel-lede">{t("altTakePart.partLede")}</p>
+              {/* Who may export names, said once above the list;
+                  everyone is told who can export the list of who joined,
+                  before Join. */}
+              {participationNotice}
+              {actions.length > 0 && !model.exportAllowed && model.manageAllowed ? <p className="ug-ta-muted">{model.manageScope === "chapter" ? copy.exportOrganizationOnly : copy.exportDenied}</p> : null}
               {actions.length ? <div className="ug-ta-actions">{actions.map(actionCard)}</div> : (
                 <>
                   <div className="ug-empty ug-ta-empty"><b>{copy.noActions}</b>{t("altTakePart.partNoneBody")}</div>
@@ -244,10 +294,10 @@ export function CampaignPage({ lang, copy, model, loading, stateMessage, notice,
             </>
           ) : null}
         </div>
-        <aside className="ug-panel ug-ta-demand" aria-labelledby="ug-campaign-demand">
+        {!fern && <aside className="ug-panel ug-ta-demand" aria-labelledby="ug-campaign-demand">
           <h3 id="ug-campaign-demand">{t("altTakePart.demandTitle")}</h3>
           <div className="ug-empty ug-ta-empty"><b>{t("altTakePart.statsNotYet")}</b>{t("altTakePart.demandEmpty")}</div>
-        </aside>
+        </aside>}
       </section>
       {createForm ? <section className="ug-wrap ug-ta-form-wrap"><div className="ug-legacy">{createForm}</div></section> : null}
     </div>

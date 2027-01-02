@@ -15,7 +15,7 @@ const tokensCss = readFileSync(join(srcDir, "sg-tokens.css"), "utf8");
 // from tokens.json — regenerate there, re-verify there, then re-vendor here and update
 // this hash; hand-editing src/sg-tokens.css is never correct)."
 //
-// New rule (owner ruling, October 3, 2026 1:40 PM ET: "src/sg-tokens.css is the canonical
+// New rule (October 3, 2026 1:40 PM ET: "src/sg-tokens.css is the canonical
 // token source"): edit src/sg-tokens.css here, run `npm run contrast:audit`, and update
 // this pin and the count below in the same pull request. The pin still makes every token
 // change a deliberate, reviewed edit. REQ-UG-CHAPTER-NOTICE-GLOW-COLOURS-20261113
@@ -27,10 +27,13 @@ const tokensCss = readFileSync(join(srcDir, "sg-tokens.css"), "utf8");
 // four existing values to the promo package's tokens.json (card corners 16px in
 // --sg-corner-card and --sg-radius-card, control corners 10px, line-strong #4f5a54 in
 // --sg-color-border-strong); contrast:audit passes and no token was added, so 335 stays.
-// a review note deleted the dormant dark form (owner order of November 5, 2026,
-// REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105): its 64 --sg-dark-* roles and
+// a review note deleted the dormant dark form (REQ-UG-DISABLE-DARK-MODE-WEB-AND-MOBILE-20261105):
+// its 64 --sg-dark-* roles and
 // --sg-depth-1-dark, read by no rule any more: 335 - 65 = 270.
-const PINNED_SHA256 = "b4b57769ee8836a8df199a66ff5f4cd0acf3d4c6f9895017fa899eda76272901";
+// The catch-up with upstream added the card motion tokens (6), the public pages' type
+// ladder (6) and the button roles (20): 270 + 32 = 302. The smallest label size is
+// 11px now. No colour value of this edition changed.
+const PINNED_SHA256 = "5630ef7f57d9bf0a646c1fd1b0688227598964508746648a4436be6b67f64828";
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -47,8 +50,8 @@ describe("Union Base design tokens", () => {
     expect(createHash("sha256").update(normalized).digest("hex")).toBe(PINNED_SHA256);
   });
 
-  it("defines all 270 tokens", () => {
-    expect(defined.size).toBe(270);
+  it("defines all 302 tokens", () => {
+    expect(defined.size).toBe(302);
   });
 
   it("names itself the canonical token source, not a generated copy", () => {
@@ -58,7 +61,7 @@ describe("Union Base design tokens", () => {
 
   // October 2 design direction, decision 2 (one identity), built in design Step 2.
   // Superseded: "every role has a light and a dark value" (build-order section 2.1);
-  // the site renders light only (owner order of November 5, 2026), so every role
+  // the site renders light only, so every role
   // has one light value and the dormant dark values are deleted.
   it("gives every identity role one light value and no dark value", () => {
     const light = new Set([...tokensCss.matchAll(/--sg-light-([\w-]+):/g)].map((m) => m[1]));

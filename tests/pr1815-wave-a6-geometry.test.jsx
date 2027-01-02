@@ -137,25 +137,6 @@ for (const theme of ["light"]) {
   });
 }
 
-// Union Ground's coordinator queue carried a grievance-step chip (.gq-step in
-// a .gq-c-step metadata cell) whose 120-character labels once overflowed the
-// row. Union Ground issues have no grievance steps: no web screen renders
-// the step chip, and no stylesheet paints it.
-it("renders no grievance-step chip on any casework screen", async () => {
-  const sources = [];
-  const walk = async (dir) => {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (/\.(jsx|js)$/.test(entry.name)) sources.push({ path, text: await readFile(path, "utf8") });
-    }
-  };
-  await walk(resolve("src"));
-  expect(sources.length).toBeGreaterThan(0);
-  expect(sources.filter(({ text }) => /["'\s]gq-(c-)?step["'\s]/.test(text)).map(({ path }) => path)).toEqual([]);
-  expect(css).not.toMatch(/\.gq-(c-)?step\b/);
-});
-
 // BUG-UG-PR1815-STEWARD-CASEWORK-HUB-VISUAL-AUDIT-INTERMITTENT-20260916:
 // /m/steward/casework-hub failed PR1815_VISUAL_AUDIT in roughly 40% of SAMPLE
 // cases, in both themes and at every viewport. The overlap is not intermittent
@@ -216,11 +197,17 @@ for (const [state, spec] of Object.entries(hubStates)) {
           const header = await page.evaluate(() => {
             const paragraph = document.querySelector("#casework-center .thread-message section > p");
             if (!paragraph) return null;
-            const box = (node) => { const rect = node.getBoundingClientRect(); return { top: rect.top, bottom: rect.bottom }; };
-            return { title: box(paragraph.querySelector("strong")), chip: box(paragraph.querySelector(".cwk-chip")), stamp: box(paragraph.querySelector("small")) };
+            const box = (node) => { const rect = node.getBoundingClientRect(); return { top: rect.top, bottom: rect.bottom, left: rect.left }; };
+            // The title runs inline, so its last line box is where the chip follows it.
+            const last = [...paragraph.querySelector("strong").getClientRects()].at(-1);
+            return { title: { top: last.top, bottom: last.bottom, right: last.right }, chip: box(paragraph.querySelector(".cwk-chip")), stamp: box(paragraph.querySelector("small")) };
           });
           if (header) {
-            expect(header.chip.top, `chip clears the workspace title, webFonts=${webFonts}`).toBeGreaterThanOrEqual(header.title.bottom - 0.5);
+            // #12841 (U04-54, U10-68): the status chip follows the title on its
+            // line when it fits and wraps under it when it does not; either way
+            // it never overlaps the title, and the session stamp clears it.
+            if (header.chip.top < header.title.bottom - 0.5) expect(header.chip.left, `chip follows the workspace title, webFonts=${webFonts}`).toBeGreaterThanOrEqual(header.title.right - 0.5);
+            else expect(header.chip.top, `chip clears the workspace title, webFonts=${webFonts}`).toBeGreaterThanOrEqual(header.title.bottom - 0.5);
             expect(header.stamp.top, `session stamp clears the chip, webFonts=${webFonts}`).toBeGreaterThanOrEqual(header.chip.bottom - 0.5);
           }
         } finally { await page.close(); }
@@ -250,7 +237,9 @@ const caseListRows = [
 const caseListUrgency = (row) => (row.urgency ? { tone: row.urgency, label: `Priority ${row.urgency}` } : null);
 const caseListViewsApi = () => ({
   listSavedViews: () => Promise.resolve([{ id: "view-1", name: "Everything", isDefault: true, definition: { filters: {}, sorting: [{ id: "member", desc: false }] } }]),
+  listArchivedSavedViews: () => Promise.resolve([{ id: "view-2", name: "Previous view" }]),
   saveSavedView: () => Promise.resolve({}), deleteSavedView: () => Promise.resolve(),
+  restoreSavedView: () => Promise.resolve(),
 });
 const caseListPlanes = {
   coordinator: { urgency: caseListUrgency, wrap: (list) => <div className="gq-screen" data-casework-theme="casefile-control"><section className="gq-cases">{list}</section></div> },
@@ -258,18 +247,19 @@ const caseListPlanes = {
   // is ~460px on a 768px tablet: the list must reflow by its own width.
   steward: { urgency: null, wrap: (list) => <div className="cwk-grid"><div className="cwk-col"><section className="cwk-panel">{list}</section></div><div className="cwk-col" /></div> },
 };
-const caseListContrastPairs = [".case-list__count", ".case-list__facet label", ".case-list__sort", ".case-list__open .gq-name", ".case-list__open small", ".case-list__table td[data-column='title'] small", ".gq-due--over", ".gq-status--over", ".case-list__default", ".case-list__btn--danger", ".case-list__btn", ".case-list__av", ".case-list__caveat"];
+const caseListContrastPairs = [".case-list__count", ".case-list__facet label", ".case-list__sort", ".case-list__open .gq-name", ".case-list__open small", ".case-list__table td[data-column='title'] small", ".gq-due--over", ".gq-status--over", ".case-list__default", ".case-list__btn", ".case-list__views ul .case-list__btn", ".case-list__av", ".case-list__caveat"];
 // Restored queue-row registers: the initials avatar and each urgency tone.
 const caseListChipPairs = [".gq-reason--danger", ".gq-reason--gold", ".gq-reason--purple", ".gq-reason--green"];
 for (const [plane, { wrap, urgency }] of Object.entries(caseListPlanes)) {
   for (const theme of ["light"]) {
     it.each([390, 768, 1280])(`audits the ${plane} case list clean with AA secondary text in ${theme} at %i px`, async (width) => {
-      // A deep-linked view selects it in the switcher, which is the only state
-      // that paints the delete-view button — the one destructive register.
+      // Select a saved view and open the archive to measure both actions.
       window.history.replaceState({}, "", `/m/${plane}?caseView=view-1`);
       const view = render(<LanguageProvider lang="en">{wrap(<CaseList plane={plane} rows={caseListRows} onOpenCase={() => {}} expandedCaseId="case-1" renderDetail={() => <p className="gq-detail">Detail</p>} savedViewsApi={caseListViewsApi()} urgencyOf={urgency} countsWindowed canLoadMore onLoadMore={() => {}} />)}</LanguageProvider>);
       try {
-        await waitFor(() => expect(view.container.querySelector(".case-list__btn--danger")).toBeTruthy());
+        await view.findByRole("button", { name: "Archive view" });
+        fireEvent.click(view.getByRole("button", { name: "Archived views" }));
+        await view.findByRole("button", { name: "Restore Previous view" });
         const page = await pageFor(view.container.innerHTML, width, theme);
         try {
           const report = classifyVisualMeasurements(await page.evaluate(collectVisualMeasurements));
@@ -446,13 +436,13 @@ for (const theme of ["light"]) {
 // perfectly legible, and no ratio in the evidence could explain it. The chip
 // now carries the audited --sg-color-warn-soft / --amber-ink pair its sibling
 // .cwk-chip--new already uses (scripts/contrast-audit.mjs pins it at 5.09:1),
-// which every ledger theme defines.
+// which every ledger theme defines. Since #12868 (U03-R2-20) the forms count is
+// the shared neutral .cwk-count every steward queue uses, so the sweep reads it.
 //
 // Measured with the runner's own exported sweep rather than a copy of it, so a
 // future divergence in what the runner can parse fails here first. The steward
 // plane pinned Harbor Ledger in both colour schemes when this failed, which is
-// why the failing case was light-only while the chip is theme-neutral; since
-// the owner's ruling of November 3, 2026 it renders the identity like every hat.
+// why the failing case was light-only while the chip is theme-neutral; since November 3, 2026 it renders the identity like every hat.
 const formsDesk = {
   queue: [], threads: [], broadcasts: [],
   formsInbox: [
@@ -477,11 +467,11 @@ for (const theme of ["light"]) {
         <StewardView data={{ member: { initials: "SO", chapterId: "chapter-1" } }} api={formsApi()} onNotice={() => {}} onAssistant={vi.fn()} officerQa={<div />} />
       </WorkspacePages>
     </main></LanguageProvider>);
-    await waitFor(() => expect(view.container.querySelector(".cwk-count--wait")).toBeTruthy());
+    await waitFor(() => expect(view.container.querySelector(".cwk-panel__heading .cwk-count")).toBeTruthy());
     const page = await pageFor(view.container.innerHTML, 390, theme);
     try {
       const chip = await page.evaluate(() => {
-        const node = document.querySelector(".cwk-count--wait");
+        const node = document.querySelector(".cwk-panel__heading .cwk-count");
         const box = node.getBoundingClientRect();
         return { background: getComputedStyle(node).backgroundColor, measured: box.top < innerHeight && box.bottom > 0 && box.width >= 2 && box.height >= 2 };
       });
@@ -491,7 +481,7 @@ for (const theme of ["light"]) {
       expect(contrast.checked).toBeGreaterThan(0);
       expect(contrast, `full-page sweep in ${theme}`).toEqual({ checked: contrast.checked, failed: 0 });
       expect(chip.background, "a background the sweep can parse, not color-mix()").toMatch(/^rgba?\(/);
-      const ratio = await page.evaluate(pairRatio, ".cwk-count--wait");
+      const ratio = await page.evaluate(pairRatio, ".cwk-panel__heading .cwk-count");
       expect(ratio, `waiting count in ${theme}`).toBeGreaterThanOrEqual(4.5);
     } finally { await page.close(); view.unmount(); }
   });
@@ -632,3 +622,18 @@ for (const theme of ["light"]) {
     } finally { view.unmount(); }
   });
 }
+
+it("renders no grievance-step chip on any casework screen", async () => {
+  const sources = [];
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (/\.(jsx|js)$/.test(entry.name)) sources.push({ path, text: await readFile(path, "utf8") });
+    }
+  };
+  await walk(resolve("src"));
+  expect(sources.length).toBeGreaterThan(0);
+  expect(sources.filter(({ text }) => /["'\s]gq-(c-)?step["'\s]/.test(text)).map(({ path }) => path)).toEqual([]);
+  expect(css).not.toMatch(/\.gq-(c-)?step\b/);
+});

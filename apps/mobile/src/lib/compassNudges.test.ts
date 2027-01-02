@@ -34,6 +34,6 @@ describe('native Guide worker nudges (REQ-UG-COMPASS-CONTEXTUAL-NUDGES-20261001)
 
   it('renders nudges as populate-only buttons above the suggestions', () => {
     expect(panel).toContain("accessibilityLabel={t('Needs your attention')}");
-    expect(panel).toContain('onPress={() => { populateComposer(nudge.prompt); }}');
+    expect(panel).toContain('onPress={() => { populateComposer(catalogLabel(nudge.prompt)); }}');
   });
 });

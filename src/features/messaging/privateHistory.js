@@ -101,7 +101,7 @@ export function privateMessageWindow(result) {
 // Every reaction on the given messages. A batch bounds the ids in the request
 // line, not the rows that come back, so each batch reads in pages of
 // REACTION_PAGE by reaction id until a page says no more (lib/boundedPage.js):
-// a full answer never cuts reactions off (Sol,  unit 3).
+// a full answer never cuts reactions off (unit 3).
 async function readReactions(client, ids) {
   const rows = [];
   for (let index = 0; index < ids.length; index += REACTION_BATCH) {

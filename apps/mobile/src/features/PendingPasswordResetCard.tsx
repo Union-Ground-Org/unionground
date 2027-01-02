@@ -1,7 +1,8 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 
-import { Body, Button, Card, Heading } from '../components/ui';
+import { Body, Card, Heading } from '../components/ui';
+import { HomeAccountButton as Button } from './HomeAccountButton';
 import { loadPendingReset, sameResetAccount } from '../lib/pendingPasswordReset';
 import { signedInResetAccount } from '../services/emailAuth';
 import { useNativeUi } from '../lib/useNativeUi';
@@ -39,16 +40,17 @@ export function PendingPasswordResetCard() {
     setChecking(true);
     let own = false;
     try { own = await ownReset(); } catch { own = false; }
-    setChecking(false);
-    if (!own) { setResumable(false); return; }
-    await signOut();
+    try {
+      if (!own) { setResumable(false); return; }
+      await signOut();
+    } finally { setChecking(false); }
   }, [ownReset, signOut]);
   if (!resumable) return null;
   return (
     <Card>
       <Heading level={3}>{t("Finish resetting your password")}</Heading>
       <Body muted>{t("A password reset for this account was started from an emailed link on this phone in the last 15 minutes. To finish it, sign out here, then choose Continue resetting your password on the sign-in screen.")}</Body>
-      <Button label={t("Sign out to finish the reset")} disabled={signOutBusy || checking} onPress={() => { void finish(); }} />
+      <Button label={t("Sign out to finish the reset")} busy={checking} disabled={signOutBusy || checking} disabledReason={t('Signing out…')} onPress={() => { void finish(); }} />
     </Card>
   );
 }

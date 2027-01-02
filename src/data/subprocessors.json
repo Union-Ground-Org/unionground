@@ -1,5 +1,5 @@
 {
-  "reviewed": "2026-10-14",
+  "reviewed": "2027-01-01",
   "copy": {
     "en": {
       "title": "Subprocessors and AI processing",
@@ -54,11 +54,11 @@
       "name": "Supabase",
       "en": {
         "country": "Depends on the operator’s configuration.",
-        "scope": "Application records, sign-in data, uploaded files and real-time updates when the operator configures a Supabase backend."
+        "scope": "Application records, sign-in data, uploaded files and real-time updates when the operator configures a Supabase backend. Once each form opens: problem reports and app feedback that people choose to send."
       },
       "es": {
         "country": "Depende de la configuración del operador.",
-        "scope": "Registros de la aplicación, datos de inicio de sesión, archivos cargados y actualizaciones en tiempo real cuando el operador configura un servidor de Supabase."
+        "scope": "Registros de la aplicación, datos de inicio de sesión, archivos cargados y actualizaciones en tiempo real cuando el operador configura un servidor de Supabase. Cuando se abra cada formulario: informes de problemas y comentarios sobre la aplicación que las personas decidan enviar."
       },
       "evidence": [
         {
@@ -119,10 +119,6 @@
         "scope": "Solicitudes de la Guía reducidas al mínimo cuando el operador configura Fireworks AI como proveedor de modelos."
       },
       "evidence": [
-        {
-          "path": "api/_lib/compassFailover.js",
-          "contains": "FIREWORKS_GATEWAY"
-        },
         {
           "path": "api/_lib/compassAiGovernance.js",
           "contains": "https://api.fireworks.ai/inference/v1/chat/completions"
@@ -267,6 +263,76 @@
         "cloudflare",
         "posthog"
       ]
+    },
+    {
+      "kind": "amendment",
+      "announced": "2027-01-01",
+      "providers": [
+        "supabase"
+      ],
+      "summary": {
+        "en": "Scope widened: two new forms will open, one for problem reports and one for app feedback. Supabase, which already holds account records and messages, will store what people send with them. Nothing is stored before a form opens. No new provider or advance notice period applies.",
+        "es": "Alcance ampliado: se abrirán dos formularios nuevos, uno para informes de problemas y otro para comentarios sobre la aplicación. Supabase, que ya guarda los registros de cuentas y los mensajes, guardará lo que las personas envíen con ellos. No se guarda nada antes de que se abra cada formulario. No se agrega un proveedor ni se requiere aviso previo."
+      },
+      "previous": {
+        "id": "supabase",
+        "name": "Supabase",
+        "en": {
+          "country": "Depends on the operator’s configuration.",
+          "scope": "Application records, sign-in data, uploaded files and real-time updates when the operator configures a Supabase backend."
+        },
+        "es": {
+          "country": "Depende de la configuración del operador.",
+          "scope": "Registros de la aplicación, datos de inicio de sesión, archivos cargados y actualizaciones en tiempo real cuando el operador configura un servidor de Supabase."
+        },
+        "evidence": [
+          {
+            "path": "src/lib/supabase.js",
+            "contains": "createClient"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "amendment",
+      "announced": "2027-01-01",
+      "providers": [
+        "fireworks"
+      ],
+      "summary": {
+        "en": "No change in scope: one source file listed as proof for this service was removed from the software, so it is no longer listed. The service, where it processes data and the data it handles stay the same.",
+        "es": "Sin cambio en el alcance: un archivo del código que figuraba como prueba de este servicio se quitó del software, así que ya no aparece en la lista. El servicio, el lugar donde procesa los datos y los datos que maneja siguen igual."
+      },
+      "previous": {
+        "id": "fireworks",
+        "name": "Fireworks AI",
+        "en": {
+          "country": "Depends on the operator’s configuration.",
+          "scope": "Minimized Guide requests when the operator configures Fireworks AI as a model provider."
+        },
+        "es": {
+          "country": "Depende de la configuración del operador.",
+          "scope": "Solicitudes de la Guía reducidas al mínimo cuando el operador configura Fireworks AI como proveedor de modelos."
+        },
+        "evidence": [
+          {
+            "path": "api/_lib/compassFailover.js",
+            "contains": "FIREWORKS_GATEWAY"
+          },
+          {
+            "path": "api/_lib/compassAiGovernance.js",
+            "contains": "https://api.fireworks.ai/inference/v1/chat/completions"
+          }
+        ],
+        "sources": [
+          {
+            "url": "https://fireworks.ai/privacy-policy",
+            "read": "2026-10-10",
+            "en": "Fireworks privacy policy (provider statement)",
+            "es": "Política de privacidad de Fireworks (declaración del proveedor)"
+          }
+        ]
+      }
     }
   ]
 }

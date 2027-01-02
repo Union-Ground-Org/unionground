@@ -29,11 +29,36 @@ describe("Home while staff roles are paused for two-step sign-in", () => {
     expect(screen.getByRole("link", { name: "Turn on two-step sign-in" })).toHaveAttribute("href", expect.stringContaining("/m/settings/security"));
   });
 
+  it("says the same in Spanish", () => {
+    render(<LanguageProvider lang="es"><TodayView data={homeData(paused)} /></LanguageProvider>);
+    expect(screen.getByText(/\(en pausa\) · /)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Activar el inicio de sesión en dos pasos" })).toBeInTheDocument();
+  });
+
 
   it("names an active office plainly once two-step is satisfied", () => {
     render(<LanguageProvider lang="en"><TodayView data={homeData({ ...paused, enrolled: true, blocked: false, suspendedRoles: [] })} /></LanguageProvider>);
     expect(screen.queryByText(/\(paused\)/)).toBeNull();
     expect(screen.queryByText(/Your staff roles are paused/)).toBeNull();
+  });
+});
+
+// #15900: the same pause also keeps case notices and reminders from the person,
+// so Home says so. "May": a registered security key can count.
+describe("what the pause does to case notices and reminders", () => {
+  const words = {
+    en: /notices and reminders about issues you handle may not reach you\./,
+    es: /es posible que no te lleguen avisos ni recordatorios de los asuntos que llevas\./,
+  };
+
+  it.each(["en", "es"])("says it on Home (%s)", (lang) => {
+    render(<LanguageProvider lang={lang}><TodayView data={homeData(paused)} /></LanguageProvider>);
+    expect(screen.getByText(words[lang])).toHaveAttribute("role", "status");
+  });
+
+  it("says nothing about it while the roles are not paused", () => {
+    render(<LanguageProvider lang="en"><TodayView data={homeData({ ...paused, enrolled: true, blocked: false, suspendedRoles: [] })} /></LanguageProvider>);
+    expect(screen.queryByText(words.en)).toBeNull();
   });
 });
 

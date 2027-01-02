@@ -1,0 +1,31 @@
+{
+  "note": "#13238 slice B archive policy and member-in-list hold probes. The shared fixture seeds metadata only when the second migration is installed; no masking, unreachable waiver or content-access shortcut.",
+  "functions": {
+    "get_coordinator_people_archive_hold(p_list uuid, p_member uuid)": {
+      "reason": "#13238 slice B: admin metadata only, real own/foreign list/member targets, existing fixed-time own hold and unconfirmed policy. Successful own controls and strict whole-response comparisons; live timeline cases prove actual changes.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_member": "@b13238__member"
+      }
+    },
+    "get_coordinator_people_archive_policy()": {
+      "reason": "#13238 slice B: admin metadata only, real own/foreign list/member targets, existing fixed-time own hold and unconfirmed policy. Successful own controls and strict whole-response comparisons; live timeline cases prove actual changes.",
+      "arguments": {}
+    },
+    "save_coordinator_people_archive_policy(p_years integer, p_confirm boolean)": {
+      "reason": "#13238 slice B: admin metadata only, real own/foreign list/member targets, existing fixed-time own hold and unconfirmed policy. Successful own controls and strict whole-response comparisons; live timeline cases prove actual changes.",
+      "arguments": {
+        "p_years": 3,
+        "p_confirm": false
+      }
+    },
+    "set_coordinator_people_archive_hold(p_list uuid, p_member uuid, p_held boolean)": {
+      "reason": "#13238 slice B: admin metadata only, real own/foreign list/member targets, existing fixed-time own hold and unconfirmed policy. Successful own controls and strict whole-response comparisons; live timeline cases prove actual changes.",
+      "arguments": {
+        "p_list": "@b13238__list",
+        "p_member": "@b13238__member",
+        "p_held": true
+      }
+    }
+  }
+}

@@ -19,6 +19,7 @@ import { beginNoticeSend, readPendingNoticeSend, forgetNoticeSend } from './noti
 // Native hosts and network ports are fixtures; mount gates, read effects,
 // draft owners and write services remain real.
 const port = vi.hoisted(() => ({
+  rewardRoute: false,
   ballots: vi.fn(), rewards: vi.fn(), events: vi.fn(), directory: vi.fn(),
   campaigns: vi.fn(), orgs: vi.fn(), context: vi.fn(),
   api: null as unknown,
@@ -31,6 +32,10 @@ const port = vi.hoisted(() => ({
     captureAuthenticatedSessionGuard: () => () => true,
   },
 }));
+// LiveLivedInScreens' task cards open the shared BottomSheet (#13178), whose
+// safe-area and gesture imports need the native runtime; it is proven in
+// bottomSheet.screen.test.tsx.
+vi.mock('../components/BottomSheet', () => ({ BottomSheet: () => null }));
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 // The form signature pad (#8699) on the live Forms screen draws with react-native-svg.
 vi.mock('react-native-svg', () => ({ default: () => null, Polyline: () => null }));
@@ -45,7 +50,11 @@ vi.mock('expo-crypto', () => ({ randomUUID: () => {
   return keyGate ? keyGate.then(() => key) : key;
 } }));
 vi.mock('../state/AppProvider', () => ({ useApp: () => port.app }));
-vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
+const rewardWorkspace = {
+  available: true, scope: 'member-a:org-a', workspace: {},
+  loadTierPrices: async () => ({ organizationId: 'org-a', canPrice: true, prices: {}, points: { available: 10 } }),
+};
+vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'], useNativeFreeCosmetics: () => rewardWorkspace }));
 // Ledger 142: mocks of phone modules keep the module's real exports and
 // replace only what the test drives, so the next export a screen starts using
 // does not break this file. The supabase, calendar export, haptics, analytics
@@ -57,7 +66,11 @@ vi.mock('../services/supabase', async () => {
   const { stubSessionWriter } = await import('../testing/stubSessionWriter');
   return {
     getSupabaseClient: () => ({ rpc }), loadMobileBallots: port.ballots,
-    captureSessionWriter: () => stubSessionWriter(() => ({ rpc })),
+    captureSessionWriter: () => {
+      const writer = stubSessionWriter(() => ({ rpc }));
+      return port.rewardRoute ? { ...writer, session: async () => port.app.session } : writer;
+    },
+    createCapturedSessionRpcClient: () => ({ rpc: vi.fn() }),
   };
 });
 vi.mock('../services/governance', async (original) => ({ ...(await original() as typeof import('../services/governance')), loadMobileOfficerRemovalDetails: async () => new Map() }));
@@ -74,7 +87,6 @@ vi.mock('../lib/mi1AnalyticsShared', () => ({ normalizeMemberReportCard: () => n
 vi.mock('../lib/connectedWorkflows', async (original) => ({ ...(await original() as typeof import('../lib/connectedWorkflows')), connectedWorkflowApi: () => ({ context: port.context }) }));
 vi.mock('../components/PinnedHeader', () => ({ PinnedHeaderScreen: ({ children }: { children?: ReactNode }) => h('div', null, children), useScreenNameAlreadySpoken: () => ({ hiddenProps: {} }) }));
 vi.mock('../components/SupportLink', () => ({ SupportLink: () => null }));
-vi.mock('../../../../src/lib/civicApi.js', async (original) => ({ ...(await original() as object), createCivicApi: () => port.api }));
 vi.mock('../data/useChannels', () => ({}));
 vi.mock('../components/AskCompassButton', () => ({ AskCompassButton: () => null }));
 vi.mock('../components/TransactionalAction', () => ({ useTransactionalAction: () => ({ done: false }) }));
@@ -128,13 +140,14 @@ let uuidSerial = 0;
 let keyGate: Promise<void> | null = null;
 
 async function rpc(name: string, args: Record<string, unknown> = {}) {
+  if (name === 'get_group_time_zones') return { data: { released: false }, error: null };
   if (name === 'get_chapter_office_access') { if (audienceGate) await audienceGate; return audienceRead ?? { data: { chapterId: 'chapter-a', notices: true, unscopedNotices: true, scopes: [] }, error: null }; }
-  if (name === 'list_my_member_notices') return { data: { notices: [], hasMore: false }, error: null };
+  if (name === 'list_manageable_member_broadcasts') return { data: { notices: [], hasMore: false }, error: null };
   if (name === 'list_steward_broadcasts') return { data: [], error: null };
   writes.push({ name, args });
   if (rejectNext) { const { status, ...error } = rejectNext; rejectNext = null; return { data: null, error, status }; }
   if (!delayAsFailure && name === 'create_member_event_model') {
-    if (events.some((row) => row.id === args.p_id)) return { data: null, error: { code: '22023', message: 'meeting id already exists' } };
+    if (events.some((row) => row.id === args.p_id)) return { data: null, error: { code: '22023', message: 'event id already exists' } };
     events.push({ id: String(args.p_id), title: String(args.p_title), summary: String(args.p_summary), startsAt: String(args.p_starts_at), location: String(args.p_location), chapterID: 'chapter-a', eventKind: 'meeting', eventDate: null, checkInOffered: false });
   } else if (!delayAsFailure && name === 'publish_chapter_office_notice') {
     const key = 'p_idempotency_key' in args ? String(args.p_idempotency_key) : `unkeyed-${notices.length}`;
@@ -208,9 +221,16 @@ async function boot() {
 }
 async function resume() { await boot(); Object.assign(port.app, signedIn()); await draw(); }
 const field = () => getExposed(screen!.container, surface === 'meeting' ? 'Meeting title' : 'Broadcast title') as HTMLInputElement;
+function assertNoticeCard(title = 'Quillmere draft') {
+  expect(exposedNames(screen!.container)).toContain(title);
+  expect(exposedNames(screen!.container)).not.toContain('Broadcast title');
+  expect(exposedNames(screen!.container)).not.toContain('Broadcast message');
+}
 async function openDraft() {
   screen = await render(h(Root)); await settle();
   if (surface === 'meeting') await press(getExposed(screen.container, 'Schedule a meeting'));
+  // #12816: Steward broadcasts opens on New broadcast; an empty composer waits behind it.
+  else if (exposedNames(screen.container).includes('New broadcast')) await press(getExposed(screen.container, 'New broadcast'));
   await type(field(), 'Quillmere draft');
   await type(getExposed(screen.container, surface === 'meeting' ? 'What the meeting is about' : 'Broadcast message'), 'Plan the next steps.');
   if (surface === 'meeting') await type(getExposed(screen.container, 'Location, room, or meeting link'), 'Room 2');
@@ -223,10 +243,12 @@ async function send() {
 }
 async function assertEmpty() {
   if (surface === 'meeting' && exposedNames(screen!.container).includes('Schedule a meeting')) await press(getExposed(screen!.container, 'Schedule a meeting'));
+  if (surface !== 'meeting' && exposedNames(screen!.container).includes('New broadcast')) await press(getExposed(screen!.container, 'New broadcast'));
   expect(field().value).toBe('');
 }
 
 beforeEach(() => {
+  port.rewardRoute = false;
   loginIdentity.current = null; loginID = '00000000-0000-4000-8000-000000000001'; tokenRotation = 0; noticeEntry = 'chapter-notices'; staffScope = undefined; noticeFeatureGate = false;
   Object.assign(port.app, signedIn());
   syncResumeDraftContext({ ...signedIn(), mode: 'signedOut', session: null });
@@ -245,6 +267,7 @@ afterEach(async () => { await screen?.unmount(); screen = null;
   syncResumeDraftContext({ ...signedIn(), mode: 'signedOut', session: null }); setPlatform('ios'); });
 
 describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the real screen remount on %s', (os) => {
+
   const owners: readonly ('meeting' | 'notice')[] = ['meeting', 'notice'];
   for (const owner of owners) {
     describe(owner, () => {
@@ -299,8 +322,9 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
         await draw();
         expect([...screen!.container.querySelectorAll('input,textarea')].map((node) => (node as HTMLInputElement).value)).not.toContain('Quillmere draft');
         Object.assign(port.app, signedIn()); await draw();
-        expect(field().value).toBe('Quillmere draft');
-        expect(field().disabled).toBe(pending);
+        if (owner === 'notice' && pending) assertNoticeCard();
+        else { expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(pending); }
+
         if (pending) {
           await send(); expect(writes).toHaveLength(1);
           await act(async () => { delayed!.resolve({ data: { id: 'saved', broadcastId: 'saved' }, error: null }); }); await settle();
@@ -365,8 +389,9 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
         await openDraft(); delayNext = true; await send();
         expect(delayed).not.toBeNull(); expect(writes).toHaveLength(1);
         await resume();
-        expect(field().value).toBe('Quillmere draft');
-        expect(field().disabled).toBe(true);
+        if (owner === 'notice') assertNoticeCard();
+        else { expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true); }
+
         const action = getExposed(screen!.container, owner === 'meeting' ? 'Schedule meeting' : exposedNames(screen!.container).includes('Send again') ? 'Send again' : 'Send notice');
         await press(action); expect(writes).toHaveLength(1);
         await act(async () => { delayed!.resolve({ data: { id: 'saved', broadcastId: 'saved' }, error: null }); }); await settle();
@@ -382,15 +407,15 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       });
       it('restores editable text after a delayed known failure', async () => {
         await openDraft(); delayNext = true; delayAsFailure = true; await send(); await resume();
-        expect(field().disabled).toBe(true);
-        const error = owner === 'meeting' ? { code: '22023', message: 'meeting id already exists' } : { code: '23514', message: 'validation refused' };
+        if (owner === 'notice') assertNoticeCard(); else expect(field().disabled).toBe(true);
+        const error = owner === 'meeting' ? { code: '22023', message: 'event id already exists' } : { code: '23514', message: 'validation refused' };
         await act(async () => { delayed!.resolve({ data: null, error }); }); await settle();
         expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(false);
         expect(events).toHaveLength(0); expect(notices).toHaveLength(0);
       });
       it.each([false, true])('R1 error: editing dismisses a known failure without clearing work (remounted=%s)', async (remounted) => {
         await openDraft();
-        rejectNext = owner === 'meeting' ? { code: '22023', message: 'meeting id already exists' } : { code: '23514', message: 'validation refused' };
+        rejectNext = owner === 'meeting' ? { code: '22023', message: 'event id already exists' } : { code: '23514', message: 'validation refused' };
         await send(); if (remounted) await resume();
         const warning = owner === 'meeting' ? 'The meeting could not be scheduled. Try again.' : 'The broadcast was not sent. Try again.';
         expect(screen!.container.textContent).toContain(warning);
@@ -415,8 +440,9 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
         await openDraft(); failAfterCommit = true; await send();
         const first = writes[0];
         await resume();
-        expect(field().value).toBe('Quillmere draft');
-        expect(field().disabled).toBe(true);
+        if (owner === 'notice') assertNoticeCard();
+        else { expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true); }
+
         await press(getExposed(screen!.container, owner === 'meeting' ? 'Schedule meeting' : 'Send again')); await settle();
         expect(writes).toHaveLength(2);
         expect(owner === 'meeting' ? writes[1]?.args.p_id : writes[1]?.args.p_idempotency_key).toBe(owner === 'meeting' ? first?.args.p_id : first?.args.p_idempotency_key);
@@ -427,7 +453,8 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
         await openDraft(); delayNext = true; await send();
         const first = writes[0]; await resume();
         await act(async () => { delayed!.resolve({ data: null, error: { code: '', message: 'Network request failed' } }); }); await settle();
-        expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true);
+        if (owner === 'notice') assertNoticeCard();
+        else { expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true); }
         await press(getExposed(screen!.container, owner === 'meeting' ? 'Schedule meeting' : 'Send again')); await settle();
         expect(writes).toHaveLength(2);
         expect(owner === 'meeting' ? writes[1]?.args.p_id : writes[1]?.args.p_idempotency_key).toBe(owner === 'meeting' ? first?.args.p_id : first?.args.p_idempotency_key);
@@ -435,25 +462,33 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       });
       it.each([false, true])(`${owner === 'notice' ? 'keeps the uncertain notice on a refused retry' : 'retires the uncertain meeting on an authoritative refusal'} (remounted=%s)`, async (remounted) => {
         await openDraft(); failAfterCommit = true; await send(); if (remounted) await resume();
-        expect(field().disabled).toBe(true);
+        if (owner === 'notice') assertNoticeCard(); else expect(field().disabled).toBe(true);
         rejectNext = { status: 403, message: 'Forbidden' };
         await press(getExposed(screen!.container, owner === 'meeting' ? 'Schedule meeting' : 'Send again')); await settle();
         if (owner === 'notice') {
           expect(readPendingNoticeSend('member-a|chapter-a')?.attempt?.operationKey).toBe(writes[0]?.args.p_idempotency_key);
-          expect(field().disabled).toBe(true); expect(screen!.container.textContent).toContain('Not sent now:');
-          await resume(); expect(field().value).toBe('Quillmere draft'); expect(writes).toHaveLength(2);
+          assertNoticeCard(); expect(screen!.container.textContent).toContain('Not sent now:');
+          await resume(); assertNoticeCard(); expect(writes).toHaveLength(2);
           return;
         }
         expect(readResumeDraft(resumeDraftKey(port.app, owner, owner === 'meeting' ? 'new' : 'chapter-notices'))).toBeNull();
         await assertEmpty(); expect(field().disabled).toBe(false);
         await resume(); await assertEmpty(); expect(writes).toHaveLength(2);
       });
-      it('retires a refused fresh read permanently when access later returns', async () => {
+      it('conceals a refused read and restores only an unconfirmed notice draft when access returns', async () => {
         await openDraft(); await boot();
         if (owner === 'meeting') eventReadError = { code: '42501', message: 'permission denied' };
         else audienceRead = { data: null, error: { code: '42501', message: 'permission denied' } };
         Object.assign(port.app, signedIn()); await draw();
         const key = resumeDraftKey(port.app, owner, owner === 'meeting' ? 'new' : 'chapter-notices');
+        if (owner === 'notice') {
+          expect(readResumeDraft(key)?.value).toMatchObject({ title: 'Quillmere draft' });
+          expect(exposedNames(screen!.container)).not.toContain('Broadcast title');
+          audienceRead = null;
+          await press(getExposed(screen!.container, 'Reload audiences')); await settle();
+          expect(field().value).toBe('Quillmere draft');
+          return;
+        }
         expect(readResumeDraft(key)).toBeNull();
         eventReadError = null; audienceRead = null;
         await boot(); Object.assign(port.app, signedIn()); await draw();
@@ -561,7 +596,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       delayNext = true; await send();
       const replacement = delayed!;
       await act(async () => { oldReply.resolve(lost ? { data: null, error: { message: 'Network request failed' } } : { data: { broadcastId: 'old' }, error: null }); }); await settle();
-      expect(field().value).toBe('Replacement draft'); expect(field().disabled).toBe(true);
+      assertNoticeCard('Replacement draft');
       expect(haptics.success).not.toHaveBeenCalled(); expect(writes).toHaveLength(2);
       await act(async () => { replacement.resolve({ data: { broadcastId: 'new' }, error: null }); }); await settle();
       await assertEmpty(); expect(haptics.success).toHaveBeenCalledTimes(1);
@@ -583,7 +618,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       await openDraft(); delayNext = true; await send(); const oldReply = delayed!;
       const key = writes[0]?.args.p_idempotency_key;
       tokenRotation += 1; Object.assign(port.app, signedIn()); await draw();
-      expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true);
+      assertNoticeCard();
       await act(async () => { oldReply.resolve({ data: null, error: { message: 'Network request failed' } }); }); await settle();
       await press(getExposed(screen!.container, 'Send again')); await settle();
       expect(writes.map(write => write.args.p_idempotency_key)).toEqual([key, key]);
@@ -633,7 +668,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       const switchName = exposedNames(screen!.container).find(name => name.startsWith('Switch to '))!;
       await press(getExposed(screen!.container, switchName)); await draw();
       expect(port.app.chooseStaffRole).toHaveBeenCalledWith(originalRole);
-      expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true); await replay();
+      assertNoticeCard(); await replay();
     });
     it('T2: keeps the same key through a successful empty staff scope while absent and a restored grant', async () => {
       await unknown(); await screen!.unmount(); screen = null;
@@ -644,7 +679,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       expect(screen.container.textContent).toContain("You can't send to My campaign with your current roles.");
       expect(exposedNames(screen.container)).toContain('Discard');
       publishStaff(grants, originalRole); await draw();
-      expect(field().value).toBe('Quillmere draft'); await replay();
+      assertNoticeCard(); await replay();
     });
     it('T1 explicit discard from the other-hat card clears the held operation and its resume copies', async () => {
       await unknown(true); publishStaff(grants, otherRole); await draw();
@@ -659,7 +694,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       await act(async () => retireRefusedResumeDraftScope('member-a', { status: 403 }));
       expect(readResumeDraft(resumeDraftKey(port.app, 'notice', entryPoint))).toBeNull();
       expect(current()?.attempt?.operationKey).toBe(key());
-      publishStaff(grants, originalRole); await draw(); expect(field().value).toBe('Quillmere draft'); await replay();
+      publishStaff(grants, originalRole); await draw(); assertNoticeCard(); await replay();
     });
     it('T3 an audience-read refusal conceals the held notice without deleting its key', async () => {
       await unknown(); audienceRead = { data: null, error: { code: '42501', message: 'permission denied' } };
@@ -669,11 +704,11 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       expect(screen!.container.textContent).not.toContain('Quillmere draft');
       audienceRead = null; await press(getExposed(screen!.container, 'Reload audiences')); await settle();
       publishStaff(grants, originalRole); await draw();
-      expect(field().value).toBe('Quillmere draft'); await replay();
+      assertNoticeCard(); await replay();
     });
     it.each([{ code: '42501', message: 'permission denied' }, { code: 'PGRST301', message: 'JWT expired' }, { status: 429, code: '54000', message: 'rate limit' }, { status: 429, message: 'rate limit without a database code' }])('T4: a refused retry remains held with not-sent-now copy (%s)', async refusal => {
       await unknown(); rejectNext = refusal; await send();
-      expect(current()?.attempt?.operationKey).toBe(key()); expect(field().disabled).toBe(true);
+      expect(current()?.attempt?.operationKey).toBe(key()); assertNoticeCard();
       expect(screen!.container.textContent).toContain('Not sent now:'); expect(writes).toHaveLength(2);
       await send(); expect(writes.map(row => row.args.p_idempotency_key)).toEqual([key(), key(), key()]);
       expect(notices).toHaveLength(1); await assertEmpty();
@@ -691,7 +726,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       Object.assign(port.app, { organizationID: 'org-b', chapterMemberships: memberships }); syncContext();
       expect(current()?.attempt?.operationKey).toBe(key());
       Object.assign(port.app, { organizationID: 'org-a', chapterMemberships: memberships.map(row => ({ ...row, selected: row.chapterID === 'chapter-a' })) });
-      screen = await render(h(Root)); await settle(); expect(field().value).toBe('Quillmere draft'); await replay();
+      screen = await render(h(Root)); await settle(); assertNoticeCard(); await replay();
     });
     it.each(['chapter', 'organization'])('T7: confirmed departure from the %s retires held sends while absent, even with other reads failed', async departure => {
       await unknown(); await screen!.unmount(); screen = null;
@@ -704,30 +739,36 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
     it('T8: a real MFA challenge in the same login conceals and preserves the held attempt', async () => {
       await unknown(); Object.assign(port.app, { mode: 'mfaRequired', assuranceUnavailable: false, dashboard: null, chapterMemberships: [], organizationID: null, resumeDraftReads: { dashboard: false, memberships: false, staff: false } }); await draw();
       expect(screen!.container.textContent).not.toContain('Quillmere draft'); expect(current()?.attempt?.operationKey).toBe(key());
-      Object.assign(port.app, signedIn()); publishStaff(grants, originalRole); await draw(); expect(field().value).toBe('Quillmere draft'); await replay();
+      Object.assign(port.app, signedIn()); publishStaff(grants, originalRole); await draw(); assertNoticeCard(); await replay();
     });
     it('T7 preserves another still-joined campaign’s current draft when the held campaign departs', async () => {
       await unknown();
       const memberships = [{ chapterID: 'chapter-a', organizationID: 'org-a', selected: false }, { chapterID: 'chapter-b', organizationID: 'org-b', selected: true }];
       audienceRead = { data: { chapterId: 'chapter-b', notices: true, unscopedNotices: true, scopes: [] }, error: null };
       Object.assign(port.app, { organizationID: 'org-b', chapterMemberships: memberships }); await draw();
+      if (exposedNames(screen!.container).includes('New broadcast')) await press(getExposed(screen!.container, 'New broadcast'));
       await type(field(), 'Campaign B work');
       Object.assign(port.app, { chapterMemberships: memberships.slice(1) });
       await act(async () => confirmPendingNoticeMemberships('member-a', memberships.slice(1))); await draw();
       expect(current()).toBeNull(); expect(field().value).toBe('Campaign B work'); expect(field().disabled).toBe(false);
       expect(readResumeDraft(resumeDraftKey(port.app, 'notice', entryPoint))?.value.title).toBe('Campaign B work');
     });
-    it('T10: a different hat includes the same value but Send again uses the exact held audience object and payload', async () => {
+    it('T10: a renamed unit blocks replay until the exact held audience returns', async () => {
       const publisher = vi.spyOn(noticeService, 'sendChapterBroadcast');
       await unknown(true); const heldAudience = current()!.audience;
       audienceRead = { data: { chapterId: 'chapter-a', notices: true, unscopedNotices: true,
         scopes: [{ role: otherRole, notices: true, name: 'A changed display name', unitId: 'unit-a' }] }, error: null };
-      publishStaff(grants, otherRole); await draw(); await send();
+      publishStaff(grants, otherRole); await draw();
+      expect(exposedNames(screen!.container)).not.toContain('Send again');
+      expect(writes).toHaveLength(1);
+      audienceRead = { data: { chapterId: 'chapter-a', notices: true, unscopedNotices: true,
+        scopes: [{ role: otherRole, notices: true, name: 'Held unit', unitId: 'unit-a' }] }, error: null };
+      await press(getExposed(screen!.container, 'Reload audiences')); await settle(); await send();
       expect(publisher.mock.calls[1]?.[0].userId).toBe('member-a');
       expect(publisher.mock.calls[1]?.[3]).toBe(heldAudience);
       expect(writes[1]?.args).toEqual(writes[0]?.args); expect(notices).toHaveLength(1); publisher.mockRestore();
     });
-    // C356 (gate r1s1/r2s1): Discard is disabled only while a request is
+    // Discard is disabled only while a request is
     // really in flight. A send that answers while the composer is concealed
     // (an unconfirmed read, a running refresh, or a failed audience read)
     // must leave Discard usable once the holder's ticket is idle.
@@ -764,7 +805,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
       await act(async () => { delayed!.resolve({ data: null, error: { code: '', message: 'Network request failed' } }); }); await settle();
       if (unconfirmed === 'read') publishStaff(grants, originalRole); else port.app.refreshing = false;
       await draw();
-      expect(field().value).toBe('Quillmere draft');
+      assertNoticeCard();
       expect(getExposed(screen!.container, 'Discard').getAttribute('aria-disabled')).toBeNull();
       expect(getExposed(screen!.container, 'Send again').getAttribute('aria-disabled')).toBeNull();
       await replay(); expect(writes.map(row => row.args.p_idempotency_key)).toEqual([key(), key(), key()]);
@@ -841,7 +882,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
     await send(); expect(writes).toHaveLength(1); expect(writes[0]?.args.p_idempotency_key).toBe(key);
     expect(uuidSerial).toBe(1); await assertEmpty();
   });
-  // C356 (gate r1s2/r2s2): holding an operation key is not proof that an
+  // Holding an operation key is not proof that an
   // earlier try was published. Only a dispatched try whose outcome is unknown
   // is; a never-dispatched key whose first real try is refused stays known not sent.
   async function neverDispatched() {
@@ -867,6 +908,12 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
     expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(false);
     expect(readResumeDraft(resumeDraftKey(port.app, 'notice', 'chapter-notices'))?.value.attempt ?? null).toBeNull();
     if (exposedNames(screen!.container).includes('Reload audiences')) { await press(getExposed(screen!.container, 'Reload audiences')); await settle(); }
+    if (refusal.code === '42501') {
+      expect(exposedNames(screen!.container)).toContain('My campaign');
+      await press(getExposed(screen!.container, 'My campaign')); await settle();
+    }
+    expect(field().value).toBe('Quillmere draft');
+    expect(getExposed(screen!.container, 'Send notice').getAttribute('aria-disabled')).toBeNull();
     await send(); expect(notices).toHaveLength(1); await assertEmpty();
   });
   it('C356 B: a never-dispatched key whose first real try loses its answer becomes unconfirmed, and its refused retry stays unconfirmed', async () => {
@@ -904,7 +951,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
     await boot();
     Object.assign(port.app, { ...signedIn(), chosenStaffRole: 'vp', authorizedRoles: ['vp'], chapterRoles: ['vp'] });
     await draw();
-    expect(field().value).toBe('Quillmere draft'); expect(field().disabled).toBe(true);
+    assertNoticeCard();
     await act(async () => { delayed!.resolve({ data: null, error: { code: '', message: 'Network request failed' } }); }); await settle();
     await press(getExposed(screen!.container, 'Send again')); await settle();
     expect(writes.map(write => write.args.p_idempotency_key)).toEqual([key, key]);
@@ -919,7 +966,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
     await act(async () => { delayed!.resolve({ data: null, error: { code: '', message: 'Network request failed' } }); }); await settle();
     expect(screen!.container.querySelector('[aria-label="Broadcast title"]')).toBeNull(); expect(writes).toHaveLength(1);
     port.app.resumeDraftReads = { dashboard: true, memberships: true, staff: true }; await draw();
-    expect(field().value).toBe('Quillmere draft');
+    assertNoticeCard();
     await press(getExposed(screen!.container, 'Send again')); await settle();
     expect(writes.map(write => write.args.p_idempotency_key)).toEqual([key, key]);
     expect(notices).toHaveLength(1); await assertEmpty();
@@ -959,12 +1006,18 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('unsent work survives the r
     await act(async () => { release(); }); await settle();
     expect(field().value).toBe('Quillmere draft'); expect(writes).toHaveLength(0);
   });
-  it('retires a notice for a removed audience rather than assigning another audience', async () => {
+  it('keeps a removed audience’s draft and requires a new choice even if the audience returns', async () => {
     surface = 'notice'; setPlatform(os);
     audienceRead = { data: { chapterId: 'chapter-a', notices: true, unscopedNotices: true, scopes: [{ role: 'admin', notices: true, name: 'Quillmere unit', unitId: 'unit-a' }] }, error: null };
     await openDraft(); await press(getExposed(screen!.container, 'Unit: Quillmere unit'));
-    audienceRead = null; await resume(); await assertEmpty();
+    audienceRead = null; await resume();
+    expect(field().value).toBe('Quillmere draft');
+    expect(getExposed(screen!.container, 'Send notice').getAttribute('aria-disabled')).toBe('true');
+    expect(exposedNames(screen!.container)).toContain('My campaign');
     audienceRead = { data: { chapterId: 'chapter-a', notices: true, unscopedNotices: true, scopes: [{ role: 'admin', notices: true, name: 'Quillmere unit', unitId: 'unit-a' }] }, error: null };
-    await resume(); await assertEmpty(); expect(writes).toHaveLength(0);
+    await resume(); expect(field().value).toBe('Quillmere draft'); expect(writes).toHaveLength(0);
+    expect(getExposed(screen!.container, 'Send notice').getAttribute('aria-disabled')).toBe('true');
+    await press(getExposed(screen!.container, 'Unit: Quillmere unit')); await send();
+    expect(writes[0]?.args.p_unit).toBe('unit-a');
   });
 });

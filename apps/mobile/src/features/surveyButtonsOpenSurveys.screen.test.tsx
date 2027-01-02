@@ -4,7 +4,7 @@ import { act, createElement as h } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getExposed, press, render, setPlatform, type Rendered } from '../testing/reactNativeStandIn';
 
-// BUG-UG-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111
+// BUG-UNIONGROUND-OPEN-SURVEY-UNREACHABLE-FROM-HOME-AND-PHONE-20261111
 // (#8209), executed on the shared stand-in (#8319): Pulse's "Open surveys"
 // and "Complete the quarterly survey" opened /feature/voice, which for a
 // signed-in member is Be heard's generic screen with no survey list. Each
@@ -15,6 +15,9 @@ const runtime = vi.hoisted(() => ({ push: vi.fn(), load: vi.fn(), app: {
   dashboard: { member: { id: 'member-1', chapterID: 'chapter-1' } }, previewDesk: null, previewHat: 'member', authorizedRoles: ['member'],
   staffRoleChoices: [], chosenStaffRole: null, chapterRoles: [], organizationRoles: [], chapterMemberships: [], locked: false, assuranceUnavailable: false,
 } }));
+// #14696: the decision guide parts open the shared sheet; this screen's guide cases live in their own tests.
+vi.mock('../components/DecisionGuideView', async () => (await import('../testing/decisionGuideStandIn')).decisionGuideViewStandIn);
+vi.mock('./DecisionGuideEditor', async () => (await import('../testing/decisionGuideStandIn')).decisionGuideEditorStandIn);
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
 vi.mock('../components/ui', () => import('../testing/uiStandIn'));
 vi.mock('expo-router', async () => {
@@ -24,18 +27,19 @@ vi.mock('expo-router', async () => {
 vi.mock('expo-crypto', () => ({}));
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null, setItemAsync: async () => undefined }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ({ children }: { children?: unknown }) => children, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native-svg', () => ({}));
 // One stable app value, as the provider gives: a new object per render would
 // restart the screen's effects on every render.
 vi.mock('../state/AppProvider', () => ({ useApp: () => runtime.app }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => new Proxy({}, { get: () => '#123456' }) }));
 vi.mock('../services/memberPulse', () => ({ loadMemberPulse: runtime.load }));
-vi.mock('../services/pulseHistory', () => ({ loadPulseHistory: async () => [] }));
+vi.mock('../services/pulseHistory', () => ({ loadPulseHistory: async () => ({ cards: [], canLoadOlder: false }) }));
 vi.mock('../services/pulseOpeningPreference', () => ({ loadPulseOpening: async () => null, savePulseOpening: async () => undefined }));
-vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabContentInset: () => 0 }));
+vi.mock('../lib/chrome', () => ({ useNativeTabContentInset: () => 0 }));
 vi.mock('../components/PulseCatalog', () => ({ PulseCatalogCard: () => null, PulseExpandSheet: () => null }));
-vi.mock('./SavedPulseCharts', () => ({ SavedChartSlot: () => null, useSavedPulseChartCount: () => 0 }));
+vi.mock('./SavedPulseCharts', () => ({ SavedChartSlot: () => null, useSavedPulseChartCount: () => 0, useSavedPulseChartWritePending: () => undefined,
+  useSavedPulseCharts: () => null, useSavedPulseChartsStatus: () => 'ready' }));
 vi.mock('./guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => null }));
 vi.mock('../data/useChannels', () => ({ useChannelStore: () => ({
   subscribe: () => () => {}, getVersion: () => 0, poll: () => null, status: () => 'ready', refresh: vi.fn(), channels: () => [],
@@ -48,7 +52,8 @@ vi.mock('../services/analyticsPreference', () => ({ useProductAnalyticsEnabled: 
 vi.mock('../lib/useFeaturePageView', () => ({ useFeaturePageView: () => undefined }));
 vi.mock('./forms/keptFormEditor', () => ({ useKeptFormEditor: () => ({ read: () => null, write: () => undefined }) }));
 vi.mock('./noticePendingSend', async original => ({ ...(await original() as typeof import('./noticePendingSend')), usePendingNoticeSend: () => null }));
-vi.mock('../services/supabase', () => ({ captureSessionWriter: () => ({ userId: 'member-a' }) }));
+vi.mock('../services/supabase', () => ({ captureSessionWriter: () => ({ userId: 'member-a' }),
+  createCapturedSessionRpcClient: () => ({ rpc: async () => ({ data: { customized: false, entries: [], options: [] }, error: null }) }) }));
 vi.mock('../services/governance', () => ({}));
 vi.mock('../services/observability', () => ({ captureNativeScreen: () => undefined }));
 vi.mock('../services/ssoRelease', () => ({ useSsoReleased: () => false }));
@@ -75,7 +80,7 @@ vi.mock('./mi1/Mi1QaFeatureScreen', () => ({}));
 vi.mock('./learning/LearningContentManager', () => ({}));
 vi.mock('./learning/LearningLibrarySection', () => ({}));
 vi.mock('./StewardDeskSectionsScreen', () => ({}));
-vi.mock('../theme/elevation', () => ({ elevation: {} }));
+vi.mock('../theme/elevation', () => ({ elevation: {}, overlayDim: 'rgba(0,0,0,0.4)' }));
 
 import type { FeatureKey } from '../lib/featureCatalog';
 import { FeatureScreen } from './FeatureScreen';
@@ -85,7 +90,14 @@ import MemberPulseScreen from './MemberPulseScreen';
 function screenFor(href: string): string {
   const key = href.replace(/^\/feature\//, '').split('?')[0] as FeatureKey;
   let element: ReturnType<typeof FeatureScreen> | null = null;
-  function Probe() { element = FeatureScreen({ featureKey: key }); return null; }
+  // Here the live screens sit one step behind the preview's own table.
+  type Routed = { type: unknown; props: unknown };
+  function Live({ screen }: { screen: Routed }) { element = (screen.type as (given: unknown) => typeof element)(screen.props); return null; }
+  function Probe() {
+    element = FeatureScreen({ featureKey: key });
+    const type = (element as { type?: unknown } | null)?.type;
+    return element && typeof type === 'function' && type.name === 'LiveFeatureScreen' ? h(Live, { screen: element as Routed }) : null;
+  }
   const host = document.createElement('div'); const root = createRoot(host);
   act(() => { root.render(h(Probe)); }); act(() => root.unmount());
   const routed = element as { type: unknown } | null;
@@ -101,7 +113,7 @@ const pulse = (statisticsLocked: boolean) => ({
 let screen: Rendered | null = null;
 afterEach(async () => { await screen?.unmount(); screen = null; setPlatform('ios'); runtime.push.mockReset(); runtime.load.mockReset(); });
 
-describe.each(['ios', 'android'] as const)('Pulse survey buttons on %s', (os) => {
+describe.each<'ios' | 'android'>(['ios', 'android'])('Pulse survey buttons on %s', (os) => {
   it.each([
     ['Open surveys', false],
     ['Complete the quarterly survey', true],

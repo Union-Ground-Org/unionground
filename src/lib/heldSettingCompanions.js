@@ -59,12 +59,14 @@ export function configurationListedWhile(configuration, current) {
 // admin Job health list names each background job, and a job that serves only
 // a held switch would name the held feature. Every product job is written here
 // with the switches it serves, read from the server code each job runs:
-//   - the weekly issue digest is built only for organizations with the digest
-//     switch (20261002151000_issue_intelligence_weekly_digest);
-//   - the learning period end tick closes only learning periods, which need
-//     the learning period switch (20261103163000_learning_period_engine);
-//   - the single sign-on identity link sweep acts only on single sign-on
-//     identities (20261003042000_sso_saml_signin).
+// - the weekly issue digest is built only for organizations with the digest
+// switch (20261002151000_issue_intelligence_weekly_digest);
+// - the learning period end tick closes only learning periods, which need
+// the learning period switch (20261103163000_learning_period_engine);
+// - the single sign-on identity link sweep acts only on single sign-on
+// identities (20261003042000_sso_saml_signin);
+// - the weekly check-in job prepares, publishes and erases only weekly
+// check-in weeks (weekly_checkin_client).
 // Every other job serves no feature switch. tests/held-job-companions.test.js
 // fails when a job in src/features/operations/jobRegistry.js has no row here,
 // so a new job cannot be listed by omission. Only what the page lists changes:
@@ -105,6 +107,8 @@ export const JOB_ACTS_BESIDE = Object.freeze({
   "learning-period-end-tick": Object.freeze(["features.guidance_onboarding.learning_period"]),
   "pulse-weekly-snapshots": Object.freeze([]),
   "chapter-leadership-claims-tick": Object.freeze([]),
+  "coordinator-people-timeline-archive": Object.freeze([]),
+  "weekly-checkin-tick": Object.freeze(["features.analytics.weekly_checkin"]),
 });
 
 // The Job health list less every job whose switch the admin settings list

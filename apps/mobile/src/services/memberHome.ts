@@ -20,6 +20,9 @@ export async function loadMemberHomeTakeover(
   client: MemberHomeRpcClient = createCapturedSessionRpcClient(session),
 ): Promise<HomeTakeover> {
   const { data, error } = await client.rpc(HOME_TAKEOVER_RPC);
+  if (error && typeof error === 'object' && 'code' in error && error.code === '42501') {
+    return normalizeHomeTakeover(null);
+  }
   if (error) throw new Error('The Home updates could not be loaded.');
   return normalizeHomeTakeover(data);
 }

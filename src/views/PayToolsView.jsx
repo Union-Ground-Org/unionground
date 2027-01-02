@@ -1,21 +1,37 @@
 import { useRoutedTab, RoutedTabLink } from "../components/WorkspacePages.jsx";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   authorizePay,
   createMemoryPayCatalog,
   createPayRpcAdapter,
   createPayTools,
+  presentCalculation,
+  presentComparison,
   presentLoading,
   presentRetry,
 } from "../features/pay/index.js";
 import { withPayInputFeedback } from "../features/pay/webInputFeedback.js";
+import { findMarkedRate, offerMarkedRate } from "../features/pay/mark.js";
+import { usePayMark } from "../lib/payMark.js";
+import { useGroupCalendarDay } from "../lib/useGroupCalendarDay.js";
+import { MyPay, MyPayCell } from "../components/MyPay.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { localeFor } from "../lib/i18n/format.js";
+import { formatCalendarDay } from "../lib/i18n/zonedDates.js";
 import { usePayScopedActor } from "../lib/mi1PayWiring.js";
 import { canLead } from "../lib/payLeaders.js";
 import AltBargainingPage from "../alt/record/AltBargainingPage.jsx";
 import { loadCaseworkBargainingTable } from "../lib/caseworkApi.js";
-import { BusyButton } from "../components/BusyControls.jsx";
+import { Button } from "../components/Button.jsx";
 import { runBusyWrite, useBusyScope } from "../lib/busyWrite.js";
+import { useKeptDraft } from "../lib/keptDrafts.jsx";
+import { useKeptSend } from "../lib/keptSend.js";
+import { useOrganizationCurrency } from "../lib/organizationCurrency.js";
+import { OrganizationCurrencyRequired } from "../components/OrganizationCurrencyRequired.jsx";
+import { usesFernLayout, WorkspaceThemeContext } from "../lib/workspaceTheme.js";
+import "./fern-member-economics.css";
+import "./payTools.css";
+import SpokenMessage from "../components/SpokenMessage.jsx";
 
 const TABS = [
   { id: "calculator", label: "pay.calculatorTab" },
@@ -25,19 +41,41 @@ const TABS = [
   // contract, which a campaign still forming a union does not have.
 ];
 
+const EMPTY_CALCULATOR = Object.freeze({
+  regularHours: "40", overtimeHours: "0", overtimeMultiplier: "", nightHours: "0", nightMultiplier: "", weekendHours: "0", weekendMultiplier: "",
+  standbyHours: "0", standbyHourlyRate: "", hourlyRate: "", amountPaid: "", raisePercent: "", unpaidPeriods: "", grade: "", stepNumber: "",
+  effectiveOn: "", hoursPerYear: "", checksPerYear: "",
+});
+const EMPTY_COMPARISON = Object.freeze({
+  leftGrade: "", leftStep: "", leftDate: "", rightGrade: "", rightStep: "", rightDate: "", comparisonHoursPerYear: "", comparisonChecksPerYear: "",
+});
+const fieldsOf = (values, setValues) => (name) => ({
+  value: values[name], onChange: (event) => { const { value } = event.target; setValues((current) => ({ ...current, [name]: value })); },
+});
+
 function numberOrZero(value) {
   return value.trim() === "" ? 0 : Number(value);
 }
 
-function PayInput({ label, feedback, ...inputProps }) {
+// These hints say "dollars"; an organization in another currency reads
+// the same hint naming its currency.
+const CURRENCY_HINTS = new Set(["pay.inputAmountPaid", "pay.inputHourlyRate", "pay.inputStandbyRate"]);
+
+// `hint` is guidance shown under the field. It is never a placeholder: a
+// placeholder of a sentence was cut mid-word in a narrow field.
+function PayInput({ label, feedback, hint = null, ...inputProps }) {
   const { t, lang } = useLang();
+  const currency = useOrganizationCurrency();
   const id = useId();
   const [reason, max] = feedback || [];
-  const message = reason && t(reason, max == null ? undefined : { max: new Intl.NumberFormat(lang).format(max) });
+  const key = reason && currency !== "USD" && CURRENCY_HINTS.has(reason) ? `${reason}.inCurrency` : reason;
+  const message = key && t(key, { currency, ...(max == null ? {} : { max: new Intl.NumberFormat(lang).format(max) }) });
+  const describedBy = [feedback ? `${id}-error` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
   return (
     <div className="xus-field">
       <label htmlFor={id}>{label}</label>
-      <input {...inputProps} id={id} className="xus-input" aria-invalid={feedback ? true : undefined} aria-describedby={feedback ? `${id}-error` : undefined} />
+      <input {...inputProps} id={id} className="xus-input" aria-invalid={feedback ? true : undefined} aria-describedby={describedBy} />
+      {hint && <small className="xus-note" id={`${id}-hint`}>{hint}</small>}
       {feedback && <small className="xus-note xus-note--error" id={`${id}-error`} role="alert">{message}</small>}
     </div>
   );
@@ -46,9 +84,12 @@ function PayInput({ label, feedback, ...inputProps }) {
 // `alt` (REQ-UG-ALT-PORT-MEMBER-PAGES-20261030): under the alternate
 // shell the same tabs and tools sit in the prototype's Bargaining page
 // (src/alt/record/AltBargainingPage.jsx); the classic page is unchanged.
-export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", actor, client = null, api = null }) {
+function PayToolsViewBody({ alt = false, onOpenHome = null, lang = "en", actor, client = null, api = null, demo = false, canSavePayMark, authKey }) {
+  const currency = useOrganizationCurrency();
+  const fern = usesFernLayout(useContext(WorkspaceThemeContext));
   void lang;
-  const { t } = useLang();
+  const { t, lang: language } = useLang();
+  const locale = localeFor(language);
   const { actor: scopedActor, retry: retrySessionScope } = usePayScopedActor(client, actor);
   const catalogApi = useMemo(() => api || (client ? createPayRpcAdapter(client) : null), [api, client]);
   const [catalog, setCatalog] = useState(() => createMemoryPayCatalog());
@@ -76,38 +117,29 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
     return () => { active = false; };
   }, [client, tableChapterId]);
   const tools = useMemo(
-    () => createPayTools({ actor: scopedActor, catalog }),
-    [catalog, scopedActor],
+    () => createPayTools({ actor: scopedActor, catalog, currency, locale }),
+    [catalog, scopedActor, currency, locale],
   );
   const [tab, setTab] = useRoutedTab("pay", "calculator");
-  const [regularHours, setRegularHours] = useState("40");
-  const [overtimeHours, setOvertimeHours] = useState("0");
-  const [overtimeMultiplier, setOvertimeMultiplier] = useState("");
-  const [nightHours, setNightHours] = useState("0");
-  const [nightMultiplier, setNightMultiplier] = useState("");
-  const [weekendHours, setWeekendHours] = useState("0");
-  const [weekendMultiplier, setWeekendMultiplier] = useState("");
-  const [standbyHours, setStandbyHours] = useState("0");
-  const [standbyHourlyRate, setStandbyHourlyRate] = useState("");
-  const [hourlyRate, setHourlyRate] = useState("");
-  const [amountPaid, setAmountPaid] = useState("");
-  const [raisePercent, setRaisePercent] = useState("");
-  const [unpaidPeriods, setUnpaidPeriods] = useState("");
-  const [grade, setGrade] = useState("");
-  const [stepNumber, setStepNumber] = useState("");
-  const [effectiveOn, setEffectiveOn] = useState("");
-  const [hoursPerYear, setHoursPerYear] = useState("");
-  const [checksPerYear, setChecksPerYear] = useState("");
-  const [result, setResult] = useState(null);
-  const [comparison, setComparison] = useState(null);
-  const [leftGrade, setLeftGrade] = useState("");
-  const [leftStep, setLeftStep] = useState("");
-  const [leftDate, setLeftDate] = useState("");
-  const [rightGrade, setRightGrade] = useState("");
-  const [rightStep, setRightStep] = useState("");
-  const [rightDate, setRightDate] = useState("");
-  const [comparisonHoursPerYear, setComparisonHoursPerYear] = useState("");
-  const [comparisonChecksPerYear, setComparisonChecksPerYear] = useState("");
+  // The numbers stay over a menu press (keptDrafts.jsx); the result is worked
+  // out again with Calculate. A rate that is only offered is not typed.
+  const [calculator, setCalculator] = useKeptDraft("pay.calculator", EMPTY_CALCULATOR, { label: () => t("pay.leaveCalculator") });
+  const [comparing, setComparing] = useKeptDraft("pay.comparison", EMPTY_COMPARISON, { label: () => t("pay.leaveComparison") });
+  const calculatorField = fieldsOf(calculator, setCalculator);
+  const comparisonField = fieldsOf(comparing, setComparing);
+  const {
+    regularHours, overtimeHours, overtimeMultiplier, nightHours, nightMultiplier, weekendHours, weekendMultiplier, standbyHours, standbyHourlyRate,
+    hourlyRate, amountPaid, raisePercent, unpaidPeriods, grade, stepNumber, effectiveOn, hoursPerYear, checksPerYear,
+  } = calculator;
+  const { leftGrade, leftStep, leftDate, rightGrade, rightStep, rightDate, comparisonHoursPerYear, comparisonChecksPerYear } = comparing;
+  const [rateTouched, setRateTouched] = useState(false);
+  const [resultState, setResult] = useState(null);
+  const [comparisonState, setComparison] = useState(null);
+  // Keep successful results in cents until render so switching languages
+  // reformats an existing estimate without rerunning the calculation.
+  const result = resultState?.ok ? presentCalculation(resultState, { currency: resultState.currency, locale }) : resultState;
+  const comparison = comparisonState?.ok ? presentComparison(comparisonState, { currency: comparisonState.currency, locale }) : comparisonState;
+  const [fromTouched, setFromTouched] = useState(false);
   const rejectedForm = useRef(null);
 
   // A submit can produce the same feedback again. Use the submitted form
@@ -116,7 +148,7 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
     const form = rejectedForm.current;
     rejectedForm.current = null;
     form?.querySelector('input[aria-invalid="true"]')?.focus();
-  }, [result, comparison]);
+  }, [resultState, comparisonState]);
 
   const reloadCatalog = useCallback(async () => {
     const request = ++catalogRequest.current;
@@ -174,11 +206,49 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
     };
   }, [reloadCatalog]);
 
+  const tables = catalogState === "loading"
+    ? presentLoading(t("pay.tablesTab"))
+    : catalogState === "retry"
+      ? presentRetry(t("pay.tablesTab"))
+      : tools.presentTables({});
+
+  // The rate this person marked as theirs. It stands in for the
+  // estimate's and the comparison's starting fields only while they are empty.
+  const payMark = usePayMark({ userId: scopedActor.userId, organizationId: scopedActor.selectedOrganizationId, demo, canSave: canSavePayMark, authKey });
+  const [justMarked, setJustMarked] = useState(false);
+  const markHeading = useRef(null);
+  // Marking a rate replaces the pressed button, so focus goes to the rate that
+  // now carries the mark, or to My pay when the filters leave that rate out.
+  useEffect(() => {
+    if (!justMarked) return;
+    const card = markHeading.current?.closest(".xus-card");
+    (card?.querySelector(".mi1-pay__is-mine") ?? markHeading.current)?.focus();
+    setJustMarked(false);
+  }, [justMarked]);
+  const today = useGroupCalendarDay({ chapterId: scopedActor.chapterId });
+  const scaleRows = tables.state === "success" ? tables.rows : [];
+  const scaleRead = tables.state === "success" || (tables.state === "empty" && !tables.reason);
+  const markedRate = scaleRead ? findMarkedRate(scaleRows, payMark.mark, today) : null;
+  const marking = payMark.available && scaleRead && (scaleRows.length > 0 || payMark.mark)
+    ? { ...payMark, rate: markedRate, rows: scaleRows, heading: markHeading, onMarked: () => setJustMarked(true) } : null;
+  const from = offerMarkedRate({ grade: leftGrade, step: leftStep, date: leftDate }, fromTouched, markedRate?.row ?? null);
+  const published = offerMarkedRate({ grade, step: stepNumber }, rateTouched, markedRate?.row ?? null);
+  function editFrom(change) {
+    const next = { ...from, ...change };
+    setComparing((current) => ({ ...current, leftGrade: next.grade, leftStep: next.step, leftDate: next.date }));
+    setFromTouched(true);
+  }
+  function editPublished(change) {
+    const next = { ...published, ...change };
+    setCalculator((current) => ({ ...current, grade: next.grade, stepNumber: next.step }));
+    setRateTouched(true);
+  }
+
   function calculate(event) {
     event.preventDefault();
     const hourly = hourlyRate.trim() === "" ? undefined : Number(hourlyRate);
     const usesCatalogRate = hourlyRate.trim() === ""
-      && (grade.trim() !== "" || stepNumber.trim() !== "");
+      && (published.grade.trim() !== "" || published.step.trim() !== "");
     if (scopedActor.organizationScopeState !== "ready") {
       setResult(scopedActor.organizationScopeState === "loading"
         ? presentLoading(t("pay.calculatorTitle"))
@@ -212,11 +282,16 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
       amountPaid: amountPaid.trim() === "" ? undefined : Number(amountPaid),
       raisePercent: raisePercent.trim() === "" ? undefined : Number(raisePercent),
       unpaidPayPeriods: unpaidPeriods.trim() === "" ? 0 : Number(unpaidPeriods),
-      grade: grade.trim() || undefined,
-      stepNumber: stepNumber.trim() === "" ? undefined : Number(stepNumber),
+      grade: published.grade.trim() || undefined,
+      stepNumber: published.step.trim() === "" ? undefined : Number(published.step),
       effectiveOn: effectiveOn || undefined,
     };
-    const presentation = withPayInputFeedback(tools.presentCalculator(input, rules), rules, input);
+    const calculated = tools.calculate(input, rules);
+    if (calculated.ok) {
+      setResult({ ...calculated, currency });
+      return;
+    }
+    const presentation = withPayInputFeedback(presentCalculation(calculated), rules, input);
     if (presentation.fieldFeedback) rejectedForm.current = event.currentTarget;
     setResult(presentation);
   }
@@ -233,11 +308,11 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
       hoursPerYear: comparisonHoursPerYear.trim() === "" ? undefined : Number(comparisonHoursPerYear),
       checksPerYear: comparisonChecksPerYear.trim() === "" ? undefined : Number(comparisonChecksPerYear),
     };
-    const presentation = tools.presentCompare(
+    const compared = tools.compare(
       {
-        grade: leftGrade.trim() || undefined,
-        stepNumber: leftStep.trim() === "" ? undefined : Number(leftStep),
-        effectiveOn: leftDate || undefined,
+        grade: from.grade.trim() || undefined,
+        stepNumber: from.step.trim() === "" ? undefined : Number(from.step),
+        effectiveOn: from.date || undefined,
       },
       {
         grade: rightGrade.trim() || undefined,
@@ -246,16 +321,14 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
       },
       rules,
     );
-    const next = withPayInputFeedback(presentation, rules);
+    if (compared.ok) {
+      setComparison({ ...compared, currency });
+      return;
+    }
+    const next = withPayInputFeedback(presentComparison(compared), rules);
     if (next.fieldFeedback) rejectedForm.current = event.currentTarget;
     setComparison(next);
   }
-
-  const tables = catalogState === "loading"
-    ? presentLoading(t("pay.tablesTab"))
-    : catalogState === "retry"
-      ? presentRetry(t("pay.tablesTab"))
-      : tools.presentTables({});
 
   const tabBar = (
     <div className={alt ? "ug-seg ug-rec-seg" : "mwl-tabs"} role="group" aria-label={t("pay.title")}>
@@ -272,59 +345,66 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
       ))}
     </div>
   );
+  const publisher = <CatalogPublisher
+    key={scopedActor.selectedOrganizationId ?? "no-organization"}
+    actor={scopedActor}
+    api={catalogApi}
+    onPublished={reloadCatalog}
+  />;
+  const separatePublisher = authorizePay({ actor: scopedActor, organizationId: scopedActor.selectedOrganizationId, capability: "write_catalog" }).ok;
   const tabPanels = (
     <>
       {tab === "calculator" && (
-        <section className="plane-card xus-card">
+        <section className="plane-card xus-card mi1-pay__calculation">
           <form className="xus-formgrid xus-cardbody mi1-pay__calculator" onSubmit={calculate} onChange={() => { if (result?.fieldFeedback) setResult(null); }}>
             <PayInput label={t("pay.regularHours")} feedback={result?.fieldFeedback?.regular}
-              inputMode="decimal" value={regularHours} onChange={(event) => setRegularHours(event.target.value)} />
+              inputMode="decimal" {...calculatorField("regularHours")} />
             <PayInput label={t("pay.overtimeHours")} feedback={result?.fieldFeedback?.overtime}
-              inputMode="decimal" value={overtimeHours} onChange={(event) => setOvertimeHours(event.target.value)} />
+              inputMode="decimal" {...calculatorField("overtimeHours")} />
             {numberOrZero(overtimeHours) > 0 || overtimeMultiplier.trim() !== "" ? (
               <PayInput label={t("pay.overtimeMultiplier")} feedback={result?.fieldFeedback?.overtimeMultiplier}
-                inputMode="decimal" value={overtimeMultiplier} onChange={(event) => setOvertimeMultiplier(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+                inputMode="decimal" {...calculatorField("overtimeMultiplier")} hint={t("pay.ruleUnsetHint")} />
             ) : null}
             <PayInput label={t("pay.nightHours")} feedback={result?.fieldFeedback?.night}
-              inputMode="decimal" value={nightHours} onChange={(event) => setNightHours(event.target.value)} />
+              inputMode="decimal" {...calculatorField("nightHours")} />
             {numberOrZero(nightHours) > 0 || nightMultiplier.trim() !== "" ? (
               <PayInput label={t("pay.nightMultiplier")} feedback={result?.fieldFeedback?.nightMultiplier}
-                inputMode="decimal" value={nightMultiplier} onChange={(event) => setNightMultiplier(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+                inputMode="decimal" {...calculatorField("nightMultiplier")} hint={t("pay.ruleUnsetHint")} />
             ) : null}
             <PayInput label={t("pay.weekendHours")} feedback={result?.fieldFeedback?.weekend}
-              inputMode="decimal" value={weekendHours} onChange={(event) => setWeekendHours(event.target.value)} />
+              inputMode="decimal" {...calculatorField("weekendHours")} />
             {numberOrZero(weekendHours) > 0 || weekendMultiplier.trim() !== "" ? (
               <PayInput label={t("pay.weekendMultiplier")} feedback={result?.fieldFeedback?.weekendMultiplier}
-                inputMode="decimal" value={weekendMultiplier} onChange={(event) => setWeekendMultiplier(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+                inputMode="decimal" {...calculatorField("weekendMultiplier")} hint={t("pay.ruleUnsetHint")} />
             ) : null}
             <PayInput label={t("pay.standbyHours")} feedback={result?.fieldFeedback?.standby}
-              inputMode="decimal" value={standbyHours} onChange={(event) => setStandbyHours(event.target.value)} />
+              inputMode="decimal" {...calculatorField("standbyHours")} />
             {numberOrZero(standbyHours) > 0 || standbyHourlyRate.trim() !== "" ? (
               <PayInput label={t("pay.standbyHourlyRate")} feedback={result?.fieldFeedback?.standbyHourlyCents}
-                inputMode="decimal" value={standbyHourlyRate} onChange={(event) => setStandbyHourlyRate(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+                inputMode="decimal" {...calculatorField("standbyHourlyRate")} hint={t("pay.ruleUnsetHint")} />
             ) : null}
             <PayInput label={t("pay.hourlyRate")} feedback={result?.fieldFeedback?.hourlyRate}
-              inputMode="decimal" value={hourlyRate} onChange={(event) => setHourlyRate(event.target.value)} placeholder={t("pay.hourlyRateHint")} />
+              inputMode="decimal" {...calculatorField("hourlyRate")} hint={t("pay.hourlyRateHint")} />
             <PayInput label={t("pay.grade")} feedback={result?.fieldFeedback?.grade}
-              value={grade} onChange={(event) => setGrade(event.target.value)} />
+              value={published.grade} onChange={(event) => editPublished({ grade: event.target.value })} hint={published.offered ? t("pay.mineOffered") : null} />
             <PayInput label={t("pay.step")} feedback={result?.fieldFeedback?.stepNumber}
-              inputMode="numeric" value={stepNumber} onChange={(event) => setStepNumber(event.target.value)} />
-            {hourlyRate.trim() === "" && (grade.trim() !== "" || stepNumber.trim() !== "") ? (
+              inputMode="numeric" value={published.step} onChange={(event) => editPublished({ step: event.target.value })} />
+            {hourlyRate.trim() === "" && (published.grade.trim() !== "" || published.step.trim() !== "") ? (
               <PayInput label={t("pay.calculationDate")} feedback={result?.fieldFeedback?.effectiveOn}
-                type="date" value={effectiveOn} onChange={(event) => setEffectiveOn(event.target.value)} />
+                type="date" {...calculatorField("effectiveOn")} />
             ) : null}
             <PayInput label={t("pay.amountPaid")} feedback={result?.fieldFeedback?.amountPaid}
-              inputMode="decimal" value={amountPaid} onChange={(event) => setAmountPaid(event.target.value)} />
+              inputMode="decimal" {...calculatorField("amountPaid")} />
             <PayInput label={t("pay.raisePercent")} feedback={result?.fieldFeedback?.raisePercent}
-              inputMode="decimal" value={raisePercent} onChange={(event) => setRaisePercent(event.target.value)} />
+              inputMode="decimal" {...calculatorField("raisePercent")} />
             <PayInput label={t("pay.unpaidPeriods")} feedback={result?.fieldFeedback?.unpaidPayPeriods}
-              inputMode="numeric" value={unpaidPeriods} onChange={(event) => setUnpaidPeriods(event.target.value)} />
+              inputMode="numeric" {...calculatorField("unpaidPeriods")} />
             {(raisePercent.trim() !== "" || hoursPerYear.trim() !== "" || checksPerYear.trim() !== "") ? (
               <>
                 <PayInput label={t("pay.hoursPerYear")} feedback={result?.fieldFeedback?.hoursPerYear}
-                  inputMode="numeric" value={hoursPerYear} onChange={(event) => setHoursPerYear(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+                  inputMode="numeric" {...calculatorField("hoursPerYear")} hint={t("pay.ruleUnsetHint")} />
                 <PayInput label={t("pay.checksPerYear")} feedback={result?.fieldFeedback?.checksPerYear}
-                  inputMode="numeric" value={checksPerYear} onChange={(event) => setChecksPerYear(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+                  inputMode="numeric" {...calculatorField("checksPerYear")} hint={t("pay.ruleUnsetHint")} />
               </>
             ) : null}
             <button type="submit" className="xus-btn xus-btn--go">{t("pay.calculate")}</button>
@@ -337,38 +417,35 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
         </section>
       )}
 
-      {tab === "tables" && (
+      {tab === "tables" && <>
         <section className="plane-card xus-card">
-          <PayPresentation presentation={tables} onRetry={retryPayData} retryLabel={t("app.tryAgain")} />
-          <CatalogPublisher
-            key={scopedActor.selectedOrganizationId ?? "no-organization"}
-            actor={scopedActor}
-            api={catalogApi}
-            onPublished={reloadCatalog}
-          />
+          {marking && <MyPay marking={marking} />}
+          <PayPresentation presentation={tables} onRetry={retryPayData} retryLabel={t("app.tryAgain")} scaleFilters marking={marking} />
+          {!separatePublisher && publisher}
         </section>
-      )}
+        {separatePublisher && <section className="plane-card xus-card mi1-pay__publishing" aria-label={t("pay.publisherTitle")}>{publisher}</section>}
+      </>}
 
 
-      {tab === "compare" && (
-        <section className="plane-card xus-card">
-          <form className="xus-form xus-cardbody" onSubmit={compare} onChange={() => { if (comparison?.fieldFeedback) setComparison(null); }}>
+      {tab === "compare" && (tables.state === "success" ? (
+        <section className="plane-card xus-card mi1-pay__calculation">
+          <form className="xus-form xus-cardbody mi1-pay__compare-form" onSubmit={compare} onChange={() => { if (comparison?.fieldFeedback) setComparison(null); }}>
             <PayInput label={t("pay.leftGrade")} feedback={comparison?.fieldFeedback?.["left.grade"]}
-              value={leftGrade} onChange={(event) => setLeftGrade(event.target.value)} />
+              value={from.grade} onChange={(event) => editFrom({ grade: event.target.value })} hint={from.offered ? t("pay.mineOffered") : null} />
             <PayInput label={t("pay.leftStep")} feedback={comparison?.fieldFeedback?.["left.stepNumber"]}
-              inputMode="numeric" value={leftStep} onChange={(event) => setLeftStep(event.target.value)} />
+              inputMode="numeric" value={from.step} onChange={(event) => editFrom({ step: event.target.value })} />
             <PayInput label={t("pay.leftDate")} feedback={comparison?.fieldFeedback?.["left.effectiveOn"]}
-              type="date" value={leftDate} onChange={(event) => setLeftDate(event.target.value)} />
+              type="date" value={from.date} onChange={(event) => editFrom({ date: event.target.value })} />
             <PayInput label={t("pay.rightGrade")} feedback={comparison?.fieldFeedback?.["right.grade"]}
-              value={rightGrade} onChange={(event) => setRightGrade(event.target.value)} />
+              {...comparisonField("rightGrade")} />
             <PayInput label={t("pay.rightStep")} feedback={comparison?.fieldFeedback?.["right.stepNumber"]}
-              inputMode="numeric" value={rightStep} onChange={(event) => setRightStep(event.target.value)} />
+              inputMode="numeric" {...comparisonField("rightStep")} />
             <PayInput label={t("pay.rightDate")} feedback={comparison?.fieldFeedback?.["right.effectiveOn"]}
-              type="date" value={rightDate} onChange={(event) => setRightDate(event.target.value)} />
+              type="date" {...comparisonField("rightDate")} />
             <PayInput label={t("pay.hoursPerYear")} feedback={comparison?.fieldFeedback?.hoursPerYear}
-              inputMode="numeric" value={comparisonHoursPerYear} onChange={(event) => setComparisonHoursPerYear(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+              inputMode="numeric" {...comparisonField("comparisonHoursPerYear")} hint={t("pay.ruleUnsetHint")} />
             <PayInput label={t("pay.checksPerYear")} feedback={comparison?.fieldFeedback?.checksPerYear}
-              inputMode="numeric" value={comparisonChecksPerYear} onChange={(event) => setComparisonChecksPerYear(event.target.value)} placeholder={t("pay.ruleUnsetHint")} />
+              inputMode="numeric" {...comparisonField("comparisonChecksPerYear")} hint={t("pay.ruleUnsetHint")} />
             <button type="submit" className="xus-btn xus-btn--go">{t("pay.compare")}</button>
           </form>
           {comparison ? (
@@ -377,18 +454,30 @@ export function PayToolsView({ alt = false, onOpenHome = null, lang = "en", acto
             <p className="xus-note xus-cardbody">{t("pay.comparisonHint")}</p>
           )}
         </section>
-      )}
+      ) : (
+        <section className="plane-card xus-card">
+          <PayPresentation presentation={tables} onRetry={retryPayData} retryLabel={t("app.tryAgain")} />
+          {tables.state === "empty" && !tables.reason
+            && authorizePay({ actor: scopedActor, organizationId: scopedActor.selectedOrganizationId, capability: "write_catalog" }).ok
+            && typeof catalogApi?.upsertGrade === "function" && typeof catalogApi?.upsertStep === "function" && (
+              <div className="xus-cardbody">
+                <RoutedTabLink group="pay" value="tables" className="xus-btn" onClick={() => setTab("tables")}>
+                  {t("pay.publisherTitle")}
+                </RoutedTabLink>
+              </div>
+            )}
+        </section>
+      ))}
     </>
   );
 
-  if (alt) return <AltBargainingPage tables={tables} bargaining={bargainingTable} tabs={tabBar} onOpenHome={onOpenHome}>{tabPanels}</AltBargainingPage>;
+  if (alt) return <AltBargainingPage fern={fern} tables={tables} bargaining={bargainingTable} tabs={tabBar} onOpenHome={onOpenHome}>{tabPanels}</AltBargainingPage>;
 
   return (
-    <div className="screen" data-mi1-surface="pay-tools">
+    <div className="screen mi1-pay-screen" data-mi1-surface="pay-tools">
       <header className="phead">
         <div className="phead__copy">
           <h1 className="phead__title">{t("pay.title")}</h1>
-          <p className="phead__sub">{t("pay.sub")}</p>
         </div>
       </header>
       {tabBar}
@@ -403,8 +492,16 @@ function isCatalogStep(value) {
   return /^\d{1,2}$/.test(value.trim()) && Number(value) >= 1;
 }
 
+const publishOrThrow = (action) => async () => {
+  const result = await action();
+  if (!result.ok) throw Object.assign(new Error("Not published"), { refusal: result });
+  return result;
+};
+
 function CatalogPublisher({ actor, api, onPublished }) {
   const { t } = useLang();
+  // A published rate is in the organization's currency.
+  const currency = useOrganizationCurrency();
   const [gradeCode, setGradeCode] = useState("");
   const [gradeTitle, setGradeTitle] = useState("");
   const [jobFamily, setJobFamily] = useState("");
@@ -414,7 +511,31 @@ function CatalogPublisher({ actor, api, onPublished }) {
   const [publishedStep, setPublishedStep] = useState("");
   const [publishedEffectiveOn, setPublishedEffectiveOn] = useState("");
   const [publishedHourlyRate, setPublishedHourlyRate] = useState("");
-  const [busy, setBusy] = useState(null);
+  const [working, setBusy] = useState(null);
+  // Another tab or a menu press keeps both forms. A publish that still ran when
+  // the officer left is waited for, and its answer is said here (keptSend.js).
+  const gradeValues = { gradeCode, gradeTitle, jobFamily, stepCount, description };
+  const stepValues = { stepGrade, publishedStep, publishedEffectiveOn, publishedHourlyRate };
+  const fillGrade = (next) => { setGradeCode(next.gradeCode); setGradeTitle(next.gradeTitle); setJobFamily(next.jobFamily); setStepCount(next.stepCount); setDescription(next.description); };
+  const fillStep = (next) => { setStepGrade(next.stepGrade); setPublishedStep(next.publishedStep); setPublishedEffectiveOn(next.publishedEffectiveOn); setPublishedHourlyRate(next.publishedHourlyRate); };
+  const publishing = (kind, values, fill, label) => {
+    const reset = () => fill(Object.fromEntries(Object.keys(values).map((name) => [name, ""])));
+    return {
+      read: () => (Object.values(values).some((value) => value.trim()) ? values : null), restore: fill, label, reset,
+      same: (one, other) => JSON.stringify(one) === JSON.stringify(other),
+      ended: ({ saved, error }, sent, elsewhere) => {
+        if (!elsewhere) return;
+        setStatus(published(kind, saved ? { ok: true } : error.refusal));
+        if (!saved) return;
+        // Newer words typed while the answer was out stay.
+        if (JSON.stringify(values) === JSON.stringify(sent)) reset();
+        void onPublished();
+      },
+    };
+  };
+  const gradeForm = useKeptSend("pay.publish-grade", publishing("grade", gradeValues, fillGrade, () => t("pay.leaveGrade")));
+  const stepForm = useKeptSend("pay.publish-step", publishing("step", stepValues, fillStep, () => t("pay.leaveStep")));
+  const busy = working ?? (gradeForm.waiting ? "grade" : stepForm.waiting ? "step" : null);
   // Record 8435: a synchronous write lock, refused before React commits busy.
   const busyWriteRef = useRef(new Set());
   const [status, setStatus] = useState(null);
@@ -427,6 +548,11 @@ function CatalogPublisher({ actor, api, onPublished }) {
   const writeGate = authorizePay({ actor, organizationId, capability: "write_catalog" });
   const hasWriters = typeof api?.upsertGrade === "function" && typeof api?.upsertStep === "function";
 
+  function published(kind, result) {
+    if (result?.ok) return { state: "success", message: kind === "grade" ? t("pay.gradePublished") : t("pay.stepPublished") };
+    return { state: "error", message: result?.reason === "invalid_input" ? t("pay.publisherInvalid") : t("pay.publisherFailed") };
+  }
+
   function publish(kind, action) {
     return runBusyWrite(busyWriteRef, `publish:${publishScope.generation}`, () => publishNow(kind, action));
   }
@@ -436,14 +562,10 @@ function CatalogPublisher({ actor, api, onPublished }) {
     setBusy(kind);
     setStatus(null);
     try {
-      const result = await action();
-      if (!publishScope.isCurrent(generation)) return;
-      if (!result.ok) {
-        setStatus({ state: "error", message: result.reason === "invalid_input" ? t("pay.publisherInvalid") : t("pay.publisherFailed") });
-        return;
-      }
-      setStatus({ state: "success", message: kind === "grade" ? t("pay.gradePublished") : t("pay.stepPublished") });
-      await onPublished();
+      const answer = await (kind === "grade" ? gradeForm.send(gradeValues, publishOrThrow(action)) : stepForm.send(stepValues, publishOrThrow(action)));
+      if (!answer || !publishScope.isCurrent(generation)) return;
+      setStatus(published(kind, answer.saved ? { ok: true } : answer.error.refusal));
+      if (answer.saved) await onPublished();
     } catch {
       if (publishScope.isCurrent(generation)) setStatus({ state: "error", message: t("pay.publisherFailed") });
     } finally {
@@ -462,7 +584,7 @@ function CatalogPublisher({ actor, api, onPublished }) {
   }
 
   return (
-    <div className="xus-cardbody xus-cardbody--divided">
+    <div className="xus-cardbody">
       <h2>{t("pay.publisherTitle")}</h2>
       <p className="xus-note">{t("pay.publisherHelp")}</p>
       <form className="xus-form" onSubmit={(event) => {
@@ -503,9 +625,9 @@ function CatalogPublisher({ actor, api, onPublished }) {
           {t("pay.gradeDescription")}
           <textarea className="xus-input xus-input--area" maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} />
         </label>
-        <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy !== null}>
+        <Button type="submit" className="pay-publish-submit" pending={busy !== null}>
           {busy === "grade" ? t("pay.publishing") : t("pay.publishGrade")}
-        </BusyButton>
+        </Button>
       </form>
       <form className="xus-form xus-cardbody--divided mi1-pay__publisher-form" onSubmit={(event) => {
         event.preventDefault();
@@ -518,6 +640,7 @@ function CatalogPublisher({ actor, api, onPublished }) {
           stepNumber: Number(publishedStep),
           effectiveOn: publishedEffectiveOn,
           hourlyRate: Number(publishedHourlyRate),
+          currency,
         }));
       }}>
         <h3>{t("pay.publishStepTitle")}</h3>
@@ -541,24 +664,24 @@ function CatalogPublisher({ actor, api, onPublished }) {
             <input className="xus-input" required inputMode="decimal" value={publishedHourlyRate} onChange={(event) => setPublishedHourlyRate(event.target.value)} />
           </label>
         </div>
-        <BusyButton type="submit" className="xus-btn xus-btn--go" pending={busy !== null}>
+        <Button type="submit" className="pay-publish-submit" pending={busy !== null}>
           {busy === "step" ? t("pay.publishing") : t("pay.publishStep")}
-        </BusyButton>
+        </Button>
       </form>
       {status ? (
-        <p className={`xus-note xus-note--${status.state}`} role="status" aria-live="polite">{status.message}</p>
+        <SpokenMessage className={`xus-note xus-note--${status.state}`}>{status.message}</SpokenMessage>
       ) : null}
     </div>
   );
 }
 
-function PayPresentation({ presentation, onRetry = null, retryLabel = "Try again" }) {
-  const { t } = useLang();
+function PayPresentation({ presentation, onRetry = null, retryLabel = "Try again", scaleFilters = false, marking = null }) {
+  const { t, lang } = useLang();
   if (!presentation || presentation.fieldFeedback) return null;
   if (presentation.state !== "success") {
     return (
-      <div className="empty-state" role="status" aria-live="polite">
-        <p>{localizedPayMessage(presentation, t)}</p>
+      <div className="empty-state">
+        <SpokenMessage>{localizedPayMessage(presentation, t)}</SpokenMessage>
         <small>{t("pay.disclaimer")}</small>
         {presentation.state === "retry" && onRetry ? (
           <button type="button" className="xus-btn" onClick={onRetry}>{retryLabel}</button>
@@ -568,7 +691,9 @@ function PayPresentation({ presentation, onRetry = null, retryLabel = "Try again
   }
   const showAnnual = presentation.rows?.some((row) => row.annual != null);
   return (
-    <div className="xus-cardbody" role="status" aria-live="polite">
+    // The scale holds controls, so it is not a status message: marking
+    // a rate would read the whole table out again.
+    <div className="xus-cardbody mi1-pay__result" {...(scaleFilters ? {} : { role: "status", "aria-live": "polite" })}>
       {presentation.rate ? (
         <p>{t("pay.hourlyRate")}: <strong>{presentation.rate.hourly}</strong> · {t("pay.annual")}: {presentation.rate.annual ?? t("pay.notSet")}</p>
       ) : null}
@@ -577,7 +702,7 @@ function PayPresentation({ presentation, onRetry = null, retryLabel = "Try again
           {t(`pay.bucket.${card.kind}`)}: {card.hours} {t("pay.hoursShort")} × {card.rate} = <strong>{card.amount}</strong>
         </p>
       ))}
-      {presentation.grossOwed ? <p>{t("pay.grossOwed")}: <strong>{presentation.grossOwed}</strong></p> : null}
+      {presentation.grossOwed ? <p className="mi1-pay__headline">{t("pay.grossOwed")}: <strong>{presentation.grossOwed}</strong></p> : null}
       {presentation.amountPaid ? <p>{t("pay.amountPaid")}: {presentation.amountPaid}</p> : null}
       {presentation.underpayment ? <p>{t("pay.underpayment")}: {presentation.underpayment}</p> : null}
       {presentation.backPay ? <p>{t("pay.backPay")}: <strong>{presentation.backPay}</strong></p> : null}
@@ -593,39 +718,104 @@ function PayPresentation({ presentation, onRetry = null, retryLabel = "Try again
       ) : null}
       {presentation.left && presentation.right ? (
         <>
-          <p>{t("pay.comparisonFrom")}: {presentation.left.grade} · {t("pay.step")} {presentation.left.stepNumber} · {presentation.left.hourly} · {presentation.left.effectiveOn}</p>
-          <p>{t("pay.comparisonTo")}: {presentation.right.grade} · {t("pay.step")} {presentation.right.stepNumber} · {presentation.right.hourly} · {presentation.right.effectiveOn}</p>
-          <p>{t("pay.hourlyDelta")}: <strong>{presentation.hourlyDelta}</strong></p>
+          <p>
+            {t("pay.comparisonFrom")}: {presentation.left.grade} · {t("pay.step")} {presentation.left.stepNumber} · {presentation.left.hourly} · {formatCalendarDay(presentation.left.effectiveOn, lang)}
+          </p>
+          <p>
+            {t("pay.comparisonTo")}: {presentation.right.grade} · {t("pay.step")} {presentation.right.stepNumber} · {presentation.right.hourly} · {formatCalendarDay(presentation.right.effectiveOn, lang)}
+          </p>
+          <p className="mi1-pay__headline">{t("pay.hourlyDelta")}: <strong>{presentation.hourlyDelta}</strong></p>
           <p>{t("pay.annualDelta")}: {presentation.annualDelta}</p>
           <p>{t("pay.perCheckDelta")}: {presentation.perCheckDelta}</p>
         </>
       ) : null}
-      {presentation.rows?.length > 0 && (
-        <table className="mi1-pay__table">
-          <thead>
-            <tr>
-              <th>{t("pay.grade")}</th>
-              <th>{t("pay.step")}</th>
-              <th>{t("pay.effectiveOn")}</th>
-              <th>{t("pay.hourlyRate")}</th>
-              {showAnnual && <th>{t("pay.annual")}</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {presentation.rows.map((row) => (
-              <tr key={`${row.grade}-${row.stepNumber}-${row.effectiveOn}`}>
-                <td>{row.grade}</td>
-                <td>{row.stepNumber}</td>
-                <td>{row.effectiveOn}</td>
-                <td>{row.hourly}</td>
-                {showAnnual && <td>{row.annual ?? t("pay.notSet")}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <p className="xus-note">{t("pay.disclaimer")}</p>
+      {presentation.rows?.length > 0 && <PayScaleTable rows={presentation.rows} showAnnual={showAnnual} filters={scaleFilters} marking={marking} />}
+      {!(scaleFilters && presentation.rows?.length > 0) && <p className="xus-note">{t("pay.disclaimer")}</p>}
     </div>
+  );
+}
+
+// The pay-scale tab listed every grade, step and
+// year in one table with no way to narrow it. A long scale (more than
+// PAY_SCALE_FILTER_FROM rows) gets Grade and Year choices. Year starts on the
+// rates in force: the year of the newest effective date on or before today,
+// so early in a year rates that take effect later do not hide last year's. With no rate in force yet it starts on All.
+const PAY_SCALE_FILTER_FROM = 12;
+
+function defaultPayYear(rows, today = new Date()) {
+  const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const inForce = rows.map((row) => String(row.effectiveOn).slice(0, 10)).filter((on) => /^\d{4}-\d{2}-\d{2}$/u.test(on) && on <= day).sort().at(-1);
+  return inForce ? inForce.slice(0, 4) : "";
+}
+
+function PayScaleTable({ rows, showAnnual, filters = false, marking = null }) {
+  const { t, lang } = useLang();
+  const gradeId = useId();
+  const yearId = useId();
+  const grades = useMemo(() => [...new Set(rows.map((row) => row.grade))], [rows]);
+  const years = useMemo(() => [...new Set(rows.map((row) => String(row.effectiveOn).slice(0, 4)))].sort().reverse(), [rows]);
+  const filterable = filters && rows.length > PAY_SCALE_FILTER_FROM;
+  const [grade, setGrade] = useState("");
+  const [year, setYear] = useState(() => defaultPayYear(rows));
+  const chosenGrade = grades.includes(grade) ? grade : "";
+  const chosenYear = years.includes(year) ? year : "";
+  const shown = filterable
+    ? rows.filter((row) => (!chosenGrade || row.grade === chosenGrade) && (!chosenYear || String(row.effectiveOn).startsWith(`${chosenYear}-`)))
+    : rows;
+  return (
+    <>
+      {/* The estimate note sits above a long scale, not
+          after it. */}
+      {filters && <p className="xus-note">{t("pay.disclaimer")}</p>}
+      {filterable && (
+        <div className="mi1-pay__filters" role="group" aria-label={t("pay.scaleFilters")}>
+          <label htmlFor={gradeId}>{t("pay.grade")}
+            <select id={gradeId} className="xus-input" value={chosenGrade} onChange={(event) => setGrade(event.target.value)}>
+              <option value="">{t("pay.allGrades")}</option>
+              {grades.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label htmlFor={yearId}>{t("pay.scaleYear")}
+            <select id={yearId} className="xus-input" value={chosenYear} onChange={(event) => setYear(event.target.value)}>
+              <option value="">{t("pay.allYears")}</option>
+              {years.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <p className="mi1-pay__filter-count" aria-live="polite">{t("pay.scaleShowing", { shown: shown.length, total: rows.length })}</p>
+        </div>
+      )}
+      {/* A styled table in every look, capped so a long
+          scale scrolls inside the card instead of stretching the page. */}
+      {shown.length > 0 && (
+        <div className="mi1-pay__table-scroll" role="region" tabIndex={0} aria-label={t("pay.tablesTab")}>
+          <table className="mi1-pay__table">
+            <thead>
+              <tr>
+                <th scope="col">{t("pay.grade")}</th>
+                <th scope="col">{t("pay.step")}</th>
+                <th scope="col">{t("pay.effectiveOn")}</th>
+                <th scope="col" className="mi1-pay__num">{t("pay.hourlyRate")}</th>
+                {showAnnual && <th scope="col" className="mi1-pay__num">{t("pay.annual")}</th>}
+                {marking && <th scope="col">{t("pay.mine")}</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((row) => (
+                <tr key={`${row.grade}-${row.stepNumber}-${row.effectiveOn}`}>
+                  <td>{row.grade}</td>
+                  <td>{row.stepNumber}</td>
+                  <td>{formatCalendarDay(row.effectiveOn, lang)}</td>
+                  <td className="mi1-pay__num">{row.hourly}</td>
+                  {showAnnual && <td className="mi1-pay__num">{row.annual ?? t("pay.notSet")}</td>}
+                  {marking && <td className="mi1-pay__mark"><MyPayCell marking={marking} row={row} /></td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {filterable && shown.length === 0 && <p className="xus-note">{t("pay.scaleNoMatch")}</p>}
+    </>
   );
 }
 
@@ -656,4 +846,9 @@ function localizedPayMessage(presentation, t) {
     default:
       return presentation.state === "empty" ? t("pay.catalogEmpty") : t("pay.failure");
   }
+}
+
+// Shown only once the organization's currency is known.
+export function PayToolsView(props) {
+  return <OrganizationCurrencyRequired><PayToolsViewBody {...props} /></OrganizationCurrencyRequired>;
 }

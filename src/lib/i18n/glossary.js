@@ -1,5 +1,5 @@
 import { glossaryCatalogueSpanish } from "./locales/es/namespaces/glossary.js";
-// The glossary namespace (REQ-UG-EXPLAINER-CONTENT-20261012), split
+// The glossary namespace, split
 // out of the src/lib/i18n.js barrel like ./sourceLine.js. This file is the
 // ONLY declaration of every `glossary.` key and of the glossary's setting
 // labels; the barrel spreads it back into `catalogue`. The terms themselves

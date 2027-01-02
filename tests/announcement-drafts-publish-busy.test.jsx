@@ -1,4 +1,4 @@
-// #8973 review P1-1 (record 8435): with the real steward desk, closing the
+// #8973, record 8435: with the real steward desk, closing the
 // publish confirmation while a broadcast is still publishing leaves the draft
 // row reachable, and its Dismiss must still be refused until the publish ends.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

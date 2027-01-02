@@ -1,0 +1,29 @@
+/* The steward caseload's deadline cell.
+   The date leads in the body face with even-width figures and stays on one
+   line; whose deadline it is sits under it as muted secondary text. Only an
+   overdue row turns the date red. Loaded only with the steward desk. */
+.case-list--steward .gq-due--split {
+  display: block;
+  font-family: var(--sg-font-family-body);
+  font-size: var(--sg-type-size-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.case-list--steward .gq-due--split .gq-due__primary {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.case-list--steward .gq-due--split.gq-due--over .gq-due__primary { color: var(--gq-danger-ink); }
+.case-list--steward .gq-due--split .gq-due__secondary {
+  margin-top: 2px;
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+/* The check-in fields are sized to what they hold, a
+   seven-character code and an event name, not the card's full width. */
+#steward-checkins .cwk-form select { max-width: 32rem; }
+#steward-checkins .cwk-form input.cwk-input--upper { max-width: 18rem; }

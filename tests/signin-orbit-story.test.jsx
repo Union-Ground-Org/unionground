@@ -9,8 +9,7 @@ import { catalogue } from "../src/lib/i18n.js";
 
 // UX-UG-SIGN-IN-FORM-WITH-ORBIT-STORY-SIDE-20261113: sign-in design 1
 // of the promo package. The card stays the real form; beside it, from 900 CSS
-// px, the orbit of Union Ground capability icons (owner answers of Nov 13,
-// 2026, choice 5: no real union's logo). Phones get the form only and never
+// px, the orbit of Union Ground capability icons (no real union's logo). Phones get the form only and never
 // download the orbit.
 
 const readiness = { ok: true, json: async () => ({ providers: {}, released: { apple: false, google: false, sso: false } }) };
@@ -103,6 +102,17 @@ describe("the orbit", () => {
     expect(ORBIT_RINGS.map((ring) => ring.size)).toEqual([576, 704, 848]);
   });
 
+  it("phases each tile's fade with its ring in both directions", () => {
+    const { container } = showOrbit();
+    const tileOffset = (ring, icon) => container
+      .querySelector(`[data-ring="${ring}"] [data-icon="${icon}"]`)
+      .parentElement.style.getPropertyValue("--sgauth-orbit-fade-delay");
+    expect(tileOffset(0, "messages")).toBe("-15s");
+    expect(tileOffset(0, "vote")).toBe("-3s");
+    expect(tileOffset(1, "rights")).toBe("-6s");
+    expect(tileOffset(2, "compass")).toBe("0s");
+  });
+
   it.each(["en", "es"])("pauses and plays from one visible control (%s)", (lang) => {
     vi.stubGlobal("matchMedia", mediaQueries().matchMedia);
     const { container } = showOrbit(lang);
@@ -161,6 +171,16 @@ describe("the story side's styles", () => {
   const firstPaint = readFileSync("src/components/authStory.css", "utf8");
   const orbit = readFileSync("src/components/signInOrbit.css", "utf8");
 
+  it("fades the whole tile before it reaches the bottom mask", () => {
+    expect(orbit).toMatch(/23%, 77% \{ opacity: 0; \}/u);
+  });
+
+  it("sets the resting opacity without relying on a reduced-motion animation", () => {
+    const reducedMotion = orbit.split("@media (prefers-reduced-motion: reduce)")[1].split(".sgauth-orbit__motion")[0];
+    expect(reducedMotion).toMatch(/opacity:.*var\(--sgauth-orbit-start\)/u);
+    expect(reducedMotion).not.toMatch(/animation:\s*(?!none\b)\S/u);
+  });
+
   it("reserves the stage at first paint and shows the story only from 900 CSS px", () => {
     expect(firstPaint).toMatch(/^\.sgauth-story \{ display: none; \}/m);
     expect(firstPaint).toContain("@media (min-width: 900px)");
@@ -195,12 +215,13 @@ describe("the story side's styles", () => {
     // The alternate shell hides the shared header inside its panel and keeps
     // the footer links on the panel's own surface.
     const alt = readFileSync("src/alt/styles/shell.css", "utf8");
-    expect(alt).toContain(".ugalt .ug-signin .site-head { display: none; }");
+    expect(alt).toContain(".ugalt .ug-signin :is(.site-head, .sgauth-site-header) { display: none; }");
     expect(alt).toMatch(/\.ugalt \.ug-signin \.sgauth-shell \.site-foot \{[^}]*--chrome-bg: transparent;/);
   });
 
   it("takes every colour from the theme tokens", () => {
-    for (const token of ["--sg-light-line", "--sg-light-card", "--sg-light-brand", "--sg-light-ink-2", "--sg-light-focus"]) expect(orbit).toContain(`var(${token})`);
+    // Button system B (record #13528): the pause control is a secondary button from the role tokens.
+    for (const token of ["--sg-light-line", "--sg-light-card", "--sg-light-brand", "--sg-light-focus", "--sg-button-secondary-edge", "--sg-button-secondary-label", "--sg-radius-md"]) expect(orbit).toContain(`var(${token})`);
     expect(orbit).not.toMatch(/#[0-9a-f]{6}/i);
   });
 });

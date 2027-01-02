@@ -15,7 +15,7 @@ vi.mock('./optionalFileSystem', () => ({
 import * as SecureStore from 'expo-secure-store';
 import {
   addQuickNote, bindQuickCaptureOrganization, createQuickTask, loadQuickNotes,
-  loadQuickTasks, purgeQuickCaptureForUser, removeQuickNote, saveQuickTasks,
+  loadQuickTasks, purgeQuickCaptureForUser, setQuickNoteArchived, saveQuickTasks,
 } from './quickCapture';
 
 const PREFIX = 'org.unionground.app.quickcapture.v1';
@@ -144,7 +144,7 @@ describe('account-wide quick-capture registry concurrency', () => {
         () => addQuickNote(SECOND, { body: 'late private note', voiceUri: null, voiceDurationMs: null }),
         () => saveQuickTasks(SECOND, [createQuickTask('late private task')]),
         () => bindQuickCaptureOrganization(SECOND, 'organization-a'),
-        () => removeQuickNote(FIRST, saved!.id),
+        () => setQuickNoteArchived(FIRST, saved!.id, true),
       ];
       const attempted = mutations.map((mutate) => mutate().then(() => false, () => true));
       release();

@@ -32,7 +32,7 @@ describe("One-on-ones with no steward named (#9595 D2-20)", () => {
     expect(screen.getByText("One-on-ones can be booked once a committee member is named and sets weekly hours.")).toBeInTheDocument();
   });
 
-  it.each(NO_STEWARD)("does not open the dead-end dialog when Messages sends the member here (%s)", (presence) => {
+  it.each(NO_STEWARD)("does not open the dead-end dialog when Messages sends the worker here (%s)", (presence) => {
     renderAppointments(presence, { focus: { view: "appointments", request: true } });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByText(/right now/)).not.toBeInTheDocument();
@@ -40,8 +40,8 @@ describe("One-on-ones with no steward named (#9595 D2-20)", () => {
 
   it("says it in Spanish", () => {
     renderAppointments("none", { lang: "es" });
-    expect(screen.getByText("Todavía no hay un miembro del comité nombrado para tu campaña.")).toBeInTheDocument();
-    expect(screen.getByText("Podrás reservar reuniones individuales cuando se nombre un miembro del comité y fije su horario semanal.")).toBeInTheDocument();
+    expect(screen.getByText("Todavía no se ha nombrado a nadie como miembro del comité para tu campaña.")).toBeInTheDocument();
+    expect(screen.getByText("Podrás reservar reuniones individuales cuando se nombre a alguien como miembro del comité y fije su horario semanal.")).toBeInTheDocument();
     expect(screen.getByText("No tienes reuniones individuales reservadas.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pedir una reunión individual" })).not.toBeInTheDocument();
   });
@@ -56,7 +56,7 @@ describe("One-on-ones with no steward named (#9595 D2-20)", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  // Sol read of a1d70a8e, P2: the dialog never opens or comes back by itself
+  // The dialog never opens or comes back by itself
   // when the answer changes.
   it("keeps the dialog closed when the answer goes from none to named until a fresh request", () => {
     clearDeviceParityState();

@@ -28,7 +28,7 @@ const CJK = "李小龍";
 const base = () => ({
   form: { id: "f2010001-1111-4111-8111-111111111111", template_key: "service_request", template_version: 1, answers: { description: "Proof" } },
   template: { label_en: "Service request", label_es: "Solicitud", field_schema: { steps: [{ title: { en: "Request", es: "Solicitud" }, fields: [{ key: "description", label: { en: "Description", es: "Descripción" } }] }] } },
-  filer: { id: "u1", name: "Member" },
+  filer: { id: "u1", name: "Worker" },
   filerSignature: { signedAt: "2026-11-14T15:00:00Z", signatureDigest: "sig", strokes: [[{ x: 10, y: 10 }, { x: 900, y: 900 }]] },
   cosigners: [],
   attachments: [],
@@ -155,7 +155,7 @@ describe("shaped scripts on the official filing copy", () => {
     }
   });
 
-  // #8737 review P1-1: only text Noto Sans cannot draw is shaped. Western
+  // #8737: only text Noto Sans cannot draw is shaped. Western
   // copies, typed names included, are drawn as with the font alone (Main).
   it("leaves every copy Noto Sans alone draws byte for byte as without the shaper: typed names, WinAnsi extras, Polish, CJK", () => {
     const typed = (name) => ({ signedAt: "2026-11-14T15:00:00Z", signatureDigest: "sig", strokes: { kind: "typed", name } });
@@ -166,7 +166,7 @@ describe("shaped scripts on the official filing copy", () => {
       (copy) => { copy.form.answers.description = "Paid € 40 to Œuvre™ Šimon žaba Ÿves ‰ ƒ"; copy.filer.name = "Œdipe Šťastný"; copy.filerSignature = typed("Œdipe Šťastný €"); },
       (copy) => { copy.form.answers.description = "Overtime at the Łódź warehouse"; copy.filerSignature = typed("Łukasz Kowalski"); },
       (copy) => { copy.form.answers.description = `Name ${CJK}`; copy.filerSignature = typed(`${CJK} Lee`); },
-      // #8737 re-review P2-B: U+2212 is in the Devanagari font, but it is not
+      // #8737: U+2212 is in the Devanagari font, but it is not
       // Devanagari text, so the copy is drawn as on Main (a code and the note).
       (copy) => { copy.form.answers.description = "Office coffee deduction \u2212$40, AVATAR"; copy.filerSignature = typed("Ann \u2212 Lee"); },
     ];
@@ -185,7 +185,7 @@ describe("shaped scripts on the official filing copy", () => {
     expect(Buffer.from(renderFormFilingPdf(plain, "en", { font: filingFont(), shaper })).equals(Buffer.from(renderFormFilingPdf(plain, "en")))).toBe(true);
   });
 
-  // #8737 review P1-2: Arabic words are measured in their own direction, so
+  // #8737: Arabic words are measured in their own direction, so
   // no line runs past the frame.
   it("keeps every line of a multi-line Arabic paragraph, with and without harakat, inside the frame", () => {
     const paragraphs = [
@@ -208,7 +208,7 @@ describe("shaped scripts on the official filing copy", () => {
     expect(actualTexts(pdf).join(" ")).toBe(`Description: ${paragraphs[0].trim()}`);
   });
 
-  // #8737 review P1-3: a word wider than a line breaks between grapheme
+  // #8737: a word wider than a line breaks between grapheme
   // clusters, never between a consonant and its virama or vowel sign.
   it("breaks a spaceless Devanagari word wider than a line only between grapheme clusters, and fills each line", () => {
     const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
@@ -230,7 +230,7 @@ describe("shaped scripts on the official filing copy", () => {
     }
   });
 
-  // #8737 re-review P1-A: a [U+XXXX] code in right-to-left text is drawn
+  // #8737: a [U+XXXX] code in right-to-left text is drawn
   // left to right, exactly as written, and placed in right-to-left order.
   it("draws a [U+XXXX] code inside right-to-left text exactly, never reversed or mirrored", () => {
     const latinFont = filingFont();
@@ -258,7 +258,7 @@ describe("shaped scripts on the official filing copy", () => {
     expect(pdf).toContain("Characters this copy cannot draw are written as their Unicode code in brackets");
   });
 
-  // #8737 third review P1-B: bidi levels come from the characters a code
+  // #8737: bidi levels come from the characters a code
   // stands for, not its letters, so a symbol between two right-to-left words
   // in a left-to-right line keeps them in right-to-left order.
   it("keeps right-to-left words around a symbol in order in a left-to-right answer, note and name label", () => {
@@ -318,7 +318,7 @@ describe("shaped scripts on the official filing copy", () => {
     expect(emoji.actualText).toBe("Note \u0634\u0643\u0631\u0627 [U+1F64F] \u062C\u0632\u064A\u0644\u0627 end");
   });
 
-  // #8737 third review P3-1 and P3-3: ActualText is the line as printed, and
+  // #8737: ActualText is the line as printed, and
   // a single cluster wider than a line is broken between its units.
   it("puts a code into ActualText as printed, and breaks a cluster wider than a line", () => {
     const copy = base();
@@ -333,7 +333,7 @@ describe("shaped scripts on the official filing copy", () => {
     expect(lines.map((line) => line.actualText).join("")).toBe(`ب${"[U+0F72][U+0F74]".repeat(10)}`);
   });
 
-  // #8737 re-review P2-A: harfbuzzjs frees a buffer only when it is garbage
+  // #8737: harfbuzzjs frees a buffer only when it is garbage
   // collected, so the shaper keeps one buffer and resets it for each run.
   it("shapes a long paragraph with one HarfBuzz buffer", () => {
     let created = 0;

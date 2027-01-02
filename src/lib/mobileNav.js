@@ -1,6 +1,6 @@
-// The phone card-navigation contract (owner direction, 2026-08-05; revised
-// 2026-08-07): three swipeable cards — All Features / Home / Work. The
-// shortcut bubble is retired (owner spec, 2026-08-07): a persistent Home
+// The phone card-navigation contract:
+// three swipeable cards — All Features / Home / Work. The
+// shortcut bubble is retired: a persistent Home
 // orb replaces its way-back-home job, and the Work card carries live
 // widget panels instead of pinned links. This table is the single source
 // for what those surfaces list, the same way staffNavigation.js is for the
@@ -8,7 +8,7 @@
 // exists in pathViews, or the Compass overlay. Nothing here invents a
 // route.
 
-import { RAIL_EXTRA_ITEMS } from "../components/BottomNav.jsx";
+import { RAIL_EXTRA_ITEMS } from "./railItems.js";
 import { noStewardNamed } from "./stewardConversations.js";
 export { WORK_WIDGET_KEYS } from "./navigationPreferences.js";
 
@@ -28,6 +28,10 @@ export const NAV_HINT_KEYS = Object.freeze({
   compass: "nav.hint.compass",
   voice: "nav.hint.voice",
   "member-support": "nav.hint.memberSupport",
+  // Chapter surveys and organization surveys both open from the Voting page's
+  // Surveys section, so its line says so: members looked for "Surveys" in a
+  // menu that only said Voting.
+  voting: "nav.hint.voting",
 });
 
 // #9595: the Be heard hint promises a steward one tap away; with no steward
@@ -88,7 +92,7 @@ export const FEATURE_GROUPS = [
       // when the organization turns features.guidance_onboarding.site_guide off.
       SITE_GUIDE_ITEM,
       // Notifications and profile are dialogs, not routes (action rows like
-      // Compass): the stripped-down chrome (owner feedback, 2026-08-05 — hat
+      // Compass): the stripped-down chrome (2026-08-05 — hat
       // pill only) carries no bell or avatar, so the drawer is where these
       // live on phones now.
       { key: "notifications", labelKey: "topbar.notifications", icon: "🔔", action: "notifications" },

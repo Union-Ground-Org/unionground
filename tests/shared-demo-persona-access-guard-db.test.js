@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
 
-// BUG-UG-SHARED-DEMO-ADMIN-LOCKS-OUT-LATER-VISITORS-20261107 (#7386;
-// gate r6s1 on #7375). Every SAMPLE visitor shares the seven persona accounts,
+// BUG-UG-SHARED-DEMO-ADMIN-LOCKS-OUT-LATER-VISITORS-20261107 (#7386, #7375).
+// Every SAMPLE visitor shares the seven persona accounts,
 // the Admin persona included, so a request from a persona session may not
 // change who can enter or use a hat: the organization two-step policy, any
 // persona's roles and memberships, or a SCIM token whose deprovisioning would
@@ -67,7 +68,11 @@ live("shared demo persona access guard on a disposable database", () => {
     for (const chapter of chapters) {
       await c.query("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active')", [user.id, chapter]);
     }
+    await c.query("savepoint profile_seed");
+    await c.query("set local union_ground.shared_demo_persona_maintenance = 'on'");
     await c.query("update public.member_profiles set chapter_id=$2, full_name='Proof Person', language='en' where id=$1", [user.id, chapters[0] ?? null]);
+    await c.query("release savepoint profile_seed");
+    await c.query("set local union_ground.shared_demo_persona_maintenance = 'off'");
     for (const role of orgRoles) {
       await c.query("insert into public.organization_role_grants(organization_id,user_id,role,granted_by) values ($1,$2,$3,$2)", [w.org, user.id, role]);
     }
@@ -105,7 +110,7 @@ live("shared demo persona access guard on a disposable database", () => {
   const chapterRole = async (user, role, chapter) => (await q("select count(*)::int as n from public.member_role_chapters where user_id = $1 and role = $2 and chapter_id = $3", [user.id, role, chapter]))[0].n === 1;
   const membership = async (user, chapter) => (await q("select status, pinned, display_title from public.member_chapter_memberships where user_id = $1 and chapter_id = $2", [user.id, chapter]))[0] ?? null;
 
-  // Gate r6s1: the shared Admin hat cannot wall the Member persona behind an
+  // The shared Admin hat cannot wall the Member persona behind an
   // enrolment it is not allowed to complete.
   it("refuses the organization two-step policy from the shared Admin persona and keeps it for a real administrator", async () => {
     await refused("select public.set_member_mfa_policy(true) as r", [], w.admin);
@@ -142,7 +147,7 @@ live("shared demo persona access guard on a disposable database", () => {
     expect(await membership(w.member, w.a)).toMatchObject({ display_title: "Shop floor" });
   });
 
-  // Gate r1s1 on #7395: Add chapter from the Admin hat writes the creator's
+  // #7395: Add chapter from the Admin hat writes the creator's
   // membership in the new chapter. That additive row passes; revoking or
   // moving it afterwards is still refused.
   it("lets the shared Admin persona add a chapter while its membership there still cannot be revoked or moved", async () => {
@@ -209,5 +214,40 @@ live("shared demo persona access guard on a disposable database", () => {
     await c.query("rollback to savepoint maintenance");
     await c.query("set local union_ground.shared_demo_persona_maintenance = 'off'");
     await c.query("select set_config('request.jwt.claims', '', true)");
+  });
+
+  it("#10335 remaining document and import writers refuse shared demo sessions before writing", async () => {
+    const key = randomUUID();
+    const calls = [
+      ["prepare_steward_library_upload('practice.txt', 9, $1, 'Practice', '', 'general', $2, null)", ["a".repeat(64), key]],
+      ["complete_steward_library_upload($1, $2)", [key, randomUUID()]],
+      ["authorize_knowledge_ingest($1)", [key]],
+      ["accept_organization_form_document('Practice', null, '<input>', $1, 0, true)", ["a".repeat(64)]],
+      ["authorize_google_drive_operation('upload')", []],
+      ["authorize_google_drive_filing('upload', 'case', $1)", [key]],
+      ["stage_member_operations_import('member', 'practice.csv', $1, $2, $3)", [
+        JSON.stringify({ Email: "email" }), JSON.stringify([{ Email: PERSONAS.member }]), key,
+      ]],
+      ["validate_member_operations_import($1, $2)", [key, randomUUID()]],
+      ["commit_member_operations_import($1, $2)", [key, randomUUID()]],
+      ["import_member_economics_items($1, $2, 'USD')", [JSON.stringify({ format: "union-ground.member-economics/1", items: [] }), w.org]],
+    ];
+    for (const [sql, args] of calls) {
+      const result = await call(`select public.${sql}`, args, w.admin);
+      expect(result, sql).toMatchObject({ ok: false, code: "42501", hint: "shared-demo-practice-only" });
+    }
+
+    // A Drive read checks its connection as usual, and preview stays read-only.
+    for (const action of ["list", "download"]) {
+      expect(await call("select public.authorize_google_drive_operation($1)", [action], w.admin))
+        .toMatchObject({ ok: false, code: "55000", message: "google drive is not connected" });
+    }
+    await migrateLegacyStewardFixtures(c);
+    const rows = JSON.stringify([{ email: PERSONAS.member, seniorityDate: "2020-01-01" }]);
+    const seniority = "select public.import_chapter_seniority($1, $2, $3)";
+    const preview = await ok(seniority, [w.a, rows, false], w.steward);
+    expect(preview).toMatchObject({ applied: false, saved: 0, rows: [{ outcome: "ready" }] });
+    expect(await call(seniority, [w.a, rows, true], w.steward))
+      .toMatchObject({ ok: false, code: "42501", hint: "shared-demo-practice-only" });
   });
 });

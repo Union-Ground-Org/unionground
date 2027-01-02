@@ -16,7 +16,7 @@ import { FormsView } from "../src/views/FormsView.jsx";
 afterEach(cleanup);
 
 const NOTE_TITLE = "You are not in a campaign yet";
-const NOTE_BODY = "A form you send is reviewed in your campaign. An administrator of your organization sets up its campaigns and adds workers to them. Once you are in a campaign, you can start a form here.";
+const NOTE_BODY = "A form you send is reviewed in your campaign. An Admin of your organization sets up its campaigns and adds workers to them. Once you are in a campaign, you can start a form here.";
 const draft = { id: "f-1", templateKey: "grievance", status: "draft", step: 0, answers: { summary: "Saved" }, cosigners: [] };
 
 function renderForms({ chapterAvailable, forms = [], lang = "en", desktop = true, focus = null } = {}) {
@@ -35,6 +35,8 @@ describe("Forms for a member in no chapter yet (#9594 D2-4)", () => {
       expect(note).toHaveTextContent(NOTE_BODY);
       expect(screen.queryByRole("button", { name: /Workplace issue report/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+      // My cases starts no case without a chapter either, so nothing sends them there.
+      expect(container).not.toHaveTextContent("start it in My issues");
       unmount();
     }
   });
@@ -45,7 +47,7 @@ describe("Forms for a member in no chapter yet (#9594 D2-4)", () => {
     expect(screen.getByText(NOTE_BODY, { exact: false })).toBeInTheDocument();
   });
 
-  it("keeps a draft the member already has, and lets them open it", () => {
+  it("keeps a draft the worker already has, and lets them open it", () => {
     renderForms({ chapterAvailable: false, forms: [draft] });
     const resume = screen.getByRole("button", { name: "Resume draft" });
     fireEvent.click(resume);
@@ -58,19 +60,19 @@ describe("Forms for a member in no chapter yet (#9594 D2-4)", () => {
     expect(note).toHaveTextContent(t("es", "mforms.noChapterTitle"));
     expect(note).toHaveTextContent(t("es", "mforms.noChapterBody"));
     expect(t("es", "mforms.noChapterBody")).not.toBe(NOTE_BODY);
-    expect(t("es", "mforms.noChapterBody")).toMatch(/administrador de tu organización/);
+    expect(t("es", "mforms.noChapterBody")).toMatch(/Quien sea Administrador\/a de tu organización/);
   });
 
-  it("leaves a member in a chapter, and any caller that does not say, with the usual starts", () => {
+  it("leaves a member in a campaign, and any caller that does not say, with the usual starts", () => {
     for (const chapterAvailable of [true, undefined]) {
       const { container, unmount } = renderForms({ chapterAvailable });
       expect(container.querySelector("[data-forms-no-chapter]")).toBeNull();
-      expect(screen.getByRole("button", { name: /Workplace issue report/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Workplace issue report/ })).toHaveTextContent("start it in My issues instead");
       unmount();
     }
   });
 
-  it("is wired from the same source as My cases", () => {
+  it("is wired from the same source as My issues", () => {
     const app = readFileSync("src/App.jsx", "utf8");
     expect(app).toMatch(/<FormsView[\s\S]{0,200}chapterAvailable=\{Boolean\(data\.member\?\.chapterId\)\}/);
     expect(app).toMatch(/<CasesView[^\n]*caseIntakeAvailable=\{Boolean\(data\.member\?\.chapterId\)\}/);

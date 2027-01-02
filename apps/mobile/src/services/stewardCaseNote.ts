@@ -24,8 +24,8 @@ export type StewardCaseNoteFailure = 'stewardRole' | 'notYours' | 'stepUp' | 're
 export function stewardCaseNoteFailure(error: { code?: string; message?: string }): StewardCaseNoteFailure {
   const message = String(error.message ?? '');
   if (error.code === '42501') {
-    if (message.includes('committee member role and MFA required')) return 'stewardRole';
-    if (message.includes('issue not found or not yours')) return 'notYours';
+    if (message.includes('steward role and MFA required')) return 'stewardRole';
+    if (message.includes('case not found or not yours')) return 'notYours';
     if (message.includes('step-up required')) return 'stepUp';
     return 'refused';
   }

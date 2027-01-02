@@ -1,12 +1,12 @@
 import { automationRestoreCatalogueSpanish } from "./locales/es/namespaces/automationRestore.js";
 // Restore-everything lane L7b AUTOMATION-2, split out of the src/lib/i18n.js
-// barrel like stewardHint.js: REQ-UG-MINUTES-PRE-EVENT-DISPATCH-20261001
-// (`preEvent.`), REQ-UG-SCHEDULED-EXPORTS-PARITY-20261001
-// (`exportsRestore.`), REQ-UG-RETENTION-DEFAULT-POLICIES-20261001 (the new
-// `admin.retention.` keys) and REQ-UG-TRUSTED-SOURCE-STALENESS-CHECK-20261001
+// barrel like stewardHint.js:
+// (`preEvent.`),
+// (`exportsRestore.`), (the new
+// `admin.retention.` keys) and
 // (`knowledge.sourceHealth.`), plus the five `settings.def.` entries. This file
 // is the ONLY declaration of these keys; the barrel spreads it back into
-// `catalogue`, so `t()` is unchanged.
+// `catalogue`, so `t` is unchanged.
 export const automationRestoreCatalogue = {
   en: {
     "preEvent.eyebrow": "Pre-meeting notice",
@@ -27,7 +27,7 @@ export const automationRestoreCatalogue = {
     "preEvent.saved": "Pre-meeting notice saved",
     "preEvent.removed": "Pre-meeting notice removed",
     "preEvent.saveFailed": "The pre-meeting notice could not be saved.",
-    "preEvent.turnedOff": "Pre-meeting notices are turned off for your organization. An organization admin can turn them on under Feature switches & limits.",
+    "preEvent.turnedOff": "Pre-meeting notices are turned off for your organization. An organization Admin can turn them on under Feature switches & limits.",
     "preEvent.scheduled": "Notice before {event} ({when})",
     "preEvent.sent": "Notice for {event} sent to {count}",
     "preEvent.expired.event_started": "Not sent: {event} started first",
@@ -47,7 +47,7 @@ export const automationRestoreCatalogue = {
     "exportsRestore.delivery.internal_download": "Download here",
     "exportsRestore.delivery.email_unset": "Email me a download link",
     "exportsRestore.deliveryNote": "An email carries only a sign-in link, never the data. If email is not set up for this site, the run says so and stays downloadable here.",
-    "exportsRestore.datasetsOff": "The workers directory, meetings, resources, articles and broadcast log appear here when an organization admin turns on scheduled dataset exports.",
+    "exportsRestore.datasetsOff": "The workers directory, meetings, resources, articles and broadcast log appear here when an organization Admin turns on scheduled dataset exports.",
     "exportsRestore.downloadXlsx": "Download XLSX",
     "exportsRestore.status.queued": "waiting for delivery",
     "exportsRestore.status.delivered": "download link emailed",

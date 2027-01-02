@@ -1,0 +1,17 @@
+.vp-history {
+  padding: var(--sg-space-s16);
+  overflow-wrap: anywhere;
+}
+.vp-history .xus-btnrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sg-space-s8);
+}
+.vp-history article {
+  display: grid;
+  gap: var(--sg-space-s6);
+  padding-block: var(--sg-space-s16);
+  border-top: 1px solid var(--sg-color-border);
+}
+.vp-history article strong { color: var(--sg-color-green-text); }
+.vp-history article p { white-space: pre-wrap; margin: 0; }

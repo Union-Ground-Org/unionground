@@ -476,9 +476,9 @@ describe("passive web scan policy", () => {
 
   it.each([
     ["an unlisted origin", "https://example.com"],
-    ["a path under an allowlisted origin", "https://unionground.org/admin"],
-    ["a query under an allowlisted origin", "https://unionground.org/?debug=1"],
-    ["a plaintext scheme", "http://unionground.org"],
+    ["a path under an allowlisted origin", "https://demo.example.com/admin"],
+    ["a query under an allowlisted origin", "https://demo.example.com/?debug=1"],
+    ["a plaintext scheme", "http://demo.example.com"],
     ["an empty target", ""],
   ])("refuses %s", (_label, target) => {
     expect(() => assertAllowedTarget(target, zap)).toThrow(/PASSIVE_SCAN_FAIL/);
@@ -487,7 +487,7 @@ describe("passive web scan policy", () => {
   it("reduces a report to counts and rule identifiers only", () => {
     const summary = summarizeReport({
       site: [{
-        "@name": "https://unionground.org",
+        "@name": "https://demo.example.com",
         alerts: [{
           pluginid: "10038",
           alertRef: "10038-1",
@@ -495,11 +495,11 @@ describe("passive web scan policy", () => {
           riskcode: "2",
           confidence: "3",
           instances: [
-            { uri: "https://unionground.org/member/secret-path", param: "session", evidence: "Set-Cookie: sb-access-token=abc" },
+            { uri: "https://demo.example.com/member/secret-path", param: "session", evidence: "Set-Cookie: sb-access-token=abc" },
           ],
         }],
       }],
-    }, { target: "https://unionground.org" });
+    }, { target: "https://demo.example.com" });
 
     expect(summary.blocking).toBe(false);
     expect(summary.alertCount).toBe(1);

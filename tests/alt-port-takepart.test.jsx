@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { WorkspaceThemeContext } from "../src/lib/workspaceTheme.js";
 import { WorkspacePages } from "../src/components/WorkspacePages.jsx";
 import { VotingView } from "../src/views/VotingView.jsx";
 import { NumbersView } from "../src/views/NumbersView.jsx";
 import { WORKLOAD_CATEGORY_KEYS } from "../src/lib/workloadCategories.js";
 import { CollectiveActionsView } from "../src/views/CollectiveActionsView.jsx";
+import { memberPageTitle } from "../src/alt/nav.js";
 import { Countdown, countdownText } from "../src/alt/takepart/Countdown.jsx";
 import { stripDays } from "../src/alt/takepart/CampaignPage.jsx";
 import { altTakePartCatalogue } from "../src/lib/i18n/altTakePart.js";
@@ -14,7 +16,10 @@ import { t } from "../src/lib/i18n.js";
 import { ORGANIZATION_INTELLIGENCE_PREVIEW_ORGANIZATION } from "./fixtures/retired-pre-bot/src/features/organizationIntelligence/preview.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
-// REQ-UG-ALT-PORT-MEMBER-PAGES-20261030: the alternate shell's Votes,
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
+// REQ-UNIONGROUND-ALT-PORT-MEMBER-PAGES-20261030: the alternate shell's Votes,
 // Statistics and Campaign pages are the prototype's pages (pages/votes.js,
 // stats.js, campaign.js) drawn on the member's live data and the views' own
 // handlers, with honest empty states where no record backs a surface.
@@ -48,17 +53,65 @@ function ballots() {
 
 function showVotes({ lang = "en", planItems = ballots(), ...props } = {}) {
   const handlers = { onPlanAction: vi.fn(), onMessageSteward: vi.fn(), onSuggestPoll: vi.fn().mockResolvedValue(undefined), onOpenHome: vi.fn(), ...props };
-  render(<LanguageProvider lang={lang}><VotingView alt desktop data={{ planItems }} {...handlers} /></LanguageProvider>);
+  // #12758 area 4: Fern and Proxy both draw the Fern ballot cards on this page
+  // (same receipt line, dialogs and cast path). These cases pin the plain page,
+  // now reached only with no workspace theme, until area 15 removes it.
+  render(<WorkspaceThemeContext.Provider value={null}><LanguageProvider lang={lang}><VotingView alt desktop data={{ planItems }} {...handlers} /></LanguageProvider></WorkspaceThemeContext.Provider>);
   return handlers;
 }
 
 describe("the alternate shell's Votes page", () => {
-  it("draws the prototype's hero and open ballot card on the member's ballots and casts through onPlanAction", () => {
+  it.each([
+    ["en", "Choose one response"],
+    ["es", "Elige una respuesta"],
+  ])("states the one-response rule before the inline ballot options in %s", (lang, instruction) => {
+    showVotes({ lang, demo: true });
+    const ballotCard = screen.getByRole("article", { name: "Chapter officer" });
+    const group = within(ballotCard).getByRole("radiogroup", { name: "Chapter officer" });
+    const prompt = within(ballotCard).getByText(instruction);
+
+    expect(prompt).toBeVisible();
+    expect(prompt.nextElementSibling).toBe(group);
+    expect(group).toHaveAccessibleDescription(instruction);
+    expect(within(screen.getByRole("article", { name: "Bylaws change" })).queryByText(instruction)).toBeNull();
+    expect(within(screen.getByRole("article", { name: "Show of support" })).queryByText(instruction)).toBeNull();
+  });
+
+  it.each(["en", "es"])("explains that an inline ballot vote is final before submitting in %s", (lang) => {
+    showVotes({ lang, demo: true });
+    const ballot = within(screen.getByRole("article", { name: "Chapter officer" }));
+    const submit = ballot.getByRole("button", { name: t(lang, "voting.reviewSubmit") });
+    const finality = t(lang, "dialogs.ballotFinalNote");
+
+    expect(ballot.getByText(finality)).toBeVisible();
+    expect(submit).toHaveAccessibleDescription(`${t(lang, "voting.pickAnswerFirst")} ${finality}`);
+    expect(within(screen.getByRole("article", { name: "Bylaws change" })).queryByText(finality)).toBeNull();
+  });
+
+  it.each([
+    [true, "en", "17 of 40 votes needed for quorum"],
+    [true, "es", "17 de 40 votos necesarios para el quórum"],
+    [false, "en", "17 of 40 votes needed for quorum"],
+  ])("shows turnout on the other open ballot cards when supplied (alt=%s, %s)", (alt, lang, turnout) => {
+    const items = ballots();
+    items[1] = { ...items[1], quorum: { totalVotes: 17, quorumTarget: 40 } };
+    showVotes({ alt, lang, planItems: items });
+    const secondary = screen.getByRole("heading", { name: "Chapter officer" }).closest(alt ? "article" : ".voting-extra");
+    expect(within(secondary).getByText(turnout)).toBeVisible();
+    const unavailable = screen.getByRole("heading", { name: "Bylaws change" }).closest(alt ? "article" : ".voting-extra");
+    expect(within(unavailable).queryByText(/votes needed for quorum|votos necesarios para el quórum/)).toBeNull();
+  });
+
+  it("draws the prototype's hero and open ballot card on the worker's ballots and casts through onPlanAction", () => {
     const handlers = showVotes();
+    const railName = memberPageTitle(en, "voting");
+    const crumbs = within(screen.getByRole("navigation", { name: en("altShell.crumbs") }));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Vote from anywhere");
-    expect(document.querySelector(".ug-page-hero h1 .ug-accent")).toHaveTextContent("anywhere");
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Now" }));
+    expect(railName).toBe("Voting");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(railName);
+    expect(crumbs.getByText(railName)).toHaveAttribute("aria-current", "page");
+    expect(document.querySelector(".ug-page-hero h1 .ug-accent")).toHaveTextContent(railName);
+    fireEvent.click(crumbs.getByRole("link", { name: "Now" }));
     expect(handlers.onOpenHome).toHaveBeenCalled();
 
     const card = screen.getByRole("heading", { name: "Ratify the agreement" }).closest("article");
@@ -70,11 +123,27 @@ describe("the alternate shell's Votes page", () => {
     expect(card.querySelector(".ug-ta-countdown").textContent).toMatch(/^2d (2h 59m|3h 00m)$/);
     expect(within(card).getByText(/Polls close/)).toBeInTheDocument();
 
-    fireEvent.click(within(card).getByRole("button", { name: "Cast my vote" }));
-    expect(handlers.onPlanAction).toHaveBeenCalledWith(expect.objectContaining({ id: "b1" }));
+    const first = within(card).getAllByRole("radio")[0];
+    fireEvent.click(first);
+    fireEvent.click(within(card).getByRole("button", { name: "Review & submit" }));
+    expect(handlers.onPlanAction).toHaveBeenCalledWith(expect.objectContaining({ id: "b1", selectedOption: ballots()[0].options[0].id }));
     fireEvent.click(within(card).getByRole("button", { name: en("voting.readSummary") }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByRole("dialog").closest(".ug-legacy")).not.toBeNull();
+  });
+
+  it.each([
+    ["en", undefined, "Polls close Jan 1, 2027, 10:05 PM EST."],
+    ["es", undefined, "La votación cierra el 1 ene 2027, 10:05 p. m. EST."],
+    ["en", "America/Los_Angeles", "Polls close Jan 1, 2027, 7:05 PM PST."],
+    ["es", "America/Los_Angeles", "La votación cierra el 1 ene 2027, 7:05 p. m. PST."],
+  ])("labels the ballot close in the group zone (%s, %s)", (lang, timeZone, expected) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+    const [ballot] = ballots();
+    showVotes({ lang, planItems: [{ ...ballot, closesAt: "2027-01-02T03:05:00Z", timeZone }] });
+    const card = screen.getByRole("heading", { name: ballot.title }).closest("article");
+    expect(within(card).getByText((text) => text.startsWith(expected))).toBeVisible();
   });
 
   it("opens the quorum explainer from the card", () => {
@@ -121,19 +190,20 @@ describe("the alternate shell's Votes page", () => {
   it("asks for a pick on an official ballot, then hands the pick to the confirmation dialog", () => {
     const handlers = showVotes();
     const panel = screen.getByRole("heading", { name: "Chapter officer" }).closest("article");
-    fireEvent.click(within(panel).getByRole("button", { name: "Submit ballot" }));
-    expect(within(panel).getByRole("alert")).toHaveTextContent("Pick an option first.");
+    fireEvent.click(within(panel).getByRole("button", { name: "Review & submit" }));
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Choose an answer to continue.");
     expect(handlers.onPlanAction).not.toHaveBeenCalled();
     const candidate = within(panel).getByRole("radio", { name: "Candidate B" });
     fireEvent.click(candidate);
     expect(candidate).toHaveAttribute("aria-checked", "true");
     expect(within(panel).queryByRole("alert")).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Submit ballot" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Review & submit" }));
     expect(handlers.onPlanAction).toHaveBeenCalledWith(expect.objectContaining({ id: "b2", selectedOption: "b" }));
-    // A ballot without options submits straight to the dialog.
+    // A ballot without answers cannot enter the review step.
     const support = screen.getByRole("heading", { name: "Show of support" }).closest("article");
-    fireEvent.click(within(support).getByRole("button", { name: "Submit ballot" }));
-    expect(handlers.onPlanAction).toHaveBeenLastCalledWith(expect.objectContaining({ id: "b4" }));
+    fireEvent.click(within(support).getByRole("button", { name: "Review & submit" }));
+    expect(within(support).getByRole("alert")).toHaveTextContent("The answers for this ballot are unavailable.");
+    expect(handlers.onPlanAction).toHaveBeenCalledTimes(1);
     // A voted official ballot shows its receipt and never echoes the choice.
     const voted = screen.getByRole("heading", { name: "Bylaws change" }).closest("article");
     expect(within(voted).getByText("SG-AAAA-BBBB")).toHaveClass("ug-mono");
@@ -151,25 +221,31 @@ describe("the alternate shell's Votes page", () => {
     expect(screen.getByRole("heading", { name: "Closed survey" }).closest("article")).toHaveTextContent("Closed");
   });
 
-  it("keeps the live show of hands and the review queue as honest empty states", () => {
+  it("keeps the show of hands empty state and does not show a review queue for Messages", () => {
     showVotes();
     const live = screen.getByRole("heading", { name: "No show of hands is open" }).closest("article");
     expect(live).toHaveClass("ug-script");
     expect(live).toHaveTextContent("A show of hands is not secret.");
-    expect(screen.getByText("Nothing to show here yet")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Waiting for review" })).not.toBeInTheDocument();
   });
 
-  it("sends a poll question through onSuggestPoll with its audience and offers another", async () => {
-    const handlers = showVotes();
-    const box = screen.getByRole("textbox", { name: "Your question" });
-    expect(screen.getByRole("button", { name: "Send for review" })).toBeDisabled();
+  it.each([
+    ["en", "Whole organization"],
+    ["es", "Toda la organización"],
+  ])("sends a poll question with the organization audience and offers another (%s)", async (lang, organization) => {
+    const handlers = showVotes({ lang });
+    const boxName = t(lang, "altTakePart.askLabel");
+    const box = screen.getByRole("textbox", { name: boxName });
+    const submit = screen.getByRole("button", { name: t(lang, "altTakePart.askSubmit") });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText(t(lang, "voting.submitReviewNeedsQuestion"))).toBeInTheDocument();
     fireEvent.change(box, { target: { value: "Should we meet on Fridays?" } });
-    fireEvent.click(screen.getByRole("radio", { name: "Whole local" }));
-    fireEvent.click(screen.getByRole("button", { name: "Send for review" }));
-    await waitFor(() => expect(handlers.onSuggestPoll).toHaveBeenCalledWith("Should we meet on Fridays?", "local"));
-    fireEvent.click(await screen.findByRole("button", { name: en("voting.suggestAnother") }));
-    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: en("voting.messageSteward") }));
+    fireEvent.click(screen.getByRole("radio", { name: organization }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(handlers.onSuggestPoll).toHaveBeenCalledWith("Should we meet on Fridays?", "local", expect.any(String)));
+    fireEvent.click(await screen.findByRole("button", { name: t(lang, "voting.suggestAnother") }));
+    expect(screen.getByRole("textbox", { name: boxName })).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: t(lang, "voting.messageSteward") }));
     expect(handlers.onMessageSteward).toHaveBeenCalled();
   });
 
@@ -228,7 +304,28 @@ describe("the alternate shell's Votes page", () => {
     expect(within(form).getByText(en("verify.notConnected"))).toBeInTheDocument();
   });
 
-  it("shows the member's own receipt with a copy button once they have voted", async () => {
+  // #12758 area 4: what a person sees in either look today: the Fern ballot card
+  // on this page keeps the voted receipt and its copy button.
+  it("gives Proxy the Fern ballot card with the worker's receipt and copy button", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      const items = ballots();
+      items[0] = { ...items[0], receiptCode: "SG-7F2K-0630", quorum: { totalVotes: 150, quorumTarget: 150 }, closesAt: null };
+      render(<LanguageProvider lang="en"><VotingView alt desktop data={{ planItems: items }} onPlanAction={vi.fn()} /></LanguageProvider>);
+      const card = screen.getByRole("heading", { name: "Ratify the agreement" }).closest("article");
+      expect(card).toHaveClass("fern-ballot");
+      expect(within(card).getByText("Ballot in")).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: "Review & submit" })).toBeNull();
+      fireEvent.click(within(card).getByRole("button", { name: "Copy" }));
+      await within(card).findByRole("button", { name: "Copied" });
+      expect(writeText).toHaveBeenCalledWith("SG-7F2K-0630");
+    } finally {
+      delete navigator.clipboard;
+    }
+  });
+
+  it("shows the worker's own receipt with a copy button once they have voted", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     try {
@@ -239,7 +336,7 @@ describe("the alternate shell's Votes page", () => {
       expect(within(card).getByText("Your ballot is in.")).toBeInTheDocument();
       expect(within(card).getByText("Quorum reached")).toBeInTheDocument();
       expect(within(card).getByText("Closes Fri")).toHaveClass("ug-tag");
-      expect(within(card).queryByRole("button", { name: "Cast my vote" })).toBeNull();
+      expect(within(card).queryByRole("button", { name: "Review & submit" })).toBeNull();
       fireEvent.click(within(card).getByRole("button", { name: "Copy" }));
       await within(card).findByRole("button", { name: "Copied" });
       expect(writeText).toHaveBeenCalledWith("SG-7F2K-0630");
@@ -363,7 +460,11 @@ describe("the alternate shell's Votes page", () => {
 
   it("speaks Spanish", () => {
     showVotes({ lang: "es" });
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Vota desde cualquier lugar");
+    const railName = memberPageTitle(es, "voting");
+    const crumbs = within(screen.getByRole("navigation", { name: es("altShell.crumbs") }));
+    expect(railName).toBe("Votaciones");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(railName);
+    expect(crumbs.getByText(railName)).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { name: es("altTakePart.liveNoneTitle") })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Enviar a revisión" })).toBeInTheDocument();
   });
@@ -415,7 +516,7 @@ function reportsData(extra = {}) {
   return {
     member: { id: "member-1" },
     rewards: { totalPoints: 340, tierNumber: 1, pointsToGo: 160, nextTierName: "Organizer", weekStreak: 3, actionsYtd: 12 },
-    rewardsCatalog: { tiers: [{ tier: 1, name: "Member", minPoints: 0 }, { tier: 2, name: "Organizer", minPoints: 500 }] },
+    rewardsCatalog: { tiers: [{ tier: 1, name: "Worker", minPoints: 0 }, { tier: 2, name: "Organizer", minPoints: 500 }] },
     weekly: { goal: 3, done: 2 },
     weekDays: [{ label: "Mon", active: true }, { label: "Tue", active: false }, { label: "Wed", active: true }],
     planItems: [
@@ -448,19 +549,20 @@ describe("the alternate shell's Statistics page", () => {
     const workload = panelOf(en("reports.workloadTitle"));
     fireEvent.click(within(workload).getByRole("button", { name: "Show table" }));
     expect(within(workload).queryByText("Unknown")).toBeNull();
-    expect(within(workload).getByRole("row", { name: /Oct 20 5/ })).toBeInTheDocument();
+    expect(within(workload).getByRole("row", { name: "Oct 20, 2026 5" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export reports" }));
     expect(handlers.onExport).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ key: "hours", value: "4.5" })]));
   });
 
-  it("draws the hero, figures row and one chart panel per report card on the member's record", () => {
+  it("draws the hero, figures row and one chart panel per report card on the worker's record", () => {
     const handlers = showReports();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What your record adds up to");
     fireEvent.click(screen.getByRole("link", { name: "Now" }));
     expect(handlers.onOpenHome).toHaveBeenCalled();
     expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText(en("reports.title"))).toHaveAttribute("aria-current", "page");
-    const kpis = document.querySelector(".ug-alt-page-kpis");
+    // #12758 area 6: both looks draw Fern's figure row here, with the same labels.
+    const kpis = document.querySelector(".fern-numbers-figures");
     expect(kpis).toHaveTextContent(`${en("altShell.kpi_cases")}3`);
 
     // No points card: this edition retired the points economy.
@@ -486,10 +588,10 @@ describe("the alternate shell's Statistics page", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveTextContent("Hide table");
     expect(within(table).getByRole("columnheader", { name: "Item" })).toBeInTheDocument();
-    expect(within(table).getByRole("row", { name: /Oct 20 5/ })).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: "Oct 20, 2026 5" })).toBeInTheDocument();
   });
 
-  it("binds vote turnout to the member's ballots against quorum, with a table", () => {
+  it("binds vote turnout to the worker's ballots against quorum, with a table", () => {
     showReports();
     const turnout = panelOf("Vote turnout");
     expect(turnout.querySelectorAll(".ug-ta-hbar")).toHaveLength(2);
@@ -520,6 +622,14 @@ describe("the alternate shell's Statistics page", () => {
     expect(document.querySelector(".reports-lead__title")).toHaveTextContent(en("reports.title"));
     expect(document.querySelector(".ug-page-hero")).toBeNull();
   });
+
+  it("keeps the union-wide panels as honest empty states", () => {
+    showReports();
+    for (const name of ["Wins and actions by month", "How issues end", "By campaign"]) {
+      expect(panelOf(name).querySelector(".ug-empty")).toHaveTextContent("Not published yet");
+    }
+    expect(screen.getByText(/How we count/)).toBeInTheDocument();
+  });
 });
 
 // ── Campaign ─────────────────────────────────────────────────────────────
@@ -545,13 +655,53 @@ function actionsClient({ actions, nextOffset = null, roles = [], more = [] }) {
 const iso = (offsetDays) => new Date(Date.now() + offsetDays * DAY).toISOString();
 const action = (id, title, extra = {}) => ({ id, kind: "petition", status: "published", title, summary: `${title} summary.`, targetCount: 10, participantCount: 3, viewerParticipation: null, viewerCanEdit: false, startsAt: iso(-2), endsAt: iso(3), ...extra });
 
-function showCampaign({ lang = "en", actor = staff(), client, ...props } = {}) {
+// The plain Campaign page now opens only with no workspace theme: Proxy takes
+// Fern's layout (record 12758, area 10) until area 15 removes the plain page.
+function showCampaign({ lang = "en", actor = staff(), client, theme = null, ...props } = {}) {
   const onOpenHome = vi.fn();
-  render(<LanguageProvider lang={lang}><CollectiveActionsView alt onOpenHome={onOpenHome} actor={actor} client={client} lang={lang} {...props} /></LanguageProvider>);
+  render(<LanguageProvider lang={lang}><WorkspaceThemeContext.Provider value={theme}>
+    <CollectiveActionsView alt onOpenHome={onOpenHome} actor={actor} client={client} lang={lang} {...props} />
+  </WorkspaceThemeContext.Provider></LanguageProvider>);
   return { onOpenHome };
 }
 
 describe("the alternate shell's Campaign page", () => {
+  it("announces the Spanish Fern figures once and counts only participation the service reported", async () => {
+    const client = actionsClient({ actions: [
+      action("a1", "Petición", { participantCount: 7 }),
+      action("a2", "Reunión", { participantCount: null }),
+    ] });
+    showCampaign({ lang: "es", client, theme: "union-ground" });
+    const figure = await screen.findByText("Participaciones comunicadas");
+    expect(figure.nextElementSibling).toHaveTextContent("7");
+    expect(document.querySelectorAll('[aria-label="Cifras de acciones colectivas"]')).toHaveLength(1);
+  });
+  it.each([true, false])("only counts reported joins and discloses the page scope in Fern (alt=%s)", async (alt) => {
+    const client = actionsClient({ actions: [
+      action("a1", "Staffing petition", { participantCount: 7 }),
+      action("a2", "Closed meeting", { status: "closed", participantCount: 80 }),
+      action("a3", "Withheld rally", { participantCount: null, viewerParticipation: "attendee" }),
+    ], nextOffset: 3, more: [action("a4", "Second petition", { participantCount: 12 })] });
+    showCampaign({ alt, client, theme: "union-ground" });
+    const reported = (await screen.findByText("Reported joins")).closest(".fern-action-figure");
+
+    expect(reported).toHaveTextContent("7across 1 action");
+    expect(screen.getByText("Figures reflect the actions loaded so far.")).toBeVisible();
+    expect(screen.queryByText("Campaign day")).toBeNull();
+    expect(screen.queryByText(en("altTakePart.demandTitle"))).toBeNull();
+    expect(screen.getByText(/participation withheld/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Load more actions" }));
+    await waitFor(() => expect(reported).toHaveTextContent("19across 2 actions"));
+    expect(screen.queryByText("Figures reflect the actions loaded so far.")).toBeNull();
+  });
+
+  it("omits the reported figure when every participation total is withheld", async () => {
+    showCampaign({ client: actionsClient({ actions: [action("a1", "Private petition", { participantCount: null })] }), theme: "union-ground" });
+    expect(await screen.findByRole("heading", { name: "Private petition" })).toBeVisible();
+    expect(screen.getByText("Open now")).toBeVisible();
+    expect(screen.queryByText("Reported joins")).toBeNull();
+  });
+
   it("draws the hero, figures, day strip and your part on the live actions", async () => {
     const client = actionsClient({ actions: [
       action("a1", "Staffing petition"),
@@ -563,7 +713,7 @@ describe("the alternate shell's Campaign page", () => {
     const { onOpenHome } = showCampaign({ client });
     await screen.findByRole("heading", { name: "Staffing petition" });
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Digital picket line");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Collective actions");
     fireEvent.click(screen.getByRole("link", { name: "Now" }));
     expect(onOpenHome).toHaveBeenCalled();
     expect(document.querySelector(".ug-ta-campaign")).toHaveAttribute("data-mi1-surface", "collective-actions");
@@ -610,7 +760,7 @@ describe("the alternate shell's Campaign page", () => {
 
     fireEvent.click(within(petition).getByRole("checkbox"));
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("toggle_digital_action_participation", { p_action_id: "a1", p_participation_kind: "signature", p_joined: true }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    expect(await screen.findByText(SPOKEN)).toHaveTextContent("Saved.");
   });
 
   it("gives managers edit, export, load more and the create form", async () => {
@@ -620,10 +770,10 @@ describe("the alternate shell's Campaign page", () => {
     const petition = (await screen.findByRole("heading", { name: "Staffing petition" })).closest("article");
     const form = screen.getByRole("heading", { name: "Create action" }).closest("form");
     expect(form.closest(".ug-legacy")).not.toBeNull();
-    fireEvent.click(within(petition).getByRole("button", { name: "Save action" }));
+    fireEvent.click(within(petition).getByRole("button", { name: "Edit" }));
     expect(within(form).getByLabelText("Title")).toHaveValue("Staffing petition");
     fireEvent.click(within(petition).getByText("Export participant list"));
-    fireEvent.click(within(petition).getByRole("button", { name: "Signature" }));
+    fireEvent.click(within(petition).getByRole("button", { name: "All participants" }));
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("request_digital_action_participant_export", expect.objectContaining({ p_action_id: "a1", p_participation_kind: "signature" })));
     fireEvent.click(await screen.findByRole("button", { name: "Load more actions" }));
     expect(await screen.findByRole("heading", { name: "Second page petition" })).toBeInTheDocument();
@@ -643,7 +793,10 @@ describe("the alternate shell's Campaign page", () => {
     const actor = staff({ selectedHat: "advisor", organizationRoles: ["advisor"] });
     showCampaign({ actor, client: actionsClient({ roles: ["advisor"], actions: [action("a1", "Staffing petition")] }) });
     const petition = (await screen.findByRole("heading", { name: "Staffing petition" })).closest("article");
-    expect(petition).toHaveTextContent(/two-step sign-in is required/);
+    // The reason is said once above the list, not on every card
+    // (UX-UNIONGROUND-AUDIT-WEB-REPEATED-AND-WORDY-TEXT-20261207).
+    expect(petition).not.toHaveTextContent(/two-step sign-in is required/);
+    expect(screen.getAllByText(/two-step sign-in is required/)).toHaveLength(1);
     cleanup();
     showCampaign({ client: actionsClient({ actions: [] }) });
     expect(await screen.findByText("No active actions yet.")).toBeInTheDocument();
@@ -663,9 +816,26 @@ describe("the alternate shell's Campaign page", () => {
   it("speaks Spanish", async () => {
     showCampaign({ lang: "es", client: actionsClient({ actions: [action("a1", "Petición")] }) });
     await screen.findByRole("heading", { name: "Petición" });
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Línea de piquete digital");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Acciones colectivas");
     expect(screen.getByRole("heading", { name: "Tu parte" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Unirse/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Sunday, June 1, 2025", "opens this day: Jun 1, 2025, 8:30 PM EDT", "closes this day: Jun 1, 2025, 11:30 PM EDT"],
+    ["es", "domingo, 1 de junio de 2025", "abre este día: 1 jun 2025, 8:30 p. m. EDT", "cierra este día: 1 jun 2025, 11:30 p. m. EDT"],
+  ])("shows both participation boundaries on their group day (%s)", async (lang, day, opens, closes) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2025-06-02T01:00:00Z"));
+    showCampaign({ lang, client: actionsClient({ actions: [
+      action("a1", "Staffing petition", { startsAt: "2025-06-02T00:30:00Z", endsAt: "2025-06-02T03:30:00Z" }),
+    ] }) });
+    await screen.findByRole("heading", { name: "Staffing petition" });
+    const panel = document.querySelector(".ug-ta-day");
+    expect(within(panel).getByRole("heading")).toHaveTextContent(day);
+    const entry = within(panel).getByRole("listitem");
+    expect(entry).toHaveTextContent(opens);
+    expect(entry).toHaveTextContent(closes);
   });
 
   it("keeps the classic page when alt is off", async () => {

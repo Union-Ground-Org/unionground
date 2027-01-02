@@ -88,7 +88,7 @@
 }
 
 .mi1-ana__button {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 16px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -145,7 +145,7 @@
 }
 
 .mi1-ana__view {
-  min-height: 40px;
+  min-height: 44px;
   min-width: 12rem;
   padding: 0 12px;
   border: 1px solid var(--border);
@@ -209,18 +209,10 @@
   .mi1-ana__sections .mi1-ana__section { min-height: 48px; min-width: 48px; }
 }
 
-/* The desktop plane column already pads the page, so the header's own inset
-   would push the title off the body's left edge. Below 1024px the column has
-   no padding: the body takes the header's gutter instead, 28px and 16px at
-   phone width (BUG-UG-WEB-ANALYTICS-EXPORT-NOTE-NO-GUTTER-OUTRANKS-SUBTITLE-20261002). */
-@media (min-width: 1024px) {
-  .mi1-ana__head { padding-inline: 0; }
-}
-
-@media (max-width: 1023px) {
-  .mi1-ana > :not(.phead),
-  .mi1-ana__ready > * { margin-inline: 28px; }
-}
+/* Align the sections and their loading and error states with the shared
+   page heading gutter inside the workspace column. */
+.mi1-ana > :not(.phead),
+.mi1-ana__ready > * { margin-inline: 28px; }
 
 @media (max-width: 720px) {
   .mi1-ana > :not(.phead),
@@ -255,6 +247,11 @@
 .mi1-ana__table th:last-child {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* "Hidden" stays one word in the narrow figure column of a phone. */
+.mi1-ana__hidden {
+  white-space: nowrap;
 }
 
 .mi1-ana-heat {

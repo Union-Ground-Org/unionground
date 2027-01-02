@@ -10,7 +10,8 @@ import {
   readOAuthBrowserBindings,
   redirectForRequest,
 } from "./_lib/calendarOAuth.js";
-import { authenticate, bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin } from "./_lib/http.js";
+import { authenticateCaller, bearerToken, json, methodGuard, requireEnv, supabaseRpc, validateMutationOrigin, withoutVerdict } from "./_lib/http.js";
+import { answerPracticeOnly, isSharedDemoVisitor } from "./_lib/sharedDemo.js";
 import { buildAuthorizationUrl, parseTokenResponse, tokenEndpoint } from "../src/features/calendarFreeBusy/oauth.js";
 import {
   CALENDAR_OAUTH_SCOPES,
@@ -157,8 +158,14 @@ export default async function handler(request, response) {
 
   const token = bearerToken(request);
   if (!token) return json(response, 401, { ok: false, error: "unauthorized" });
-  const user = await authenticate(backend.url, backend.publishableKey, token).catch(() => null);
-  if (!user?.id) return json(response, 401, { ok: false, error: "unauthorized" });
+  // Reading which calendars are set up stays open; connecting one is practice.
+  const starts = request.method === "POST";
+  if (starts && isSharedDemoVisitor(token)) return answerPracticeOnly(response);
+  const caller = await authenticateCaller(backend.url, backend.publishableKey, token);
+  if (caller.outcome === "unavailable") return json(response, 503, { ok: false, error: "calendar_unavailable" });
+  if (!caller.user?.id) return json(response, 401, { ok: false, error: "unauthorized" });
+  if (starts && isSharedDemoVisitor(token, caller.user)) return answerPracticeOnly(response);
+  const user = caller.user;
 
   if (request.method === "GET") {
     json(response, 200, { ok: true, ...status });
@@ -206,7 +213,8 @@ export default async function handler(request, response) {
     });
   } catch (error) {
     logSafe("start_refused", { reason: "rpc_failed", status: error?.status || null });
-    json(response, error?.status === 401 || error?.status === 403 ? 403 : 503, { ok: false, error: "unauthorized" });
+    if (withoutVerdict(error)) json(response, 503, { ok: false, error: "calendar_unavailable" });
+    else json(response, error.status === 401 || error.status === 403 ? 403 : 503, { ok: false, error: "unauthorized" });
     return;
   }
   response.setHeader("Set-Cookie", oauthBrowserBindingCookie(provider, browserBinding));

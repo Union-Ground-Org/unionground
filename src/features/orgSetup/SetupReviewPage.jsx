@@ -1,18 +1,24 @@
 import { ListTree } from "lucide-react";
+import { useGroupEntryZone, useGroupTimeZones } from "../../lib/groupTimeZones.js";
+import { zoneDay } from "../../lib/zoneTime.js";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useKeptForm } from "../../lib/keptDrafts.jsx";
 import { BusyButton, BusyInput, BusySelect } from "../../components/BusyControls.jsx";
 import { Dialog } from "../../components/Dialog.jsx";
 import { prepareBusyWrite, runBusyWrite, useBusyScope } from "../../lib/busyWrite.js";
 import { useWorkspace, WorkspaceCardTitle } from "../../components/WorkspacePages.jsx";
 import { useLang } from "../../lib/LanguageContext.jsx";
+import { useKnownOrganizationName } from "../../lib/organizationName.js";
 import { PLANE_CARD_CLASS } from "../../lib/staffPlaneStyles.js";
 import { supabase } from "../../lib/supabase.js";
 import { PlacementCard } from "../unionCatalog/PlacementCard.jsx";
-import { formatCatalogDate, searchCatalogKeys } from "../unionCatalog/catalogSearch.js";
+import { CATALOG_QUERY_MAX, formatCatalogDate, searchCatalogKeys } from "../unionCatalog/catalogSearch.js";
 import { loadSetupProfile, probeSetupCatalog } from "./setupApi.js";
 import {
   attestationIssues,
   buildSetupPayload,
+  groupsNotSupported,
+  importPlan,
   KNOWN_IMPORT_ERRORS,
   MAX_ITEMS,
   NODE_LABEL_MAX,
@@ -23,6 +29,7 @@ import {
   rowsFromProfile,
   seatsFromProfile,
 } from "./setupPayload.js";
+import { ImportPlan, LinkedBoxes } from "./ImportPlan.jsx";
 import { NameText, SetupRowEditor, setupRowDomId, typeLabel } from "./SetupRowEditor.jsx";
 import { TwoStepSettingsLink } from "./SetupTwoStepNotice.jsx";
 import { setupReviewReturnPath } from "../../lib/setupSecurityReturn.js";
@@ -30,12 +37,14 @@ import { UnionNetworkNav } from "../unionCatalog/UnionNetworkNav.jsx";
 import { unionNetworkCopy } from "../unionCatalog/unionNetworkCopy.js";
 import { UnionBuildPlacement, unionBuildContext, placementMatchesParent } from "./UnionBuildPlacement.jsx";
 import "./setupReview.css";
+import "../../components/xusFormGroup.css";
 import { StarterRecommendations } from "./StarterRecommendations.jsx";
+import "../../components/field.css";
 
 // /m/admin/setup-review (REQ-UG-UNION-CATALOG-SETUP-REVIEW-PREFILL-20260925).
 // The creator decides the structure: start from a public
 // record or from a blank list, edit everything, check it with a dry run, then
-// create it through the unchanged import_organization_structure. The draft is
+// create it through import_organization_structure. The draft is
 // React state only; nothing is stored before Confirm and nothing is created
 // without it. Demo and SAMPLE send nothing.
 
@@ -44,8 +53,20 @@ const INVITATIONS_PATH = "/m/admin/invitations";
 const ONBOARDING_CHECKLIST_PATH = "/m/support/onboarding";
 const ACCESS_PATH = "/m/admin/access";
 
-function importFailure(error) {
-  return error?.code === "42501" ? "auth" : "network";
+const SETUP_FAILURE_COPY = {
+  check: "unions.setup.error.check",
+  createCheck: "unions.setup.error.createCheck",
+  clock: "unions.setup.error.clock",
+  createUnconfirmed: "unions.setup.error.createUnconfirmed",
+  createUnconfirmedCheck: "unions.setup.error.createUnconfirmedCheck",
+  changed: "unions.setup.plan.changed",
+  permission: "unions.setup.error.permission",
+  profile: "unions.setup.error.profile",
+};
+
+function importFailure(error, otherwise) {
+  if (error?.code !== "42501") return otherwise;
+  return /(?:^|: )mfa required$/.test(error.message ?? "") ? "auth" : "permission";
 }
 
 function textLength(value) {
@@ -65,6 +86,15 @@ export function SetupReviewPage(props) {
 
 function SetupReviewSession({ api, data, organization = null, demo = false, onNotice = () => {}, reload = () => {}, catalogClient: providedClient, issueSignals = null, organizationGuard = (callback) => callback }) {
   const { t, lang } = useLang();
+  // The day the structure was vouched for is the organization's. Null while its
+  // clock is not known: nothing is checked or created on another one.
+  const organizationTimeZone = useGroupEntryZone();
+  const clockNow = useRef(organizationTimeZone);
+  useEffect(() => { clockNow.current = organizationTimeZone; }, [organizationTimeZone]);
+  // A failed read is asked again from here: reloading the page would lose the draft.
+  const clock = useGroupTimeZones();
+  const [clockAsked, setClockAsked] = useState(false);
+  const checkRef = useRef(null);
   const network = unionNetworkCopy(lang);
   const workspace = useWorkspace();
   const ids = useId();
@@ -91,11 +121,33 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
   const [rows, setRows] = useState(() => buildContext ? [newOwnRow("", "chapter")] : []);
   const [lastRemoved, setLastRemoved] = useState(null);
   const [includeSeats, setIncludeSeats] = useState(false);
-  const [rootName, setRootName] = useState(() => buildContext ? organization?.name || "" : "");
+  const organizationName = useKnownOrganizationName();
+  const [rootNameEdit, setRootName] = useState(null);
+  const rootName = rootNameEdit ?? organizationName ?? (organization?.name || "");
   const [suppliedBy, setSuppliedBy] = useState(data?.member?.fullName ?? "");
   const [authorityEdit, setAuthorityEdit] = useState(null);
   const [adding, setAdding] = useState(null);
-  const [busy, setBusy] = useState(null);
+  const [done, setDone] = useState(false);
+  const [touched, setTouched] = useState({});
+  // The list a Create was sent for without a confirmed answer.
+  const [unconfirmed, setUnconfirmed] = useState(null);
+  // The structure being put together stays over a menu press
+  // (lib/keptDrafts.jsx). A check and a confirmed place are asked for again.
+  const keptValues = { choice, profileState, profile, candidate, candidatePin, importSelection, importedSelection, pinned, rows, lastRemoved, includeSeats, rootNameEdit, suppliedBy, authorityEdit, adding, touched, unconfirmed };
+  const keptBase = useRef(JSON.stringify(rows));
+  const kept = useKeptForm(`organization-setup:${window.location.search}`, {
+    read: () => (!done && (JSON.stringify(rows) !== keptBase.current || lastRemoved || authorityEdit?.trim() || rootNameEdit?.trim()) ? keptValues : null),
+    restore: (value) => {
+      setChoice(value.choice); setProfileState(value.profileState); setProfile(value.profile); setCandidate(value.candidate); setCandidatePin(value.candidatePin);
+      setImportSelection(value.importSelection); setImportedSelection(value.importedSelection); setPinned(value.pinned); setRows(value.rows); setLastRemoved(value.lastRemoved);
+      setIncludeSeats(value.includeSeats); setRootName(value.rootNameEdit); setSuppliedBy(value.suppliedBy); setAuthorityEdit(value.authorityEdit); setAdding(value.adding); setTouched(value.touched); setUnconfirmed(value.unconfirmed);
+    },
+    label: () => t("leave.organizationSetup"),
+    // Created by an earlier visit to this page.
+    reset: () => { setRows(JSON.parse(keptBase.current)); setLastRemoved(null); setAuthorityEdit(null); setRootName(null); setDryRun(null); setUnconfirmed(null); },
+  });
+  const [running, setBusy] = useState(null);
+  const busy = running ?? (kept.saving ? "commit" : null);
   // The catalog search is a read beside the draft's steps. It has
   // its own lock, pending mark and failure, so a step pressed beside it (a
   // check, say) is not dropped behind it and neither clears the other's mark.
@@ -109,19 +161,23 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
   // clears busy, so a step that finished synchronously (an import of the
   // chosen public record) leaves the next one free in the same tick.
   const busyWriteRef = useRef(new Set());
+  // The last check: what it was a check of, the body it sent, and, from a
+  // database, the plan the Admin reads before Create.
   const [dryRun, setDryRun] = useState(null);
+  // A database without that import refuses the groups part once; from then on
+  // the page sends the list as it did before.
+  const [groups, setGroups] = useState(true);
   const [importErrors, setImportErrors] = useState(null);
   const [failure, setFailure] = useState(null);
-  const [done, setDone] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [touched, setTouched] = useState({});
   const summaryRef = useRef(null);
   const successRef = useRef(null);
   const undoRef = useRef(null);
   const reviewRef = useRef(null);
   const importRef = useRef(null);
+  const planRef = useRef(null);
   // Where focus goes after the control that had it unmounts: "undo", "review",
-  // "import", or a row id.
+  // "import", "plan", or a row id.
   const focusNext = useRef(null);
 
   useEffect(() => {
@@ -165,9 +221,10 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
   const existingNames = existingChapters.map((chapter) => chapter.name);
   // null means get_admin_org_structure failed, not "no chapters": without the
   // existing chapter keys the payload cannot avoid them, so nothing is checked
-  // or created until they load (gate round 2 on).
+  // or created until they load.
   const chaptersUnknown = !demo && organization === null;
-  const issues = rowIssues(rows, existingNames);
+  const clockUnknown = organizationTimeZone === null;
+  const issues = rowIssues(rows, existingNames, { groups });
   const attestProblems = attestationIssues({ suppliedBy, authority });
   const rootProblem = !rootName.trim() || textLength(rootName) > NODE_LABEL_MAX;
   // The import takes at most MAX_ITEMS nodes; a longer list is refused here
@@ -178,8 +235,12 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
   // A field is flagged once it was edited or the list has rows, so a blank
   // form does not open full of errors.
   const flag = (field) => touched[field] === true || rows.length > 0;
+  const authorityInvalid = attestProblems.includes("authority") && flag("authority");
   const signature = JSON.stringify({ rows, seats, rootName, suppliedBy, authority, source, buildPlacement: buildContext ? buildPlacement : null });
-  const checked = dryRun?.signature === signature;
+  const plan = dryRun?.signature === signature ? dryRun.plan : null;
+  const refused = plan?.lines.some((line) => line.action === "refused") === true;
+  const checked = dryRun?.signature === signature && !refused;
+  const planned = plan ? { count: plan.lines.filter((line) => line.action === "create" || (line.action === "keep" && line.box)).length + plan.seats, moves: plan.lines.filter((line) => line.action === "move").length, links: plan.lines.some((line) => line.link), boxes: !plan.unchanged && plan.lines.some((line) => line.linkedBox) } : null;
   const dirty = !done && (rows.length > 0 || lastRemoved !== null);
 
   useEffect(() => {
@@ -197,6 +258,11 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
     if (done) successRef.current?.focus();
   }, [done]);
 
+  // Try again leaves once the clock is known; a keyboard goes on at Check.
+  useEffect(() => {
+    if (clockAsked && !clockUnknown && document.activeElement === document.body) checkRef.current?.focus();
+  }, [clockAsked, clockUnknown]);
+
   useEffect(() => {
     const target = focusNext.current;
     if (!target) return;
@@ -204,6 +270,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
     if (target === "undo") undoRef.current?.focus();
     else if (target === "review") reviewRef.current?.focus();
     else if (target === "import") importRef.current?.focus();
+    else if (target === "plan") planRef.current?.focus();
     else document.getElementById(setupRowDomId(target))?.focus();
   });
 
@@ -228,7 +295,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
     return prepareBusyWrite(busyWriteRef, "search", () => {
       event.preventDefault();
       const text = query.trim();
-      if (searching || text.length < 2 || text.length > 80) return undefined;
+      if (searching || text.length < 2 || text.length > CATALOG_QUERY_MAX) return undefined;
       return (unlock) => searchNow(text, unlock);
     }, event);
   }
@@ -325,7 +392,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
       }
       applyPublicRows(next, candidatePin, importedRows, selection);
     } catch {
-      setFailure("network");
+      setFailure("profile");
     } finally {
       setBusy(null);
       unlock?.();
@@ -356,14 +423,20 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
 
   function remove(row) {
     const index = rows.indexOf(row);
-    edit((current) => current.filter((item) => item !== row));
-    setLastRemoved({ row, index });
+    // The rows below take its place in the tree, so a chapter stays in the
+    // region above a removed district; Undo puts them back under it.
+    const below = rows.filter((item) => item !== row && item.parentId === row.id).map((item) => item.id);
+    edit((current) => current.filter((item) => item !== row)
+      .map((item) => (below.includes(item.id) ? { ...item, parentId: row.parentId === item.id ? null : row.parentId } : item)));
+    setLastRemoved({ row, index, below });
     focusNext.current = "undo";
   }
 
   function undo() {
     if (!lastRemoved) return;
-    edit((current) => [...current.slice(0, lastRemoved.index), lastRemoved.row, ...current.slice(lastRemoved.index)]);
+    const { row, index, below } = lastRemoved;
+    edit((current) => [...current.slice(0, index), row, ...current.slice(index)]
+      .map((item) => (below.includes(item.id) ? { ...item, parentId: row.id } : item)));
     setLastRemoved(null);
     focusNext.current = lastRemoved.row.id;
   }
@@ -375,13 +448,14 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
     setAdding(null);
   }
 
-  function payload() {
+  function payload(withGroups, at) {
     return buildSetupPayload({
+      groups: withGroups,
       organizationId,
       organizationName: rootName,
       rows,
       seats,
-      attestation: { suppliedBy, authority },
+      attestation: { suppliedBy, authority, suppliedOn: zoneDay(at, organizationTimeZone) },
       source,
       seatBadge: t("unions.setup.seatBadge"),
       seatSubtitle: (asOf) => (asOf ? t("unions.setup.seatSubtitle", { date: formatCatalogDate(asOf, lang) }) : ""),
@@ -389,25 +463,49 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
     });
   }
 
-  function report(result, body) {
-    const errors = Array.isArray(result?.errors) ? result.errors : [];
+  // Keeps the plan an answer carries, with the mark Create must send back. A
+  // refused row is named in the plan, so the error list keeps the other faults.
+  function report(result, body, at) {
+    const next = importPlan(result, rows, body);
+    const errors = (Array.isArray(result?.errors) ? result.errors : []).filter((item) => !(next && (item.code === "plan_changed" || String(item.code).startsWith("group_"))));
+    if (next) {
+      setDryRun({ signature, count, at, body: { ...body, groups: { ...body.groups, seen: next.seen } }, plan: next });
+      focusNext.current = "plan";
+    }
     setImportErrors(errors.length ? { errors, payload: body, rows: rows.slice(0, MAX_ITEMS) } : null);
     return errors.length === 0;
   }
 
   function runDryRun() {
-    return prepareBusyWrite(busyWriteRef, "setup", () => (busy || offline || chaptersUnknown || invalid || rows.length === 0 || (buildContext && !buildPlacement.confirmed) ? undefined : (unlock) => dryRunNow(unlock)));
+    return prepareBusyWrite(busyWriteRef, "setup", () => (busy || offline || chaptersUnknown || clockUnknown || invalid || rows.length === 0 || (buildContext && !buildPlacement.confirmed) ? undefined : (unlock) => dryRunNow(unlock)));
   }
 
   async function dryRunNow(unlock) {
     setBusy("dry");
     setFailure(null);
     try {
-      const body = await payload();
-      const result = await api.importOrganizationStructure("admin", body, true);
-      if (report(result, body)) setDryRun({ signature, count, body });
+      // Taken when the check starts, as Create does.
+      const announce = organizationGuard(announceCreated);
+      const at = new Date();
+      let body = await payload(groups, at);
+      let result = await api.importOrganizationStructure("admin", body, true);
+      if (groups && groupsNotSupported(result)) {
+        setGroups(false);
+        // Without the groups part a name may stand in the list only once.
+        if (Object.keys(rowIssues(rows, existingNames)).length > 0) { setDryRun(null); return; }
+        body = await payload(false, at);
+        result = await api.importOrganizationStructure("admin", body, true);
+      }
+      const clean = report(result, body, at);
+      if (!clean) setDryRun(null);
+      else if (!result?.groups) setDryRun({ signature, count, at, body, plan: null });
+      else if (result.groups.unchanged === true && unconfirmed === signature) {
+        // The Create whose answer was lost had gone through.
+        setDone(true);
+        announce();
+      }
     } catch (error) {
-      setFailure(importFailure(error));
+      setFailure(importFailure(error, "check"));
     } finally {
       setBusy(null);
       unlock?.();
@@ -415,18 +513,21 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
   }
 
   function confirm() {
-    return prepareBusyWrite(busyWriteRef, "setup", () => (busy || offline || chaptersUnknown || invalid || !checked || (buildContext && !buildPlacement.confirmed) ? undefined : (unlock) => confirmNow(unlock)));
+    return prepareBusyWrite(busyWriteRef, "setup", () => (busy || offline || chaptersUnknown || clockUnknown || invalid || !checked || (buildContext && !buildPlacement.confirmed) ? undefined : (unlock) => confirmNow(unlock)));
+  }
+
+  function announceCreated() {
+    onNotice(t("unions.setup.success"));
+    reload();
   }
 
   async function confirmNow(unlock) {
     // Taken when the create starts: it runs only while the same member and
     // organization are shown.
-    const announce = organizationGuard(() => {
-      onNotice(t("unions.setup.success"));
-      reload();
-    });
+    const announce = organizationGuard(announceCreated);
     setBusy("commit");
     setFailure(null);
+    let submitted = false;
     try {
       if (buildContext) {
         const current = await api.getOrganizationCatalogPlacement(organizationId);
@@ -438,7 +539,11 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
       }
       if (source) {
         const probe = await probeSetupCatalog(catalogClient);
-        if (probe.status?.releaseLabel !== source.releaseLabel) {
+        if (!probe.status) {
+          setFailure("createCheck");
+          return;
+        }
+        if (probe.status.releaseLabel !== source.releaseLabel) {
           setFailure("release");
           return;
         }
@@ -446,15 +551,40 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
       // The body that passed the dry run, not a rebuild: the language and the
       // date it carries must not change between the check and the create.
       const body = dryRun.body;
-      const result = await api.importOrganizationStructure("admin", body, false);
-      if (report(result, body) && result?.committed === true) {
+      // Unless the organization's clock was changed or lost since: then that
+      // date may be another day's, and the list is checked again.
+      if (!clockNow.current || zoneDay(dryRun.at, clockNow.current) !== body.attestation.suppliedOn) {
+        setDryRun(null);
+        setFailure("clock");
+        return;
+      }
+      submitted = true;
+      // Marked before it is sent, so the mark stays with the draft when the
+      // person leaves the page before the answer comes.
+      setUnconfirmed(signature);
+      const words = (value) => JSON.stringify({ ...value, unconfirmed: null });
+      const result = await kept.save(() => api.importOrganizationStructure("admin", body, false));
+      if (result?.committed === true && !result.errors?.length) {
+        kept.forget((value) => words(value) === words(keptValues));
+        setImportErrors(null);
         setDone(true);
         announce();
-      } else {
-        setDryRun(null);
+        return;
       }
+      // Nothing was written.
+      setUnconfirmed(null);
+      // The plan above is the list as it stands now.
+      if (report(result, body, dryRun.at) && result?.groups) setFailure("changed");
+      else setDryRun(null);
     } catch (error) {
-      setFailure(importFailure(error));
+      // After sending Create, an interrupted reply does not prove a rollback.
+      const next = importFailure(error, submitted ? "createUnconfirmed" : "createCheck");
+      if (submitted && next !== "createUnconfirmed") setUnconfirmed(null);
+      // With a plan, checking again answers it: what was created shows as already there.
+      if (next === "createUnconfirmed" && dryRun.plan) {
+        setDryRun(null);
+        setFailure("createUnconfirmedCheck");
+      } else setFailure(next);
     } finally {
       setBusy(null);
       unlock?.();
@@ -476,28 +606,33 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
     attestProblems.includes("suppliedBy") ? t("unions.setup.suppliedBy") : null,
     attestProblems.includes("authority") ? t("unions.setup.authority") : null,
   ].filter(Boolean);
-  const checkReason = offline ? "unions.setup.demoUnavailable"
+  // In the demo the reason names what is refused,
+  // checking and creating, not only the public-record start.
+  const checkReason = demo ? "unions.setup.demoCreateUnavailable"
+    : offline ? "unions.setup.demoUnavailable"
     : chaptersUnknown ? "unions.setup.existingUnavailableReason"
+    : clockUnknown ? "unions.setup.clockUnavailableReason"
     : tooMany ? "unions.setup.tooManyItems"
     : invalid ? "unions.setup.confirmDisabledInvalid"
       : rows.length === 0 ? "unions.setup.confirmDisabledNoRows" : null;
-  const confirmReason = checkReason ?? (!checked ? "unions.setup.confirmDisabledNoDryRun" : null);
+  const confirmReason = checkReason ?? (refused ? "unions.setup.plan.blocked" : !checked ? "unions.setup.confirmDisabledNoDryRun" : plan?.unchanged ? "unions.setup.plan.nothing" : null);
   const reasonText = confirmReason === "unions.setup.confirmDisabledInvalid"
     ? t(confirmReason, { fields: new Intl.ListFormat(lang, { type: "conjunction" }).format(blockers) })
     : confirmReason ? t(confirmReason) : "";
   const catalogLive = catalog === "live";
 
-  return <article id="admin-setup-review" className={`${PLANE_CARD_CLASS} xus-card role-section-target`} tabIndex="-1">
+  return <article id="admin-setup-review" className={`${PLANE_CARD_CLASS} xus-card sg-controls role-section-target`} tabIndex="-1">
     <UnionNetworkNav current="build" staff admin />
     <header className="xus-cardhead">
       <span className="xus-glyph" aria-hidden="true"><ListTree size={18} /></span>
       <div className="xus-cardhead__copy">
         <WorkspaceCardTitle outline className="xus-cardttl">{t("unions.setup.pageTitle")}</WorkspaceCardTitle>
         <p className="xus-cardsub">{t("unions.setup.intro")}</p>
+        {!done && organization?.canCreateChapter && <p className="xus-cardsub">{t("admin.command.chapterCreationPaths")}</p>}
       </div>
     </header>
 
-    <StarterRecommendations catalog={profile?.starter ?? null} issueSignals={issueSignals} />
+    <StarterRecommendations catalog={profile?.starter ?? null} issueSignals={issueSignals} hasChapter={existingChapters.length > 0} />
 
     {buildContext && <UnionBuildPlacement key={placementRevision} context={buildContext} client={catalogClient} api={api} organizationId={organizationId} offline={offline} lang={lang}
       onChange={setBuildPlacement} onStartOver={() => { setBuildContext(null); setBuildPlacement({ confirmed: false }); setDryRun(null); }} />}
@@ -539,7 +674,8 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
         {/* A long list would push the start choice off screen; it starts closed. */}
         <details open={existingChapters.length <= 6}>
           <summary>{t("unions.setup.existingSummary", { count: existingChapters.length })}</summary>
-          <ul>{existingChapters.map((chapter, index) => <li key={chapter.id ?? `${chapter.name}-${index}`}>{chapter.name}</li>)}</ul>
+          {/* A compact two-column list, not browser bullets. */}
+          <ul className="setup-review__chapters">{existingChapters.map((chapter, index) => <li key={chapter.id ?? `${chapter.name}-${index}`}>{chapter.name}</li>)}</ul>
         </details>
       </section>}
 
@@ -562,14 +698,14 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
       {choice === "public" && <>
         <form role="search" className="xus-form" onSubmit={search}>
           <label className="xus-field">{t("unions.setup.searchLabel")}
-            <input className="xus-input" type="search" value={query} minLength="2" maxLength="80" onChange={(event) => setQuery(event.target.value)} />
+            <input className="xus-input" type="search" value={query} minLength="2" maxLength={CATALOG_QUERY_MAX} onChange={(event) => setQuery(event.target.value)} />
           </label>
-          <BusyButton className="xus-btn" type="submit" pending={searching} disabled={query.trim().length < 2}>{searching ? t("unions.setup.searching") : t("unions.setup.searchButton")}</BusyButton>
+          <BusyButton className="xus-btn" type="submit" pending={searching} disabled={query.trim().length < 2} disabledReason={t("unions.searchMinimum", { count: 2 })}>{searching ? t("unions.setup.searching") : t("unions.setup.searchButton")}</BusyButton>
           <p className="xus-note" role="status" aria-live="polite">{results === null ? "" : results.length
             ? t("unions.setup.searchCount", { count: results.length })
             : t("unions.setup.searchNoMatches")}</p>
         </form>
-        {searchFailed && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.error.network")}</p>}
+        {searchFailed && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.error.search")}</p>}
         {results?.some((row) => row.key !== candidate?.organization?.key) && <fieldset className="xus-form">
           <legend className="xus-field">{t(candidate?.found ? "unions.otherMatches" : "unions.setup.resultsLegend")}</legend>
           {results.filter((row) => row.key !== candidate?.organization?.key).map((row) => <label className="xus-check" key={row.key}>
@@ -580,7 +716,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
         <p className="xus-note">{t("unions.setup.noLinkNote")}</p>
         {profileState === "loading" && <p className="xus-note" role="status">{t("unions.setup.profileLoading")}</p>}
         {profileState === "notFound" && <p className="xus-note" role="status">{t("unions.setup.noPublicDetails")}</p>}
-        {profileState === "error" && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.error.network")}</p>}
+        {profileState === "error" && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.error.profile")}</p>}
         {publicPath && <>
           {availableSeats.length > 0 && <label className="xus-check">
             <input type="checkbox" checked={includeSeats} onChange={(event) => setIncludeSeats(event.target.checked)} />
@@ -611,7 +747,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
             {candidate.children.map((child) => <option key={child.key} value={`child:${child.key}`}>{child.name}</option>)}
           </BusySelect>
         </label>
-        <BusyButton type="button" className="xus-btn" ref={importRef} pending={busy !== null} disabled={offline || !candidatePin} onClick={importPublicRecord}>{t("unions.setup.importButton")}</BusyButton>
+        <BusyButton type="button" className="xus-btn" ref={importRef} pending={busy !== null} disabled={offline || !candidatePin} disabledReason={t(offline ? "unions.setup.catalogNotLoaded" : "unions.setup.chooseRecord")} onClick={importPublicRecord}>{t("unions.setup.importButton")}</BusyButton>
       </section>}
 
       {choice && <>
@@ -621,7 +757,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
         {rootProblem && flag("root") && <p className="xus-note xus-note--error" id={`${ids}-root-issue`}>{t("unions.setup.rootNameProblem")}</p>}
         <div>
           <h3 className="xus-etitle" tabIndex="-1" ref={reviewRef}>{t("unions.setup.reviewHeading")}</h3>
-          <p className="xus-meta" role="status">{t("unions.setup.rowCount", { count: rows.length })}</p>
+          <p className="xus-meta" role="status">{t(existingChapters.length > 0 ? "unions.setup.rowCountNew" : "unions.setup.rowCount", { count: rows.length })}</p>
         </div>
         {rows.length === 0 ? <p className="xus-note">{t(existingChapters.length > 0 ? "unions.setup.emptyListExisting" : "unions.setup.emptyList")}</p> : <ul className="xus-form">
           {rows.map((row) => <SetupRowEditor key={row.id} row={row} issues={issues[row.id]} onRemove={remove}
@@ -635,16 +771,20 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
           <button type="button" className="xus-btn" onClick={() => setAdding({ name: "", type: "chapter" })}>{t("unions.setup.addRow")}</button>
         </div>
 
-        <fieldset className="xus-form">
+        <fieldset className="xus-form xus-form-group">
           <legend className="xus-field">{t("unions.setup.attestLegend")}</legend>
           <label className="xus-field">{t("unions.setup.suppliedBy")}
             <input className="xus-input" value={suppliedBy} maxLength="200" aria-invalid={attestProblems.includes("suppliedBy") && flag("suppliedBy") ? "true" : undefined} aria-describedby={attestProblems.includes("suppliedBy") && flag("suppliedBy") ? `${ids}-supplied-issue` : undefined} onChange={(event) => { setSuppliedBy(event.target.value); setTouched((value) => ({ ...value, suppliedBy: true })); }} />
           </label>
           {attestProblems.includes("suppliedBy") && flag("suppliedBy") && <p className="xus-note xus-note--error" id={`${ids}-supplied-issue`}>{t("unions.setup.suppliedByProblem")}</p>}
           <label className="xus-field">{t("unions.setup.authority")}
-            <textarea className="xus-input" value={authority} maxLength="300" placeholder={t("unions.setup.authorityPlaceholder")} aria-invalid={attestProblems.includes("authority") && flag("authority") ? "true" : undefined} aria-describedby={attestProblems.includes("authority") && flag("authority") ? `${ids}-authority-issue` : undefined} onChange={(event) => { setAuthorityEdit(event.target.value); setTouched((value) => ({ ...value, authority: true })); }} />
+            <textarea className="xus-input xus-input--area" value={authority} maxLength="300"
+              aria-invalid={authorityInvalid || undefined}
+              aria-describedby={authorityInvalid ? `${ids}-authority-example ${ids}-authority-issue` : `${ids}-authority-example`}
+              onChange={(event) => { setAuthorityEdit(event.target.value); setTouched((value) => ({ ...value, authority: true })); }} />
           </label>
-          {attestProblems.includes("authority") && flag("authority") && <p className="xus-note xus-note--error" id={`${ids}-authority-issue`}>{t("unions.setup.authorityProblem")}</p>}
+          <p className="xus-note" id={`${ids}-authority-example`}>{t("unions.setup.authorityPlaceholder")}</p>
+          {authorityInvalid && <p className="xus-note xus-note--error" id={`${ids}-authority-issue`}>{t("unions.setup.authorityProblem")}</p>}
           <p className="xus-meta">{t("unions.setup.consentFixed")}</p>
         </fieldset>
 
@@ -659,24 +799,34 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
           })}</ul>
         </div>}
         {failure === "auth" && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.error.auth")} <TwoStepSettingsLink plain returnTo={setupReviewReturnPath(window.location.pathname, buildContext ? window.location.search : "")}>{t("unions.setup.twoStepLink")}</TwoStepSettingsLink></p>}
-        {failure === "network" && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.error.network")}</p>}
+        {SETUP_FAILURE_COPY[failure] && <p className="xus-note xus-note--error" role="alert">{t(SETUP_FAILURE_COPY[failure])}</p>}
         {failure === "selection" && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.selectionUnavailable")}</p>}
         {failure === "placement" && <p className="xus-note xus-note--error" role="alert">{network("parentRequired")}</p>}
         {failure === "release" && <p className="xus-note xus-note--error" role="alert">{t("unions.setup.releaseChanged")}{" "}
           <BusyButton type="button" className="xus-btn" pending={busy !== null} onClick={reloadPublicRecord}>{t("unions.setup.reloadPublicRecord")}</BusyButton>
         </p>}
-        {checked && <p className="xus-note xus-note--success" role="status">{t("unions.setup.dryRunReady", { count: dryRun.count })}</p>}
+        {checked && !plan && <p className="xus-note xus-note--success" role="status">{t("unions.setup.dryRunReady", { count: dryRun.count })}</p>}
+        {plan && <ImportPlan plan={plan} headingRef={planRef} />}
+        {plan && <LinkedBoxes plan={plan} id={`${ids}-boxes`} />}
 
         <div className="xus-btnrow">
-          <BusyButton type="button" className="xus-btn" pending={busy !== null} disabled={offline || chaptersUnknown || invalid || rows.length === 0 || Boolean(buildContext && !buildPlacement.confirmed)} aria-describedby={checkReason ? `${ids}-confirm-reason` : undefined} onClick={runDryRun}>
-            {busy === "dry" ? t("unions.setup.dryRunChecking") : t("unions.setup.dryRunButton", { count })}
+          {/* The form always ends with its actions.
+              Before a row exists they stay, disabled, with the reason below,
+              instead of leaving Cancel as the only button. */}
+          {/* blocked-control: the reason is the confirm-reason line under this row, linked by aria-describedby */}
+          <BusyButton type="button" className="xus-btn" ref={checkRef} pending={busy !== null} disabled={checkReason !== null || Boolean(buildContext && !buildPlacement.confirmed)} aria-describedby={checkReason ? `${ids}-confirm-reason` : undefined} onClick={runDryRun}>
+            {busy === "dry" ? t("unions.setup.dryRunChecking") : rows.length > 0 ? t("unions.setup.dryRunButton", { count }) : t("unions.setup.dryRunButtonEmpty")}
           </BusyButton>
-          <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={confirmReason !== null || Boolean(buildContext && !buildPlacement.confirmed)} aria-describedby={confirmReason ? `${ids}-confirm-reason` : undefined} onClick={confirm}>
-            {busy === "commit" ? t("unions.setup.creating") : t("unions.setup.confirmButton", { count })}
+          {/* blocked-control: the reason is the confirm-reason line under this row, linked by aria-describedby */}
+          <BusyButton type="button" className="xus-btn xus-btn--go" pending={busy !== null} disabled={confirmReason !== null || Boolean(buildContext && !buildPlacement.confirmed)} aria-describedby={confirmReason ? `${ids}-confirm-reason` : planned?.boxes ? `${ids}-boxes` : undefined} onClick={confirm}>
+            {busy === "commit" ? t("unions.setup.creating") : planned?.moves ? t(planned.count ? "unions.setup.plan.confirm" : "unions.setup.plan.confirmMoves", planned) : rows.length > 0 && planned?.count !== 0 ? t("unions.setup.confirmButton", { count: planned?.count ?? count }) : t(planned?.links ? "unions.setup.plan.confirmLinks" : planned?.boxes ? "unions.setup.plan.confirmBoxes" : "unions.setup.confirmButtonEmpty")}
           </BusyButton>
           <button type="button" className="xus-btn" onClick={() => (dirty ? setLeaving(true) : goTo(ADMIN_PATH))}>{t("unions.setup.cancel")}</button>
         </div>
         {confirmReason && <p className="xus-meta" id={`${ids}-confirm-reason`}>{reasonText}</p>}
+        {confirmReason === "unions.setup.clockUnavailableReason" && clock?.retry && (clock.readFailed || clockAsked) && <p>
+          <BusyButton type="button" className="xus-btn" pending={!clock.readFailed} aria-describedby={`${ids}-confirm-reason`} onClick={() => { setClockAsked(true); clock.retry(); }}>{t("unions.retry")}</BusyButton>
+        </p>}
         {buildContext && !buildPlacement.confirmed && <p className="xus-note">{network("parentRequired")}</p>}
       </>}
     </section>}
@@ -693,7 +843,7 @@ function SetupReviewSession({ api, data, organization = null, demo = false, onNo
             {ROW_TYPES.map((type) => <option value={type} key={type}>{typeLabel(t, type)}</option>)}
           </select>
         </label>
-        <button type="submit" className="xus-btn xus-btn--go" disabled={!adding.name.trim()}>{t("unions.setup.addDialogConfirm")}</button>
+        <BusyButton type="submit" className="xus-btn xus-btn--go" disabled={!adding.name.trim()} disabledReason={t("unions.setup.nameNeeded")}>{t("unions.setup.addDialogConfirm")}</BusyButton>
       </form>
     </Dialog>}
 

@@ -55,7 +55,7 @@
 }
 
 .state-block__action {
-  min-height: 40px;
+  min-height: 44px;
   margin-top: 4px;
   padding: 0 16px;
   border: 1px solid var(--border);

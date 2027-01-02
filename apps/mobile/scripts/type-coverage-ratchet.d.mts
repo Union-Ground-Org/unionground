@@ -44,7 +44,8 @@ export const MINIMUM_NEW_FILE_FLOOR: number;
 export const DEFAULT_NEW_FILE_FLOOR: number;
 
 export function isMeasured(relativePath: string, roots?: readonly string[]): boolean;
-export function measure(options?: { projectRoot?: string; roots?: readonly string[] }): Measurement;
+export function measure(options?: { projectRoot?: string; roots?: readonly string[]; filesPerChecker?: number }): Measurement;
+export function measureInChild(options?: { projectRoot?: string; roots?: readonly string[] }): Measurement;
 export function loadBaseline(path?: string): Baseline;
 export function validateBaseline(baseline: unknown): string[];
 
@@ -66,6 +67,10 @@ export function aggregateBaseCommit(options?: {
   repositoryRoot?: string;
   env?: Readonly<Record<string, string | undefined>>;
 }): string | null;
+export function extractCommitPaths(commit: string, paths: readonly string[], destination: string, options?: {
+  repositoryRoot?: string;
+  env?: Readonly<Record<string, string | undefined>>;
+}): void;
 export function measureAtCommit(commit: string, options?: { repositoryRoot?: string }): Measurement | null;
 
 export interface ParsedArguments {

@@ -1,0 +1,20 @@
+export type GuideAction = { type: "action"; label: string };
+export type GuideBranch = { label: string; steps: GuideStep[] };
+export type GuideDecision = { type: "decision"; label: string; branches: [GuideBranch, GuideBranch] };
+export type GuideStep = GuideAction | GuideDecision;
+export type DecisionGuide = { version: 1; title: string; start: string; finish: string; steps: GuideStep[] };
+export type GuidePath = [number, 0 | 1][];
+type WalkNode = GuideStep | { type: "start" | "finish"; label: string };
+type Frame = { current: WalkNode | null; upcoming: WalkNode[] };
+export type GuideWalkthrough = Frame & { previous: Frame[] };
+
+export declare const DECISION_GUIDE_LIMITS: Readonly<{ label: 120; nodes: 32; depth: 4 }>;
+export function readDecisionGuide(value: unknown): DecisionGuide | null;
+export function newDecisionGuide(): DecisionGuide;
+export function newGuideDecision(firstLabel: string, secondLabel: string): GuideDecision;
+export function guideStepsAt(guide: DecisionGuide, path: GuidePath): GuideStep[];
+export function guideWithStepsAt(guide: DecisionGuide, path: GuidePath, steps: GuideStep[]): DecisionGuide;
+export function countGuideSteps(steps: GuideStep[]): number;
+export function startGuideWalkthrough(guide: DecisionGuide): GuideWalkthrough;
+export function advanceGuideWalkthrough(walk: GuideWalkthrough, branchIndex?: number): GuideWalkthrough;
+export function backGuideWalkthrough(walk: GuideWalkthrough): GuideWalkthrough;

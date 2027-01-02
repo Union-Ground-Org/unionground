@@ -3,7 +3,7 @@
 // of one draft carries that draft's operation key, which the publishers
 // deduplicate (tests/notice-publish-idempotency-db.test.js proves the server
 // half). The key belongs to the draft, not to the notice's words (#9225).
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNoticeDraft, noticeKeyReused, publishNoticeOnce } from "../src/lib/noticePublishKey.js";
 import { publishNoticeAudience, publishNoticeForAudience, loadNoticeAudiences } from "../src/lib/noticeAudience.js";
@@ -94,7 +94,7 @@ describe("a notice draft's operation key", () => {
     expect(noticeKeyReused({ code: "22023", message: "title must be between 1 and 120 characters" })).toBe(false);
   });
 
-  // #9225 round 1 r1s1: a draft kept in the form without a time limit still
+  // #9225: a draft kept in the form without a time limit still
   // retries with its first key, however long the officer waits.
   it("sends the draft's key again when Post is pressed 45 minutes after a lost reply", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -111,7 +111,7 @@ describe("a notice draft's operation key", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  // #9225 round 1 r1s2: lost reply, then a refused retry (57014, a statement
+  // #9225: lost reply, then a refused retry (57014, a statement
   // timeout while the first try still held the lock), then another press.
   it("keeps the draft's key through a refused retry after a lost reply, so the third press posts once", async () => {
     const backend = server();
@@ -164,14 +164,14 @@ describe("a notice draft's operation key", () => {
 // The real website notice desk over that server, as the app wires it.
 function desk(backend) {
   const context = { chapterId: "chapter-a", role: "admin", canPostOrganization: false };
-  const onNotice = vi.fn();
+  const notices = [];
   const api = {
     loadAudiences: () => loadNoticeAudiences(backend.client, context),
     publish: (title, body, locale, audience, operationKey) => publishNoticeForAudience(backend.client, title, body, locale, audience, context, operationKey),
     listMine: vi.fn().mockResolvedValue({ notices: [], hasMore: false }),
     listDrafts: vi.fn().mockResolvedValue([]),
   };
-  const element = (props = {}) => <LanguageProvider lang="en"><OfficerNoticeDesk api={props.api ?? api} onNotice={onNotice} /></LanguageProvider>;
+  const element = (props = {}) => <LanguageProvider lang="en"><OfficerNoticeDesk api={props.api ?? api} /></LanguageProvider>;
   const fill = async (title, body = "Polls open at noon in the union hall.") => {
     fireEvent.change(await screen.findByLabelText("Title"), { target: { value: title } });
     fireEvent.change(screen.getByLabelText("Notice"), { target: { value: body } });
@@ -180,23 +180,29 @@ function desk(backend) {
     const button = screen.getByRole("button", { name: "Post notice" });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(count));
+    await waitFor(() => expect(button.nextElementSibling).not.toBeEmptyDOMElement());
+    notices.push(button.nextElementSibling.textContent);
+    expect(notices).toHaveLength(count);
   };
-  const said = (index) => onNotice.mock.calls[index][0];
+  const said = (index) => notices[index];
   return { api, element, fill, post, said };
 }
 
 describe("the website notice desk", () => {
-  it("posts one notice when Post notice is pressed again after a lost reply", async () => {
+  it("posts one notice when Retry original is pressed on the confirmation card after a lost reply", async () => {
     const backend = server();
     const view = desk(backend);
     render(view.element());
     await view.fill("Contract vote this Thursday");
     backend.loseNextReply();
-    await view.post(1);
-    expect(view.said(0)).toBe("The notice could not be posted. Check it and try again.");
-    expect(screen.getByLabelText("Title")).toHaveValue("Contract vote this Thursday");
-    await view.post(2);
+    const button = screen.getByRole("button", { name: "Post notice" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText("Posting not confirmed")).toBeTruthy();
+    expect(screen.getByText("Contract vote this Thursday")).toBeTruthy();
+    expect(screen.queryByLabelText("Title")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry original" }));
+    expect(await screen.findByText("Notice posted. Workers see it under Announcements.")).toBeTruthy();
     expect(new Set(backend.keys()).size).toBe(1);
     expect(backend.notices).toHaveLength(1);
     expect(screen.getByLabelText("Title")).toHaveValue("");
@@ -228,15 +234,18 @@ describe("the website notice desk", () => {
     render(view.element());
     await view.fill("Abandoned draft");
     backend.loseNextReply();
-    await view.post(1);
+    const button = screen.getByRole("button", { name: "Post notice" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText("Posting not confirmed")).toBeTruthy();
     cleanup();
     render(view.element());
     await view.fill("Abandoned draft");
-    await view.post(2);
+    await view.post(1);
     const [abandoned, fresh] = backend.keys();
     expect(fresh).not.toBe(abandoned);
     expect(backend.notices).toHaveLength(2);
-    expect(view.said(1)).toBe("Notice posted. Workers see it under Announcements.");
+    expect(view.said(0)).toBe("Notice posted. Workers see it under Announcements.");
   });
 
   it("posts the same words again as a new notice once the first was confirmed", async () => {
@@ -251,36 +260,52 @@ describe("the website notice desk", () => {
     expect(backend.notices).toHaveLength(2);
   });
 
-  it("says the first version was already posted when an edit follows a lost reply, and posts the edit next", async () => {
+  // (D2 = 1A): after a lost reply the editor is replaced by a
+  // separate confirmation card, so the writer cannot edit the words on that
+  // attempt; writing a new version requires confirmed Discard first, which
+  // opens a blank notice with a new key.
+  it("replaces the editor after a lost reply so a new version requires confirmed Discard and uses a fresh key", async () => {
     const backend = server();
     const view = desk(backend);
     render(view.element());
     await view.fill("Edited draft", "Polls open at noon.");
     backend.loseNextReply();
-    await view.post(1);
-    await view.fill("Edited draft", "Polls open at one.");
-    await view.post(2);
-    expect(view.said(1)).toBe("The first version of this notice was already posted. See Your notices. Post again to send this version as a new notice.");
-    // The composer stays usable, with the edit still in it.
-    expect(screen.getByLabelText("Notice")).toHaveValue("Polls open at one.");
+    const button = screen.getByRole("button", { name: "Post notice" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText("Posting not confirmed")).toBeTruthy();
+    expect(screen.queryByLabelText("Title")).toBeNull();
+    expect(screen.queryByLabelText("Notice")).toBeNull();
     expect(backend.notices).toHaveLength(1);
-    await view.post(3);
+    fireEvent.click(screen.getByRole("button", { name: "Discard…" }));
+    const dialog = screen.getByTestId("confirm-action");
+    expect(within(dialog).getByText("If the notice was already posted, it stays posted.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard notice" }));
+    expect(screen.getByLabelText("Title")).toHaveValue("");
+    expect(screen.getByLabelText("Notice")).toHaveValue("");
+    await view.fill("Edited draft", "Polls open at one.");
+    await view.post(1);
     expect(backend.notices.map((notice) => notice.payload.p_body)).toEqual(["Polls open at noon.", "Polls open at one."]);
-    expect(view.said(2)).toBe("Notice posted. Workers see it under Announcements.");
+    expect(new Set(backend.keys()).size).toBe(2);
+    expect(view.said(0)).toBe("Notice posted. Workers see it under Announcements.");
   });
 
-  it("drops the draft's key when the signed-in person changes on the same page", async () => {
+  it("drops the draft's key and confirmation card when the signed-in person changes on the same page", async () => {
     const backend = server();
     const view = desk(backend);
     const { rerender } = render(view.element());
     await view.fill("Sign-out draft");
     backend.loseNextReply();
-    await view.post(1);
+    const button = screen.getByRole("button", { name: "Post notice" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText("Posting not confirmed")).toBeTruthy();
     // Another account signs in on the same page: the app builds a new notice api.
     backend.signInAs("officer-b");
     rerender(view.element({ api: { ...view.api } }));
+    expect(screen.queryByText("Posting not confirmed")).toBeNull();
     await view.fill("Sign-out draft");
-    await view.post(2);
+    await view.post(1);
     const [before, after] = backend.keys();
     expect(after).not.toBe(before);
     expect(backend.notices.map((notice) => notice.actor)).toEqual(["officer-a", "officer-b"]);

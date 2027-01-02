@@ -18,6 +18,7 @@ const babelPlugin = require('../../plugins/babel-brand-name.js') as {
   phoneBrandName: (env: Record<string, string | undefined>, officialAssetsPresent?: boolean) => string;
   phoneBrandInfo: (env: Record<string, string | undefined>) => Record<string, unknown>;
   applyBrandName: (text: string, name: string) => string;
+  linkScheme: (name: string) => string;
 };
 const officialDomains = JSON.parse(readFileSync(new URL('../../../../config/official-domains.json', import.meta.url), 'utf8')) as {
   webHosts: string[];
@@ -84,6 +85,26 @@ describe('phone app brand (app.config.ts)', () => {
     expect(loose(config.extra).productName).toBe('Harbor Workspace');
     expect(loose(config.ios?.infoPlist).NSMicrophoneUsageDescription).toBe('Harbor Workspace records voice notes only while you are actively recording in the shortcuts panel.');
     expect(JSON.stringify(config)).not.toContain('Union Ground');
+  });
+
+  it("takes the link scheme and the Spanish camera text from the build's own name", async () => {
+    const named: [string, string][] = [['Harbor Workspace', 'harborworkspace'], ['Ñandú & Co.', 'nanduco'], ['32 Unidos (beta)', 'app32unidos'], ['Сила', 'app'], ['Mail to', 'appmailto']];
+    for (const [name, scheme] of named) {
+      processEnv.BRAND_NAME = name;
+      const config = await loadConfig();
+      expect(config.scheme, name).toBe(scheme);
+      expect(babelPlugin.linkScheme(name), name).toBe(scheme);
+      expect(JSON.stringify(config.locales), name).toContain(`${name} usa la cámara`);
+      expect(JSON.stringify(config), name).not.toMatch(/Union Ground|"unionground"/);
+    }
+    delete processEnv.BRAND_NAME;
+    expect((await loadConfig()).scheme).toBe('unionworkspace');
+    expect(babelPlugin.linkScheme(DEVELOPMENT_BRAND_NAME)).toBe('unionworkspace');
+    processEnv.OFFICIAL_BRANDING = '1';
+    const official = await loadConfig();
+    expect(official.scheme).toBe('unionground');
+    expect(babelPlugin.linkScheme('Union Ground')).toBe('unionground');
+    expect(JSON.stringify(official.locales)).toContain('Union Ground usa la cámara');
   });
 
   it('fails a store build without its own name, or with the Union Ground name', async () => {
@@ -165,6 +186,20 @@ describe('phone build-time name substitution (plugins/babel-brand-name.js)', () 
       expect(babelPlugin.phoneBrandName(env, true), JSON.stringify(env)).toBe(expected);
     }
     expect(babelPlugin.phoneBrandName({ OFFICIAL_BRANDING: '1' }, false)).toBe(DEVELOPMENT_BRAND_NAME);
+  });
+
+  it("writes the build's own link scheme into the app's code", () => {
+    const { transformSync } = require('@babel/core') as BabelCore;
+    const build = (file: string, brandName: string) => transformSync(readFileSync(new URL(file, import.meta.url), 'utf8'), {
+      configFile: false, babelrc: false, filename: '/app/source.ts', parserOpts: { plugins: ['typescript'] },
+      plugins: [[require.resolve('../../plugins/babel-brand-name.js'), { brandName }]], comments: false,
+    })?.code ?? '';
+    for (const file of ['./appScheme.ts', './nativeDeepLinkProof.ts', '../services/nativeQuickActionRoutes.ts', './routes.ts']) {
+      expect(build(file, 'Harbor Workspace'), file).not.toMatch(/unionground:/);
+    }
+    expect(build('./appScheme.ts', 'Harbor Workspace')).toContain('harborworkspace://');
+    expect(build('../services/nativeQuickActionRoutes.ts', 'Harbor Workspace')).toContain('harborworkspace://work');
+    expect(build('./appScheme.ts', 'Union Ground')).toContain('unionground://');
   });
 
   it('rewrites text exactly as the shared helper does', () => {

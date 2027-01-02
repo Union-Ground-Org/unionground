@@ -8,6 +8,7 @@ import { sourceTransactionProblem } from "../scripts/hosted-migration-apply-runn
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { sqlStatements } from "../scripts/lib/sql-text.mjs";
 import { assertScopedMemberEquivalence } from "./helpers/scoped-member-equivalence.js";
+import { openStewardReadingLikeBefore } from "./helpers/steward-reading.js";
 
 const sql = loadMigrationSql("stewards_require_unit_with_carry_over");
 const backfill = sql.split("-- BEGIN MIGRATION-ONLY BACKFILL (retained verbatim for the rollback proof).")[1].split("-- END MIGRATION-ONLY BACKFILL.")[0];
@@ -51,15 +52,13 @@ describe("required steward unit migration contract", () => {
   it("pins all canonical function definitions and retains every replaced predecessor check", () => {
     const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", import.meta.url), "utf8"));
     const matches = [...sql.matchAll(/(CREATE (?:OR REPLACE )?FUNCTION ([a-z_.]+)\([\s\S]*?\$function\$);/g)];
-    // 7:58 PM repair: include the two remaining bounded office readers.
-    // (Nov 12): 62, since the  notice-scope helper ships with .
-    //  gate round 1: 66, with the SCIM role setter, the two role undos
-    // and the open steward invitation unit check; round 2: 67, with the unit
-    // reservation check; final: 68, with the reserved-unit chapter check;
-    // re-final: 71, with the grievance scope and both request deciders;
-    // stage 148: 72, with the organization-steward-unassigned test.
+    // The count includes the two bounded office readers, the SCIM role setter,
+    // the two role undos, the open steward invitation unit check, the unit
+    // reservation check, the reserved-unit chapter check, the grievance scope,
+    // both request deciders and the organization-steward-unassigned test. The
+    // notice-scope helper ships in a migration of its own.
     expect(matches).toHaveLength(72);
-    //  (unit_steward_notice_audiences) redefines the two read-count
+    // unit_steward_notice_audiences redefines the two read-count
     // readers after this migration; there this body is the pinned predecessor.
     const notices = loadMigrationSql("unit_steward_notice_audiences");
     //  restates the workspace and save function behind their exact
@@ -81,17 +80,61 @@ describe("required steward unit migration contract", () => {
     //  extracts invitation expiry behind its exact unit-aware predecessor.
     const systemExpiry = loadMigrationSql("invitation_expiry_system_maintenance");
     const refusalIsolation = loadMigrationSql("request_chapter_coalition_refusal_isolation");
+    const seniorityArchive = loadMigrationSql("archive_chapter_seniority_entries");
+    // #14655 rebuilds private.search_member_cases behind its exact stored definition.
+    const advisorCountsOnly = loadMigrationSql("advisor_restricted_cases_counts_only");
+    // #11243 (bid_results_open_to_members) restates the two bid readers and
+    // the bid writer behind their exact predecessor hashes.
+    const bidResults = loadMigrationSql("bid_results_open_to_members");
+    // #9493 replaces the seniority date parser behind the same exact predecessor pin.
+    const regionalFormats = migrationFiles().find((file) => file.name.endsWith("_organization_regional_formats.sql"))?.sql
+      ?? readFileSync(new URL("../supabase/pending/organization_regional_formats.sql", import.meta.url), "utf8");
+    // #10112 slice 2 (case_scope_helpers_keep_their_plans) runs four helpers of
+    // this migration from PL/pgSQL behind a guard on their exact definitions,
+    // read under search_path pg_catalog (so a member_cases argument prints as
+    // public.member_cases); its own database test replays these bodies.
+    // Slice 3 (steward_scope_helpers_keep_their_plans) does the same for two more.
+    const keptPlans = ["case_scope_helpers_keep_their_plans", "steward_scope_helpers_keep_their_plans"].map(loadMigrationSql).join("\n");
+    // #9687 unit 2 restates set_member_organization_role behind its exact body md5.
+    const chapterlessAdmin = loadMigrationSql("chapterless_org_admin_reaches_organization_functions");
+    // #9491 S3 restates the Steward coverage readers behind their exact stored bodies.
+    const groupAnchors = loadMigrationSql("steward_group_anchors_reach_chapters");
+    // LEDGER-1620 restates four role writers behind a pin list of
+    // ('signature', 'md5 of the stored definition') pairs.
+    const roleGrantProvenance = loadMigrationSql("role_grant_audit_records_change");
+    // #14648 replaces the access workspace behind the same predecessor digest.
+    const stewardDefault = loadMigrationSql("steward_reads_assigned_cases_by_default");
+    // #15743 keeps the plans of the small access rules behind a pin list of
+    // ('signature', 'md5 of the stored body') pairs.
+    const largeChapters = loadMigrationSql("large_chapters_read_and_notify_in_time");
+    // #15796 restates the role writers and the two role undos behind the same kind of pin list.
+    const roleNotices = loadMigrationSql("role_changes_and_first_steward_notices");
+    // #15854 judges a case by its own chapter behind a pin list of
+    // ('name', 'md5 of the stored body') pairs.
+    const caseChapter = loadMigrationSql("cases_follow_their_own_chapter");
+    const officerReaders = new Map([...loadMigrationSql("acting_officers")
+      .matchAll(/\('([a-z_.]+)\([^']*\)','([a-f0-9]{32})'\)/g)].map(([, name, hash]) => [name, hash]));
     for (const match of matches) {
       const canonical = match[1].replace(/^CREATE FUNCTION /, "CREATE OR REPLACE FUNCTION ") + "\n";
       const digest = createHash("md5").update(canonical).digest("hex");
-      const superseded = [notices, contacts, referralPayouts, systemExpiry, refusalIsolation].some((successor) => successor.includes(`is distinct from '${digest}' then\n    raise exception 'unreviewed predecessor: ${match[2]}'`));
+      const superseded = [notices, contacts, referralPayouts, systemExpiry, refusalIsolation, bidResults, regionalFormats, seniorityArchive].some((successor) => successor.includes(`is distinct from '${digest}' then\n    raise exception 'unreviewed predecessor: ${match[2]}'`));
       const body = match[1].slice(match[1].indexOf("$function$") + "$function$".length, -"$function$".length);
       const later = unitSettings.includes(`is distinct from '${createHash("md5").update(body).digest("hex")}' then\n    raise exception 'unreviewed ${match[2]} predecessor'`);
       const layoutExport = match[2] === "private.account_lifecycle_export_additional_domains"
         && pulseLayout.includes("pg_catalog.pg_get_functiondef('private.account_lifecycle_export_additional_domains(uuid)'::regprocedure)")
         && pulseLayout.includes(`<> '${digest}' then\n    raise exception 'unreviewed layout export predecessor'`);
+      const qualified = createHash("md5").update(canonical.replace(/\bp_case member_cases\)/u, "p_case public.member_cases)")).digest("hex");
+      const plans = [digest, qualified].some((hash) => keptPlans.includes(`is distinct from '${hash}' then\n    raise exception 'unreviewed predecessor: ${match[2]}(`));
+      const unit2 = chapterlessAdmin.includes(`is distinct from '${createHash("md5").update(body).digest("hex")}' then\n    raise exception 'unreviewed predecessor body: ${match[2]}(`);
+      const anchors = groupAnchors.includes(`is distinct from '${createHash("md5").update(body).digest("hex")}' then\n    raise exception 'unreviewed predecessor: ${match[2]}(`);
+      const provenance = [roleGrantProvenance, stewardDefault].some((successor) => successor.includes(`('${match[2]}(`) && successor.includes(`', '${digest}')`));
+      const counts14655 = advisorCountsOnly.includes(`is distinct from '${digest}' then\n    raise exception 'unreviewed predecessor: ${match[2]}(`);
       const eastern = easternDay.includes(`is distinct from '${createHash("md5").update(body).digest("hex")}' then\n    raise exception 'unreviewed predecessor: ${match[2]}'`);
-      expect(superseded || later || eastern || layoutExport || contract.functions.some((row) => row.sig.split("(")[0] === match[2] && row.bodyMd5 === digest), match[2]).toBe(true);
+      const large = largeChapters.includes(`('${match[2]}(`) && largeChapters.includes(`', '${createHash("md5").update(body).digest("hex")}')`);
+      const told = roleNotices.includes(`('${match[2]}(`) && roleNotices.includes(`)', '${createHash("md5").update(body).digest("hex")}')`);
+      const acting = officerReaders.get(match[2]) === createHash("md5").update(body).digest("hex");
+      const ownChapter = caseChapter.includes(`('${match[2]}', '${createHash("md5").update(body).digest("hex")}')`);
+      expect(superseded || ownChapter || counts14655 || later || eastern || unit2 || anchors || layoutExport || plans || provenance || acting || large || told || contract.functions.some((row) => row.sig.split("(")[0] === match[2] && row.bodyMd5 === digest), match[2]).toBe(true);
       if (match[1].startsWith("CREATE OR REPLACE")) expect(sql).toContain("unreviewed predecessor: " + match[2]);
     }
   });
@@ -115,7 +158,7 @@ describe("required steward unit migration contract", () => {
     expect(sql.indexOf("do $committee_preflight$")).toBeLessThan(sql.indexOf("-- BEGIN MIGRATION-ONLY BACKFILL"));
     expect(sql.indexOf("select private.lock_case_graph(array[]::uuid[],array[]::uuid[])")).toBeLessThan(sql.indexOf("alter table private.chapter_units"));
   });
-  //  final (P1 r7s1): ALTER TABLE refuses pending trigger events (55006),
+  // ALTER TABLE refuses pending trigger events (55006),
   // so no table DDL may follow row changes until the migration settles them.
   it("settles pending deferred checks before any table DDL that follows row changes", () => {
     let dirty = null;
@@ -229,6 +272,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     // Model a pre-migration chapter with two existing units and no default.
     await db.query("alter table public.chapters disable trigger chapter_gets_default_unit");
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'Harbor chapter',$1,$3,9985),($2,'Ridge chapter',$2,$3,9986)", [f.chapter, f.sibling, f.org]);
+    await openStewardReadingLikeBefore(db, [f.org]);
     await db.query("alter table public.chapters enable trigger chapter_gets_default_unit");
     for (const name of ["admin", "lead", "legacy", "newSteward", "defaultSteward", "a", "b", "unassigned", "siblingSteward"]) {
       const id = randomUUID(), session = randomUUID(), chapter = name === "siblingSteward" ? f.sibling : f.chapter;
@@ -348,6 +392,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     const foreignOrg = randomUUID(), foreignChapter = "oracle-foreign-" + foreignOrg;
     await db.query("insert into public.organizations(id,slug,name) values($1::uuid,$1::text,'Fictional foreign oracle')", [foreignOrg]);
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'Foreign oracle',$1,$2,9991)", [foreignChapter, foreignOrg]);
+    await openStewardReadingLikeBefore(db, [foreignOrg]);
     await organizationActor("foreign", "coordinator");
     await db.query("delete from public.organization_role_grants where user_id=$1", [f.people.foreign.id]);
     await db.query("delete from public.organization_memberships where user_id=$1", [f.people.foreign.id]);
@@ -440,6 +485,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
   it("creates a default for a new tenant chapter and refuses removing its last unit", async () => {
     await migrate(); await owner(); const chapter = "new-unit-" + randomUUID();
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'New harbor',$1,$2,9987)", [chapter, f.org]);
+    await openStewardReadingLikeBefore(db, [f.org]);
     expect((await db.query("select name,is_default from private.chapter_units where chapter_id=$1", [chapter])).rows).toEqual([{ name: "New harbor", is_default: true }]);
     await db.query("delete from private.chapter_units where chapter_id=$1", [chapter]);
     await denied("set constraints private.chapter_keeps_one_unit immediate", [], ["23514"]);
@@ -618,7 +664,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     }
   });
 
-  //  gate round 1 (P0 r3s1): a surviving organization steward grant keeps
+  // A surviving organization steward grant keeps
   // needing an assignment in each chapter it covers.
   it("refuses removing a chapter steward unit while the person's organization steward grant survives", async () => {
     await owner();
@@ -651,7 +697,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect((await db.query("select count(*)::int n from private.steward_assignment_scopes($1,null)", [f.people.legacy.id])).rows[0].n).toBe(0);
   });
 
-  //  gate round 1 (P0 r3s2/r4s1): the analytics roster follows the
+  // The analytics roster follows the
   // steward's assignments; carry-over and higher roles keep their reach.
   it("limits a narrowed organization steward's named analytics roster to their unit and keeps carry-over and coordinators whole", async () => {
     await organizationActor("orgSteward", "steward");
@@ -677,7 +723,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect(await roster("orgCoordinator")).toEqual(chapterMembers);
   });
 
-  //  gate round 1 (P2 r3s3/r4s2): organization administration never
+  // Organization administration never
   // reports "no change" while a chapter steward grant keeps the access.
   it("refuses an organization-level steward removal that would leave a chapter steward grant in place", async () => {
     await migrate(); await as("admin");
@@ -686,7 +732,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect(await one("select (public.set_member_organization_role($1,'steward',false))->>'changed' v", [f.people.a.id])).toBe("false");
   });
 
-  //  gate round 2 (P0 r5s1/r6s1): a scoped Coordinator or Advisor chapter
+  // A scoped Coordinator or Advisor chapter
   // grant is not whole-chapter roster authority.
   it("keeps a scoped chapter coordinator grant from opening the whole analytics roster to an organization steward", async () => {
     await organizationActor("orgSteward", "steward");
@@ -707,7 +753,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect(await roster()).toEqual(["a", "admin", "b", "defaultSteward", "lead", "legacy", "newSteward", "orgSteward", "unassigned"]);
   });
 
-  //  gate round 2 (P0 r6s2): the backfill never turns an existing physical
+  // The backfill never turns an existing physical
   // unit into the default, even one named after its chapter.
   it("creates a separate default unit when a physical unit already has the chapter's name", async () => {
     await owner();
@@ -726,7 +772,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect((await reads("legacy")).directory).toEqual(["a", "b", "unassigned"]);
   });
 
-  //  final (P1 r7s1): the mechanism behind the static ordering check.
+  // The mechanism behind the static ordering check.
   it("refuses ALTER TABLE while a backfilled scope row has pending checks, and allows it after the migration's flush", async () => {
     await migrate(); await owner();
     await db.query("insert into public.member_roles(user_id,role,chapter_id) values($1,'steward',$2)", [f.people.newSteward.id, f.chapter]);
@@ -738,7 +784,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     await db.query(alter);
   });
 
-  //  final (P2 r8s1): every default-unit name candidate is checked.
+  // Every default-unit name candidate is checked.
   it("finds an unused default unit name even when the chapter's earlier fallback names exist", async () => {
     await owner();
     const fallback = "Harbor chapter (all members " + createHash("md5").update(f.chapter).digest("hex").slice(0, 8) + ")";
@@ -749,7 +795,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect((await db.query("select name from private.chapter_units where chapter_id=$1 and is_default", [f.chapter])).rows).toEqual([{ name: "Harbor chapter (all members 2)" }]);
   });
 
-  //  re-final (P0 r9s1) and its sweep: carry-over and organization
+  // Carry-over and organization
   // steward grants never reach a chapter created after the backfill.
   it("keeps carry-over organization and chapter stewards out of a chapter created after the backfill", async () => {
     await organizationActor("orgSteward", "steward");
@@ -759,6 +805,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     await owner();
     const later = "unit-later-" + f.org, member = randomUUID(), laterCase = randomUUID();
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'Later chapter',$1,$2,9989)", [later, f.org]);
+    await openStewardReadingLikeBefore(db, [f.org]);
     expect((await db.query("select count(*)::int n from private.chapter_units where chapter_id=$1 and is_default", [later])).rows[0].n).toBe(1);
     await db.query("insert into auth.users(id,email) values($1,$2)", [member, member + "@example.invalid"]);
     await db.query("update public.member_profiles set chapter_id=$2,full_name='Fictional later member' where id=$1", [member, later]);
@@ -789,7 +836,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect(await one("select public.staff_can_see_user($1,'steward') v", [f.people.a.id])).toBe(true);
   });
 
-  //  stage 148: the organization steward grant is never authority by
+  // The organization steward grant is never authority by
   // itself in a chapter created after the backfill.
   const laterChapter = async () => {
     await owner();
@@ -816,7 +863,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     }
   };
 
-  // P0 r13s1: an office role (Secretary) never counts as case authority.
+  // An office role (Secretary) never counts as case authority.
   it("refuses a retained coordinator case after Coordinator access is revoked, though Secretary and the carry-over organization grant remain", async () => {
     await carryOverOrganizationSteward();
     await migrate();
@@ -841,7 +888,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect(await one("select private.organization_steward_unassigned($1,$2) v", [f.people.orgSteward.id, f.chapter])).toBe(false);
   });
 
-  // P0 r13s2: a lead cannot create the first steward assignment in a
+  // A lead cannot create the first steward assignment in a
   // chapter where the person holds only the organization grant.
   it("refuses a non-Admin lead the first steward assignment in a later chapter for an organization steward", async () => {
     await carryOverOrganizationSteward();
@@ -889,7 +936,7 @@ live("required steward units and migration-only carry-over on an owned rollback 
     expect(counts.find((row) => row.article.toLowerCase() === article.toLowerCase())?.count ?? 0).toBe(0);
   });
 
-  //  re-final (P1 r10s1): a Steward request is approved into a unit.
+  // A Steward request is approved into a unit.
   it("approves a Steward request only with a chapter unit, through the unit setter", async () => {
     await migrate(); await owner();
     const request = randomUUID();

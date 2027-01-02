@@ -142,6 +142,43 @@ each missing or changed predecessor, function overloads, and qualified/unqualifi
 resolution. The catalog fixtures never execute application bodies or contact a
 hosted database.
 
+### Writes on gated tables
+
+More than 500 tables carry a statement-level trigger (`a00_case_graph_lock` or
+`message_lifecycle_statement`) that takes the global message-lifecycle and
+case-graph locks for the whole statement. In a migration those locks are held
+until the apply commits, even when the statement changes no row. While they are
+held, every tenant's scheduled jobs wait out their lock timeout and skip a tick
+(#14781).
+
+A new migration therefore never runs a top-level `UPDATE`, `DELETE`, `MERGE` or
+`INSERT ... SELECT` on a gated table. Run the statement inside a `DO` block, and
+only when a row matches, as #15064 did:
+
+```sql
+do $$
+begin
+  if exists (select 1 from public.member_invitations invitation where invitation.initial_role = 'regional_rep') then
+    update public.member_invitations invitation set initial_role = null where invitation.initial_role = 'regional_rep';
+  end if;
+end $$;
+```
+
+`scripts/lib/migration-zero-row-gate-scan.mjs` enforces this in
+`verify-repository-conventions.mjs` for migrations above its cutoff stamp. It
+reads each statement against the gate triggers in place at that point, so a
+backfill that runs before its table's trigger is created passes. It checks only
+the shape: a `DO` block without the `if exists` guard passes the check but still
+takes the gate on an empty run, so the guard itself is what keeps the locks free. A
+backfill that really changes rows still holds the gate for its whole apply;
+keep large ones short.
+
+Create and re-create gate triggers with a top-level `CREATE TRIGGER` or
+`CREATE OR REPLACE TRIGGER`. The scanner sees a top-level `DROP TRIGGER`
+but cannot see a replacement created by dynamic SQL inside a `DO` block.
+If that was the table's only gate, the scanner will miss later unguarded
+writes even though the replacement trigger still takes the lock.
+
 ## Related
 
 - [`rls-policy-comments.md`](rls-policy-comments.md) — the rationale a new

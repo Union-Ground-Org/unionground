@@ -128,7 +128,7 @@ const fixture = vi.hoisted(() => ({
   platform: 'ios' as 'ios' | 'android',
   reveal: vi.fn<(target: unknown) => void>(),
   release: vi.fn<(target: unknown) => void>(),
-  alert: vi.fn<(title: string, message?: string, buttons?: Array<{ text: string }>) => void>(),
+  alert: vi.fn<(title: string, message?: string, buttons?: Array<{ text: string; onPress?: () => void }>) => void>(),
   announce: vi.fn<(message: string) => void>(),
   announceQueued: vi.fn<(message: string, options: { queue: boolean }) => void>(),
   app: {
@@ -144,6 +144,13 @@ const fixture = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('./TaskQuickAddSheet', () => ({ TaskQuickAdd: () => null }));
+vi.mock('../lib/readingRegions', () => ({
+  useWindowMetrics: () => ({ width: 402, height: 874, fontScale: fixture.fontScale }),
+  useReadingRegions: () => null,
+  useSideTabs: () => false,
+}));
+vi.mock('../lib/sideTabTools', () => ({ usePageWidth: (width: number) => width }));
 vi.mock('react', async (original) => ({ ...await original<Record<string, unknown>>(), ...harness.hooks }));
 vi.mock('react-native', () => ({
   Pressable: 'Pressable', View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView',
@@ -158,15 +165,21 @@ vi.mock('expo-router', () => ({
   useRouter: () => ({ push: fixture.push }), useLocalSearchParams: () => ({}),
 }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
-vi.mock('./ui', () => ({ Body: 'Body', Button: 'Button', Heading: 'Heading', Screen: 'Screen', Card: 'Card', StateMessage: 'StateMessage' }));
+vi.mock('./ui', () => ({ Body: 'Body', Button: 'Button', Heading: 'Heading', Screen: 'Screen', Card: 'Card', StateMessage: 'StateMessage', Group: 'Group', GroupRow: 'GroupRow' }));
 vi.mock('./StatusPill', () => ({ StatusPill: 'StatusPill' }));
 vi.mock('./ScreenKeyboardReveal', () => ({ useRevealAboveKeyboard: () => ({ reveal: fixture.reveal, release: fixture.release }) }));
-vi.mock('./WorkWidgets', () => ({ WorkWidgets: 'WorkWidgets' }));
+// #13570: My work's Display sheet has its own screen test (bottomSheet.screen.test.tsx).
+vi.mock('./DisplaySheet', () => ({ DisplaySheet: () => null }));
+// #13660: the Work tab's board has its own screen test (myWorkBoard.screen.test.tsx).
+vi.mock('../features/MyWorkBoard', () => ({ MyWorkBoard: 'MyWorkBoard' }));
+// #13579 area 3: the Work tab reads My work once for the list and the board
+// (Mine or Chapter); the read has its own tests (myWorkList.screen.test.tsx).
+vi.mock('../features/useMyWork', () => ({ useMyWork: () => ({ rows: [], today: '2026-12-11', weekEnd: '2026-12-13', loading: false, failedReads: [], retry: () => undefined, replaceTask: () => undefined }) }));
 vi.mock('../data/useChannels', () => ({ useChannelStore: () => ({ subscribe: vi.fn(), getVersion: () => 0, channels: () => [] }) }));
 vi.mock('../lib/chrome', () => ({ screenBottomInset: () => 0, useNativeTabContentInset: () => 0 }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => ({ appearance: 'light' }) }));
 vi.mock('../services/haptics', () => ({ haptics: { select: vi.fn(), success: vi.fn(), warning: vi.fn(), impact: vi.fn() } }));
-vi.mock('../services/supabase', () => ({ sendMemberMessage: vi.fn(), startMemberConversation: vi.fn() }));
+vi.mock('../services/supabase', () => ({ captureSessionWriter: vi.fn(), sendMemberMessage: vi.fn(), startMemberConversation: vi.fn() }));
 // The provider syncs the memory-only resume holder before its children render.
 vi.mock('../state/AppProvider', async () => {
   const { syncResumeDraftContext } = await import('../lib/resumeDraftHolder');
@@ -210,11 +223,13 @@ const audio = {
 };
 type Props = {
   children?: React.ReactNode; accessibilityLabel?: string; label?: string;
+  accessibilityRole?: string;
   onPress?: () => void; onChangeText?: (text: string) => void; onFocus?: () => void; onBlur?: () => void; onLayout?: () => void;
   accessibilityState?: { checked?: boolean; disabled?: boolean };
   disabled?: boolean;
   value?: string;
   editable?: boolean;
+  level?: number;
   ref?: { current: unknown };
 };
 type Element = React.ReactElement<Props>;
@@ -245,7 +260,7 @@ function mount() {
 }
 async function flush() {
   // Flush bounded promise chains in the real storage service; no timers/polling.
-  for (let i = 0; i < 30; i++) await Promise.resolve();
+  for (let i = 0; i < 75; i++) await Promise.resolve();
 }
 function find(label: string) {
   const element = elements(harness.state.tree).find((e) => e.props.accessibilityLabel === label || e.props.label === label);
@@ -431,7 +446,6 @@ describe('Work staff quick capture uses existing services and stored records', (
     fixture.app.authorizedRoles = ['admin']; fixture.app.organizationRoles = ['admin'];
     Object.assign(fixture.app, { staffRoleChoices: [], chosenStaffRole: null });
     harness.state.body = () => WorkScreen(); harness.render();
-    expect(elements(harness.state.tree).filter((e) => e.type === 'WorkWidgets')).toHaveLength(0);
     expect(texts(harness.state.tree)).not.toContain('Customize');
   });
 
@@ -461,6 +475,53 @@ describe('Work staff quick capture uses existing services and stored records', (
     press('Follow up'); await flush();
     expect((await loadQuickTasks(SCOPE))[0]?.done).toBe(true);
     expect(find('Follow up').props.accessibilityState?.checked).toBe(true);
+  });
+  it.each<['en' | 'es', string, string, string, string]>([
+    ['en', 'Archive task', 'Archive', 'Archived quick tasks', 'Restore Follow up'],
+    ['es', 'Archivar tarea', 'Archivar', 'Tareas rápidas archivadas', 'Restaurar Follow up'],
+  ])('archives and restores a completed quick task in %s', async (lang, action, confirm, archived, restore) => {
+    fixture.app.memberLanguage = lang;
+    await captureService.saveQuickTasks(SCOPE, [{ ...captureService.createQuickTask('Follow up'), done: true }]);
+    mount(); await flush();
+    press(action);
+    expect(fixture.alert.mock.lastCall?.[0]).toBe(action);
+    expect(fixture.alert.mock.lastCall?.[1]).toContain('Follow up');
+    expect((await loadQuickTasks(SCOPE))[0]?.done).toBe(true);
+    fixture.alert.mock.lastCall?.[2]?.find((button) => button.text === confirm)?.onPress?.();
+    await flush();
+    expect(await loadQuickTasks(SCOPE)).toEqual([]);
+    expect(() => find('Follow up')).toThrow();
+    mountedKey = null;
+    mount(); await flush();
+    press(archived);
+    press(restore);
+    await flush();
+    expect((await loadQuickTasks(SCOPE))[0]).toMatchObject({ title: 'Follow up', done: true });
+    expect(find('Follow up').props.accessibilityState?.checked).toBe(true);
+  });
+  const noteArchiveCopy: Array<['en' | 'es', string, string, string, string]> = [
+    ['en', 'Archive note', 'Archive', 'Archived quick notes', 'Restore note'],
+    ['es', 'Archivar nota', 'Archivar', 'Notas rápidas archivadas', 'Restaurar nota'],
+  ];
+  it.each(noteArchiveCopy)('archives and restores a saved note in %s', async (lang, action, confirm, archived, restore) => {
+    fixture.app.memberLanguage = lang;
+    const saved = await captureService.addQuickNote(SCOPE, { body: 'Note to keep', voiceUri: 'file:///saved.m4a', voiceDurationMs: 900 });
+    mount(); await flush();
+    press(action);
+    expect(fixture.alert.mock.lastCall?.[0]).toBe(action);
+    expect(fixture.alert.mock.lastCall?.[1]).toContain(archived);
+    expect(await loadQuickNotes(SCOPE)).toEqual(saved);
+    fixture.alert.mock.lastCall?.[2]?.find((button) => button.text === confirm)?.onPress?.();
+    await flush();
+    expect(texts(harness.state.tree)).not.toContain('Note to keep');
+    mountedKey = null;
+    mount(); await flush();
+    press(archived);
+    expect(texts(harness.state.tree)).toContain('Note to keep');
+    press(restore);
+    await flush();
+    expect(await loadQuickNotes(SCOPE)).toEqual(saved);
+    expect(fixture.deleted).toEqual([]);
   });
   it('records, saves and plays a voice note using the moved controls', async () => {
     mount(); await flush(); press('Record a voice note'); await flush();
@@ -677,6 +738,18 @@ describe('Work staff quick capture uses existing services and stored records', (
     expect((await loadQuickTasks(SCOPE)).map((task) => task.title)).toEqual(['Follow up']);
     expect(disabledDuringSave).toBe(true);
   });
+  it('clears the retained task draft when a save finishes after leaving Quick Capture', async () => {
+    mount(); await flush(); type('New task title', 'Follow up');
+    let finishWrite!: () => void;
+    fixture.writeDelay = () => new Promise((resolve) => { finishWrite = resolve; });
+    press('Create task'); await flush();
+    fixture.focused = false; mount(); await flush();
+    fixture.writeDelay = null; finishWrite(); await flush();
+    fixture.focused = true; mount(); await flush();
+
+    expect(find('New task title').props.value).toBe('');
+    expect((await loadQuickTasks(SCOPE)).map((task) => task.title)).toEqual(['Follow up']);
+  });
   it.each(['Record a voice note', 'Discard voice memo'])('retains a saving attachment when %s receives a stale press', async (action) => {
     mount(); await flush(); press('Record a voice note'); await flush(); press('Stop recording'); await flush();
     const stalePress = find(action).props.onPress!;
@@ -704,10 +777,14 @@ describe('Work staff quick capture uses existing services and stored records', (
     expect(fixture.push).toHaveBeenCalledWith('/campaign');
   });
   it('retries a transient storage failure without remounting Work', async () => {
+    const message = 'Quick capture couldn’t load your notes and tasks on this device.';
     live(); seedOld('authenticated.user-a.chapter-a'); fixture.failStorageRead = true;
     mount(); await flush();
-    expect(texts(harness.state.tree)).toContain('Quick capture is unavailable for this campaign.');
+    expect(texts(harness.state.tree)).toContain(message);
+    expect(elements(harness.state.tree).some((element) => element.props.accessibilityRole === 'alert' && texts(element).includes(message))).toBe(true);
+    expect(await announced()).toEqual([message]);
     fixture.failStorageRead = false; press('Try quick capture again'); await flush();
+    expect(texts(harness.state.tree)).not.toContain(message);
     expect(texts(harness.state.tree)).toContain('Before the move');
     expect(find('Quick note')).toBeTruthy();
   });
@@ -727,7 +804,7 @@ describe('Work staff quick capture uses existing services and stored records', (
     expect(fixture.store.get('org.unionground.app.quickcapture.v1.authenticated.user-a.none.organization')).toBe('org-a');
     fixture.app.organizationID = 'org-b'; mount(); await flush();
     expect(texts(harness.state.tree)).not.toContain('Before the move');
-    expect(texts(harness.state.tree)).toContain('Quick capture is unavailable for this campaign.');
+    expect(texts(harness.state.tree)).toContain('Quick capture couldn’t load your notes and tasks on this device.');
     expect(elements(harness.state.tree).some((e) => e.props.accessibilityLabel === 'Quick note')).toBe(false);
   });
   it.each<'account' | 'chapter'>(['account', 'chapter'])('never reads the previous %s captures after switching', async (change) => {
@@ -819,14 +896,14 @@ function seedFull(scope: string) {
 }
 
 describe('quick capture at its limits keeps every saved item (#9536)', () => {
-  const TASKS_FULL = 'Quick capture holds 20 tasks. Delete one, then add this.';
-  const NOTES_FULL = 'Quick capture holds 12 notes, voice notes included. Delete one, then save this.';
+  const TASKS_FULL = 'Archive an active task before adding or restoring another.';
+  const NOTES_FULL = 'Archive an active note before adding or restoring another.';
 
   it('states both limits beside the lists before they are reached', async () => {
     mount(); await flush();
     const shown = texts(harness.state.tree);
-    expect(shown).toContain('Holds up to 12 notes, voice notes included.');
-    expect(shown).toContain('Holds up to 20 tasks.');
+    expect(shown).toContain('Holds up to 12 active notes, including voice notes.');
+    expect(shown).toContain('Holds up to 20 active tasks.');
   });
 
   it('saves 20 tasks and 12 notes, refuses one more of each, and keeps every earlier item', async () => {
@@ -863,13 +940,15 @@ describe('quick capture at its limits keeps every saved item (#9536)', () => {
     expect(fixture.deleted).toEqual([]);
     expect(texts(harness.state.tree)).toEqual(expect.arrayContaining(notesBefore.map((note) => note.body)));
 
-    // Deleting one makes room, and the held note then saves with its take.
-    press('Delete note'); await flush();
+    // Archiving one makes room, and the held note then saves with its take.
+    press('Archive note');
+    fixture.alert.mock.calls.at(-1)?.[2]?.find((button) => button.text === 'Archive')?.onPress?.();
+    await flush();
     press('Save note'); await flush();
     const after = await loadQuickNotes(SCOPE);
     expect(after).toHaveLength(12);
     expect(after[0]).toMatchObject({ body: 'Note 12', voiceUri: 'file:///new-voice.m4a' });
-    expect(fixture.alert).toHaveBeenCalledTimes(2);
+    expect(fixture.alert).toHaveBeenCalledTimes(3);
   });
 
   it('lets a refused take still be discarded, so its file is not left behind', async () => {
@@ -901,8 +980,8 @@ describe.each(PLATFORMS)('quick capture in the saved worker language on %s', (pl
     fixture.platform = platform; fixture.app.memberLanguage = 'es';
     mount(); await flush();
     const shown = visible();
-    for (const text of ['Captura rápida', 'DESTINOS FIJADOS', 'NOTA RÁPIDA', 'TAREA RÁPIDA', 'Nota rápida', 'Anote algo', 'Grabar una nota de voz',
-      'Guardar nota', 'Título de la nueva tarea', 'Añada una tarea', 'Crear tarea']) expect(shown, text).toContain(text);
+    for (const text of ['Captura rápida', 'DESTINOS FIJADOS', 'NOTA RÁPIDA', 'TAREA RÁPIDA', 'Nota rápida', 'Anota algo', 'Grabar una nota de voz',
+      'Guardar nota', 'Título de la nueva tarea', 'Añade una tarea', 'Crear tarea']) expect(shown, text).toContain(text);
     for (const text of ['Quick capture', 'Save note', 'Quick note', 'Create task', 'Capture a note', 'Add a task', 'PINNED DESTINATIONS']) expect(shown, text).not.toContain(text);
     const pinned = elements(harness.state.tree).filter((e) => e.type === 'Button' && e.props.label !== 'Guardar nota').map((e) => e.props.label);
     expect(pinned.length).toBeGreaterThan(0);
@@ -910,28 +989,45 @@ describe.each(PLATFORMS)('quick capture in the saved worker language on %s', (pl
     for (const label of pinned) expect(Object.values(nativeUiSpanish), label).toContain(label);
   });
 
+  // Tooling ledger 1120: the card speaks to the member as tú, like most of the
+  // phone's Spanish, so no line beside another switches to usted.
+  it('uses one informal register on the card and in the campaign prompts', async () => {
+    const { nativeUiSpanish } = await import('../lib/nativeUiCopy');
+    const card = ['Add a task', 'Capture a note', 'Recording could not start. Try again.', 'The recording could not be saved. Try again.',
+      'Select a campaign to use quick capture.', 'Voice notes need the newest app build. Type the note instead.', 'Write or record something before saving.',
+      'Microphone access is off for Union Ground. Allow it in Settings to record.', 'Choose a campaign to see its health summary.',
+      'Choose a campaign to see its issue reviews.', 'Select a campaign before loading issue work.', 'The change could not be saved securely. Try again.'];
+    for (const key of card) {
+      const spanish = (nativeUiSpanish as Record<string, string>)[key];
+      expect(spanish, key).toBeTruthy();
+      expect(spanish, key).not.toMatch(/\b(?:Añada|Anote|Vuelva|Seleccione|Escriba|grabe|Permítalo)\b/u);
+    }
+  });
+
   it('gives Spanish validation and result notices and keeps typed text as entered', async () => {
     fixture.platform = platform; fixture.app.memberLanguage = 'es';
     mount(); await flush();
     find('Guardar nota').props.onPress!(); await flush();
-    expect(visible()).toContain('Escriba o grabe algo antes de guardar.');
+    expect(visible()).toContain('Escribe o graba algo antes de guardar.');
     fixture.permission.mockResolvedValueOnce({ granted: false });
     press('Grabar una nota de voz'); await flush();
-    expect(visible()).toContain('El acceso al micrófono está desactivado para Union Ground. Permítalo en Ajustes para grabar.');
+    expect(visible()).toContain('El acceso al micrófono está desactivado para Union Ground. Permítelo en Ajustes para grabar.');
     type('Título de la nueva tarea', 'Call the employer'); press('Crear tarea'); await flush();
     expect(elements(harness.state.tree).some((e) => e.props.accessibilityLabel === 'Call the employer')).toBe(true);
-    expect(visible()).toContain('Eliminar tarea');
+    expect(visible()).toContain('Archivar tarea');
     fixture.writeDelay = () => Promise.reject(new Error('Keychain unavailable'));
     type('Nota rápida', 'Nota del turno'); press('Guardar nota'); await flush();
-    expect(visible()).toContain('No se pudo guardar su nota de forma segura. Sigue en el editor para que pueda volver a intentarlo.');
+    expect(visible()).toContain('No se pudo guardar tu nota de forma segura. Sigue en el editor para que puedas volver a intentarlo.');
     expect(find('Nota rápida').props.value).toBe('Nota del turno');
   });
 
   it('offers the Spanish retry when quick capture cannot load', async () => {
+    const message = 'No se pudieron cargar tus notas y tareas de captura rápida en este dispositivo.';
     live(); seedOld('authenticated.user-a.chapter-a');
     fixture.platform = platform; fixture.app.memberLanguage = 'es'; fixture.failStorageRead = true;
     mount(); await flush();
-    expect(visible()).toContain('La captura rápida no está disponible para esta campaña.');
+    expect(visible()).toContain(message);
+    expect(await announced()).toEqual([message]);
     fixture.failStorageRead = false; press('Reintentar la captura rápida'); await flush();
     // The retry behaves as before, and the member's own note keeps its words.
     expect(texts(harness.state.tree)).toContain('Before the move');
@@ -942,10 +1038,10 @@ describe.each(PLATFORMS)('quick capture in the saved worker language on %s', (pl
     seedFull(SCOPE);
     fixture.platform = platform; fixture.app.memberLanguage = 'es';
     mount(); await flush();
-    expect(visible()).toContain('Admite hasta 12 notas, incluidas las notas de voz.');
-    expect(visible()).toContain('Admite hasta 20 tareas.');
+    expect(visible()).toContain('Admite hasta 12 notas activas, incluidas las de voz.');
+    expect(visible()).toContain('Admite hasta 20 tareas activas.');
     type('Título de la nueva tarea', 'Llamar al empleador'); press('Crear tarea'); await flush();
-    const tasksFull = 'La captura rápida admite 20 tareas. Elimine una y luego añada esta.';
+    const tasksFull = 'Archiva una tarea activa antes de añadir o restaurar otra.';
     expect(fixture.alert).toHaveBeenCalledWith('La captura rápida está llena', tasksFull, [{ text: 'Aceptar' }]);
     expect(await announced()).toEqual([tasksFull]);
     if (platform === 'ios') expect(fixture.announceQueued).toHaveBeenCalledWith(tasksFull, { queue: true });
@@ -953,7 +1049,7 @@ describe.each(PLATFORMS)('quick capture in the saved worker language on %s', (pl
     expect(find('Título de la nueva tarea').props.value).toBe('Llamar al empleador');
     type('Nota rápida', 'Nota del turno'); press('Guardar nota'); await flush();
     expect(fixture.alert).toHaveBeenLastCalledWith('La captura rápida está llena',
-      'La captura rápida admite 12 notas, incluidas las notas de voz. Elimine una y luego guarde esta.', [{ text: 'Aceptar' }]);
+      'Archiva una nota activa antes de añadir o restaurar otra.', [{ text: 'Aceptar' }]);
     expect(find('Nota rápida').props.value).toBe('Nota del turno');
     expect(await loadQuickTasks(SCOPE)).toHaveLength(20);
     expect(await loadQuickNotes(SCOPE)).toHaveLength(12);
@@ -975,16 +1071,64 @@ describe.each(PLATFORMS)('live Work staff desks in the saved worker language on 
     fixture.app.authorizedRoles = [role]; fixture.app.chapterRoles = [role]; fixture.app.organizationRoles = [role];
     Object.assign(fixture.app, { staffRoleChoices: [], chosenStaffRole: null });
     harness.state.body = () => WorkScreen(); harness.render();
-    expect(texts(harness.state.tree)).toContain('Sus áreas de trabajo');
+    expect(texts(harness.state.tree)).toContain('Tus áreas de trabajo');
     const desks = elements(harness.state.tree).filter((e) => e.type === 'Pressable' && e.props.accessibilityLabel?.startsWith('Abrir '));
     expect(desks.length).toBeGreaterThan(0);
     for (const desk of desks) {
-      const render: unknown = desk.props.children;
-      if (typeof render !== 'function') throw new Error('Each desk row renders from its pressed state');
-      const card: React.ReactNode = render({ pressed: false });
-      const words = texts(card);
+      // #12813: a desk is a list row whose arrow is drawn, not spoken.
+      const children: unknown = desk.props.children;
+      const card = (typeof children === 'function' ? (children as (state: { pressed: boolean }) => React.ReactNode)({ pressed: false }) : children) as React.ReactNode;
+      const words = texts(card).filter((text) => text !== '›');
       expect(words).toHaveLength(2);
-      for (const text of words) expect(spanish.has(text) || text === 'Trabajo del personal de su campaña.', `${role}: ${text}`).toBe(true);
+      for (const text of words) expect(spanish.has(text) || text === 'Trabajo del personal de tu campaña.', `${role}: ${text}`).toBe(true);
     }
+  });
+});
+
+// #12824 (ios-steward-581, ios-coordinator-209, ios-admin-458, ios-vp-048,
+// android-coordinator-024, android-advisor-017, android-admin-079,
+// android-steward-207): the Work follow-up card told every staff hat to use
+// "your private steward conversation".
+describe('Work follow-up card by the hat worn', () => {
+  it.each<{ roles: string[]; language: 'en' | 'es' }>([
+    { roles: [], language: 'en' }, { roles: [], language: 'es' },
+    { roles: ['steward'], language: 'en' }, { roles: ['coordinator'], language: 'es' },
+    { roles: ['advisor'], language: 'en' }, { roles: ['admin'], language: 'es' }, { roles: ['vp'], language: 'en' },
+  ])('words the card for roles $roles in $language', async ({ roles, language }) => {
+    const { nativeUiText } = await import('../lib/nativeUiCopy');
+    const t = nativeUiText(language);
+    fixture.app.memberLanguage = language;
+    fixture.app.authorizedRoles = roles; fixture.app.chapterRoles = roles; fixture.app.organizationRoles = [];
+    Object.assign(fixture.app, { staffRoleChoices: [], chosenStaffRole: null });
+    harness.state.body = () => WorkScreen(); harness.render();
+    const words = texts(harness.state.tree);
+    const member = t('Use your private committee conversation without changing an issue record.');
+    const staff = t('Ask about your own issues in Messages. A message does not change an issue record.');
+    expect(words).toContain(roles.length ? staff : member);
+    expect(words).not.toContain(roles.length ? member : staff);
+    expect(words.includes(t('Your desks'))).toBe(roles.length > 0);
+  });
+});
+
+// #14829 area 3: the People desk (the organizing lists) is a People desk, so
+// the Grievance coordinator's Work lists it under People, not Organization.
+describe('Work desk headings for the campaign lead', () => {
+  it('lists the People desk under People and the issue tools first under Issues', async () => {
+    fixture.app.memberLanguage = 'en';
+    fixture.app.authorizedRoles = ['coordinator']; fixture.app.chapterRoles = ['coordinator']; fixture.app.organizationRoles = [];
+    Object.assign(fixture.app, { staffRoleChoices: [], chosenStaffRole: null });
+    harness.state.body = () => WorkScreen(); harness.render();
+    const more = elements(harness.state.tree).find((e) => typeof e.props.label === 'string' && e.props.label.startsWith('All desks'));
+    if (more) { more.props.onPress!(); harness.render(); }
+    // A desk group is the element whose own children are its level-3 heading and its rows.
+    const own = (e: Element) => React.Children.toArray(e.props.children).filter(React.isValidElement) as Element[];
+    const under = (heading: string) => elements(harness.state.tree)
+      .filter((group) => own(group).some((child) => child.props.level === 3 && texts(child)[0] === heading))
+      .flatMap((group) => elements(group.props.children).map((child) => child.props.accessibilityLabel).filter(Boolean));
+    expect(under('People')).toContain('Open People');
+    // #14909: the case tools have their own Cases heading.
+    expect(under('Issues')).toContain('Open Active issues');
+    expect(under('People')).not.toContain('Open Active issues');
+    expect(under('Organization')).not.toContain('Open People');
   });
 });

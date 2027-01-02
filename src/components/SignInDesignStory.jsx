@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { usePrefersReducedMotion } from "../lib/usePrefersReducedMotion.js";
 import { ICONS } from "./orbit/UnionOrbit.jsx";
 import { BrandMark } from "./BrandMark.jsx";
 import "./signInDesigns.css";
@@ -15,18 +16,12 @@ import "./signInDesigns.css";
 //
 // The small orbit is the packages' two rings of three tiles around the mark.
 // Its tiles are Union Ground's own capability icons from the theme's
-// icons.json, through the shared orbit engine, never a union's logo (owner
-// answers of November 13, 2026, choice 5). The package's "hand" and "heart"
+// icons.json, through the shared orbit engine, never a union's logo. The package's "hand" and "heart"
 // line icons have no theme icon, so the inner ring carries messages, chapters
 // and cases. The orbit is decoration (aria-hidden); the words beside it are
 // read. It stops under reduced motion and when paused (WCAG 2.2.2).
 const OUTER = ["calendar", "vote", "rights"];
 const INNER = ["messages", "chapters", "cases"];
-const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
-
-function reducedMotion() {
-  return typeof window.matchMedia === "function" && window.matchMedia(REDUCED_MOTION).matches;
-}
 
 function Tile({ name }) {
   return (
@@ -36,32 +31,24 @@ function Tile({ name }) {
   );
 }
 
-// The pause choice can be held by the caller (gate final on #9067, r3s1): the
+// The pause choice can be held by the caller (#9067): the
 // sign-in page keeps it above the story side, which unmounts below 900 CSS px,
 // so a visitor who paused, narrowed the window and widened it again finds the
 // orbit still paused. Without those props the story keeps the choice itself.
 // `onDark`: the story sits on pine (design 2 in the pine look, a review note).
 export default function SignInDesignStory({ design, onDark = false, paused: heldPaused, onPausedChange }) {
   const { t } = useLang();
-  const [still, setStill] = useState(reducedMotion);
+  // The visitor may change the motion
+  // setting while the page is open; the orbit and its control follow it.
+  const still = usePrefersReducedMotion();
   const [ownPaused, setOwnPaused] = useState(false);
   const held = typeof onPausedChange === "function";
   const paused = held ? Boolean(heldPaused) : ownPaused;
   const setPaused = held ? onPausedChange : setOwnPaused;
   useEffect(() => {
-    // Gate round 1 on #9067 (r1s1, r2s1): the visitor may change the motion
-    // setting while the page is open; the orbit and its control follow it.
-    if (typeof window.matchMedia !== "function") return undefined;
-    const query = window.matchMedia(REDUCED_MOTION);
-    const follow = () => setStill(query.matches);
-    follow();
-    query.addEventListener?.("change", follow);
-    return () => query.removeEventListener?.("change", follow);
-  }, []);
-  useEffect(() => {
     if (typeof document === "undefined") return undefined;
-    // A hidden tab stops the rings, as the design 1 orbit does. Gate round 1
-    // on #9067 (r1s2): a story that mounts in a tab already hidden starts
+    // A hidden tab stops the rings, as the design 1 orbit does. #9067:
+    // a story that mounts in a tab already hidden starts
     // stopped, so the state is applied once when the listener is set up.
     const pauseWhenHidden = () => document.documentElement.toggleAttribute("data-sgauth-tab-hidden", document.hidden);
     pauseWhenHidden();

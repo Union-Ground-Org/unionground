@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// UB-UG-NATIVE-PULSE-AND-ANALYTICS-VERIFICATION-COPY-20261106 (#7247):
+// BUG-UG-NATIVE-PULSE-AND-ANALYTICS-VERIFICATION-COPY-20261106 (#7247):
 // the iOS demo signs in as fictional SAMPLE accounts, so a first-time viewer
 // reads these loading, empty, error and analytics lines. They keep their
 // meaning (a failed read is never shown as zero; small groups stay withheld)
@@ -26,7 +26,7 @@ const retired: Record<string, readonly string[]> = {
   '../components/AccountUnavailable.tsx': ['Your secure session is still active'],
   '../features/MemberPulseScreen.tsx': ['Your next action could not be verified'],
   '../features/mi1/AnalyticsCoreScreen.tsx': [
-    'No authorized worker signals', 'Protected comparison', 'Protected grievance cells', 'Protected solidarity cells',
+    'No authorized worker signals', 'Protected comparison', 'Protected issue cells', 'Protected solidarity cells',
     'Protected engagement cohort', 'protected worker workspace', 'protected chart workspace', "'Protected cohort'",
     "'Protected'", 'authorized records exist', 'protected layouts', 'authorized staff save', 'see protected totals',
     'grouped and protected', 'current protected totals', 'Current protected analytics',

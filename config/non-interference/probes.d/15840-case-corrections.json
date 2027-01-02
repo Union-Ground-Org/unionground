@@ -1,0 +1,28 @@
+{
+  "note": "#15840: an earlier case deadline and taking back a case's last move. Each probe runs on the variant's member case, on which filesAndInvitationFor seeds one ordinary move into its present step with nothing done since; another world's case or move must be refused as a missing one is.",
+  "functions": {
+    "casework_get_last_move(p_case_id uuid)": {
+      "reason": "Reads the variant case's seeded last move.",
+      "arguments": {
+        "p_case_id": "@member_cases"
+      }
+    },
+    "casework_take_back_step(p_case_id uuid, p_transition_id uuid, p_reason text)": {
+      "reason": "Generic arguments name no move. The probe takes back the seeded move of the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_transition_id": "@casework_step_transitions",
+        "p_reason": "Fictional mistaken move"
+      }
+    },
+    "coordinator_move_case_deadline_earlier(p_case_id uuid, p_expected_deadline date, p_deadline date, p_reason text, p_status text, p_articles text)": {
+      "reason": "Generic arguments name no date, so every call was refused for a field before the case's own date was read. The probe moves the variant case's deadline from the date it has to one long before it.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_expected_deadline": "@member_cases__deadline",
+        "p_deadline": "$now-400d",
+        "p_reason": "Fictional typing mistake"
+      }
+    }
+  }
+}

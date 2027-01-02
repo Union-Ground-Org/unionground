@@ -67,8 +67,8 @@ const CHAPTER = "deadline-reminder-proof";
 const REFERENCE = "DEADLINE-REMINDER-PROOF";
 const LABEL = "Step 2 response from the director";
 const COPY = {
-  en: { title: "A case deadline reminder is due", body: "Open Casework to review the deadline on your case list." },
-  es: { title: "Tienes un recordatorio de plazo de caso", body: "Abre Casos para revisar el plazo en tu lista de casos." },
+  en: { title: "An issue deadline reminder is due", body: "Open Issue work to review the deadline on your issue list." },
+  es: { title: "Tienes un recordatorio sobre el plazo de un asunto", body: "Abre Seguimiento de asuntos para revisar el plazo en tu lista de asuntos." },
 };
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
 
@@ -164,7 +164,7 @@ live("casework deadline reminders and missed marking on a disposable database", 
       [ID.case, ID.member, REFERENCE, ID.steward, ID.coordinator],
     );
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 
@@ -299,7 +299,10 @@ live("casework deadline reminders and missed marking on a disposable database", 
     );
     expect(expected.missed).toBeGreaterThan(0);
     const tile = await as(ID.steward, "select kind, deadline_count::int as n from public.casework_dashboard_overdue_deadlines()");
-    expect(tile).toEqual([{ kind: "response", n: expected.n }]);
+    // One deadline per active case, the one private.case_next_deadline
+    // selects (#10235): the case's earliest open response deadline.
+    expect(expected.n).toBeGreaterThan(0);
+    expect(tile).toEqual([{ kind: "response", n: 1 }]);
     const [{ value: queue }] = await as(ID.steward, "select public.get_case_queue_next_actions('steward', 50) as value");
     const risk = (queue.items ?? []).filter((item) => item.kind === "deadline_risk" && item.caseId === ID.case);
     expect(risk).toHaveLength(1);
@@ -337,5 +340,178 @@ live("casework deadline reminders and missed marking on a disposable database", 
     await as(ID.steward, "select public.casework_set_deadline_status($1, 'active')", [id]);
     await sweep();
     expect((await deadline(id)).status).toBe("missed");
+  });
+
+  const requestExtension = async (id, interval, key = null) => (await as(
+    ID.member,
+    `select extension.id, extension.status, extension.requested_due_at
+       from public.casework_request_deadline_extension($1, now() + $2::interval, 'Waiting on the requested records', coalesce($3::uuid, gen_random_uuid())) extension`,
+    [id, interval, key],
+  ))[0];
+  const approveExtension = (id) => as(ID.coordinator,
+    "select extension.id, extension.status from public.casework_decide_deadline_extension($1, 'approved') extension", [id]);
+  const deadlineState = async (id) => (await db.query(
+    "select status, due_at from public.casework_deadlines where id = $1", [id],
+  )).rows[0];
+  const extensionState = async (id) => (await db.query(
+    "select status, decided_by from public.casework_deadline_extensions where id = $1", [id],
+  )).rows[0];
+  const extensionAuditCount = async (id, eventType) => (await db.query(
+    "select count(*)::int n from public.casework_audit_events where entity_id = $1 and event_type = $2", [id, eventType],
+  )).rows[0].n;
+
+  it.each(["30 days", "31 days"])("refuses an approval when the deadline already moved to %s", async (currentDue) => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const extension = await requestExtension(deadlineId, "30 days");
+    // A pending request from before this repair can have a stale date.
+    await db.query("update public.casework_deadlines set due_at = now() + $2::interval, status = 'extended' where id = $1", [deadlineId, currentDue]);
+    const before = await deadlineState(deadlineId);
+    await expect(approveExtension(extension.id)).rejects.toMatchObject({ code: "22023" });
+    expect(await deadlineState(deadlineId)).toEqual(before);
+    expect(await extensionState(extension.id)).toEqual({ status: "requested", decided_by: null });
+  });
+
+  it("approves one later date and closes the other pending requests on that deadline", async () => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const otherDeadline = await insertDeadline({ due: "20 days" });
+    const earlier = await requestExtension(deadlineId, "30 days");
+    const chosen = await requestExtension(deadlineId, "40 days");
+    const later = await requestExtension(deadlineId, "50 days");
+    const unrelated = await requestExtension(otherDeadline, "30 days");
+    const expected = { status: "extended", due_at: chosen.requested_due_at };
+
+    expect(await approveExtension(chosen.id)).toEqual([{ id: chosen.id, status: "approved" }]);
+    expect(await deadlineState(deadlineId)).toEqual(expected);
+    for (const sibling of [earlier, later]) {
+      expect(await extensionState(sibling.id)).toEqual({ status: "denied", decided_by: ID.coordinator });
+    }
+    expect(await extensionState(unrelated.id)).toEqual({ status: "requested", decided_by: null });
+    expect(await approveExtension(earlier.id)).toEqual([{ id: earlier.id, status: "denied" }]);
+    expect(await approveExtension(later.id)).toEqual([{ id: later.id, status: "denied" }]);
+    expect(await approveExtension(chosen.id)).toEqual([{ id: chosen.id, status: "approved" }]);
+    expect(await deadlineState(deadlineId)).toEqual(expected);
+  });
+
+  const reminderOf = async (id) => (await db.query(
+    `select (extract(epoch from due_at - reminder_at) / 3600)::int as hours_ahead, reminder_disposition as disposition, reminder_sent_at is not null as sent,
+       reminder_at > now() as ahead from public.casework_deadlines where id = $1`, [id])).rows[0];
+  const extendTo = async (id, interval) => {
+    const asked = await requestExtension(id, interval);
+    expect((await approveExtension(asked.id))[0].status).toBe("approved");
+    return asked;
+  };
+
+  it("reminds once more for the date of an approved extension after the old date was reminded, and only once (#15633)", async () => {
+    const id = await insertDeadline({ due: "71 hours", reminder: "-1 hour" });
+    const before = (await notices(ID.steward)).length;
+    expect(await sweep()).toBeGreaterThan(0);
+    expect((await notices(ID.steward)).length).toBe(before + 1);
+    await extendTo(id, "20 days");
+    expect(await reminderOf(id)).toEqual({ hours_ahead: 72, disposition: null, sent: false, ahead: true });
+    expect(await sweep()).toBe(0);
+    await db.query("update public.casework_deadlines set reminder_at = now() - interval '1 minute' where id = $1", [id]);
+    expect(await sweep()).toBeGreaterThan(0);
+    expect((await notices(ID.steward)).length).toBe(before + 2);
+    expect((await deadline(id)).disposition).toBe("sent");
+    expect(await sweep()).toBe(0);
+    expect((await notices(ID.steward)).length).toBe(before + 2);
+  });
+
+  it("moves a reminder that was not sent yet to the new date, and keeps none where staff set none (#15633)", async () => {
+    const waiting = await insertDeadline({ due: "10 days", reminder: "5 days" });
+    await extendTo(waiting, "30 days");
+    expect(await reminderOf(waiting)).toEqual({ hours_ahead: 120, disposition: null, sent: false, ahead: true });
+    const without = await insertDeadline({ due: "10 days" });
+    await extendTo(without, "30 days");
+    expect(await reminderOf(without)).toEqual({ hours_ahead: null, disposition: null, sent: false, ahead: null });
+    // The time ahead that staff chose has passed for the new date as well: the day before it.
+    const long = await insertDeadline({ due: "1 day", reminder: "-10 days" });
+    await extendTo(long, "3 days");
+    expect(await reminderOf(long)).toEqual({ hours_ahead: 24, disposition: null, sent: false, ahead: true });
+    expect(await sweep()).toBe(0);
+  });
+
+  it("leaves the reminder alone when an extension is denied, and sends none once the extended deadline is settled (#15633)", async () => {
+    const denied = await insertDeadline({ due: "10 days", reminder: "5 days" });
+    const asked = await requestExtension(denied, "30 days");
+    await as(ID.coordinator, "select public.casework_decide_deadline_extension($1, 'denied')", [asked.id]);
+    expect(await reminderOf(denied)).toEqual({ hours_ahead: 120, disposition: null, sent: false, ahead: true });
+    for (const settled of ["met", "waived"]) {
+      const id = await insertDeadline({ due: "10 days", reminder: "5 days" });
+      await extendTo(id, "30 days");
+      await as(ID.steward, "select public.casework_set_deadline_status($1, $2)", [id, settled]);
+      await db.query("update public.casework_deadlines set reminder_at = now() - interval '1 minute' where id = $1", [id]);
+      const told = (await notices(ID.steward)).length;
+      expect(await sweep()).toBe(0);
+      expect((await notices(ID.steward)).length).toBe(told);
+    }
+  });
+
+  it("returns the denied receipt without another write when staff approve a closed sibling", async () => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const first = await requestExtension(deadlineId, "30 days");
+    const second = await requestExtension(deadlineId, "40 days");
+    await approveExtension(second.id);
+    const deadlineBefore = await deadlineState(deadlineId);
+    const readExtension = async () => (await db.query(
+      "select * from public.casework_deadline_extensions where id = $1", [first.id],
+    )).rows[0];
+    const denied = await readExtension();
+    const decisions = await extensionAuditCount(first.id, "deadline_decided");
+    expect(denied.status).toBe("denied");
+    expect(await approveExtension(first.id)).toEqual([{ id: first.id, status: "denied" }]);
+    expect(await deadlineState(deadlineId)).toEqual(deadlineBefore);
+    expect(await readExtension()).toEqual(denied);
+    expect(await extensionAuditCount(first.id, "deadline_decided")).toBe(decisions);
+  });
+
+  it.each(["met", "waived"])("refuses a new request and an existing approval on a deadline already %s", async (status) => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const extension = await requestExtension(deadlineId, "30 days");
+    await db.query("update public.casework_deadlines set status = $2 where id = $1", [deadlineId, status]);
+    const before = await deadlineState(deadlineId);
+    await expect(requestExtension(deadlineId, "40 days")).rejects.toMatchObject({ code: "22023" });
+    await expect(approveExtension(extension.id)).rejects.toMatchObject({ code: "22023" });
+    expect(await deadlineState(deadlineId)).toEqual(before);
+  });
+
+  it.each(["met", "waived"])("closes pending requests when staff mark the deadline %s", async (status) => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const key = (await db.query("select gen_random_uuid() as id")).rows[0].id;
+    const first = await requestExtension(deadlineId, "30 days", key);
+    const requests = [first, await requestExtension(deadlineId, "40 days")];
+    const before = await deadlineState(deadlineId);
+    await as(ID.steward, "select public.casework_set_deadline_status($1, $2)", [deadlineId, status]);
+    expect(await deadlineState(deadlineId)).toEqual({ ...before, status });
+    for (const extension of requests) {
+      expect(await extensionState(extension.id)).toEqual({ status: "denied", decided_by: ID.steward });
+    }
+    expect(await requestExtension(deadlineId, "30 days", key)).toEqual({ ...first, status: "denied" });
+  });
+
+  it("refuses a reused key for a different deadline or requested date", async () => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const otherDeadlineId = await insertDeadline({ due: "20 days" });
+    const key = (await db.query("select gen_random_uuid() as id")).rows[0].id;
+    const receipt = await requestExtension(deadlineId, "30 days", key);
+
+    await expect(requestExtension(otherDeadlineId, "30 days", key)).rejects.toMatchObject({ code: "22023" });
+    await expect(requestExtension(deadlineId, "40 days", key)).rejects.toMatchObject({ code: "22023" });
+    expect(await extensionAuditCount(receipt.id, "deadline_requested")).toBe(1);
+  });
+
+  it.each(["met", "waived"])("replays a request without another audit write before and after the deadline is %s", async (status) => {
+    const deadlineId = await insertDeadline({ due: "20 days" });
+    const key = (await db.query("select gen_random_uuid() as id")).rows[0].id;
+    const receipt = await requestExtension(deadlineId, "30 days", key);
+    const countRequests = () => extensionAuditCount(receipt.id, "deadline_requested");
+    expect(await countRequests()).toBe(1);
+    expect(await requestExtension(deadlineId, "30 days", key)).toEqual(receipt);
+    expect.soft(await countRequests()).toBe(1);
+
+    await as(ID.steward, "select public.casework_set_deadline_status($1, $2)", [deadlineId, status]);
+    const replay = await requestExtension(deadlineId, "30 days", key);
+    expect(replay).toEqual({ ...receipt, status: "denied" });
+    expect(await countRequests()).toBe(1);
   });
 });

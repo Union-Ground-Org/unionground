@@ -8,6 +8,8 @@ import {
   pruneStewardDirectRows,
   STEWARD_DIRECT_PAGE,
   stewardDirectCursor,
+  type StewardDirectCursor,
+  type StewardDirectPage,
 } from '../services/stewardDirectInbox';
 import { loadStewardDirectPage } from '../services/supabase';
 
@@ -17,8 +19,8 @@ import { loadStewardDirectPage } from '../services/supabase';
 // not complete, so every conversation the server permits can be reached. The
 // dashboard refresh replaces only the first page; the older pages a steward
 // opened stay. A different account, organization, chapter, role or hat (the
-// scope key) starts over with no rows and no cursor. Member reads never come
-// here.
+// scope key) starts over with no rows and no cursor. The member inbox uses
+// the same continuation with its own bounded reader and local search.
 //
 // A role the server no longer grants is not always visible in the scope key:
 // the summary poll refreshes rows, not roles. So an explicit 42501 refusal on
@@ -105,7 +107,7 @@ function sameKey(row: Key, other: Key): boolean {
 // out again right after an automatic refill, reads are too slow to keep it:
 // the cycle stops reading it, and the list stays shorter with Show older until
 // the steward asks or a cycle shows a refill would now stay fresh.
-function expire(stream: Stream, now: FreshnessStamp, staleAfterMs: number): Stream {
+function expire(stream: Stream, now: FreshnessStamp, staleAfterMs: number, pageSize: number): Stream {
   const keep = freshCount(stream.kept, now, staleAfterMs);
   if (keep === stream.kept.length) return stream;
   const kept = stream.kept.slice(0, keep);
@@ -117,7 +119,7 @@ function expire(stream: Stream, now: FreshnessStamp, staleAfterMs: number): Stre
     refill: 'none',
     refilledAt: null,
     parked: stream.parked ?? { pages: stream.pages, deepest: stream.deepest },
-    pages: Math.max(0, stream.pages - Math.ceil(removed / STEWARD_DIRECT_PAGE)),
+    pages: Math.max(0, stream.pages - Math.ceil(removed / pageSize)),
     deepest: kept[kept.length - 1]?.row ?? null,
   };
 }
@@ -152,11 +154,16 @@ export type StewardDirectPages = {
   loadOlder: () => void;
 };
 
-export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, staleAfterMs = stewardDirectStaleAfterMs() }: {
+export function useStewardDirectPages({
+  enabled, scopeKey, firstPage, query, staleAfterMs = stewardDirectStaleAfterMs(),
+  pageSize = STEWARD_DIRECT_PAGE, readPage = loadStewardDirectPage,
+}: {
   enabled: boolean;
   scopeKey: string;
   firstPage: readonly MemberConversation[];
   query: string;
+  pageSize?: number;
+  readPage?: (options: { search: string | null; after: StewardDirectCursor | null }) => Promise<StewardDirectPage>;
   /** How long a kept row may stay on screen after the read that last returned it. */
   staleAfterMs?: number;
 }): StewardDirectPages {
@@ -226,7 +233,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
   // screen. It continues them only if they are unchanged when it lands.
   const extend = useCallback(async (kind: Kind, live: () => boolean) => {
     const staleAfter = staleRef.current;
-    commit(kind, (previous) => expire(previous, freshnessNow(), staleAfter));
+    commit(kind, (previous) => expire(previous, freshnessNow(), staleAfter, pageSize));
     const stream = streams.current[kind];
     const scope = stream.scope;
     const tail = stream.kept[stream.kept.length - 1]?.row;
@@ -237,9 +244,9 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
       return;
     }
     const startedAt = freshnessNow();
-    let page: Awaited<ReturnType<typeof loadStewardDirectPage>>;
+    let page: StewardDirectPage;
     try {
-      page = await loadStewardDirectPage({ search: kind === 'search' ? stream.term : null, after: stewardDirectCursor(after) });
+      page = await readPage({ search: kind === 'search' ? stream.term : null, after: stewardDirectCursor(after) });
     } catch {
       if (live()) commit(kind, (previous) => (previous.scope !== scope ? previous : { ...previous, status: 'error' }));
       return;
@@ -251,7 +258,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
     }
     commit(kind, (previous) => {
       if (previous.scope !== scope) return previous;
-      const current = expire(previous, freshnessNow(), staleAfter);
+      const current = expire(previous, freshnessNow(), staleAfter, pageSize);
       const currentTail = current.kept[current.kept.length - 1]?.row;
       // The rows on screen changed under the read (they aged out), so the
       // page no longer continues them; Show older is offered again.
@@ -272,7 +279,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
         parked: null,
       };
     });
-  }, [applyRefusal, commit]);
+  }, [applyRefusal, commit, pageSize, readPage]);
 
   // One cycle: read the stream again from its start to the depth the steward
   // opened, publishing each page as it lands.
@@ -285,7 +292,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
     if (kind === 'search' && !stream.term) return;
     const scope = stream.scope;
     const base = firstPageRef.current;
-    if (kind === 'browse' && base.length < STEWARD_DIRECT_PAGE) return;
+    if (kind === 'browse' && base.length < pageSize) return;
     let after: Key | null = kind === 'browse' ? base[base.length - 1]! : null;
     const { pages, deepest, term } = stream;
     const parkedAtStart = stream.parked;
@@ -293,9 +300,9 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
     let slowest = 0;
     for (;;) {
       const startedAt = freshnessNow();
-      let page: Awaited<ReturnType<typeof loadStewardDirectPage>>;
+      let page: StewardDirectPage;
       try {
-        page = await loadStewardDirectPage({ search: kind === 'search' ? term : null, after: stewardDirectCursor(after ?? undefined) });
+        page = await readPage({ search: kind === 'search' ? term : null, after: stewardDirectCursor(after ?? undefined) });
       } catch {
         return;
       }
@@ -313,7 +320,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
       let joined = true;
       commit(kind, (previous) => {
         if (previous.scope !== scope) return previous;
-        const current = expire(previous, freshnessNow(), staleAfter);
+        const current = expire(previous, freshnessNow(), staleAfter, pageSize);
         // A later page joins the rows above it only while the row it was read
         // after is still on screen; otherwise the next cycle starts again. A
         // cycle that began before its depth was parked (or changed by a press)
@@ -365,7 +372,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
       if (!joined || final || !last) return;
       after = last;
     }
-  }, [applyRefusal, commit]);
+  }, [applyRefusal, commit, pageSize, readPage]);
 
   // One reader per stream: Show older and the like first, then a waiting
   // cycle. Nothing here cancels a read; only `cancel` drops one. A new reader
@@ -404,7 +411,7 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
   useEffect(() => {
     const now = freshnessNow();
     firstPageAt.current = now;
-    if (firstPage.length < STEWARD_DIRECT_PAGE) {
+    if (firstPage.length < pageSize) {
       for (const kind of KINDS) {
         const previous = streams.current[kind];
         if (!previous.started && !previous.kept.length && readers.current[kind].running === null) continue;
@@ -437,26 +444,26 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
         return changed ? { ...previous, kept } : previous;
       });
     }
-  }, [cancel, commit, firstPage]);
+  }, [cancel, commit, firstPage, pageSize]);
 
   // A new full first page asks each stream for one cycle.
   useEffect(() => {
-    if (!enabled || refused || firstPage.length < STEWARD_DIRECT_PAGE) return;
+    if (!enabled || refused || firstPage.length < pageSize) return;
     for (const kind of KINDS) {
       if (streams.current[kind].scope !== scopeKey) continue;
       readers.current[kind].cycle = true;
       pump(kind);
     }
-  }, [enabled, firstPage, pump, refused, scopeKey]);
+  }, [enabled, firstPage, pageSize, pump, refused, scopeKey]);
 
   // A kept row leaves the screen the moment it is too old.
   useFreshnessCut([browse.kept, search.kept], staleAfterMs, () => {
     const now = freshnessNow();
-    for (const kind of KINDS) commit(kind, (previous) => expire(previous, now, staleAfterMs));
+    for (const kind of KINDS) commit(kind, (previous) => expire(previous, now, staleAfterMs, pageSize));
   });
 
   // A short first page is the whole list, whatever an older page said.
-  const browseComplete = firstPage.length < STEWARD_DIRECT_PAGE || (browse.started && browse.ended);
+  const browseComplete = firstPage.length < pageSize || (browse.started && browse.ended);
   const term = query.trim();
   const searching = enabled && term.length > 0 && !browseComplete;
 
@@ -523,9 +530,9 @@ export function useStewardDirectPages({ enabled, scopeKey, firstPage, query, sta
   const conversations = useMemo(() => {
     if (!enabled) return [...firstPage];
     if (refused || firstPage.length === 0) return [];
-    const loaded = mergeStewardDirectRows(firstPage, pruneStewardDirectRows(browse.kept.slice(0, browseFresh).map((entry) => entry.row), firstPage));
-    return searching ? mergeStewardDirectRows(loaded, pruneStewardDirectRows(search.kept.slice(0, searchFresh).map((entry) => entry.row), firstPage)) : loaded;
-  }, [browse.kept, browseFresh, enabled, firstPage, refused, search.kept, searchFresh, searching]);
+    const loaded = mergeStewardDirectRows(firstPage, pruneStewardDirectRows(browse.kept.slice(0, browseFresh).map((entry) => entry.row), firstPage, pageSize));
+    return searching ? mergeStewardDirectRows(loaded, pruneStewardDirectRows(search.kept.slice(0, searchFresh).map((entry) => entry.row), firstPage, pageSize)) : loaded;
+  }, [browse.kept, browseFresh, enabled, firstPage, pageSize, refused, search.kept, searchFresh, searching]);
 
   const older = { olderHasMore: enabled && !refused && !browseComplete, olderStatus: browse.status, loadOlder };
   if (!enabled || refused) {

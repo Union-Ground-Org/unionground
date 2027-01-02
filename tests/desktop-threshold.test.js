@@ -162,7 +162,7 @@ describe("hat-refusal toast stays out of the rail", () => {
       /\.sg-app--desktop:has\(\.desktop-rail\[data-collapsed="true"\]\)\s*\{[^}]*--desktop-rail-current-width:\s*72px/,
     );
     // The 146px Cobalt Signal rail width retired with the selectable palettes
-    // (design Step 2), and since the owner's ruling of November 3, 2026 no
+    // (design Step 2), and since November 3, 2026 no
     // stylesheet rule names Cobalt Signal or the steward's Harbor Ledger at all.
     expect(stylesCss).not.toMatch(/data-workspace-theme="(cobalt-signal|harbor-ledger)"/);
   });

@@ -1,15 +1,20 @@
+import type { NativeUiKey } from './nativeUiCopy';
+import { isSavedNote, MAX_GOAL, noteTextAllowed } from '../../../../src/features/pulse/pulseTimeline.js';
+import { monthsAvailable } from '../../../../src/features/pulse/pulseMonths.js';
 import { pulseCount, pulseObject, pulseRows, pulseText, type PulseRow } from './pulseCatalog';
+import { pulseSourceText } from '../../../../src/features/pulse/pulseCharts.js';
 
-// One bounded native PNG, also removed by startup/session-loss/sign-out cleanup.
+// One temporary chart file, also removed by startup/session-loss/sign-out cleanup.
 export const PULSE_CHART_EXPORT_CACHE_KEY = 'ug-pulse-chart-export-v1';
 export const CHART_MEASURES = ['my_actions', 'published_actions', 'meeting_turnout', 'visible_cases'] as const;
 export const CHART_FORMS = ['bars', 'line', 'stack', 'meter', 'table'] as const;
 export type ChartMeasure = typeof CHART_MEASURES[number];
 export type ChartForm = typeof CHART_FORMS[number];
 export type ChartSpec = { version: 1; measure: ChartMeasure; breakdown: 'month' | 'meeting' | 'unit'; period: '3m' | '6m' | '12m'; form: ChartForm; level?: 'chapter' | 'local'; unitID?: string; caseType?: string };
-export type SavedChart = { id: string; title: string; scope: 'personal' | 'chapter' | 'organization'; spec: ChartSpec; pinned: boolean; home: boolean; owned: boolean; figures: ChartFigures };
-export type ChartFigures = { rows: PulseRow[]; countedFrom: string; floor: number; person: boolean; withheld: boolean; locked: boolean; unavailable: boolean };
-export const MEASURE_LABELS: Record<ChartMeasure, string> = { my_actions: 'Your action sign-ups', published_actions: 'Campaign action sign-ups', meeting_turnout: 'Meeting check-ins', visible_cases: 'Issues your role may read' };
+export type ChartNote = { month: string; text: string; shared: boolean; revision?: number };
+export type SavedChart = { id: string; title: string; scope: 'personal' | 'chapter' | 'organization'; spec: ChartSpec; readOnlySpec?: boolean; pinned: boolean; home: boolean; owned: boolean; figures: ChartFigures; notes?: ChartNote[]; goal?: number | null };
+export type ChartFigures = { rows: PulseRow[]; countedFrom: string; floor: number; person: boolean; withheld: boolean; locked: boolean; unavailable: boolean; finishedWeeks?: boolean; finishedMonths?: boolean; period?: ChartSpec['period']; monthly?: boolean };
+export const MEASURE_LABELS = { my_actions: 'Your action sign-ups', published_actions: 'Campaign action sign-ups', meeting_turnout: 'Meeting check-ins', visible_cases: 'Issues your role may read' } satisfies Record<ChartMeasure, NativeUiKey>;
 export const NEW_CHART: ChartSpec = { version: 1, measure: 'my_actions', breakdown: 'month', period: '12m', form: 'bars' };
 export function chartSpec(value: unknown): ChartSpec {
   const row = pulseObject(value);
@@ -25,20 +30,46 @@ export function chartFigures(value: unknown, spec: ChartSpec): ChartFigures {
   const row = pulseObject(value);
   const floor = Math.max(10, pulseCount(row.privacyFloor) ?? 10);
   const person = spec.measure === 'my_actions';
-  const rows = pulseRows(row.rows).map((item) => ({ label: pulseText(item.label), value: pulseCount(item.value) }));
+  const source = pulseRows(row.rows);
+  const rows = source.map((item) => ({ label: pulseText(item.label), value: pulseCount(item.value) }));
   const unavailable = !Array.isArray(row.rows) || !pulseText(row.countedFrom) || rows.length > 400
     || rows.some((item) => !item.label || item.value === null)
     || (!person && row.locked !== true && ((row.withheld !== false && row.withheld !== true) || (pulseCount(row.privacyFloor) ?? 0) < 10));
-  const withheld = row.withheld === true || (!person && rows.some((item) => item.value !== null && item.value > 0 && item.value < floor));
+  const withheld = row.withheld === true || source.some(item => item.hidden === true)
+    || (!person && rows.some((item) => item.value !== null && item.value > 0 && item.value < floor));
   const locked = row.locked === true;
-  return { floor, person, withheld, locked, unavailable,
-    countedFrom: pulseText(row.countedFrom), rows: unavailable || withheld || locked ? [] : rows.map((item) => ({ label: item.label, value: item.value! })) };
+  return { floor, person, withheld, locked, unavailable, monthly: spec.breakdown === 'month',
+    countedFrom: pulseSourceText(pulseText(row.countedFrom), row.finishedWeeks, row.finishedMonths),
+    // With the first month, the period tells which month is this one.
+    ...(row.finishedWeeks === true ? { finishedWeeks: true, period: spec.period } : {}),
+    ...(row.finishedMonths === true ? { finishedMonths: true } : {}),
+    rows: unavailable || withheld || locked ? [] : rows.map((item) => ({ label: item.label, value: item.value! })) };
 }
 export function savedChart(value: unknown): SavedChart {
   const row = pulseObject(value), spec = chartSpec(row.spec);
+  // Even pin and Home writes send the whole spec. Like the web builder,
+  // protect newer settings without forwarding unvalidated fields to the RPC.
+  const raw = pulseObject(row.spec);
   if (!/^[0-9a-f-]{36}$/i.test(pulseText(row.id)) || !pulseText(row.title) || !['personal', 'chapter', 'organization'].includes(pulseText(row.scope))) throw new Error('Saved chart unavailable.');
-  return { id: pulseText(row.id), title: pulseText(row.title), scope: row.scope as SavedChart['scope'], spec,
+  const chart: SavedChart = { id: pulseText(row.id), title: pulseText(row.title), scope: row.scope as SavedChart['scope'], spec,
+    ...(Object.hasOwn(raw, 'series') || Object.hasOwn(raw, 'comparison') ? { readOnlySpec: true } : {}),
     pinned: row.pinned === true, home: row.pinned === true && row.home === true, owned: row.owned === true, figures: chartFigures(row.figures, spec) };
+  if (chart.readOnlySpec || !monthsAvailable(chart) || (!chart.owned && (chart.scope === 'personal' || chart.figures.person))) return chart;
+  // A viewer gets no revision. Never turn a malformed owner receipt into
+  // an editable note, or a private note into a message.
+  if (Array.isArray(row.notes)) {
+    chart.notes = [];
+    for (const { month, text, shared, revision } of pulseRows(row.notes)) {
+      if (typeof month !== 'string' || typeof text !== 'string' || !chart.figures.rows.some(item => item.label === month)) continue;
+      if (chart.owned && typeof revision === 'number' && typeof shared === 'boolean' && isSavedNote({ month, text, shared, revision })) {
+        chart.notes.push({ month, text, shared, revision });
+      } else if (!chart.owned && shared === true && revision === undefined && noteTextAllowed(text)) {
+        chart.notes.push({ month, text, shared });
+      }
+    }
+  }
+  if (typeof row.goal === 'number' && Number.isInteger(row.goal) && row.goal >= 1 && row.goal <= MAX_GOAL) chart.goal = row.goal;
+  return chart;
 }
 export function chartShareable(chart: SavedChart): boolean {
   return chart.owned && chart.scope !== 'personal' && chart.spec.measure !== 'my_actions' && !chart.figures.locked && !chart.figures.unavailable;

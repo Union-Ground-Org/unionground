@@ -18,6 +18,8 @@ import { cleanTopicUpdate, topicUpdateEmail, topicUpdateHeaders, unsubscribeLink
 import { SUPABASE, USER_ID, bodyOf, callsTo, fetchRouter, jwt, reply, run, stubClaimEnv } from "./helpers/organization-claim-fixtures.js";
 import { PORTAL_ORIGIN as ORIGIN, PORTAL_HOST, SAMPLE_HOST } from "./helpers/fictional-provider.js";
 
+vi.mock("../src/lib/emailLinkHosts.js", async () => (await import("./helpers/fictional-provider.js")).emailLinkHostsModule());
+
 // The official service's hosts are not in this edition; the fictional provider stands in.
 vi.mock("../src/lib/trustedBackends.js", async () => (await import("./helpers/fictional-provider.js")).trustedBackendsModule("https://project.supabase.co"));
 
@@ -230,7 +232,7 @@ describe("POST /api/intake-topic-send", () => {
     expect(await run(handler, request({ action: "overview" }))).toMatchObject({ status: 200, body: { result: { mail: { ready: false, missing: ["NOTIFY_FROM_ADDRESS"] } } } });
   });
 
-  // The final, r3s3: the operator cannot test or send while the unsubscribe
+  // The operator cannot test or send while the unsubscribe
   // routes would answer 503 for want of their rate-limit secret.
   it("refuses to test or send while the unsubscribe rate-limit secret is missing or short", async () => {
     vi.stubEnv("PUBLIC_INTEREST_RATE_LIMIT_SECRET", "short");
@@ -259,8 +261,8 @@ describe("POST /api/intake-topic-send", () => {
     expect(await run(handler, request({ action: "overview" }, { token: AAL1 }))).toMatchObject({ status: 403, body: { error: "mfa-required" } });
     expect(await run(handler, request({ action: "overview" }, { url: "/api/intake-topic-send?x=1" }))).toMatchObject({ status: 400 });
     expect(await run(handler, request({ action: "overview" }, { method: "GET" }))).toMatchObject({ status: 405 });
-    expect(await run(handler, request({ action: "overview" }, { headers: { host: SAMPLE_HOST, authorization: `Bearer ${AAL2}` } })))
-      .toMatchObject({ status: 404 });
+    expect(await run(handler, request({ action: "overview" }, { headers: { host: "unionground.invalid", origin: "https://unionground.invalid", authorization: `Bearer ${AAL2}` } })))
+      .toMatchObject({ status: 403 });
     expect(rest(fetcher)).toHaveLength(0);
   });
 
@@ -285,6 +287,48 @@ describe("GET /api/intake-topic-send-dispatch", () => {
     { id: 11, sendId: SEND_ID, email: "ada@example.invalid", locale: "en", topic: "union_news", subject: "News", body: "Body one", attempt: 1, token: 1 },
     { id: 12, sendId: SEND_ID, email: "bea@example.invalid", locale: "es", topic: "union_news", subject: "News", body: "Body one", attempt: 2, token: 2 },
   ];
+
+  it.each([
+    ["idle", 200, "completed"],
+    ["inactive mail", 503, "completed"],
+    ["unavailable queue", 503, "failed"],
+    ["unconfirmed delivery", 200, "failed"],
+  ])("records the production cron tick with %s", async (scenario, status, outcome) => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("UG_ALERTS_SLACK_WEBHOOK_URL", "");
+    if (scenario === "inactive mail") vi.stubEnv("RESEND_API_KEY", "");
+    const fetcher = fetchRouter({
+      record_intake_topic_dispatch_run: reply(true),
+      claim_intake_topic_send_batch: scenario === "unavailable queue"
+        ? reply({ message: "queue unavailable" }, 503)
+        : claimed(scenario === "unconfirmed delivery" ? [deliveries[0]] : []),
+      finish_intake_topic_send_delivery: reply({ recorded: true }),
+      resend: reply({}, 500),
+    });
+    expect((await runRaw(dispatch, cronRequest())).status).toBe(status);
+    const records = callsTo(fetcher, "record_intake_topic_dispatch_run").map(bodyOf);
+    expect(records).toEqual([
+      { p_run_id: expect.stringMatching(/^[a-f0-9-]{36}$/), p_status: "in_progress" },
+      { p_run_id: records[0]?.p_run_id, p_status: outcome },
+    ]);
+    const [start, finish] = callsTo(fetcher, "record_intake_topic_dispatch_run");
+    expect(fetcher.mock.calls[0]).toBe(start);
+    expect(fetcher.mock.calls.at(-1)).toBe(finish);
+    if (scenario === "inactive mail") expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("continues delivering while the recorder RPC is unavailable", async () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    const fetcher = fetchRouter({
+      record_intake_topic_dispatch_run: reply({ code: "PGRST202" }, 404),
+      claim_intake_topic_send_batch: claimed([deliveries[0]]),
+      finish_intake_topic_send_delivery: reply({ recorded: true }),
+    });
+    const result = await runRaw(dispatch, cronRequest());
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({ sent: 1 });
+    expect(callsTo(fetcher, "record_intake_topic_dispatch_run")).toHaveLength(1);
+  });
 
   it("mails each delivery with its own unsubscribe token and the one-click headers, then records every outcome", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
@@ -353,7 +397,7 @@ describe("GET /api/intake-topic-send-dispatch", () => {
     expect(bodyOf(callsTo(fetcher, "finish_intake_topic_send_delivery")[0]).p_outcome).toBe(outcome);
   });
 
-  // Gate round 1 (r1s2/r2s1) and the final (r3s1/r4s1): a delivery this
+  // A delivery this
   // invocation has no time left for was never tried. The whole untried tail
   // goes back in ONE release call (which gives each its attempt back), never
   // one call per delivery and never as "retry", and nothing is mailed for it.
@@ -378,7 +422,7 @@ describe("GET /api/intake-topic-send-dispatch", () => {
     }
   });
 
-  // The final, r3s1/r4s1 scenario: a slow provider uses up the time after the
+  // A slow provider uses up the time after the
   // first delivery. The rest are released together, and that call starts
   // with its reserve still left before the 60-second limit.
   it("on a slow run sends what fits, then releases the untried tail at once with its time reserved", async () => {
@@ -426,10 +470,10 @@ describe("GET /api/intake-topic-send-dispatch", () => {
     const source = readFileSync(new URL("../api/intake-topic-send-dispatch.js", import.meta.url), "utf8");
     expect(source).toContain("const RUNTIME_LIMIT_MS = 60000;");
     expect(source).toContain("const RELEASE_RESERVE_MS = 8000 + 1000;");
-    expect(source).toContain("const INVOCATION_BUDGET_MS = RUNTIME_LIMIT_MS - RELEASE_RESERVE_MS - 1000;");
+    expect(source).toContain("const INVOCATION_BUDGET_MS = RUNTIME_LIMIT_MS - RELEASE_RESERVE_MS - RUN_RECORD_TIMEOUT_MS - 1000;");
   });
 
-  // The final, r3s3: nothing goes out whose unsubscribe link could not work.
+  // Nothing goes out whose unsubscribe link could not work.
   it.each([[""], ["short"]])("takes nothing while the unsubscribe rate-limit secret is %j", async (secret) => {
     vi.stubEnv("PUBLIC_INTEREST_RATE_LIMIT_SECRET", secret);
     const fetcher = fetchRouter({});
@@ -496,7 +540,7 @@ describe("/api/public-interest-unsubscribe", () => {
     const fetcher = fetchRouter({});
     expect((await runRaw(unsubscribe, oneClick("POST", "short"))).status).toBe(400);
     expect((await runRaw(unsubscribe, oneClick("GET", "short"))).body).toContain("This link does not work");
-    expect((await runRaw(unsubscribe, oneClick("POST", TOKEN, { host: SAMPLE_HOST }))).status).toBe(404);
+    expect((await runRaw(unsubscribe, oneClick("POST", TOKEN, { host: "unionground.invalid" }))).status).toBe(404);
     vi.stubEnv("PUBLIC_INTEREST_RATE_LIMIT_SECRET", "short");
     expect((await runRaw(unsubscribe, oneClick("POST", TOKEN))).status).toBe(503);
     expect(fetcher).not.toHaveBeenCalled();

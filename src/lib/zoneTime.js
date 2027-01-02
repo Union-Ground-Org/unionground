@@ -8,7 +8,10 @@
 // calendar date, never 24 elapsed hours. Catalogue-free, so the native app
 // imports it as is.
 import { dateTimeFormatCore } from "./i18n/format.js";
+import { regionalDateTimeFormat } from "./regionalFormats.js";
 import { wallClockMillis } from "./localDateTime.js";
+
+export { wallClockMillis };
 
 // What a group reads until its own zone reaches the client. Every existing
 // group is in this zone today, and the server answers it for every group
@@ -60,12 +63,34 @@ export function groupTimeZone(group) {
   return isTimeZone(zone) ? zone : UNKNOWN_TIME_ZONE;
 }
 
+// The clock that tells whether a filing date is still ahead. With none known
+// that is American Samoa's, where every day ends last: only then has the date
+// passed on any clock it can have been fixed on. The phones use the same one.
+/** @param {string | null | undefined} zone @returns {string} */
+export function filingClock(zone) {
+  return isTimeZone(zone) ? String(zone) : "Pacific/Pago_Pago";
+}
+
 // The calendar day of an instant in a zone, as YYYY-MM-DD; null when unreadable.
 export function zoneDay(value, zone) {
   const at = instant(value);
   if (!at) return null;
   const parts = Object.fromEntries(formatter(zone, "day", { year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at).map((part) => [part.type, part.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+// Resolve civil clock milliseconds (the fields read as if they were UTC).
+// The offset after a daylight transition picks the second occurrence when a
+// time repeats. In a gap, the pre-transition offset advances it by the jump.
+export function zoneWallClockInstant(wallTime, zone) {
+  if (!Number.isFinite(wallTime)) return new Date(Number.NaN);
+  const second = Math.floor(wallTime / SECOND) * SECOND;
+  const offsetAt = (at) => wallClockMillis(at, zone) - at;
+  const after = second - offsetAt(second + 36 * HOUR);
+  const resolved = wallClockMillis(after, zone) === second
+    ? after
+    : second - offsetAt(second - 36 * HOUR);
+  return new Date(resolved + (wallTime - second));
 }
 
 // A calendar day moved by whole days. The civil date moves, so a 23- or
@@ -158,18 +183,40 @@ export function nextZoneMidnight(now, zone) {
 // The zone's short label for the instant ("EST", "PDT", "GMT+1"); null when
 // unreadable. Always the English label, in either app language: Spanish CLDR
 // prints a numeric offset where English has a name.
+//
+// Some engines do not write the offset for a zone with no short name: Hermes
+// on iOS answers a bare "GMT" for Berlin, Tokyo or Chatham,
+// and an engine may give no zone part at all. Neither is the
+// zone's real offset, so the label is then written from the zone's own wall
+// clock at that instant, as the other engines write it ("GMT+5:45",
+// "GMT-2:30"). A zone that really is at zero keeps the engine's "GMT" or "UTC".
 export function zoneLabel(value, zone) {
   const at = instant(value);
   if (!at) return null;
-  return formatter(zone, "zone", { timeZoneName: "short" }).formatToParts(at).find((part) => part.type === "timeZoneName")?.value ?? null;
+  const named = formatter(zone, "zone", { timeZoneName: "short" }).formatToParts(at).find((part) => part.type === "timeZoneName")?.value ?? null;
+  if (named && !/^(?:GMT|UTC)$/u.test(named)) return named;
+  const minutes = Math.round((wallClockMillis(at.getTime(), zone) - at.getTime()) / 60_000);
+  if (!Number.isFinite(minutes)) return named;
+  if (minutes === 0) return named ?? "GMT";
+  const whole = Math.abs(minutes);
+  const rest = whole % 60;
+  return `GMT${minutes < 0 ? "-" : "+"}${Math.floor(whole / 60)}${rest ? `:${String(rest).padStart(2, "0")}` : ""}`;
 }
 
 // An instant in a zone with the zone named: "Nov 12, 2026, 4:30 PM PST".
-export function formatZoneInstant(value, lang, zone) {
+/** @param {import("./regionalFormats.js").RegionalFormatPreferences | null} regionalFormats */
+export function formatZoneInstant(value, lang, zone, regionalFormats = null, withSeconds = false) {
   const at = instant(value);
   if (!at) return null;
-  const text = dateTimeFormatCore(lang ?? "en", {
+  const text = regionalDateTimeFormat(lang ?? "en", {
     timeZone: zone, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", // zone-labelled
-  }).format(at);
+    ...(withSeconds ? { second: "2-digit" } : {}),
+  }, regionalFormats).format(at);
   return `${text.replace(/[\u202F\u00A0]/gu, " ")} ${zoneLabel(at, zone)}`;
+}
+
+// Label instants in downloaded tables and leave civil dates sortable.
+export function formatExportMoment(value, lang, timeZone) {
+  if (typeof value === "string" && DAY.test(value)) return value;
+  return formatZoneInstant(value, lang, groupTimeZone(timeZone)) ?? "";
 }

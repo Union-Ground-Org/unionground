@@ -3,12 +3,9 @@
 // span re-renders on a tick. With reduced motion the text is drawn once and
 // does not tick; the card's closing line still names the exact close.
 import { useEffect, useState } from "react";
+import { prefersReducedMotion } from "../../lib/reducedMotion.js";
 
-const REDUCE_QUERY = "(prefers-reduced-motion: reduce)";
-
-function reducedMotion() {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia(REDUCE_QUERY)?.matches);
-}
+const reducedMotion = () => prefersReducedMotion();
 
 // fmt.countdown: "2d 4h 05m", "4h 05m", then "12:07" inside the last hour.
 export function countdownText(ms) {

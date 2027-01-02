@@ -11,7 +11,7 @@ import {
 } from './deskJump';
 
 function compactDeskFeature(): string {
-  const source = readFileSync(fileURLToPath(new URL('./FeatureScreen.tsx', import.meta.url)), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL('./PreviewFeatureScreen.tsx', import.meta.url)), 'utf8');
   const desk = source.slice(source.indexOf('function DeskFeature('), source.indexOf('\nconst styles = StyleSheet.create'));
   return desk.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ').replace(/\s+/g, ' ');
 }

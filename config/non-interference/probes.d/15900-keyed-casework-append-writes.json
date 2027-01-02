@@ -1,0 +1,68 @@
+{
+  "note": "#15900: the keyed forms of the six casework append RPCs. Each probe mirrors the existing keyless form's reviewed probe with an unused operation key so the call saves a new row; replay and mismatch refusals are proven in tests/casework-append-writes-keep-their-keys-db.test.js.",
+  "functions": {
+    "casework_add_management_addendum(p_entry_id uuid, p_body text, p_operation_id uuid)": {
+      "reason": "As the keyless form, under a new key: Case staff add a correction addendum to a management behavior entry logged on the variant's own case; another world's entry is refused like a missing one.",
+      "arguments": {
+        "p_entry_id": "@b8359m__managementEntry",
+        "p_body": "Fictional NI addendum",
+        "p_operation_id": "15900000-0000-4000-8000-000000000005"
+      }
+    },
+    "casework_create_alert(p_case_id uuid, p_kind text, p_severity text, p_message text, p_escalation_due_at timestamp with time zone, p_operation_id uuid)": {
+      "reason": "As the keyless form, under a new key: Case staff raise an alert on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_kind": "custom",
+        "p_severity": "info",
+        "p_message": "Fictional alert",
+        "p_escalation_due_at": null,
+        "p_operation_id": "15900000-0000-4000-8000-000000000003"
+      }
+    },
+    "casework_create_deadline(p_case_id uuid, p_kind text, p_label text, p_due_at timestamp with time zone, p_reminder_at timestamp with time zone, p_operation_id uuid)": {
+      "reason": "As the keyless form, under a new key: Case staff add a deadline to the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_kind": "filing",
+        "p_label": "Fictional deadline",
+        "p_due_at": "2026-12-20T17:00:00+00:00",
+        "p_reminder_at": null,
+        "p_operation_id": "15900000-0000-4000-8000-000000000001"
+      }
+    },
+    "casework_link_cases(p_source_case_id uuid, p_target_case_id uuid, p_relationship text, p_note text, p_operation_id uuid)": {
+      "reason": "As the keyless form, under a new key: Case staff link the variant's case to its assigned case.",
+      "arguments": {
+        "p_source_case_id": "@member_cases",
+        "p_target_case_id": "@member_cases__assigned",
+        "p_relationship": "related matter",
+        "p_note": "Fictional link",
+        "p_operation_id": "15900000-0000-4000-8000-000000000006"
+      }
+    },
+    "casework_log_management_behavior(p_case_id uuid, p_display_name text, p_title text, p_workplace text, p_occurred_at timestamp with time zone, p_category text, p_summary text, p_operation_id uuid)": {
+      "reason": "As the keyless form, under a new key: Case staff log a management behavior on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_display_name": "Fictional Manager",
+        "p_title": "Supervisor",
+        "p_workplace": "Fictional site",
+        "p_occurred_at": "2026-11-20T15:00:00+00:00",
+        "p_category": "Other",
+        "p_summary": "Fictional behavior",
+        "p_operation_id": "15900000-0000-4000-8000-000000000004"
+      }
+    },
+    "create_my_case_reminder(p_case_id uuid, p_title text, p_remind_at timestamp with time zone, p_recurrence text, p_operation_id uuid)": {
+      "reason": "As the keyless form, under a new key: A case reader sets a reminder on the variant's case.",
+      "arguments": {
+        "p_case_id": "@member_cases",
+        "p_title": "Fictional case reminder",
+        "p_remind_at": "2026-12-15T14:00:00+00:00",
+        "p_recurrence": "none",
+        "p_operation_id": "15900000-0000-4000-8000-000000000002"
+      }
+    }
+  }
+}

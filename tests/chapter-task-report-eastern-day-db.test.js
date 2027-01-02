@@ -10,7 +10,7 @@
 // already tomorrow (from 5 AM Eastern in standard time, 6 AM in daylight
 // time), otherwise UTC-12, which is still yesterday until 7 AM (8 AM) Eastern.
 // The database compares the dates itself, so no hour of the year is left
-// uncovered (gate stage 190, r1s2/r2s2). A report that read the session day would then name the
+// uncovered. A report that read the session day would then name the
 // wrong end date and, ahead of Eastern, count a task due today as overdue.
 // A completion at 9:30 PM Eastern on October 31 (01:30 UTC on November 1),
 // read under UTC, must land in October and in an October window.

@@ -18,6 +18,8 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { findMigrationName, fnBody, loadMigrationSql, migrationFiles, stripComments } from "./helpers/migration.js";
+import { parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
+import { beforePrivateKeyScope, PRIVATE_KEY_MIGRATION } from "./helpers/private-key-predecessor.js";
 
 const NAME = "20260925570600_analytics_layout_creation_bounds.sql";
 const SAVE = "public.save_organization_analytics_layout";
@@ -29,6 +31,27 @@ const contract = JSON.parse(readFileSync(new URL("../scripts/db-contract.json", 
 const LOCK = "perform private.lock_case_graph(array[auth.uid()], array[]::uuid[]);";
 // The create-branch bound starts at its per-organization advisory lock.
 const boundStart = save.lastIndexOf("perform", save.indexOf("'organization_analytics_layouts:' || org::text"));
+// #12411 (20261206060000) re-emits the save so archived layouts are never
+// edited in place and do not count toward the bounds. These are its only
+// edits; folding them back gives the #9276 private-key body exactly.
+const ARCHIVE_MIGRATION = "20261206060000_archive_organization_analytics_layouts.sql";
+const ARCHIVE_EDITS = [
+  ["where l.id = p_layout_id and l.organization_id = org and l.archived_at is null\n", "where l.id = p_layout_id and l.organization_id = org\n"],
+  ["where l.id = target_id and l.organization_id = org and l.archived_at is null for update;", "where l.id = target_id and l.organization_id = org for update;"],
+  ["      and l.organization_id = org\n      and l.archived_at is null;\n", "      and l.organization_id = org;\n"],
+  ["where l.organization_id = org and l.owner_user_id = caller and l.archived_at is null\n", "where l.organization_id = org and l.owner_user_id = caller\n"],
+  ["      where l.organization_id = org and l.archived_at is null\n    ) >= organization_layout_limit", "      where l.organization_id = org\n    ) >= organization_layout_limit"],
+  // A new layout whose derived id an archived row already holds takes a fresh id.
+  ["    -- An archived layout keeps its row, so the id an earlier save derived for\n    -- this one may already be taken by an archived layout: a new one then\n    -- takes a fresh id instead of colliding with it.\n    if exists (select 1 from public.organization_analytics_layouts l where l.id = target_id) then\n      target_id := extensions.gen_random_uuid();\n    end if;\n", ""],
+];
+function beforeArchive(source) {
+  let prior = source;
+  for (const [current, original] of ARCHIVE_EDITS) {
+    expect(prior.split(current), current).toHaveLength(2);
+    prior = prior.replace(current, original);
+  }
+  return prior;
+}
 
 describe("analytics layout creation bounds migration", () => {
   it("is the newest emitter of the save RPC, inside one bounded transaction", () => {
@@ -36,7 +59,12 @@ describe("analytics layout creation bounds migration", () => {
     const later = migrationFiles()
       .filter(({ name }) => name > NAME)
       .filter(({ sql: body }) => /function public\.save_organization_analytics_layout\s*\(/i.test(stripComments(body)));
-    expect(later).toEqual([]);
+    expect(later.map(({ name }) => name)).toEqual([PRIVATE_KEY_MIGRATION, ARCHIVE_MIGRATION]);
+    const scoped = parseFunctions(later[0].sql, later[0].name).find(fn => fn.name === SAVE);
+    const prior = parseFunctions(sql, NAME).find(fn => fn.name === SAVE);
+    expect(beforePrivateKeyScope(SAVE, scoped.source)).toBe(prior.source);
+    const latest = parseFunctions(later[1].sql, later[1].name).find(fn => fn.name === SAVE);
+    expect(beforeArchive(latest.source)).toBe(scoped.source);
     expect(stripComments(sql).trimStart().startsWith("begin;")).toBe(true);
     expect(stripComments(sql).trimEnd().endsWith("commit;")).toBe(true);
     for (const label of ["save_organization_analytics_layout", "sync_organization_job_runs_from_cron_history", "list_organization_job_health"]) {
@@ -91,7 +119,8 @@ describe("analytics layout creation bounds migration", () => {
       "organization_layout_limit constant integer := 500",
       "analytics layout limit reached",
     ]));
-    for (const needle of entry.bodyContains) expect(squash(save)).toContain(squash(needle));
+    const currentSave = stripComments(fnBody(loadMigrationSql(ARCHIVE_MIGRATION), SAVE));
+    for (const needle of entry.bodyContains) expect(squash(currentSave)).toContain(squash(needle));
     const purge = contract.functions.find((row) => row.sig === "private.purge_expired_analytics_idempotency_receipts()");
     expect(purge).toMatchObject({ secdef: true, exec: "" });
     expect(contract.cron).toContainEqual(expect.objectContaining({

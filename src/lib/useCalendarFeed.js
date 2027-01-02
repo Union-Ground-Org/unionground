@@ -10,13 +10,21 @@ export function useCalendarFeed(loadStatus, rotate, revoke) {
   const nextActionRef = useRef(null);
   const pendingFocus = useRef(null);
 
+  // The pressed control (Retry, Turn off) is pending for its own attempt only. A Retry is armed by the loading render of its attempt; the effect
+  // left over from the error render, which can run after Retry was pressed but
+  // before that loading render, must not drop it. Once the attempt has finished,
+  // focus moves to the next control if the pressed one has left the page;
+  // otherwise the request ends there and a later status change moves nothing.
   useEffect(() => {
-    if (status === "loading") return;
-    const previous = pendingFocus.current;
-    pendingFocus.current = null;
-    if (previous && !previous.isConnected && document.activeElement === document.body) {
-      nextActionRef.current?.focus();
+    const pending = pendingFocus.current;
+    if (!pending) return;
+    if (status === "loading") {
+      pending.armed = true;
+      return;
     }
+    if (!pending.armed) return;
+    pendingFocus.current = null;
+    if (!pending.element.isConnected && document.activeElement === document.body) nextActionRef.current?.focus();
   }, [status]);
 
   useEffect(() => {
@@ -36,7 +44,7 @@ export function useCalendarFeed(loadStatus, rotate, revoke) {
 
   function retry(event) {
     const button = event.currentTarget;
-    if (document.activeElement === button) pendingFocus.current = button;
+    if (document.activeElement === button) pendingFocus.current = { element: button, armed: false };
     setStatus("loading");
     setAttempt((previous) => previous + 1);
   }
@@ -66,7 +74,7 @@ export function useCalendarFeed(loadStatus, rotate, revoke) {
       setBusy(true);
       try {
         if ((await revoke())?.revoked === true) {
-          if (document.activeElement === button) pendingFocus.current = button;
+          if (document.activeElement === button) pendingFocus.current = { element: button, armed: true };
           setLink("");
           setStatus("inactive");
           onSuccess?.();

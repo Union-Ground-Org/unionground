@@ -6,7 +6,7 @@ import { t } from "../src/lib/i18n.js";
 // not say every figure is the member's own.
 describe("Statistics how-we-count note", () => {
   it.each([
-    // Gate r1s1: a chart is withheld whole, but the chapter table stays and
+    // A chart is withheld whole, but the chapter table stays and
     // withholds a small chapter's member count and the open-cases column.
     ["en", /your own record/, /union-wide panels/, /count everyone in your union/, /too small to stay anonymous is hidden whole/, /small campaign's worker count, and the open-issues column/],
     ["es", /tu propio historial/, /paneles de todo el sindicato/, /todas las personas de tu sindicato/, /mantener el anonimato se oculta completa/, /los trabajadores de una campaña pequeñ[oa] y la columna de asuntos abiertos/],

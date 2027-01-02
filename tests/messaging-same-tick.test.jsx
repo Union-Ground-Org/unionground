@@ -40,7 +40,7 @@ describe("messaging writes, two activations in one React update", () => {
 
   it("sends a reply once", async () => {
     const onSendMessage = vi.fn(async () => ({}));
-    const conversation = { id: "c1", sender: "Campaign committee member", initials: "CS", preview: "Hello", dateLabel: "Jul 1", unread: 0, messages: [{ id: "m1", sender_kind: "committee member", sender_name: "Campaign committee member", body: "Hello", created_at: "2026-07-01T12:00:00Z" }] };
+    const conversation = { id: "c1", sender: "Campaign committee member", initials: "CS", preview: "Hello", dateLabel: "Jul 1", unread: 0, messages: [{ id: "m1", sender_kind: "steward", sender_name: "Campaign committee member", body: "Hello", created_at: "2026-07-01T12:00:00Z" }] };
     render(wrap(<MessagesView data={{ member: { initials: "DF", fullName: "Darnell Foster" }, conversations: [conversation], broadcasts: [] }} onSendMessage={onSendMessage} onReadConversation={vi.fn().mockResolvedValue(undefined)} onReadBroadcast={vi.fn().mockResolvedValue(undefined)} />));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ })); });
     const composer = screen.getByPlaceholderText("Write a message…");
@@ -64,7 +64,7 @@ describe("messaging writes, two activations in one React update", () => {
 
   it("sends the reply again from an immediate press after a send that throws at once", async () => {
     const onSendMessage = vi.fn();
-    const conversation = { id: "c1", sender: "Campaign committee member", initials: "CS", preview: "Hello", dateLabel: "Jul 1", unread: 0, messages: [{ id: "m1", sender_kind: "committee member", sender_name: "Campaign committee member", body: "Hello", created_at: "2026-07-01T12:00:00Z" }] };
+    const conversation = { id: "c1", sender: "Campaign committee member", initials: "CS", preview: "Hello", dateLabel: "Jul 1", unread: 0, messages: [{ id: "m1", sender_kind: "steward", sender_name: "Campaign committee member", body: "Hello", created_at: "2026-07-01T12:00:00Z" }] };
     render(wrap(<MessagesView data={{ member: { initials: "DF", fullName: "Darnell Foster" }, conversations: [conversation], broadcasts: [] }} onSendMessage={onSendMessage} onReadConversation={vi.fn().mockResolvedValue(undefined)} onReadBroadcast={vi.fn().mockResolvedValue(undefined)} />));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ })); });
     const composer = screen.getByPlaceholderText("Write a message…");

@@ -28,14 +28,14 @@ function messagesData() {
       {
         id: "conv-1", counterpartRole: "steward", sender: "Chapter steward", initials: "CS", preview: "Second note", dateLabel: "Jul 12", unread: 0,
         messages: [
-          { id: "m-old", sender_kind: "member", sender_name: "Member", body: "First note", created_at: "2026-07-12T09:00:00.000Z" },
+          { id: "m-old", sender_kind: "member", sender_name: "Worker", body: "First note", created_at: "2026-07-12T09:00:00.000Z" },
           { id: "m-steward", sender_kind: "steward", sender_name: "Chapter steward", body: "Noted, thanks", created_at: "2026-07-12T10:00:00.000Z" },
-          { id: "m-new", sender_kind: "member", sender_name: "Member", body: "Second note", created_at: "2026-07-12T11:00:00.000Z" },
+          { id: "m-new", sender_kind: "member", sender_name: "Worker", body: "Second note", created_at: "2026-07-12T11:00:00.000Z" },
         ],
       },
       {
         id: "conv-2", counterpartRole: "steward", sender: "Other steward", initials: "OS", preview: "Other thread", dateLabel: "Jul 11", unread: 0,
-        messages: [{ id: "m-other", sender_kind: "member", sender_name: "Member", body: "Other thread", created_at: "2026-07-11T09:00:00.000Z" }],
+        messages: [{ id: "m-other", sender_kind: "member", sender_name: "Worker", body: "Other thread", created_at: "2026-07-11T09:00:00.000Z" }],
       },
     ],
     broadcasts: [],
@@ -95,6 +95,31 @@ describe("Messages lands on the exact message a link names", () => {
     expect(composer).toHaveFocus();
   });
 
+  it("lands again each time a saved message is pressed, and not on a refresh (#15629)", async () => {
+    const saved = [{ id: "saved-1", sourceKind: "private", available: true, preview: "Kept for later", targetId: "conv-1", messageId: "m-old", savedAt: "2026-07-13T10:00:00Z" }];
+    const view = renderMessages({ url: "/m/messages?conversation=conv-1", alt: true, data: { ...messagesData(), savedMessages: saved } });
+    await screen.findByRole("button", { name: "Details" });
+    // Details closes over the conversation at this width, so it is opened for each press.
+    const press = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Details" }));
+      const details = within(screen.getByRole("complementary", { name: "About this conversation" }));
+      fireEvent.click(details.getByRole("button", { name: "Kept for later" }));
+    };
+    const composer = screen.getByLabelText("Write a message…");
+    for (const times of [1, 2, 3]) {
+      press();
+      await waitFor(() => expect(articleOf("First note")).toHaveFocus());
+      expect(scrollIntoView).toHaveBeenCalledTimes(times);
+      composer.focus();
+    }
+    const refreshed = { ...messagesData(), savedMessages: saved };
+    refreshed.conversations[0].messages = refreshed.conversations[0].messages.map((message) => ({ ...message, read_at: "2026-07-12T12:00:00.000Z" }));
+    await act(async () => view.rerender(<MessagesView data={refreshed} desktop {...view.handlers} />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    expect(composer).toHaveFocus();
+  });
+
   it("opens the conversation and leaves everything alone when the message is not in it", async () => {
     renderMessages({ url: "/m/messages?conversation=conv-1&message=m-missing" });
     await screen.findByRole("region", { name: "Message detail" });
@@ -103,7 +128,7 @@ describe("Messages lands on the exact message a link names", () => {
     for (const article of document.querySelectorAll("article")) expect(article).not.toHaveAttribute("tabindex");
   });
 
-  it("names no message for a conversation the member cannot see", async () => {
+  it("names no message for a conversation the worker cannot see", async () => {
     renderMessages({ url: "/m/messages?conversation=conv-unknown&message=m-old" });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(screen.queryByRole("region", { name: "Message detail" })).toBeInTheDocument();
@@ -125,7 +150,7 @@ describe("Messages lands on the exact message a link names", () => {
 
   it("keeps the focus on the message in the phone dialog, whose heading also asks for it", async () => {
     renderMessages({ url: "/m/messages?conversation=conv-1&message=m-old", desktop: false });
-    const dialog = await screen.findByRole("dialog", { name: "Chapter steward" });
+    const dialog = await screen.findByRole("dialog", { name: "Campaign committee member" });
     await waitFor(() => expect(within(dialog).getByText("First note", { selector: "article p" }).closest("article")).toHaveFocus());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     expect(within(dialog).getByText("First note", { selector: "article p" }).closest("article")).toHaveFocus();

@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROOF_FILES, assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { latestFnBody } from "./helpers/migration.js";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
 
 const migration = readFileSync(
@@ -41,7 +42,9 @@ describe("case desk details (static)", () => {
     expect(body).not.toMatch(/'actor(Id|UserId)'/);
     const entry = contract.functions.find((row) => row.sig === "public.casework_desk_case_details(p_case_ids uuid[])");
     expect(entry).toMatchObject({ secdef: true, exec: "authenticated" });
-    for (const needle of entry.bodyContains) expect(migration).toContain(needle);
+    // The contract describes the newest definition, which a later migration may own (#15854).
+    const newest = latestFnBody("public.casework_desk_case_details(").replace(/\s+/g, " ");
+    for (const needle of entry.bodyContains) expect(newest).toContain(needle.replace(/\s+/g, " "));
   });
 
   it("is registered in the required database proof lane", () => {
@@ -172,7 +175,7 @@ live("case desk details on a disposable database", () => {
       [ID.closed, ID.member, ID.coordinator],
     );
 
-    // #8589 re-final: committed data gives every steward grant its migration
+    // #8589: committed data gives every steward grant its migration
 
     // assignments; an organization grant reaches only chapters it has one in.
 

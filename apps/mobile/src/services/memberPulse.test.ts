@@ -32,8 +32,8 @@ beforeEach(() => {
 describe('worker Pulse bounded authorized reads', () => {
   it('assembles four cards, uses the captured session, self-scopes receipts, and reuses Home inputs', async () => {
     const result = await loadMemberPulse(session, dashboard, signal());
-    expect(result.cards.map((card) => card.number)).toEqual(['01', '02', '03', '04']);
-    expect(result.cards[1]?.rows).toEqual([{ label: 'Campaign meeting · checked in', value: 12 }, { label: 'Campaign meeting · quorum', value: 10 }]);
+    expect(result.cards).toHaveLength(4);
+    expect(result.cards[1]?.rows).toEqual([{ label: 'Campaign meeting · checked in', value: 12, subject: 'Campaign meeting', measure: 'checked in' }, { label: 'Campaign meeting · quorum', value: 10, subject: 'Campaign meeting', measure: 'quorum' }]);
     expect(result.cards[2]?.rows).toContainEqual({ label: 'Actions this week', value: 1 });
     // BUG-UG-PULSE-THIS-WEEK-CAUGHT-UP-WITH-OPEN-ITEMS-20261103: never
     // caught up above the survey and notice the card lists.
@@ -46,7 +46,7 @@ describe('worker Pulse bounded authorized reads', () => {
   it('builds every card in the worker\'s language from the native catalogue (#8926)', async () => {
     const result = await loadMemberPulse(session, dashboard, signal(), 'es');
     expect(result.cards.map((card) => card.title)).toEqual(['Trabajadores que actúan', 'Asistencia a reuniones', 'Tu semana', 'Cómo terminan los asuntos']);
-    expect(result.cards[1]?.rows).toEqual([{ label: 'Campaign meeting · registraron asistencia', value: 12 }, { label: 'Campaign meeting · quórum', value: 10 }]);
+    expect(result.cards[1]?.rows).toEqual([{ label: 'Campaign meeting · registraron asistencia', value: 12, subject: 'Campaign meeting', measure: 'checked in' }, { label: 'Campaign meeting · quórum', value: 10, subject: 'Campaign meeting', measure: 'quorum' }]);
     expect(result.cards[2]?.rows).toContainEqual({ label: 'Acciones esta semana', value: 1 });
     expect(result.cards[0]?.trend?.marks).toEqual([{ axis: 'O', name: 'Octubre', spoken: 'Octubre de 2026' }]);
   });

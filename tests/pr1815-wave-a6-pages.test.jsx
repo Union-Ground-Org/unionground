@@ -1,4 +1,5 @@
 // PR1815 wave-A6 focused-page state and bilingual regressions (jsdom).
+import { demoDeskTrends } from "../src/components/staffDesk/demoDeskTrends.js";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
@@ -45,12 +46,12 @@ function stewardApi(overrides = {}) {
 }
 
 describe("FIX-UG-PAGE-SUPPORT-HANDOFFS-20260910", () => {
-  it("renders the focused handoffs page in Spanish without changing the English surface", async () => {
+  it("renders the focused handoffs page in Spanish", async () => {
     const client = supportClient(supportWorkspace());
     render(<LanguageProvider lang="es"><MemberSupportView actor={staffActor} client={client} /></LanguageProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Traspasos" }));
     expect(await screen.findByRole("heading", { name: "Traspasos del comité" })).toBeInTheDocument();
-    expect(screen.getByText(/debe confirmar antes de que cambie la relación permanente/)).toBeInTheDocument();
+    expect(screen.getByText(/El nuevo miembro del comité se hace cargo solo después de confirmar el traspaso\. Los traspasos completados quedan en el historial\./)).toBeInTheDocument();
     expect(screen.getByLabelText("Buscar trabajadores para el traspaso")).toBeInTheDocument();
     expect(screen.getByLabelText("Buscar al miembro del comité que recibe")).toBeInTheDocument();
     expect(screen.getByLabelText(/Nota de traspaso/)).toBeInTheDocument();
@@ -102,21 +103,21 @@ describe("FIX-UG-PAGE-STEWARD-CASEWORK-HUB-20260910", () => {
   it("names the missing hub backing instead of mounting a bare heading section", async () => {
     // Demo desks (and stewards without a chapter) carry no loadCaseworkHub:
     // the focused page must show an explicit state, not a blank plane.
-    // The Lovable audit's P0 APP-STEWARD-12 (REQ-UNIONGROUND-LOVABLE-AUDIT-
+    // The audit's APP-STEWARD-12 (REQ-UNIONGROUND-LOVABLE-AUDIT-
     // WEBAPP-FIXES-20261103): a status heading, the dependency, a direct link
     // to the campaign-backed Committee desk, and who can fix it.
     const { unmount } = render(<LanguageProvider lang="en"><StewardView data={{ member: { initials: "SO", chapterId: "chapter-1" } }} api={stewardApi()} onNotice={() => {}} /></LanguageProvider>);
     const heading = await screen.findByRole("heading", { name: "This issue work hub isn't connected to a campaign yet" });
     const state = heading.closest("[data-state-block]");
-    expect(state).toHaveAttribute("role", "status");
+    expect(state.querySelector('[aria-live="polite"]').textContent).toMatch(/\S{3,}/);
     expect(within(state).getByRole("link", { name: "Open the Committee desk" })).toHaveAttribute("href", "/m/steward");
     expect(within(state).getByRole("link", { name: "Open your issue list" })).toHaveAttribute("href", "/m/steward/caseload");
-    expect(within(state).getByText(/Who can fix this: a campaign administrator/)).toBeInTheDocument();
+    expect(within(state).getByText(/Who can fix this: a campaign Admin/)).toBeInTheDocument();
     unmount();
 
     render(<LanguageProvider lang="es"><StewardView data={{ member: { initials: "SO", chapterId: "chapter-1" } }} api={stewardApi()} onNotice={() => {}} /></LanguageProvider>);
     expect(await screen.findByRole("heading", { name: "El centro de seguimiento de asuntos necesita un espacio de campaña conectado y aún no está disponible aquí." })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Abrir el escritorio de miembro del comité" })).toHaveAttribute("href", "/m/steward");
+    expect(screen.getByRole("link", { name: "Abrir el Escritorio del comité" })).toHaveAttribute("href", "/m/steward");
   });
 
   it("keeps the response-clock countdown in the selected language", async () => {
@@ -152,6 +153,9 @@ describe("FIX-UG-PAGE-COORDINATOR-CASES-QUEUE-20260910", () => {
       // it raises its own catalogue alert and hides whether the page itself
       // survived the still-loading profile.
       loadChapterAppointments: vi.fn().mockResolvedValue({ rows: [], nextCursor: null, total: 0 }),
+      // So do the desk's figures.
+      loadKpis: vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(fallbackData.coordinatorDesk)).kpis),
+      loadTrends: vi.fn(async (unit) => demoDeskTrends("coordinator", unit)),
     };
     return render(<LanguageProvider lang="en"><CoordinatorView data={overrides.data ?? { member: { initials: "JP" } }} api={api} onNotice={() => {}} onProfile={() => {}} /></LanguageProvider>);
   }

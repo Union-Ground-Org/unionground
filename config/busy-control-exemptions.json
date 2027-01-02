@@ -43,60 +43,20 @@
       "reviewedIn": "#8872"
     },
     {
-      "file": "src/components/CaseDashboards.jsx",
+      "file": "src/views/TaskModal.jsx",
       "tag": "button",
-      "expression": "state.loading",
+      "expression": "disabled",
       "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
+      "reason": "In ArchiveTaskPartButton, disabled is Boolean(disabledReason) && !pending: a hold while another file action on the task runs, never during this control's own archive (that runs under pending on the confirm button, which keeps focus). The button points at the shared status that explains the hold (aria-describedby).",
+      "reviewedIn": "#8435 task part archive area"
     },
     {
-      "file": "src/components/CaseHistoryTimeline.jsx",
-      "tag": "button",
-      "expression": "loading",
-      "count": 2,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/components/CaseworkHubPanel.jsx",
-      "tag": "button",
-      "expression": "last >= result.total || result.loading",
+      "file": "src/views/TaskModal.jsx",
+      "tag": "BusyButton",
+      "expression": "disabled",
       "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/components/CaseworkHubPanel.jsx",
-      "tag": "button",
-      "expression": "result.loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/components/CaseworkHubPanel.jsx",
-      "tag": "button",
-      "expression": "result.page === 0 || result.loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/components/ChapterAppointmentsPanel.jsx",
-      "tag": "button",
-      "expression": "loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/components/FloatingControls.jsx",
-      "tag": "button",
-      "expression": "historyLoading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
+      "reason": "The archive confirmation's own write runs under pending={pending}, which keeps focus; disabled is Boolean(disabledReason) && !pending, a hold while another file action on the task runs, explained by the shared status it points at.",
+      "reviewedIn": "#8435 task part archive area"
     },
     {
       "file": "src/components/StewardAppointmentsPanel.jsx",
@@ -131,105 +91,49 @@
       "reviewedIn": "#8894 review"
     },
     {
-      "file": "src/features/caseIntake/StewardCaseIntake.jsx",
-      "tag": "button",
-      "expression": "query.trim().length < 2 || search.state === \"loading\"",
+      "file": "src/features/coordination/ui/CoordinationMemberPicker.jsx",
+      "tag": "input",
+      "expression": "busy || !onSearch",
       "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
+      "reason": "busy is the panel's write (CoordinationWorkflowPanels and OrganizationCoordinationDesk pass their own busy to every form on the panel), not this control's: the name field locks so the member being written cannot change under that write, while focus stays on the pending submit of the form that runs it. Without a search function the field cannot search at all. The picker's own search runs under pending on its Search button.",
+      "reviewedIn": "#8435 coordination member picker area"
     },
     {
-      "file": "src/features/connectionSuggestions/PartnerOffices.jsx",
-      "tag": "button",
-      "expression": "moreState === \"loading\"",
+      "file": "src/features/coordination/ui/CoordinationMemberPicker.jsx",
+      "tag": "BusyButton",
+      "expression": "!onSearch || tooShort || busy",
       "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
+      "reason": "Search's own read runs under pending (it keeps focus). Its disabled reasons are a missing search function and a query under two characters, both stated through disabledReason, and the panel's write (busy, passed in by the host panel), during which focus is on the pending submit of the form that runs it.",
+      "reviewedIn": "#8435 coordination member picker area"
     },
     {
-      "file": "src/features/engagement/StaffEngagement.jsx",
-      "tag": "button",
-      "expression": "loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/engagement/StaffEngagement.jsx",
-      "tag": "button",
-      "expression": "loading || !review.sessionId",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/institutionalRecords/InstitutionalRecordsPanel.jsx",
-      "tag": "button",
-      "expression": "loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/knowledge/KnowledgeWorkspacePanel.jsx",
+      "file": "src/features/coordination/ui/CoordinationMemberPicker.jsx",
       "tag": "select",
-      "expression": "!reviewChapterId || reviewLoading",
+      "expression": "busy",
+      "count": 1,
+      "reason": "busy is the panel's write, not this control's: the member choice locks so the member being written cannot change under that write, while focus stays on the pending submit of the form that runs it.",
+      "reviewedIn": "#8435 coordination member picker area"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "button",
+      "expression": "loading",
       "count": 1,
       "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
       "reviewedIn": "#8894 review"
     },
     {
-      "file": "src/features/learningContent/LearningChoicePicker.jsx",
-      "tag": "button",
-      "expression": "current.loadingMore",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/learningContent/LearningHistoryPanel.jsx",
-      "tag": "button",
-      "expression": "current.loadingMore",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/learningContent/LearningLearnArea.jsx",
-      "tag": "button",
-      "expression": "library.loadingMore",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/learningContent/LearningManager.jsx",
-      "tag": "button",
-      "expression": "current.loadingMore",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/features/messaging/CrossChapterPeersSection.jsx",
-      "tag": "button",
-      "expression": "more.loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "BusyButton",
+      "expression": "heldByAttempt(batch)",
+      "count": 3,
+      "reason": "A hold with a stated reason, not the button's own write: while a member import attempt that may include this batch is unconfirmed, the batch's Validate, Commit and Discard are held. disabledReason keeps each one focusable and says why, and each one's own write runs under pending={busy}, which keeps focus.",
+      "reviewedIn": "#8435 member operations area"
     },
     {
       "file": "src/views/CoordinatorView.jsx",
       "tag": "button",
       "expression": "loading",
-      "count": 1,
-      "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
-      "reviewedIn": "#8894 review"
-    },
-    {
-      "file": "src/views/InvitationAcceptView.jsx",
-      "tag": "button",
-      "expression": "refreshing",
       "count": 1,
       "reason": "A read, not a write: it is disabled only while the list, page or detail it shows loads, and it starts no write, so it is outside #8435 (controls that disable during their own write).",
       "reviewedIn": "#8894 review"
@@ -243,12 +147,20 @@
       "reviewedIn": "#8894 review"
     },
     {
-      "file": "src/features/finance/ChapterFinancePanel.jsx",
+      "file": "src/views/MessagesView.jsx",
       "tag": "BusyButton",
-      "expression": "state.phase === \"loading\"",
+      "expression": "!draft.trim()",
       "count": 1,
-      "reason": "A read, not a write: the budget choice's Refresh is natively disabled only while its own budget list loads (a write elsewhere on the panel makes it pending instead), and it starts no write.",
-      "reviewedIn": "the #8435 finance and announcements slice review"
+      "reason": "Validation, not its own write: an empty message cannot be sent. The send itself runs under pending={busy || sendPending}, which keeps focus.",
+      "reviewedIn": "#8435 messaging area"
+    },
+    {
+      "file": "src/features/messaging/ArchivedSpacesPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "busy !== null && busy !== space.id",
+      "count": 1,
+      "reason": "Not its own write: a space's own restore runs under pending={busy === space.id}, which keeps focus. The other spaces' Restore holds while one restore is in flight, and disabledReason (hub.spaceRestoreBusy) keeps it focusable and says why.",
+      "reviewedIn": "#8435 messaging area"
     },
     {
       "file": "src/features/connectedWorkflows/EventDiscussion.jsx",
@@ -259,19 +171,11 @@
       "reviewedIn": "the #8435 records and automation slice review"
     },
     {
-      "file": "src/features/connectedWorkflows/EventDiscussion.jsx",
-      "tag": "button",
-      "expression": "busy",
-      "count": 2,
-      "reason": "A read, not a write: the event discussion's busy state covers only loading its participants and message pages (the participant choice and both More buttons start reads), so it is outside #8435.",
-      "reviewedIn": "the #8435 records and automation slice review"
-    },
-    {
       "file": "src/components/ChapterBudgetPanel.jsx",
       "tag": "BusyButton",
       "expression": "disabled || page === 0",
       "count": 1,
-      "reason": "Not a write state: inside Pager, disabled is its own parameter (the budget editor is open), which only shadows the panel's disabled = busy || loading alias the inventory matches by name. Each pager button already takes the panel's busy state as pending and keeps focus; native disabled stays for an open editor and the first or last page.",
+      "reason": "Not a write state: inside Pager, disabled is its own parameter (the budget editor is open), which only shadows the panel's disabled = busy || loading alias the inventory matches by name. Each pager button already takes the panel's busy state as pending and keeps focus; for an open editor and the first or last page it is blocked with a stated reason and stays focusable (#15385).",
       "reviewedIn": "the #8435 small-files slice review"
     },
     {
@@ -279,8 +183,16 @@
       "tag": "BusyButton",
       "expression": "disabled || !next",
       "count": 1,
-      "reason": "Not a write state: inside Pager, disabled is its own parameter (the budget editor is open), which only shadows the panel's disabled = busy || loading alias the inventory matches by name. Each pager button already takes the panel's busy state as pending and keeps focus; native disabled stays for an open editor and the first or last page.",
+      "reason": "Not a write state: inside Pager, disabled is its own parameter (the budget editor is open), which only shadows the panel's disabled = busy || loading alias the inventory matches by name. Each pager button already takes the panel's busy state as pending and keeps focus; for an open editor and the first or last page it is blocked with a stated reason and stays focusable (#15385).",
       "reviewedIn": "the #8435 small-files slice review"
+    },
+    {
+      "file": "src/features/seniority/SeniorityPanel.jsx",
+      "tag": "input",
+      "expression": "pending?.apply",
+      "count": 1,
+      "reason": "The file picker locks while the import is being applied, another control's write, so the applied file cannot change under it; Apply runs that write under pending and keeps focus, and a progress status announces it.",
+      "reviewedIn": "#8435 seniority import area"
     },
     {
       "file": "src/components/CaseBulkActions.jsx",
@@ -327,15 +239,6 @@
     },
     {
       "file": "src/components/DemoVoiceStudio.jsx",
-      "tag": "button",
-      "kind": "spread",
-      "expression": "{...props}",
-      "count": 1,
-      "reason": "A pass-through: StudioButton forwards its callers' own props (the demo live poll's phase and validation states), never a write in flight; the demo writes nothing.",
-      "reviewedIn": "the #8435 slice 8 review"
-    },
-    {
-      "file": "src/components/DemoVoiceStudio.jsx",
       "tag": "input",
       "expression": "livePollLocked",
       "count": 3,
@@ -359,8 +262,24 @@
       "reviewedIn": "the #8435 slice 8 review"
     },
     {
+      "file": "src/components/EventAuthoringCard.jsx",
+      "tag": "input",
+      "expression": "Boolean(form.isPublicAcrossAgencies)",
+      "count": 1,
+      "reason": "A dependency between two choices, not a write: sharing an event across all agencies already shares it with the person's own agency, so the own-agency box is locked while the all-agencies box is on. No write runs; the event's own save is a pending control.",
+      "reviewedIn": "#8435 event authoring area"
+    },
+    {
+      "file": "src/components/EventAuthoringCard.jsx",
+      "tag": "BusyButton",
+      "expression": "clockBlocked",
+      "count": 2,
+      "reason": "A timed event needs a ready chapter clock and review of times entered on a different clock. disabledReason={clockReason} explains the block and keeps Save and Save draft focusable. Each button's own write uses pending={busy}.",
+      "reviewedIn": "#16597 (event authoring, #9446)"
+    },
+    {
       "file": "src/features/orgSetup/SetupReviewPage.jsx",
-      "tag": "button",
+      "tag": "BusyButton",
       "expression": "!adding.name.trim()",
       "count": 1,
       "reason": "Validation, not a write state: the add-row dialog's name is empty; adding is that dialog's draft, not a write in progress.",
@@ -408,24 +327,6 @@
       "reviewedIn": "the #8435 slice 11 review"
     },
     {
-      "file": "src/components/FilterPills.jsx",
-      "tag": "button",
-      "kind": "pass-through",
-      "expression": "option.disabled",
-      "count": 1,
-      "reason": "Not a write state today: an option's own availability, passed by its caller, and no caller in src renders FilterPills. A caller that later puts a busy flag inside an option would not add an inventory row of its own (the row stays option.disabled), so that caller's review must convert this control to a pending one; this entry covers no busy option.",
-      "reviewedIn": "the #8435 slice 11 review; reason reworded for a review note"
-    },
-    {
-      "file": "src/components/SegmentedControl.jsx",
-      "tag": "button",
-      "kind": "pass-through",
-      "expression": "option.disabled",
-      "count": 1,
-      "reason": "Not a write state today: an option's own availability, passed by its caller, and no caller in src renders SegmentedControl. A caller that later puts a busy flag inside an option would not add an inventory row of its own (the row stays option.disabled), so that caller's review must convert this control to a pending one; this entry covers no busy option.",
-      "reviewedIn": "the #8435 slice 11 review; reason reworded for a review note"
-    },
-    {
       "file": "src/components/ResidenceAgeFields.jsx",
       "tag": "select",
       "kind": "pass-through",
@@ -433,6 +334,14 @@
       "count": 1,
       "reason": "A pass-through that no caller uses: LegalAcceptancePrompt, InvitationAcceptView and OpenSignupView render ResidenceAgeFields without a disabled prop, so the select is never disabled for a write.",
       "reviewedIn": "the #8435 slice 11 review"
+    },
+    {
+      "file": "src/components/Dialogs.jsx",
+      "tag": "BusyButton",
+      "expression": "!hasSubmission",
+      "count": 1,
+      "reason": "Validation, not its own write: the vote or pulse answer cannot be sent until a choice is made. Its own write runs under pending={busy}, which keeps focus.",
+      "reviewedIn": "#8435 vote and pulse dialog area"
     },
     {
       "file": "src/components/WorkspacePages.jsx",
@@ -452,30 +361,6 @@
       "reviewedIn": "the #8435 slice 11 review"
     },
     {
-      "file": "src/features/onboardingGuideEngine/OrgStartGuideCard.jsx",
-      "tag": "button",
-      "expression": "unavailable",
-      "count": 1,
-      "reason": "Not a write state: unavailable is pending (the card is the Suspense fallback shown while the guide's code loads, a read the page starts, not this button) or loadFailed (the code failed to load and the card offers Reload). The loaded guide renders its own card without either, so no write of this button ever runs while it is disabled.",
-      "reviewedIn": "Public release review"
-    },
-    {
-      "file": "src/features/onboardingGuideEngine/OrgStartGuideCard.jsx",
-      "tag": "BusyButton",
-      "expression": "unavailable",
-      "count": 1,
-      "reason": "Not a write state: the live card's Done is disabled natively only while unavailable, which is pending (the Suspense fallback shown while the guide's code loads) or loadFailed (the code failed to load and the card offers Reload); the loaded guide renders its own card without either. Done's own write, the live acknowledgment, runs under pending={celebrating}, which keeps focus.",
-      "reviewedIn": "#9903 (record #9895)"
-    },
-    {
-      "file": "src/views/FormsView.jsx",
-      "tag": "BusyButton",
-      "expression": "!canSubmit",
-      "count": 1,
-      "reason": "Validation, not a write state: canSubmit needs every answer, a current filer signature where one is required, the form still open here and its files available. The inventory links it to a busy name only through an unrelated id declaration elsewhere in the file. The submit itself runs under pending={busy}, and a newly unavailable submit applies only after pending ends.",
-      "reviewedIn": "Public release review"
-    },
-    {
       "file": "src/views/StewardView.jsx",
       "tag": "BusyButton",
       "expression": "filingBlocked",
@@ -484,52 +369,28 @@
       "reviewedIn": "Public release review"
     },
     {
-      "file": "src/features/intakeQueue/TopicUpdatePanel.jsx",
+      "file": "src/views/TaskArchivePanel.jsx",
       "tag": "BusyButton",
-      "expression": "!ready || Boolean(busy)",
+      "expression": "Boolean(readRequest || (restoring && restoring !== task.id))",
       "count": 1,
-      "reason": "Not this control's own request: Preview is natively unavailable while the draft is incomplete or while Send a test or Refresh runs. The panel runs one request at a time; while another control's request runs, focus is on that pending control, not this one. Its own request runs under pending={busy === \"preview\"}, which keeps it focusable while that request runs (usePendingDisabled holds its settled native state; tests/topic-update-panel.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
+      "reason": "Not the button's own write: a row's own restore runs under pending={restoring === task.id}, which keeps focus. The hold is the archive page still loading, or another row's restore in flight, and disabledReason keeps the button focusable and says which.",
+      "reviewedIn": "#8435 task archive area"
     },
     {
-      "file": "src/features/intakeQueue/TopicUpdatePanel.jsx",
+      "file": "src/views/TaskArchivePanel.jsx",
       "tag": "BusyButton",
-      "expression": "!ready || mail.ready !== true || Boolean(busy)",
+      "expression": "Boolean(restoring)",
       "count": 1,
-      "reason": "Not this control's own request: Send a test to me is natively unavailable while the draft is incomplete, mail is not set up, or while Preview or Refresh runs. The panel runs one request at a time; while another control's request runs, focus is on that pending control, not this one. Its own request runs under pending={busy === \"test\"}, which keeps it focusable while that request runs (usePendingDisabled holds its settled native state; tests/topic-update-panel.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
-    },
-    {
-      "file": "src/features/intakeQueue/TopicUpdatePanel.jsx",
-      "tag": "button",
-      "expression": "!canSend || Boolean(busy)",
-      "count": 1,
-      "reason": "Starts no request: Send to N only opens the confirmation. It is natively unavailable until a delivered test of this exact text exists, and while Preview, Send a test or Refresh runs. The panel runs one request at a time; while another control's request runs, focus is on that pending control, not this one. The send itself is the confirmation's Yes, send it, a pending control.",
-      "reviewedIn": "the #8435 slice C362 review"
-    },
-    {
-      "file": "src/features/intakeQueue/TopicUpdatePanel.jsx",
-      "tag": "BusyButton",
-      "expression": "Boolean(busy)",
-      "count": 2,
-      "reason": "Not this control's own request: Yes, send it and Refresh are each natively unavailable while the other panel request runs. The panel runs one request at a time; while another control's request runs, focus is on that pending control, not this one. Each one's own request runs under pending={busy === \"send\"} or pending={busy === \"refresh\"}, which keeps it focusable while that request runs (usePendingDisabled; tests/topic-update-panel.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
-    },
-    {
-      "file": "src/features/intakeQueue/TopicUpdatePanel.jsx",
-      "tag": "button",
-      "expression": "Boolean(busy)",
-      "count": 1,
-      "reason": "Starts no request: the confirmation's Cancel only closes it. It is natively unavailable while Yes, send it runs, so the send cannot be abandoned mid-request; focus is then on Yes, send it, a pending control.",
-      "reviewedIn": "the #8435 slice C362 review"
+      "reason": "Load more (or Retry) holds while a row's restore is in flight, another control's write, so the list does not page under it; disabledReason (tasks.archiveRestorePending) keeps it focusable and says why. Its own read starts a new page and shows a loading status.",
+      "reviewedIn": "#8435 task archive area"
     },
     {
       "file": "src/features/intakeQueue/FounderInvitationPanel.jsx",
       "tag": "button",
       "expression": "Boolean(busy)",
-      "count": 2,
+      "count": 1,
       "reason": "Starts no write: Invite the founder opens the form and Cancel closes it. Each is natively unavailable while another write on the same People waiting row runs (status, note, pass or the invitation itself). A row runs one write at a time; while another control's write runs, focus is on that pending control, not this one. The invitation's own write is Send founder invitation, a pending control (tests/people-waiting-busy-focus.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
+      "reviewedIn": "the #8435 slice review"
     },
     {
       "file": "src/features/intakeQueue/FounderInvitationPanel.jsx",
@@ -537,23 +398,7 @@
       "expression": "Boolean(busy || reason)",
       "count": 1,
       "reason": "The validation reason keeps Send founder invitation focusable. This control is natively disabled during another write on the same row. Its own request uses pending={busy === \"founder\"} to keep focus on the submit button (tests/people-waiting-busy-focus.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review, updated for #9468 slice 4"
-    },
-    {
-      "file": "src/features/intakeQueue/PeopleWaitingPage.jsx",
-      "tag": "button",
-      "expression": "Boolean(busy)",
-      "count": 1,
-      "reason": "Starts no write: Pass to an organization only opens the search. It is natively unavailable while another write on the same row runs. A row runs one write at a time; while another control's write runs, focus is on that pending control, not this one. The pass itself is its confirmation, a pending control.",
-      "reviewedIn": "the #8435 slice C362 review"
-    },
-    {
-      "file": "src/features/intakeQueue/PeopleWaitingPage.jsx",
-      "tag": "BusyButton",
-      "expression": "Boolean(busy)",
-      "count": 1,
-      "reason": "Not this control's own write: the pass confirmation is natively unavailable while another write on the same row runs. A row runs one write at a time; while another control's write runs, focus is on that pending control, not this one. Its own request runs under pending={busy === \"pass\"}, which keeps it focusable while that request runs (usePendingDisabled holds its settled native state; tests/people-waiting-busy-focus.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
+      "reviewedIn": "the #8435 slice review, updated for #9468 slice 4"
     },
     {
       "file": "src/features/intakeQueue/PeopleWaitingPage.jsx",
@@ -561,31 +406,15 @@
       "expression": "busy === \"status\"",
       "count": 1,
       "reason": "Starts no write: the status choice only sets the draft that Save status writes. It is natively unavailable while that save runs, so the choice cannot change under the write; focus is then on Save status, a pending control (tests/people-waiting-busy-focus.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
-    },
-    {
-      "file": "src/features/intakeQueue/PeopleWaitingPage.jsx",
-      "tag": "BusyButton",
-      "expression": "status === row.status || Boolean(busy)",
-      "count": 1,
-      "reason": "Not this control's own write: Save status is natively unavailable while the chosen status is the saved one, or while another write on the same row runs. A row runs one write at a time; while another control's write runs, focus is on that pending control, not this one. Its own request runs under pending={busy === \"status\"}, which keeps it focusable while that request runs (usePendingDisabled holds its settled native state; tests/people-waiting-busy-focus.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
-    },
-    {
-      "file": "src/features/intakeQueue/PeopleWaitingPage.jsx",
-      "tag": "BusyButton",
-      "expression": "note.trim() === (row.operatorNote ?? \"\") || Boolean(busy)",
-      "count": 1,
-      "reason": "Not this control's own write: Save note is natively unavailable while the note equals the saved one, or while another write on the same row runs. A row runs one write at a time; while another control's write runs, focus is on that pending control, not this one. Its own request runs under pending={busy === \"note\"}, which keeps it focusable while that request runs (usePendingDisabled holds its settled native state; tests/people-waiting-busy-focus.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
+      "reviewedIn": "the #8435 slice review"
     },
     {
       "file": "src/views/FormsView.jsx",
-      "tag": "button",
-      "expression": "busy",
+      "tag": "BusyButton",
+      "expression": "Boolean(submitBlockKey)",
       "count": 1,
-      "reason": "Starts no write: Keep draft only closes the discard confirmation. It is natively unavailable while Discard runs, so the confirmation cannot close under the discard; focus is then on Discard, a pending control with its own lock (tests/forms-discard-ui.test.jsx).",
-      "reviewedIn": "the #8435 slice C362 review"
+      "reason": "Not its own write: the filing's submit runs under pending={busy}, which keeps focus. submitBlockKey names why the form cannot be filed yet (already filed elsewhere, files required, a required answer missing, or a signature needed), and disabledReason keeps the button focusable and says which.",
+      "reviewedIn": "#8435 forms area"
     },
     {
       "file": "src/components/AdministrativeEvidencePanel.jsx",
@@ -593,7 +422,7 @@
       "expression": "Boolean(packetBlock)",
       "count": 1,
       "reason": "Not a write state: Draft packet is blocked only while its form is incomplete (no included evidence, no issue chosen or no title). With disabledReason, BusyButton keeps a blocked button focusable and aria-disabled (not natively disabled), shows the reason beside it and announces it on a press. While its own write runs it is a pending control (pending={busy}) and keeps focus.",
-      "reviewedIn": "the #8435 slice C531 triage of the Nov 22-24 candidates"
+      "reviewedIn": "the #8435 triage of the Nov 22-24 candidates"
     },
     {
       "file": "src/components/AdministrativeEvidencePanel.jsx",
@@ -601,16 +430,7 @@
       "expression": "Boolean(actionBlock)",
       "count": 1,
       "reason": "Not a write state: Run action is blocked only while no action or no matching target is chosen. With disabledReason, BusyButton keeps a blocked button focusable and aria-disabled (not natively disabled), shows the reason beside it and announces it on a press. While its own write runs it is a pending control (pending={busy}) and keeps focus.",
-      "reviewedIn": "the #8435 slice C531 triage of the Nov 22-24 candidates"
-    },
-    {
-      "file": "src/views/MessagesView.jsx",
-      "tag": "input",
-      "kind": "spread",
-      "expression": "{...mentionCandidates ? { role: \"combobox\", \"aria-autocomplete\": \"list\", \"aria-expanded\": mention.open, \"aria-controls\": mention.open ? `${threadDomId}-mentions` : undefined, \"aria-activedescendant\": mention.open ? `${threadDomId}-mention-${mention.sel}` : undefined, onKeyDown: mentionKeyDown, onClick: (event) => scanMention(event.target.value, event.target.selectionStart) } : {}}",
-      "count": 1,
-      "reason": "A pass-through, not a write state: when mention suggestions exist the spread adds combobox ARIA attributes (role, aria-autocomplete, aria-expanded, aria-controls, aria-activedescendant) and two handlers, onKeyDown (mentionKeyDown, which moves through and picks a suggestion) and onClick (which re-scans the draft for a mention). It never carries disabled, and the composer input has no disabled of its own.",
-      "reviewedIn": "the #8435 slice C531 triage of the Nov 22-24 candidates"
+      "reviewedIn": "the #8435 triage of the Nov 22-24 candidates"
     },
     {
       "file": "src/views/PayToolsView.jsx",
@@ -619,15 +439,919 @@
       "expression": "{...inputProps}",
       "count": 1,
       "reason": "A pass-through, not a write state: PayInput forwards its caller props to the input, and none of its 26 callers in this file passes disabled or readOnly (the pay calculator writes nothing).",
-      "reviewedIn": "the #8435 slice C531 triage of the Nov 22-24 candidates"
+      "reviewedIn": "the #8435 triage of the Nov 22-24 candidates"
     },
     {
-      "file": "src/components/ChapterLifecycleAdmin.jsx",
+      "file": "src/components/CaseworkHubPanel.jsx",
       "tag": "BusyButton",
-      "expression": "confirmOpen.status === \"checking\"",
+      "expression": "Boolean(bulkHold)",
       "count": 1,
-      "reason": "Not this control's own write: checking belongs to the Revoke opener's read (set when Revoke is pressed, while focus is on Revoke), and the confirmation is natively unavailable only during that read. Pressing the confirmation sets verifying only in its fresh state, which makes it a pending control that keeps focus (pending={busy !== null || confirmOpen.verifying === true}); in its failed state the press starts the revoke write, which is pending too. Neither press returns it to checking.",
-      "reviewedIn": "Public release review"
+      "reason": "Validation, not a write state: bulkHold names a missing case, a mixed-status selection or a missing next status. It carries a disabledReason, so BusyButton keeps it focusable (aria-disabled, never natively disabled), names the rule beside it and announces the rule on a press. The bulk update itself runs under pending={Boolean(busy)}.",
+      "reviewedIn": "#11070 (record #9468)"
+    },
+    {
+      "file": "src/features/analytics/ui/AnalyticsParityPanels.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(saveHold)",
+      "count": 1,
+      "reason": "Validation, not a write state: saveHold names a missing dataset, layout name or chapter. It carries a disabledReason, so BusyButton keeps it focusable (aria-disabled, never natively disabled), names the rule beside it and announces the rule on a press. The layout save runs under pending={busy}.",
+      "reviewedIn": "#11070 (record #9468)"
+    },
+    {
+      "file": "src/features/pulse/ui/PulseSavedCharts.jsx",
+      "tag": "BusyButton",
+      "expression": "saveBlocked || withdrawn",
+      "count": 1,
+      "reason": "Not this save's write state: saveBlocked is a terminal replay answer (the create key expired or was used for another draft), after which no retry can succeed. It carries a disabledReason, so BusyButton keeps it focusable (aria-disabled, never natively disabled), names the rule beside it and announces the rule on a press. withdrawn is a measure the server no longer offers this person, which no save can cure either; it brings its own disabledReason. The save itself runs under pending={saving}.",
+      "reviewedIn": "#11070 (record #9468); #16677 (record #16622)"
+    },
+    {
+      "file": "src/features/pulse/ui/PulseSavedCharts.jsx",
+      "tag": "input",
+      "expression": "saveBlocked",
+      "count": 2,
+      "reason": "The saved-chart builder's fields lock only after a save whose outcome is final (already created, or a retry the server will not take), so a person cannot keep editing a chart that will not be saved; that hold is not a write in flight. While a save runs the fields stay editable and Save is a pending control that keeps focus, and while the hold lasts Save states why (disabledReason) and the status line announces it.",
+      "reviewedIn": "#8435 Pulse saved charts area"
+    },
+    {
+      "file": "src/features/pulse/ui/PulseSavedCharts.jsx",
+      "tag": "select",
+      "expression": "saveBlocked",
+      "count": 8,
+      "reason": "The saved-chart builder's fields lock only after a save whose outcome is final (already created, or a retry the server will not take), so a person cannot keep editing a chart that will not be saved; that hold is not a write in flight. While a save runs the fields stay editable and Save is a pending control that keeps focus, and while the hold lasts Save states why (disabledReason) and the status line announces it.",
+      "reviewedIn": "#8435 Pulse saved charts area"
+    },
+    {
+      "file": "src/components/AdminCaseTypesCard.jsx",
+      "tag": "BusyButton",
+      "expression": "!namesValid",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/AdminCaseTypesCard.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(addReason)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/AdminCaseTypesCard.jsx",
+      "tag": "BusyButton",
+      "expression": "lastActive",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/ArchivedFilesPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(disabled || readRequest || deleting || (restoring && restoring !== file.id) || file.deletionRequestedAt || deletionStarted.has(file.id))",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/ArchivedFilesPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(disabled || readRequest || restoring || (deleting && deleting !== file.id))",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/ArchivedFilesPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(working)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/CaseBulkActions.jsx",
+      "tag": "BusyButton",
+      "expression": "(assignRosterGated) || (assignWrites.length === 0)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/CaseworkHubPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "last >= result.total",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/CaseworkOperationsPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "linkOptions.length === 0",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/Dialog.jsx",
+      "tag": "button",
+      "expression": "closePending",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/FormFilingControls.jsx",
+      "tag": "ArchivedFilesPanel",
+      "expression": "busy !== \"\"",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/GroupTimeInput.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...props}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/PresidentInvitations.jsx",
+      "tag": "BusyButton",
+      "expression": "sendingUnavailable || needsChapter || needsRole",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/PresidentInvitations.jsx",
+      "tag": "input",
+      "expression": "sendingUnavailable",
+      "count": 2,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/PresidentInvitations.jsx",
+      "tag": "select",
+      "expression": "sendingUnavailable",
+      "count": 3,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/PresidentInvitations.jsx",
+      "tag": "select",
+      "expression": "sendingUnavailable || needsChapter",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/StewardCaseFiles.jsx",
+      "tag": "ArchivedFilesPanel",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/StewardCaseFiles.jsx",
+      "tag": "EvidenceUpload",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/components/WageClaimDeadlinesPanel.jsx",
+      "tag": "select",
+      "expression": "syncState.busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/analytics/ui/AnalyticsParityPanels.jsx",
+      "tag": "button",
+      "expression": "pagination.page + 1 >= pagination.pageCount",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/analytics/ui/AnalyticsParityPanels.jsx",
+      "tag": "button",
+      "expression": "pagination.page === 0",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/analytics/ui/MemberReportCard.jsx",
+      "tag": "button",
+      "expression": "retrying",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/appFeedback/AppFeedbackEntry.jsx",
+      "tag": "Switch",
+      "expression": "!canReply || busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/caseIntake/CoordinatorIntakeFollowUp.jsx",
+      "tag": "select",
+      "expression": "Boolean(pending)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/caseIntake/MemberCaseWizard.jsx",
+      "tag": "input",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/compass/ActionPlanner.jsx",
+      "tag": "Button",
+      "expression": "w.busy",
+      "count": 6,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/compass/ActionPlanner.jsx",
+      "tag": "input",
+      "expression": "w.busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/compass/ActionPlanner.jsx",
+      "tag": "select",
+      "expression": "w.busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/conversationItems/ConversationItems.jsx",
+      "tag": "BusyButton",
+      "expression": "loading || !choice || !body.trim()",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/conversationItems/ConversationItems.jsx",
+      "tag": "select",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/decisionGuides/DecisionGuideAttach.jsx",
+      "tag": "fieldset",
+      "kind": "pass-through",
+      "expression": "disabled",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "BusyButton",
+      "expression": "!(item.options || []).length",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(floorReason)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(timeProblem)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "BusyButton",
+      "expression": "atQuestionLimit",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "DecisionGuideAttach",
+      "expression": "busy",
+      "count": 2,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "button",
+      "expression": "index === 0",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "button",
+      "expression": "index === draft.questions.length - 1",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/engagement/StaffEngagement.jsx",
+      "tag": "input",
+      "expression": "busy || unsavedWaiverFloor",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/institutionalRecords/InstitutionalRecordsPanel.jsx",
+      "tag": "button",
+      "expression": "loading",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberContacts/MemberContactLog.jsx",
+      "tag": "input",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "BusyButton",
+      "expression": "checked.length === 0",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"active\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"delayDays\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"position\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"subject\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...field(\"locale\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/memberOperations/MemberOperations.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...field(\"body\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/messaging/ArchivedMessagesPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "busyId !== null && busyId !== message.id",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/messaging/CatchUpPanel.jsx",
+      "tag": "BusyButton",
+      "expression": "pending",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/messaging/ChannelPostModeration.jsx",
+      "tag": "input",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/notices/OfficerNoticeDesk.jsx",
+      "tag": "BusyButton",
+      "expression": "!pendingAudienceOffered",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/notices/OfficerNoticeDesk.jsx",
+      "tag": "BusyButton",
+      "expression": "audiences.status !== \"ready\" || audiences.options.length === 0",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/operations/AuditLedgerExportCard.jsx",
+      "tag": "button",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/operations/AuditLedgerExportCard.jsx",
+      "tag": "button",
+      "expression": "state.phase === \"verifying\"",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/operations/AuditLedgerExportCard.jsx",
+      "tag": "input",
+      "expression": "busy",
+      "count": 2,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/operations/AuditLedgerExportCard.jsx",
+      "tag": "input",
+      "expression": "state.phase === \"verifying\"",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/orgSetup/ChapterUnitsCard.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...common}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/orgSetup/ChapterUnitsCard.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...common}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/organizerPeople/CoordinatorPeopleWorkspace.jsx",
+      "tag": "Button",
+      "expression": "Boolean(addingId) && addingId !== candidate.userId",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/organizerPeople/OrganizerPeopleSetup.jsx",
+      "tag": "Button",
+      "expression": "pending && selectedMember?.userId !== member.userId",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/organizerPeople/OrganizerPeopleSetup.jsx",
+      "tag": "select",
+      "expression": "pending",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/pageExplainers/ReportProblem.jsx",
+      "tag": "fieldset",
+      "expression": "sending",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/pageExplainers/ReportProblem.jsx",
+      "tag": "input",
+      "expression": "sending",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/pageExplainers/ReportProblem.jsx",
+      "tag": "textarea",
+      "expression": "sending",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/payProofLog/EvidencePack.jsx",
+      "tag": "fieldset",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/profilePhoto/PhotoEditor.jsx",
+      "tag": "input",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/pulse/ui/PulseSavedCharts.jsx",
+      "tag": "PreviewSeries",
+      "expression": "saving || saveBlocked",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/features/pulse/ui/PulseSavedCharts.jsx",
+      "tag": "fieldset",
+      "kind": "pass-through",
+      "expression": "disabled",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/CasesView.jsx",
+      "tag": "ArchivedFilesPanel",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/CollectiveActionsView.jsx",
+      "tag": "BusyButton",
+      "expression": "unread && (moreFailed || offList)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/CoordinatorView.jsx",
+      "tag": "ArchivedFilesPanel",
+      "expression": "busy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/FormsView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...named}",
+      "count": 2,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/FormsView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...requirement}",
+      "count": 3,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/FormsView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...named}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/FormsView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...requirement}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/FormsView.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...requirement}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/MemberSupportView.jsx",
+      "tag": "BusyButton",
+      "expression": "!hasActiveStep",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/MemberSupportView.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(action.reason)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/MemberSupportView.jsx",
+      "tag": "BusyButton",
+      "expression": "reach === \"alerted\"",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/MemberSupportView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(name)}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/MemberSupportView.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...field(\"notes\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/MessagesView.jsx",
+      "tag": "BusyButton",
+      "expression": "!onSend || Boolean(taskBlock)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "BusyButton",
+      "expression": "Boolean(replyBlock)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "BusyButton",
+      "expression": "publishBlocked",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "GroupInstantInput",
+      "expression": "timeKept",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"keywords\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"name\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"nameEs\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"ref\", \"articleRef\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "input",
+      "kind": "spread",
+      "expression": "{...field(\"title\")}",
+      "count": 3,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...field(\"documentType\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...field(\"kind\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...field(\"recordType\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...field(\"status\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "select",
+      "kind": "spread",
+      "expression": "{...field(\"visibility\")}",
+      "count": 2,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...field(\"body\")}",
+      "count": 3,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...field(\"description\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...field(\"descriptionEs\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/ProductHubView.jsx",
+      "tag": "textarea",
+      "kind": "spread",
+      "expression": "{...field(\"summary\")}",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/StewardView.jsx",
+      "tag": "BusyButton",
+      "expression": "!words",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/StewardView.jsx",
+      "tag": "DecisionGuideAttach",
+      "expression": "publishBusy",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/StewardView.jsx",
+      "tag": "input",
+      "expression": "Boolean(resourceId || attachedItem)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/StewardView.jsx",
+      "tag": "select",
+      "expression": "Boolean(scheduleFor || attachedItem)",
+      "count": 1,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
+    },
+    {
+      "file": "src/views/TasksView.jsx",
+      "tag": "button",
+      "expression": "confirmPresence.closing",
+      "count": 2,
+      "reason": "Not reviewed yet. It came with the January 2027 catch-up and turns itself off while it works, so keyboard focus can be lost. To be converted to a pending control or given a reason.",
+      "reviewedIn": "not reviewed"
     }
   ]
 }

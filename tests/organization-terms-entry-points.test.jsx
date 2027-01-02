@@ -15,18 +15,23 @@ function ExplicitLanguageProbe({ lang }) {
 const actor = { userId: "u", organizationId: "org", chapterId: "ch", membershipStatus: "active", organizationStatus: "active", organizationRoles: [], chapterRoles: [] };
 
 describe("organization terms at direct catalogue entry points", () => {
-  it.each(["en", "es"])("carries organization words into explicit-language components in %s", (lang) => {
+  it.each(["en", "es"])("keeps organization wording language-bound in explicit-language components in %s", (lang) => {
     const overrides = { "term.chapter": "unit", "term.chapters": "units" };
     const { container, rerender } = render(<LanguageProvider lang={lang} labelOverrides={overrides}>
       <StaffAuthoringHint lang={lang} item="clauses" />
       <MemberQaForum lang={lang} actor={actor} questions={[]} />
       <ExplicitLanguageProbe lang={lang} />
     </LanguageProvider>);
-    expect(container.textContent).not.toMatch(/\bchapter\b|capítulo/iu);
-    expect(container.textContent).toMatch(/unit/);
-    expect(screen.getByText("Unit")).toBeInTheDocument();
-    rerender(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": "section" }}><ExplicitLanguageProbe lang={lang} /></LanguageProvider>);
-    expect(screen.getByText("Section")).toBeInTheDocument();
+    if (lang === "en") {
+      expect(container.textContent).not.toMatch(/\bchapter\b/iu);
+      expect(container.textContent).toMatch(/unit/);
+      expect(screen.getByText("Unit")).toBeInTheDocument();
+      rerender(<LanguageProvider lang={lang} labelOverrides={{ "term.chapter": "section" }}><ExplicitLanguageProbe lang={lang} /></LanguageProvider>);
+      expect(screen.getByText("Section")).toBeInTheDocument();
+    } else {
+      expect(container.textContent).toContain("Campaña");
+      expect(container.textContent).not.toMatch(/unit|chapter/iu);
+    }
   });
 
   it("keeps explicit-language components usable outside an organization provider", () => {
@@ -36,7 +41,7 @@ describe("organization terms at direct catalogue entry points", () => {
 
   it("inherits the provider language when none was explicitly requested", () => {
     render(<LanguageProvider lang="es" labelOverrides={{ "term.chapter": "unidad" }}><ExplicitLanguageProbe /></LanguageProvider>);
-    expect(screen.getByText("Unidad")).toBeInTheDocument();
+    expect(screen.getByText("Campaña")).toBeInTheDocument();
   });
 
   it("renames SCIM's chapter setup without rewriting chapter names", async () => {
@@ -53,7 +58,7 @@ describe("organization terms at direct catalogue entry points", () => {
 
   it("renames nested guide lines and Q&A refusals before inserting authored values", () => {
     const t = organizationTranslator("en", { "term.chapter": "unit" });
-    expect(renderGuideCopy("en", { key: "guideEngine.announce.milestone", params: { n: 1, title: { key: "nav.myChapter" } } }, t)).toContain("My unit");
+    expect(renderGuideCopy("en", { key: "guideEngine.announce.milestone", params: { n: 1, title: { key: "admin.title" } } }, t)).toContain("Unit admin");
     expect(renderGuideCopy("en", { key: "admin.chapterLifecycle.memberContext", params: { chapter: "Example Chapter", roles: "Steward" } }, t)).toContain("Home unit: Example Chapter");
     expect(qaFailureText("en", { code: "chapter_required" }, t)).toContain("unit");
     expect(qaFailureText("en", { code: "membership_revoked" }, t)).toContain("unit");

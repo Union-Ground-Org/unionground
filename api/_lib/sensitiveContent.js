@@ -1,3 +1,5 @@
+import { SHARED_DEMO_PRACTICE_ONLY_HINT } from "./http.js";
+import { isSharedDemoVisitor } from "./sharedDemo.js";
 import { decryptSensitive, encryptSensitive } from "./sensitiveDataCrypto.js";
 
 export const SENSITIVE_FIELDS = {
@@ -75,17 +77,44 @@ export async function hydrateAccommodations(client, snapshot, organization, ring
       staffNote: row.staff_note, ...(row.contentError ? { contentError: row.contentError } : {}) };
   }) };
 }
+// #14122: an accommodation request's earlier status reasons, in words. The
+// card's own rule decides first: the caller's token reads the request row
+// (its row policy and the PIN step-up), in the server-derived organization.
+// Then the history's reasons read returns each sealed reason (the staff_note
+// envelope as it stood after that change, bound to this request), and each is
+// opened on its own: one that cannot be opened is marked, never returned as
+// ciphertext, and the others still open. A refusal throws
+// "sensitive-data-refused"; any other failure throws an unavailable read.
+const REFUSAL_CODES = new Set(["22023", "42501"]);
+export async function revealAccommodationHistoryReasons(client, requestId, organization, ring) {
+  const card = await client.from("member_accommodation_requests").select("id,organization_id")
+    .eq("organization_id", organization).eq("id", requestId).limit(1);
+  if (card.error) throw new Error("sensitive-data-read-unavailable");
+  const request = card.data?.[0];
+  if (!request || request.id !== requestId || request.organization_id !== organization) throw new Error("sensitive-data-refused");
+  const kept = await client.rpc("list_member_accommodation_history_reasons", { p_request_id: requestId });
+  if (kept.error) throw new Error(REFUSAL_CODES.has(String(kept.error.code || "")) ? "sensitive-data-refused" : "sensitive-data-read-unavailable");
+  if (!Array.isArray(kept.data)) throw new Error("sensitive-data-read-unavailable");
+  return kept.data.filter((entry) => typeof entry?.id === "string").map((entry) => {
+    const row = revealRowOrError("member_accommodation_requests", {
+      id: request.id, organization_id: request.organization_id, encrypted_content: { staff_note: entry.envelope },
+    }, ring);
+    return row.contentError || !row.staff_note ? { id: entry.id, contentError: "sensitive-content-unavailable" } : { id: entry.id, reason: row.staff_note };
+  });
+}
 export async function trustedSensitiveWrite(client, service, prepared) {
   // getUser verifies the token with Auth; never decode a caller claim locally.
   const identity = await client.auth.getUser();
   if (identity.error || !identity.data?.user?.id) throw new Error("sensitive-data-write-refused");
+  // #16388: the database's own answer to a shared demo person, given before their words are staged.
+  if (isSharedDemoVisitor(null, identity.data.user)) return { data: null, status: 403, error: { code: "42501", hint: SHARED_DEMO_PRACTICE_ONLY_HINT, message: "Practice only" } };
   const ticket = await service.rpc("stage_sensitive_write", { p_actor: identity.data.user.id, ...prepared });
   if (ticket.error || typeof ticket.data !== "string") throw new Error("sensitive-data-write-refused");
   return client.rpc("write_sensitive_content", { ...prepared, p_ticket: ticket.data });
 }
 
 // SEC-UG-FMLA-FORM-ANSWERS-ENCRYPTION-PARITY-20261022: the FMLA
-// templates' answers are one envelope per form (owner default D1). Must match
+// templates' answers are one envelope per form. Must match
 // private.form_template_is_sealed in supabase/migrations.
 export const SEALED_FORM_TEMPLATES = new Set(["fmla_self", "fmla_family"]);
 const FORM_KEY = /^[A-Za-z0-9_]{1,80}$/;

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   CANARY_CLEAN,
   CANARY_EICAR,
@@ -16,16 +16,13 @@ import {
   SCANNER_FIXTURE_FILES,
   SCANNER_PROOF_ENV_NAMES,
   SCANNER_STATUS_KEYS,
-  SIGNATURE_DNS_NAME,
   SIGNATURE_PROOF_BUDGET_MS,
   assessCanaryScans,
   assessSignatureFiles,
   assessSignatureReply,
   canaryConfigurationFromDirectory,
   chooseClamdPort,
-  dnsDailyVersion,
   isEligibleClamdPort,
-  lookupSignatureDnsRecord,
   parseSignatureFileHeader,
   readSignatureHeadersFromContainer,
   scannerProofDirectoryPattern,
@@ -34,7 +31,7 @@ import {
   scannerStatusFromSupabaseStatus,
   signatureAgeNoticeLine,
   signatureStaleAfterMs,
-  staleSignatureReason,
+  verifyProofSignature,
   writeScannerFixtures,
 } from "../scripts/prepare-private-file-scanner-proof.mjs";
 
@@ -222,12 +219,11 @@ describe("private upload scanner proof preparation", () => {
     expect(assessCanaryScans({ eicar, clean: { ...clean, signatureVersion: 28114 } }, now))
       .toMatchObject({ ok: false, failures: [expect.stringContaining("different signature identities")] });
 
-    // The API refuses at 48 hours; the canary refuses at 24 so the alert fires
-    // while everything still works.
+    // The monitor warns early without changing either scanner verdict.
     expect(CANARY_WARN_AGE_MS).toBeLessThan(MAX_SIGNATURE_AGE_MS);
     const stale = new Date(now - (CANARY_WARN_AGE_MS + 60_000)).toISOString();
     expect(assessCanaryScans({ eicar: { ...eicar, signatureDate: stale }, clean: { ...clean, signatureDate: stale } }, now))
-      .toMatchObject({ ok: false, failures: [expect.stringContaining("warn threshold")] });
+      .toMatchObject({ ok: true, failures: [], warnings: [expect.stringContaining("warn threshold")] });
     expect(assessCanaryScans({ eicar: { ...eicar, signatureDate: "not a date" }, clean: { ...clean, signatureDate: "not a date" } }, now).ok)
       .toBe(false);
   });
@@ -279,8 +275,8 @@ describe("private upload scanner proof preparation", () => {
       const at = (ageMs) => assessSignatureFiles([header(28174, now - ageMs)], now);
       expect(at(35.9 * HOUR)).toMatchObject({ readable: true, notice: false, stale: false, ageMs: 35.9 * HOUR });
       expect(at(36 * HOUR)).toMatchObject({ notice: true, stale: false });
-      // 47.5 h is the cutoff itself (48 h less the 30 minute budget): still usable, one second later is not.
-      expect(at(47.5 * HOUR)).toMatchObject({ notice: true, stale: false });
+      expect(at(47.5 * HOUR - 1000)).toMatchObject({ notice: true, stale: false });
+      expect(at(47.5 * HOUR)).toMatchObject({ notice: true, stale: true });
       expect(at(47.5 * HOUR + 1000)).toMatchObject({ notice: true, stale: true });
       expect(MAX_SIGNATURE_AGE_MS).toBe(48 * HOUR);
       expect(signatureStaleAfterMs()).toBe(47.5 * HOUR);
@@ -296,7 +292,7 @@ describe("private upload scanner proof preparation", () => {
     it("words the notice with the age and the cutoff, annotated for GitHub when asked", () => {
       const line = signatureAgeNoticeLine({ signatureVersion: 28173, ageMs: 40.25 * HOUR });
       expect(line).toBe(
-        "NOTICE: ClamAV signature 28173 is 40.25h old, past the 36.00h notice line; it is refused at 47.50h, so a skipped upstream publish now fails the scanner proof.",
+        "NOTICE: ClamAV signature 28173 is 40.25h old, past the 36.00h notice line; from 47.50h the scanner proof requires independent publisher agreement.",
       );
       expect(signatureAgeNoticeLine({ signatureVersion: 28173, ageMs: 40.25 * HOUR }, { annotate: true }))
         .toMatch(/^::notice title=ClamAV signatures are ageing::ClamAV signature 28173 is 40\.25h old/);
@@ -330,42 +326,36 @@ describe("private upload scanner proof preparation", () => {
       write(37 * HOUR);
       expect(run()).toMatch(/\nNOTICE: ClamAV signature 28174 is 37\.0\dh old/);
       write(48 * HOUR);
-      expect(() => run()).toThrow(/past the 47\.50h cutoff/);
+      expect(run()).toContain("Verify publisher agreement externally");
+      write(168 * HOUR + 1000);
+      expect(() => run()).toThrow(/168h hard cap/);
     });
   });
 
-  describe("stale-signatures failure text", () => {
+  describe("independent publisher proof", () => {
     const reply = "ClamAV 1.5.4/28173/Tue Nov  3 06:27:52 2026";
-    const assessment = assessSignatureReply(reply, Date.parse("2026-11-05T06:02:52Z"));
+    const cutoff = Date.parse("2026-11-05T05:57:52Z");
 
-    it("names the measured age, the cutoff, the loaded signature and the DNS value for an upstream gap", () => {
-      expect(assessment).toMatchObject({ fresh: false, reason: "stale-signatures" });
-      const text = staleSignatureReason({ reply, assessment, dnsRecord: "1.4.6:63:28173:1793890800:1:90:49192:339" });
-      expect(text).toBe(
-        "stale-signatures: ClamAV 1.5.4 signature 28173 is 47.58h old, past the 47.50h cutoff (48.00h scanner rule less the 30 minute proof budget); "
-        + 'current.cvd.clamav.net TXT "1.4.6:63:28173:1793890800:1:90:49192:339"; '
-        + "upstream advertises no newer set, so this is an upstream gap, not a failure on our side "
-        + "(ClamAV 1.5.4/28173/Tue Nov  3 06:27:52 2026)",
-      );
+    it("does not contact a resolver before the ordinary cutoff, and requires agreement at it", async () => {
+      const observe = vi.fn(async () => ({ version: 28173, expiresAt: new Date(cutoff + 60000).toISOString(), reason: "agreed" }));
+      await expect(verifyProofSignature(reply, { now: () => cutoff - 1, observe })).resolves.toMatchObject({ fresh: true });
+      expect(observe).not.toHaveBeenCalled();
+      await expect(verifyProofSignature(reply, { now: () => cutoff, observe }))
+        .resolves.toMatchObject({ fresh: true, publishingGap: true, publisherVersion: 28173 });
+      expect(observe).toHaveBeenCalledOnce();
     });
 
-    it("tells our own failed update from an upstream gap, and survives an unreadable record", () => {
-      const reason = (dnsRecord) => staleSignatureReason({ reply, assessment, dnsRecord });
-      expect(reason("1.4.6:63:28174:1793890800:1:90:49192:339")).toContain("our update did not fetch it");
-      expect(reason("1.4.6:63:28100:1793890800:1:90:49192:339")).toContain("DNS record is itself behind");
-      expect(reason("garbage")).toContain("upstream state unknown");
-      expect(reason(null)).toContain("current.cvd.clamav.net TXT could not be read; upstream state unknown");
-      expect(dnsDailyVersion("1.4.6:63:28174:1793890800:1:90:49192:339")).toBe(28174);
-      expect(dnsDailyVersion(null)).toBeNull();
-    });
-
-    it("reads the TXT value through an injected resolver and returns null when it fails", async () => {
-      const seen = [];
-      const resolver = { resolveTxt: async (name) => { seen.push(name); return [["1.4.6:63:28174:", "1793890800:1:90:49192:339"]]; } };
-      await expect(lookupSignatureDnsRecord({ resolver })).resolves.toBe("1.4.6:63:28174:1793890800:1:90:49192:339");
-      expect(seen).toEqual([SIGNATURE_DNS_NAME]);
-      await expect(lookupSignatureDnsRecord({ resolver: { resolveTxt: async () => { throw new Error("ESERVFAIL"); } } })).resolves.toBeNull();
-      await expect(lookupSignatureDnsRecord({ resolver: { resolveTxt: async () => [] } })).resolves.toBeNull();
+    it("refuses a lagging set, a missing publisher, and a set that will reach the hard cap", async () => {
+      const expiresAt = new Date(cutoff + 60000).toISOString();
+      const observe = vi.fn(async () => ({ version: 28174, expiresAt, reason: "agreed" }));
+      await expect(verifyProofSignature(reply, { now: () => cutoff, observe }))
+        .resolves.toMatchObject({ fresh: false, publisherVersion: 28174 });
+      await expect(verifyProofSignature(reply, { now: () => cutoff, observe: async () => null }))
+        .resolves.toMatchObject({ fresh: false, publisherOutcome: "unavailable" });
+      observe.mockClear();
+      await expect(verifyProofSignature(reply, { now: () => cutoff + 120 * 3600000, observe }))
+        .resolves.toMatchObject({ fresh: false, publisherOutcome: "beyond-hard-cap" });
+      expect(observe).not.toHaveBeenCalled();
     });
   });
 });

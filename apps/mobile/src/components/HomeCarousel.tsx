@@ -1,47 +1,48 @@
+import { useWorkplaceIssuesReleased, withoutHeldWorkplaceIssueGroups } from '../features/workplaceIssues/workplaceIssuesRelease';
 import { useNativeUi } from "../lib/useNativeUi";
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren, type ReactNode } from 'react';
-import { Animated, BackHandler, Easing, Keyboard, PanResponder, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type TextProps } from 'react-native';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
+import { Animated, BackHandler, Easing, Keyboard, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View, type TextProps, type ViewStyle } from 'react-native';
 import { Text } from './Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { contentStartInset, homeScrollOffset, readHomeScrollPosition, nativeTabContentInset, setDockSuppressed, syncHomeDrawerReveal, useDockSuppressed, useHomeAwayFromTop, useHomeHandleRowTop } from '../lib/chrome';
-import { androidMinimizedHomeReserve, HOME_HANDLE_FADE, homeHandleClipInset, homeHandleDrawn, homeHandleReach, homeHandleWholeFromOffset } from '../lib/chromeGeometry';
+import { contentStartInset, homeScrollOffset, readHomeScrollPosition, nativeTabContentInset, setDockSuppressed, syncHomeDrawerReveal, useDockSuppressed, useHomeAwayFromTop, useHomeHandleRowTop, useHomeScrollToTopRequests } from '../lib/chrome';
+import { HOME_HANDLE_FADE, homeHandleClipInset, homeHandleDrawn, homeHandleReach, homeHandleWholeFromOffset, pinnedRowContentInset } from '../lib/chromeGeometry';
+import { useScreenReader } from '../lib/screenReader';
+import { TabHalves, useReadingFrame, useSideTabs } from '../lib/readingRegions';
 import { drawerFrame, interactiveDrawer, type OpenDrawer } from '../lib/drawerEdgeGeometry';
+import { DRAWER_DRAG_IDLE_MS, DRAWER_SPRING, DRAWER_SPRING_DEADLINE_MS, useDrawerRecoveryTimer } from '../lib/drawerRecovery';
 import { fontScaleLayoutKey } from '../lib/fontScaleRelayout';
-import { featureGroupsForHat, featureGroupsForRoles, staffDeskHomeRole, withMyCampaignGroup, withoutDuesGroups, workItemsForHat, workItemsForRoles } from '../lib/hatFunctions';
-import { canOpenFeature } from '../lib/featureCatalog';
-import { useStaffDeskNumbers } from '../features/home/useStaffDeskNumbers';
+import { featureGroupsForHat, withMyCampaignGroup } from '../lib/hatFunctions';
 import { GuidedListToggle } from '../features/onboardingGuide/OnboardingGuideCard';
 import { useOnboardingGuide } from '../features/onboardingGuide/useOnboardingGuide';
+import { searchableToolGroups } from '../features/searchTools';
 import { guidedDestinationGroups, hiddenDestinationCount } from '../lib/onboardingGuide';
 import { quickActionsScope } from '../lib/quickActions';
 import { useReduceMotion } from '../lib/reduceMotion';
+import { useTabRootExitBand } from '../lib/tabRootExitBand';
 import { haptics } from '../services/haptics';
-import { useChannelStore } from '../data/useChannels';
 import { useApp } from '../state/AppProvider';
 import { elevation, revealedShadow } from '../theme/elevation';
 import { useTheme } from '../theme/ThemeProvider';
 import { minimumTouchTarget, radii, spacing } from '../theme/tokens';
-import { FontScaleRelayout } from './FontScaleRelayout';
 import { FunctionDeck } from './FunctionDeck';
-import { Body, Button, Heading } from './ui';
-import { WorkWidgets } from './WorkWidgets';
 
 import { typeface } from '../theme/typeface';
-const DRAWER_WIDTH_RATIO = 0.76;
-// BUG-UG-NATIVE-HOME-DRAWER-FRAME-SEAMS-20261102 (owner ruling,
-// November 3): the moving Home sheet is a rounded panel with a shadow, not a
-// flat edge with a hairline. It is a level-3 surface, so it takes that rung of
-// the radius ladder and the level-3 shadow (src/theme/elevation.ts).
-const HOME_CARD_RADIUS = radii.sheetRadius;
+// The side card: each drawer takes
+// 83% of the width, so a 17% strip of Home stays showing.
+const DRAWER_WIDTH_RATIO = 0.83;
+// BUG-UNIONGROUND-NATIVE-HOME-DRAWER-FRAME-SEAMS-20261102:
+// the moving Home sheet is a rounded panel with a shadow, not a
+// flat edge with a hairline, with the level-3 shadow (src/theme/elevation.ts).
+// Its corner is the screen's own corner, at
+// full size from the first pixel of a swipe and on Apple's continuous curve
+// (iPhone only; Android draws the plain curve), so the whole screen appears to
+// slide aside.
+const HOME_CARD_RADIUS = radii.screenCornerRadius;
 const PEEK_THRESHOLD = 8;
 const DIRECTION_LOCK = 10;
-// While a drawer is revealed the moving Home sheet wears a light veil of its
-// own canvas: the peek stays the close target and keeps its full size, but its
-// half-clipped header, badges, and rows stop competing with the open drawer.
-const HOME_VEIL_OPACITY = 0.55;
 // Dynamic Type on the handle labels follows the floating hat pill: scale to
 // 1.4x, then truncate with an ellipsis.
 // BUG-UG-NATIVE-HOME-HANDLE-PILL-LABELS-MISSING-LARGEST-LIGHT-20261103:
@@ -50,10 +51,14 @@ const HOME_VEIL_OPACITY = 0.55;
 // never shrunk.
 const handleLabelText: Pick<TextProps, 'ellipsizeMode' | 'maxFontSizeMultiplier' | 'numberOfLines'> = { ellipsizeMode: 'tail', maxFontSizeMultiplier: 1.4, numberOfLines: 1 };
 const MemoFunctionDeck = memo(FunctionDeck);
-const MemoWorkWidgets = memo(WorkWidgets);
+// Which drawer a sheet offset reveals: past the peek threshold, or none.
+// Home's one drawer is All features on
+// the left. Its right edge opens Compass (QuickActionsDrawer), as on every
+// other screen, and the Work page that sat there is retired.
+const drawerAt = (offset: number): OpenDrawer => offset > PEEK_THRESHOLD ? 'features' : null;
 
 export function HomeCarousel({ children }: PropsWithChildren) {
-  const { t, language } = useNativeUi();
+  const { t } = useNativeUi();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
@@ -64,81 +69,68 @@ export function HomeCarousel({ children }: PropsWithChildren) {
   // is the live value at gesture time; the state above still drives renders.
   const reduceMotionRef = useRef(reduceMotion);
   reduceMotionRef.current = reduceMotion;
-  const { width, height, fontScale } = useWindowDimensions();
+  const window = useWindowDimensions();
+  const { fontScale } = window;
+  const { width, height } = useReadingFrame() ?? window;
   // The handles sit outside Screen's FontScaleRelayout, so their labels take
   // the same key and are measured again at a text-size change, never drawn
   // inside a frame measured at the old size (#6928).
   const handleLabelKey = fontScaleLayoutKey(fontScale);
   const {
-    dashboard,
-    error,
-    refreshing,
-    refresh,
     authorizedRoles,
     chapterRoles,
+    coordinatorNotices,
     organizationRoles,
     mode,
-    previewDesk,
     previewHat,
-    previewWidgetLayout,
-    setPreviewWidgetLayout,
     duesContext,
-    sessionRestricted,
-    chosenStaffRole,
   } = useApp();
-  // Match Home's role and feature boundary before reusing its desk reader.
-  const staffRole = staffDeskHomeRole({ mode, sessionRestricted, chosenStaffRole, authorizedRoles });
-  const deskRole = staffRole && canOpenFeature(mode, staffRole, null, chapterRoles, organizationRoles) ? staffRole : null;
-  const deskNumbers = useStaffDeskNumbers(deskRole);
-  const channelStore = useChannelStore();
-  useSyncExternalStore(channelStore.subscribe, channelStore.getVersion);
-  const inboxChannels = channelStore.channels().filter((channel) => (
-    mode !== 'preview' || previewHat !== 'member' || !channel.locked
-  ));
-  const drawerWidth = width * DRAWER_WIDTH_RATIO;
+  // While a fold or hinge divides Home (record 15492) the drawer fills the
+  // first half and Home slides over to the other, so neither crosses it.
+  const halves = useContext(TabHalves);
+  const deckWidth = halves ? insets.left + halves.leading : width * DRAWER_WIDTH_RATIO;
+  const drawerWidth = deckWidth + (halves?.gap ?? 0);
   const homePeekWidth = width - drawerWidth;
-  // The two labelled handles share one row budget: each may take at most half
-  // of the row inside the feed's inset, less one gap, so at an accessibility
-  // text size the Work pill cannot grow over the All features pill (Codex P2
-  // on PR #4750). A label that still does not fit shrinks, then truncates;
-  // its full name stays in the accessibility label.
-  const handleBudget = Math.floor((width - spacing.lg * 2 - spacing.sm) / 2);
-  // The one content start line, the same on the drawers as on every other
+  // The labelled handle may take the row inside the feed's inset less one
+  // 48pt control column and a gap at its right end, so it never reaches the
+  // right edge where a swipe opens Compass (#4750: the last
+  // 28pt on iPhone, 64pt on Android, both inside that column and the inset).
+  // Half the row cut Spanish's "Todas las funciones" at the default size
+  // (record 14689, area 2); the pill still sizes to its label, so English is
+  // unchanged. A label that still does not fit truncates; its full name
+  // stays in the accessibility label.
+  const handleBudget = Math.floor((halves ? deckWidth : width) - spacing.lg * 2 - minimumTouchTarget - spacing.sm);
+  // The one content start line, the same on the drawer as on every other
   // surface (REQ-UG-MOBILE-TOP-CHROME-PROGRESSIVE-BLUR-FLOATING-PILL-20261010).
   // No drawer draws a band at its top: scrolled rows pass behind the clock
-  // (owner ruling, Nov 22-23, 2026; #9607).
-  const topPad = contentStartInset(insets.top);
-  // Home publishes the bottom of its stat band; the two open handles sit on
-  // their own row below it rather than over its rounded corners (item 5).
+  // (#9607).
+  // Under the store demo's labelled Exit demo the drawer starts below its
+  // 48pt tap band, as Home's feed does, so its first row (All features'
+  // Close and return to home) never sits where a tap ends the demo (#11061;
+  // #11072).
+  const exitBand = useTabRootExitBand();
+  const topPad = exitBand ? pinnedRowContentInset(insets.top, spacing.xs, 0) : contentStartInset(insets.top);
+  // Home publishes a dedicated feed row so neither handle covers a card.
   const handleRowTop = useHomeHandleRowTop();
-  // PREVIEW Home reserves the row under its stat band and live Home under its
-  // member summary (HomeHandleRow). A Home still loading, or the welcome-back
-  // view, publishes nothing, so a zero row keeps the handles vertically
-  // centred as before instead of parking both under the status bar.
-  // The measured row lives in the feed, so it rides the feed's scroll the way
-  // the PREVIEW hat pill does (gate round 2 on PR #4266). The handles stay in
-  // the accessibility tree throughout: Home's 1pt away-from-top flag would hide
-  // them while their row is still on screen (gate round 3).
-  const handleTravel = useMemo(() => Animated.multiply(homeScrollOffset, -1), []);
-  // BUG-UG-NATIVE-ANDROID-MINIMIZED-NAV-DEAD-BAND-OVER-HOME-HANDLES-20261109:
-  // hiding the Android tab host does not take its hit target with it. Shorten
-  // Home by the band that host can still cover. The handles stay on their
-  // reserved row and Home clips them to its box, so a row below the box draws
-  // nothing into that band and is never pinned over the desk card or desk
-  // summary (BUG-UG-NATIVE-ANDROID-PINNED-HOME-HANDLES-COVER-DESK-CARDS-20261109).
-  // The away-from-top flag must not remove the handles from the tree.
+  // Loading and welcome-back Home publish no row, so their handles stay
+  // centred. A measured row rides with the feed like the hat pill. The clip
+  // follows the visible navigation without hiding handles solely on scroll.
   const homeAwayFromTop = useHomeAwayFromTop();
-  const dockSuppressed = useDockSuppressed();
-  const handleClipInset = homeHandleClipInset(insets.bottom, Platform.OS, dockSuppressed);
-  const minimizedReserve = Platform.OS === 'android' && homeAwayFromTop && !dockSuppressed
-    ? androidMinimizedHomeReserve(insets.bottom, spacing.xl, minimumTouchTarget)
-    : 0;
-  // UX-UG-NATIVE-HOME-BOTTOM-BAND-CUT-PILLS-AND-TOP-EDGE-20261122:
+  const screenReader = useScreenReader();
+  const sideTabs = useSideTabs();
+  const handleClipInset = homeHandleClipInset(
+    insets.bottom,
+    Platform.OS,
+    useDockSuppressed(),
+    // Beside the page, Android's tabs cover none of its bottom edge.
+    sideTabs ? 0 : homeAwayFromTop && !screenReader ? spacing.xl + minimumTouchTarget : undefined,
+  );
+  // UX-UNIONGROUND-NATIVE-HOME-BOTTOM-BAND-CUT-PILLS-AND-TOP-EDGE-20261122:
   // the clip above the tab band cut the pills in half while their row crossed
   // it. A handle is now drawn only while it is whole inside the clip, and a
   // hidden one takes no tap.
   // The clip and the pills are mounted again only when the window or the text
-  // size changes (#9630 final, r3s1): a new mount reports every size, so a
+  // size changes (#9630): a new mount reports every size, so a
   // pill whose frame did not move is still measured. Each mount has its own
   // number, and a report from an older mount is dropped (#9630 split, Sol
   // answer 4). A drawer only moves the clip's bottom edge: the clip reports
@@ -151,13 +143,13 @@ export function HomeCarousel({ children }: PropsWithChildren) {
   // The clip runs from Home's top to its inset, so the height it reported
   // plus the inset it reported at is Home's own height. A drawer that changes
   // the inset gives the clip's new height at once, never a stale one
-  // (#9630 final, r4g1), and the clip's next report confirms it.
+  // (#9630), and the clip's next report confirms it.
   const [clipMeasure, setClipMeasure] = useState({ mount: -1, height: 0, inset: 0 });
   const handleClipHeight = clipMeasure.mount === handleMountId && clipMeasure.height > 0 ? clipMeasure.height + clipMeasure.inset - handleClipInset : 0;
-  // Each pill's current height (#9630 round 1, r2g1): a pill that gets
+  // The pill's current height (#9630): a pill that gets
   // shorter, after a text size change, is whole again as soon as it fits.
-  const [pillMeasure, setPillMeasure] = useState({ mount: -1, features: 0, work: 0 });
-  const pillHeights = pillMeasure.mount === handleMountId ? pillMeasure : { features: 0, work: 0 };
+  const [pillMeasure, setPillMeasure] = useState({ mount: -1, features: 0 });
+  const pillHeights = pillMeasure.mount === handleMountId ? pillMeasure : { features: 0 };
   // Each pill has its own threshold, so a short pill is not held hidden by a
   // taller one. A measured row waits for the clip and
   // that pill before the pill is drawn, so it is never shown cut on its first
@@ -166,17 +158,39 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     ? Number.POSITIVE_INFINITY
     : homeHandleWholeFromOffset(handleRowTop, homeHandleReach(minimumTouchTarget, pillHeight), handleClipHeight);
   const featuresWholeFrom = pillWholeFrom(pillHeights.features);
-  const workWholeFrom = pillWholeFrom(pillHeights.work);
+  // iOS can report a negative offset during a pull or bounce at the top.
+  // Even a pill that fits at rest can be clipped then. Let the pill follow
+  // the row only as far down as it fits; the feed still bounces.
+  const restingReach = featuresWholeFrom === null ? homeHandleReach(minimumTouchTarget, pillHeights.features) : 0;
+  const lowestHandleOffset = Math.min(0, handleRowTop + restingReach - handleClipHeight);
+  // Record 12805 (motion-ios-002): the row travels with the feed both ways, a
+  // pull past the top included. It used to stop at the lowest place its pills
+  // fit, so on a pull-down the feed slid on under it and the pills sat on the
+  // stats card. Past that place the pills now fade instead, over the last
+  // HOME_HANDLE_PULL_FADE points, so the clip never draws a cut sliver.
+  const handleTravel = useMemo(() => homeScrollOffset.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -1],
+    extrapolate: 'extend',
+  }), []);
+  // Gone by the lowest place the pills fit, and never dimmed at rest or while
+  // scrolling up (the fade lies wholly below offset 0).
+  const pullFadeEnd = Math.min(lowestHandleOffset + HOME_HANDLE_PULL_FADE, 0);
+  const pullFadeStart = Math.min(lowestHandleOffset, pullFadeEnd - 1);
+  const handlePullFade = useMemo(() => homeScrollOffset.interpolate({
+    inputRange: [pullFadeStart, pullFadeEnd],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  }), [pullFadeStart, pullFadeEnd]);
   // The scroll listener reads the latest values through refs and re-renders
   // only when a pill changes between drawn and hidden, never per frame.
   const handleOffset = useRef(readHomeScrollPosition());
-  const handleWholeFromRef = useRef({ features: featuresWholeFrom, work: workWholeFrom });
-  handleWholeFromRef.current = { features: featuresWholeFrom, work: workWholeFrom };
+  const handleWholeFromRef = useRef({ features: featuresWholeFrom });
+  handleWholeFromRef.current = { features: featuresWholeFrom };
   // A pill acts and is announced only once its fade has ended and it is
   // fully drawn.
   const drawnNow = (offset: number) => ({
     features: homeHandleDrawn(offset, handleWholeFromRef.current.features),
-    work: homeHandleDrawn(offset, handleWholeFromRef.current.work),
   });
   const handlesDrawn = drawnNow(handleOffset.current);
   const handlesDrawnRef = useRef(handlesDrawn);
@@ -186,7 +200,7 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     const follow = (offset: number) => {
       handleOffset.current = offset;
       const next = drawnNow(offset);
-      if (next.features !== handlesDrawnRef.current.features || next.work !== handlesDrawnRef.current.work) redrawHandles((count) => count + 1);
+      if (next.features !== handlesDrawnRef.current.features) redrawHandles((count) => count + 1);
     };
     const listener = homeScrollOffset.addListener(({ value }) => follow(value));
     // A scroll between the first read and this listener is not missed
@@ -194,7 +208,7 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     follow(readHomeScrollPosition());
     return () => homeScrollOffset.removeListener(listener);
   }, []); // follow and drawnNow read only refs.
-  // The fade starts where the pill is already whole (#9630 round 1, r2s1),
+  // The fade starts where the pill is already whole (#9630),
   // so no partly drawn frame can show a cut sliver, and ends where it acts.
   const pillOpacity = (wholeFrom: number | null) => wholeFrom === null
     ? 1
@@ -202,13 +216,9 @@ export function HomeCarousel({ children }: PropsWithChildren) {
       ? 0
       : homeScrollOffset.interpolate({ inputRange: [wholeFrom, wholeFrom + HOME_HANDLE_FADE], outputRange: [0, 1], extrapolate: 'clamp' });
   const featuresOpacity = useMemo(() => pillOpacity(featuresWholeFrom), [featuresWholeFrom]);
-  const workOpacity = useMemo(() => pillOpacity(workWholeFrom), [workWholeFrom]);
-  const measurePill = useCallback((pill: 'features' | 'work', height: number) => {
+  const measurePill = useCallback((height: number) => {
     if (handleMount.current.id !== handleMountId) return;
-    setPillMeasure((current) => {
-      const base = current.mount === handleMountId ? current : { mount: handleMountId, features: 0, work: 0 };
-      return base === current && current[pill] === height ? current : { ...base, [pill]: height };
-    });
+    setPillMeasure((current) => current.mount === handleMountId && current.features === height ? current : { mount: handleMountId, features: height });
   }, [handleMountId]);
   const measureClip = useCallback((height: number) => {
     if (handleMount.current.id !== handleMountId) return;
@@ -216,17 +226,19 @@ export function HomeCarousel({ children }: PropsWithChildren) {
   }, [handleMountId, handleClipInset]);
   const handleRowMeasured = handleRowTop > 0;
   const handleRow = (handleOpacity: Animated.AnimatedInterpolation<number> | number) => handleRowMeasured
-    ? { top: handleRowTop, opacity: handleOpacity, transform: [{ translateY: handleTravel }] }
+    ? { top: handleRowTop, opacity: Animated.multiply(handlePullFade, handleOpacity), transform: [{ translateY: handleTravel }] }
     : styles.drawerOpenHandleCentred;
   // A hidden handle is also hidden from VoiceOver and TalkBack, and its press
-  // does nothing (#9630 final, r3g2). The drawers stay reachable through the
-  // "Home navigation" actions while it is hidden.
+  // does nothing (#9630). The drawer stays reachable through the
+  // "Home navigation" action while it is hidden.
   const handleState = (drawn: boolean): { pointerEvents: 'box-none' | 'none'; accessibilityElementsHidden?: boolean; importantForAccessibility?: 'no-hide-descendants' } => drawn
     ? { pointerEvents: 'box-none' }
     : { pointerEvents: 'none', accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' };
   const bottomPad = nativeTabContentInset() + insets.bottom;
   const runsDues = duesContext?.runsDues ?? null;
-  const allGroups = useMemo(() => withMyCampaignGroup(withoutDuesGroups(mode === 'preview' ? featureGroupsForHat(previewHat) : featureGroupsForRoles(chapterRoles, organizationRoles), runsDues)), [mode, previewHat, chapterRoles, organizationRoles, runsDues]);
+  // The phone's Search lists tools from the same groups (record #14728).
+  const issuesReleased = useWorkplaceIssuesReleased();
+  const allGroups = useMemo(() => withoutHeldWorkplaceIssueGroups(mode === 'preview' ? withMyCampaignGroup(featureGroupsForHat(previewHat)) : searchableToolGroups(chapterRoles, organizationRoles, coordinatorNotices, runsDues), issuesReleased), [mode, previewHat, chapterRoles, organizationRoles, coordinatorNotices, runsDues, issuesReleased]);
   // REQ-UG-PROGRESSIVE-DISCLOSURE-AND-FEATURE-DRIP-20261001: while a live
   // worker onboards, All tools holds only the core destinations; the
   // footer control below the groups is the visible way to everything.
@@ -243,15 +255,18 @@ export function HomeCarousel({ children }: PropsWithChildren) {
       onToggle={setGuideShowAll}
     />
   ) : null;
-  const workItems = useMemo(() => mode === 'preview' ? workItemsForHat(previewHat) : workItemsForRoles(chapterRoles, organizationRoles), [mode, previewHat, chapterRoles, organizationRoles]);
-  const widgetLayout = useMemo(() => previewHat ? previewWidgetLayout(previewHat) : null, [previewHat, previewWidgetLayout]);
-  const changeWidgetLayout = useCallback((next: Parameters<typeof setPreviewWidgetLayout>[1]) => {
-    if (previewHat) setPreviewWidgetLayout(previewHat, next);
-  }, [previewHat, setPreviewWidgetLayout]);
   const translateX = useRef(new Animated.Value(0)).current;
   const translateValue = useRef(0);
   const gestureStart = useRef(0);
+  const dragging = useRef(false);
+  const { clearRecovery, recoverAfter } = useDrawerRecoveryTimer();
   const animation = useRef<Animated.CompositeAnimation | null>(null);
+  const snapDestination = useRef(0);
+  // The destination of a snap that a pan grant stopped, kept until that pan
+  // either moves the sheet or is refused (#11264).
+  const interruptedSnap = useRef<number | null>(null);
+  const moved = useRef(false);
+  const returnHomeForBack = useRef<() => void>(() => {});
   const [renderOffset, setRenderOffset] = useState(0);
   const [isMoving, setIsMoving] = useState(false);
   const [settledDrawer, setSettledDrawer] = useState<OpenDrawer>(null);
@@ -281,50 +296,146 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     setDockSuppressed(next != null);
   }, []);
 
-  useEffect(() => () => { setDockSuppressed(false); syncHomeDrawerReveal(0); }, []);
+  const stopSnap = useCallback(() => {
+    clearRecovery();
+    const previous = animation.current;
+    // stop() can deliver a completion immediately or after the next drag starts.
+    animation.current = null;
+    previous?.stop();
+  }, [clearRecovery]);
 
-  useFocusEffect(useCallback(() => () => {
-    // Drawer destinations may push a sibling tab directly. Reset the retained
-    // Home scene as it loses focus so the destination receives native tabs and
-    // returning to Home never reveals a stale underlay.
-    animation.current?.stop();
-    translateX.setValue(0);
-    translateValue.current = 0;
-    setRenderOffset(0);
-    setIsMoving(false);
-    setSettledDrawer(null);
+  // The spring stores points. After a fold, keep the same endpoint,
+  // not the translation that was correct for the old pane.
+  const previousWidth = useRef(drawerWidth);
+  useLayoutEffect(() => {
+    const old = previousWidth.current;
+    previousWidth.current = drawerWidth;
+    if (old === drawerWidth) return;
+    const open = dragging.current ? translateValue.current > old / 2
+      : animation.current ? snapDestination.current > 0 : settledDrawer !== null;
+    dragging.current = false;
+    stopSnap();
+    const next = open ? drawerWidth : 0;
+    translateValue.current = next;
+    translateX.setValue(next);
+    setRenderOffset(next);
+    markSettled(drawerAt(next));
+  }, [drawerWidth, settledDrawer, stopSnap, translateX, markSettled]);
+
+  useEffect(() => () => {
+    dragging.current = false;
+    stopSnap();
     setDockSuppressed(false);
     syncHomeDrawerReveal(0);
-  }, [translateX]));
+  }, [stopSnap]);
+
+  useFocusEffect(useCallback(() => {
+    const back = Platform.OS === 'android' ? BackHandler.addEventListener('hardwareBackPress', () => {
+      // An opening drawer owns Back even before the first animation frame.
+      if (!animation.current && !dragging.current && translateValue.current === 0) return false;
+      if (!animation.current || snapDestination.current !== 0) returnHomeForBack.current();
+      return true;
+    }) : null;
+    return () => {
+      back?.remove();
+      // Drawer destinations may push a sibling tab directly. Reset the retained
+      // Home scene on blur so the destination receives native tabs and returning
+      // to Home never reveals a stale underlay.
+      dragging.current = false;
+      stopSnap();
+      translateX.setValue(0);
+      translateValue.current = 0;
+      setRenderOffset(0);
+      setIsMoving(false);
+      setSettledDrawer(null);
+      setDockSuppressed(false);
+      syncHomeDrawerReveal(0);
+    };
+  }, [stopSnap, translateX]));
 
   const snapTo = useCallback((target: number) => {
-    const destination = Math.max(-drawerWidth, Math.min(drawerWidth, target));
-    animation.current?.stop();
+    const destination = Math.max(0, Math.min(drawerWidth, target));
+    const drawer = drawerAt(destination);
+    dragging.current = false;
+    stopSnap();
+    snapDestination.current = destination;
     setIsMoving(true);
     // Reduce Motion is the same instant swap every other motion primitive in
     // the app takes: the layer still changes, it simply does not travel.
     if (reduceMotionRef.current) {
       translateX.setValue(destination);
-      markSettled(destination > PEEK_THRESHOLD ? 'features' : destination < -PEEK_THRESHOLD ? 'work' : null);
+      markSettled(drawer);
       return;
     }
-    animation.current = Animated.timing(translateX, {
+    // Record 12805: one spring opens and closes the drawer (DRAWER_SPRING).
+    const snap = Animated.spring(translateX, {
       toValue: destination,
-      duration: 360,
-      easing: Easing.bezier(0.32, 0.72, 0, 1),
+      ...DRAWER_SPRING,
       // This value supplies a clock to one React render path, including SVG.
       useNativeDriver: false,
     });
-    animation.current.start(({ finished }) => {
-      if (!finished) return;
-      markSettled(destination > PEEK_THRESHOLD ? 'features' : destination < -PEEK_THRESHOLD ? 'work' : null);
+    animation.current = snap;
+    function finishSnap(finished: boolean) {
+      if (animation.current !== snap) return;
+      animation.current = null;
+      clearRecovery();
+      // If nothing replaced this snap, land at its endpoint and restore input.
+      if (!finished) translateX.setValue(destination);
+      markSettled(drawer);
+    }
+    recoverAfter(DRAWER_SPRING_DEADLINE_MS, () => finishSnap(false));
+    // Record 12805 (motion-ios-011): the press's own work (the moving state,
+    // the tab bar standing down, the chips leaving) draws first; the spring
+    // starts on the next frame, so none of its travel is spent behind that
+    // frame and the drawer never lands in one step. A snap replaced before
+    // then never starts.
+    requestAnimationFrame(() => {
+      if (animation.current !== snap) return;
+      snap.start(({ finished }) => finishSnap(finished));
     });
-  }, [drawerWidth, translateX, markSettled]);
+  }, [drawerWidth, translateX, markSettled, stopSnap, clearRecovery, recoverAfter]);
+
+  // BUG-UNIONGROUND-NATIVE-IOS-VERTICAL-SCROLL-FREEZE-20261201 (#11264): React
+  // Native runs this pan's grant before it asks the current responder to step
+  // aside. A feed that has already scrolled refuses, and the pan then gets only
+  // a reject: no move, release or terminate. The reject undoes the grant at
+  // once, and a snap the grant stopped still lands where it was going.
+  const rejectDrag = useCallback(() => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    clearRecovery();
+    const resting = translateValue.current;
+    const destination = interruptedSnap.current
+      ?? (resting > drawerWidth * 0.5 ? drawerWidth : 0);
+    interruptedSnap.current = null;
+    if (resting !== destination) {
+      snapTo(destination);
+      return;
+    }
+    stopSnap();
+    markSettled(drawerAt(destination));
+  }, [drawerWidth, clearRecovery, markSettled, snapTo, stopSnap]);
+
+  const cancelDrag = useCallback(() => {
+    if (!dragging.current) return;
+    snapTo(translateValue.current > drawerWidth * 0.5 ? drawerWidth : 0);
+  }, [drawerWidth, snapTo]);
 
   const returnHome = useCallback(() => {
     snapTo(0);
     void haptics.select();
   }, [snapTo]);
+  returnHomeForBack.current = returnHome;
+
+  // An open Android foldable keeps its tabs beside an open drawer; Home there
+  // closes the drawer, as the strip of Home beside it does.
+  const homeRequests = useHomeScrollToTopRequests();
+  const seenHomeRequests = useRef(homeRequests);
+  useEffect(() => {
+    if (homeRequests === seenHomeRequests.current) return;
+    seenHomeRequests.current = homeRequests;
+    if (settledDrawer !== null) returnHomeForBack.current();
+  }, [homeRequests, settledDrawer]);
 
   // An open drawer is a level of Home, not a screen, so the stack has nothing
   // to pop: without this the Android Back press sent the whole app to the
@@ -345,69 +456,69 @@ export function HomeCarousel({ children }: PropsWithChildren) {
     void haptics.select();
   }, [drawerWidth, snapTo]);
 
-  const openWork = useCallback(() => {
-    snapTo(-drawerWidth);
-    void haptics.select();
-  }, [drawerWidth, snapTo]);
-  // A press acts only while its pill is fully drawn (#9630 final, r3g2), read
-  // at the press from the live offset and the current thresholds (Sol answer 1).
+  // A press acts only while its pill is fully drawn (#9630), read
+  // at the press from the live offset and the current threshold.
   const openFeaturesHandle = useCallback(() => { if (homeHandleDrawn(handleOffset.current, handleWholeFromRef.current.features)) openFeatures(); }, [openFeatures]);
-  const openWorkHandle = useCallback(() => { if (homeHandleDrawn(handleOffset.current, handleWholeFromRef.current.work)) openWork(); }, [openWork]);
 
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    // Any decisively horizontal drag on the Home card arms the drawers. The
-    // old edge-only strips sat exactly inside the band Android gesture
-    // navigation reserves for system back, so on a Pixel the OS consumed the
-    // swipe before the app ever saw it; the direction lock alone keeps the
-    // vertical feed and taps unclaimed, and Home has no horizontal scrollers
-    // to fight (the quick-actions drawer stands down on this route).
+    // Any decisively horizontal drag toward the right on the Home card arms
+    // All features. The old edge-only strips sat exactly inside the band
+    // Android gesture navigation reserves for system back, so on a Pixel the
+    // OS consumed the swipe before the app ever saw it; the direction lock
+    // alone keeps the vertical feed and taps unclaimed. A drag toward the left
+    // is refused while the sheet is at rest, so it reaches the app-wide
+    // Compass drawer above (QuickActionsDrawer);
+    // with All features open it closes the drawer.
     onMoveShouldSetPanResponder: (_event, gesture) => {
       if (Math.abs(gesture.dx) <= DIRECTION_LOCK) return false;
-      return Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.15;
+      if (Math.abs(gesture.dx) <= Math.abs(gesture.dy) * 1.15) return false;
+      return gesture.dx > 0 || translateValue.current > 0;
     },
     onPanResponderTerminationRequest: () => false,
+    // The grant may still be refused (#11264), so it changes nothing a member
+    // can see: the feed's input, VoiceOver and the tab bar stand down only once
+    // the drag moves the sheet.
     onPanResponderGrant: () => {
-      animation.current?.stop();
-      setIsMoving(true);
+      interruptedSnap.current = animation.current ? snapDestination.current : null;
+      stopSnap();
+      dragging.current = true;
+      moved.current = false;
+      recoverAfter(DRAWER_DRAG_IDLE_MS, cancelDrag);
       gestureStart.current = translateValue.current;
-      Keyboard.dismiss();
     },
+    onPanResponderReject: rejectDrag,
     onPanResponderMove: (_, gesture) => {
-      translateX.setValue(Math.max(-drawerWidth, Math.min(drawerWidth, gestureStart.current + gesture.dx)));
+      if (!dragging.current) return;
+      recoverAfter(DRAWER_DRAG_IDLE_MS, cancelDrag);
+      if (!moved.current) {
+        moved.current = true;
+        interruptedSnap.current = null;
+        setIsMoving(true);
+        Keyboard.dismiss();
+      }
+      translateX.setValue(Math.max(0, Math.min(drawerWidth, gestureStart.current + gesture.dx)));
     },
     onPanResponderRelease: (_, gesture) => {
+      if (!dragging.current) return;
       const current = translateValue.current;
       const projected = current + gesture.vx * 220;
-      let destination = 0;
-      if (projected > drawerWidth * 0.35 || current > drawerWidth * 0.5) destination = drawerWidth;
-      else if (projected < -drawerWidth * 0.35 || current < -drawerWidth * 0.5) destination = -drawerWidth;
+      const destination = projected > drawerWidth * 0.35 || current > drawerWidth * 0.5 ? drawerWidth : 0;
       snapTo(destination);
       if (Math.sign(destination) !== Math.sign(gestureStart.current)) void haptics.select();
     },
-    onPanResponderTerminate: () => {
-      snapTo(translateValue.current > drawerWidth * 0.5
-        ? drawerWidth
-        : translateValue.current < -drawerWidth * 0.5
-          ? -drawerWidth
-          : 0);
-    },
-  }), [drawerWidth, translateX, snapTo]);
+    onPanResponderTerminate: cancelDrag,
+  }), [drawerWidth, translateX, snapTo, stopSnap, recoverAfter, cancelDrag, rejectDrag]);
 
-  const featureCornerRadius = frame.featureRadius;
-  const workCornerRadius = frame.workRadius;
   // Only the revealed side rounds; the other edge stays flush with the screen.
-  const edgeRadiusStyle = {
-    borderTopLeftRadius: featureCornerRadius,
-    borderBottomLeftRadius: featureCornerRadius,
-    borderTopRightRadius: workCornerRadius,
-    borderBottomRightRadius: workCornerRadius,
+  const edgeRadiusStyle: ViewStyle = {
+    borderCurve: 'continuous',
+    borderTopLeftRadius: frame.radius,
+    borderBottomLeftRadius: frame.radius,
   };
-  // The two progresses are mutually exclusive, so their sum is the reveal.
-  const veilOpacity = frame.reveal * HOME_VEIL_OPACITY;
 
   return (
-    <View style={[styles.homeBox, { backgroundColor: theme.muted, marginBottom: minimizedReserve }]}>
+    <View style={[styles.homeBox, { backgroundColor: theme.muted }]}>
       {settledDrawer == null ? (
         <View
           accessible
@@ -415,12 +526,10 @@ export function HomeCarousel({ children }: PropsWithChildren) {
           accessibilityLabel={t("Home navigation")}
           accessibilityActions={[
             { name: 'openFeatures', label: t("Open All tools") },
-            { name: 'openWork', label: t("Open Campaign work") },
           ]}
           importantForAccessibility="yes"
           onAccessibilityAction={(event) => {
             if (event.nativeEvent.actionName === 'openFeatures') openFeatures();
-            else if (event.nativeEvent.actionName === 'openWork') openWork();
           }}
           pointerEvents="none"
           style={styles.homeDrawerActions}
@@ -431,7 +540,7 @@ export function HomeCarousel({ children }: PropsWithChildren) {
         importantForAccessibility={activeDrawer === 'features' ? 'auto' : 'no-hide-descendants'}
         pointerEvents={activeDrawer === 'features' ? 'auto' : 'none'}
         style={[styles.drawer, styles.drawerLeft, {
-          width: drawerWidth,
+          width: deckWidth,
           zIndex: visibleDrawer === 'features' ? 1 : 0,
           // Only the revealed drawer paints. The other one used to sit beneath
           // the sheet at zIndex 0 and showed through the facing corners as a
@@ -441,7 +550,7 @@ export function HomeCarousel({ children }: PropsWithChildren) {
         }]}
       >
         <MemoFunctionDeck
-          width={drawerWidth}
+          width={deckWidth}
           height={height}
           topPad={topPad}
           bottomPad={bottomPad}
@@ -452,61 +561,18 @@ export function HomeCarousel({ children }: PropsWithChildren) {
         />
       </View>
 
-      <View
-        accessibilityElementsHidden={activeDrawer !== 'work'}
-        importantForAccessibility={activeDrawer === 'work' ? 'auto' : 'no-hide-descendants'}
-        pointerEvents={activeDrawer === 'work' ? 'auto' : 'none'}
-        style={[styles.drawer, styles.drawerRight, {
-          // Under-layer canvas: unelevated and dimmer than the Home sheet
-          // (brief §E), the same muted canvas the features deck already used.
-          backgroundColor: theme.muted,
-          width: drawerWidth,
-          zIndex: visibleDrawer === 'work' ? 1 : 0,
-          opacity: visibleDrawer === 'work' ? 1 : 0,
-        }]}
-      >
-        {dashboard ? (
-          <DrawerPage width={drawerWidth} height={height} topPad={topPad} bottomPad={bottomPad}>
-            <Heading>{t("Campaign work")}</Heading>
-            <MemoWorkWidgets
-              dashboard={dashboard}
-              desk={previewDesk}
-              channels={inboxChannels}
-              items={workItems}
-              language={language}
-              staffRole={deskRole}
-              staffNumbers={deskNumbers?.status === 'ready' ? deskNumbers.numbers : []}
-              customizable={mode === 'preview' && previewHat != null}
-              layout={widgetLayout}
-              onLayoutChange={changeWidgetLayout}
-            />
-          </DrawerPage>
-        ) : (
-          // The drawer is reachable before the dashboard resolves, so it states
-          // the load and offers the same retry the Home card does. Not
-          // StateMessage: that queues its own VoiceOver announcement, and the
-          // Home card's copy is already mounted and announcing.
-          <DrawerPage width={drawerWidth} height={height} topPad={topPad} bottomPad={bottomPad}>
-            <Heading>{t("Campaign work")}</Heading>
-            <View accessibilityLiveRegion="polite" style={styles.drawerState}>
-              <Body muted>{error ?? t("Loading your home.")}</Body>
-              {error ? <Button label={refreshing ? t("Retrying…") : t("Try again")} disabled={refreshing} onPress={() => { void refresh(); }} /> : null}
-            </View>
-          </DrawerPage>
-        )}
-      </View>
-
       {/* The sheet's outer view casts the panel shadow and must not clip, or
           iOS drops the shadow; the inner view clips the feed to the same
           corners. */}
       <View
         {...(settledDrawer ? {} : pan.panHandlers)}
+        onTouchCancel={cancelDrag}
         accessibilityElementsHidden={visibleDrawer != null || isMoving}
         importantForAccessibility={visibleDrawer != null || isMoving ? 'no-hide-descendants' : 'auto'}
         pointerEvents={settledDrawer ? 'none' : 'auto'}
         style={[
           styles.homeCard,
-          revealedShadow(elevation.level3, frame.reveal, visibleDrawer === 'features' ? 'left' : 'right'),
+          revealedShadow(elevation.level3, frame.reveal, 'left'),
           {
             backgroundColor: theme.background,
             transform: [{ translateX: frame.x }],
@@ -514,46 +580,40 @@ export function HomeCarousel({ children }: PropsWithChildren) {
           edgeRadiusStyle,
         ]}
       >
+        {/* The strip of
+            Home left showing beside an open drawer stays at full contrast,
+            with no veil over it. */}
         <View style={[styles.homeCardClip, edgeRadiusStyle]}>
           <View style={styles.fill} pointerEvents={visibleDrawer != null || isMoving ? 'none' : 'auto'}>{children}</View>
-          <View
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            pointerEvents="none"
-            style={[styles.homeVeil, { backgroundColor: theme.background, opacity: veilOpacity }]}
-          />
         </View>
       </View>
 
         <View
           {...pan.panHandlers}
+          onTouchCancel={cancelDrag}
           pointerEvents={settledDrawer ? 'auto' : 'none'}
           accessibilityElementsHidden={activeDrawer == null}
           importantForAccessibility={activeDrawer == null ? 'no-hide-descendants' : 'auto'}
-          style={[
-            styles.homePeek,
-            visibleDrawer === 'features'
-              ? { right: 0, width: homePeekWidth }
-              : { left: 0, width: homePeekWidth },
-          ]}
+          style={[styles.homePeek, { right: 0, width: homePeekWidth }]}
         >
-          {/* Rendered only while a drawer is open: Android's accessibility
-              tree still listed the disabled button over the closed Home, so
-              TalkBack could announce a control that did nothing. */}
-          {activeDrawer != null ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("Close drawer and return to Home")}
-              onPress={returnHome}
-              style={styles.homePeekTarget}
-            />
-          ) : null}
+          {activeDrawer != null ? <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("Close drawer and return to Home")}
+            onPress={returnHome}
+            style={styles.homePeekTarget}
+          /> : null}
         </View>
-      {settledDrawer == null ? (
+      {(
+        // Record 12805 (motion-ios-012): the handles ride with the Home card
+        // (the same frame.x), so they slide away under the opening drawer and
+        // come back with Home instead of sitting over the drawer list and
+        // popping out or back in after the slide. With a drawer open they stay
+        // drawn on the strip of Home beside it, out of touch and of the
+        // accessibility tree (the strip's own control returns to Home).
         // Keyed by the mount: a window or text size change mounts the clip and
-        // both pills again, and each reports its size. React Native calls
+        // the pill again, and each reports its size. React Native calls
         // onLayout only on mount or when a frame moves.
-        <View key={handleMountId} testID="home-drawer-handle-clip" pointerEvents="box-none" onLayout={(event) => measureClip(event.nativeEvent.layout.height)} style={[styles.drawerHandleClip, { bottom: handleClipInset }]}>
+        <View key={handleMountId} testID="home-drawer-handle-clip" pointerEvents={settledDrawer ? 'none' : 'box-none'} accessibilityElementsHidden={settledDrawer != null} importantForAccessibility={settledDrawer != null ? 'no-hide-descendants' : 'auto'} onLayout={(event) => measureClip(event.nativeEvent.layout.height)} style={[styles.drawerHandleClip, { bottom: handleClipInset, transform: [{ translateX: frame.x }] }]}>
           {/* Preserve the handles' full-height coordinate plane (including the
               loading-state centre). Only this transparent sibling is clipped;
               the sheet and feed remain full-edge. */}
@@ -572,7 +632,7 @@ export function HomeCarousel({ children }: PropsWithChildren) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("Open All tools")}
-              onLayout={(event) => measurePill('features', event.nativeEvent.layout.height)}
+              onLayout={(event) => measurePill(event.nativeEvent.layout.height)}
               onPress={openFeaturesHandle}
               style={[styles.drawerOpenHandle, { maxWidth: handleBudget, backgroundColor: theme.secondary, borderColor: theme.border }]}
             >
@@ -580,59 +640,15 @@ export function HomeCarousel({ children }: PropsWithChildren) {
               <Text key={handleLabelKey} {...handleLabelText} style={[styles.drawerOpenHandleLabel, { color: theme.secondaryForeground }]}>{t("All tools")}</Text>
             </Pressable>
           </Animated.View>
-          <Animated.View
-            {...handleState(handlesDrawn.work)}
-            style={[styles.drawerOpenHandleColumn, styles.drawerOpenHandleRight, handleRow(workOpacity)]}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("Open Campaign work")}
-              onLayout={(event) => measurePill('work', event.nativeEvent.layout.height)}
-              onPress={openWorkHandle}
-              style={[styles.drawerOpenHandle, { maxWidth: handleBudget, backgroundColor: theme.secondary, borderColor: theme.border }]}
-            >
-              <Text {...handleLabelText} style={[styles.drawerOpenHandleLabel, { color: theme.secondaryForeground }]}>Campaign work</Text>
-              <Ionicons name="chevron-forward" size={18} color={theme.secondaryForeground} accessibilityElementsHidden />
-            </Pressable>
-          </Animated.View>
           </View>
         </View>
-      ) : null}
+      )}
     </View>
   );
 }
 
-function DrawerPage({ width, height, topPad, bottomPad, children }: {
-  width: number;
-  height: number;
-  topPad: number;
-  bottomPad: number;
-  children: ReactNode;
-}) {
-  const { t } = useNativeUi();
-  const theme = useTheme();
-  return (
-    <ScrollView
-      accessibilityLabel={t("Work")}
-      automaticallyAdjustContentInsets={false}
-      automaticallyAdjustKeyboardInsets
-      contentContainerStyle={[
-        styles.drawerPage,
-        { minHeight: height - bottomPad, paddingTop: topPad, paddingBottom: bottomPad + spacing.lg },
-      ]}
-      directionalLockEnabled
-      contentInsetAdjustmentBehavior="never"
-      keyboardShouldPersistTaps="handled"
-      nestedScrollEnabled
-      style={{ width, backgroundColor: theme.muted }}
-    >
-      {/* The Work drawer sits outside Screen's relayout too: its '1 unread'
-          badge and Messages card kept their launch-size frames after the text
-          size was lowered (#6976), so its page mounts again at a size change. */}
-      <FontScaleRelayout>{children}</FontScaleRelayout>
-    </ScrollView>
-  );
-}
+// How far a pull past Home's top takes to fade the drawer pills out.
+const HOME_HANDLE_PULL_FADE = 24;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
@@ -643,15 +659,11 @@ const styles = StyleSheet.create({
   homeDrawerActions: { position: 'absolute', width: 1, height: 1 },
   drawer: { position: 'absolute', top: 0, bottom: 0, zIndex: 0 },
   drawerLeft: { left: 0 },
-  drawerRight: { right: 0 },
-  drawerPage: { paddingHorizontal: spacing.lg, gap: spacing.lg },
-  drawerState: { gap: spacing.md },
   // One transformed sheet: the outer view shadows, the inner view clips. No
   // edge is outlined; a hairline down the facing edge read as the frame of a
   // second phone screen inside the display (#6811).
   homeCard: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 2 },
   homeCardClip: { flex: 1, overflow: 'hidden' },
-  homeVeil: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1 },
   homePeek: { position: 'absolute', top: 0, bottom: 0, zIndex: 4 },
   homePeekTarget: { flex: 1, minHeight: minimumTouchTarget },
   // Its own row, placed at the measured bottom of Home's stat band, not a
@@ -678,7 +690,6 @@ const styles = StyleSheet.create({
   },
   drawerOpenHandleCentred: { top: '50%', marginTop: -minimumTouchTarget / 2 },
   drawerOpenHandleLeft: { left: spacing.lg },
-  drawerOpenHandleRight: { right: spacing.lg },
   drawerOpenHandle: {
     minHeight: minimumTouchTarget,
     minWidth: minimumTouchTarget,

@@ -1,4 +1,10 @@
-import { androidSingleFaceFamilies, type EmbeddedWeight, type FontFamilyName } from '../theme/tokens';
+import { createContext } from 'react';
+
+import {
+  androidSingleFaceFamilies,
+  type EmbeddedWeight,
+  type FontFamilyName,
+} from '../theme/tokens';
 
 // Which embedded face a Text draws in
 // (UX-UG-NATIVE-ARCHIVO-AND-PUBLIC-SANS-TYPEFACES-20261115). The app's
@@ -19,6 +25,36 @@ export type TextFaceInput = {
 };
 
 export type TextFace = { fontFamily: FontFamilyName; fontWeight?: EmbeddedWeight };
+
+/**
+ * The density and font scale text was measured at, on Android only (#15462, #15492, #16082). The
+ * two screens of a foldable can differ, and React Native remembers a measured
+ * size without the density it was measured at, which cut letters, icons and
+ * typed lines after a fold. Two things follow a change of density, and nothing
+ * around them mounts again, so a form's draft stays:
+ *
+ * - Text and icons (./iconDensity) mount their own native view again and pass
+ *   the measurement key as `minimumFontScale`. That number belongs to the remembered
+ *   size's key, and Android's text layout never reads it.
+ * - A field keeps its native view, with its words, focus and caret, and draws
+ *   its lines again because one of its text attributes changed:
+ *   `fieldScaleLimit`, a font scale limit no phone reaches. A field that sets
+ *   its own limit gets up to nine hundredths more, another hundredth on each
+ *   screen this run has drawn on: React Native calls two limits equal when
+ *   they differ by less than half of one, however far apart the densities are.
+ */
+export const TextDensityContext = createContext<number | undefined>(undefined);
+
+const drawnDensities: number[] = [];
+function densityStep(density: number) {
+  if (!drawnDensities.includes(density)) drawnDensities.push(density);
+  return (drawnDensities.indexOf(density) % 10) / 100;
+}
+
+export function fieldScaleLimit(density: number | undefined, own: number | null | undefined) {
+  if (density === undefined) return own;
+  return own ? own + densityStep(density) : 100 + density;
+}
 
 const PUBLIC_SANS: FontFamilyName = 'Public Sans';
 const publicSansFamilies: readonly string[] = [PUBLIC_SANS, ...Object.values(androidSingleFaceFamilies)];

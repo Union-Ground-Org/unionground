@@ -207,12 +207,20 @@ databaseIt("makes unknown and unauthorized attachment IDs indistinguishable whil
       "select public.request_member_case_file_removal($1, $2) as value",
       [ids.directFile, ids.ownerRemoval],
     )).rows[0].value;
-    expect(requested).toMatchObject({ id: ids.directFile, removalId: ids.ownerRemoval });
+    // #12411 (20261206094920): the removal archives the file. Its row stays,
+    // and the saved receipt answers the finalizer and every replay alike.
+    expect(requested).toMatchObject({ id: ids.directFile, removalId: ids.ownerRemoval, absent: true, archived: true });
     const finalized = (await client.query(
       "select public.finalize_member_case_file_removal($1, $2) as value",
       [ids.directFile, ids.ownerRemoval],
     )).rows[0].value;
-    expect(finalized).toMatchObject({ deleted: true, absent: false, id: ids.directFile });
+    expect(finalized).toMatchObject({ deleted: false, absent: true, id: ids.directFile });
+    await asRole(client, "postgres");
+    expect((await client.query(
+      "select archived_by, removal_id from public.member_case_files where id = $1 and archived_at is not null",
+      [ids.directFile],
+    )).rows).toEqual([{ archived_by: ids.owner, removal_id: null }]);
+    await asRole(client, "authenticated", claims(ids.owner, ids.ownerSession));
 
     for (const functionName of [
       "request_member_case_file_removal",

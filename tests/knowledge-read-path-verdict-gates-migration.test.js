@@ -93,7 +93,7 @@ describe("knowledge read-path verdict gates migration", () => {
       .toBeGreaterThan(write.indexOf("for update"));
   });
 
-  it("gates the member-facing corpus that actually carries the clause body", () => {
+  it("gates the worker-facing corpus that actually carries the clause body", () => {
     // p_published_only = true is the Member/Library read and requires no staff
     // role, so this is the surface that was handing quarantined contract text
     // to every member of the chapter. One conjunct covers both branches.
@@ -211,7 +211,7 @@ describe("knowledge read-path verdict gates migration", () => {
       // wrote is pinned as migration text above.
       ["public.list_accessible_knowledge_articles_snapshot(p_published_only boolean, p_chapter_id text)",
         "private.knowledge_article_content_current(article)"],
-      ["public.save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text)",
+      ["public.save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text, p_expected jsonb)",
         "private.knowledge_article_content_current(saved)"],
       ["public.list_knowledge_collections(p_chapter_id text)",
         "private.knowledge_article_content_current(article)"],
@@ -222,7 +222,7 @@ describe("knowledge read-path verdict gates migration", () => {
       expect(entry(sig).bodyMd5, `${sig} must carry a refreshed bodyMd5`).toMatch(/^[0-9a-f]{32}$/);
       expect(entry(sig).bodyContains, `${sig} must pin ${needle} as a contract needle`).toContain(needle);
     }
-    expect(entry("public.save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text)").bodyContains)
+    expect(entry("public.save_chapter_kb_article(p_article_id uuid, p_kind text, p_title text, p_article_ref text, p_body text, p_keywords text[], p_status text, p_confirm_verified boolean, p_chapter_id text, p_expected jsonb)").bodyContains)
       .toContain("file inspection required");
   });
 

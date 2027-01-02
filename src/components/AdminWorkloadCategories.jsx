@@ -7,6 +7,8 @@ import { useLang } from "../lib/LanguageContext.jsx";
 import { t as translate } from "../lib/i18n.js";
 import { PLANE_CARD_CLASS } from "../lib/staffPlaneStyles.js";
 import { workloadCategoryLayout } from "../lib/workloadCategories.js";
+import { failedSaveKey } from "../lib/lostReply.js";
+import SpokenMessage from "./SpokenMessage.jsx";
 
 // REQ-UG-WORKLOAD-CATEGORY-LABELS-VISIBILITY-ORDER-20261103 (#6910):
 // an organization admin names, shows or hides, and orders the eight workload
@@ -112,7 +114,7 @@ export function WorkloadCategoriesCard({ configuration, chapterScoped = false, a
       }
       onNotice(t("admin.workloadCategories.saved"));
       reload();
-    } catch { if (mounted.current) setFailed(t("admin.workloadCategories.failed")); } finally { if (mounted.current) setBusy(false); }
+    } catch (error) { if (mounted.current) setFailed(t(failedSaveKey(error, "admin.workloadCategories.failed"))); } finally { if (mounted.current) setBusy(false); }
   }
 
   // A chapter-only Admin already reads the page's one refusal on the Labels card.
@@ -141,17 +143,20 @@ export function WorkloadCategoriesCard({ configuration, chapterScoped = false, a
                 onChange={(event) => toggle(item.key, event.target.checked)} />
               <span aria-hidden="true">{t("admin.workloadCategories.show")}</span>
             </label>
+            {/* blocked-control: the row's "position 1 of N" label shows this category is already first */}
             <BusyButton className="xus-btn xus-btn--icon" type="button" pending={busy} disabled={index === 0}
               aria-label={t("admin.workloadCategories.moveUp", { label })} onClick={() => move(index, -1)}><ArrowUp size={16} aria-hidden="true" /></BusyButton>
+            {/* blocked-control: the row's "position N of N" label shows this category is already last */}
             <BusyButton className="xus-btn xus-btn--icon" type="button" pending={busy} disabled={index === layout.length - 1}
               aria-label={t("admin.workloadCategories.moveDown", { label })} onClick={() => move(index, 1)}><ArrowDown size={16} aria-hidden="true" /></BusyButton>
           </div>
         </li>;
       })}
     </ol>
-    <p className="sr-only" role="status" aria-live="polite">{moved}</p>
+    <SpokenMessage className="sr-only">{moved}</SpokenMessage>
     {noneShown && <p className="xus-note xus-note--error" role="alert">{t("admin.workloadCategories.noneShown")}</p>}
     <BusyButton className="xus-btn xus-btn--go" type="button" pending={busy} disabled={noneShown || anyInvalid || !(layoutChanged || changedNames.length > 0)}
+      disabledReason={noneShown ? null : t(anyInvalid ? "admin.workloadCategories.fixNames" : "admin.workloadCategories.noChanges")}
       aria-label={busy ? t("admin.workloadCategories.saving") : t("admin.workloadCategories.save")} onClick={save}>{busy ? t("auth.working") : t("admin.workloadCategories.save")}</BusyButton>
   </>;
 

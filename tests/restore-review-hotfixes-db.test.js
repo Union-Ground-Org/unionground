@@ -19,6 +19,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { helperFirst, parseFunctions } from "../scripts/account-case-graph-inventory.mjs";
+import { scopeFixtureSteward } from "./helpers/steward-unit-fixtures.js";
 
 const MIGRATION = "supabase/migrations/20261002135600_restore_review_hotfixes.sql";
 const sql = readFileSync(MIGRATION, "utf8");
@@ -210,14 +211,12 @@ live("restore-review hotfixes on a disposable database", () => {
     expect(await call("select private.compass_context_organization()", [], W.ambiguous)).toMatchObject({ ok: false, code: "42501" });
   });
 
-  it("H1 re-checks the organization switch and cap in every dispatch phase; a pause never fails over", async () => {
+  // The failover phase left with the Fireworks fallback (#13203).
+  it("H1 re-checks the organization switch and cap in every dispatch phase", async () => {
     await compassOn();
     const first = (await reserve(W.adminA)).id;
     expect(await gate(first, W.adminA, "authorize_compass_ai_dispatch")).toMatchObject({ authorized: true, organization_id: W.orgA });
-    await setting(W.orgA, "features.ai_assistant.enabled", false);
-    expect((await one("select public.authorize_compass_ai_failover($1,$2,'transport') r", [first, W.adminA.id])).r)
-      .toEqual({ authorized: false, cause: "disabled" });
-    await setting(W.orgA, "features.ai_assistant.enabled", true);
+    expect(await one("select to_regprocedure('public.authorize_compass_ai_failover(uuid, uuid, text)') is null as gone")).toEqual({ gone: true });
     const second = (await reserve(W.adminA)).id;
     await setting(W.orgA, "features.ai_assistant.enabled", false);
     expect(await gate(second, W.adminA, "authorize_compass_ai_embedding")).toEqual({ authorized: false, cause: "disabled" });
@@ -490,6 +489,8 @@ live("restore-review hotfixes on a disposable database", () => {
   const takeover = async () => (await one("select public.get_member_home_takeover() t", [], W.twoOrg)).t;
 
   it("H7 stamps a conversation with the creating sender's selected organization, never a client value", async () => {
+    await q("insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,'steward',$2) on conflict do nothing", [W.stewardA.id, W.chA]);
+    await scopeFixtureSteward(db, W.stewardA.id, W.chA);
     await q("insert into public.member_chapter_memberships(user_id,chapter_id,status) values ($1,$2,'active') on conflict do nothing", [W.twoOrg.id, W.chA]);
     await selectOrganization(W.chA);
     const started = await one("select public.start_member_conversation('Opened while organization A is selected') r", [], W.twoOrg);

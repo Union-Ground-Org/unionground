@@ -28,8 +28,9 @@ describe("demo case document vault", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /Supervisor meeting with no stated reason/ }));
     const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Evidence" }));
     expect(within(dialog).getByText("No documents attached yet.")).toBeInTheDocument();
-    const upload = within(dialog).getByLabelText("Add a document");
+    const upload = await within(dialog).findByLabelText("Add a document");
     const file = new File(["evidence"], "writeup.pdf", { type: "application/pdf" });
     fireEvent.change(upload, { target: { files: [file] } });
     await confirmEvidenceUpload();
@@ -63,6 +64,7 @@ describe("demo case document vault", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /Supervisor meeting with no stated reason/ }));
     const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Evidence" }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Open(?:: |$)/ }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("This preview document is not available in this browser.");
     expect(popup.opener).toBeNull();

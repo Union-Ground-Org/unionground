@@ -1,13 +1,13 @@
 import { waitUntil } from "@vercel/functions";
-import { FIREWORKS_GATEWAY, MESH_GATEWAY, MESH_MODEL } from "./compassAiGovernance.js";
+import { MESH_GATEWAY, MESH_MODEL } from "./compassAiGovernance.js";
 
 // Operator alerts for the platform AI answer path
 // (REQ-UG-PLATFORM-AI-OUTAGE-ALERTS-AND-FAILOVER-TUNING-20261017).
 //
-// Two events reach the private ug-alerts Slack channel: Fireworks took over
-// an answer because the mesh failed at the network boundary, and the answer
-// path is down (the member got the search-only reply). A takeover returns
-// HTTP 200, so nothing else in the stack can see it; this is the only signal.
+// One event reaches the private ug-alerts Slack channel: the answer path is
+// down (the member got the search-only reply or an error). Union Ground's own
+// mesh is the only provider; there is no third-party failover (Dec 8,
+// 2026: Compass runs only our own models).
 //
 // Boundaries, in order of importance:
 //   * Metadata only. The text is built from closed vocabularies and integers
@@ -26,21 +26,19 @@ import { FIREWORKS_GATEWAY, MESH_GATEWAY, MESH_MODEL } from "./compassAiGovernan
 export const ALERT_WEBHOOK_ENV_VAR = "UG_ALERTS_SLACK_WEBHOOK_URL";
 export const ALERT_WEBHOOK_HOST = "hooks.slack.com";
 export const ALERT_THROTTLE_MS = 10 * 60_000;
-export const ALERT_KINDS = Object.freeze(["fireworks_takeover", "answer_path_down"]);
+export const ALERT_KINDS = Object.freeze(["answer_path_down"]);
 export const ALERT_ROUTES = Object.freeze(["guide", "civic-draft"]);
 export const ALERT_ENVIRONMENTS = Object.freeze(["production", "sample"]);
 // What the member got when the answer path failed: the question path degrades
 // to the search-only reply; every other mode and route returns an error.
 export const ALERT_OUTCOMES = Object.freeze(["error", "search_only"]);
-// Causes the failover helper and the gateway diagnostic already emit, plus
-// the two network classes. Anything else renders as `unknown`.
+// Causes the mesh completion and the gateway diagnostic already emit.
+// Anything else renders as `unknown`.
 export const ALERT_CAUSES = Object.freeze([
-  "temporary_http", "timeout", "transport",
   "gateway_error", "gateway_timeout", "no_credits", "unauthorized", "model_mismatch", "compliance_metadata_invalid",
-  "fallback_refused", "governance_unavailable", "invalid_result",
+  "governance_unavailable", "invalid_result",
 ]);
 const RESERVATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const FIREWORKS_MODEL = /^accounts\/fireworks\/models\/(?![a-z0-9.-]*contributor)[a-z0-9.-]{1,80}$/;
 const FORBIDDEN_PAYLOAD_PATTERNS = Object.freeze([
   [/[a-z][a-z0-9+.-]*:\/\//i, "a URL"],
   [/[?&][\w.-]+=/, "a URL query parameter"],
@@ -61,12 +59,12 @@ function closed(vocabulary, value, fallback = "unknown") {
 }
 
 function safeGateway(value) {
-  return value === FIREWORKS_GATEWAY || value === MESH_GATEWAY ? value : "unknown";
+  return value === MESH_GATEWAY ? value : "unknown";
 }
 
 function safeModel(value) {
   const model = String(value || "");
-  return model === MESH_MODEL || /^union-ground\/compass-mesh:v[0-9]+$/.test(model) || FIREWORKS_MODEL.test(model) ? model : "unknown";
+  return model === MESH_MODEL || /^union-ground\/compass-mesh:v[0-9]+$/.test(model) ? model : "unknown";
 }
 
 function easternTime(now) {
@@ -86,9 +84,7 @@ export function buildPlatformAlertText(event, now = new Date()) {
   const model = safeModel(event?.model);
   const outcome = closed(ALERT_OUTCOMES, event?.outcome, "error");
   const reservation = RESERVATION_ID.test(String(event?.reservationId || "")) ? String(event.reservationId).toLowerCase() : "none";
-  const headline = kind === "fireworks_takeover"
-    ? "Fireworks took over a Compass answer: the mesh failed at the network boundary"
-    : cause === "invalid_result"
+  const headline = cause === "invalid_result"
       ? `Compass answer path down: the provider's completed ${route === "civic-draft" ? "draft" : "reply"} could not be used`
       : route === "civic-draft"
         ? "Compass answer path down: the member could not get a draft"
@@ -96,15 +92,13 @@ export function buildPlatformAlertText(event, now = new Date()) {
           ? "Compass answer path down: the member received the search-only reply"
           : "Compass answer path down: the member received an error instead of an answer";
   const lines = [
-    `Union Ground platform AI — ${kind === "fireworks_takeover" ? "FAILOVER" : "OUTAGE"} (${environment})`,
+    `Union Ground platform AI — OUTAGE (${environment})`,
     headline,
     `route: ${route} | cause: ${cause} | gateway: ${gateway} | model: ${model}`,
     `reservation: ${reservation} | observed: ${easternTime(now)} (${now.toISOString()})`,
-    kind === "fireworks_takeover"
-      ? "The mesh remains primary. Check mesh gateway health and recent network errors."
-      : cause === "invalid_result"
-        ? "The route rejected the provider reply. Check validation errors for the named route and model."
-        : "Check provider health and whether the failed route permits failover for this cause.",
+    cause === "invalid_result"
+      ? "The route rejected the provider reply. Check validation errors for the named route and model."
+      : "Check provider health and the connected AI provider.",
   ];
   return assertMetadataOnlyAlert(lines.join("\n"));
 }
@@ -134,18 +128,11 @@ export function platformAlertThrottled(kind, now = new Date(), throttleMs = ALER
 
 // Classifies a failure of the governed answer path for the outage alert, or
 // null when the failure is not an outage: a deliberate pause, a privacy
-// refusal or a configuration refusal before any provider was contacted. A
-// refused fallback after a mesh failure is an outage (the member got the
-// degraded reply) and names the mesh provider; a failure of the Fireworks
-// attempt itself names Fireworks, carried on the propagated error. A reply
-// the provider completed but the route could not use (`invalidResult`,
-// stamped by the caller with the provider that produced it) is an outage
-// too: the member leaves without an answer, after a takeover or not.
+// refusal or a configuration refusal before the mesh was contacted. A reply
+// the mesh completed but the route could not use (`invalidResult`, stamped by
+// the caller with the provider that produced it) is an outage too: the member
+// leaves without an answer.
 export function answerPathOutage(error, provider) {
-  if (error?.failoverRefused) {
-    if (error.cause === "disabled") return null;
-    return { cause: error.cause === "governance_unavailable" ? "governance_unavailable" : "fallback_refused", gateway: provider?.gateway, model: provider?.model };
-  }
   if (error?.invalidResult === true) {
     const produced = error?.provider?.gateway ? error.provider : provider;
     return { cause: "invalid_result", gateway: produced?.gateway, model: produced?.model };

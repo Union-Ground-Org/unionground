@@ -5,7 +5,7 @@ import { BusyButton } from "../components/BusyControls.jsx";
 // whatever App.jsx renders in its main landmark. App keeps every session, authorization,
 // routing and data concern; this component only decides how the chrome looks
 // and calls the same navigate/switch handlers the classic rail calls.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { registerEscapeLayer } from "../lib/escapeLayers.js";
 import { keyboardShortcutsEnabled, useKeyboardShortcutsEnabled } from "../lib/keyboardShortcuts.js";
@@ -14,10 +14,15 @@ import { personalizeNavGroups } from "../features/memberHome/navUsage.js";
 import { CLASSIC_SHELL, SHELL_QUERY_PARAM } from "./altShell.js";
 import { AltShellContext } from "./altShellContext.js";
 import { BrandMark, ChapterAvatar, chapterRowLabel, Icon } from "./icons.jsx";
-import { formatEasternClock } from "./format.js";
+import { formatClock } from "./format.js";
+import { useGroupTimeZones, zoneForGroup } from "../lib/groupTimeZones.js";
+import { groupTimeZone } from "../lib/zoneTime.js";
 import { TooltipLayer } from "./motion.jsx";
 import { AltToast } from "./popups/AltToast.jsx";
 import { currentNavKey, memberNavGroups, staffNavGroups } from "./nav.js";
+import { OrganizationWorkspaceScopeContext } from "../lib/OrganizationWorkspaceScopeContext.js";
+import { FernTopBar } from "../components/FernChrome.jsx";
+import { UNREAD_WITHOUT_COUNT, unreadBadgeValue } from "../features/messaging/memberInboxUnreadItems.js";
 import "./styles/design.css";
 import "./styles/shell.css";
 import "./styles/legacy-adapter.css";
@@ -55,6 +60,7 @@ export default function AltShell({
   activePath = "",
   onNavigate,
   onSwitchShell = null,
+  fern = false,
   tabWork = null,
   onSearch = null,
   onAsk = null,
@@ -69,6 +75,8 @@ export default function AltShell({
   onSelectChapter = null,
   chapterBusy = false,
   badges = {},
+  messagesUnreadIncomplete = false,
+  messagesUnreadUncounted = false,
   customLinks = [],
   navUsageWeights = null,
   siteGuide = true,
@@ -77,7 +85,11 @@ export default function AltShell({
   toast = null,
   children,
 }) {
-  const { t, lang } = useLang();
+  const { t, lang, regionalFormats } = useLang();
+  const zones = useGroupTimeZones()?.zones;
+  const memberClock = zones?.memberClock;
+  const zone = memberClock && memberClock.chapterId === selectedChapterId
+    ? groupTimeZone(memberClock.timeZone) : zoneForGroup(zones, { chapterId: selectedChapterId });
   const wide = useWideScreen();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
@@ -91,7 +103,7 @@ export default function AltShell({
   const railRef = useRef(null);
   const railInputRef = useRef(null);
   const railOpenerRef = useRef(null);
-  const menuButtonRef = useRef(null);
+  const sheetOpenerRef = useRef(null);
   const skipRef = useRef(null);
   const tabbarRef = useRef(null);
 
@@ -101,20 +113,22 @@ export default function AltShell({
   // groups in the usage-based order the classic rail restores from the same
   // weights, Home staying put.
   const memberHat = activeHat === "member";
+  const messagesBadge = unreadBadgeValue(badges.messages, messagesUnreadIncomplete, messagesUnreadUncounted);
   // Off until the member turns Keyboard shortcuts on in Settings.
   const keyboardShortcutsOn = useKeyboardShortcutsEnabled();
+  const workspaceScope = useContext(OrganizationWorkspaceScopeContext);
   const groups = useMemo(() => {
     if (activeHat !== "member") {
       return [
         ...(onSwitchHat ? [{ key: "memberHome", items: [{ key: "today", labelKey: "demo.hatMember", path: "/m", icon: "home", action: () => onSwitchHat("member") }] }] : []),
-        ...staffNavGroups(t, activeHat, { dues, demoNavigation }),
+        ...staffNavGroups(t, activeHat, { dues, demoNavigation, workspaceScope }),
       ];
     }
-    const member = memberNavGroups(t, badges, { siteGuide, dues });
+    const member = memberNavGroups(t, { ...badges, messages: messagesBadge }, { siteGuide, dues });
     return navUsageWeights?.length
       ? personalizeNavGroups(member, navUsageWeights, { primary: { key: "most-used", label: t("navUsage.groupTitle") } })
       : member;
-  }, [t, badges, activeHat, siteGuide, dues, demoNavigation, navUsageWeights, onSwitchHat]);
+  }, [t, badges, messagesBadge, activeHat, siteGuide, dues, demoNavigation, navUsageWeights, onSwitchHat, workspaceScope]);
   const currentKey = useMemo(() => currentNavKey(groups, active, activePath), [groups, active, activePath]);
 
   useEffect(() => {
@@ -132,7 +146,9 @@ export default function AltShell({
   const closeSheet = useCallback(() => {
     setSheetOpen(false);
     setRailOpen((open) => (wide ? open : false));
-  }, [wide]);
+    releaseIsolation();
+    sheetOpenerRef.current?.focus({ preventScroll: true });
+  }, [wide, releaseIsolation]);
 
   const closeRail = useCallback((restoreFocus = false) => {
     setRailOpen(false);
@@ -153,7 +169,7 @@ export default function AltShell({
     setRailOpen(true);
   }, []);
 
-  const openMenu = useCallback(() => {
+  const openMenu = useCallback((event) => {
     // The desktop directory is already visible; the narrow sheet is hidden
     // by design.css there, so opening it would only make the page inert.
     if (wide) {
@@ -162,6 +178,7 @@ export default function AltShell({
       nav?.querySelector("a, button")?.focus();
       return;
     }
+    sheetOpenerRef.current = event.currentTarget;
     setSheetOpen(true);
   }, [wide]);
 
@@ -222,11 +239,9 @@ export default function AltShell({
     if (!sheetOpen && !railOpen) return undefined;
     return registerEscapeLayer(() => {
       if (railOpen) { closeRail(true); return; }
-      setSheetOpen(false);
-      releaseIsolation();
-      menuButtonRef.current?.focus();
+      closeSheet();
     }, { modal: sheetOpen || !wide });
-  }, [sheetOpen, railOpen, wide, closeRail, releaseIsolation]);
+  }, [sheetOpen, railOpen, wide, closeRail, closeSheet]);
 
   // The prototype opens its search with "/" from anywhere that is not a
   // field (core.js), the key the side search button advertises; here it
@@ -283,7 +298,10 @@ export default function AltShell({
     >
       <Icon name={item.icon} />
       <span className="ug-t">{label(item)}</span>
-      {item.badge ? <span className="ug-side-badge">{item.badge}</span> : null}
+      {item.badge === UNREAD_WITHOUT_COUNT
+        ? <><span className="ug-side-badge" aria-hidden="true">{item.badge}</span><span className="ug-sr">{t("altShell.tabUnread")}</span></>
+        : item.badge ? <span className="ug-side-badge">{item.badge}</span> : null}
+      {item.key === "messages" && item.badge && messagesUnreadIncomplete && !messagesUnreadUncounted ? <span className="ug-sr"> {t("inbox.unreadCountIncomplete")}</span> : null}
     </a>
   );
 
@@ -395,13 +413,13 @@ export default function AltShell({
         {linksBlock}
       </nav>
       <div className="ug-side-foot">
-        {user ? (
+        {user && (!fern || drawer) ? (
           <button type="button" className="ug-side-link ug-side-user" onClick={() => { setSheetOpen(false); user.onProfile?.(); }}>
             <span className="ug-person">{user.initials}</span>
             <span className="ug-t"><b>{user.name}</b><small>{t("altShell.myUnion")}</small></span>
           </button>
         ) : null}
-        {onNotifications ? (
+        {onNotifications && (!fern || drawer) ? (
           <button type="button" className="ug-side-link ug-side-bell" onClick={() => { setSheetOpen(false); onNotifications(); }} aria-label={notifCount > 0 ? t("altShell.notificationsCount", { count: notifCount }) : t("altShell.notifications")}>
             <Icon name="bell" /><span className="ug-t">{t("altShell.notifications")}</span>
             {notifCount > 0 ? <span className="ug-side-badge">{notifCount}</span> : null}
@@ -421,7 +439,7 @@ export default function AltShell({
           </button>
         ) : null}
         <span className="ug-side-tz" title={t("altShell.clockLabel")}>
-          <Icon name="clock" /><span>{formatEasternClock(clock, lang)} {t("altShell.et")}</span>
+          <Icon name="clock" /><time dateTime={clock.toISOString()}>{formatClock(clock, lang, zone, regionalFormats)}</time>
         </span>
       </div>
     </>
@@ -445,17 +463,17 @@ export default function AltShell({
       <a ref={skipRef} className="skip-link" href="#main-content">{t("app.skip")}</a>
       <aside ref={sideRef} className="ug-side" id="ug-side" aria-label={t("altShell.siteNav")}>{side(false)}</aside>
       <header ref={headerRef} className="ug-hdr" id="ug-hdr">
-        <div className="ug-wrap"><div className="ug-hdr-bar">
+        {fern && wide ? <FernTopBar onSearch={memberHat ? onSearch : undefined} user={user} onNotifications={onNotifications} notificationCount={notifCount} /> : <div className="ug-wrap"><div className="ug-hdr-bar">
           <a className="ug-brand" href="/m" aria-label="Union Ground" onClick={go({ key: "today", path: "/m" })}>
             <BrandMark /><span>Union Ground<small>{t("altShell.brandTag")}</small></span>
           </a>
           <div className="ug-hdr-tools">
             {onSearch && memberHat ? <button className="ug-icon-btn" type="button" onClick={onSearch} aria-label={t("altShell.search")}><Icon name="search" /></button> : null}
-            <button ref={menuButtonRef} className="ug-btn ug-btn-dark ug-btn-sm ug-hdr-menu-btn" type="button" onClick={openMenu} aria-expanded={sheetOpen} aria-controls="ug-msheet">
+            <button className="ug-btn ug-btn-dark ug-btn-sm ug-hdr-menu-btn" type="button" onClick={openMenu} aria-expanded={sheetOpen} aria-controls="ug-msheet">
               <Icon name="menu" />{t("altShell.menu")}
             </button>
           </div>
-        </div></div>
+        </div></div>}
       </header>
       <div className={`ug-side-scrim${sheetOpen ? " ug-open" : ""}`} onClick={closeSheet} />
       <div ref={sheetRef} className={`ug-mobile-sheet${sheetOpen ? " ug-open" : ""}`} id="ug-msheet" role={sheetOpen ? "dialog" : undefined} aria-modal={sheetOpen ? "true" : undefined} aria-label={t("altShell.menu")}>
@@ -528,7 +546,7 @@ export default function AltShell({
             <p>{t("altShell.footerNote")}</p>
           </div>
           {memberHat ? <div>
-            <h4>{t("altShell.footerUpdates")}</h4>
+            <h2>{t("altShell.footerUpdates")}</h2>
             <ul>{[
               { key: "today", label: t("altShell.now"), path: "/m" },
               { key: "messages", labelKey: "nav.messages", path: "/m/messages" },
@@ -537,7 +555,7 @@ export default function AltShell({
             ].map(footerLink)}</ul>
           </div> : null}
           <div>
-            <h4>{t("altShell.footerChapters")}</h4>
+            <h2>{t("altShell.footerChapters")}</h2>
             <ul>
               {onSelectChapter ? chapters.slice(0, 5).map((chapter) => (
                 <li key={chapter.id}><button type="button" className="ug-link-btn" onClick={(event) => pickChapter(chapter, event.currentTarget)}>{chapter.abbreviation || chapter.name}</button></li>
@@ -546,7 +564,7 @@ export default function AltShell({
             </ul>
           </div>
           {memberHat ? <div>
-            <h4>{t("altShell.footerHelp")}</h4>
+            <h2>{t("altShell.footerHelp")}</h2>
             <ul>{[
               { key: "member-support", viewKey: "memberSupport", labelKey: "nav.memberSupport", path: "/m/support" },
               { key: "rights", labelKey: "nav.knowRights", path: "/m/rights" },
@@ -555,7 +573,7 @@ export default function AltShell({
             ].map(footerLink)}</ul>
           </div> : null}
           <div>
-            <h4>{t("altShell.footerAbout")}</h4>
+            <h2>{t("altShell.footerAbout")}</h2>
             <ul>
               <li><a href="/verify">{t("altShell.verifyReceipt")}</a></li>
               {memberHat && siteGuide ? footerLink({ key: "site-guide", viewKey: "siteGuide", labelKey: "nav.siteGuide", path: "/m/guide" }) : null}
@@ -571,12 +589,13 @@ export default function AltShell({
         <nav ref={tabbarRef} className="ug-tabbar" id="ug-tabbar" aria-label={t("altShell.tabbar")}>
           {[
             { key: "today", path: "/m", icon: "home", label: t("altShell.now") },
-            { key: "messages", path: "/m/messages", icon: "msg", label: t("nav.messages"), badge: badges.messages ?? null },
-            tabWork ? { key: "tasks", viewKey: tabWork.viewKey ?? "tasks", path: tabWork.path ?? "/m/tasks", icon: "briefcase", label: t("altShell.work"), badge: tabWork.badge ?? null } : null,
+            { key: "messages", path: "/m/messages", icon: "msg", label: t(memberHat ? "nav.messages" : "nav.inbox"), badge: messagesBadge },
+            tabWork ? { key: "tasks", viewKey: tabWork.viewKey ?? "tasks", path: tabWork.path ?? "/m/tasks", icon: "briefcase", label: t("staff.chapterWork"), badge: tabWork.badge ?? null } : null,
           ].filter(Boolean).map((item) => (
             <a key={item.key} className="ug-tab-item" href={item.path} aria-current={(item.viewKey ?? item.key) === active ? "page" : undefined} onClick={go(item)}>
               <Icon name={item.icon} /><span>{item.label}</span>
-              {item.badge ? <><i className="ug-tab-badge" aria-hidden="true">{item.badge}</i><span className="ug-sr">{`, ${t("altShell.tabWaiting", { count: item.badge })}`}</span></> : null}
+              {item.badge ? <><i className="ug-tab-badge" aria-hidden="true">{item.badge}</i><span className="ug-sr">{`, ${item.badge === UNREAD_WITHOUT_COUNT ? t("altShell.tabUnread") : t("altShell.tabWaiting", { count: item.badge })}`}</span></> : null}
+              {item.key === "messages" && item.badge && messagesUnreadIncomplete && !messagesUnreadUncounted ? <span className="ug-sr"> {t("inbox.unreadCountIncomplete")}</span> : null}
             </a>
           ))}
           <button type="button" className="ug-tab-item" aria-expanded={sheetOpen} aria-controls="ug-msheet" onClick={openMenu}>

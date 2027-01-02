@@ -1,0 +1,4 @@
+{
+  "key": "src/lib/i18n/es.js#es:legal.changelog.note.release.20261210140000.accessibility-statement",
+  "value": "Indica que la evaluación con lector de pantalla cubrió la aplicación de iPhone, que la aplicación de Android solo ha tenido hasta ahora comprobaciones puntuales con TalkBack y ninguna evaluación completa, y que todavía no se conocen las excepciones en Android con TalkBack. La evaluación ya descrita no cambia."
+}

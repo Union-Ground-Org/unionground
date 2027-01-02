@@ -71,13 +71,25 @@ describe("Home This week's actions", () => {
     const name = catalogue[lang]["today.weekActions"];
     const { rerender } = render(home([]));
     expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
-    expect(screen.getByRole("complementary", { name: catalogue[lang]["today.comingUp"] })).toBeInTheDocument();
+    // #13183: the rest of Home's cards stay on the board without it.
+    expect(document.querySelector('.home-board [data-home-card="week-actions"]')).toBeNull();
+    expect(document.querySelector('.home-board [data-home-card="what-matters"]')).not.toBeNull();
 
     rerender(home([ballot("open-1")]));
     expect(within(screen.getByRole("region", { name })).getByText("Ballot open-1")).toBeInTheDocument();
 
     rerender(home([]));
     expect(screen.queryByRole("region", { name })).not.toBeInTheDocument();
+  });
+
+  it("names the ballot when two weekly actions have the same visible text", () => {
+    const planItems = [ballot("first"), ballot("second")];
+    renderHome(planItems);
+    const card = within(screen.getByRole("region", { name: catalogue.en["today.weekActions"] }));
+    for (const item of planItems) {
+      const action = card.getByRole("button", { name: `Vote: ${item.title}` });
+      expect(action).toHaveTextContent("Vote");
+    }
   });
 
   it("hides old closed lessons and shows them in place on request", () => {
@@ -87,14 +99,14 @@ describe("Home This week's actions", () => {
     const card = screen.getByRole("region", { name: catalogue.en["today.weekActions"] });
     expect(within(card).getAllByRole("article")).toHaveLength(1);
     expect(within(card).queryByText("Ballot closed-1")).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: catalogue.en["today.feedShowAll"].replace("{count}", "7") }));
+    fireEvent.click(within(card).getByRole("button", { name: catalogue.en["today.feedShowMore"].replace("{more}", "6").replace("{total}", "7") }));
     expect(within(card).getAllByRole("article")).toHaveLength(7);
     expect(within(card).getByText("Ballot closed-1")).toBeInTheDocument();
     expect(within(card).queryByText(closedVote.title)).not.toBeInTheDocument();
     const receipt = screen.getByText("Closed ballot receipt").closest("article");
     expect(receipt).toHaveTextContent(closedVote.title);
     expect(receipt).toHaveTextContent(closedVote.receiptCode);
-    expect(within(card).queryByRole("button", { name: /Show all/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
   });
 
   it.each(["en", "es"])("keeps a recently closed ballot out of weekly actions (%s)", (lang) => {
@@ -103,7 +115,7 @@ describe("Home This week's actions", () => {
     const card = screen.getByRole("region", { name: catalogue[lang]["today.weekActions"] });
     expect(within(card).getByText("Ballot open-1")).toBeVisible();
     expect(within(card).queryByText(closed.title)).not.toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: catalogue[lang]["today.feedShowAll"].replace("{count}", "2") })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: catalogue[lang]["today.feedShowMore"].replace("{more}", "1").replace("{total}", "2") })).not.toBeInTheDocument();
   });
 
   it.each(["en", "es"])("names the receipt's ballot and overrides a stale vote action (%s)", (lang) => {
@@ -113,8 +125,8 @@ describe("Home This week's actions", () => {
     render(<LanguageProvider lang={lang}><TodayView desktop data={{ ...fallbackData, planItems: [voted, open] }} onPlanAction={onPlanAction} /></LanguageProvider>);
     const card = screen.getByRole("region", { name: catalogue[lang]["today.weekActions"] });
     const row = within(card).getByText(voted.title).closest("article");
-    expect(within(row).queryByRole("button", { name: `${voted.action} ›` })).not.toBeInTheDocument();
-    fireEvent.click(within(row).getByRole("button", { name: `${catalogue[lang]["data.voted"]} ›` }));
+    expect(within(row).queryByRole("button", { name: `${voted.action}: ${voted.title}` })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: `${catalogue[lang]["data.voted"]}: ${voted.title}` }));
     expect(onPlanAction).toHaveBeenLastCalledWith(voted);
     const receipt = screen.getByText(catalogue[lang]["today.ballotIn"]).closest("article");
     expect(within(receipt).getByText(voted.title)).toBeVisible();
@@ -123,6 +135,20 @@ describe("Home This week's actions", () => {
     expect(within(openVote).getByRole("heading", { name: open.title })).toBeVisible();
     fireEvent.click(within(openVote).getByRole("button", { name: catalogue[lang]["today.castVote"] }));
     expect(onPlanAction).toHaveBeenLastCalledWith(open);
+  });
+
+  it.each([
+    ["en", true, "America/Los_Angeles", "Closes Jul 15, 2026, 3:30 PM PDT"],
+    ["es", true, "America/Los_Angeles", "Cierra 15 jul 2026, 3:30 p. m. PDT"],
+    ["en", false, undefined, "Closes Jul 15, 2026, 6:30 PM EDT"],
+    ["es", false, undefined, "Cierra 15 jul 2026, 6:30 p. m. EDT"],
+  ])("shows the ballot's group deadline on Home (%s, desktop %s)", (lang, desktop, timeZone, deadline) => {
+    const open = { ...ballot("shift schedule", { closesAt: "2026-07-15T22:30:00Z" }), timeZone };
+    render(<LanguageProvider lang={lang}><TodayView desktop={desktop} data={{ ...fallbackData, planItems: [open] }} /></LanguageProvider>);
+    const card = desktop
+      ? screen.getByRole("region", { name: catalogue[lang]["today.openVote"] })
+      : screen.getByRole("article", { name: open.title });
+    expect(card).toHaveTextContent(deadline);
   });
 
   it("labels another voted ballot and leaves closed ballots out of phone web quick actions", () => {
@@ -173,7 +199,7 @@ describe("Home This week's actions", () => {
     const pastLesson = { ...ballot("old lesson", { closed: true, closesAt: "2025-08-09T17:00:00Z" }), kind: "lesson" };
     renderHome([open, ...finished, pastLesson]);
     const card = within(screen.getByRole("region", { name: catalogue.en["today.weekActions"] }));
-    fireEvent.click(card.getByRole("button", { name: "Show all (2)" }));
+    fireEvent.click(card.getByRole("button", { name: "Show 1 more (2 in all)" }));
     expect(card.getByText(open.title)).toBeVisible();
     expect(card.getByText(pastLesson.title)).toBeVisible();
     for (const item of finished) expect(card.queryByText(item.title)).not.toBeInTheDocument();
@@ -182,6 +208,6 @@ describe("Home This week's actions", () => {
   it("shows no Show all control when nothing is hidden", () => {
     renderHome([ballot("open-1")]);
     const card = screen.getByRole("region", { name: catalogue.en["today.weekActions"] });
-    expect(within(card).queryByRole("button", { name: /Show all/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
   });
 });

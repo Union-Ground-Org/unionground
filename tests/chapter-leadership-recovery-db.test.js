@@ -302,9 +302,9 @@ live("chapter leadership recovery on a disposable database", () => {
 
     it("tells organization admins at once and nobody else", async () => {
       const notices = (await db.query(
-        "select user_id, title, kind from public.member_notifications where title = 'Chapter leadership claim to review'",
+        "select user_id, title, kind from public.member_notifications where title = 'Campaign leadership claim to review'",
       )).rows;
-      expect(notices).toEqual([{ user_id: ID.admin, title: "Chapter leadership claim to review", kind: "general" }]);
+      expect(notices).toEqual([{ user_id: ID.admin, title: "Campaign leadership claim to review", kind: "general" }]);
     });
 
     it("allows one open claim per chapter", async () => {
@@ -345,7 +345,7 @@ live("chapter leadership recovery on a disposable database", () => {
         const row = (await db.query("select decided_by, decided_at is not null decided from public.chapter_leadership_claims where id = $1", [claimed.id])).rows[0];
         expect(row).toEqual({ decided_by: ID.admin, decided: true });
         const notice = (await db.query(
-          "select title from public.member_notifications where user_id = $1 and title = 'Chapter leadership claim not approved'", [ID.claimant],
+          "select title from public.member_notifications where user_id = $1 and title = 'Campaign leadership claim not approved'", [ID.claimant],
         )).rows;
         expect(notice).toHaveLength(1);
         expect(await recovery()).toMatchObject({ eligible: false, reason: "recently_rejected", claim: { status: "rejected" } });
@@ -399,13 +399,13 @@ live("chapter leadership recovery on a disposable database", () => {
         const audit = (await db.query(
           "select actor, action, detail from public.member_admin_audit where target_user = $1 and action = 'grant_role'", [ID.second],
         )).rows;
-        expect(audit).toEqual([{ actor: null, action: "grant_role", detail: { role: "admin", chapterId: CHAPTER, source: "chapter_leadership_recovery", claimId: DUE } }]);
+        expect(audit).toEqual([{ actor: null, action: "grant_role", detail: { role: "admin", chapterId: CHAPTER, source: "chapter_leadership_recovery", claimId: DUE, changed: true } }]);
         const notices = (await db.query(
-          "select user_id, title from public.member_notifications where title in ('You are now a chapter admin', 'Chapter leadership claim took effect') order by title",
+          "select user_id, title from public.member_notifications where title in ('You are now a campaign admin', 'Campaign leadership claim took effect') order by title",
         )).rows;
         expect(notices).toEqual([
-          { user_id: ID.admin, title: "Chapter leadership claim took effect" },
-          { user_id: ID.second, title: "You are now a chapter admin" },
+          { user_id: ID.admin, title: "Campaign leadership claim took effect" },
+          { user_id: ID.second, title: "You are now a campaign admin" },
         ]);
         // The new admin holds the chapter role through the normal predicate.
         expect(await as(ID.second, ID.secondSession, "select public.member_has_role(array['admin']) r")).toBe(true);
@@ -435,7 +435,7 @@ live("chapter leadership recovery on a disposable database", () => {
           .toEqual({ status: "lapsed", lapse_reason: "active_leader_present" });
         expect((await db.query("select count(*)::int n from public.member_role_chapters where user_id = $1", [ID.second])).rows[0].n).toBe(0);
         expect((await db.query(
-          "select count(*)::int n from public.member_notifications where user_id = $1 and title = 'Chapter leadership claim closed'", [ID.second],
+          "select count(*)::int n from public.member_notifications where user_id = $1 and title = 'Campaign leadership claim closed'", [ID.second],
         )).rows[0].n).toBe(1);
       });
     });

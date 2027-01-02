@@ -1,0 +1,12 @@
+{
+  "note": "#11120: approvers list archived automation routing rules in their selected organization, newest archived first.",
+  "functions": {
+    "mi1_list_archived_automation_routing_rules(p_before timestamp with time zone, p_before_id uuid)": {
+      "reason": "Reading the first page of archived routing rules as an organization approver must stay invariant to foreign organizations, chapters, and units.",
+      "arguments": {
+        "p_before": null,
+        "p_before_id": null
+      }
+    }
+  }
+}

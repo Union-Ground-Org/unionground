@@ -47,7 +47,8 @@ export {
   screenBottomInset,
 } from './chromeGeometry';
 export type { HatPillPlacement } from './chromeGeometry';
-import { clampedScrollOffset, homeContentBottomInset, nativeTabContentInset } from './chromeGeometry';
+import { clampedScrollOffset, homeContentBottomInset, tabRootContentInset } from './chromeGeometry';
+import { useSideTabs } from './readingRegions';
 
 // Home is the one tab root whose complete app-owned chrome travels with the
 // feed. The ScrollView and root-level PREVIEW hat switcher live in separate
@@ -140,17 +141,42 @@ export function useHomeScrollToTopRequests(): number {
 // drawer fully open) so the root-level PREVIEW hat pill stands down with the
 // moving sheet instead of floating over the open drawer.
 export const homeDrawerReveal = new Animated.Value(0);
+let homeDrawerRevealNow = 0;
+
+const homeDrawerListeners = new Set<() => void>();
 
 export function syncHomeDrawerReveal(progress: number): void {
-  homeDrawerReveal.setValue(Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0)));
+  const shown = homeDrawerRevealNow > 0;
+  homeDrawerRevealNow = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  homeDrawerReveal.setValue(homeDrawerRevealNow);
+  if (shown !== homeDrawerRevealNow > 0) for (const listener of homeDrawerListeners) listener();
+}
+
+/** Whether All features shows at all, for a gesture that must be off before a finger lands. */
+export function useHomeDrawerShown(): boolean {
+  const subscribe = useCallback((listener: () => void) => {
+    homeDrawerListeners.add(listener);
+    return () => { homeDrawerListeners.delete(listener); };
+  }, []);
+  const read = () => homeDrawerRevealNow > 0;
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+// The same reveal as a plain number, for a gesture that must decide at once.
+// While All features shows, Home owns the whole right edge band, so Compass
+// (QuickActionsDrawer) never opens over it (record #14101: on a 360 dp
+// Android phone the Home strip is 61 dp and Compass's edge band 64 dp).
+export function readHomeDrawerReveal(): number {
+  return homeDrawerRevealNow;
 }
 
 export function useNativeTabContentInset(fullHeightHome = false): number {
   const insets = useSafeAreaInsets();
+  const sideTabs = useSideTabs();
   if (fullHeightHome) {
-    return homeContentBottomInset(insets.bottom, Platform.OS, spacing.xl, minimumTouchTarget);
+    return homeContentBottomInset(insets.bottom, Platform.OS, spacing.xl, minimumTouchTarget, sideTabs);
   }
-  return nativeTabContentInset() + insets.bottom;
+  return tabRootContentInset(insets.bottom, Platform.OS, sideTabs);
 }
 
 // The settled Home drawer is a level-3 layer, so the dock must not paint over
@@ -177,6 +203,31 @@ function readDockSuppressed(): boolean {
 export function useDockSuppressed(): boolean {
   const subscribe = useCallback(subscribeDock, []);
   return useSyncExternalStore(subscribe, readDockSuppressed, readDockSuppressed);
+}
+
+// The app-wide Compass drawer (QuickActionsDrawer) publishes while its panel
+// is mounted, so the DEMO pill's one-time tip, drawn above it, steps aside
+// instead of covering the panel's Close Compass control.
+let compassDrawerEngaged = false;
+const compassDrawerListeners = new Set<() => void>();
+
+export function setCompassDrawerEngaged(next: boolean): void {
+  if (compassDrawerEngaged === next) return;
+  compassDrawerEngaged = next;
+  for (const listener of compassDrawerListeners) listener();
+}
+
+function subscribeCompassDrawer(listener: () => void): () => void {
+  compassDrawerListeners.add(listener);
+  return () => { compassDrawerListeners.delete(listener); };
+}
+
+function readCompassDrawerEngaged(): boolean {
+  return compassDrawerEngaged;
+}
+
+export function useCompassDrawerEngaged(): boolean {
+  return useSyncExternalStore(subscribeCompassDrawer, readCompassDrawerEngaged, readCompassDrawerEngaged);
 }
 
 // Home publishes the bottom of its stat band so the two drawer open handles

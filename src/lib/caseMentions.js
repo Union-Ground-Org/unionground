@@ -9,6 +9,8 @@
 // sentence to somebody with no directory in front of them, and the reader's
 // renderer can mark the same names.
 
+import { searchFinds } from "./nameSearch.js";
+
 const NAME_CHARS = "\\p{L}\\p{M}0-9'’.\\-";
 
 // The token under the caret: an "@" that opens a word, then at most two
@@ -35,10 +37,7 @@ export function activeMentionQuery(body, caret = null) {
 }
 
 export function filterMentionCandidates(candidates, query) {
-  const needle = String(query || "").trim().toLowerCase();
-  const people = candidates || [];
-  if (!needle) return people;
-  return people.filter((person) => String(person?.fullName || "").toLowerCase().includes(needle));
+  return (candidates || []).filter((person) => searchFinds(query, person?.fullName));
 }
 
 // Completing writes the whole name back into the body and leaves one trailing

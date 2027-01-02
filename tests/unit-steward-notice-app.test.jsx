@@ -65,7 +65,7 @@ beforeEach(() => {
       "table:member_roles": [{ role: "steward" }],
       "rpc:get_my_chapter_memberships": [],
       "rpc:get_member_rewards_summary": { totalPoints: 0 },
-      "rpc:list_my_member_notices": { notices: [], hasMore: false },
+      "rpc:list_manageable_member_broadcasts": { notices: [], hasMore: false },
       "rpc:get_chapter_office_access": {
         chapterId: "chapter-1", records: false, documents: false, notices: true, unscopedNotices: false,
         unscopedRecords: false, unscopedDocuments: false,
@@ -76,8 +76,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-it("posts a steward's notice to the granted unit through the chapter office writer", { timeout: 60000 }, async () => {
-  writeActingHat("member-1", "steward");
+it("recovers from a failed coordinator lookup without exposing an unconfirmed composer", async () => {
+  backend.state.rows["table:member_roles"] = [{ role: "coordinator" }];
+  const office = backend.state.rows["rpc:get_chapter_office_access"];
+  office.scopes[0].role = "coordinator";
+  backend.state.rows["rpc:get_chapter_office_access"] = null;
+  writeActingHat("member-1", "coordinator");
+  render(<App />);
+  const retry = await screen.findByRole("button", { name: "Reload audiences" }, SLOW);
+  expect(screen.getByText(/Your notice audience could not be checked/u)).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Post a notice" })).toBeNull();
+  backend.state.rows["rpc:get_chapter_office_access"] = office;
+  fireEvent.click(retry);
+  expect(await screen.findByRole("radio", { name: /Garage A/u }, SLOW)).toBeVisible();
+  expect(backend.state.published).toEqual([]);
+});
+
+it.each(["steward", "coordinator"])("posts a %s notice only to the granted unit through the chapter office writer", { timeout: 60000 }, async (role) => {
+  backend.state.rows["table:member_roles"] = [{ role }];
+  backend.state.rows["rpc:get_chapter_office_access"].scopes[0].role = role;
+  writeActingHat("member-1", role);
   render(<App />);
   const desk = (await screen.findByRole("heading", { name: "Post a notice" }, SLOW)).closest("section");
   const unit = await within(desk).findByRole("radio", { name: /Garage A/u }, SLOW);

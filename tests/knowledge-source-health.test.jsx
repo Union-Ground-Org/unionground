@@ -32,8 +32,8 @@ const base = {
   drive: { status: "unset", connected: false },
 };
 
-function show(sourceHealth, lang = "en") {
-  api.loadKnowledgeWorkspace.mockResolvedValue({ ...base, sourceHealth });
+function show(sourceHealth, lang = "en", sources = []) {
+  api.loadKnowledgeWorkspace.mockResolvedValue({ ...base, sourceHealth, sources });
   return render(<LanguageProvider lang={lang}><KnowledgeWorkspacePanel client={{}} organizationId="org-1" canStaff={false} canHealth /></LanguageProvider>);
 }
 
@@ -43,6 +43,29 @@ beforeEach(() => {
 });
 
 describe("trusted source health check", () => {
+  it.each([
+    ["en", "See how much text has been prepared for search by meaning, and which sources need attention. If no search provider is set up yet, the panel tells you.", "4 text sections · 2 ready for meaning-based search"],
+    ["es", "Consulta cuánto texto está listo para buscar por significado y qué fuentes necesitan atención. El panel indica si aún no hay un proveedor configurado.", "4 fragmentos de texto · 2 listos para buscar por significado"],
+  ])("explains source search readiness in %s", async (lang, description, counts) => {
+    show(null, lang, [{ id: "source-1", label: "Member guide", chunkCount: 4, embeddedCount: 2, health: "partial" }]);
+    await screen.findByText("Member guide");
+    expect.soft(screen.queryByText(description)).toBeInTheDocument();
+    expect(screen.getByText(counts)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", 0, 0, "0 text sections · 0 ready for meaning-based search"],
+    ["en", 1, 1, "1 text section · 1 ready for meaning-based search"],
+    ["en", 2, 1, "2 text sections · 1 ready for meaning-based search"],
+    ["es", 0, 0, "0 fragmentos de texto · 0 listos para buscar por significado"],
+    ["es", 1, 1, "1 fragmento de texto · 1 listo para buscar por significado"],
+    ["es", 2, 1, "2 fragmentos de texto · 1 listo para buscar por significado"],
+  ])("reports search preparation counts in %s (%i sections, %i ready)", async (lang, chunkCount, embeddedCount, counts) => {
+    show(null, lang, [{ id: "source-1", label: "Member guide", chunkCount, embeddedCount, health: "partial" }]);
+    await screen.findByText("Member guide");
+    expect(screen.getByText(counts)).toBeVisible();
+  });
+
   it("shows the last hourly roll-up and the oldest items that need attention", async () => {
     show({
       enabled: true, staleDays: 180, checkedStaleDays: 180, checkedAt: "2026-10-02T14:15:00.000Z",
@@ -78,7 +101,7 @@ describe("trusted source health check", () => {
 
   it("keeps the card without the roll-up when the read is unavailable", async () => {
     show(null);
-    expect(await screen.findByText("Embedding provider")).toBeInTheDocument();
+    expect(await screen.findByText("Search provider")).toBeInTheDocument();
     expect(screen.queryByText("Source health check")).not.toBeInTheDocument();
   });
 });

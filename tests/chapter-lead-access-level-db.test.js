@@ -6,6 +6,7 @@ import { writeFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { OPEN_STEWARD_READING_SQL } from "./helpers/steward-reading.js";
 
 // #8568: fixture dates are built on the Eastern day, the day the readers count;
 // the session's current_date is the UTC day, tomorrow from 7 PM Eastern.
@@ -43,6 +44,7 @@ live("chapter lead access on an owned disposable database", () => {
     const chapter = `lead-main-${org}`, east = `lead-east-${org}`, foreign = `lead-other-${otherOrg}`;
     await db.query("insert into public.organizations(id,slug,name) values($1::uuid,$1::text,'Fictional Juniper'),($2::uuid,$2::text,'Fictional Copperline')", [org, otherOrg]);
     await db.query("insert into public.chapters(id,name,slug,organization_id,order_index) values($1,'Main',$1,$4,9981),($2,'East',$2,$4,9982),($3,'Other',$3,$5,9983)", [chapter, east, foreign, org, otherOrg]);
+    await db.query(OPEN_STEWARD_READING_SQL, [[org, otherOrg]]);
     const people = {};
     for (const [name, home, organization, role, organizationRole] of [
       ["admin", chapter, org, "admin", null], ["lead", chapter, org, "steward", null],
@@ -103,7 +105,7 @@ live("chapter lead access on an owned disposable database", () => {
       const roles = (await db.query("select role from public.member_role_chapters where user_id=$1 and chapter_id=$2 order by role", [f.people.lead.id, f.chapter])).rows.map((row) => row.role);
       expect(roles).toEqual(["steward", "vp"]);
       const audit = (await db.query("select actor,action,detail from public.member_admin_audit where target_user=$1 and action='grant_role' and detail->>'role'='vp'", [f.people.lead.id])).rows;
-      expect(audit).toEqual([{ actor: f.people.admin.id, action: "grant_role", detail: { role: "vp", chapterId: f.chapter } }]);
+      expect(audit).toEqual([{ actor: f.people.admin.id, action: "grant_role", detail: { role: "vp", chapterId: f.chapter, changed: true } }]);
       if (process.env.CHAPTER_LEAD_AUDIT_EVIDENCE) writeFileSync(process.env.CHAPTER_LEAD_AUDIT_EVIDENCE,
         JSON.stringify({ targetUserId: f.people.lead.id, roles, audit }, null, 2), { mode: 0o600 });
     } finally { await db.query("rollback"); }

@@ -177,7 +177,7 @@ live("save_form_draft compares the answers it was based on, on a disposable data
     expect(old).toBeNull();
   });
 
-  // Gate round 1 on #8770: a second session's first save names no form, so
+  // #8770: a second session's first save names no form, so
   // the save picks the draft the first session created and signed meanwhile;
   // its base {} (a new form) refuses that overwrite.
   it("refuses a first save based on a new form when another session created and signed the draft meanwhile", async () => {

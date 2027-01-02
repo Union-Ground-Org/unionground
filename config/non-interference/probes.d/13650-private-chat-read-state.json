@@ -1,0 +1,17 @@
+{
+  "note": "#13650: a private two-person chat's own read state. Both calls reach a real own conversation; another member's conversation across organization, chapter and unit boundaries is refused as message unavailable, exactly as a missing id.",
+  "functions": {
+    "mark_peer_conversation_read(p_conversation_id uuid)": {
+      "reason": "Mark a real own conversation read. The answer is the caller's own unread count in it, so it cannot change with a neighbour; another member's conversation is refused the same way whether or not it exists.",
+      "arguments": {
+        "p_conversation_id": "@peer_controls__conversation"
+      }
+    },
+    "mark_peer_conversation_unread(p_conversation_id uuid)": {
+      "reason": "Mark a real own conversation unread. The answer is the caller's own unread count in it, so it cannot change with a neighbour; another member's conversation is refused the same way whether or not it exists.",
+      "arguments": {
+        "p_conversation_id": "@peer_controls__conversation"
+      }
+    }
+  }
+}

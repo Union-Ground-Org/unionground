@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { chromium, expect as browserExpect } from "@playwright/test";
+import { chromium } from "@playwright/test";
+import { expect as browserExpect } from "./helpers/browser-expect.js";
 import AxeBuilder from "@axe-core/playwright";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
@@ -22,9 +23,15 @@ beforeAll(async () => {
   server = await createServer({
     configFile: false, envFile: false, root: fileURLToPath(new URL("..", import.meta.url)),
     cacheDir: cache, plugins: [react()], logLevel: "error",
+    optimizeDeps: { entries: ["tests/fixtures/reply-cancel-focus-browser.html"] },
     server: { host: "127.0.0.1", port: 0, watch: null },
   });
   await server.listen();
+  // #8477: listen() makes HTTP ready, not the cold fixture's module graph.
+  // Prepare this fixture (not the whole app entry) before the five-second
+  // Reply assertion, waiting for Vite's actual static-import completion.
+  await server.warmupRequest("/tests/fixtures/reply-cancel-focus-browser.jsx");
+  await server.waitForRequestsIdle();
   origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = await chromium.launch({ headless: true });
 }, BROWSER_HOOK_TIMEOUT);
@@ -44,9 +51,14 @@ async function openWidth(width) {
     reducedMotion: "reduce",
   });
   const page = await context.newPage();
-  await page.goto(`${origin}/tests/fixtures/reply-cancel-focus-browser.html`);
-  await browserExpect(page.getByRole("button", { name: "Reply" }).first()).toBeVisible();
-  return { context, page };
+  try {
+    await page.goto(`${origin}/tests/fixtures/reply-cancel-focus-browser.html`);
+    await browserExpect(page.getByRole("button", { name: "Reply" }).first()).toBeVisible();
+    return { context, page };
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
 }
 
 async function retain(page, name) {
@@ -100,7 +112,9 @@ it.each([1440, 320])("cancels a reply with Tab and Enter and keeps focus at %i C
     await page.evaluate(() => { window.__replyFocusFail = "m2"; });
     await kept.press("Tab");
     await page.keyboard.press("Enter");
-    await browserExpect(second.getByRole("status")).toContainText("Action not confirmed. Try again.");
+    // Tooling ledger 710: the row's own alert says the failure, once; the page notice stays quiet.
+    await browserExpect(second.getByRole("alert")).toContainText("Action not confirmed. Try again.");
+    await browserExpect(second.getByRole("status")).toHaveText("");
     await browserExpect(kept).toHaveValue("Keep this draft");
     const usable = await kept.evaluate((node) => node.closest(".thread-composer")?.contains(document.activeElement) ?? false);
     expect(usable).toBe(true);

@@ -41,43 +41,146 @@ const REPLACED = [
   "private.purge_expired_member_event_checkin_tokens",
   "private.purge_organization_claim_personal_data",
   "private.purge_expired_compass_training_samples",
+  // #12616 (20261206093400): the live eight-argument overload.
+  "public.submit_public_interest",
 ];
 
-// One pass over the migrations in apply order: each function's live body (its
-// last declaration, cut at its own dollar-quote tag; a later drop retires it)
-// and every function any generation declared with a limited locking subquery,
-// so a later generation cannot bring the shape back unnoticed.
-function functionGenerations() {
-  const statement = /\b(create\s+(?:or\s+replace\s+)?function|drop\s+function\s+(?:if\s+exists\s+)?)\s*([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\b/gi;
+// One pass over the migrations in apply order: each overload's live body (its
+// last declaration, cut at its own dollar-quote tag) and every function any
+// generation declared with a limited locking subquery, so a later generation
+// cannot bring the shape back unnoticed. Overloads are keyed by their argument
+// types, so a drop retires only the signature it names, or every overload
+// when it names none (#12616: dropping the nine-argument
+// submit_public_interest had retired the live eight-argument one).
+const TYPE_ALIASES = new Map([["timestamptz", "timestamp with time zone"], ["int", "integer"], ["int4", "integer"],
+  ["int2", "smallint"], ["int8", "bigint"], ["float8", "double precision"], ["float4", "real"], ["decimal", "numeric"],
+  ["bool", "boolean"], ["varchar", "character varying"]]);
+const MULTIWORD_TYPES = new Set(["double", "character", "timestamp", "time", "bit"]);
+
+function topLevelItems(list) {
+  const items = [];
+  let depth = 0;
+  let current = "";
+  for (const char of list) {
+    if (char === "(") depth += 1;
+    if (char === ")") depth -= 1;
+    if (char === "," && depth === 0) { items.push(current); current = ""; continue; }
+    current += char;
+  }
+  if (current.trim()) items.push(current);
+  return items;
+}
+
+// The identity PostgreSQL gives an overload: input types only, so an OUT
+// parameter is left out, as a drop signature leaves it out.
+export function argumentTypes(list) {
+  return topLevelItems(list).filter((item) => !/^\s*out\s/i.test(item)).map((item) => {
+    let text = item.toLowerCase().replace(/(?:\s+default\b|\s*=).*$/s, "").trim();
+    text = text.replace(/^(?:in|inout|variadic)\s+/, "");
+    // Ledger 1157: a type modifier (numeric(10,2), varchar(40)) and "without
+    // time zone" are not part of the identity.
+    text = text.replace(/\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\)/g, "").replace(/\s+without\s+time\s+zone\b/, "");
+    const words = text.split(/\s+/);
+    if (words.length > 1 && !MULTIWORD_TYPES.has(words[0])) words.shift();
+    const type = words.join(" ").replace(/^(?:public|pg_catalog)\./, "");
+    const array = /(?:\[\])+$/.exec(type)?.[0] ?? "";
+    const base = type.slice(0, type.length - array.length);
+    return (TYPE_ALIASES.get(base) ?? base) + array;
+  }).join(",");
+}
+
+function parenthesised(code, at) {
+  if (code[at] !== "(") return null;
+  let depth = 0;
+  for (let index = at; index < code.length; index += 1) {
+    if (code[index] === "(") depth += 1;
+    if (code[index] === ")") { depth -= 1; if (depth === 0) return code.slice(at + 1, index); }
+  }
+  return null;
+}
+
+export function functionGenerations(files = migrationFiles()) {
+  const statement = /\b(create\s+(?:or\s+replace\s+)?function|drop\s+function\s+(?:if\s+exists\s+)?)\s*([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\b\s*/gi;
   const live = new Map();
   const everLocked = new Set();
-  for (const { sql } of migrationFiles()) {
+  for (const { sql } of files) {
     const code = stripComments(sql);
     for (const match of code.matchAll(statement)) {
       const name = match[2].toLowerCase();
+      const args = parenthesised(code, match.index + match[0].length);
       if (/^drop/i.test(match[1])) {
-        live.delete(name);
+        // Ledger 1157: one drop statement may list several functions.
+        const targets = [[name, args]];
+        let at = match.index + match[0].length + (args === null ? 0 : args.length + 2);
+        for (let next; (next = /^\s*,\s*([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\b\s*/i.exec(code.slice(at)));) {
+          at += next[0].length;
+          const nextArgs = parenthesised(code, at);
+          targets.push([next[1].toLowerCase(), nextArgs]);
+          at += nextArgs === null ? 0 : nextArgs.length + 2;
+        }
+        for (const [target, targetArgs] of targets) {
+          const dropped = targetArgs === null ? null : `${target}(${argumentTypes(targetArgs)})`;
+          for (const key of [...live.keys()]) if (key === dropped || (dropped === null && key.startsWith(`${target}(`))) live.delete(key);
+        }
         continue;
       }
       const tag = /\bas\s+(\$[a-z_]*\$)/i.exec(code.slice(match.index));
       const open = match.index + tag.index + tag[0].length;
       const body = code.slice(match.index, code.indexOf(tag[1], open) + tag[1].length);
-      live.set(name, body);
+      live.set(`${name}(${argumentTypes(args ?? "")})`, body);
       if (unboundedLockingSubqueries(body).length) everLocked.add(name);
     }
   }
   return { live, everLocked: [...everLocked].sort() };
 }
 
+const liveOverloads = (live, name) => [...live.entries()].filter(([key]) => key.startsWith(`${name}(`));
+
 describe("bounded cleanups pick their rows once (static)", () => {
   it("leaves no live function with a limited locking subquery the planner can re-run", () => {
     const { live, everLocked } = functionGenerations();
     expect(everLocked).toEqual(expect.arrayContaining(REPLACED));
-    const offenders = everLocked.flatMap((name) => (live.has(name)
-      ? unboundedLockingSubqueries(live.get(name)).map((subquery) => `${name}: ${subquery}`)
-      : []));
+    const offenders = everLocked.flatMap((name) => liveOverloads(live, name)
+      .flatMap(([key, body]) => unboundedLockingSubqueries(body).map((subquery) => `${key}: ${subquery}`)));
     expect(offenders).toEqual([]);
-    for (const name of REPLACED) expect(live.get(name), name).toMatch(/\bas materialized \(/i);
+    for (const name of REPLACED) {
+      expect(liveOverloads(live, name).length, name).toBeGreaterThan(0);
+      for (const [key, body] of liveOverloads(live, name)) expect(body, key).toMatch(/\bas materialized \(/i);
+    }
+  });
+
+  // #12616: a drop retires only the overload it names; one with no argument
+  // list retires every overload of the name.
+  it("keeps a live overload checked when the same migration drops another", () => {
+    const locked = "as $$ begin delete from t where k in (select k from t limit 2 for update skip locked); end; $$";
+    const { live, everLocked } = functionGenerations([{ sql: `
+      create or replace function public.f(p_a text, p_b text default null, p_c timestamptz = now()) returns void language plpgsql ${locked};
+      create function public.f(p_a text, p_b text, p_c timestamp with time zone, p_d integer) returns void language plpgsql ${locked};
+      drop function if exists public.f(text, text, timestamp with time zone, int);
+      create function public.g(p_a text) returns void language plpgsql ${locked};
+      drop function public.g;
+    ` }]);
+    expect(everLocked).toEqual(["public.f", "public.g"]);
+    expect([...live.keys()]).toEqual(["public.f(text,text,timestamp with time zone)"]);
+    expect(argumentTypes("in p_x double precision, variadic p_y text[]")).toBe("double precision,text[]");
+    // #12618: OUT parameters are not part of the identity.
+    expect(argumentTypes("p_id uuid, out o_count int2, inout p_n int8, p_f float8=0")).toBe("uuid,bigint,double precision");
+  });
+
+  // Tooling ledger 1157 (#12618): PostgreSQL leaves type modifiers
+  // and "without time zone" out of an overload's identity, and one drop
+  // statement may name several functions.
+  it("keys an overload without its type modifiers and reads every name a drop statement lists", () => {
+    expect(argumentTypes("p_n numeric(10, 2), p_s character varying(10), p_v varchar(40)[], p_t timestamp(3) without time zone, p_h time without time zone, p_z timestamp(0) with time zone"))
+      .toBe("numeric,character varying,character varying[],timestamp,time,timestamp with time zone");
+    const locked = "as $$ begin delete from t where k in (select k from t limit 2 for update skip locked); end; $$";
+    const { live } = functionGenerations([{ sql: `
+      create function public.x(p numeric(10,2)) returns void language plpgsql ${locked};
+      create function public.y(p text) returns void language plpgsql ${locked};
+      create function public.z(p text) returns void language plpgsql ${locked};
+      drop function public.x(numeric), public.y(text);
+    ` }]);
+    expect([...live.keys()]).toEqual(["public.z(text)"]);
   });
 });
 
@@ -222,6 +325,29 @@ live("bounded cleanups on a disposable database whose statistics say the table i
         [`bounded-cleanup-${hex(6)}@example.invalid`, hex(32), hex(32)],
       );
       expect(stopped.value).toEqual({ accepted: true });
+      expect(Number((await client.query(
+        `select count(*)::integer as n from ${LIMITS} where scope_hash = any($1::text[])`, [scopes],
+      )).rows[0].n)).toBe(1);
+    });
+  });
+
+  // #12616: the eight-argument submit path prunes the same table; an invalid
+  // interest skips the write and its suppression lookup but still prunes.
+  it("submit_public_interest prunes at most 200 stale submission limits in one call", async () => {
+    const LIMITS = "private.public_interest_submission_limits";
+    await rolledBack(async () => {
+      await statisticsSayEmpty(LIMITS, `insert into ${LIMITS} (scope_hash, operation, window_started_at, request_count) values ('${hex(32)}', 'network-15m', clock_timestamp(), 1)`);
+      const scopes = Array.from({ length: 201 }, () => hex(32));
+      await client.query(
+        `insert into ${LIMITS} (scope_hash, operation, window_started_at, request_count)
+         select scope, 'network-15m', clock_timestamp() - interval '3 days', 1
+         from pg_catalog.unnest($1::text[]) scope`, [scopes],
+      );
+      const submitted = await asService(
+        "select public.submit_public_interest($1, null, 'not-an-interest', 'en', 'public-landing', '', $2, $3) as value",
+        [`bounded-cleanup-${hex(6)}@example.invalid`, hex(32), hex(32)],
+      );
+      expect(submitted.value).toEqual({ accepted: true });
       expect(Number((await client.query(
         `select count(*)::integer as n from ${LIMITS} where scope_hash = any($1::text[])`, [scopes],
       )).rows[0].n)).toBe(1);

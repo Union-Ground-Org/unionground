@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useLang } from "../lib/LanguageContext.jsx";
 import {
   MAX_SHORTCUTS,
@@ -14,6 +14,7 @@ function itemFor(key) {
 
 function ShortcutEditor({ keys, onChange, onClose }) {
   const { t } = useLang();
+  const editorId = useId();
   const [announcement, setAnnouncement] = useState("");
   const chosen = keys.map(itemFor).filter(Boolean);
   const available = SHORTCUT_CATALOG.filter((item) => !keys.includes(item.key));
@@ -72,16 +73,21 @@ function ShortcutEditor({ keys, onChange, onClose }) {
           return (
             <li key={item.key} className="pinned-editor__row">
               <span className="pinned-editor__icon" aria-hidden="true"><NavGlyph name={item.key} fallback={item.icon} /></span>
-              <span className="pinned-editor__label">{label}</span>
-              <button ref={control(`up:${item.key}`)} type="button" aria-label={t("pinned.moveUp", { label })} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
-              <button ref={control(`down:${item.key}`)} type="button" aria-label={t("pinned.moveDown", { label })} disabled={index === chosen.length - 1} onClick={() => move(index, 1)}>↓</button>
-              <button ref={control(`remove:${item.key}`)} type="button" aria-label={t("pinned.remove", { label })} disabled={keys.length === 1} onClick={() => remove(item)}>×</button>
+              <span className="pinned-editor__label">{label}
+                <small className="pinned-editor__position" id={`${editorId}-${item.key}`}>{keys.length === 1 ? t("pinned.keepOne") : t("pinned.position", { position: index + 1, count: chosen.length })}</small>
+              </span>
+              {/* blocked-control: the shortcut’s position or keepOne note is shown beside its label. */}
+              <button ref={control(`up:${item.key}`)} type="button" aria-label={t("pinned.moveUp", { label })} aria-describedby={`${editorId}-${item.key}`} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
+              {/* blocked-control: the shortcut’s position or keepOne note is shown beside its label. */}
+              <button ref={control(`down:${item.key}`)} type="button" aria-label={t("pinned.moveDown", { label })} aria-describedby={`${editorId}-${item.key}`} disabled={index === chosen.length - 1} onClick={() => move(index, 1)}>↓</button>
+              {/* blocked-control: the shortcut’s position or keepOne note is shown beside its label. */}
+              <button ref={control(`remove:${item.key}`)} type="button" aria-label={t("pinned.remove", { label })} aria-describedby={`${editorId}-${item.key}`} disabled={keys.length === 1} onClick={() => remove(item)}>×</button>
             </li>
           );
         })}
       </ul>
       <h3 className="morehub-eyebrow">{t("pinned.available")}</h3>
-      {keys.length >= MAX_SHORTCUTS && <p className="pinned-editor__note">{t("pinned.full", { max: MAX_SHORTCUTS })}</p>}
+      {keys.length >= MAX_SHORTCUTS && <p id={editorId} className="pinned-editor__note">{t("pinned.full", { max: MAX_SHORTCUTS })}</p>}
       <ul className="pinned-editor__list">
         {available.map((item) => {
           const label = t(item.labelKey);
@@ -89,7 +95,8 @@ function ShortcutEditor({ keys, onChange, onClose }) {
             <li key={item.key} className="pinned-editor__row">
               <span className="pinned-editor__icon" aria-hidden="true"><NavGlyph name={item.key} fallback={item.icon} /></span>
               <span className="pinned-editor__label">{label}</span>
-              <button ref={control(`add:${item.key}`)} type="button" aria-label={t("pinned.add", { label })} disabled={keys.length >= MAX_SHORTCUTS} onClick={() => add(item)}>＋</button>
+              {/* blocked-control: pinned.full above the available list gives the shortcut limit. */}
+              <button ref={control(`add:${item.key}`)} type="button" aria-label={t("pinned.add", { label })} aria-describedby={keys.length >= MAX_SHORTCUTS ? editorId : undefined} disabled={keys.length >= MAX_SHORTCUTS} onClick={() => add(item)}>＋</button>
             </li>
           );
         })}

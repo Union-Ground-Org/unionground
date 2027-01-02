@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemberSupportView } from "../src/views/MemberSupportView.jsx";
 import { catalogue } from "../src/lib/i18n.js";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import {
   EMPTY_ONBOARDING_OVERSIGHT,
   MEMBER_ONBOARDING_OVERSIGHT_RPCS,
@@ -71,7 +72,7 @@ async function openOversight(client) {
   render(<MemberSupportView actor={steward} client={client} />);
   await screen.findByRole("heading", { name: "Emergency rights checklist" });
   fireEvent.click(screen.getByRole("button", { name: "Onboarding" }));
-  fireEvent.click(screen.getByText("Manage program and oversight"));
+  fireEvent.click(screen.getByText("Manage onboarding"));
   return screen.findByRole("region", { name: "Worker progress" });
 }
 
@@ -85,7 +86,7 @@ describe("onboarding oversight payload and adapter", () => {
       members: [{ ...OVERSIGHT.members[0], completedStepIds: ["step-1", "foreign"], status: "weird", percentComplete: 400 }, { planId: 7 }],
     });
     expect(normalized.members).toHaveLength(1);
-    expect(normalized.members[0]).toMatchObject({ completedStepIds: ["step-1"], status: "not_started", percentComplete: 100 });
+    expect(normalized.members[0]).toMatchObject({ completedStepIds: ["step-1"], status: null, percentComplete: 100 });
     expect(openOnboardingSteps(normalized, normalized.members[0]).map((step) => step.id)).toEqual(["step-2"]);
   });
 
@@ -135,7 +136,10 @@ describe("onboarding oversight on the member-support desk", () => {
     expect(within(alex).queryByText("Stalled")).toBeNull();
 
     const complete = within(jordan).getByRole("button", { name: "Mark complete" });
-    expect(complete).toBeDisabled();
+    expect(complete).toHaveAttribute("aria-disabled", "true");
+    // The reason shows under Mark complete and describes it; Skip step beside it has a hidden copy for a screen reader.
+    expect(within(jordan).getByText("Choose a step to continue.", { ignore: "[hidden], script, style" })).toBeVisible();
+    expect(complete).toHaveAccessibleDescription("Choose a step to continue.");
     fireEvent.change(within(jordan).getByLabelText("Step for Jordan Member"), { target: { value: "step-2" } });
     fireEvent.click(complete);
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("staff_update_member_onboarding_plan", expect.objectContaining({ p_plan_id: "plan-3", p_action: "complete", p_step_id: "step-2" })));
@@ -150,9 +154,27 @@ describe("onboarding oversight on the member-support desk", () => {
 
   it("hides the change controls and says why when the organization turned them off", async () => {
     const region = await openOversight(clientFor({ ...OVERSIGHT, staffOverridesEnabled: false }));
-    expect(within(region).getByText("Staff changes to worker onboarding are turned off in Feature switches & limits.")).toBeInTheDocument();
+    expect(within(region).getByText("You can see each worker’s progress. Staff edits are off in Feature switches & limits.")).toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: "Mark complete" })).toBeNull();
     expect(within(region).queryByRole("button", { name: "Reset progress" })).toBeNull();
+  });
+
+  it.each([
+    ["en", "Onboarding", "Manage onboarding", "Worker progress", "Unavailable", "Reset progress"],
+    ["es", "Incorporación", "Gestiona la incorporación", "Progreso de los trabajadores", "No disponible", "Restablecer progreso"],
+  ])("shows an unfamiliar staff progress status without guessing it (%s)", async (lang, tab, manage, progress, unavailable, reset) => {
+    const client = clientFor({
+      ...OVERSIGHT,
+      members: [{ ...OVERSIGHT.members[0], status: "new_plan_state", completedStepIds: [], completedSteps: 0, percentComplete: 0 }],
+      memberCount: 1,
+    });
+    render(<LanguageProvider lang={lang}><MemberSupportView actor={steward} client={client} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: tab }));
+    fireEvent.click(screen.getByText(manage));
+    const region = await screen.findByRole("region", { name: progress });
+    const alex = within(region).getByText("Alex Member").closest("article");
+    expect(within(alex).getByText(unavailable)).toBeInTheDocument();
+    expect(within(alex).queryByRole("button", { name: reset })).toBeNull();
   });
 
   it("keeps the plain roster when the oversight read is unavailable", async () => {
@@ -165,7 +187,7 @@ describe("onboarding oversight on the member-support desk", () => {
     render(<MemberSupportView actor={steward} client={client} />);
     await screen.findByRole("heading", { name: "Emergency rights checklist" });
     fireEvent.click(screen.getByRole("button", { name: "Onboarding" }));
-    fireEvent.click(screen.getByText("Manage program and oversight"));
+    fireEvent.click(screen.getByText("Manage onboarding"));
     await waitFor(() => expect(client.rpc).toHaveBeenCalledWith("get_member_onboarding_oversight", undefined));
     expect(screen.getByText("1 of 2 steps complete")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Worker progress" })).toBeNull();

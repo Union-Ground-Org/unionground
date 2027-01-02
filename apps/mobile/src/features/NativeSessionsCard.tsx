@@ -7,9 +7,12 @@
 // this device's protected state and returns the app to sign-in. A failure
 // leaves the member signed in and says so.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-import { Body, Button, Card, Group, GroupRow, Heading } from '../components/ui';
+import { Body, Card, Heading } from '../components/ui';
+import { HomeAccountButton as Button } from './HomeAccountButton';
+import { useCardFailureAnnouncement } from './useCardFailureAnnouncement';
+import { wrapMeta } from '../lib/lineBreaks';
 import {
   memberSessionAccessibilityLabel,
   memberSessionDetail,
@@ -24,7 +27,11 @@ import {
   type MemberSessionsFailureKind,
 } from '../services/memberSessions';
 import { useNativeUi } from '../lib/useNativeUi';
+import { useSessionViewerTimeZone } from '../lib/useSessionViewerTimeZone';
+import { localizeSignOutMessage } from '../services/signOutFailure';
 import { useApp } from '../state/AppProvider';
+import { useTheme } from '../theme/ThemeProvider';
+import { spacing } from '../theme/tokens';
 
 type ListState =
   | { status: 'loading' }
@@ -34,7 +41,9 @@ type ListState =
 export function NativeSessionsCard() {
   const { mode, session, signOut, signOutError, signOutBusy, sampleEntryBusy, retrySessionAuthentication } = useApp();
   // The saved member language (#8303); the session rules below are unchanged.
-  const { language, catalogLabel } = useNativeUi();
+  const { t, language, catalogLabel } = useNativeUi();
+  const { viewerZone } = useSessionViewerTimeZone();
+  const theme = useTheme();
   const MEMBER_SESSIONS_COPY = memberSessionsCopy(language);
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [revision, setRevision] = useState(0);
@@ -57,9 +66,14 @@ export function NativeSessionsCard() {
   // the honest route.
   const enabled = mode === 'authenticated';
 
+  const { begin, cancel } = useCardFailureAnnouncement(enabled ? session?.user.id : undefined, language);
+  const listLanguage = useRef(language);
+  listLanguage.current = language;
+
   useEffect(() => {
     if (!enabled) return undefined;
     let active = true;
+    const announceFailure = begin();
     const userID = session?.user.id ?? null;
     setExpanded(false);
     setState({ status: 'loading' });
@@ -69,6 +83,7 @@ export function NativeSessionsCard() {
       if (!active) return;
       const kind = error instanceof MemberSessionsUnavailableError ? error.kind : 'transport';
       setState({ status: 'failed', kind });
+      announceFailure(memberSessionsFailureMessage(kind, listLanguage.current));
       // The server no longer accepts this device's session: another device
       // signed out everywhere, or it was revoked or expired. That is a server
       // validation failing, so hand it to the provider's re-authentication
@@ -92,9 +107,12 @@ export function NativeSessionsCard() {
       }
     });
     return () => { active = false; };
-  }, [enabled, session?.user.id, revision]);
+  }, [enabled, session?.user.id, revision, begin]);
 
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const reload = useCallback(() => {
+    cancel();
+    setRevision((value) => value + 1);
+  }, [cancel]);
 
   const signOutEverywhere = useCallback(async () => {
     if (signOutStarted.current) return;
@@ -114,6 +132,9 @@ export function NativeSessionsCard() {
 
   if (!enabled) return null;
   const busy = working || signOutBusy || sampleEntryBusy;
+  const waitReason = working ? MEMBER_SESSIONS_COPY.working
+    : signOutBusy ? t('Signing out…')
+    : sampleEntryBusy ? t('Wait for the account change to finish.') : undefined;
   // Keep the server-designated current device visible even for an unsorted
   // answer. Expansion affects presentation only; no sessions are discarded.
   const orderedRows = state.status === 'ready'
@@ -130,10 +151,10 @@ export function NativeSessionsCard() {
         </View>
       ) : null}
       {state.status === 'failed' ? (
-        <View accessibilityLiveRegion="polite">
+        <View>
           <Heading level={3}>{MEMBER_SESSIONS_COPY.failureTitle}</Heading>
           <Body accessibilityRole="alert">{memberSessionsFailureMessage(state.kind, language)}</Body>
-          <Button label={MEMBER_SESSIONS_COPY.retry} variant="secondary" disabled={busy} onPress={reload} />
+          <Button label={MEMBER_SESSIONS_COPY.retry} variant="secondary" disabled={busy} disabledReason={waitReason} onPress={reload} />
         </View>
       ) : null}
       {state.status === 'ready' && state.rows.length === 0 ? (
@@ -141,67 +162,76 @@ export function NativeSessionsCard() {
           <Body muted>{MEMBER_SESSIONS_COPY.emptyBody}</Body>
         </View>
       ) : null}
+      {/* #12821: the sessions come first; the actions that act on them follow. */}
+      {state.status === 'ready' && state.rows.length > 0 ? (
+        // Plain rows on the card with a line between them (#12884, standards
+        // 2.12): the list is not a bordered box inside the card, and its text
+        // starts on the card's own text column.
+        <View testID="session-list">
+          {visibleRows.map((row, index) => (
+            <View key={row.handle} testID="session-row" style={[styles.row, index === 0 ? null : { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+              {/* One accessible item per session: the row speaks its device,
+                  its browser, whether it is this device and its last use. The
+                  opaque handle is a React key only and is never spoken or
+                  drawn. */}
+              <View accessible accessibilityLabel={memberSessionAccessibilityLabel(row, viewerZone, language)}>
+                <Body>{memberSessionTitle(row, language)}</Body>
+                <Body muted>{wrapMeta(memberSessionDetail(row, viewerZone, language))}</Body>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {orderedRows.length > 3 ? (
+        <Button
+          label={expanded ? MEMBER_SESSIONS_COPY.collapse : MEMBER_SESSIONS_COPY.showMore}
+          variant="secondary"
+          disabled={busy} disabledReason={waitReason}
+          onPress={() => setExpanded((value) => !value)}
+        />
+      ) : null}
       {state.status === 'ready' ? (
-        <Button label={MEMBER_SESSIONS_COPY.refresh} variant="secondary" disabled={busy} onPress={reload} />
+        <Button label={MEMBER_SESSIONS_COPY.refresh} variant="secondary" disabled={busy} disabledReason={waitReason} onPress={reload} />
       ) : null}
       {confirming ? (
         <View accessibilityLiveRegion="polite">
           <Heading level={3}>{MEMBER_SESSIONS_COPY.confirmTitle}</Heading>
           <Body>{MEMBER_SESSIONS_COPY.confirmBody}</Body>
           <Button
-            label={busy ? MEMBER_SESSIONS_COPY.working : MEMBER_SESSIONS_COPY.confirmAction}
+            label={working ? MEMBER_SESSIONS_COPY.working : MEMBER_SESSIONS_COPY.confirmAction}
             variant="danger"
-            busy={busy}
-            disabled={busy}
+            busy={working}
+            disabled={busy} disabledReason={waitReason}
             onPress={() => { void signOutEverywhere(); }}
           />
           <Button
             label={MEMBER_SESSIONS_COPY.confirmCancel}
-            variant="secondary"
-            disabled={busy}
+            variant="quiet"
+            disabled={busy} disabledReason={waitReason}
             onPress={() => setConfirming(false)}
           />
         </View>
       ) : (
         <Button
           label={MEMBER_SESSIONS_COPY.signOutEverywhere}
-          variant="danger"
-          disabled={busy}
+          variant="destructive"
+          disabled={busy} disabledReason={waitReason}
           onPress={() => setConfirming(true)}
         />
       )}
       {/* The sign-out path's own refusal. It is shown here too so a member who
           pressed "Sign out everywhere" reads the outcome at the control they
-          used, and it never overwrites the list's failure line. */}
+          used. NativeSignOut (iOS) and SignOutFailedPanel (Android) already
+          announce this provider error, so this copy has no live region. */}
       {signOutError ? (
-        <View accessibilityLiveRegion="polite">
-          <Body accessibilityRole="alert">{catalogLabel(signOutError)}</Body>
+        <View>
+          <Body accessibilityRole="alert">{localizeSignOutMessage(signOutError, catalogLabel)}</Body>
         </View>
-      ) : null}
-      {state.status === 'ready' && state.rows.length > 0 ? (
-        <Group>
-          {visibleRows.map((row, index) => (
-            <GroupRow key={row.handle} last={index === visibleRows.length - 1} highlight={false}>
-              {/* One accessible item per session: the row speaks its device,
-                  its browser, whether it is this device and its last use. The
-                  opaque handle is a React key only and is never spoken or
-                  drawn. */}
-              <View accessible accessibilityLabel={memberSessionAccessibilityLabel(row, language)}>
-                <Body>{memberSessionTitle(row, language)}</Body>
-                <Body muted>{memberSessionDetail(row, language)}</Body>
-              </View>
-            </GroupRow>
-          ))}
-        </Group>
-      ) : null}
-      {orderedRows.length > 3 ? (
-        <Button
-          label={expanded ? MEMBER_SESSIONS_COPY.collapse : MEMBER_SESSIONS_COPY.showMore}
-          variant="secondary"
-          disabled={busy}
-          onPress={() => setExpanded((value) => !value)}
-        />
       ) : null}
     </Card>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { minHeight: 56, paddingVertical: spacing.md, justifyContent: 'center' },
+});

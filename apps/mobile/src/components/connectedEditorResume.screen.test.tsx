@@ -10,14 +10,19 @@ import { READ_DEADLINE_MS } from '../lib/readDeadline';
 import palette from '../theme/palette.json';
 type WorkflowModule = typeof import('../lib/connectedWorkflows');
 const port = vi.hoisted(() => ({ context: vi.fn(), candidates: vi.fn(), remind: vi.fn(), organizer: vi.fn(), contact: vi.fn(), recipients: vi.fn(), send: vi.fn(), push: vi.fn(), pickedTime: 0 }));
+vi.mock('../lib/useSessionViewerTimeZone', async () => {
+  const { heldClock } = await import('../testing/heldClock');
+  return { useSessionViewerTimeZone: () => heldClock };
+});
 vi.mock('react-native', () => import('../testing/reactNativeStandIn'));
-vi.mock('expo-router', () => ({ useRouter: () => ({ push: port.push }) }));
+vi.mock('expo-router', () => ({ useIsFocused: () => true, useRouter: () => ({ push: port.push }) }));
 vi.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 vi.mock('../theme/ThemeProvider', () => ({ useTheme: () => palette['union-ground'] }));
 vi.mock('../services/supabase', () => ({ getSupabaseClient: () => null }));
 vi.mock('../services/haptics', () => ({ haptics: { select: vi.fn() } }));
 vi.mock('./EventDiscussionReader', () => ({ EventDiscussionReader: () => null }));
 vi.mock('./ConnectedTaskEditor', () => ({ ConnectedTaskEditor: () => null }));
+vi.mock('./TaskQuickAddSheet', () => ({ TaskQuickAdd: () => null }));
 vi.mock('./NativeMessageActions', () => ({ NativeMessageActions: () => null }));
 vi.mock('../lib/connectedWorkflows', async (original) => {
   const actual = await original<WorkflowModule>();
@@ -74,6 +79,26 @@ afterEach(async () => { await screen?.unmount(); screen = null; vi.useRealTimers
 });
 describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on %s', (os) => {
   beforeEach(() => setPlatform(os));
+  it.each([
+    ['en', 'Change your contact preference first.'],
+    ['es', 'Primero cambia tu preferencia de contacto.'],
+  ])('explains a blocked contact update until the choice changes in %s', async (language, reason) => {
+    app.memberLanguage = language;
+    app.dashboard!.member.language = language;
+    await open();
+    const update = () => getExposed(screen!.container, contactCopy().update);
+    expect(update().getAttribute('aria-disabled')).toBe('true');
+    expect(update().getAttribute('aria-description')).toBe(reason);
+    expect(screen!.container.textContent).toContain(reason);
+    await press(update());
+    expect(port.contact).not.toHaveBeenCalled();
+    await press(contactToggle());
+    expect(update().getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen!.container.textContent).not.toContain(reason);
+    await press(update());
+    expect(port.contact).toHaveBeenCalledTimes(1);
+  });
+
   type Editor = 'reminder' | 'organizer' | 'contact';
   async function prepare(editor: Editor) {
     await open();
@@ -130,7 +155,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect((getExposed(screen!.container, 'Message') as HTMLTextAreaElement).value).toBe('Keep this separate message');
     expect(port.contact).not.toHaveBeenCalled(); expect(port.send).not.toHaveBeenCalled();
   });
-  // Gate round 1 r1s1/r2s1: a Message draft keeps the sheet mounted, so
+  // A Message draft keeps the sheet mounted, so
   // Discard must clear every in-memory copy of what it retires.
   async function openMessage() {
     await press(getExposed(screen!.container, copy().message)); await type(getExposed(screen!.container, copy().messageBody), 'Separate message');
@@ -175,7 +200,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect(getExposed(screen!.container, /^Reminder time, currently /).getAttribute('aria-label')).toContain('not selected');
     expect(port.remind).not.toHaveBeenCalled(); expect(port.send).not.toHaveBeenCalled();
   });
-  // Gate round 1 r1s2: losing only the capability retires a known-unsent
+  // Losing only the capability retires a known-unsent
   // choice, as losing the record's access does.
   it.each<'organizer' | 'contact'>(['organizer', 'contact'])('B retires the unsent %s choice when only its capability is lost', async (editor) => {
     await prepare(editor);
@@ -231,7 +256,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect(screen!.container.querySelector('[role="radio"]')).toBeNull();
     expect(contactToggle().getAttribute('aria-checked')).toBe('false');
   });
-  // Gate round 1 r2s2: an organizer save that leaves the organizer unchanged
+  // An organizer save that leaves the organizer unchanged
   // keeps the unsaved contact preference typed against that organizer.
   it('C keeps an unsaved contact preference through an organizer save that changes nothing', async () => {
     await open(); await press(contactToggle()); await press(getExposed(screen!.container, contactCopy().edit));
@@ -395,15 +420,15 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
   });
   it('restores Spanish reminder and contact work with localized controls and no automatic write', async () => {
     app.memberLanguage = 'es'; app.dashboard!.member.language = 'es'; await open();
-    await press(getExposed(screen!.container, 'Remind me…')); await type(getExposed(screen!.container, 'Nota del recordatorio'), 'Texto sin enviar');
+    await press(getExposed(screen!.container, copy().remind)); await type(getExposed(screen!.container, 'Nota del recordatorio'), 'Texto sin enviar');
     await press(getExposed(screen!.container, 'Cancelar')); await press(getExposed(screen!.container, contactCopy().edit)); await press(getExposed(screen!.container, 'Bob'));
     await boot(); await restore(); expect(getExposed(screen!.container, 'Bob').getAttribute('aria-selected')).toBe('true');
-    getExposed(screen!.container, copy().discardContact); await press(getExposed(screen!.container, 'Remind me…'));
+    getExposed(screen!.container, copy().discardContact); await press(getExposed(screen!.container, copy().remind));
     expect((getExposed(screen!.container, 'Nota del recordatorio') as HTMLTextAreaElement).value).toBe('Texto sin enviar'); getExposed(screen!.container, copy().discardReminder);
     expect(port.remind).not.toHaveBeenCalled(); expect(port.organizer).not.toHaveBeenCalled();
   });
   it('restores the exact reminder note and chosen time only after fresh source access', async () => {
-    await open(); await press(getExposed(screen!.container, 'Remind me…')); await chooseTime(os);
+    await open(); await press(getExposed(screen!.container, copy().remind)); await chooseTime(os);
     await type(getExposed(screen!.container, 'Reminder note'), '  Unsaved reminder\nexact text  '); await boot();
     const read = deferred<ReturnType<typeof context>>(); port.context.mockReturnValueOnce(read.promise); await restore();
     expect(screen!.container.querySelector('textarea')).toBeNull();
@@ -412,10 +437,11 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect(getExposed(screen!.container, /^Reminder time, currently /).getAttribute('aria-label')).not.toContain('not selected');
     expect(port.remind).not.toHaveBeenCalled();
     await press(setReminder());
-    expect(port.remind).toHaveBeenCalledWith(expect.any(Object), new Date(port.pickedTime).toISOString(), 'Unsaved reminder\nexact text');
+    // The minute the sheet shows, with no seconds of its own.
+    expect(port.remind).toHaveBeenCalledWith(expect.any(Object), new Date(Math.floor(port.pickedTime / 60_000) * 60_000).toISOString(), 'Unsaved reminder\nexact text');
   });
   it('retains the native picker step through resume', async () => {
-    await open(); await press(getExposed(screen!.container, 'Remind me…'));
+    await open(); await press(getExposed(screen!.container, copy().remind));
     await press(getExposed(screen!.container, /^Reminder time, currently /));
     if (os === 'android') await press(getExposed(screen!.container, 'Native date'));
     await boot(); await restore();
@@ -434,7 +460,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect(port.candidates).toHaveBeenLastCalledWith('event-a', 'page-2');
     expect(port.organizer).not.toHaveBeenCalled(); expect(port.contact).not.toHaveBeenCalled();
   });
-  // a review note and 627 (gate stage 446 r3s1/r4s1 and r3s2/r4s2): a held
+  // a held
   // choice that restoration or a save retires, narrows or meets drift with is
   // explained by exactly one notice with one Try again, never two and never none.
   async function restoreAs(roles?: string[]) {
@@ -527,7 +553,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect(screen!.container.textContent).not.toContain(copy().discardReminder);
     expect(port.remind).not.toHaveBeenCalled(); expect(mutation(editor)).toHaveBeenCalledTimes(1);
   });
-  // Gate stage 449 r1s1: an action whose check retires the held reminder and
+  // An action whose check retires the held reminder and
   // would then leave the sheet stays on the sheet for that one run, so the
   // line is seen; the same action, pressed again, opens its screen.
   it.each<'openTask' | 'discussion'>(['openTask', 'discussion'])('names once a cancelled held reminder that a navigating %s check retires, then opens on the next press', async (action) => {
@@ -594,7 +620,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expectOneAlert(copy().failed); expect(screen!.container.querySelector('textarea')).toBeNull();
     expect(port.send).not.toHaveBeenCalled();
   });
-  // Gate stage 472 r1s1/r2s1: the queued restore keeps only what a finished
+  // The queued restore keeps only what a finished
   // person-started action owes; a failure alert a restore raised is cleared
   // when a later restore succeeds.
   it('472 clears the alert of a failed opening restore when the restore queued behind it succeeds', async () => {
@@ -640,7 +666,7 @@ describe.each<'ios' | 'android'>(['ios', 'android'])('connected editor resume on
     expect(removedCount()).toBe(1); expect(alerts()).toHaveLength(0); expect(screen!.container.textContent).not.toContain(copy().unavailable);
     expect(port.remind).not.toHaveBeenCalled();
   });
-  // Read r-c365 (2) P3: Discard during the restoration read is the person's
+  // Discard during the restoration read is the person's
   // own choice, so nothing afterwards speaks about that reminder.
   it.each(['still allowed', 'no longer allowed'])('says nothing about a reminder the person discards during the restoration read (%s)', async (permission) => {
     await prepare('reminder'); await press(getExposed(screen!.container, 'Cancel')); await press(contactToggle());

@@ -1,4 +1,5 @@
 import { resolveSupabaseBackend } from "./_lib/backend.js";
+import { languageOrDefault } from "./_lib/languageCopy.js";
 import { json, methodGuard, requireEnv, supabaseRpc } from "./_lib/http.js";
 import {
   publicInterestStopEmailScope,
@@ -41,8 +42,8 @@ export default async function handler(request, response) {
     serviceKey: backend.serviceRoleKey,
     appOrigin: String(process.env.PUBLIC_SITE_APP_ORIGIN || "").replace(/\/$/, ""),
     rateKey: process.env.PUBLIC_INTEREST_RATE_LIMIT_SECRET,
-    // SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921 (owner
-    // ruling 2026-09-25): the request only mails a single-use 24-hour
+    // SEC-UG-PUBLIC-INTEREST-SUPPRESSION-CONFIRMATION-20260921:
+    // the request only mails a single-use 24-hour
     // confirmation link, so the same transactional transport the invitation
     // flow uses is part of this endpoint's configuration.
     resendKey: process.env.RESEND_API_KEY,
@@ -71,6 +72,7 @@ export default async function handler(request, response) {
     return safeJson(response, 400, { error: "invalid-request" });
   }
 
+  const locale = languageOrDefault(body.locale);
   // The database records the pending request keyed by the token's SHA-256
   // digest and suppresses nothing; only the emailed link, used within 24
   // hours, does. The raw token exists in this invocation and the email alone.
@@ -85,7 +87,7 @@ export default async function handler(request, response) {
       "request_public_interest_stop",
       {
         p_email: normalizedEmail,
-        p_locale: body.locale === "es" ? "es" : "en",
+        p_locale: locale,
         p_source: "public-landing",
         p_website: String(body.website || "").trim(),
         p_scope_hash: scopeHash,
@@ -105,7 +107,7 @@ export default async function handler(request, response) {
         resendKey: config.resendKey,
         from: config.notifyFrom,
         to: normalizedEmail,
-        locale: body.locale === "es" ? "es" : "en",
+        locale,
         link: stopConfirmationUrl(config.appOrigin, token),
         tokenHash,
       });

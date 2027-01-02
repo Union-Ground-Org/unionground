@@ -152,7 +152,7 @@ live("chapter leadership roster on a disposable database", () => {
       const roster = await leadershipAs(member);
       // 20261030203100: every listed person can be messaged by this member and
       // has shared no contact channel.
-      const reachable = { canMessage: true, treasurer: false, contact: { email: null, phone: null } };
+      const reachable = { regionalRep: false, canMessage: true, treasurer: false, contact: { email: null, phone: null } };
       expect(roster.ok, roster.message).toBe(true);
       expect(roster.value).toMatchObject({ chapterId: t.main, chapterName: "Main Branch" });
       expect(roster.value.people).toEqual([

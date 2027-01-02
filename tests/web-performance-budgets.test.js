@@ -31,6 +31,7 @@ const config = {
   },
   bundle: { allJavaScriptAndCssRawBytes: 1000, allJavaScriptAndCssGzipBytes: 500 },
   firstPaint: { scenarios: { "sample-member-mobile": { rawBytes: 3000, gzipBytes: 800 } } },
+  timeCeilings: { scenarios: { "sample-member-mobile": { cold: { lcpMs: 3000 }, warm: { lcpMs: 3000 } } } },
 };
 
 function passingInput() {
@@ -58,6 +59,9 @@ describe("web performance budget gate", () => {
     const runner = readFileSync("scripts/run-web-performance-budgets.mjs", "utf8");
     expect(runner).toContain('performance.getEntriesByName("first-contentful-paint")');
     expect(runner).toContain('appReadyMs, fcpMs, firstPaintAssets');
+    // Tooling ledger 1353: the paint is waited for, not read at the app-ready mark.
+    expect(runner).not.toContain('page.evaluate(() => performance.getEntriesByName("first-contentful-paint")');
+    expect(runner).toMatch(/const fcpMs = await page\.waitForFunction\(/);
   });
   it("PERF-UG-LIGHTHOUSE-BUDGETS-20260904 requires one bundle measurement per configured surface", () => {
     const missing = passingInput();
@@ -69,6 +73,21 @@ describe("web performance budget gate", () => {
     expect(evaluateWebPerformanceBudget(duplicate).failures).toContain(
       "demo bundle was measured more than once",
     );
+  });
+
+  // #8040: a page's own time ceiling, per mode, tightens its profile's and never loosens it.
+  it("judges a page against its own time ceiling where that is the tighter one", () => {
+    const own = (cold) => ({ ...passingInput(), config: { ...config, timeCeilings: { scenarios: { "sample-member-mobile": { cold, warm: { lcpMs: 1 } } } } } });
+    expect(evaluateWebPerformanceBudget(own({ lcpMs: 2500 })).failures).toEqual([]);
+    expect(evaluateWebPerformanceBudget(own({ lcpMs: 2499 })).failures).toEqual(["sample-member-mobile/cold LCP 2500 exceeded 2499"]);
+    const loose = own({ lcpMs: 9000 });
+    loose.groups[0].metrics.lcpMs.median = 3001;
+    expect(evaluateWebPerformanceBudget(loose).failures).toEqual(["sample-member-mobile/cold LCP 3001 exceeded 3000"]);
+    for (const deleted of [{}, { lcpMs: null }, undefined]) {
+      expect(evaluateWebPerformanceBudget(own(deleted)).failures).toEqual(["sample-member-mobile/cold LCP has no configured budget ceiling"]);
+    }
+    expect(missingBudgetCeilings({ ...config, timeCeilings: undefined, scenarios: [{ id: "sample-member-mobile", inpTarget: ".bell", shows: "A line" }] }))
+      .toEqual(["timeCeilings.scenarios.sample-member-mobile.cold.lcpMs", "timeCeilings.scenarios.sample-member-mobile.warm.lcpMs"]);
   });
 
   it("uses a median and records bounded variance", () => {
@@ -346,7 +365,7 @@ describe("BUG-UG-WEB-PERFORMANCE-BUDGET-DORMANT-BUNDLE-OVER-CEILING-20261109", (
   it("names the control the INP probe clicks in every scenario, one control for both SAMPLE scenarios", () => {
     for (const scenario of shipped.scenarios) expect(scenario.inpTarget, scenario.id).toMatch(/\S/);
     const demo = shipped.scenarios.filter((scenario) => scenario.surface === "demo").map((scenario) => scenario.inpTarget);
-    expect(new Set(demo)).toEqual(new Set([".mobile-top__bell, .desktop-rail__bell"]));
+    expect(new Set(demo)).toEqual(new Set([".mobile-top__bell, .fern-topbar__bell, .desktop-rail__bell"]));
     const unnamed = structuredClone(shipped);
     delete unnamed.scenarios[0].inpTarget;
     expect(missingBudgetCeilings(unnamed)).toEqual(["scenarios[0].inpTarget"]);
@@ -412,7 +431,7 @@ describe("OPS-UG-WEB-BUDGET-BUNDLE-CEILING-NEEDS-REBASELINE-RULING-20261109", ()
     const input = passingInput();
     input.config = { ...config, firstPaint: { scenarios: { "sample-member-mobile": { rawBytes: 3000 } } } };
     expect(evaluateWebPerformanceBudget(input).failures).toEqual(["sample-member-mobile/cold first-paint gzip JS+CSS has no configured budget ceiling"]);
-    expect(missingBudgetCeilings({ ...input.config, scenarios: [{ id: "sample-member-mobile", inpTarget: ".bell" }] }))
+    expect(missingBudgetCeilings({ ...input.config, scenarios: [{ id: "sample-member-mobile", inpTarget: ".bell", shows: "A line" }] }))
       .toEqual(["firstPaint.scenarios.sample-member-mobile.gzipBytes"]);
   });
 

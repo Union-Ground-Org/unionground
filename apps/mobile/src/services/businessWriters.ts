@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { MobileSessionWriter } from './supabase';
+import { readerLifetimeOf } from '../../../../src/lib/readerLifetime.js';
 
 // #9254(b): the composing screen supplies batch (a)'s writer. This seam never
 // obtains an identity from the mutable client and has no unbound fallback.
@@ -70,6 +71,7 @@ export function bindBusinessApi<T extends object>(
   readRpcNames: readonly string[],
 ): T {
   const commandClient: unknown = {
+    readerLifetime: readerLifetimeOf(client),
     rpc: (name: string, args: Record<string, unknown> = {}) => readRpcNames.includes(name)
       ? client.rpc(name, args)
       : writer.client().then((bound) => bound.rpc(name, args)),
@@ -94,7 +96,7 @@ export function bindBusinessTableApi<T extends object>(
     return [name, async (...args: unknown[]) => {
       let clientForWriter: SupabaseClient;
       try { clientForWriter = await writer.client(); }
-      catch { return { ok: false, error: 'The composing account is no longer signed in.' }; }
+      catch { return { ok: false, dispatch: 'blocked', error: 'The composing account is no longer signed in.' }; }
       const bound = factory(clientForWriter);
       const operation: unknown = Reflect.get(bound, name);
       if (typeof operation !== 'function') throw new Error('Business operation unavailable.');

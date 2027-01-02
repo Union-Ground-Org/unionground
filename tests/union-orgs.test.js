@@ -200,7 +200,7 @@ describe("violations", () => {
 
 // `verify` compares these numbers against the same aggregates read back from
 // the live table, so anything summarise cannot see is something a wrong load
-// can hide behind. Both cases below are from the 2026-07-26 adversarial review.
+// can hide behind. Both cases below are from a review.
 describe("summarise", () => {
   const row = (over = {}) => ({
     state: "MA",

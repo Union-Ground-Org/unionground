@@ -1,0 +1,13 @@
+{
+  "note": "#13905: the five App feedback operations run through one dispatcher. The proof calls it once per operation with a real backend-issued ticket (tests/helpers/app-feedback-non-interference.mjs) and compares each complete answer with no masks: a foreign organization is refused, another chapter or unit cannot affect the caller's own feedback, and only the platform operator reads or marks the inbox. The release is open only inside the rolled-back proof transaction.",
+  "functions": {
+    "dispatch_app_feedback(p_ticket uuid, p_operation text, p_args jsonb)": {
+      "reason": "Each call spends its own ticket on one operation with that operation's bounded fictional arguments, so every operation reaches its body. Caller-scoped deterministic receipts and the transaction clock permit strict whole-response comparison. Dedicated sender, operator and boundary proofs check stored context, consent, replay ownership and ticket rules.",
+      "arguments": {
+        "p_ticket": "@feedback__ticket",
+        "p_operation": "@feedback__operation",
+        "p_args": "@feedback__args"
+      }
+    }
+  }
+}

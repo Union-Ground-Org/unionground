@@ -3,3 +3,22 @@
   outline-offset: 4px;
   border-radius: 4px;
 }
+
+/* The author's archived drafts, below the open drafts. */
+.mforms-archive { display: grid; gap: 8px; margin-top: 12px; }
+.mforms-archive__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mforms-archive__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.mforms-archive__row > .mforms-row-title { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+
+/* A submitted form's row keeps its icon, words and
+   status chip on one line, and the Read submitted form pill sizes to its label
+   with a set gap above it instead of filling the row under the title. */
+.mforms-filing-row { display: flex; align-items: flex-start; gap: var(--sg-space-s12); }
+.mforms-submission-review { margin-top: var(--sg-space-s8); }
+.mforms-submission-review > summary.outline-pill { display: inline-flex; align-items: center; }
+.mforms-submission-review[open] > summary.outline-pill { margin-bottom: var(--sg-space-s8); }
+
+/* In Union green the template grid draws its hairlines on
+   the tiles, so the cells after the last form are card, not a grey block. */
+.sg-app[data-workspace-theme="union-ground"] .mforms-grid { gap: 0; background: var(--card); }
+.sg-app[data-workspace-theme="union-ground"] .mforms-grid > .mforms-tile { box-shadow: 0 0 0 1px var(--divider); }

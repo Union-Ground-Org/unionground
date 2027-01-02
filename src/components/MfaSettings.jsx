@@ -252,7 +252,7 @@ export function MfaChallenge({ client, onCleared, onSignOut }) {
               </div>
             </label>
             <p className="auth-requirements" id={codeHintId}>{t("mfa.codeHint")}</p>
-            <BusyButton className="auth-submit" type="submit" pending={busy} disabled={!isAuthenticatorCode(code)}>
+            <BusyButton className="auth-submit" type="submit" pending={busy} disabled={!isAuthenticatorCode(code)} disabledReason={t("mfa.blockedCode")}>
               {busy ? t("auth.working") : t("mfa.verify")}
             </BusyButton>
           </form>
@@ -293,6 +293,7 @@ function AccountSecurityExtensions({
   const { t } = useLang();
   const [recovery, setRecovery] = useState(null);
   const [codes, setCodes] = useState([]);
+  const [recoveryFailure, setRecoveryFailure] = useState("");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   // Generate recovery codes stays focusable while the codes are made; this
@@ -321,7 +322,15 @@ function AccountSecurityExtensions({
           if (error || !Array.isArray(data?.codes)) throw error || new Error("invalid-response");
           setCodes(data.codes);
           setRecovery({ ...data, unusedCount: data.codes.length, usedCount: 0 });
-        } catch { setMessage(t("mfa.recoveryGenerateFailed")); } finally { setBusy(""); }
+          setRecoveryFailure("");
+        } catch (error) {
+          if (error?.code === "42501") {
+            // This attempt was refused; an earlier unconfirmed one may still have landed.
+            setRecoveryFailure((previous) => previous || "mfa.recoveryGenerateRefused");
+          } else {
+            setRecoveryFailure("mfa.recoveryGenerateFailed");
+          }
+        } finally { setBusy(""); }
       };
     });
   }
@@ -344,7 +353,7 @@ function AccountSecurityExtensions({
       {!mfaVerified && <p className="mfa-caution">{t("mfa.recoveryNeedsMfa")}</p>}
       {!recoveryCodeEnrollmentEnabled && <p className="mfa-caution">{t("mfa.recoveryDisabledByOrganization")}</p>}
       {mfaVerified && recoveryCodeEnrollmentEnabled && <p className="mfa-caution">{t("mfa.recoveryStorage")}</p>}
-      {mfaVerified && recovery && recovery.generation > 0 && codes.length === 0 &&
+      {mfaVerified && recovery && recovery.generation > 0 && codes.length === 0 && !recoveryFailure &&
         <p className="mfa-caution">{t("mfa.recoveryCount", { count: recovery.unusedCount })}</p>}
       {codes.length > 0 && <div className="recovery-code-display" role="status">
         <p>{t("mfa.recoveryDisplayOnce")}</p>
@@ -352,10 +361,12 @@ function AccountSecurityExtensions({
         <button className="dialog-secondary" type="button" onClick={copyCodes}>{t("mfa.recoveryCopy")}</button>
         <button className="dialog-secondary" type="button" onClick={() => setCodes([])}>{t("mfa.recoverySaved")}</button>
       </div>}
+      {/* blocked-control: recoveryNeedsMfa and recoveryDisabledByOrganization above name both restrictions */}
       <BusyButton className="dialog-primary" type="button" onClick={generateCodes} pending={Boolean(busy)}
         disabled={!mfaVerified || !recoveryCodeEnrollmentEnabled}>
         {busy === "recovery" ? t("auth.working") : recovery?.generation > 0 ? t("mfa.recoveryRotate") : t("mfa.recoveryGenerate")}
       </BusyButton>
+      {recoveryFailure && <p className="auth-message auth-message--error" role="alert">{t(recoveryFailure)}</p>}
     </section>
     {message && <p className="auth-message" role="status">{message}</p>}
   </div>;
@@ -821,7 +832,7 @@ export function MfaSettings({
           </label>
           <p className="mfa-caution" id={enrollCodeHintId}>{t("mfa.codeHint")}</p>
           <div className="mfa-actions">
-            <BusyButton className="dialog-primary" type="submit" pending={busy} disabled={!isAuthenticatorCode(enrollCodeValue)}>
+            <BusyButton className="dialog-primary" type="submit" pending={busy} disabled={!isAuthenticatorCode(enrollCodeValue)} disabledReason={t("mfa.blockedCode")}>
               {busy ? t("auth.working") : t("mfa.verify")}
             </BusyButton>
             <BusyButton className="dialog-secondary" type="button" onClick={cancelEnroll} pending={busy}>
@@ -868,7 +879,7 @@ export function MfaSettings({
                 </p>
               )}
               <div className="mfa-actions">
-                <BusyButton className="dialog-secondary mfa-turn-off__go" type="button" pending={busy} disabled={!turnOffAvailable} onClick={() => void confirmTurnOff()}>
+                <BusyButton className="dialog-secondary mfa-turn-off__go" type="button" pending={busy} disabled={!turnOffAvailable} disabledReason={t("mfa.unknownSub")} onClick={() => void confirmTurnOff()}>
                   {busy ? t("auth.working") : t("mfa.disableConfirm")}
                 </BusyButton>
                 <BusyButton ref={keepOnRef} className="dialog-secondary" type="button" pending={busy}
@@ -890,10 +901,10 @@ export function MfaSettings({
 
 // An organization-wide requirement must offer enrollment before member data
 // can load. Auth enrollment stays reachable while RLS refuses that data.
-
-// The screen App shows (lazily, by this export's name) when the member's
-// organization requires two-step sign-in and the member has none yet: set it
-// up here before any organization data loads, or sign out.
+// Tooling ledger 1081: no member data, so no chapter and no group
+// clock, is known here. A passkey's "Added" time therefore shows on the
+// labeled starting clock (no viewerChapterId); Settings shows it on the
+// person's own clock once their data has loaded.
 export function MfaEnrollment({ client, onCleared, onSignOut }) {
   const { t } = useLang();
   return <main className="auth-screen"><section className="auth-card">

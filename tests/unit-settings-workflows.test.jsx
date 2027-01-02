@@ -9,6 +9,9 @@ import { clearDeviceParityState } from "../src/lib/deviceParity.js";
 import { workloadPersonalSummary } from "../src/lib/workloadConfiguration.js";
 import { UnitWorkflowChoice, useUnitWorkflow } from "../src/features/chapterAccess/UnitWorkflowChoice.jsx";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const member = { id: "actor", chapterId: "chapter", organizationId: "org" };
 const units = [{ id: "north", name: "North" }, { id: "south", name: "South" }];
 const definition = { title: "Unit report", period: "week", statuses: ["logged"], fields: [
@@ -76,7 +79,7 @@ describe("unit settings in mounted workflows", () => {
       return <TaskTemplateDialog t={t} templates={DEMO_TASK_TEMPLATES} unitSettingsApi={settings} unitSettingsMember={member} unitSettingsScope="actor:chapter:org" />;
     }
     mount(<Host />);
-    expect(await screen.findByText("Task templates are not available right now.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Task templates are not available right now.")).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Issue or Incident/i })).not.toBeInTheDocument();
   });
@@ -119,7 +122,7 @@ describe("unit settings in mounted workflows", () => {
       expect(screen.getByRole("button", { name: template })).toBeInTheDocument();
       expect(screen.queryByText(empty)).not.toBeInTheDocument();
     } else {
-      expect(screen.getByRole("status")).toHaveTextContent(empty);
+      expect(screen.getByText(SPOKEN)).toHaveTextContent(empty);
     }
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();

@@ -128,7 +128,7 @@ describe("session destructive hold pins the hub view", () => {
     act(() => {
       applyDeviceParityState("session.destructiveHold", false);
     });
-    fireEvent.click(screen.getByRole("link", { name: "Messages" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Messages" }));
     await waitFor(() => expect(hubTitle()).toBeNull());
     expect(window.location.pathname).toBe("/m/messages");
   });

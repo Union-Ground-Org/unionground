@@ -38,6 +38,9 @@ import { MemberQaView } from "../src/views/MemberQaView.jsx";
 import { OfficerQaView } from "../src/views/OfficerQaView.jsx";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
 
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
+
 const passiveEffectGate = vi.hoisted(() => ({
   hold: false,
   pending: [],
@@ -517,6 +520,7 @@ describe("CR-018 Q&A coverage contract", () => {
     expect(store.accept(activeMember, { questionId, replyId: officialId }).value.status).toBe("accepted");
     expect(store.accept(activeMember, { questionId, replyId: officialId }).value.status).toBe("replied");
     expect(store.deleteReply(activeMember, { questionId, replyId: officialId }).code).toBe("forbidden");
+    // The officer authored this reply: the legacy command still archives it.
     expect(store.deleteReply(activeOfficer, { questionId, replyId: officialId }).value.status).toBe("open");
     expect(store.deleteReply(activeMember, { questionId, replyId: "missing" }).code).toBe("not_found");
     expect(store.officerQueue(activeOfficer).value.questions).toHaveLength(1);
@@ -859,8 +863,11 @@ describe("CR-018 Q&A interaction coverage", () => {
     fireEvent.change(screen.getByLabelText("Post official reply"), { target: { value: "Draft for the second question." } });
     await waitFor(() => expect(screen.getByLabelText("Post official reply")).toHaveValue("Draft for the second question."));
 
+    // Each draft waits with its own question (#15831).
     rerender(<MemberQaForum actor={activeOfficer} selectedQuestion={first} onOfficialReply={onOfficialReply} />);
-    expect(screen.getByLabelText("Post official reply")).toHaveValue("");
+    expect(screen.getByLabelText("Post official reply")).toHaveValue("Draft for the first question.");
+    rerender(<MemberQaForum actor={activeOfficer} selectedQuestion={second} onOfficialReply={onOfficialReply} />);
+    expect(screen.getByLabelText("Post official reply")).toHaveValue("Draft for the second question.");
   });
 
   it("does not let a completed reply for the previous question clear the current draft", async () => {
@@ -949,7 +956,11 @@ describe("CR-018 Q&A interaction coverage", () => {
     const firstReply = new Promise((resolve) => { settleFirstReply = resolve; });
     const onReply = vi.fn().mockReturnValueOnce(firstReply).mockResolvedValueOnce({ ok: true });
     rerender(<OfficerQaQueue actor={activeOfficer} questions={[question]} onOpen={onOpen} onReply={onReply} />);
-    fireEvent.click(screen.getByRole("button", { name: question.title }));
+    // Record #12882 (U04-121): the button no longer repeats the title as its text.
+    const open = screen.getByRole("button", { name: `Open in the Q&A queue: ${question.title}` });
+    expect(open).toHaveTextContent(/^Open in the Q&A queue$/);
+    expect(screen.getAllByText(question.title)).toHaveLength(1);
+    fireEvent.click(open);
     expect(onOpen).toHaveBeenCalledWith("q-1");
     fireEvent.change(screen.getByLabelText("Post official reply"), { target: { value: officialReply.body } });
     fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
@@ -1084,10 +1095,24 @@ describe("Q&A writes while one runs", () => {
 
   const openQueue = (onReply) => {
     render(<OfficerQaQueue actor={activeOfficer} questions={[question]} onOpen={vi.fn()} onReply={onReply} />);
-    fireEvent.click(screen.getByRole("button", { name: question.title }));
+    fireEvent.click(screen.getByRole("button", { name: `Open in the Q&A queue: ${question.title}` }));
     fireEvent.change(screen.getByLabelText("Post official reply"), { target: { value: officialReply.body } });
     return screen.getByRole("button", { name: "Post reply" });
   };
+
+  it("announces the reply outcome without taking focus from another draft", () => {
+    const props = { actor: activeOfficer, questions: [question], onReply: vi.fn() };
+    const { rerender } = render(<OfficerQaQueue {...props} />);
+    const status = document.querySelector('[aria-live="polite"][aria-atomic="true"]');
+    const draft = screen.getByRole("textbox", { name: "Post official reply" });
+    draft.focus();
+    fireEvent.change(draft, { target: { value: "The next reply is still being written." } });
+    rerender(<OfficerQaQueue {...props} notice="Changes saved." noticeKey={1} />);
+    expect(draft).toHaveFocus();
+    expect(draft).toHaveValue("The next reply is still being written.");
+    expect(document.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(status);
+    expect(status).toHaveTextContent("Changes saved.");
+  });
 
   it("keeps the queue's Post reply focused while the reply is posted, and posts once", async () => {
     const onReply = vi.fn(async () => ({ ok: true }));
@@ -1119,3 +1144,322 @@ describe("Q&A writes while one runs", () => {
   });
 });
 
+
+describe("author question archive", () => {
+  it("hides and restores the same question and its official reply from the member view", async () => {
+    const store = createInMemoryQaStore();
+    const api = createQaStoreAdapter(store, activeMember);
+    const asked = await api.ask({ title: question.title, body: question.body, idempotencyKey: "archive-ui" });
+    const questionId = asked.value.id;
+    await createQaStoreAdapter(store, activeOfficer).officialReply({ questionId, body: officialReply.body });
+    const resultButton = () => screen.findByRole("button", { name: new RegExp(`^${question.title}`) });
+    render(<MemberQaView actor={activeMember} api={api} />);
+    fireEvent.click(await resultButton());
+    expect(await screen.findByText(officialReply.body)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Archive question" }));
+    expect(screen.getByRole("button", { name: "Archive this question" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Question archived.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Archive question" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive this question" }));
+    expect(await screen.findByText("Question archived.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: new RegExp(`^${question.title}`) })).not.toBeInTheDocument();
+    expect((await api.ask({ title: question.title, body: question.body, idempotencyKey: "archive-ui" })).value)
+      .toEqual({ id: questionId, deleted: true });
+    expect((await createQaStoreAdapter(store, activeOfficer).listArchivedQuestions()).value.questions).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Archived questions" }));
+    const restore = await screen.findByRole("button", { name: `Restore question: ${question.title}` });
+    restore.focus();
+    fireEvent.click(restore);
+    expect(await screen.findByText("Question restored.")).toBeVisible();
+    await waitFor(() => expect(restore).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Archived questions" })).toHaveFocus();
+    expect(await screen.findByText("No archived questions.")).toBeVisible();
+    fireEvent.click(await resultButton());
+    expect(await screen.findByText(officialReply.body)).toBeVisible();
+  });
+
+  it("retries the failed archive page and keeps its row through an unconfirmed restore", async () => {
+    const older = { id: "older", title: "An older archived question" };
+    const cursor = { before: "2026-08-20T12:00:00.000Z", id: question.id };
+    const rpc = vi.fn().mockImplementation(async (name, args) => {
+      if (name === QA_RPC.list) return { data: [] };
+      if (name === QA_RPC.listArchivedQuestions) {
+        if (args.p_before === null) return { data: { questions: [{ id: question.id, title: question.title }], nextCursor: cursor } };
+        if (rpc.mock.calls.filter(([method, input]) => method === name && input.p_before).length < 2) {
+          return { data: [] }; // a malformed result is not a valid empty page
+        }
+        return { data: { questions: [older], nextCursor: null } };
+      }
+      if (name === QA_RPC.setQuestionArchived) return { data: { id: args.p_question_id, archived: true } };
+      return { data: [] };
+    });
+    render(<MemberQaView actor={activeMember} api={createQaRpcAdapter({ rpc })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Archived questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load older archived questions" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const restore = await screen.findByRole("button", { name: `Restore question: ${older.title}` });
+    expect(rpc).toHaveBeenLastCalledWith(QA_RPC.listArchivedQuestions, { p_before: cursor.before, p_before_id: cursor.id });
+    fireEvent.click(restore);
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't confirm it was saved");
+    expect(restore).toBeVisible();
+  });
+
+  it("offers no archive action when reading someone else's question", async () => {
+    const api = {
+      list: async () => ({ ok: true, value: [question] }),
+      get: async () => ({ ok: true, value: { ...question, authoredByMe: false } }),
+    };
+    render(<MemberQaView actor={activeMember} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${question.title}`) }));
+    expect(await screen.findByRole("heading", { name: question.title })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Archive question" })).not.toBeInTheDocument();
+  });
+});
+
+// #12411 (Q&A replies line): an author archives their own reply instead of
+// deleting it, and restores it from Archived replies.
+describe("author reply archive", () => {
+  const followUpBody = "A follow-up the author will archive and bring back.";
+
+  it("hides the author's own reply from the question and restores it from Archived replies", async () => {
+    const store = createInMemoryQaStore();
+    const api = createQaStoreAdapter(store, activeMember);
+    const asked = await api.ask({ title: question.title, body: question.body, idempotencyKey: "reply-archive-ui" });
+    const questionId = asked.value.id;
+    await createQaStoreAdapter(store, activeOfficer).officialReply({ questionId, body: officialReply.body });
+    await api.followUp({ questionId, body: followUpBody });
+    render(<MemberQaView actor={activeMember} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${question.title}`) }));
+    expect(await screen.findByText(followUpBody)).toBeVisible();
+    // Only the author's own reply offers the archive.
+    expect(screen.getAllByRole("button", { name: "Archive reply" })).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Archive reply" }));
+    expect(screen.getByText("Archiving hides your reply from this question. You can restore it from Archived replies.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Archive this reply" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Archive reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive this reply" }));
+    expect(await screen.findByText("Reply archived.")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText(followUpBody)).not.toBeInTheDocument());
+    expect(screen.getByText(officialReply.body)).toBeVisible();
+    // Another reader sees no archive of this author's reply.
+    expect((await createQaStoreAdapter(store, activeOfficer).listArchivedReplies()).value.replies).toEqual([]);
+
+    // Archived replies sits with Archived questions on the question list.
+    fireEvent.click(screen.getByRole("button", { name: "All questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Archived replies" }));
+    expect(await screen.findByText(followUpBody)).toBeVisible();
+    expect(screen.getByText(`Reply to “${question.title}”:`, { exact: false })).toBeVisible();
+    const restore = screen.getByRole("button", { name: `Restore your reply to “${question.title}”: ${followUpBody.slice(0, 60)}` });
+    restore.focus();
+    fireEvent.click(restore);
+    expect(await screen.findByText("Reply restored.")).toBeVisible();
+    await waitFor(() => expect(restore).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Archived replies" })).toHaveFocus();
+    expect(await screen.findByText("No archived replies.")).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${question.title}`) }));
+    expect(await screen.findByText(followUpBody)).toBeVisible();
+  });
+
+  it("keeps the reply and its confirmation when the archive is refused", async () => {
+    const mine = { id: "r-mine", questionId: question.id, kind: "follow_up", body: followUpBody, authoredByMe: true, accepted: false };
+    const api = {
+      list: async () => ({ ok: true, value: [question] }),
+      get: async () => ({ ok: true, value: { ...question, replies: [mine] } }),
+      setReplyArchived: vi.fn().mockResolvedValueOnce({ ok: false, code: "mfa_required" }),
+    };
+    render(<MemberQaView actor={activeMember} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${question.title}`) }));
+    expect(await screen.findByText(followUpBody)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Archive reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive this reply" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Complete two-step verification");
+    expect(screen.getByText(followUpBody)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Archive this reply" })).toBeVisible();
+    expect(api.setReplyArchived).toHaveBeenCalledExactlyOnceWith({ replyId: "r-mine", archived: true });
+  });
+
+  // #12557: the role or membership recheck refuses one
+  // row; the list keeps every row and says why, unlike a session refusal.
+  it("keeps every archived reply and says why when the role recheck refuses one restore", async () => {
+    const row = { id: "r-1", questionId: question.id, questionTitle: question.title, kind: "official", excerpt: "An archived official answer." };
+    const other = { ...row, id: "r-2", excerpt: "A second archived answer." };
+    const rpc = vi.fn().mockImplementation(async (name) => {
+      if (name === QA_RPC.list) return { data: [] };
+      if (name === QA_RPC.listArchivedReplies) return { data: { replies: [row, other], nextCursor: null } };
+      if (name === QA_RPC.setReplyArchived) return { error: { code: "42501", message: "reply restore not authorized" } };
+      return { data: [] };
+    });
+    render(<MemberQaView actor={activeMember} api={createQaRpcAdapter({ rpc })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Archived replies" }));
+    const restore = await screen.findByRole("button", { name: `Restore your reply to “${question.title}”: ${row.excerpt}` });
+    // Two replies under one question get two different names.
+    expect(screen.getByRole("button", { name: `Restore your reply to “${question.title}”: ${other.excerpt}` })).toBeVisible();
+    fireEvent.click(restore);
+    expect(await screen.findByRole("alert")).toHaveTextContent("You can't restore this reply now. It needs the role or campaign participation you had when you wrote it.");
+    expect(restore).toBeInTheDocument();
+    expect(screen.getByText(other.excerpt)).toBeVisible();
+    expect(rpc).toHaveBeenCalledWith(QA_RPC.setReplyArchived, { p_reply_id: "r-1", p_archived: false });
+  });
+
+  it("refuses a reply archive page with a stalled cursor or an unusable row", async () => {
+    const good = { id: "r-1", questionId: "q-1", questionTitle: "A question", kind: "follow_up", excerpt: "Some text." };
+    for (const value of [
+      { replies: [{ ...good, kind: "moderator" }], nextCursor: null },
+      { replies: [{ ...good, excerpt: null }], nextCursor: null },
+      { replies: [good], nextCursor: { before: "2026-11-30T00:00:00Z", id: "someone-else" } },
+      [],
+    ]) {
+      const api = createQaRpcAdapter({ rpc: async () => ({ data: value }) });
+      expect((await api.listArchivedReplies()).ok).toBe(false);
+    }
+    const api = createQaRpcAdapter({ rpc: async () => ({ data: { replies: [good], nextCursor: null } }) });
+    expect((await api.listArchivedReplies()).value).toEqual({ replies: [good], nextCursor: null });
+  });
+});
+
+describe("Q&A archive refusals", () => {
+  it("keeps the question and the archive confirmation when the write is refused", async () => {
+    const api = {
+      list: async () => ({ ok: true, value: [question] }),
+      get: async () => ({ ok: true, value: question }),
+      setQuestionArchived: vi.fn().mockResolvedValueOnce({ ok: false, code: "mfa_required" })
+        .mockResolvedValueOnce({ ok: true, value: { archived: true, id: question.id } }),
+    };
+    render(<MemberQaView actor={activeMember} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${question.title}`) }));
+    await screen.findByRole("heading", { name: question.title });
+    fireEvent.click(screen.getByRole("button", { name: "Archive question" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive this question" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Complete two-step verification");
+    expect(screen.getByRole("heading", { name: question.title })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Archive this question" })).toBeVisible();
+  });
+
+  it("clears archive titles when the server no longer authorizes the reader", async () => {
+    const rpc = vi.fn().mockImplementation(async (name) => {
+      if (name === QA_RPC.list) return { data: [] };
+      if (name === QA_RPC.listArchivedQuestions && rpc.mock.calls.filter(([method]) => method === name).length === 1) {
+        return { data: { questions: [{ id: question.id, title: question.title }], nextCursor: null } };
+      }
+      return { error: { code: "42501", message: "mfa required" } };
+    });
+    render(<MemberQaView actor={activeMember} api={createQaRpcAdapter({ rpc })} />);
+    const archive = await screen.findByRole("button", { name: "Archived questions" });
+    fireEvent.click(archive);
+    const restore = await screen.findByRole("button", { name: `Restore question: ${question.title}` });
+    restore.focus();
+    fireEvent.click(restore);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Complete two-step verification");
+    expect(screen.queryByText(question.title)).not.toBeInTheDocument();
+    expect(archive).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Complete two-step verification");
+  });
+
+  it("lets only the selected chapter's author recover a preview question, including later pages", async () => {
+    let tick = Date.parse("2026-11-30T12:00:00Z");
+    const store = createInMemoryQaStore({ clock: { now: () => tick } });
+    const ids = [];
+    for (let i = 0; i < 52; i += 1) {
+      tick += i % 2;
+      const asked = store.ask(activeMember, { title: `Fictional archive question ${i}`, body: question.body });
+      ids.push(asked.value.id);
+      expect(store.setQuestionArchived(activeMember, { questionId: asked.value.id, archived: true }).ok).toBe(true);
+    }
+    const page = store.listArchivedQuestions(activeMember).value;
+    const last = store.listArchivedQuestions(activeMember, page.nextCursor).value;
+    expect(page.questions).toHaveLength(50);
+    expect(last.questions).toHaveLength(2);
+    expect(new Set([...page.questions, ...last.questions].map(({ id }) => id))).toEqual(new Set(ids));
+    expect(last.nextCursor).toBeNull();
+    const elsewhere = { ...activeMember, chapterId: "chapter-b" };
+    const revoked = { ...activeMember, membershipStatus: "revoked" };
+    for (const actor of [activeOfficer, elsewhere, { ...activeMember, organizationId: "org-b" }]) {
+      expect(store.listArchivedQuestions(actor).value.questions).toEqual([]);
+      expect(store.setQuestionArchived(actor, { questionId: ids[0], archived: false }).code).toBe("not_found");
+    }
+    expect(store.listArchivedQuestions(revoked).code).toBe("membership_revoked");
+    expect(store.setQuestionArchived(revoked, { questionId: ids[0], archived: false }).code).toBe("membership_revoked");
+    expect((await createQaStoreAdapter(store, elsewhere).deleteQuestion({ questionId: ids[0] })).code).toBe("not_found");
+
+    const input = { title: question.title, body: question.body, idempotencyKey: "archive-preview-removal" };
+    const { id } = store.ask(activeMember, input).value;
+    expect(store.ask(activeOfficer, input).code).toBe("not_found");
+    expect(store.deleteQuestion(activeOfficer, { questionId: id }).code).toBe("invalid_input");
+    expect(store.removeQuestion(activeOfficer, { questionId: id, reason: "Duplicate question." }).ok).toBe(true);
+    expect(store.setQuestionArchived(activeMember, { questionId: id, archived: false }).code).toBe("not_found");
+    expect(store.accept(activeMember, { questionId: ids[0], replyId: officialReply.id, accepted: true }).code).toBe("not_found");
+  });
+});
+
+it("does not open a stale copy fetched while its archive write is still pending", async () => {
+  const archived = Promise.withResolvers();
+  const stale = Promise.withResolvers();
+  const api = {
+    list: async () => ({ ok: true, value: [question] }),
+    get: vi.fn().mockResolvedValueOnce({ ok: true, value: question }).mockReturnValueOnce(stale.promise),
+    setQuestionArchived: () => archived.promise,
+  };
+  render(<MemberQaView actor={activeMember} api={api} />);
+  const open = () => screen.findByRole("button", { name: new RegExp(`^${question.title}`) });
+  fireEvent.click(await open());
+  await screen.findByRole("heading", { name: question.title });
+  fireEvent.click(screen.getByRole("button", { name: "Archive question" }));
+  fireEvent.click(screen.getByRole("button", { name: "Archive this question" }));
+  fireEvent.click(screen.getByRole("button", { name: "All questions" }));
+  fireEvent.click(await open());
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+
+  await act(async () => archived.resolve({ ok: true, value: { id: question.id, archived: true } }));
+  await act(async () => stale.resolve({ ok: true, value: question }));
+  expect(screen.queryByRole("heading", { name: question.title })).not.toBeInTheDocument();
+  expect(screen.getByText("Question archived.")).toBeVisible();
+});
+
+it("refuses an archive page with a stalled cursor or an unusable row", async () => {
+  const cursor = { before: "2026-08-20T12:00:00.000Z", id: question.id };
+  const row = { id: question.id, title: question.title };
+  const rpc = vi.fn()
+    .mockResolvedValueOnce({ data: { questions: [row], nextCursor: cursor } })
+    .mockResolvedValueOnce({ data: { questions: [{ ...row, title: null }], nextCursor: null } })
+    .mockResolvedValueOnce({ data: { questions: [{ title: row.title }], nextCursor: null } })
+    .mockResolvedValueOnce({ data: { questions: Array(51).fill(row), nextCursor: null } })
+    .mockResolvedValueOnce({ data: { questions: [row], nextCursor: { ...cursor, id: "other-page" } } })
+    .mockResolvedValueOnce({ data: { questions: [row], nextCursor: { id: row.id } } })
+    .mockResolvedValueOnce({ data: { questions: [row], nextCursor: { before: cursor.before } } })
+    .mockResolvedValueOnce({ data: null });
+  const api = createQaRpcAdapter({ rpc });
+  expect((await api.listArchivedQuestions(cursor)).ok).toBe(false);
+  for (let i = 0; i < 7; i += 1) {
+    expect((await api.listArchivedQuestions()).ok).toBe(false);
+  }
+});
+
+// The officer queue's own states, so this file's changed-line coverage holds
+// in a pull request's own test selection (record #12882 touched the queue).
+describe("officer queue states", () => {
+  it("says questions are unavailable when the read failed with no message, and offers a retry", () => {
+    const onRetry = vi.fn();
+    render(<OfficerQaQueue actor={activeOfficer} state="error" error={null} onRetry={onRetry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Questions are unavailable and could not be loaded.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the listed questions under a refresh error, pages past five and loads more", () => {
+    const onLoadMore = vi.fn();
+    const questions = Array.from({ length: 6 }, (_, index) => ({ ...question, id: `q-${index}`, title: `Question ${index + 1}` }));
+    render(<OfficerQaQueue actor={activeOfficer} questions={questions} error="The list could not refresh." onLoadMore={onLoadMore} onReply={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("The list could not refresh.");
+    expect(screen.getByText("Question 1")).toBeVisible();
+    expect(screen.queryByText("Question 6")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Questions waiting" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load more questions" }));
+    expect(onLoadMore).toHaveBeenCalledOnce();
+  });
+});

@@ -1,3 +1,5 @@
+import { copyForLanguage, languageForCopy } from "./languageCopy.js";
+
 // Union Ground transactional email — the HTML layer the mailer never had.
 //
 // F1 (design review v5, part 2): api/notifications-dispatch.js sent `text:`
@@ -61,7 +63,7 @@ const BODY = "Arial,Helvetica,sans-serif";
 // GLOSSARY: a chapter is a "capítulo", never a "sección" — see the locked
 // glossary at the top of src/lib/i18n.js (authority: the Bilingual design
 // pass). An earlier sweep inverted this and rewrote the drop-in's correct
-// "CAPÍTULO DDS" to "SECCIÓN DDS"; reverted 2026-07-31. This is the one
+// "CAPÍTULO" to "SECCIÓN"; reverted 2026-07-31. This is the one
 // surface a member cannot report a wording problem from, because it arrives
 // in their inbox already sent — so the glossary test guards it.
 //
@@ -130,10 +132,8 @@ function preheader(text) {
  * bulk-mail footer is worse than an absent one: it is a claim about a real
  * organisation, printed under its name, that the organisation did not make.
  *
- * The address is the sending organization's own (organizationFooterAddress
- * below), never another organization's (#9507). The deployment-wide
- * ORG_POSTAL_ADDRESS stands in only where the database does not yet return
- * the organization's address, until a later cleanup removes it.
+ * For organization mail, the caller passes the sending organization's own
+ * address (organizationFooterAddress below), never another organization's (#9507).
  */
 function postalLine(address) {
   if (!address) return "";
@@ -148,24 +148,19 @@ function postalLine(address) {
  * with commas so the footer stays one line in text and HTML.
  */
 export function organizationFooterAddress(value) {
-  if (typeof value !== "string" || value.length > 300) return "";
+  // the 300 bound counts characters (code points), as the
+  // database's char_length does, not UTF-16 units: a stored 300-character
+  // address holding an emoji or a rare CJK character keeps its footer line.
+  if (typeof value !== "string" || [...value].length > 300) return "";
   const address = value.split(/\r\n|\r|\n/u).map((line) => line.trim()).filter(Boolean).join(", ");
   return address && !/[<>\p{Cc}]/u.test(address) ? address : "";
 }
 
 const trimSlash = (url) => String(url ?? "").replace(/\/$/, "");
 
-/**
- * The app's settings route.
- *
- * APP_URL in the dispatcher is already `<portal origin>/m` — it ENDS in the
- * member prefix. The drop-in appended `/m/settings` to it, producing
- * `/m/m/settings`, a 404 in both the footer link and the List-Unsubscribe
- * header. Exported so the dispatcher builds the header from the same function
- * the body links to, rather than restating the path.
- */
+// The email's app URL already includes /m. Open the section named in the footer.
 export function settingsUrlFor(appUrl) {
-  return `${trimSlash(appUrl)}/settings`;
+  return `${trimSlash(appUrl)}/settings/notifications`;
 }
 
 /**
@@ -177,6 +172,7 @@ export function settingsUrlFor(appUrl) {
  * @param {string} o.subject  reused as the <h1> and <title>
  * @param {string} o.body     the one paragraph the mailer already writes
  * @param {string} o.appUrl   absolute app URL (APP_URL in the mailer)
+ * @param {string} [o.actionUrl] absolute CTA destination, defaults to the app URL
  * @param {string} [o.logoUrl] absolute logo; defaults to the app origin + /design/email-logo.png
  * @param {string} [o.address] postal line; omitted entirely when absent
  * @param {object} [o.chrome] per-message chrome for mail that is not a member
@@ -185,10 +181,10 @@ export function settingsUrlFor(appUrl) {
  *   Absent keys keep the notification chrome above.
  * @returns {string} full HTML document
  */
-export function renderEmail({ kind, lang, subject, body, appUrl, logoUrl, address, chrome }) {
-  const L = CHROME[lang] ? lang : "en";
+export function renderEmail({ kind, lang, subject, body, appUrl, actionUrl = appUrl, logoUrl, address, chrome }) {
+  const L = languageForCopy(CHROME, lang);
   const c = { ...brandText(CHROME[L]), ...(chrome || {}) };
-  const eyebrow = chrome?.eyebrow || (EYEBROW[kind] || EYEBROW.cases)[L];
+  const eyebrow = chrome?.eyebrow || copyForLanguage(EYEBROW[kind] || EYEBROW.cases, L);
   // The logo lives at the site ROOT, not under /m. vercel.json already serves
   // /design outside the SPA catch-all.
   const origin = trimSlash(appUrl).replace(/\/m$/, "");
@@ -210,7 +206,7 @@ ${preheader(body)}
 <span style="display:inline-block; font-family:${DISPLAY}; font-size:11px; font-weight:800; letter-spacing:.08em; color:${TOKEN.terraInk}; background:${TOKEN.terraSoft}; padding:4px 9px; border-radius:6px;">${esc(eyebrow)}</span>
 <h1 class="sg-h1" style="font-family:${DISPLAY}; font-size:24px; line-height:1.25; font-weight:800; letter-spacing:-0.3px; color:${TOKEN.ink}; margin:14px 0 12px;">${esc(subject)}</h1>
 <p style="font-family:${BODY}; font-size:14.5px; line-height:1.62; color:${TOKEN.ink2}; margin:0 0 18px;">${esc(body)}</p>
-<table role="presentation" class="sg-btn" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${TOKEN.gold}" style="border-radius:11px; mso-padding-alt:14px 30px;"><a href="${esc(appUrl)}" style="display:block; padding:14px 30px; font-family:${DISPLAY}; font-size:14px; font-weight:800; color:${TOKEN.inkOnGold}; text-decoration:none; border-radius:11px;">${esc(c.cta)}</a></td></tr></table>
+<table role="presentation" class="sg-btn" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${TOKEN.gold}" style="border-radius:11px; mso-padding-alt:14px 30px;"><a href="${esc(actionUrl)}" style="display:block; padding:14px 30px; font-family:${DISPLAY}; font-size:14px; font-weight:800; color:${TOKEN.inkOnGold}; text-decoration:none; border-radius:11px;">${esc(c.cta)}</a></td></tr></table>
 </td></tr></table>
 <div style="height:16px; line-height:16px; font-size:1px;">&nbsp;</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:600px;"><tr><td class="sg-foot" style="padding:0 6px;">
@@ -224,9 +220,9 @@ ${postalLine(address)}
 // mailer already sends, so HTML and text can never disagree about the message
 // itself. Only the chrome (the CTA line, the why-line, the postal line) is
 // added, and each one mirrors a block above.
-export function renderText({ body, appUrl, lang, address, chrome }) {
-  const c = { ...brandText(CHROME[CHROME[lang] ? lang : "en"]), ...(chrome || {}) };
-  const lines = [body, "", `${c.cta}: ${appUrl}`, "", c.why];
+export function renderText({ body, appUrl, actionUrl = appUrl, lang, address, chrome }) {
+  const c = { ...brandText(copyForLanguage(CHROME, lang)), ...(chrome || {}) };
+  const lines = [body, "", `${c.cta}: ${actionUrl}`, "", c.why];
   if (c.settings) lines.push(`${c.settings}: ${settingsUrlFor(appUrl)}`);
   if (address) lines.push(address);
   return lines.join("\n");

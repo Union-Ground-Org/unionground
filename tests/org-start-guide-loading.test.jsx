@@ -17,11 +17,11 @@ it("keeps the organization card visible with inert actions until its interactive
   const title = "Get Tamarack Valley ready for workers";
   expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
   expect(container.querySelector(".org-start")).toHaveAttribute("aria-busy", "true");
-  expect(screen.getByRole("button", { name: "Continue setup" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Continue setup" })).toHaveAttribute("aria-busy", "true");
   await waitFor(() => expect(delayed.resolve).toEqual(expect.any(Function)));
   const actual = await vi.importActual("../src/features/onboardingGuideEngine/OrgStartGuide.jsx");
   await act(async () => { delayed.resolve(actual); });
-  expect(await screen.findByRole("button", { name: "Continue setup" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Continue setup" })).not.toHaveAttribute("aria-disabled");
   expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
   expect(container.querySelector(".org-start")).not.toHaveAttribute("aria-busy");
 });

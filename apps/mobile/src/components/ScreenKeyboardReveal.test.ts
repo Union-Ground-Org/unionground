@@ -18,6 +18,7 @@ const keyboard = vi.hoisted(() => ({
 
 vi.mock('react-native', () => ({
   Platform: { get OS() { return keyboard.platform; } },
+  Dimensions: { get: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }) },
   // The Android keyboard spacer renders as a marked box with its height.
   View: ({ style }: { style?: { height?: number } }) => createElement('div', { 'data-keyboard-space': String(style?.height ?? '') }),
   Keyboard: {
@@ -31,7 +32,7 @@ vi.mock('react-native', () => ({
   },
 }));
 
-import { KEYBOARD_REVEAL_MARGIN, revealScrollOffset, ScreenKeyboardReveal, useRevealAboveKeyboard, type KeyboardReveal, type RevealTarget } from './ScreenKeyboardReveal';
+import { BRING_INTO_VIEW_SETTLE_MS, bringIntoViewOffset, KEYBOARD_REVEAL_MARGIN, revealScrollOffset, ScreenKeyboardReveal, useRevealAboveKeyboard, type KeyboardReveal, type RevealTarget } from './ScreenKeyboardReveal';
 
 const SCREEN_HEIGHT = 874;
 function emitKeyboard(event: 'keyboardDidShow' | 'keyboardDidChangeFrame' | 'keyboardDidHide', screenY: number) {
@@ -624,5 +625,150 @@ describe('ScreenKeyboardReveal on Android', () => {
     runFrames();
     expect(pageOffset).toBe(675 + KEYBOARD_REVEAL_MARGIN - 480);
     expect(627 - pageOffset + 48 + KEYBOARD_REVEAL_MARGIN).toBe(480);
+  });
+});
+
+// #13600: the bottom bar's Add and New message bring their block into
+// view from anywhere on the page, above it or below it, then focus the field.
+describe('bringIntoViewOffset', () => {
+  const base = { viewportBottom: 760, scrollOffset: 900, minTop: 120 };
+  it('scrolls up so a block above the content start line sits on it', () => {
+    expect(bringIntoViewOffset({ ...base, targetTop: -300, targetBottom: -180 })).toBe(900 - 420);
+  });
+  it('never scrolls above the top of the page', () => {
+    expect(bringIntoViewOffset({ ...base, scrollOffset: 100, targetTop: -300, targetBottom: -180 })).toBe(0);
+  });
+  it('scrolls down just far enough for a block below the viewport', () => {
+    expect(bringIntoViewOffset({ ...base, targetTop: 800, targetBottom: 900 })).toBe(900 + 140);
+  });
+  it("keeps a tall block's top on the line rather than above it", () => {
+    expect(bringIntoViewOffset({ ...base, targetTop: 300, targetBottom: 2000 })).toBe(900 + 180);
+  });
+  it('leaves a block that is already in view alone', () => {
+    expect(bringIntoViewOffset({ ...base, targetTop: 300, targetBottom: 500 })).toBeNull();
+  });
+});
+
+describe('bringIntoView', () => {
+  it('says whether the page stands at its top', async () => {
+    let atTop: KeyboardReveal['atTop'];
+    function CaptureTop() {
+      ({ atTop } = useRevealAboveKeyboard());
+      return null;
+    }
+    await act(async () => {
+      root.render(createElement(ScreenKeyboardReveal, { scrollRef: { current: null }, scrollOffsetRef, minTop: 120, animated: false }, createElement(CaptureTop)));
+    });
+    const places: [number, boolean][] = [[0, true], [-40, true], [0.5, true], [2, false], [900, false]];
+    for (const [offset, top] of places) {
+      scrollOffsetRef.current = offset;
+      expect(atTop?.()).toBe(top);
+    }
+  });
+
+  it('measures the page and the block, scrolls, then runs the follow-up', async () => {
+    let bringIntoView: KeyboardReveal['bringIntoView'] = () => undefined;
+    function CaptureBring() {
+      ({ bringIntoView } = useRevealAboveKeyboard());
+      return null;
+    }
+    const pageScrollTo = vi.fn<(options: { y: number; animated: boolean }) => void>();
+    // The scroll view fills 0 to 874; the page ends 114 points high for the bar.
+    const pageRef = { current: { scrollTo: pageScrollTo, getNativeScrollRef: () => ({ measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 402, 874) }) } as never };
+    scrollOffsetRef.current = 900;
+    await act(async () => {
+      root.render(createElement(ScreenKeyboardReveal, { scrollRef: pageRef, scrollOffsetRef, minTop: 120, animated: false, bottomReserve: 114 }, createElement(CaptureBring)));
+    });
+    const focus = vi.fn();
+    bringIntoView(target(-300, 120), focus);
+    expect(pageScrollTo).toHaveBeenLastCalledWith({ y: 480, animated: false });
+    expect(focus).toHaveBeenCalledTimes(1);
+    // Below the line the bar leaves: scroll down just enough.
+    bringIntoView(target(780, 80), focus);
+    expect(pageScrollTo).toHaveBeenLastCalledWith({ y: 900 + 100, animated: false });
+    // Already in view: no scroll, still focused.
+    pageScrollTo.mockClear();
+    bringIntoView(target(300, 80), focus);
+    expect(pageScrollTo).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledTimes(3);
+    // A scroll view reporting a frame taller than the window (a tab root runs
+    // under the bar): the window's bottom bounds what is visible.
+    const tallRef = { current: { scrollTo: pageScrollTo, getNativeScrollRef: () => ({ measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 402, 1040) }) } as never };
+    await act(async () => {
+      root.render(createElement(ScreenKeyboardReveal, { scrollRef: tallRef, scrollOffsetRef, minTop: 120, animated: false, bottomReserve: 171 }, createElement(CaptureBring)));
+    });
+    bringIntoView(target(780, 60), focus);
+    expect(pageScrollTo).toHaveBeenLastCalledWith({ y: 900 + (840 - (874 - 171)), animated: false });
+  });
+
+  it('focuses only after an animated scroll settles, so iOS does not cut it short', async () => {
+    let bringIntoView: KeyboardReveal['bringIntoView'] = () => undefined;
+    function CaptureBring() {
+      ({ bringIntoView } = useRevealAboveKeyboard());
+      return null;
+    }
+    const pageScrollTo = vi.fn<(options: { y: number; animated: boolean }) => void>();
+    const pageRef = { current: { scrollTo: pageScrollTo, getNativeScrollRef: () => ({ measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 402, 874) }) } as never };
+    scrollOffsetRef.current = 0;
+    await act(async () => {
+      root.render(createElement(ScreenKeyboardReveal, { scrollRef: pageRef, scrollOffsetRef, minTop: 120, animated: true, bottomReserve: 171 }, createElement(CaptureBring)));
+    });
+    vi.useFakeTimers();
+    try {
+      const focus = vi.fn();
+      bringIntoView(target(1900, 60), focus);
+      expect(pageScrollTo).toHaveBeenLastCalledWith({ y: 1960 - 703, animated: true });
+      expect(focus).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(BRING_INTO_VIEW_SETTLE_MS);
+      expect(focus).toHaveBeenCalledTimes(1);
+      // Nothing to move: the focus is immediate.
+      bringIntoView(target(300, 60), focus);
+      expect(focus).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Ledger 1439 (b): the waiting follow-up never outlives its request or page.
+  it('replaces a waiting follow-up with a new request and drops it when the page goes', async () => {
+    let bringIntoView: KeyboardReveal['bringIntoView'] = () => undefined;
+    function CaptureBring() {
+      ({ bringIntoView } = useRevealAboveKeyboard());
+      return null;
+    }
+    const pageRef = { current: { scrollTo: vi.fn(), getNativeScrollRef: () => ({ measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 402, 874) }) } as never };
+    scrollOffsetRef.current = 0;
+    await act(async () => {
+      root.render(createElement(ScreenKeyboardReveal, { scrollRef: pageRef, scrollOffsetRef, minTop: 120, animated: true, bottomReserve: 171 }, createElement(CaptureBring)));
+    });
+    vi.useFakeTimers();
+    try {
+      const first = vi.fn();
+      const second = vi.fn();
+      bringIntoView(target(1900, 60), first);
+      bringIntoView(target(1900, 60), second);
+      vi.advanceTimersByTime(BRING_INTO_VIEW_SETTLE_MS);
+      expect(first).not.toHaveBeenCalled();
+      expect(second).toHaveBeenCalledTimes(1);
+      const left = vi.fn();
+      bringIntoView(target(1900, 60), left);
+      act(() => root.render(createElement('div')));
+      vi.advanceTimersByTime(BRING_INTO_VIEW_SETTLE_MS);
+      expect(left).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still runs the follow-up outside a page', () => {
+    const focus = vi.fn();
+    let outside: KeyboardReveal['bringIntoView'] = () => undefined;
+    function CaptureOutside() {
+      ({ bringIntoView: outside } = useRevealAboveKeyboard());
+      return null;
+    }
+    act(() => root.render(createElement(CaptureOutside)));
+    outside(target(0, 10), focus);
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,6 +2,7 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { nativeQuickActionDestinationPath } from '../../src/services/nativeQuickActionRoutes';
+import { usePhoneFeatureReleased, usePhoneFeatureReleaseReadFinished } from '../../src/services/phoneFeatureRelease';
 import { useApp } from '../../src/state/AppProvider';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -11,9 +12,17 @@ export default function NativeQuickActionScreen() {
   const theme = useTheme();
   const identifier = Array.isArray(id) ? null : id;
   const destination = nativeQuickActionDestinationPath(identifier);
+  // #12991: home-screen icon shortcuts, Android shortcut links and Siri
+  // shortcuts all land here. While they are held the app opens and nothing is
+  // routed. The route waits for the first release read to answer or fail (8 s
+  // deadline), never acting on the answer saved on the phone: a cold launch
+  // just after the release is not taken for held, nor one just after a hold
+  // for released (#13133).
+  const readFinished = usePhoneFeatureReleaseReadFinished();
+  const released = usePhoneFeatureReleased('phone_widgets_and_shortcuts');
 
-  if (!destination) return <Redirect href="/" />;
-  if (mode === 'booting') {
+  if (!destination || (readFinished && !released)) return <Redirect href="/" />;
+  if (mode === 'booting' || !readFinished) {
     return (
       <View style={[styles.center, { backgroundColor: theme.background }]}>
         <ActivityIndicator color={theme.primary} />

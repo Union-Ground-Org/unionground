@@ -113,7 +113,11 @@ describe("clause grievance counts equality join (offline pins)", () => {
     // The declarations and hoists are unchanged; only the returned query moved.
     const previous = squash(fnBody(stripComments(loadMigrationSql(PREVIOUS)), FN));
     const head = (text) => text.slice(text.indexOf("declare "), text.indexOf("return coalesce(("));
-    expect(head(withoutPinWrapper)).toBe(head(previous));
+    // #14655 later made organization_officer (a restriction bypass only here)
+    // Admin and VP; the older declaration gets that one edit before comparing.
+    const officer = (text) => text.replace("private.has_organization_role(staff_organization, array['advisor', 'admin', 'vp'])",
+      "private.has_organization_role(staff_organization, array['admin', 'vp'])");
+    expect(head(withoutPinWrapper)).toBe(head(officer(previous)));
   });
 
   it("changes no grant", () => {

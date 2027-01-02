@@ -102,11 +102,23 @@ describe("member invitation caller boundary", () => {
     expect(body).toContain("security definer");
     expect(body).toMatch(/set search_path (?:=|to) ''/);
     // The effective gate is a chapter role in the caller's resolved chapter,
-    // not the retired account-global admin check: the admin role, or (owner
-    // decision October 4, 2026, BUG-UG-CHAPTER-PRESIDENT-CANNOT-INVITE-20261003)
+    // not the retired account-global admin check: the admin role, or (BUG-UG-CHAPTER-PRESIDENT-CANNOT-INVITE-20261003)
     // the chapter-scoped President role, re-verified under the same locks.
-    expect(body).toContain("caller_chapter text := private.require_member_invitation_inviter_chapter();");
-    expect(body).toContain("or not (private.member_has_chapter_role(caller_chapter, array['admin'])\n             or private.member_invitation_chapter_presided(caller_chapter)) then");
+    // #12895 area 3: the list read resolves the chapter with the same checks
+    // without the writers' locks, under the shared read admission.
+    // #14661 (20261218279000): resend, revoke and the list read also admit an
+    // Advisor in reach through the manager gates, which call the shared gates
+    // unchanged for an Admin or President (tests/advisor-grants-and-invitations-db.test.js).
+    // The create pin above reads the 20261113115000 body.
+    if (name === "create_member_invitation") {
+      expect(body).toContain("caller_chapter text := private.require_member_invitation_inviter_chapter();");
+      expect(body).toContain("or not (private.member_has_chapter_role(caller_chapter, array['admin'])\n             or private.member_invitation_chapter_presided(caller_chapter)) then");
+    } else {
+      expect(body).toContain(name === "get_member_invitations"
+        ? "caller_chapter text := private.member_invitation_manager_chapter_read();"
+        : "caller_chapter text := private.require_member_invitation_manager_chapter();");
+      expect(body).toContain("or not (private.member_has_chapter_role(caller_chapter, array['admin'])\n             or private.member_invitation_chapter_presided(caller_chapter)\n             or private.advisor_reaches_chapter(caller_chapter)) then");
+    }
     expect(body).not.toContain("public.member_has_role(array['admin'])");
     expect(body).toContain("errcode = '42501'");
     expect(lower).toContain(`revoke all on function public.${name}(${args}) from public, anon, authenticated`);
@@ -122,7 +134,7 @@ describe("member invitation caller boundary", () => {
     expect(body).toContain("as_admin := private.member_invitation_chapter_administrable(target_chapter);");
     expect(body).toContain("if not as_admin and (clean_role is not null\n     or not private.member_invitation_chapter_presided(target_chapter)) then");
     expect(body).not.toContain("p_chapter_id is distinct from caller_chapter");
-    // October 31 owner ruling: chapter Admin and the two records offices are
+    // Chapter Admin and the two records offices are
     // granted only when the invitee accepts an administered-chapter invitation.
     // This edition also invites organizers (20261015160000_unionground_organizer_invitations).
     expect(body).toContain("clean_role not in ('steward', 'organizer', 'coordinator', 'advisor', 'vp', 'admin', 'secretary', 'records', 'treasurer')");

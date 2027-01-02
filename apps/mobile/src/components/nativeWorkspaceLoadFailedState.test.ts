@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberDashboard } from '../models/member';
 import { activityCopy } from '../lib/activityCopy';
 import { messageInboxCopy } from '../lib/messageInboxCopy';
+import { messagesHomeCopy } from '../lib/messageWorkflow';
 
 // BUG-UG-NATIVE-MESSAGES-ACTIVITY-LOADING-FOREVER-20261018: Messages
 // and Activity used to render the loading StateMessage whenever the dashboard
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   app: {
     mode: 'authenticated' as 'booting' | 'signedOut' | 'mfaRequired' | 'authenticated' | 'preview',
     dashboard: null as MemberDashboard | null,
+    memberLanguage: 'en' as 'en' | 'es',
     error: null as string | null,
     refreshing: false,
     session: null,
@@ -39,6 +41,10 @@ const mocks = vi.hoisted(() => ({
 
 type HostProps = { children?: ReactNode; accessibilityLabel?: string; onPress?: () => void };
 type ReactModule = typeof import('react');
+// Record #13572: Messages now draws the Catch up tile; this suite's stand-in has no press primitive, so the row is stood in.
+vi.mock('./MessagesTileRow', () => ({ MessagesTileRow: () => null }));
+// #13574: the Threads tile reads the server; tiles are not under test here.
+vi.mock('../features/useThreadsTile', () => ({ useThreadsTile: () => null }));
 vi.mock('../features/guideLayers/GuideLayers', () => ({ NativeFeatureGuide: () => createElement('aside', null, 'Optional feature guide'), NativeCoachMark: () => null, NativeOrgStartGuide: () => null }));
 vi.mock('react', async (original) => ({
   ...await original<ReactModule>(),
@@ -47,6 +53,8 @@ vi.mock('react', async (original) => ({
 vi.mock('react-native', () => {
   const Host = ({ children }: HostProps) => createElement('div', null, children);
   return {
+    // The Messages header's word fit reads the text size (ledger 1183).
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     AccessibilityInfo: { announceForAccessibility: () => undefined },
     Platform: { OS: 'ios', select: (options: { ios?: unknown; default?: unknown }) => options.ios ?? options.default },
     View: Host, ScrollView: Host,
@@ -73,9 +81,8 @@ vi.mock('../theme/ThemeProvider', async () => {
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), initialWindowMetrics: null })); // the Messages organize sheet pads the window's safe area (#9608)
 vi.mock('../lib/chrome', () => ({ useNativeTabContentInset: () => 0, screenBottomInset: () => 0 }));
 vi.mock('../services/haptics', () => ({ haptics: { select: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
-vi.mock('../services/supabase', () => ({ startMemberConversation: vi.fn() }));
+vi.mock('../services/supabase', () => ({ startMemberConversation: vi.fn(), captureSessionWriter: vi.fn() }));
 vi.mock('../services/messageWorkflowPreference', () => ({}));
-vi.mock('./MessageWorkflowPicker', () => ({ MessageWorkflowPicker: () => null }));
 vi.mock('./FunctionDeck', () => ({ functionIcons: {} }));
 vi.mock('./NumberFlow', () => ({ NumberFlow: () => null }));
 vi.mock('./RowHighlight', () => {
@@ -117,12 +124,16 @@ function dashboardFixture(): MemberDashboard {
   };
 }
 
+// #13571: an empty member inbox opens in sections with the first steward
+// message row, which is the loaded empty state.
+const messagesEmptyTitle = messagesHomeCopy.en.stewardStartTitle;
+
 const screens = [
   {
     name: 'Messages',
     render: () => renderToStaticMarkup(createElement(MessagesScreen)),
     copy: messageInboxCopy.en,
-    emptyTitle: messageInboxCopy.en.noKindTitle(messageInboxCopy.en.filters.all),
+    emptyTitle: messagesEmptyTitle,
   },
   {
     name: 'Activity',
@@ -135,6 +146,7 @@ const screens = [
 beforeEach(() => {
   mocks.app.mode = 'authenticated';
   mocks.app.dashboard = null;
+  mocks.app.memberLanguage = 'en';
   mocks.app.error = null;
   mocks.app.refreshing = false;
   mocks.app.refresh.mockClear();
@@ -145,8 +157,8 @@ beforeEach(() => {
 it('keeps the Messages inbox before its optional guide', () => {
   mocks.app.dashboard = dashboardFixture();
   const html = renderToStaticMarkup(createElement(MessagesScreen));
-  expect(html.indexOf(messageInboxCopy.en.noKindTitle(messageInboxCopy.en.filters.all))).toBeGreaterThan(-1);
-  expect(html.indexOf(messageInboxCopy.en.noKindTitle(messageInboxCopy.en.filters.all))).toBeLessThan(html.indexOf('Optional feature guide'));
+  expect(html.indexOf(messagesEmptyTitle)).toBeGreaterThan(-1);
+  expect(html.indexOf(messagesEmptyTitle)).toBeLessThan(html.indexOf('Optional feature guide'));
 });
 
 describe.each(screens)('$name without a dashboard', ({ render, copy, emptyTitle }) => {
@@ -219,9 +231,32 @@ describe.each(screens)('$name without a dashboard', ({ render, copy, emptyTitle 
 });
 
 describe('failed-state copy', () => {
+  it('shows the Messages workspace failure and retry in Spanish', () => {
+    mocks.app.memberLanguage = 'es';
+    mocks.app.error = LOAD_ERROR;
+    const html = renderToStaticMarkup(createElement(MessagesScreen));
+    expect(html).toContain(messageInboxCopy.es.loadFailedTitle);
+    expect(html).toContain('Tu espacio de trabajador no se pudo cargar de forma segura. Revisa tu conexión y vuelve a intentarlo.');
+    expect(html).not.toContain(LOAD_ERROR);
+    mocks.buttons.get(messageInboxCopy.es.tryAgain)?.onPress();
+    expect(mocks.app.refresh).toHaveBeenCalledExactlyOnceWith('user-refresh');
+  });
+
+  it('shows the Activity workspace failure and retry in Spanish', () => {
+    mocks.app.memberLanguage = 'es';
+    mocks.app.error = LOAD_ERROR;
+    const html = renderToStaticMarkup(createElement(NotificationsScreen));
+    expect(html).toContain(activityCopy.es.loadFailedTitle);
+    expect(html).toContain('Tu espacio de trabajador no se pudo cargar de forma segura. Revisa tu conexión y vuelve a intentarlo.');
+    expect(html).not.toContain(LOAD_ERROR);
+    mocks.buttons.get(activityCopy.es.tryAgain)?.onPress();
+    expect(mocks.app.refresh).toHaveBeenCalledExactlyOnceWith('user-refresh');
+  });
+
   it('names the failure and the retry in both locales', () => {
     for (const table of [messageInboxCopy, activityCopy]) {
-      for (const language of ['en', 'es'] as const) {
+      const languages: Array<'en' | 'es'> = ['en', 'es'];
+      for (const language of languages) {
         const copy = table[language];
         expect(copy.loadFailedTitle).not.toBe(copy.loadingTitle);
         expect(copy.loadFailedTitle.length).toBeGreaterThan(0);

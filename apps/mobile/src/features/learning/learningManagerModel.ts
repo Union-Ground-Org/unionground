@@ -4,11 +4,9 @@
 
 import {
   LEARNING_LIMITS,
-  learningDayKey,
   learningPublicationIssues,
   learningTransitionsFor,
   parseLearningInstant,
-  parseLearningLocalDateTime,
   type LearningIssue,
   type LearningItem,
   type LearningLocale,
@@ -18,6 +16,9 @@ import {
   type LearningTransition,
 } from '../../lib/learningContentModel';
 import type { StatusState } from '../../theme/statusRamp';
+import { addDays, groupTimeZone, zoneDay } from '../../../../../src/lib/zoneTime.js';
+import { zonedDateTimeInputToIso } from '../../../../../src/lib/localDateTime.js';
+import { mobileRegionalDeadline } from '../../lib/organizationRegionalFormats';
 
 export type LearningSelectionMode = 'all' | 'none' | 'some';
 
@@ -72,26 +73,21 @@ export function learningSelectionOutside(selected: readonly string[], listed: re
   return new Set(selected.filter((id) => !ids.has(id))).size;
 }
 
+// One state-to-tone table (standards 2.8): a published item is finished well
+// (green) and a draft is not started (grey).
 export function learningStatusState(status: LearningStatus): StatusState {
   switch (status) {
-    case 'published': return 'active';
+    case 'published': return 'done';
     case 'scheduled': return 'queued';
-    case 'draft': return 'attention';
+    case 'draft': return 'queued';
     case 'withdrawn': return 'done';
   }
 }
 
 /** Formats a server instant with the shared engine-independent parser. */
-export function formatLearningMoment(value: string, locale: LearningLocale): string {
+export function formatLearningMoment(value: string, locale: LearningLocale, zone: string = groupTimeZone()): string {
   const instant = parseLearningInstant(value);
-  if (instant === null) return value;
-  return new Intl.DateTimeFormat(locale === 'es' ? 'es-US' : 'en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(instant));
+  return mobileRegionalDeadline(instant === null ? null : new Date(instant), locale, zone) ?? value;
 }
 
 export type LearningWindowInput = {
@@ -101,29 +97,37 @@ export type LearningWindowInput = {
   endTime: string;
 };
 
-/** A schedule form opens on tomorrow at 9:00 local time, which the editor can change. */
-export function defaultLearningWindowInput(now: Date): LearningWindowInput {
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
-  return { startDate: learningDayKey(tomorrow), startTime: '09:00', endDate: '', endTime: '' };
+/** A schedule form opens on tomorrow at 9:00 on its group's clock, which the editor can change. */
+export function defaultLearningWindowInput(now: Date, zone: string): LearningWindowInput {
+  return { startDate: String(addDays(zoneDay(now, zone), 1)), startTime: '09:00', endDate: '', endTime: '' };
 }
 
 export type ParsedLearningWindow =
   | { ok: true; startsAt: Date | null; endsAt: Date | null }
   | { ok: false; field: 'starts_at' | 'ends_at' };
 
+// A typed date and 24-hour time on the group's clock (#9446); null for one
+// that does not exist there, such as February 31 or an hour the clock skips.
+function typedMoment(day: string, time: string, zone: string): Date | null {
+  const clock = time.trim();
+  if (!/^\d{1,2}:\d{2}$/u.test(clock)) return null;
+  const iso: string | null = zonedDateTimeInputToIso(`${day.trim()}T${clock.padStart(5, '0')}`, zone);
+  return iso ? new Date(iso) : null;
+}
+
 /**
  * Parses the typed window strictly. Publish ignores the start (the server
  * starts it now); an end is optional but, once typed, needs both halves.
  */
-export function parseLearningWindowInput(action: LearningTransition, input: LearningWindowInput): ParsedLearningWindow {
+export function parseLearningWindowInput(action: LearningTransition, input: LearningWindowInput, zone: string): ParsedLearningWindow {
   let startsAt: Date | null = null;
   if (action === 'schedule') {
-    startsAt = parseLearningLocalDateTime(input.startDate, input.startTime);
+    startsAt = typedMoment(input.startDate, input.startTime, zone);
     if (!startsAt) return { ok: false, field: 'starts_at' };
   }
   let endsAt: Date | null = null;
   if (action !== 'withdraw' && (input.endDate.trim() || input.endTime.trim())) {
-    endsAt = parseLearningLocalDateTime(input.endDate, input.endTime);
+    endsAt = typedMoment(input.endDate, input.endTime, zone);
     if (!endsAt) return { ok: false, field: 'ends_at' };
   }
   return { ok: true, startsAt, endsAt };

@@ -9,8 +9,7 @@ import { keepKeyboardShortcutsOn } from "./helpers/keyboardShortcuts.js";
 
 keepKeyboardShortcutsOn();
 
-// an owner decision for the two production popups both shells
-// share. The Dialog opens on its [autofocus] field or its close button and
+// For the two production popups both shells share: the Dialog opens on its [autofocus] field or its close button and
 // keeps focus while its scrim fades out, and the command palette fades its
 // scrim for 200 ms before it unmounts (core.js UG.modal). The alternate shell
 // took this first (#6614); the classic shell adopts the same behaviour

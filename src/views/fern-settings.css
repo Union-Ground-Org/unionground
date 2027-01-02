@@ -1,0 +1,282 @@
+.sg-app[data-fern-layout] .fern-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  --fern-settings-pad: clamp(16px, 3vw, 30px);
+}
+
+.sg-app[data-fern-layout] .fern-settings.morehub {
+  width: min(100%, var(--ug-wrap));
+  margin-inline: auto;
+  padding-inline: var(--fern-shell-gap);
+  container-type: inline-size;
+}
+
+.fern-settings.morehub > .morehub-title,
+.fern-settings .fern-settings__header > h1 {
+  margin: 0;
+  font: 800 clamp(28px, 3.25vw, 44px)/1.15 var(--sg-font-family-display);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+
+.fern-settings__header {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.fern-settings__identity {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.fern-settings__identity:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+
+.sg-app[data-fern-layout] .fern-settings .morehub-profile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+  padding: var(--fern-settings-pad);
+  border: 0;
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+  box-shadow: var(--sg-shadow-card);
+}
+
+.fern-settings .morehub-profile__avatar {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  background: var(--sg-light-brand-tint-2);
+  color: var(--sg-light-brand-deep);
+  font: 800 19px/1 var(--sg-font-family-display);
+}
+
+.fern-settings .morehub-profile__text { flex-basis: 160px; }
+.fern-settings .morehub-profile__text strong {
+  color: inherit;
+  font-size: clamp(20px, 2.5vw, 29px);
+  line-height: 1.2;
+  letter-spacing: var(--ug-fern-tight-tracking, -.03em);
+}
+.fern-settings .morehub-profile__text small {
+  margin-top: 4px;
+  color: var(--sg-light-brand-tint-2);
+  font-size: 13px;
+}
+
+.fern-settings .morehub-profile .morehub-card-btn {
+  min-width: 48px;
+  min-height: 48px;
+  max-width: 100%;
+  border-radius: var(--sg-radius-pill);
+  border: 1px solid var(--sg-light-brand-tint-2);
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+  white-space: normal;
+}
+.fern-settings .morehub-profile .morehub-card-btn:hover,
+.fern-settings .morehub-profile .morehub-card-btn:active { background: var(--sg-light-brand-tint-2); }
+
+.fern-settings__stat {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: var(--fern-settings-pad);
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  color: var(--sg-light-ink);
+  box-shadow: var(--sg-shadow-card);
+}
+.fern-settings__stat > span { color: var(--sg-light-ink-2); font-size: 14px; font-weight: 650; }
+.fern-settings__stat > strong {
+  font-size: 36px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+
+/* The groups' two stacks sit side by
+   side only while each stack has 20rem; at a narrow width or larger text they
+   are one column in the same order. Never more than two tracks: the help
+   line spans every track, so a third or fourth one at a wide width would
+   stay drawn and narrow both stacks. Each track is
+   at least half the row, so only two ever fit. */
+.sg-app[data-fern-layout] .fern-settings .workspace-directory {
+  grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 20rem), calc((100% - 14px) / 2)), 1fr));
+  align-items: start;
+  gap: 14px;
+  margin-block: 4px;
+}
+.fern-settings .workspace-directory > p { grid-column: 1 / -1; }
+.sg-app[data-fern-layout] .fern-settings :is(.workspace-directory, .workspace-directory__stack) > details {
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-settings .workspace-directory summary {
+  min-height: 62px;
+  padding-inline: 18px;
+  font-size: 15px;
+}
+.sg-app[data-fern-layout] .fern-settings .workspace-directory details > div {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sg-app[data-fern-layout] .fern-settings :is(.setin-card, .morehub-list, .morehub-cta, .morehub-visibility) {
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.sg-app[data-fern-layout] .fern-settings .setin-card { overflow: visible; }
+.fern-settings .setin-card--score > :not(.setin-card__head) { display: block; margin: 12px var(--fern-settings-pad); }
+.fern-settings .setin-card__head { padding: 17px var(--fern-settings-pad); }
+.fern-settings .setin-card__head :is(h2, h3) { font-size: 17px; }
+.fern-settings .setin-card__body { padding: 17px var(--fern-settings-pad); }
+.fern-settings .setin-row { padding-inline: var(--fern-settings-pad); }
+/* A switch row keeps its switch within reach of its label:
+   the text column is at most 34rem, so on a wide card the switch sits there,
+   at one x on every row, instead of 950px away at the card's far edge. */
+.fern-settings div.setin-row--toggle > .setin-row__text { flex: 0 1 34rem; }
+/* "Work and contact details" keeps its fields, notes and
+   Save on the heading's inset instead of running to the card's edges. */
+.fern-settings .profile-details > :is(.profile-details__grid, .profile-details__note) { padding-inline: var(--fern-settings-pad); }
+.fern-settings .profile-details > button { margin-inline: var(--fern-settings-pad); }
+.fern-settings .profile-details { padding-block-end: 17px; }
+/* The pin list keeps the card's inner padding too. */
+.fern-settings .setin-card > .nav-pins { margin-top: 0; padding: 17px var(--fern-settings-pad); }
+.fern-settings :is(.setin-row__icon, .morehub-row__icon) {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-light-brand-tint);
+  color: var(--sg-light-brand-text);
+}
+.fern-settings :is(.morehub-eyebrow, .setin-eyebrow, .morehub-row__badge) {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.fern-settings .morehub-eyebrow { margin: 2px 0 0; color: var(--sg-light-ink); font-size: 16px; }
+.fern-settings .morehub-toggle { min-width: 48px; min-height: 48px; }
+.fern-settings .morehub-toggle::before { top: 10px; }
+.fern-settings .morehub-toggle__knob { top: 13px; }
+.fern-settings .setin-quiet :is(input:not([type="checkbox"]), select) {
+  min-height: 48px;
+  border-color: var(--sg-light-line-strong);
+}
+.fern-settings .morehub-cta {
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+.fern-settings .morehub-cta strong,
+.fern-settings .morehub-cta button { font-family: var(--sg-font-family-display); }
+.fern-settings .morehub-cta { --sg-color-green-tint: var(--sg-light-brand-tint-2); }
+
+.sg-app[data-fern-layout] .fern-settings :is(button, a, summary, input, select, textarea):focus-visible {
+  outline: 3px solid var(--sg-light-focus);
+  outline-offset: 3px;
+}
+.sg-app[data-fern-layout] .fern-settings :is(.morehub-profile, .morehub-cta, .fern-settings__account-hero) :is(a, button):focus-visible {
+  outline-color: var(--sg-light-on-primary);
+}
+
+.ugalt .fern-settings .fern-settings__account-hero {
+  margin-bottom: 16px;
+  padding-block: 0;
+  background: transparent;
+}
+.ugalt .fern-settings .fern-settings__account-hero > .ug-wrap {
+  padding: var(--fern-settings-pad);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-brand-deep);
+  color: var(--sg-light-on-primary);
+}
+.ugalt .fern-settings .fern-settings__account-hero :is(h1, .ug-accent, .ug-lede) { color: inherit; }
+.ugalt .fern-settings .fern-settings__account-hero .ug-crumbs :is(a, span) { color: var(--sg-light-brand-tint-2); }
+.ugalt .fern-settings .fern-settings__account-hero .ug-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  text-decoration: underline;
+}
+.ugalt .fern-settings .fern-settings__account-hero h1 {
+  font-size: clamp(28px, 3.25vw, 44px);
+  letter-spacing: var(--ug-fern-tight-tracking, -.045em);
+}
+.ugalt .fern-settings .fern-settings__account-hero .ug-btn {
+  min-height: 48px;
+  background: var(--sg-light-on-primary);
+  color: var(--sg-light-brand-deep);
+}
+.ugalt .fern-settings .fern-settings__account-hero .ug-btn:hover { background: var(--sg-light-brand-tint-2); }
+.ugalt .fern-settings .ug-alt-help-split { gap: 16px; }
+.ugalt .fern-settings .ug-alt-help-stack > :is(.ug-panel, .ug-panel-w) {
+  min-width: 0;
+  border: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  background: var(--sg-light-card);
+  box-shadow: var(--sg-shadow-card);
+}
+.ugalt .fern-settings .fern-settings__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 14px;
+}
+.ugalt .fern-settings .fern-settings__kpis .ug-kpi { min-width: 0; }
+
+@container (max-width: 580px) {
+  .fern-settings__identity,
+  .sg-app[data-fern-layout] .fern-settings .workspace-directory {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 620px) {
+  .sg-app[data-fern-layout] .fern-settings .workspace-directory { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fern-settings :is(.fern-settings__identity, .workspace-directory > details, .workspace-directory__stack > details, .fern-settings__account-hero, .fern-settings__kpis > *) {
+    animation: fern-settings-rise 250ms ease-out both;
+  }
+  .fern-settings :is(.workspace-directory > details, .fern-settings__kpis > *):nth-of-type(2) { animation-delay: 35ms; }
+  .fern-settings :is(.workspace-directory > details, .fern-settings__kpis > *):nth-of-type(3) { animation-delay: 70ms; }
+  .fern-settings :is(.workspace-directory > details, .fern-settings__kpis > *):nth-of-type(4) { animation-delay: 105ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fern-settings .morehub-toggle::before,
+  .fern-settings .morehub-toggle__knob { transition: none; }
+}
+@keyframes fern-settings-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Who runs this chapter keeps its names, notes and actions
+   inside the card's inner padding, as its heading already is. */
+.chapter-leadership > :not(.setin-card__head) { margin-inline: var(--fern-settings-pad, var(--sg-space-s16)); }
+.chapter-leadership { padding-bottom: var(--sg-space-s16); }
+/* The request forms' heading and sentence keep only the
+   form's own gap, without browser margins stacked on top of it. */
+.member-requests .cwk-form > :is(h3, p) { margin: 0; }
+
+/* The Keyboard shortcuts switch keeps one short line; the
+   list of keys opens under it on request. Both looks. */
+.setin-more { padding: 4px 16px 12px 52px; border-bottom: 1px solid var(--divider); font-size: var(--sg-type-size-meta); color: var(--muted-foreground); }
+.fern-settings .setin-more { padding-inline: calc(var(--fern-settings-pad) + 36px) var(--fern-settings-pad); }
+.setin-more > summary { width: fit-content; min-height: 44px; display: flex; align-items: center; font-weight: 700; color: var(--ink); cursor: pointer; }
+.setin-more > summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.setin-more > p { margin: 0; max-width: 34rem; line-height: 1.5; }
+
+/* In this theme the page
+   directory's disclosures are controls, so they keep the strong line, as on
+   the staff Home. */
+.sg-app[data-workspace-theme="union-ground"] .fern-settings :is(.workspace-directory, .workspace-directory__stack) > details {
+  border-color: var(--sg-light-line-strong);
+}

@@ -118,12 +118,13 @@ function formulaCode(formula) {
   return parts.join("");
 }
 
-// One test for every place a workbook keeps a formula. The DDE pipe test reads
-// the raw text; the call tests read the code with quoted tokens skipped and
-// whitespace runs squeezed.
+// One test for every place a workbook keeps a formula. Quoted pipes are data;
+// actual DDE separators survive stripping the quoted topic. Two forward
+// searches avoid rescanning every pipe when no item separator exists (738).
 function activeWorkbookFormula(formula) {
-  if (/\|[\s\S]*!/.test(formula)) return true;
   const code = formulaCode(formula).replace(/\s+/g, " ");
+  const pipe = code.indexOf("|");
+  if (pipe !== -1 && code.indexOf("!", pipe + 1) !== -1) return true;
   return REMOTE_CALL.test(code) || IMAGE_CALL.test(code);
 }
 

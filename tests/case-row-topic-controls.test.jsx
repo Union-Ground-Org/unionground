@@ -3,7 +3,7 @@ import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
 // the chapter's leadership and a case's assigned steward each get one switch
 // for case topics in lists; nobody else sees a control, and the rows show the
 // topic only where the server marks it shown.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { ChapterAccessPanel } from "../src/features/chapterAccess/ChapterAccessPanel.jsx";
@@ -44,7 +44,7 @@ describe("chapter case-topic switch", () => {
     expect(api.caseRowTopicPolicy).toHaveBeenCalledTimes(1);
   });
 
-  // #7059 gate r2s1/r4s1: the save went through, only the re-read failed.
+  // #7059: the save went through, only the re-read failed.
   it("shows the saved state and a reload error when the re-read after a save fails", async () => {
     const api = {
       caseRowTopicPolicy: vi.fn().mockResolvedValueOnce({ chapterId: "ch", enabled: false, canChange: true }).mockRejectedValueOnce(new Error("offline")),
@@ -58,6 +58,68 @@ describe("chapter case-topic switch", () => {
     expect(alert).not.toHaveTextContent("could not be saved");
     expect(box).toBeChecked();
     expect(box).not.toBeDisabled();
+  });
+
+  // The chapter switch's save belongs to its mount and its chapter: another
+  // chapter opened while it runs is not pending and takes none of its outcome.
+  it("keeps a save still running for the chapter that was left away from the next campaign", async () => {
+    const saving = deferred();
+    const api = {
+      caseRowTopicPolicy: vi.fn(async (chapterId) => ({ chapterId, enabled: chapterId === "old", canChange: true })),
+      setCaseRowTopicPolicy: vi.fn(() => saving.promise),
+    };
+    const view = render(wrap(<CaseRowTopicChapterControl api={api} chapterId="old" />));
+    const box = await screen.findByRole("checkbox");
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    await waitFor(() => expect(box).toHaveAttribute("aria-busy", "true"));
+    view.rerender(wrap(<CaseRowTopicChapterControl api={api} chapterId="new" />));
+    const next = await screen.findByRole("checkbox");
+    await waitFor(() => expect(next).not.toBeChecked());
+    expect(next).not.toHaveAttribute("aria-busy");
+    await act(async () => saving.reject(new Error("refused")));
+    expect(next).not.toBeChecked();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.caseRowTopicPolicy).toHaveBeenLastCalledWith("new");
+  });
+
+  // PR #14591: the chapter's switch sits outside the case tools and
+  // keeps the save path it had before them. Its save belongs to its mount: it
+  // is the only one until it answers, however long that takes, and a second
+  // mount of the same chapter is not held by it.
+  it("takes no second save past 30 seconds while the first is unanswered, and holds no other mount", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const saving = deferred();
+      let enabled = true;
+      const api = {
+        caseRowTopicPolicy: vi.fn(async (chapterId) => ({ chapterId, enabled, canChange: true })),
+        setCaseRowTopicPolicy: vi.fn((_chapter, next) => saving.promise.then(() => { enabled = next; })),
+      };
+      const first = render(wrap(<CaseRowTopicChapterControl api={api} chapterId="ch" />));
+      const box = await within(first.container).findByRole("checkbox");
+      fireEvent.click(box);
+      await waitFor(() => expect(box).toHaveAttribute("aria-busy", "true"));
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => vi.advanceTimersByTimeAsync(31_000));
+      expect(box).toHaveAttribute("aria-busy", "true");
+      fireEvent.click(box);
+      await act(async () => vi.advanceTimersByTimeAsync(600_000));
+      fireEvent.click(box);
+      expect(api.setCaseRowTopicPolicy).toHaveBeenCalledExactlyOnceWith("ch", false);
+      expect(api.caseRowTopicPolicy).toHaveBeenCalledTimes(1);
+
+      const second = render(wrap(<CaseRowTopicChapterControl api={api} chapterId="ch" />));
+      const other = await within(second.container).findByRole("checkbox");
+      expect(other).toBeChecked();
+      expect(other).not.toHaveAttribute("aria-busy");
+      second.unmount();
+
+      await act(async () => saving.resolve());
+      await waitFor(() => expect(box).not.toBeChecked());
+      expect(box).not.toHaveAttribute("aria-busy");
+      expect(api.setCaseRowTopicPolicy).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows nothing to a caller the server refuses, or without the switch API", async () => {
@@ -103,7 +165,7 @@ describe("steward case-topic switch", () => {
     expect(screen.getByText("Tu campaña muestra los temas de los asuntos en las listas. Los asuntos restringidos y los de identidad privada siguen neutros.")).toBeInTheDocument();
   });
 
-  // #7059 gate r4g1: the chapter-on note never replaces the neutrality warning.
+  // #7059: the chapter-on note never replaces the neutrality warning.
   it("keeps the restricted and private-identity warning beside the chapter-on note", async () => {
     const api = { loadCaseRowTopic: vi.fn(async () => ({ shown: true, chapterShown: true, canChange: true })), setCaseRowTopic: vi.fn() };
     render(wrap(<CaseRowTopicCaseControl api={api} caseId="c1" />));
@@ -111,9 +173,12 @@ describe("steward case-topic switch", () => {
     expect(screen.getByText("Your campaign shows issue topics in lists. Restricted and private-identity issues stay neutral.")).toBeInTheDocument();
   });
 
-  it("keeps the steward's choice and says only the re-read failed, or says a refused save changed nothing", async () => {
+  // A case's switch reads the setting again after a refused save (PR #14591):
+  // a save that answers with a failure may still have been saved.
+  it("keeps the steward's choice and says only the re-read failed, or says a refused save beside the setting read again", async () => {
     const api = {
-      loadCaseRowTopic: vi.fn().mockResolvedValueOnce({ shown: false, chapterShown: false, canChange: true }).mockRejectedValueOnce(new Error("offline")),
+      loadCaseRowTopic: vi.fn().mockResolvedValueOnce({ shown: false, chapterShown: false, canChange: true }).mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ shown: true, chapterShown: false, canChange: true }),
       setCaseRowTopic: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("refused")),
     };
     render(wrap(<CaseRowTopicCaseControl api={api} caseId="c1" />));
@@ -125,7 +190,8 @@ describe("steward case-topic switch", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Changes could not be saved. Try again."));
     expect(box).toBeChecked();
     expect(api.setCaseRowTopic).toHaveBeenLastCalledWith("c1", false);
-    expect(api.loadCaseRowTopic).toHaveBeenCalledTimes(2);
+    expect(api.loadCaseRowTopic).toHaveBeenCalledTimes(3);
+    expect(box).not.toHaveAttribute("aria-busy");
   });
 
   it("shows nothing to a reader who is not the case's steward", async () => {

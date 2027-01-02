@@ -22,6 +22,14 @@
   padding-bottom: 22px;
 }
 
+/* Tooling ledger 914: the member page uses the shared PageHeader, whose .phead
+   side padding would inset the title from the tab row; the desk already has its
+   gutter. The workspace layout draws this header as a padded card and keeps its own padding. */
+.coord-desk:not([data-fern-coordination]) > .coord-header.sg-page-header {
+  padding-right: 0;
+  padding-left: 0;
+}
+
 .coord-header h1,
 .coord-section-head h2,
 .coord-card h3,
@@ -31,13 +39,12 @@
 }
 
 .coord-header p,
-.coord-card p {
+.coord-card :is(p, div:where([data-spoken])) {
   color: var(--muted-foreground);
   max-width: 68ch;
 }
 
 .coord-eyebrow,
-.coord-scope,
 .coord-badge,
 .coord-status {
   font-size: 0.78rem;
@@ -47,8 +54,9 @@
 }
 
 .coord-eyebrow { color: var(--primary); }
+/* The override window under the card title. */
+.coord-card__window { margin: 0; font-weight: 700; color: var(--card-foreground); }
 
-.coord-scope,
 .coord-badge,
 .coord-status {
   color: var(--secondary-foreground);
@@ -175,6 +183,60 @@
   margin-top: 14px;
 }
 
+/* The cards of one row share their rows through subgrid, so kind pills,
+   titles, descriptions and actions start at the same height across the row,
+   even when one card's head wraps or its title takes two lines, and every card
+   in a row is as tall as the row. Each part has its own row; a part a card
+   lacks leaves that row empty. A subgrid takes its parent's row gap, so the
+   space between rows of cards is the card's bottom margin instead. */
+.coord-grid { row-gap: 0; }
+.coord-grid > .coord-card {
+  display: grid;
+  grid-row: span 9;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  align-content: start;
+  margin-bottom: 12px;
+}
+.coord-grid > .coord-card > .coord-card__head { grid-row: 1; min-width: 0; margin: 0; }
+.coord-grid > .coord-card > h3 { grid-row: 2; min-width: 0; margin: 6px 0 0; }
+.coord-grid > .coord-card > .coord-card__window { grid-row: 3; min-width: 0; margin: 6px 0 0; }
+.coord-grid > .coord-card > .coord-card__summary { grid-row: 4; min-width: 0; margin: 12px 0 0; }
+.coord-grid > .coord-card > .coord-card__more { grid-row: 5; margin: 0; }
+.coord-grid > .coord-card > .coord-card__note { grid-row: 6; min-width: 0; margin: 12px 0 0; }
+.coord-grid > .coord-card > .coord-card__actions { grid-row: 7; min-width: 0; margin: 16px 0 0; }
+.coord-grid > .coord-card > .coord-card__outcome { grid-row: 8; min-width: 0; margin: 8px 0 0; }
+.coord-grid > .coord-card > .coord-card__failure { grid-row: 9; min-width: 0; margin: 8px 0 0; }
+
+/* Three lines of description, the rest behind
+   "Show more". */
+.coord-card__summary:not([data-open]) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.coord-card__more {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.coord-card__more:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .coord-page-actions {
   display: flex;
   justify-content: center;
@@ -200,11 +262,11 @@
   cursor: not-allowed;
 }
 
+/* The side column itself stays in view: a sticky form inside its own column had no
+   room to move. */
 .coord-form {
   display: grid;
   gap: 14px;
-  position: sticky;
-  top: 18px;
 }
 
 .coord-form--compact {
@@ -218,9 +280,40 @@
 }
 
 .coord-form-feedback:empty { position: absolute; }
+.coord-inline-form + .coord-form-feedback:not(:empty) { margin-top: 12px; }
 .coord-form-feedback p { margin: 0; overflow-wrap: anywhere; }
 .coord-form-feedback__saved { color: var(--card-foreground); }
 .coord-form-feedback__error { color: var(--destructive); font-weight: 700; }
+
+.coord-profile-saved-now {
+  margin-top: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.coord-profile-saved-now__fields {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+
+.coord-profile-saved-now__fields > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.coord-profile-saved-now__fields dt {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.coord-profile-saved-now__fields dd {
+  margin: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
 
 .coord-workflow-stack {
   display: grid;
@@ -235,6 +328,15 @@
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 16px;
+}
+/* In the identity looks every
+   coordination card is the one soft card (light line and shadow), its status
+   and type chips are borderless tints, and the rules inside its panels are
+   light row dividers instead of near-black lines. */
+.sg-app[data-workspace-theme="union-ground"] :is(.coord-card, .coord-form, .coord-table-card, .coord-notice, .coord-state) {
+  border-color: var(--sg-light-line);
+  border-radius: var(--sg-radius-card);
+  box-shadow: var(--sg-shadow-card);
 }
 
 .coord-workflow-panel > h3,
@@ -297,6 +399,11 @@
   gap: 12px;
 }
 
+/* The coalition and mobilize forms' Search members,
+   Add member, Open decision and Record stretched across their grid cells,
+   pale full-width blocks when held. Each is as wide as its label. */
+:is(.coord-form, .coord-inline-form) > .coord-button { justify-self: start; }
+
 .coord-inline-form label {
   color: var(--foreground);
   display: grid;
@@ -307,6 +414,7 @@
 .coord-inline-form input,
 .coord-inline-form select,
 .coord-inline-form textarea {
+  min-width: 0;
   color: var(--foreground);
   background: var(--background);
   border: 1px solid var(--input);
@@ -344,6 +452,8 @@
 .coord-list__row span,
 .coord-list__row small,
 .coord-muted { color: var(--muted-foreground); }
+/* A field hint inside a bold form label reads as plain help text. */
+.coord-inline-form .coord-field-hint { font-size: .85rem; font-weight: 400; }
 
 .coord-shared-document { margin-top: 12px; }
 
@@ -369,11 +479,18 @@
 
 .coord-form textarea { resize: vertical; }
 
+/* Each field in a split row is at least 12rem wide
+   or takes the whole row. With "1fr 1fr" a wide date-time field kept its
+   natural width and left its neighbour about 25px, so "Format" and "Dataset"
+   broke one letter per line and their selects showed only a chevron. */
 .coord-form__split {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: 10px;
 }
+
+.coord-form__split > label,
+.coord-form__split :is(input, select) { min-width: 0; }
 
 .coord-form__note {
   margin: 0;
@@ -398,7 +515,6 @@
   background: var(--muted);
   cursor: not-allowed;
 }
-
 
 .coord-notice,
 .coord-state { padding: 12px 14px; }
@@ -427,10 +543,29 @@
   .coord-grid,
   .coord-form__split,
   .coord-inline-form { grid-template-columns: 1fr; }
-  .coord-scope { justify-self: start; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .coord-tabs,
   .coord-button { scroll-behavior: auto; transition: none; }
 }
+
+/* Attach document ends its form; the attachment list starts a set gap below it. */
+.coord-inline-form + .coord-list { margin-top: var(--sg-space-s16); }
+/* A resource card with nothing to act on drops its empty action row. */
+.coord-list__row > .coord-card__actions:empty,
+.coord-card > .coord-card__actions:empty { display: none; }
+/* A network card's title sits a set gap under its type and status chips. */
+.coord-grid > .coord-card > h3 { margin-top: var(--sg-space-s12); }
+
+/* A tab switch replaced the whole panel in one frame. In Union green the panel
+   now fades in over the base duration (OrganizationCoordinationDesk flips
+   data-tab-swap between a and b, which restarts the fade); the workspace layout's tab switch
+   is the shared motion set's. Still under Reduce Motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .sg-app:not([data-fern-layout]) .coord-main[data-tab-swap] { animation: var(--sg-motion-duration-base) var(--sg-motion-ease-standard) both; }
+  .sg-app:not([data-fern-layout]) .coord-main[data-tab-swap="a"] { animation-name: coord-tab-swap-a; }
+  .sg-app:not([data-fern-layout]) .coord-main[data-tab-swap="b"] { animation-name: coord-tab-swap-b; }
+}
+@keyframes coord-tab-swap-a { from { opacity: 0; } }
+@keyframes coord-tab-swap-b { from { opacity: 0; } }

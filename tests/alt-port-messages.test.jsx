@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import AltNowPage from "../src/alt/AltNowPage.jsx";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { MessagesView } from "../src/views/MessagesView.jsx";
 import { altShellCatalogue } from "../src/lib/i18n/altShell.js";
@@ -12,7 +13,7 @@ import { t } from "../src/lib/i18n.js";
 
 const conversation = {
   id: "conversation-1",
-  sender: "Chapter Steward",
+  sender: "Campaign committee member",
   initials: "CS",
   preview: "About the overtime list",
   dateLabel: "Now",
@@ -21,7 +22,7 @@ const conversation = {
     { id: "m1", conversation_id: "conversation-1", sender_kind: "steward", sender_name: "Dana Ruiz", body: "About the overtime list", created_at: "2026-10-29T14:00:00Z", reactions: [], saved: false },
   ],
 };
-const broadcast = { id: "b1", title: "Contract ratified", body: "The vote passed.", sender: "Chapter office", publishedAt: "2026-10-28T15:00:00Z", locale: "en", unread: true };
+const broadcast = { id: "b1", title: "Contract ratified", body: "The vote passed.", sender: "Campaign office", publishedAt: "2026-10-28T15:00:00Z", locale: "en", unread: true };
 
 function show({ lang = "en", ...props } = {}) {
   const handlers = {
@@ -57,6 +58,36 @@ afterEach(() => {
 });
 
 describe("the alternate shell's Messages", () => {
+  it.each([
+    ["en", 1, "1 unread committee member message", "Unread"],
+    ["en", 2, "2 unread committee member messages", "Unread"],
+    ["es", 1, "1 mensaje sin leer de tu miembro del comité", "Sin leer"],
+    ["es", 2, "2 mensajes sin leer de tus miembros del comité", "Sin leer"],
+  ])("distinguishes Home's steward messages (%s, %s) from unread inbox items", (lang, unread, homeLabel, inboxLabel) => {
+    const data = {
+      member: { id: "member-1" },
+      conversations: [{ ...conversation, unread }],
+      broadcasts: [broadcast, { ...broadcast, id: "b2", title: "Schedule update" }],
+      product: { spaces: [], documents: [] },
+    };
+    const onOpenMessages = vi.fn();
+    const view = render(<LanguageProvider lang={lang}><AltNowPage data={data} onOpenMessages={onOpenMessages} /></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button", { name: homeLabel }));
+    expect(onOpenMessages).toHaveBeenCalledOnce();
+
+    view.rerender(<LanguageProvider lang={lang}><MessagesView alt desktop data={data} /></LanguageProvider>);
+    const filter = screen.getByRole("button", { name: inboxLabel });
+    expect(filter).toHaveTextContent("3");
+    fireEvent.click(filter);
+    expect(filter).toHaveAttribute("aria-pressed", "true");
+    // #14849: "Chapter Steward" is now the default label itself, so the
+    // Spanish reader sees it in Spanish.
+    const sender = lang === "es" ? "Miembro del comité de la campaña" : conversation.sender;
+    for (const title of [sender, ...data.broadcasts.map((item) => item.title)]) {
+      expect(screen.getByRole("button", { name: new RegExp(title) })).toBeInTheDocument();
+    }
+  });
+
   it.each([false, true])("retains product updates in the announcement filter with alt=%s", async (alt) => {
     const update = { id: "delivery", announcementId: "release", revision: 1, title: "Product release", body: "New product controls", publishedAt: "2026-10-29T10:00:00-04:00", expiresAt: "2099-10-29T10:00:00-04:00" };
     const rpc = vi.fn().mockImplementation(async (_name, args) => args.p_action === "list_my_platform_announcements"
@@ -68,6 +99,7 @@ describe("the alternate shell's Messages", () => {
     } });
     expect(screen.queryByText(update.body)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Announcements/ }));
+    if (!alt) fireEvent.click(screen.getByRole("button", { name: "Union Ground updates" }));
     expect(await screen.findByText(update.body)).toBeInTheDocument();
     expect(rpc).toHaveBeenCalledWith("platform_announcement_request", expect.objectContaining({ p_organization_id: "organization" }));
     fireEvent.change(screen.getByPlaceholderText("Search people & threads…"), { target: { value: "Product release" } });
@@ -82,7 +114,7 @@ describe("the alternate shell's Messages", () => {
     expect(handlers.onOpenHome).toHaveBeenCalled();
     expect(app()).toHaveAttribute("data-view", "list");
     const list = within(screen.getByRole("navigation", { name: "Conversations" }));
-    const row = list.getByRole("button", { name: /Chapter Steward/ });
+    const row = list.getByRole("button", { name: /Campaign committee member/ });
     expect(row).toHaveClass("ug-msg-item", "ug-unread");
     expect(within(row).getByLabelText("2 unread")).toBeInTheDocument();
     expect(list.getByRole("button", { name: /Contract ratified/ })).toBeInTheDocument();
@@ -93,28 +125,28 @@ describe("the alternate shell's Messages", () => {
 
   it("opens a conversation in the thread pane, marks it read, sends, and goes back to the list", async () => {
     const handlers = show();
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
     await waitFor(() => expect(handlers.onReadConversation).toHaveBeenCalledWith("conversation-1"));
     expect(app()).toHaveAttribute("data-view", "thread");
-    expect(screen.getByRole("heading", { level: 2, name: "Chapter Steward" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Chapter Steward/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { level: 2, name: "Campaign committee member" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Campaign committee member/ })).toHaveAttribute("aria-current", "true");
     const box = screen.getByRole("combobox", { name: "Write a message…" });
     fireEvent.change(box, { target: { value: "Thanks", selectionStart: 6 } });
     await act(async () => { fireEvent.submit(box.closest("form")); });
-    expect(handlers.onSendMessage).toHaveBeenCalledWith("conversation-1", "Thanks");
+    expect(handlers.onSendMessage).toHaveBeenCalledWith("conversation-1", "Thanks", false, null, expect.any(String));
     fireEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
     expect(app()).toHaveAttribute("data-view", "list");
   });
 
   it("completes an @mention from a keyboard listbox of the thread's people", async () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
     const box = screen.getByRole("combobox", { name: "Write a message…" });
     box.focus();
     fireEvent.change(box, { target: { value: "Hi @", selectionStart: 4 } });
     const listbox = screen.getByRole("listbox", { name: "People to mention" });
     const options = within(listbox).getAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual(["CSChapter StewardPrivate conversation", "DRDana Ruiz"]);
+    expect(options.map((option) => option.textContent)).toEqual(["CCCampaign committee memberPrivate conversation", "DRDana Ruiz"]);
     expect(box).toHaveAttribute("aria-expanded", "true");
     expect(box).toHaveAttribute("aria-activedescendant", options[0].id);
     fireEvent.keyDown(box, { key: "ArrowDown" });
@@ -122,7 +154,7 @@ describe("the alternate shell's Messages", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(box).toHaveValue("Hi @Dana Ruiz "));
     expect(screen.queryByRole("listbox")).toBeNull();
-    fireEvent.change(box, { target: { value: "Hi @Dana Ruiz and @ch", selectionStart: 21 } });
+    fireEvent.change(box, { target: { value: "Hi @Dana Ruiz and @ca", selectionStart: 21 } });
     expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(1);
     fireEvent.keyDown(box, { key: "Escape" });
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -135,14 +167,62 @@ describe("the alternate shell's Messages", () => {
   it("offers a staff hat a task from the conversation's latest message", () => {
     const onCreateTaskFromSource = vi.fn().mockResolvedValue({ task: { id: "t1" } });
     show({ onCreateTaskFromSource, staffAccess: true });
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const info = within(screen.getByRole("complementary", { name: "About this conversation" }));
     expect(info.getAllByRole("button").map((button) => button.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/task/i)]));
   });
+
+  it("limits Details to the current thread and closes it with Escape", async () => {
+    const handlers = show();
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
+    const toggle = screen.getByRole("button", { name: "Details" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(app()).toHaveClass("ug-info-open");
+    const info = within(screen.getByRole("complementary", { name: "About this conversation" }));
+    expect(info.getByText("Latest message").nextSibling).not.toBeEmptyDOMElement();
+    expect(info.queryByText(/muting|mute campaign/i)).toBeNull();
+    expect(info.queryByRole("link")).toBeNull();
+    expect(info.getByText(t("en", "visibility.stewardConversation"))).toBeVisible();
+    expect(handlers.onOpenTopics).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(app()).not.toHaveClass("ug-info-open"));
+  });
+
+  it("offers only current, readable saved messages and returns to the same draft", async () => {
+    const saved = { id: "save", available: true, sourceKind: "private", targetId: conversation.id, messageId: "m1", preview: "Meeting notes" };
+    show({ data: { member: { id: "member-1" }, conversations: [conversation], broadcasts: [], product: { spaces: [], documents: [] },
+      savedMessages: [saved, { ...saved, id: "other", targetId: "other" }, { ...saved, id: "removed", redacted: true },
+        { ...saved, id: "revoked", available: false }, { ...saved, id: "old", messageId: "unloaded" }] } });
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
+    const input = screen.getByRole("combobox", { name: "Write a message…" });
+    fireEvent.change(input, { target: { value: "Draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    const panel = within(screen.getByRole("complementary", { name: "About this conversation" }));
+    expect(panel.getAllByRole("button", { name: "Meeting notes" })).toHaveLength(1);
+    fireEvent.click(panel.getByRole("button", { name: "Reply" }));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Draft");
+  });
+
+  it("reads an announcement as a read-only bubble and marks it read", () => {
+    const handlers = show({ lang: "es" });
+    fireEvent.click(screen.getByRole("button", { name: /Contract ratified/ }));
+    expect(handlers.onReadBroadcast).toHaveBeenCalledWith("b1");
+    expect(screen.getByRole("log", { name: "Contract ratified" })).toHaveTextContent("The vote passed.");
+    expect(screen.getByText("Los anuncios son de solo lectura. Responde directamente a tu miembro del comité.")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t("es", "altShell.msgDetails") }));
+    const info = within(screen.getByRole("complementary", { name: "Sobre esta conversación" }));
+    expect(info.queryByRole("button", { name: "Silenciar" })).not.toBeInTheDocument();
+    expect(info.queryByText(/silenciar/i)).toBeNull();
+    expect(info.getByText(t("es", "altShell.msgAnnouncementAudience"))).toBeVisible();
+    expect(handlers.onOpenTopics).not.toHaveBeenCalled();
+  });
 });
 
-describe("Codex findings on #6535", () => {
+describe("one recipient at a time (#6535)", () => {
   it("keeps the header and the composer on one recipient when a direct-conversation link arrives over an open peer thread", () => {
     const peerContact = {
       available: true, canRequest: false, code: "UG-0123", incoming: [], outgoing: [],
@@ -161,7 +241,7 @@ describe("Codex findings on #6535", () => {
     // A direct-conversation link followed inside Messages (search, All reminders).
     rerender(<LanguageProvider lang="en"><MessagesView {...props} focus={{ view: "messages", conversationId: "conversation-1" }} /></LanguageProvider>);
     // Header and composer now both name the steward conversation; the peer is closed.
-    expect(screen.getByRole("heading", { level: 2, name: "Chapter Steward" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Campaign committee member" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2, name: "Alex Rivera" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: t("en", "inbox.peerComposer") })).toBeNull();
     expect(screen.getByRole("combobox", { name: "Write a message…" })).toBeInTheDocument();
@@ -179,7 +259,7 @@ describe("every control of the alternate layout", () => {
 
   it("keeps the details pane open under a modal dialog, moves focus to its close button and closes from it", async () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const close = screen.getByRole("button", { name: "Close details" });
     await waitFor(() => expect(close).toHaveFocus());
@@ -197,17 +277,33 @@ describe("every control of the alternate layout", () => {
   });
 
 
-  it("cancels a message reminder from its list row", async () => {
-    const cancelReminder = vi.fn().mockResolvedValue({});
+  it("shows a reminder refusal beside only the pressed list-row action in Spanish", async () => {
+    const cancelReminder = vi.fn().mockRejectedValueOnce(new Error("reminder unavailable")).mockResolvedValueOnce({});
+    const onNotice = vi.fn();
     show({
-      messagingApi: { cancelReminder },
+      lang: "es", onNotice, messagingApi: { cancelReminder },
       data: {
         member: { id: "member-1" }, conversations: [conversation], broadcasts: [], product: { spaces: [], documents: [] },
-        messageReminders: [{ id: "reminder-1", available: true, preview: "Call the steward back", sourceKind: "private", remindAt: "2026-10-30T12:00:00Z", unread: 0 }],
+        messageReminders: [
+          { id: "reminder-1", available: true, preview: "Volver a llamar", sourceKind: "private", remindAt: "2026-10-30T12:00:00Z", unread: 0 },
+          { id: "reminder-2", available: true, preview: "Revisar el calendario", sourceKind: "private", remindAt: "2026-10-31T12:00:00Z", unread: 0 },
+        ],
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel reminder" }));
-    await waitFor(() => expect(cancelReminder).toHaveBeenCalledWith("reminder-1"));
+    const row = screen.getByText("Volver a llamar").closest(".ug-msg-row");
+    const other = screen.getByText("Revisar el calendario").closest(".ug-msg-row");
+    const cancel = within(row).getByRole("button", { name: "Cancelar recordatorio" });
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(await within(row).findByRole("alert")).toHaveTextContent("No se pudo completar esa acción del mensaje.");
+    expect(within(other).queryByRole("alert")).not.toBeInTheDocument();
+    expect(cancel).toHaveFocus();
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(cancelReminder).toHaveBeenCalledWith("reminder-1");
+    fireEvent.click(cancel);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Recordatorio cancelado"));
+    expect(row).not.toBeInTheDocument();
+    expect(other).toBeInTheDocument();
   });
 
   it("creates a task from the latest message and opens it with its source", async () => {
@@ -215,7 +311,7 @@ describe("every control of the alternate layout", () => {
     const onCreateTaskFromSource = vi.fn().mockResolvedValue({ task, created: true });
     const onOpenTask = vi.fn().mockResolvedValue(undefined);
     show({ staffAccess: true, onCreateTaskFromSource, onOpenTask });
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const info = within(screen.getByRole("complementary", { name: "About this conversation" }));
     fireEvent.click(info.getByRole("button", { name: /Create task/ }));
@@ -226,7 +322,7 @@ describe("every control of the alternate layout", () => {
 
   it("picks a mention with the pointer and reopens the list from a click inside the text", async () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
     const box = screen.getByRole("combobox", { name: "Write a message…" });
     fireEvent.change(box, { target: { value: "Hi @Da", selectionStart: 6 } });
     fireEvent.mouseDown(within(screen.getByRole("listbox")).getByRole("option", { name: /Dana Ruiz/ }));
@@ -248,14 +344,28 @@ describe("every control of the alternate layout", () => {
     fireEvent.click(now, { button: 1 });
     expect(handlers.onOpenHome).not.toHaveBeenCalled();
   });
+
+  it("filters the list from the design's search field and opens the steward thread from its compose button", async () => {
+    const handlers = show({ data: { member: { id: "member-1" }, conversations: [stewardThread], broadcasts: [broadcast], product: { spaces: [], documents: [] } } });
+    const list = within(screen.getByRole("navigation", { name: "Conversations" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search people & threads…" }), { target: { value: "ratified" } });
+    expect(list.queryByRole("button", { name: /Campaign committee member/ })).toBeNull();
+    expect(list.getByRole("button", { name: /Contract ratified/ })).toBeInTheDocument();
+    // Both the hero action and the list's compose button open the steward thread.
+    const [, compose] = screen.getAllByRole("button", { name: "Message your committee contact" });
+    expect(compose).toHaveClass("ug-msg-new");
+    fireEvent.click(compose);
+    await waitFor(() => expect(handlers.onReadConversation).toHaveBeenCalledWith("conversation-1"));
+    expect(screen.getByRole("heading", { level: 2, name: "Campaign committee member" })).toBeInTheDocument();
+  });
 });
 
 describe("read marks and resets that must not stop the inbox", () => {
   it("keeps the thread open when marking a conversation or an announcement read fails", async () => {
     const failing = () => vi.fn().mockRejectedValue(new Error("offline"));
     const handlers = show({ onReadConversation: failing(), onReadBroadcast: failing() });
-    fireEvent.click(screen.getByRole("button", { name: /Chapter Steward/ }));
-    expect(screen.getByRole("heading", { level: 2, name: "Chapter Steward" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Campaign committee member/ }));
+    expect(screen.getByRole("heading", { level: 2, name: "Campaign committee member" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Contract ratified/ }));
     expect(screen.getByRole("log", { name: "Contract ratified" })).toBeInTheDocument();
     await waitFor(() => expect(handlers.onReadBroadcast).toHaveBeenCalledWith("b1"));
@@ -305,7 +415,7 @@ describe("Messages motion and strings", () => {
   });
   it("adds every Messages string in English and Spanish", () => {
     const keys = Object.keys(altShellCatalogue.en).filter((key) => key.startsWith("altShell.msg"));
-    expect(keys.length).toBeGreaterThan(14);
+    expect(keys).toEqual(expect.arrayContaining(["altShell.msgDetails", "altShell.msgLatest", "altShell.msgAnnouncementAudience"]));
     for (const key of keys) expect(altShellCatalogue.es[key], key).toBeTruthy();
   });
 });

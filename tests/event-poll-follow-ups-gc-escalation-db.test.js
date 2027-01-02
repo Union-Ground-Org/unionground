@@ -11,7 +11,9 @@
 // on the existing event-notices and casework-alert-escalation ticks. The live
 // half runs both real cron targets with no JWT, as pg_cron does, on a
 // disposable database inside one rolled-back transaction.
+import setbacks from "./fixtures/setback-notices.json";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
+import { storedNoticeWords } from "./helpers/stored-notice-words.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -85,8 +87,11 @@ live("event and poll follow-ups and coordinator escalation flags on a disposable
     [ID.org, key, JSON.stringify(value)],
   );
   // Only this migration's copy: fixture setup produces unrelated account notices.
-  const OWN_TITLES = ["Poll results are ready", "Low turnout on a poll", "A case deadline is overdue", "A case deadline is close"];
+  const OWN_TITLES = ["An issue deadline is overdue", "An issue deadline is close"];
   const notices = async (userId, kind) => (await q("select title from public.member_notifications where user_id=$1 and kind=$2 and title = any($3::text[]) order by title", [userId, kind, OWN_TITLES])).rows.map((row) => row.title);
+  const pollNotice = async (userId, copyKey) => (await q(
+    "select title, body, kind from public.member_notifications where user_id=$1 and copy_key=$2", [userId, copyKey],
+  )).rows;
   const flags = async () => (await q("select deadline_id, reason, notified_reason from private.casework_escalation_flags where case_id=$1 order by reason, deadline_id", [ID.caseId])).rows;
 
   beforeAll(async () => {
@@ -120,6 +125,7 @@ live("event and poll follow-ups and coordinator escalation flags on a disposable
     await q("insert into public.member_events(id,title,starts_at,location,summary,check_in_code,order_index,chapter_id) values ($1,'Contract town hall',now()+interval '5 days','Union hall','Bring questions','SG-TOWN1',92621,$2)", [ID.event, ID.chapter]);
     await q("insert into public.member_events(id,title,starts_at,location,summary,check_in_code,order_index,chapter_id,created_at) values ($1,'Old picnic',now()+interval '6 days','Park','Old','SG-PICNIC',92622,$2,(select installed_at from private.automation_follow_up_state) - interval '1 hour')", [ID.oldEvent, ID.chapter]);
     // A live poll with two voters, then closed.
+    await q("update public.member_profiles set language='es' where id=any($1::uuid[])", [[ID.steward, ID.voterB]]);
     await q("insert into public.organization_live_polls(id,organization_id,chapter_id,title,state,eligibility,results_visibility,created_by,opens_at) values ($1,$2,$3,'Strike vote','open','chapter','after_close',$4,now()-interval '1 hour')", [ID.poll, ID.org, ID.chapter, ID.steward]);
     await q("insert into public.organization_live_poll_options(id,organization_id,poll_id,label,sort_index) values ($1,$2,$3,'Yes',0)", [ID.option, ID.org, ID.poll]);
     for (const voter of [ID.voterA, ID.voterB]) await q("insert into public.organization_live_poll_votes(organization_id,poll_id,option_id,voter_user_id) values ($1,$2,$3,$4)", [ID.org, ID.poll, ID.option, voter]);
@@ -207,17 +213,37 @@ live("event and poll follow-ups and coordinator escalation flags on a disposable
     await q("rollback to savepoint drafts_off");
   });
 
-  it("tells voters the results are ready and warns the creator of low turnout, once", async () => {
+  it("tells voters the results and warns the creator of low turnout once, in each recipient's language", async () => {
     // The event sweep above already processed the closed poll.
-    expect(await notices(ID.voterA, "votes")).toEqual(["Poll results are ready"]);
-    expect(await notices(ID.voterB, "votes")).toEqual(["Poll results are ready"]);
-    expect(await notices(ID.steward, "general")).toEqual(["Low turnout on a poll"]);
-    expect(await notices(ID.member, "votes")).toEqual([]);
+    expect(await pollNotice(ID.voterA, "poll.results")).toEqual([{
+      title: "Poll results are ready", body: "A poll you voted in has closed. Open the app to see the results.", kind: "votes",
+    }]);
+    expect(await pollNotice(ID.voterB, "poll.results")).toEqual([{
+      title: "Ya están disponibles los resultados de la encuesta",
+      body: "Una encuesta en la que participaste cerró. Abre la app para ver los resultados.", kind: "votes",
+    }]);
+    expect(await pollNotice(ID.steward, "poll.low_participation")).toEqual([{
+      title: "Poca participación en una encuesta",
+      body: "Tu encuesta cerró con poca participación. Pide al personal de la campaña que revise contigo la participación y te ayude a llegar a más personas la próxima vez.", kind: "general",
+    }]);
+    expect(await pollNotice(ID.member, "poll.results")).toEqual([]);
     const rows = (await q("select kind, state, recipients from private.engagement_follow_ups where source_id=$1 order by kind", [ID.poll])).rows;
     expect(rows).toEqual([
       { kind: "poll_low_participation_alert", state: "sent", recipients: 1 },
       { kind: "poll_results_notice", state: "sent", recipients: 2 },
     ]);
+  });
+
+  it.each(["en", "es"])("delivers all six setback notices in %s through the existing sender", async (lang) => {
+    await q("savepoint setback_delivery");
+    await q("update public.member_profiles set language=$2 where id=$1", [ID.member, lang]);
+    for (const notice of setbacks) {
+      const { title, body: template } = storedNoticeWords({ key: notice.key, lang, title: notice[lang][0], body: notice[lang][1] });
+      const body = template.replace("{name}", "Rui").replace("{chapter}", "Árbol");
+      await q("select private.notify_member($1,$2,$3,$4)", [ID.member, notice.key, { name: "Rui", chapter: "Árbol" }, notice.kind]);
+      expect(await pollNotice(ID.member, notice.key)).toEqual([{ title, body, kind: notice.kind }]);
+    }
+    await q("rollback to savepoint setback_delivery");
   });
 
   it("respects the threshold, staff-only results and both poll switches", async () => {
@@ -227,8 +253,9 @@ live("event and poll follow-ups and coordinator escalation flags on a disposable
     await setSetting("limits.automation.poll_low_participation_threshold", 2);
     await q("update public.organization_live_polls set results_visibility='staff_only' where id=$1", [ID.poll]);
     await cron("select private.event_notice_sweep()");
-    expect(await notices(ID.voterA, "votes")).toEqual([]);
-    expect(await notices(ID.steward, "general")).toEqual([]);
+    expect(await pollNotice(ID.voterA, "poll.results")).toEqual([]);
+    expect(await pollNotice(ID.voterB, "poll.results")).toEqual([]);
+    expect(await pollNotice(ID.steward, "poll.low_participation")).toEqual([]);
     expect((await q("select kind, state from private.engagement_follow_ups where source_id=$1 order by kind", [ID.poll])).rows)
       .toEqual([{ kind: "poll_low_participation_alert", state: "skipped" }, { kind: "poll_results_notice", state: "skipped" }]);
     await q("rollback to savepoint polls");
@@ -241,7 +268,7 @@ live("event and poll follow-ups and coordinator escalation flags on a disposable
       { deadline_id: D.hearing, reason: "critical_deadline", notified_reason: "critical_deadline" },
       { deadline_id: D.overdue, reason: "overdue", notified_reason: "overdue" },
     ]);
-    expect(await notices(ID.coordinator, "deadlines")).toEqual(["A case deadline is close", "A case deadline is overdue"]);
+    expect(await notices(ID.coordinator, "deadlines")).toEqual(["An issue deadline is close", "An issue deadline is overdue"]);
     expect(await notices(ID.member, "deadlines")).toEqual([]);
   });
 
@@ -256,7 +283,7 @@ live("event and poll follow-ups and coordinator escalation flags on a disposable
       { deadline_id: D.hearing, reason: "overdue", notified_reason: "overdue" },
     ]);
     expect(await notices(ID.coordinator, "deadlines")).toEqual([
-      "A case deadline is close", "A case deadline is close", "A case deadline is overdue", "A case deadline is overdue",
+      "An issue deadline is close", "An issue deadline is close", "An issue deadline is overdue", "An issue deadline is overdue",
     ]);
     await q("rollback to savepoint escalate");
   });

@@ -7,9 +7,14 @@
 // web's own transport) for the sealed FMLA forms, sign_member_form and
 // submit_form. No rule is relaxed for the phone; every call carries the
 // member's own session. The co-signed alliance grievance and attachments stay on
-// the website until the second part of .
-import { sensitiveContentRpc as webSensitiveContentRpc } from '../../../../src/lib/sensitiveContentApi.js';
+// the website until the second part of #8699.
+import { recordFormOpening } from '../../../../src/lib/memberFileOpening.js';
+import { SEALED_DRAFT_CONFLICT, sensitiveContentRpc as webSensitiveContentRpc } from '../../../../src/lib/sensitiveContentApi.js';
 import { signatureIsSendable, type SignatureStrokes } from '../lib/signatureStrokes';
+import { formTemplateScopeField, readWithTemplateScope, registryTemplateScope, templateMatchesForm } from '../lib/formTemplateScope';
+import { tellDemoPractice } from '../lib/demoPracticeAnswer';
+import { textInLanguage } from '../../../../src/lib/bilingualContent.js';
+import { DEFAULT_LANGUAGE } from '../../../../src/lib/languages.js';
 import type { Session } from '@supabase/supabase-js';
 
 import { createCapturedSessionRpcClient, getSupabaseClient } from './supabase';
@@ -31,7 +36,8 @@ export const FORM_FIELD_TYPES: readonly FormFieldType[] = ['text', 'textarea', '
 export type FormFieldOption = { value: string; label: string };
 export type FormField = { key: string; type: FormFieldType; label: string; required: boolean; maxLength: number | null; options: FormFieldOption[] };
 export type FormStep = { title: string; fields: FormField[] };
-export type FormTemplate = { key: string; version: number; label: string; blurb: string; steps: FormStep[]; active: boolean; startable: boolean; ownedByOrganization: boolean };
+// scope: the registry row's template scope (#9300), when the row says it.
+export type FormTemplate = { key: string; version: number; scope?: string; label: string; blurb: string; steps: FormStep[]; active: boolean; startable: boolean; ownedByOrganization: boolean };
 
 export type FormAnswerValue = string | boolean | string[];
 export type FormAnswers = Record<string, FormAnswerValue>;
@@ -44,6 +50,8 @@ export type MemberForm = {
   id: string;
   templateKey: string;
   templateVersion: number;
+  // The template's scope (#9300), once the server sends it with the form.
+  templateScope?: string;
   status: string;
   answers: FormAnswers;
   step: number;
@@ -53,10 +61,12 @@ export type MemberForm = {
   // A filer signature for the form's current content (filer_signature_digest);
   // a later change to the answers clears it on the server.
   signatureCurrent: boolean;
+  // When that signature was saved; absent without one for the current content.
+  signedAt?: string;
   // Sealed templates only: the row carries the sealed marker (its answers are
   // opened through the sensitive-content API), or it still holds plaintext
   // answers from before the backfill and is never opened or edited (web
-  // hydrateSealedFormAnswers,  r1g4).
+  // hydrateSealedFormAnswers).
   sealedMarker: boolean;
   sealedPlaintext: boolean;
   // The unit a form was made for, once it is bound: its saves keep that
@@ -68,7 +78,9 @@ export type MemberForm = {
   storedAnswers: StoredAnswers;
 };
 
-export const MEMBER_FORM_LIMIT = 100;
+const MEMBER_FORM_PAGE = 100;
+export type MemberFormCursor = Pick<MemberForm, 'id' | 'updatedAt'>;
+export type MemberFormsPage = { forms: MemberForm[]; earlierCursor: MemberFormCursor | null };
 const TEMPLATE_PAGE = 500;
 const FORM_STATUS_LABELS: Record<string, string> = { draft: 'Draft', returned: 'Returned to you', submitted: 'Submitted', in_review: 'In review', approved: 'Approved' };
 
@@ -83,7 +95,7 @@ export function formIsEditable(form: Pick<MemberForm, 'status' | 'templateKey'>)
 type Row = Record<string, unknown>;
 
 // The web transport, typed for TypeScript callers: its last argument pins a
-// request to the session a sealed save began under ( round 3).
+// request to the session a sealed save began under.
 const sensitiveContentRpc = webSensitiveContentRpc as (
   client: unknown, operation: string, args: object, origin: string, accessToken?: string | null,
 ) => Promise<{ data: unknown; error: unknown }>;
@@ -93,16 +105,24 @@ function record(value: unknown): Row | null {
 }
 
 // A label is a plain string or an { en, es } pair (web templateFromDbRow).
-function pick(value: unknown, spanish: boolean): string {
+// The reader's version comes from the shared language list through the
+// website's rule (src/lib/bilingualContent.js); otherwise the English.
+function pick(value: unknown, language: string): string {
   if (typeof value === 'string') return value;
   const pair = record(value);
   if (!pair) return '';
-  const preferred = spanish ? pair.es : pair.en;
-  if (typeof preferred === 'string' && preferred) return preferred;
-  return typeof pair.en === 'string' ? pair.en : '';
+  const english = typeof pair.en === 'string' ? pair.en : '';
+  const preferred: unknown = textInLanguage(language, english, pair);
+  return typeof preferred === 'string' && preferred ? preferred : english;
 }
 
-function fieldFrom(value: unknown, spanish: boolean): FormField | null {
+// A registry column kept per language (label_es beside label_en).
+function rowText(row: Row, field: string, language: string): string | undefined {
+  const own: unknown = textInLanguage(language, undefined, { [language]: row[`${field}_${language}`] });
+  return typeof own === 'string' && own ? own : undefined;
+}
+
+function fieldFrom(value: unknown, language: string): FormField | null {
   const field = record(value);
   if (!field || typeof field.key !== 'string' || !field.key) return null;
   const type = (FORM_FIELD_TYPES as readonly unknown[]).includes(field.type) ? field.type as FormFieldType : null;
@@ -110,36 +130,38 @@ function fieldFrom(value: unknown, spanish: boolean): FormField | null {
   const options = (Array.isArray(field.options) ? field.options as unknown[] : []).flatMap((item): FormFieldOption[] => {
     const option = record(item);
     if (!option || typeof option.value !== 'string') return [];
-    return [{ value: option.value, label: pick(option.label, spanish) || option.value }];
+    return [{ value: option.value, label: pick(option.label, language) || option.value }];
   });
   return {
     key: field.key,
     type,
-    label: pick(field.label, spanish) || field.key,
+    label: pick(field.label, language) || field.key,
     required: field.required === true,
     maxLength: typeof field.maxLength === 'number' && field.maxLength > 0 ? field.maxLength : null,
     options,
   };
 }
 
-export function formTemplateFromRow(row: Row, spanish = false): FormTemplate | null {
+export function formTemplateFromRow(row: Row, language: string = DEFAULT_LANGUAGE): FormTemplate | null {
   if (typeof row.key !== 'string' || typeof row.version !== 'number') return null;
   const schema = record(row.field_schema);
   const steps = (Array.isArray(schema?.steps) ? schema.steps as unknown[] : []).map((value) => {
     const step = record(value);
     return {
-      title: pick(step?.title, spanish),
+      title: pick(step?.title, language),
       fields: (Array.isArray(step?.fields) ? step.fields as unknown[] : []).flatMap((field) => {
-        const parsed = fieldFrom(field, spanish);
+        const parsed = fieldFrom(field, language);
         return parsed ? [parsed] : [];
       }),
     };
   });
+  const scope = registryTemplateScope(row);
   return {
     key: row.key,
     version: row.version,
-    label: (spanish && typeof row.label_es === 'string' && row.label_es) || (typeof row.label_en === 'string' ? row.label_en : row.key),
-    blurb: (spanish && typeof row.blurb_es === 'string' && row.blurb_es) || (typeof row.blurb_en === 'string' ? row.blurb_en : ''),
+    ...(scope ? { scope } : {}),
+    label: rowText(row, 'label', language) || (typeof row.label_en === 'string' ? row.label_en : row.key),
+    blurb: rowText(row, 'blurb', language) || (typeof row.blurb_en === 'string' ? row.blurb_en : ''),
     steps,
     active: row.active !== false,
     startable: row.available_to_start !== false,
@@ -152,7 +174,7 @@ export function formTemplateFromRow(row: Row, spanish = false): FormTemplate | n
 // (web compareTemplateRowPrecedence); then only if that current row is active.
 // Precedence comes first, as in the web's currentFormTemplateRows and in
 // save_form_draft, so an organization that turned its own copy off does not
-// bring the platform seed back (gate stage 118 on).
+// bring the platform seed back.
 export function startableFormTemplates(templates: readonly FormTemplate[]): FormTemplate[] {
   const current = new Map<string, FormTemplate>();
   for (const template of templates) {
@@ -169,7 +191,7 @@ export function startableFormTemplates(templates: readonly FormTemplate[]): Form
 // The template a NEW form starts from. An organization that runs no dues is
 // offered no Dues choice (web formTemplatesForDues). A saved form keeps its
 // pinned template whole, so a Dues answer it already holds is never dropped by
-// a later save (gate stage 118 on).
+// a later save.
 export function formTemplateForNewStart(template: FormTemplate, runsDues: boolean | null): FormTemplate {
   if (runsDues !== false) return template;
   return {
@@ -181,15 +203,17 @@ export function formTemplateForNewStart(template: FormTemplate, runsDues: boolea
   };
 }
 
-// The template version a saved form is pinned to.
-export function templateForForm(templates: readonly FormTemplate[], form: Pick<MemberForm, 'templateKey' | 'templateVersion'>): FormTemplate | null {
-  const pinned = templates.filter((template) => template.key === form.templateKey && template.version === form.templateVersion);
+// The template version a saved form is pinned to: the exact scope too when the
+// form names it (#9300), so another organization's template that shares the key
+// and version never stands in for it.
+export function templateForForm(templates: readonly FormTemplate[], form: Pick<MemberForm, 'templateKey' | 'templateVersion' | 'templateScope'>): FormTemplate | null {
+  const pinned = templates.filter((template) => templateMatchesForm(template, form));
   return pinned.find((template) => template.ownedByOrganization) ?? pinned[0] ?? null;
 }
 
 // Required fields still unanswered, by label. An explicit No on a required
-// checkbox is an answer, as the web's formProgress and submit_form count it
-// (gate stage 136 on, r1s2); only an absent answer is missing.
+// checkbox is an answer, as the web's formProgress and submit_form count it;
+// only an absent answer is missing.
 export function missingRequiredFields(template: FormTemplate, answers: FormAnswers): string[] {
   return template.steps.flatMap((step) => step.fields).filter((field) => {
     if (!field.required) return false;
@@ -202,8 +226,7 @@ export function missingRequiredFields(template: FormTemplate, answers: FormAnswe
 
 // Answers the member typed that the save leaves out because they do not parse
 // (a date not written year-month-day, a number that is not one), by label, so
-// the review can name them before anything is signed (gate stage 136 on,
-// r1s4, r2s3).
+// the review can name them before anything is signed.
 export function unsavedAnswerFields(template: FormTemplate, answers: FormAnswers): string[] {
   const clean = cleanFormAnswers(template, answers);
   return template.steps.flatMap((step) => step.fields).filter((field) => {
@@ -261,10 +284,10 @@ function client() {
 // Every registry version the member may read, so a draft pinned to an older
 // version still renders. Read whole, in (sort, key, version) order, a page at a
 // time until a short page, as the web's fetchAllFormTemplates does: one page
-// could leave out a current version (gate stage 118 on). A failed page,
+// could leave out a current version. A failed page,
 // or a walk that does not end, fails the read rather than show a partial list.
 const TEMPLATE_PAGE_LIMIT = 40;
-export async function loadFormTemplates(spanish = false): Promise<FormTemplate[]> {
+export async function loadFormTemplates(language: string = DEFAULT_LANGUAGE): Promise<FormTemplate[]> {
   const rows: Row[] = [];
   for (let page = 0; page < TEMPLATE_PAGE_LIMIT; page += 1) {
     const from = page * TEMPLATE_PAGE;
@@ -277,7 +300,7 @@ export async function loadFormTemplates(spanish = false): Promise<FormTemplate[]
     rows.push(...pageRows);
     if (pageRows.length < TEMPLATE_PAGE) {
       return rows.flatMap((row) => {
-        const template = formTemplateFromRow(row, spanish);
+        const template = formTemplateFromRow(row, language);
         return template ? [template] : [];
       });
     }
@@ -288,31 +311,100 @@ export async function loadFormTemplates(spanish = false): Promise<FormTemplate[]
 const FORM_COLUMNS = 'id,template_key,template_version,status,answers,step,review_note,updated_at,filer_signed_at,filer_signature_digest';
 
 // The unit stamp is read too; a server that predates the per-unit settings
-// migration has no such column, and the list then reads without it .
+// migration has no such column, and the list then reads without it (#7667).
+// So is the template scope (#9300), which today's server does not have yet.
 async function selectMyForms(query: (columns: string) => PromiseLike<{ data: unknown; error: unknown }>): Promise<{ data: unknown; error: unknown }> {
-  const result = await query(`${FORM_COLUMNS},settings_scope`);
+  const result = await readWithTemplateScope(`${FORM_COLUMNS},settings_scope`, query);
   const code = record(result.error)?.code;
   return code === '42703' || code === 'PGRST204' ? query(FORM_COLUMNS) : result;
 }
 
-// The member's own forms only: co-signed forms that belong to someone else
-// stay on the website.
-export async function loadMyForms(userID: string): Promise<MemberForm[]> {
-  if (!userID) return [];
-  const result = await selectMyForms((columns) => client().from('member_forms')
-    .select(columns)
-    .eq('user_id', userID)
-    .order('updated_at', { ascending: false })
-    .limit(MEMBER_FORM_LIMIT));
+// Match the web's newest-first order, including when forms share an update
+// time. Read one extra row to tell an exact final page from a partial history.
+export async function loadMyForms(userID: string, before?: MemberFormCursor): Promise<MemberFormsPage> {
+  if (!userID) return { forms: [], earlierCursor: null };
+  const { session, fence } = await pinMemberSession(userID);
+  const supabase = createCapturedSessionRpcClient(session.session);
+  const result = await selectMyForms((columns) => {
+    // #12411: a draft its author discarded is archived; it is not one of their forms.
+    let query = supabase.from('member_forms').select(columns).eq('user_id', userID).neq('status', 'archived');
+    if (before) {
+      const at = JSON.stringify(before.updatedAt);
+      const id = JSON.stringify(before.id);
+      query = query.or(`updated_at.lt.${at},and(updated_at.eq.${at},id.lt.${id})`);
+    }
+    return query.order('updated_at', { ascending: false }).order('id', { ascending: false }).limit(MEMBER_FORM_PAGE + 1);
+  });
+  await fence();
   if (result.error) throw result.error;
-  return (Array.isArray(result.data) ? result.data as Row[] : []).map(memberFormFrom);
+  if (!Array.isArray(result.data)) throw new FormActionError('unavailable');
+  const forms = (result.data as Row[]).slice(0, MEMBER_FORM_PAGE).map(memberFormFrom);
+  const tail = forms.at(-1);
+  return {
+    forms,
+    earlierCursor: result.data.length > MEMBER_FORM_PAGE && tail ? { id: tail.id, updatedAt: tail.updatedAt } : null,
+  };
+}
+
+// #14123: a form named in a conversation, opened read-only by whoever may read
+// it (its author, an accepted co-signer, a steward reviewing it, a person a
+// draft was shared with). Nothing here grants access: the row is read under
+// the reader's own row-level security, the template is the form's own
+// version, and a sealed form's answers come through get_sealed_forms under the
+// reader's pinned session, as the author's own open does. A sealed form whose
+// answers cannot be opened shows that, never empty answers.
+export type SharedFormReading = { form: MemberForm; template: FormTemplate; answers: FormAnswers | null };
+
+export async function loadSharedFormForReading(formID: string, readerID: string, language: string = DEFAULT_LANGUAGE, own = false): Promise<SharedFormReading> {
+  if (!formID || !readerID) throw new FormActionError('unavailable');
+  const { session, fence } = await pinMemberSession(readerID);
+  const supabase = createCapturedSessionRpcClient(session.session);
+  // #15959: the member's access history gets its entry before the form is read.
+  if (!own) await recordFormOpening(supabase, formID, readerID);
+  const result = await selectMyForms((columns) => supabase.from('member_forms').select(columns).eq('id', formID).limit(1));
+  await fence();
+  if (result.error) throw result.error;
+  const [row] = Array.isArray(result.data) ? result.data as Row[] : [];
+  if (!row) throw new FormActionError('unavailable');
+  const form = memberFormFrom(row);
+  const template = templateForForm(await loadFormTemplates(language), form);
+  await fence();
+  if (!template) throw new FormActionError('unavailable');
+  let answers: FormAnswers | null;
+  try {
+    answers = (await openFormAnswers(form, readerID)).answers;
+  } catch {
+    answers = null;
+  }
+  return { form, template, answers };
+}
+
+// #15990: when the form that was sent was signed, or null. A draft or a returned
+// form can still change, and its editor says itself whether it is signed.
+export function sentFormSignedAt(form: MemberForm): string | null {
+  return ['submitted', 'in_review', 'approved'].includes(form.status) ? form.signedAt ?? null : null;
+}
+
+// The name the member typed as this form's signature on the website; null for a
+// drawn one. The form's row does not carry it, so the filing status is asked.
+// undefined: the server answered without naming the signature, which is never
+// read as "drawn". No answer at all is an error.
+export async function loadTypedSignatureName(formID: string, ownerID: string): Promise<string | null | undefined> {
+  const { session, fence } = await pinMemberSession(ownerID);
+  const result: { data: unknown; error: unknown } = await createCapturedSessionRpcClient(session.session).rpc('get_form_filing_status', { p_form_id: formID });
+  await fence();
+  const status = result.error ? null : record(result.data);
+  if (status?.formId !== formID) throw new FormActionError('unavailable');
+  if (status.filerSigned !== true) return undefined;
+  if (status.filerSignatureKind === 'drawn') return null;
+  return status.filerSignatureKind === 'typed' && typeof status.filerTypedName === 'string' && status.filerTypedName ? status.filerTypedName : undefined;
 }
 
 // The member's open draft of a template, wherever it falls in their history.
 // save_form_draft writes into the member's newest draft or returned form of
 // the template, replacing its answers, so a new form on the phone starts from
 // that draft rather than from an empty one when the recent list does not show
-// it (gate stage 118 on).
+// it.
 export async function loadMyOpenFormDraft(userID: string, templateKey: string): Promise<MemberForm | null> {
   if (!userID || !templateKey) return null;
   const result = await selectMyForms((columns) => client().from('member_forms')
@@ -334,18 +426,22 @@ function memberFormFrom(row: Row): MemberForm {
   // answers.sealed is the envelope marker only on a sealed template; an
   // ordinary template may have a plain field named "sealed" .
   const sealedMarker = sealed && stored.sealed === true;
+  const signed = typeof row.filer_signed_at === 'string' && row.filer_signed_at !== '';
+  const signatureCurrent = typeof row.filer_signature_digest === 'string' && row.filer_signature_digest !== '';
   return {
     id: String(row.id),
     templateKey,
     templateVersion: typeof row.template_version === 'number' ? row.template_version : 1,
+    ...formTemplateScopeField(row),
     status: String(row.status ?? 'draft'),
     // A sealed form's answers are opened only through openFormAnswers.
     answers: sealed ? {} : answersFrom(row.answers),
     step: typeof row.step === 'number' ? row.step : 0,
     reviewNote: typeof row.review_note === 'string' ? row.review_note : '',
     updatedAt: String(row.updated_at ?? ''),
-    signed: typeof row.filer_signed_at === 'string' && row.filer_signed_at !== '',
-    signatureCurrent: typeof row.filer_signature_digest === 'string' && row.filer_signature_digest !== '',
+    signed,
+    signatureCurrent,
+    ...(signed && signatureCurrent ? { signedAt: String(row.filer_signed_at) } : {}),
     sealedMarker,
     sealedPlaintext: sealed && !sealedMarker && Object.keys(stored).some((key) => key !== 'seedSequence'),
     storedAnswers: sealed ? {} : stored,
@@ -359,31 +455,36 @@ function boundUnitFrom(value: unknown): { boundUnit?: { unitId: string | null } 
   return { boundUnit: { unitId: typeof scope.unitId === 'string' && scope.unitId ? scope.unitId : null } };
 }
 
+type DraftSaveOutcome = 'sent' | 'conflict-refused' | 'read-back-changed';
+
 export class FormActionError extends Error {
   // A fixed reason the screen words in the member's language; never a server
   // message, a form id or an answer.
   // 'closed': the form this editor writes was submitted or replaced, so
-  // nothing was saved into another one (gate stage 138 on, r3s1).
+  // nothing was saved into another one.
   // 'attachments-changed': the form's attachments are not the ones the member
-  // was shown, so nothing was signed or submitted (gate stage 139 on,
-  // r5s2 and r6s1).
+  // was shown, so nothing was signed or submitted.
   // 'form-changed': the form no longer holds what the member reviewed, so the
-  // server signed nothing .
+  // server signed nothing (#8702).
+  // 'union-left': the member is not in the form's union any more, so the
+  // server filed nothing, because nobody there could read it (#15944).
   // 'unit-required': the member belongs to several units and has not chosen
-  // the one this form is for .
-  readonly reason: 'unavailable' | 'session-changed' | 'signature-required' | 'attachments-pending' | 'attachments-changed' | 'form-changed' | 'closed' | 'unit-required' | 'failed';
+  // the one this form is for (#7667).
+  readonly reason: 'unavailable' | 'session-changed' | 'signature-required' | 'attachments-pending' | 'attachments-changed' | 'form-changed' | 'closed' | 'union-left' | 'unit-required' | 'failed';
   // The answers a save sent when its outcome is unknown: they may be
-  // stored, under a version the editor never received (r3s3).
+  // stored, under a version the editor never received.
   readonly sent: FormAnswers | null;
   // The version of an earlier unanswered save that this save found stored:
-  // the editor's baseline from now on, even though this save failed (gate
-  // stage 139 on, r6s2).
+  // the editor's baseline from now on, even though this save failed.
   readonly baseline: string | null;
-  constructor(reason: FormActionError['reason'], sent: FormAnswers | null = null, baseline: string | null = null) {
+  // What the editor knows about the draft write if a later session check fails.
+  readonly draftSaveOutcome: DraftSaveOutcome | undefined;
+  constructor(reason: FormActionError['reason'], sent: FormAnswers | null = null, baseline: string | null = null, draftSaveOutcome?: DraftSaveOutcome) {
     super(reason);
     this.reason = reason;
     this.sent = sent;
     this.baseline = baseline;
+    this.draftSaveOutcome = draftSaveOutcome;
   }
 }
 
@@ -410,7 +511,7 @@ function sameAnswers(left: FormAnswers, right: FormAnswers): boolean {
 // Every call that reads or writes a member's form runs under that member's own
 // session, captured before anything else is awaited and pinned for every
 // request after it; between requests the session is read again, and any change
-// of signed-in member stops the call (gate stage 136 on, r1). ownerID is
+// of signed-in member stops the call. ownerID is
 // the member the open editor belongs to, so work begun for one member is never
 // sent with, or into the form of, another.
 type MemberSession = { session: Session; token: string; userID: string };
@@ -420,11 +521,11 @@ async function sessionNow(supabase: ReturnType<typeof client>): Promise<MemberSe
   return session?.access_token && session.user?.id ? { session, token: session.access_token, userID: session.user.id } : null;
 }
 
-async function memberSession(supabase: ReturnType<typeof client>, ownerID: string): Promise<{ pinned: MemberSession; fence: () => Promise<void> }> {
+async function memberSession(supabase: ReturnType<typeof client>, ownerID: string): Promise<{ pinned: MemberSession; fence: (draftSaveOutcome?: DraftSaveOutcome) => Promise<void> }> {
   const pinned = await sessionNow(supabase);
   if (!pinned || !ownerID || pinned.userID !== ownerID) throw new FormActionError('session-changed');
-  const fence = async () => {
-    if ((await sessionNow(supabase))?.userID !== pinned.userID) throw new FormActionError('session-changed');
+  const fence = async (draftSaveOutcome?: DraftSaveOutcome) => {
+    if ((await sessionNow(supabase))?.userID !== pinned.userID) throw new FormActionError('session-changed', null, null, draftSaveOutcome);
   };
   return { pinned, fence };
 }
@@ -485,7 +586,7 @@ async function formStatus(pinned: MemberSession, formID: string): Promise<string
 }
 
 // Whether a form whose submission went unanswered was filed after all, so a
-// retry never files it twice (gate stage 138 on, r3s1).
+// retry never files it twice.
 export async function myFormWasFiled(formID: string, ownerID: string): Promise<boolean> {
   const { pinned, fence } = await memberSession(client(), ownerID);
   const status = await formStatus(pinned, formID);
@@ -510,25 +611,26 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
     if (!formID) {
       const prepared: { data: unknown; error: unknown } = await sensitiveContentRpc(supabase, 'prepare_sealed_form', { templateKey: template.key, ...(lane.unit ?? {}) }, origin, pinned.token);
       await fence();
+      tellDemoPractice(prepared.error, pinned.token, '/rpc/prepare_sealed_form');
       const preparedID = record(prepared.data)?.formId;
       if (prepared.error || typeof preparedID !== 'string' || !preparedID) throw new FormActionError('failed');
       formID = preparedID;
       lane.onFormID?.(formID);
     }
     const sealedID = formID;
-    const storedNow = async (): Promise<OpenedForm | null> => {
+    const storedNow = async (draftSaveOutcome?: DraftSaveOutcome): Promise<OpenedForm | null> => {
       const stored: { data: unknown; error: unknown } = await sensitiveContentRpc(supabase, 'get_sealed_forms', { formIds: [sealedID] }, origin, pinned.token);
-      await fence();
+      await fence(draftSaveOutcome);
       const row = (Array.isArray(stored.data) ? stored.data as unknown[] : []).map(record).find((item) => item?.id === sealedID);
       // A draft prepared but never given answers has no envelope yet, so its
-      // version is null: a read like that succeeded (gate stage 146, r7s1).
+      // version is null: a read like that succeeded.
       if (stored.error || !row || row.contentError || (typeof row.dataVersion !== 'string' && row.dataVersion !== null)) return null;
       return { answers: answersFrom(row.answers), dataVersion: typeof row.dataVersion === 'string' ? row.dataVersion : null };
     };
     // An earlier save whose reply never came may have committed. Its stored
     // answers are recognised before newer ones are sent, so the newer save
-    // names the version that save made rather than the one it replaced
-    // (gate stage 138 on, r3s3). Answers stored by anything else keep
+    // names the version that save made rather than the one it replaced.
+    // Answers stored by anything else keep
     // the editor's baseline, and the server refuses the save.
     let expected = lane.dataVersion;
     let recognized: string | null = null;
@@ -541,7 +643,10 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
     const saved: { data: unknown; error: unknown } = await sensitiveContentRpc(supabase, 'save_sealed_form_draft', {
       templateKey: template.key, answers: clean, step: safeStep, expectedDataVersion: expected, formId: formID, ...(lane.unit ?? {}),
     }, origin, pinned.token);
-    await fence();
+    // Carry the fixed outcome through the fence. Using the reply still requires verified sign-in.
+    const outcome = record(saved.error)?.code === SEALED_DRAFT_CONFLICT ? 'conflict-refused' : 'sent';
+    await fence(outcome);
+    tellDemoPractice(saved.error, pinned.token, '/rpc/save_sealed_form_draft');
     const result = record(saved.data);
     if (!saved.error && result?.formId === formID) return { formID, dataVersion: typeof result.dataVersion === 'string' ? result.dataVersion : null, answers: clean };
     // A failed or lost reply may hide a save that committed, after which every
@@ -549,11 +654,11 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
     // back once: when they are exactly the answers just sent, and the form is
     // still open, their version becomes the baseline; anything else stays a
     // failure that carries the answers sent, so newer answers saved elsewhere
-    // are never written over (gate stage 136 on, r1s3).
-    const stored = await storedNow();
+    // are never written over (#8700).
+    const stored = await storedNow(outcome);
     if (stored && sameAnswers(stored.answers, clean)) {
       const status = await formStatus(pinned, formID);
-      await fence();
+      await fence(outcome);
       if (status === 'draft' || status === 'returned') return { formID, dataVersion: stored.dataVersion, answers: clean };
       if (status !== null) throw new FormActionError('closed');
     }
@@ -565,8 +670,9 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
     // ruling on the  device run).
     if (stored && stored.dataVersion !== expected && !unconfirmed.some((sent) => sameAnswers(stored.answers, sent))) {
       const status = await formStatus(pinned, formID);
-      await fence();
-      throw new FormActionError(status === 'draft' || status === 'returned' ? 'form-changed' : status !== null ? 'closed' : 'failed');
+      const editable = status === 'draft' || status === 'returned';
+      await fence(editable && outcome === 'sent' ? 'read-back-changed' : outcome);
+      throw new FormActionError(editable ? 'form-changed' : status !== null ? 'closed' : 'failed');
     }
     throw new FormActionError('failed', clean, recognized);
   }
@@ -574,11 +680,10 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
   // template, and makes a new draft when there is none. An editor bound to a
   // form names it, and the server checks under its lock that the form is
   // still the member's and editable, writing nothing otherwise: a submitted
-  // or replaced form is never followed into another draft (gate stage 139 on
-  //, r5s1;).
+  // or replaced form is never followed into another draft.
   // It also names the answers it was based on, the ones last known to be
   // stored: a draft another session saved since refuses (PT409
-  // form_saved_elsewhere), writing nothing, as on the website .
+  // form_saved_elsewhere), writing nothing, as on the website.
   const draft = {
     p_template_key: template.key,
     p_answers: clean,
@@ -593,7 +698,7 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
         ...args, p_unit: unit.unitId, p_actor: unit.actorId, p_chapter: unit.chapterId, p_organization: unit.organizationId,
       })
       : await createCapturedSessionRpcClient(pinned.session).rpc('save_form_draft', args);
-    await fence();
+    await fence(refusedAs(sent.error, 'form_saved_elsewhere') ? 'conflict-refused' : 'sent');
     return sent;
   };
   let result = await send(lane.baseAnswers);
@@ -603,10 +708,9 @@ export async function saveMyFormDraft(template: FormTemplate, answers: FormAnswe
   if (refusedAs(result.error, 'form_saved_elsewhere')) {
     // An earlier save of this editor whose reply never came may be what is
     // stored now: those answers are its own, so it saves again on them once.
-    // Anything else was saved by another session (gate stage 138 on,
-    // r3s3, as the sealed path does).
+    // Anything else was saved by another session (as the sealed path does).
     const stored = (lane.unconfirmed ?? []).length ? await storedOrdinaryAnswers(pinned, template.key, lane.formID).catch(() => null) : null; // swallow-ok: unread, the refusal stands as form-changed below
-    await fence();
+    await fence('conflict-refused');
     if (stored && (lane.unconfirmed ?? []).some((sent) => sameAnswers(answersFrom(stored), sent))) result = await send(stored);
     if (refusedAs(result.error, 'form_saved_elsewhere')) throw new FormActionError('form-changed');
   }
@@ -647,8 +751,7 @@ function refusedAs(error: unknown, reason: string): boolean {
 // sealed form through get_sealed_forms, an ordinary one from its row. A
 // signature is read back against them, because sign_member_form signs
 // whatever the row holds when it runs, and a save from another device between
-// the review and the signature would be signed unseen (gate stage 138 on
-//, r3s2; the server fix is).
+// the review and the signature would be signed unseen (the server fix is).
 export async function readStoredFormAnswers(templateKey: string, formID: string, ownerID: string): Promise<OpenedForm> {
   const supabase = client();
   const { pinned, fence } = await memberSession(supabase, ownerID);
@@ -699,7 +802,7 @@ function reviewedContent(templateKey: string, review: SignatureReview) {
 // reviewed: a sealed form's data version, or an ordinary form's exact saved
 // answers, and the attachment ids. Under the form lock the server refuses it,
 // signing nothing, when the form holds anything else (gate stages 138 and 139
-// on, r3s2 and r5s2;).
+// on;).
 export async function signMyForm(templateKey: string, strokes: SignatureStrokes, consent: boolean, ownerID: string, review: SignatureReview): Promise<void> {
   if (!consent || !signatureIsSendable(strokes)) throw new FormActionError('signature-required');
   const { pinned, fence } = await memberSession(client(), ownerID);
@@ -721,15 +824,22 @@ function serverMessage(error: unknown): string {
 // uploading, being removed or being checked. The submission names what the
 // member reviewed, as the signature does; under the form lock the server
 // refuses, filing nothing, when the form holds anything else by now, even a
-// version signed again elsewhere (gate stage 146 on, r8s1;).
-export async function submitMyForm(templateKey: string, ownerID: string, review: SignatureReview): Promise<void> {
+// version signed again elsewhere (#8700; #8705).
+// Answers null, or the moment it was received when nobody is assigned to read
+// it yet. A server that does not say stewardCanRead reads as before (#15944).
+export async function submitMyForm(templateKey: string, ownerID: string, review: SignatureReview): Promise<string | null> {
   const { pinned, fence } = await memberSession(client(), ownerID);
-  const result: { error: unknown } = await createCapturedSessionRpcClient(pinned.session).rpc('submit_form', {
+  const result: { data: unknown; error: unknown } = await createCapturedSessionRpcClient(pinned.session).rpc('submit_form', {
     p_form_id: review.saved.formID, p_expected: reviewedContent(templateKey, review),
   });
   await fence();
-  if (!result.error) return;
+  if (!result.error) {
+    const sent = record(result.data);
+    if (sent?.stewardCanRead !== false) return null;
+    return typeof sent.submittedAt === 'string' ? sent.submittedAt : new Date().toISOString();
+  }
   if (refusedAs(result.error, 'form_changed_since_review')) throw new FormActionError('form-changed');
+  if (record(result.error)?.details === 'form_union_left') throw new FormActionError('union-left');
   const message = serverMessage(result.error);
   if (/current signature/.test(message)) throw new FormActionError('signature-required');
   if (/attachment/.test(message)) throw new FormActionError('attachments-pending');

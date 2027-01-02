@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ARRIVAL, ArrivalCount, ChartArrival, arriveAt, resetChartArrivals } from "../src/components/ChartArrival.jsx";
+import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 
-// Charts arrive once (Union Ground theme decision 4, owner, November 13, 2026):
+// Charts arrive once (Union Ground theme, decision 4):
 // the first time a chart is seen it arrives, then never again on that visit,
 // never on a refresh, never under reduced motion or in print, and anything
 // without a browser that can tell when it is seen gets the finished chart.
@@ -61,6 +62,24 @@ afterEach(() => {
 });
 
 describe("charts arrive once", () => {
+  it("localizes the animated and final count in the current language", () => {
+    vi.useFakeTimers();
+    installBrowser();
+    const renderChart = (lang) => <LanguageProvider lang={lang}><Chart value={36.5} /></LanguageProvider>;
+    const view = render(renderChart("es"));
+    expect(screen.getByText("36,5")).toHaveClass("arrive-count__final");
+    expect(document.querySelector(".arrive-count__run")).toHaveTextContent(/^0,0$/);
+    see();
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(document.querySelector(".arrive-count__run")).toHaveTextContent(/^\d+,\d$/);
+    view.rerender(renderChart("en"));
+    expect(document.querySelector(".arrive-count__run")).toHaveTextContent(/^\d+\.\d$/);
+    act(() => { vi.advanceTimersByTime(ARRIVAL.settleMs); });
+    expect(screen.getByText("36.5")).toBeVisible();
+    view.rerender(renderChart("es"));
+    expect(screen.getByText("36,5")).toBeVisible();
+  });
+
   it("renders the finished chart where the browser cannot tell when it is seen", () => {
     render(<Chart />);
     expect(screen.getByTestId("chart")).not.toHaveAttribute("data-arrival");

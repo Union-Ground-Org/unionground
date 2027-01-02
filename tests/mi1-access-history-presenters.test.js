@@ -54,7 +54,7 @@ describe("access history presenters", () => {
   it("presents empty and success copy and keeps failure details", () => {
     const vacant = presentAccessHistory({ ok: true, events: [], rangeDays: 90 });
     expect(vacant.state).toBe("empty");
-    expect(vacant.message).toMatch(/No staff have viewed or changed your profile or issues/);
+    expect(vacant.message).toMatch(/no record here of staff having viewed or changed your profile or issues/);
 
     const one = presentAccessHistory({
       ok: true,
@@ -119,7 +119,13 @@ describe("access history presenters", () => {
     }
     expect(coordinatorSource).toMatch(/recordCaseEvent/);
     expect(stewardSource).toMatch(/recordAccess/);
-    expect([...recorded].sort()).toEqual(["updated_case", "viewed_case"]);
+    // #14598: updated_case is produced server-side, inside each staff case
+    // write's own transaction; the desks only record case views.
+    expect([...recorded].sort()).toEqual(["viewed_case"]);
+    const caseUpdates = stripComments(readFileSync(resolve(process.cwd(),
+      "supabase/migrations/20261218174000_staff_case_writes_record_updated_case_access.sql"), "utf8"));
+    expect(caseUpdates).toContain("org, subject, caller, hat_role, 'updated_case', 'case', p_case_id::text");
+    expect(caseUpdates).toContain("perform private.record_staff_case_update(new.case_id);");
 
     // REQ-UG-ACCESS-HISTORY-PROFILE-VIEWS-20261001: profile events are
     // produced server-side by the staff profile read and every profile write,
@@ -136,16 +142,11 @@ describe("access history presenters", () => {
     const copies = {
       disclaimer: empty.disclaimer,
       empty: empty.message,
-      enSub: catalogue.en["accessHistory.sub"],
-      esSub: catalogue.es["accessHistory.sub"],
     };
     for (const [name, text] of Object.entries(copies)) expect(text, name).toBeTruthy();
 
     expect(copies.disclaimer).toMatch(/viewed or changed your profile or issues/i);
     expect(copies.empty).toMatch(/viewed or changed your profile or issues/i);
-    expect(copies.enSub).toMatch(/viewed or changed your profile or issues/i);
-    expect(copies.esSub).toMatch(/vio o cambió tu perfil o tus asuntos/i);
-    expect(copies.esSub).toMatch(/\bMira\b/);
     for (const [name, text] of Object.entries(copies)) {
       expect(text, name).toMatch(/staff role|rol de personal/i);
     }
@@ -163,7 +164,7 @@ describe("access history presenters", () => {
     expect(copies.disclaimer).toMatch(/staff role you changed on your own account does appear/i);
     expect(copies.disclaimer, "the disclaimer must not exclude every action of the member's own")
       .not.toMatch(/does not include your own actions/i);
-    expect(copies.disclaimer).toMatch(/within 10 minutes appear once/i);
+    expect(catalogue.en["accessHistory.repeatedViews"]).toMatch(/within 10 minutes appear once/i);
 
     // This edition says the unlogged case in plain words: a staff list that
     // shows only a summary is not recorded unless the record is opened.
@@ -173,9 +174,6 @@ describe("access history presenters", () => {
     const loggedSurfaceEs = /a menos que la persona abra tu registro/i;
     expect(copies.disclaimer).toMatch(listViewEn);
     expect(copies.disclaimer).toMatch(loggedSurfaceEn);
-    // The footer says it once; the intro does not repeat it.
-    expect(copies.enSub).not.toMatch(/staff list|queue/i);
-    expect(copies.esSub).not.toMatch(/lista del personal|cola/i);
     expect(catalogue.es["accessHistory.disclaimer"]).toMatch(listViewEs);
     expect(catalogue.es["accessHistory.disclaimer"]).toMatch(loggedSurfaceEs);
   });
@@ -202,7 +200,7 @@ describe("access history presenters", () => {
     });
     expect(presentRetry("en").message).toBe("Access history could not be reached. Try again.");
     expect(presentAccessHistory({ ok: true, events: [], rangeDays: 30 }).message).toBe(
-      "No staff have viewed or changed your profile or issues, or changed a staff role on your account, in the last 30 days.",
+      "There is no record here of staff having viewed or changed your profile or issues, opened your forms or files, or changed a staff role on your account, in the last 30 days.",
     );
 
     const spanish = presentAccessHistory(oneEvent, "es");
@@ -241,21 +239,21 @@ describe("access history presenters", () => {
       message: "Cargando quién accedió a tus registros.",
       disclaimer: catalogue.es["accessHistory.disclaimer"],
     });
-    expect(presentRetry("es").message).toBe("No se pudo consultar el historial de acceso. Inténtelo de nuevo.");
+    expect(presentRetry("es").message).toBe("No se pudo consultar el historial de acceso. Inténtalo de nuevo.");
     const spanishEmpty = presentAccessHistory({ ok: true, events: [], rangeDays: 90 }, "es");
     expect(spanishEmpty.message).toBe(catalogue.es["accessHistory.emptyRange.90"]);
-    expect(spanishEmpty.message).not.toMatch(/No staff have viewed/);
+    expect(spanishEmpty.message).not.toMatch(/no record here of staff/);
     for (const text of [spanish.disclaimer, spanishEmpty.message]) {
       expect(text).toMatch(/perfil/i);
       expect(text).not.toMatch(/profile/i);
     }
 
     const reasons = {
-      empty_organization: "Seleccione una organización antes de leer el historial de acceso.",
+      empty_organization: "Selecciona una organización antes de leer el historial de acceso.",
       wrong_organization: "Ese historial de acceso pertenece a otra organización.",
       membership_inactive: "Se requiere participación activa en una campaña.",
       unauthorized: "Solo puedes leer tu propio historial de acceso.",
-      catalog_unavailable: "No se pudo consultar el historial de acceso. Inténtelo de nuevo.",
+      catalog_unavailable: "No se pudo consultar el historial de acceso. Inténtalo de nuevo.",
     };
     for (const [reason, message] of Object.entries(reasons)) {
       expect(presentFailureMessage({ reason }, "es")).toBe(message);

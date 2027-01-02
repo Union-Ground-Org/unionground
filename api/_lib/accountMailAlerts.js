@@ -28,6 +28,7 @@ const HEADLINES = Object.freeze({
   reset_send_failed: "A password reset email could not be handed to the mail provider",
   reset_send_unconfirmed: "The answer deadline passed before the mail provider confirmed a password reset email, so whether it was sent is unknown",
   recovery_notice_send_failed: "The email telling a member that one of their recovery codes was used could not be handed to the mail provider",
+  sign_in_link_queue_failed: "Newly linked sign-in methods could not be queued for their security email; links older than two days are never queued",
   provider_bounced: "The mail provider reported a bounced email",
   provider_failed: "The mail provider reported an email it failed to send",
   provider_suppressed: "The mail provider suppressed an email to a previously bounced or complaining address",

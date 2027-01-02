@@ -2,11 +2,15 @@ import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectedAutomationPages } from "../src/features/automation/ConnectedAutomationPages.jsx";
+import { createAutomationApi } from "../src/lib/mi1AutomationWiring.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
 import { AUTOMATION_TRIGGER_METADATA, AUTOMATION_ACTION_METADATA } from "../src/features/automation/capabilities.js";
 import { useWorkspace } from "../src/components/WorkspacePages.jsx";
 import { expectRefusedEveryWay } from "./helpers/blockedPress.js";
 import { expectHeldWriteFocus, expectOneWriteFromOneTick } from "./helpers/busyWriteFocus.js";
+
+// A SpokenMessage that says something now (#17086).
+const SPOKEN = (_text, node) => node.matches('[aria-live="polite"][aria-atomic="true"]:not(:empty)');
 
 vi.mock("../src/components/WorkspacePages.jsx", async (importOriginal) => ({ ...await importOriginal(), useWorkspace: vi.fn() }));
 const organizationId = "50900000-0000-4000-8000-000000000108";
@@ -64,6 +68,45 @@ function setup({ tab = "definitions", lang = "en", enabled = false, control: con
   return { api, workspace, control, onNotice, changeScope(nextSession, nextApi = api) { activeSession = nextSession; activeApi = nextApi; rendered.rerender(tree()); }, ...rendered };
 }
 beforeEach(() => { vi.restoreAllMocks(); window.history.replaceState({}, "", "/"); });
+
+describe.each(["en", "es"])("confirmed automation refusals (%s)", (lang) => {
+  const spanish = lang === "es";
+  const enable = spanish ? "Activar todo" : "Enable all";
+  const confirm = spanish ? "Confirmar" : "Confirm";
+  const cancel = spanish ? "Cancelar" : "Cancel";
+
+  it.each([
+    ["mfa required", "Verify two-step sign-in and try again.", "Verifica el inicio en dos pasos e inténtalo de nuevo."],
+    ["no reply", "The automation change could not be completed.", "No se pudo completar el cambio de automatización."],
+  ])("keeps the typed phrase and explains %s beside Confirm", async (reason, en, es) => {
+    const rpc = reason === "mfa required"
+      ? vi.fn().mockResolvedValue({ error: { code: "42501", message: reason } })
+      : vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const { onNotice } = setup({
+      tab: "settings", lang,
+      overrides: { setEnabled: createAutomationApi({ rpc }).setEnabled },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: enable }));
+    const form = screen.getByRole("heading", { name: enable }).closest("form");
+    const field = within(form).getByRole("textbox");
+    fireEvent.change(field, { target: { value: "ENABLE AUTOMATION" } });
+    fireEvent.click(within(form).getByRole("button", { name: confirm }));
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(spanish ? es : en);
+    expect(field).toHaveValue("ENABLE AUTOMATION");
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("set_organization_automation_enabled", {
+      p_enabled: true, p_confirmation: "ENABLE AUTOMATION",
+    });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(within(form).getByRole("button", { name: cancel }));
+    fireEvent.click(screen.getByRole("button", { name: enable }));
+    const reopened = screen.getByRole("heading", { name: enable }).closest("form");
+    expect(within(reopened).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(reopened).getByRole("textbox")).toHaveValue("");
+  });
+});
 
 describe("connected automation pages", () => {
   describe.each(["en", "es"])("staff form reasons (%s)", (lang) => {
@@ -208,8 +251,8 @@ describe("connected automation pages", () => {
       const coordinator = { ...session, role: "coordinator", selectedHat: "coordinator", organizationRoles: ["coordinator"] };
       const { api, container } = setup({ tab: "discover", lang, member: coordinator, overrides: { load: vi.fn().mockResolvedValue({ state }) } });
       const setupBlock = container.querySelector(".automation-pages__setup");
-      await waitFor(() => expect(within(setupBlock).getByRole("status")).toHaveTextContent(spanish ? esReason : enReason));
-      expect(within(setupBlock).queryByText(/Steward|Coordinator|Advisor|representante|coordinación|asesoría/)).toBeNull();
+      await waitFor(() => expect(within(setupBlock).getByText(SPOKEN)).toHaveTextContent(spanish ? esReason : enReason));
+      expect(within(setupBlock).queryByText(/Steward|Coordinator|Grievance coordinator|Advisor|representante|coordinación|asesoría/)).toBeNull();
       const action = within(setupBlock).queryByRole("link", { name: spanish ? esAction : enAction });
       if (href) expect(action).toHaveAttribute("href", href);
       else expect(action).toBeNull();
@@ -217,8 +260,8 @@ describe("connected automation pages", () => {
       const how = screen.getByRole("region", { name: spanish ? "Cómo funciona" : "How it works" });
       expect(how).not.toHaveTextContent(spanish ? /Puedes redactar/ : /You can draft/);
       const opportunities = screen.getByRole("region", { name: spanish ? "Oportunidades en tu alcance" : "Opportunities in your scope" });
-      await waitFor(() => expect(within(opportunities).getByRole("status")).toHaveTextContent(spanish ? "Resuelve el problema del espacio descrito arriba" : "Resolve the workspace issue described above"));
-      expect(within(opportunities).getByRole("status")).toHaveAccessibleDescription(spanish ? esReason : enReason);
+      await waitFor(() => expect(within(opportunities).getByText(SPOKEN)).toHaveTextContent(spanish ? "Resuelve el problema del espacio descrito arriba" : "Resolve the workspace issue described above"));
+      expect(within(opportunities).getByText(SPOKEN)).toHaveAccessibleDescription(spanish ? esReason : enReason);
       expect(screen.getAllByText(spanish ? esReason : enReason)).toHaveLength(1);
       expect(api.getOpportunities).not.toHaveBeenCalled();
       if (state === "persistence_unset") {
@@ -332,6 +375,50 @@ describe("connected automation pages", () => {
     expect(alert).not.toHaveTextContent("could not be completed");
   });
 
+  describe.each([
+    ["en", "Custom automation", "Name", "Continue", "Save draft", "Back"],
+    ["es", "Automatización personalizada", "Nombre", "Continuar", "Guardar borrador", "Atrás"],
+  ])("automation draft refusals (%s)", (lang, startLabel, nameLabel, continueLabel, saveLabel, backLabel) => {
+    it.each([
+      ["multi-factor authentication required", {
+        en: "Verify two-step sign-in and try again.",
+        es: "Verifica el inicio en dos pasos e inténtalo de nuevo.",
+      }],
+      ["active automation author role required", {
+        en: "You don't have permission to save this draft. Ask an Admin to check your access.",
+        es: "No tienes permiso para guardar este borrador. Pide a cualquier Administrador/a que compruebe tu acceso.",
+      }],
+    ])("explains %s beside Save and keeps the draft", async (message, expected) => {
+      const rpc = vi.fn().mockResolvedValue({ error: { code: "42501", message } });
+      const { saveDefinition } = createAutomationApi({ rpc });
+      const { workspace, onNotice } = setup({ lang, overrides: { saveDefinition } });
+      fireEvent.click(await screen.findByRole("button", { name: startLabel }));
+      fireEvent.change(screen.getByLabelText(nameLabel), { target: { value: "Draft to keep" } });
+      for (let step = 0; step < 3; step += 1) fireEvent.click(screen.getByRole("button", { name: continueLabel }));
+      const cadence = lang === "es" ? "Evaluar" : "Evaluate";
+      fireEvent.change(screen.getByLabelText(cadence), { target: { value: "weekly" } });
+      fireEvent.click(screen.getByRole("button", { name: continueLabel }));
+
+      const save = screen.getByRole("button", { name: saveLabel });
+      fireEvent.click(save);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(expected[lang]);
+      expect(save.parentElement.nextElementSibling).toBe(alert);
+      expect(save).toBeEnabled();
+      expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_save_automation_definition_v2", {
+        p_definition: expect.objectContaining({ name: "Draft to keep", cadence: "weekly" }),
+      });
+      expect(workspace.open).toHaveBeenCalledTimes(1);
+      expect(onNotice).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: backLabel }));
+      expect(screen.getByLabelText(cadence)).toHaveValue("weekly");
+      for (let step = 0; step < 3; step += 1) fireEvent.click(screen.getByRole("button", { name: backLabel }));
+      expect(screen.getByLabelText(nameLabel)).toHaveValue("Draft to keep");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
   it("labels an opportunity with the population it counted and seeds the chapter it counted", async () => {
     // UX-UG-DISCOVER-LABELS-OPPORTUNITY-SCOPE-CHAPTER-NON-APPROVER-ORG-LEVEL-20260921:
     // an organization-wide count is never advertised as chapter scope, and a
@@ -397,11 +484,159 @@ describe("connected automation pages", () => {
     expect(api.reviewDefinition).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["en", "Review and execution", "Approve version 3", "Review note", "multi-factor authentication required", "Verify two-step sign-in and try again."],
+    ["es", "Revisión y ejecución", "Aprobar versión 3", "Nota de revisión", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo."],
+    ["en", "Review and execution", "Approve version 3", "Review note", "organization scope changed", "The automation change could not be completed."],
+    ["es", "Revisión y ejecución", "Aprobar versión 3", "Nota de revisión", "organization scope changed", "No se pudo completar el cambio de automatización."],
+    ["en", "Review and execution", "Approve version 3", "Review note", "automation approver role required", "You need permission to review automations in this organization. Ask an Admin to check your access."],
+    ["es", "Revisión y ejecución", "Aprobar versión 3", "Nota de revisión", "automation approver role required", "Necesitas permiso para revisar automatizaciones en esta organización. Habla con cualquier Administrador/a sobre tu acceso."],
+  ])("shows an approval refusal in %s beside the controls (%s, %s, %s, %s)", async (lang, regionLabel, approveLabel, noteLabel, reason, message) => {
+    const submitted = { ...definition, status: "draft", reviewStatus: "submitted", canReview: true };
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: reason } })
+      .mockResolvedValueOnce({ data: { id: submitted.id } });
+    const { onNotice } = setup({
+      tab: "definition", query: `?definition=${submitted.id}`, lang,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: submitted } }),
+        reviewDefinition: createAutomationApi({ rpc }).reviewDefinition,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: regionLabel }));
+    const note = panel.getByRole("textbox", { name: noteLabel });
+    fireEvent.change(note, { target: { value: "Keep this note" } });
+    fireEvent.click(panel.getByRole("button", { name: approveLabel }));
+    const alert = await panel.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(note).toHaveValue("Keep this note");
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_review_automation_definition", {
+      p_definition_id: submitted.id, p_expected_version: 3, p_action: "approve", p_note: "Keep this note",
+    });
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(panel.getByRole("button", { name: approveLabel }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Review and execution", "Review note", "Approve version 3", "approve", false,
+      "Use one line of up to 500 characters for the review note, without tabs or hidden control characters."],
+    ["es", "Revisión y ejecución", "Nota de revisión", "Solicitar cambios", "request_changes", false,
+      "Escribe la nota de revisión en una sola línea de hasta 500 caracteres, sin tabulaciones ni caracteres de control."],
+    ["en", "Review and execution", "Review note", "Request changes", "request_changes", true,
+      "Use one line of up to 500 characters for the review note, without tabs or hidden control characters."],
+    ["es", "Revisión y ejecución", "Nota de revisión", "Aprobar versión 3", "approve", true,
+      "Escribe la nota de revisión en una sola línea de hasta 500 caracteres, sin tabulaciones ni caracteres de control."],
+  ])("explains an invalid review note beside the controls (%s, %s, %s, %s)", async (lang, region, label, actionLabel, action, server, message) => {
+    const submitted = { ...definition, status: "draft", reviewStatus: "submitted", canReview: true };
+    const rpc = vi.fn().mockResolvedValue({ data: { id: submitted.id } });
+    if (server) rpc.mockResolvedValueOnce({ error: { code: "22023", message: "invalid automation review" } });
+    const { onNotice } = setup({
+      tab: "definition", query: `?definition=${submitted.id}`, lang,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: submitted } }),
+        reviewDefinition: createAutomationApi({ rpc }).reviewDefinition,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: region }));
+    const note = panel.getByRole("textbox", { name: label });
+    const send = panel.getByRole("button", { name: actionLabel });
+    const draft = server ? "Review draft" : "First line\nSecond line";
+    fireEvent.change(note, { target: { value: draft } });
+    fireEvent.click(send);
+    expect(await panel.findByRole("alert")).toHaveTextContent(message);
+    expect(note).toHaveValue(draft);
+    expect(rpc).toHaveBeenCalledTimes(server ? 1 : 0);
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.change(note, { target: { value: "One line" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(1));
+    expect(rpc).toHaveBeenLastCalledWith("mi1_review_automation_definition", {
+      p_definition_id: submitted.id, p_expected_version: 3, p_action: action, p_note: "One line",
+    });
+    expect(panel.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps Submit version focused while it is submitted for review, and submits once", async () => {
     const draftDefinition = { ...definition, status: "paused", reviewStatus: "draft", reviewVersion: 3, version: 3, submittedBySelf: false, submittedAt: null, reviewedAt: null, reviewNote: null, canEdit: true, canSubmit: true, canReview: false, canActivate: false, canPreview: true };
     const { api } = setup({ tab: "definition", query: `?definition=${definitionId}`, control: { access: { canAuthor: true, canApprove: false, canOperate: false }, definitions: [draftDefinition] }, overrides: { getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: draftDefinition } }) } });
     await expectHeldWriteFocus(api.submitDefinition, await screen.findByRole("button", { name: /^Submit version \d+ for review$/ }));
     expect(api.submitDefinition).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["en", "Review and execution", "Submit version 3 for review", "multi-factor authentication required", "Verify two-step sign-in and try again."],
+    ["es", "Revisión y ejecución", "Enviar versión 3 para revisión", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo."],
+    ["en", "Review and execution", "Submit version 3 for review", "organization scope changed", "The automation change could not be completed."],
+    ["es", "Revisión y ejecución", "Enviar versión 3 para revisión", "organization scope changed", "No se pudo completar el cambio de automatización."],
+  ])("shows a review submission refusal in %s (%s, %s, %s)", async (lang, regionLabel, submitLabel, reason, message) => {
+    const draft = { ...definition, status: "draft", reviewStatus: "changes_requested", canSubmit: true };
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: reason } })
+      .mockResolvedValueOnce({ data: { id: draft.id } });
+    const { onNotice } = setup({
+      tab: "definition", query: `?definition=${draft.id}`, lang,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: draft } }),
+        submitDefinition: createAutomationApi({ rpc }).submitDefinition,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: regionLabel }));
+    fireEvent.click(panel.getByRole("button", { name: submitLabel }));
+    const alert = await panel.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_submit_automation_definition", { p_definition_id: draft.id, p_expected_version: 3 });
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(panel.getByRole("button", { name: submitLabel }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Review and execution", "Review note", "Request changes", "42501", "multi-factor authentication required", "Verify two-step sign-in and try again.", "Changes requested."],
+    ["es", "Revisión y ejecución", "Nota de revisión", "Solicitar cambios", "42501", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo.", "Cambios solicitados."],
+    ["en", "Review and execution", "Review note", "Request changes", "42501", "organization scope changed", "The automation change could not be completed.", "Changes requested."],
+    ["en", "Review and execution", "Review note", "Request changes", "42501", "automation approver role required", "You need permission to review automations in this organization. Ask an Admin to check your access.", "Changes requested."],
+    ["es", "Revisión y ejecución", "Nota de revisión", "Solicitar cambios", "42501", "automation approver role required", "Necesitas permiso para revisar automatizaciones en esta organización. Habla con cualquier Administrador/a sobre tu acceso.", "Cambios solicitados."],
+    ["es", "Revisión y ejecución", "Nota de revisión", "Solicitar cambios", "PT409", "submitted definition changed", "Esta automatización cambió en otro lugar. Recarga y revísala antes de guardar.", "Cambios solicitados."],
+  ])("shows a request-changes refusal in %s (%s, %s, %s, %s, %s)", async (lang, regionLabel, noteLabel, buttonLabel, code, reason, message, notice) => {
+    const submitted = { ...definition, status: "draft", reviewStatus: "submitted", reviewVersion: 3, canEdit: false, canReview: true };
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code, message: reason } })
+      .mockResolvedValueOnce({ data: { id: submitted.id } });
+    const { api, onNotice } = setup({
+      tab: "definition", query: `?definition=${submitted.id}`, lang,
+      control: { access: { canAuthor: true, canApprove: true, canOperate: true }, definitions: [submitted] },
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: submitted } }),
+        reviewDefinition: createAutomationApi({ rpc }).reviewDefinition,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: regionLabel }));
+    const note = panel.getByRole("textbox", { name: noteLabel });
+    const button = panel.getByRole("button", { name: buttonLabel });
+    fireEvent.change(note, { target: { value: "  Add the chapter scope.  " } });
+    fireEvent.click(button);
+
+    const alert = await panel.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(note).toHaveValue("  Add the chapter scope.  ");
+    const payload = { p_definition_id: submitted.id, p_expected_version: 3, p_action: "request_changes", p_note: "Add the chapter scope." };
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_review_automation_definition", payload);
+    expect(onNotice).not.toHaveBeenCalled();
+
+    if (code === "PT409") return; // The conflict tells the reviewer to reload before saving.
+    fireEvent.click(button);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledExactlyOnceWith(notice));
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenLastCalledWith("mi1_review_automation_definition", payload);
+    expect(api.setDefinitionStatus).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("opens an empty draft from the Discover hero without writing", async () => {
@@ -468,7 +703,7 @@ describe("connected automation pages", () => {
       getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: { ...definition, ...(dependencyReady === undefined ? {} : { dependencyReady }) } } }),
     } });
     expect(await screen.findByRole("heading", { name: definition.name })).toBeVisible();
-    const note = screen.queryByText(/^Scheduled runs are failing: the Admin or President who activated this automation/);
+    const note = screen.queryByText(/^Scheduled runs are failing: the Admin or campaign chair who activated this automation/);
     if (shown) expect(note).toHaveAttribute("role", "status");
     else expect(note).not.toBeInTheDocument();
   });
@@ -505,7 +740,105 @@ describe("connected automation pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(api.setEnabled).toHaveBeenCalledWith(session, false, "PAUSE AUTOMATION"));
   });
-  // The page's synchronous busyRef refuses a second write started
+
+  it.each([
+    ["en", "Maximum effects per run", "Save", "mfa required", "Verify two-step sign-in and try again."],
+    ["es", "Máximo de efectos por ejecución", "Guardar", "mfa required", "Verifica el inicio en dos pasos e inténtalo de nuevo."],
+    ["en", "Maximum effects per run", "Save", "organization scope changed", "The automation change could not be completed."],
+    ["es", "Máximo de efectos por ejecución", "Guardar", "organization scope changed", "No se pudo completar el cambio de automatización."],
+  ])("shows the safety cap refusal %s beside Save (%s, %s, %s)", async (lang, label, saveLabel, reason, expected) => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: reason } })
+      .mockResolvedValueOnce({ data: { maxEffectsPerRun: 7 } });
+    const { onNotice } = setup({ tab: "settings", lang, overrides: { setSafetyCap: createAutomationApi({ rpc }).setSafetyCap } });
+    const cap = await screen.findByRole("spinbutton", { name: label });
+    const form = cap.closest("form");
+    const save = within(form).getByRole("button", { name: saveLabel, exact: true });
+    fireEvent.change(cap, { target: { value: "7" } });
+    fireEvent.click(save);
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent(expected);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(cap).toHaveValue(7);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("set_organization_automation_safety_cap", { p_max_effects_per_run: 7 });
+    expect(onNotice).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(1));
+    expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Rule name", "Save routing rule", "A routing rule already uses that name. Use a different name.", "Routing rule saved."],
+    ["es", "Nombre de la regla", "Guardar regla de enrutamiento", "Ya hay una regla de enrutamiento con ese nombre. Usa otro nombre.", "Regla de enrutamiento guardada."],
+  ])("names a duplicate routing rule beside Save in %s", async (lang, nameLabel, saveLabel, message, notice) => {
+    const existing = { id: "50900000-0000-4000-8000-000000000121", name: "Urgent deadlines", eventKind: "case_deadline", routeTo: "chapter_admins", enabled: true };
+    const name = "  URGENT DEADLINES  ";
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "23505", message: 'duplicate key value violates unique constraint "organization_automation_routing_rules_name_idx"' } })
+      .mockResolvedValueOnce({ data: { id: "50900000-0000-4000-8000-000000000122" } });
+    const { onNotice } = setup({
+      tab: "settings", lang, overrides: {
+        getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true, canManage: true, rules: [existing] } }),
+        saveRoutingRule: createAutomationApi({ rpc }).saveRoutingRule,
+      },
+    });
+    const field = await screen.findByRole("textbox", { name: nameLabel });
+    const form = within(field.closest("form"));
+    const save = form.getByRole("button", { name: saveLabel });
+    fireEvent.change(field, { target: { value: name } });
+    fireEvent.click(save);
+
+    const alert = await form.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(field).toHaveValue(name);
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_save_automation_routing_rule", { p_rule: {
+      name: "URGENT DEADLINES", eventKind: "overdue_task", routeTo: "source_owner", enabled: true, priorities: null, chapterId: null, sortOrder: 100,
+    } });
+
+    fireEvent.change(field, { target: { value: "Chapter deadlines" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(field).toHaveValue(""));
+    expect(form.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(notice);
+  });
+
+  it.each([
+    ["en", true, "Disable rule", "Enable rule", "multi-factor authentication required", "Verify two-step sign-in and try again.", "Routing rule disabled."],
+    ["es", false, "Activar regla", "Desactivar regla", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo.", "Regla de enrutamiento activada."],
+    ["en", false, "Enable rule", "Disable rule", "chapter unavailable", "The automation change could not be completed.", "Routing rule enabled."],
+    ["es", true, "Desactivar regla", "Activar regla", "chapter unavailable", "No se pudo completar el cambio de automatización.", "Regla de enrutamiento desactivada."],
+  ])("shows a routing toggle refusal on the rule in %s (%s, %s, %s, %s)", async (lang, enabled, label, reverseLabel, reason, message, notice) => {
+    const rule = { id: "50900000-0000-4000-8000-000000000121", name: "Urgent deadlines to chapter admins", eventKind: "case_deadline", routeTo: "chapter_admins", enabled, priorities: ["high"], chapterId: "chapter-a", sortOrder: 20 };
+    const other = { ...rule, id: "50900000-0000-4000-8000-000000000122", name: "Other routing rule" };
+    const update = { ...rule, enabled: !enabled };
+    let current = rule;
+    const getRoutingRules = vi.fn(async () => ({ ok: true, data: { organizationId, enabled: false, canManage: true, rules: [current, other] } }));
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: reason } })
+      .mockImplementationOnce(async () => { current = update; return { data: current }; });
+    const { onNotice } = setup({
+      tab: "settings", lang, overrides: { getRoutingRules, saveRoutingRule: createAutomationApi({ rpc }).saveRoutingRule },
+    });
+    const button = await screen.findByRole("button", { name: `${label}: ${rule.name}` });
+    const row = within(button.closest("li"));
+    fireEvent.click(button);
+    const alert = await row.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(button).toBeVisible();
+    expect(getRoutingRules).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_save_automation_routing_rule", { p_rule: update });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
+    expect(await row.findByRole("button", { name: `${reverseLabel}: ${rule.name}` })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(notice);
+  });
+
+  // Ledger 360: the page's synchronous busyRef refuses a second write started
   // in the same tick, and the builder's controls stay focusable while it saves.
   it("saves the safety cap once when Save is activated twice in one tick", async () => {
     const { api } = setup({ tab: "settings", enabled: true });
@@ -541,6 +874,25 @@ describe("connected automation pages", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Inspect run" }));
     await waitFor(() => expect(api.getRun).toHaveBeenCalledWith(session, runId, { page: 1, pageSize: 6 }));
   });
+
+  describe.each([
+    ["en", "Dec 31, 2026, 6:30 PM EST", "Jan 1, 2027, 10:00 AM EST"],
+    ["es", "31 dic 2026, 6:30 p. m. EST", "1 ene 2027, 10:00 a. m. EST"],
+  ])("Automation times in %s", (lang, completed, planned) => {
+    const recordedRun = { ...run, startedAt: "2026-12-31T23:00:00Z", completedAt: "2026-12-31T23:30:45Z" };
+
+    it.each(["history", "run", "definition", "settings"])("labels the last run time on %s", async (tab) => {
+      setup({ tab, lang, enabled: true, query: `?run=${runId}&definition=${definitionId}`, control: { runs: [recordedRun] }, overrides: {
+        getRuns: vi.fn().mockResolvedValue({ ok: true, data: page([recordedRun]) }),
+        getRun: vi.fn().mockResolvedValue({ ok: true, data: { run: recordedRun, effects: page() } }),
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: { ...definition, nextRunAt: "2027-01-01T15:00:00Z" } } }),
+      } });
+
+      expect(await screen.findByText((text) => text.includes(completed))).toBeVisible();
+      if (tab === "definition") expect(screen.getByText(planned)).toBeVisible();
+    });
+  });
+
   it("warns before unload and discards a draft only after confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { api } = setup({ tab: "builder" });
@@ -668,6 +1020,30 @@ describe("connected automation pages", () => {
     await waitFor(() => expect(api.saveDefinition).toHaveBeenCalledWith(session, expect.objectContaining({ name: "Upcoming task planning", triggerKind: "task_due", thresholdDays: "3", conditions: { chapterId: "chapter-a" } })));
     expect(api.setEnabled).not.toHaveBeenCalled(); expect(api.setDefinitionStatus).not.toHaveBeenCalled();
     expect(await screen.findByRole("heading", { name: "Automation details" })).toBeVisible();
+  });
+  it.each([
+    ["en", "Custom automation", "Name", "Continue", "Only if", "Use 3–80 characters."],
+    ["es", "Automatización personalizada", "Nombre", "Continuar", "Solo si", "Usa entre 3 y 80 caracteres."],
+  ])("announces the name length rule beside a nonempty name outside the limit (%s)", async (lang, custom, nameLabel, next, nextStep, lengthRule) => {
+    const { api } = setup({ lang });
+    fireEvent.click(await screen.findByRole("button", { name: custom }));
+    const name = screen.getByRole("textbox", { name: nameLabel });
+    const nameHelp = document.getElementById(name.getAttribute("aria-describedby"));
+    for (const value of [" ab ", "x".repeat(81)]) {
+      fireEvent.change(name, { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: next }));
+      expect(within(nameHelp).getByRole("alert")).toHaveTextContent(lengthRule);
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(name).toHaveFocus();
+      expect(name).toHaveAttribute("aria-invalid", "true");
+      expect(name).toHaveValue(value);
+    }
+    fireEvent.change(name, { target: { value: "abc" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(name).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(screen.getByRole("button", { name: next }));
+    expect(await screen.findByText(nextStep, { selector: "legend" })).toHaveFocus();
+    expect(api.saveDefinition).not.toHaveBeenCalled();
   });
   it("moves focus to the new step's legend after Continue and Back, but not on open", async () => {
     setup();
@@ -806,6 +1182,137 @@ describe("connected automation pages", () => {
     expect(screen.queryByRole("button", { name: /Browse recipes|Explorar recetas/ })).not.toBeInTheDocument();
     expect(api.getDefinitions).not.toHaveBeenCalled();
   });
+  it.each([
+    ["en", "Archive rule", "42501", "multi-factor authentication required", "Verify two-step sign-in and try again.", "Routing rule archived."],
+    ["es", "Archivar regla", "42501", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo.", "Regla de enrutamiento archivada."],
+    ["en", "Archive rule", "22023", "routing rule unavailable", "This item is no longer available.", "Routing rule archived."],
+    ["es", "Archivar regla", "22023", "routing rule unavailable", "Este elemento ya no está disponible.", "Regla de enrutamiento archivada."],
+  ])("shows a routing archive refusal on the rule in %s (%s, %s, %s)", async (lang, label, code, reason, message, notice) => {
+    const rule = { id: "50900000-0000-4000-8000-000000000121", name: "Urgent deadlines to chapter admins", eventKind: "case_deadline", routeTo: "chapter_admins", enabled: true, priorities: ["high"], chapterId: "chapter-a", sortOrder: 20 };
+    const other = { ...rule, id: "50900000-0000-4000-8000-000000000122", name: "Other routing rule" };
+    let rules = [rule, other];
+    const getRoutingRules = vi.fn(async () => ({ ok: true, data: { enabled: false, canManage: true, rules } }));
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code, message: reason } })
+      .mockImplementationOnce(async () => { rules = [other]; return { data: { organizationId, id: rule.id, deleted: true } }; });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const { onNotice } = setup({
+      tab: "settings", lang, overrides: { getRoutingRules, deleteRoutingRule: createAutomationApi({ rpc }).deleteRoutingRule },
+    });
+    const name = `${label}: ${rule.name}`;
+    const button = await screen.findByRole("button", { name });
+    const row = within(button.closest("li"));
+    fireEvent.click(button);
+    expect(rpc).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    const alert = await row.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(button).toBeVisible();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(getRoutingRules).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_delete_automation_routing_rule", { p_rule_id: rule.id });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    if (code !== "42501") return; // An unavailable rule cannot be deleted on retry.
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("button", { name })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: `${label}: ${other.name}` })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(notice);
+  });
+
+  it("clears the previous routing alert when the approver starts the other action", async () => {
+    const rule = { id: "50900000-0000-4000-8000-000000000121", name: "Urgent deadlines", eventKind: "case_deadline", routeTo: "chapter_admins", enabled: true };
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: "multi-factor authentication required" } })
+      .mockResolvedValueOnce({ error: { code: "22023", message: "routing rule unavailable" } })
+      .mockResolvedValueOnce({ error: { code: "42501", message: "multi-factor authentication required" } });
+    const { saveRoutingRule, deleteRoutingRule } = createAutomationApi({ rpc });
+    setup({ tab: "settings", overrides: {
+      getRoutingRules: vi.fn().mockResolvedValue({ ok: true, data: { enabled: true, canManage: true, rules: [rule] } }),
+      saveRoutingRule, deleteRoutingRule,
+    } });
+    const toggle = await screen.findByRole("button", { name: "Disable rule: Urgent deadlines" });
+    const row = within(toggle.closest("li"));
+    const remove = row.getByRole("button", { name: "Archive rule: Urgent deadlines" });
+
+    fireEvent.click(toggle);
+    expect(await row.findByRole("alert")).toHaveTextContent("Verify two-step sign-in");
+    fireEvent.click(remove);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(row.getByRole("alert")).toHaveTextContent("Verify two-step sign-in");
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(remove);
+    expect(row.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await row.findByRole("alert")).toHaveTextContent("This item is no longer available.");
+
+    fireEvent.click(toggle);
+    expect(row.queryByRole("alert")).not.toBeInTheDocument();
+    const alert = await row.findByRole("alert");
+    expect(alert).toHaveTextContent("Verify two-step sign-in");
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+  });
+
+  it.each([
+    ["en", "Archive rule", "Show archived rules", "Restore rule", "Routing rule archived.", "Routing rule restored as disabled.", "A routing rule already uses that name. Use a different name."],
+    ["es", "Archivar regla", "Ver reglas archivadas", "Restaurar regla", "Regla de enrutamiento archivada.", "Regla de enrutamiento restaurada como desactivada.", "Ya hay una regla de enrutamiento con ese nombre. Usa otro nombre."],
+  ])("archives a routing rule, reports restore refusals, and restores inactive in %s", async (lang, archiveLabel, showLabel, restoreLabel, archivedNotice, restoredNotice, duplicateMessage) => {
+    const rule = {
+      id: "50900000-0000-4000-8000-000000000125", name: "Deadline alert to stewards",
+      eventKind: "case_deadline", routeTo: "chapter_stewards", enabled: true, isDefault: false,
+      sortOrder: 100, priorities: ["high"], chapterId: null, updatedAt: "2026-12-03T10:00:00Z",
+    };
+    let active = [rule];
+    let archived = [];
+    let restoreAttempts = 0;
+    const rpc = vi.fn(async (name, args) => {
+      if (name === "mi1_get_automation_routing_rules") return { data: { organizationId, enabled: true, canManage: true, rules: active } };
+      if (name === "mi1_list_archived_automation_routing_rules") return { data: { organizationId, rules: archived, hasMore: false, nextBefore: null, nextBeforeId: null } };
+      if (name === "mi1_delete_automation_routing_rule" && args.p_rule_id === rule.id) {
+        active = [];
+        archived = [{ ...rule, enabled: false, archivedAt: "2026-12-03T12:00:00Z" }];
+        return { data: { organizationId, id: rule.id, deleted: true, archived: true } };
+      }
+      if (name === "mi1_restore_automation_routing_rule" && args.p_rule_id === rule.id) {
+        restoreAttempts += 1;
+        if (restoreAttempts === 1) return { error: { code: "23505", message: 'duplicate key value violates unique constraint "organization_automation_routing_rules_name_idx"' } };
+        archived = [];
+        active = [{ ...rule, enabled: false }];
+        return { data: { organizationId, ...rule, enabled: false, restored: true } };
+      }
+      throw new Error(`unexpected rpc ${name}`);
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const routingApi = createAutomationApi({ rpc });
+    const { onNotice } = setup({
+      tab: "settings", lang,
+      overrides: {
+        getRoutingRules: routingApi.getRoutingRules,
+        listArchivedRoutingRules: routingApi.listArchivedRoutingRules,
+        deleteRoutingRule: routingApi.deleteRoutingRule,
+        restoreRoutingRule: routingApi.restoreRoutingRule,
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: `${archiveLabel}: ${rule.name}` }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(archivedNotice));
+    await waitFor(() => expect(screen.queryByRole("button", { name: `${archiveLabel}: ${rule.name}` })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: showLabel }));
+    const restoreButton = await screen.findByRole("button", { name: `${restoreLabel}: ${rule.name}` });
+    const archivedRow = within(restoreButton.closest("li"));
+    fireEvent.click(restoreButton);
+    expect(await archivedRow.findByRole("alert")).toHaveTextContent(duplicateMessage);
+
+    fireEvent.click(restoreButton);
+    await waitFor(() => expect(onNotice).toHaveBeenCalledWith(restoredNotice));
+    await waitFor(() => expect(screen.queryByRole("button", { name: `${restoreLabel}: ${rule.name}` })).not.toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: `${archiveLabel}: ${rule.name}` })).toBeVisible();
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
   it("requires a separate exact phrase to enable the master switch", async () => {
     const { api } = setup({ tab: "settings" });
     fireEvent.click(await screen.findByRole("button", { name: "Enable all" }));
@@ -821,6 +1328,80 @@ describe("connected automation pages", () => {
     expect(screen.getByRole("button", { name: "Run now" })).toBeDisabled();
     expect(api.executeRun).not.toHaveBeenCalled();
   });
+  it.each([
+    ["en", "Preview", "multi-factor authentication required", "Verify two-step sign-in and try again."],
+    ["es", "Vista previa", "multi-factor authentication required", "Verifica el inicio en dos pasos e inténtalo de nuevo."],
+    ["en", "Preview", "automation definition unavailable", "The automation change could not be completed."],
+    ["es", "Vista previa", "automation definition unavailable", "No se pudo completar el cambio de automatización."],
+  ])("shows a preview refusal in %s beside Preview (%s, %s)", async (lang, label, reason, message) => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ error: { code: "42501", message: reason } })
+      .mockResolvedValueOnce({ data: { ...run, confirmationPhrase: "RUN 50900000", willCreate: 2 } });
+    const { api } = setup({
+      tab: "definition", query: `?definition=${definitionId}`, lang,
+      overrides: { previewDefinition: createAutomationApi({ rpc }).previewDefinition },
+    });
+    const preview = await screen.findByRole("button", { name: label, exact: true });
+    const detail = within(preview.closest("section"));
+    const title = `${label}: ${definition.name}`;
+    fireEvent.click(preview);
+    const alert = await detail.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(screen.queryByRole("heading", { name: title })).not.toBeInTheDocument();
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("mi1_preview_automation_definition", { p_definition_id: definitionId });
+    fireEvent.click(preview);
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+    expect(detail.queryByRole("alert")).not.toBeInTheDocument();
+    expect(api.executeRun).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["en", "Preview", "Run now", "Confirm", "Cancel", "This preview expired. Select Cancel, then Preview to create a new one."],
+    ["es", "Vista previa", "Ejecutar ahora", "Confirmar", "Cancelar", "Esta vista previa venció. Selecciona Cancelar y luego Vista previa para crear una nueva."],
+  ])("explains an expired automation preview beside Confirm in %s", async (lang, previewLabel, runLabel, confirmLabel, cancelLabel, message) => {
+    const active = { ...definition, reviewStatus: "approved", reviewVersion: definition.version };
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "22023", message: "automation preview expired" } });
+    const firstPhrase = "RUN 50900000";
+    const freshPhrase = "RUN REFRESHED";
+    const previewDefinition = vi.fn()
+      .mockResolvedValueOnce({ ok: true, data: { ...run, confirmationPhrase: firstPhrase } })
+      .mockResolvedValueOnce({ ok: true, data: { ...run, id: "50900000-0000-4000-8000-000000000123", definitionName: "Fresh preview result", confirmationPhrase: freshPhrase } });
+    const { onNotice } = setup({
+      tab: "definition", query: `?definition=${definitionId}`, lang, enabled: true,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: active } }),
+        previewDefinition, executeRun: createAutomationApi({ rpc }).executeRun,
+      },
+    });
+    const preview = await screen.findByRole("button", { name: previewLabel, exact: true });
+    fireEvent.click(preview);
+    const runNow = await screen.findByRole("button", { name: runLabel });
+    fireEvent.click(runNow);
+    const confirmButton = screen.getByRole("button", { name: confirmLabel });
+    const form = within(confirmButton.form);
+    const phrase = form.getByRole("textbox");
+    fireEvent.change(phrase, { target: { value: firstPhrase } });
+    fireEvent.click(confirmButton);
+
+    const alert = await form.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(phrase).toHaveValue(firstPhrase);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("execute_organization_automation_run", { p_run_id: runId, p_confirmation: firstPhrase });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(form.getByRole("button", { name: cancelLabel }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const refreshedPreview = await screen.findByRole("button", { name: previewLabel, exact: true });
+    await waitFor(() => expect(refreshedPreview).toBeEnabled());
+    fireEvent.click(refreshedPreview);
+    const freshPreviewHeading = await screen.findByRole("heading", { name: /Fresh preview result/ });
+    fireEvent.click(within(freshPreviewHeading.closest("section")).getByRole("button", { name: runLabel }));
+    expect(await screen.findByRole("textbox", { name: new RegExp(freshPhrase) })).toHaveValue("");
+    expect(previewDefinition).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("requires run-specific confirmation after the preview", async () => {
     const { api } = setup({ tab: "definition", enabled: true, query: `?definition=${definitionId}` });
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
@@ -830,6 +1411,41 @@ describe("connected automation pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(api.executeRun).toHaveBeenCalledWith(session, runId, "RUN 50900000"));
   });
+  it.each([
+    ["en", "Preview", "Run now", "Confirm", "Cancel", "organization automation is paused", "Organization automation is paused. Select Cancel and reload the page to check the master switch."],
+    ["es", "Vista previa", "Ejecutar ahora", "Confirmar", "Cancelar", "organization automation is paused", "La automatización de la organización está en pausa. Selecciona Cancelar y recarga la página para comprobar el estado del interruptor general."],
+    ["en", "Preview", "Run now", "Confirm", "Cancel", "automation run confirmation did not match", "Review the automation settings and try again."],
+  ])("distinguishes a paused organization beside Confirm in %s (%s, %s, %s, %s, %s)", async (lang, previewLabel, runLabel, confirmLabel, cancelLabel, reason, message) => {
+    const active = { ...definition, reviewStatus: "approved", reviewVersion: definition.version };
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "22023", message: reason } });
+    const { onNotice } = setup({
+      tab: "definition", query: `?definition=${definitionId}`, lang, enabled: true,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: active } }),
+        executeRun: createAutomationApi({ rpc }).executeRun,
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: previewLabel, exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: runLabel }));
+    const confirm = screen.getByRole("button", { name: confirmLabel });
+    const form = within(confirm.form);
+    const field = form.getByRole("textbox");
+    const phrase = "RUN 50900000";
+    fireEvent.change(field, { target: { value: phrase } });
+    fireEvent.click(confirm);
+
+    const alert = await form.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(field).toHaveValue(phrase);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("execute_organization_automation_run", { p_run_id: runId, p_confirmation: phrase });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(form.getByRole("button", { name: cancelLabel }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("does not reveal restricted source identifiers and keeps undo truthful", async () => {
     const secretId = "private-source-id";
     const { api } = setup({ tab: "run", query: `?run=${runId}`, overrides: { getRun: vi.fn().mockResolvedValue({ ok: true, data: { run, effects: page([{ id: "effect-1", actionKind: "notify_in_app", sourceAvailable: false, sourceId: secretId, status: "created" }]) } }) } });
@@ -839,11 +1455,82 @@ describe("connected automation pages", () => {
     expect(screen.getByText(/notification already seen cannot be recalled/)).toBeVisible();
     expect(api.rollbackRun).not.toHaveBeenCalled();
   });
+  it.each([
+    ["en", "Preview", "Run now", "Confirm", "Cancel", "View runs", "This preview is no longer available. Select Cancel, then View runs to check whether the automation already ran."],
+    ["es", "Vista previa", "Ejecutar ahora", "Confirmar", "Cancelar", "Ver ejecuciones", "Esta vista previa ya no está disponible. Selecciona Cancelar y luego Ver ejecuciones para comprobar si la automatización ya se ejecutó."],
+  ])("explains an unavailable preview beside Confirm in %s", async (lang, previewLabel, runLabel, confirmLabel, cancelLabel, historyLabel, message) => {
+    const active = { ...definition, reviewStatus: "approved", reviewVersion: definition.version };
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "22023", message: "automation preview unavailable" } });
+    const { api, onNotice } = setup({
+      tab: "definition", query: `?definition=${definitionId}`, lang, enabled: true,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: active } }),
+        executeRun: createAutomationApi({ rpc }).executeRun,
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: previewLabel, exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: runLabel }));
+    const confirm = screen.getByRole("button", { name: confirmLabel });
+    const form = within(confirm.form);
+    const field = form.getByRole("textbox");
+    const phrase = "RUN 50900000";
+    fireEvent.change(field, { target: { value: phrase } });
+    fireEvent.click(confirm);
+
+    const alert = await form.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(field).toHaveValue(phrase);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("execute_organization_automation_run", { p_run_id: runId, p_confirmation: phrase });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(form.getByRole("button", { name: cancelLabel }));
+    fireEvent.click(screen.getByRole("button", { name: historyLabel }));
+    await waitFor(() => expect(api.getRuns).toHaveBeenCalledWith(session, expect.objectContaining({ definitionId })));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("shows unavailable for invalid detail references without sending an RPC", async () => {
     const { api } = setup({ tab: "definition", query: "?definition=invalid" });
     expect(await screen.findByText(/record is unavailable/)).toBeVisible();
     expect(api.getDefinition).not.toHaveBeenCalled();
   });
+  it.each([
+    ["en", "Preview", "Run now", "Confirm", "Cancel", "This preview doesn't match an active, approved version. Select Cancel and reload the page to check the latest version."],
+    ["es", "Vista previa", "Ejecutar ahora", "Confirmar", "Cancelar", "Esta vista previa no corresponde a una versión activa y aprobada. Selecciona Cancelar y recarga la página para revisar la versión más reciente."],
+  ])("explains a nonmatching automation version beside Confirm in %s", async (lang, previewLabel, runLabel, confirmLabel, cancelLabel, message) => {
+    const active = { ...definition, reviewStatus: "approved", reviewVersion: definition.version };
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "PT409", message: "automation definition changed or approval is stale; preview again" } });
+    const { onNotice } = setup({
+      tab: "definition", query: `?definition=${definitionId}`, lang, enabled: true,
+      overrides: {
+        getDefinition: vi.fn().mockResolvedValue({ ok: true, data: { definition: active } }),
+        executeRun: createAutomationApi({ rpc }).executeRun,
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: previewLabel, exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: runLabel }));
+    const confirm = screen.getByRole("button", { name: confirmLabel });
+    const form = within(confirm.form);
+    const field = form.getByRole("textbox");
+    const phrase = "RUN 50900000";
+    fireEvent.change(field, { target: { value: phrase } });
+    fireEvent.click(confirm);
+
+    const alert = await form.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getAllByRole("alert")).toEqual([alert]);
+    expect(field).toHaveValue(phrase);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("execute_organization_automation_run", { p_run_id: runId, p_confirmation: phrase });
+    expect(onNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(form.getByRole("button", { name: cancelLabel }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: previewLabel, exact: true })).toBeVisible();
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("authorizes incoming source context before exposing compatible recipes or a draft", async () => {
     const { api } = setup({ tab: "recipes", query: `?sourceKind=appointment&sourceId=${personId}` });
     await waitFor(() => expect(screen.getByLabelText("Workflow")).toHaveValue("appointments"));
@@ -856,14 +1543,18 @@ describe("connected automation pages", () => {
     expect(screen.getByText(/Selected source only/)).toBeVisible();
     expect(api.saveDefinition).not.toHaveBeenCalled();
   });
-  it("keeps the recipe list visible with an explicit banner when the incoming source read fails", async () => {
+  it("keeps recipes visible and explains an unconfirmed source read without blaming permission", async () => {
     const { api } = setup({ tab: "recipes", query: `?sourceKind=case&sourceId=${personId}`, overrides: { getSourceContext: vi.fn().mockResolvedValue({ ok: false, reason: "unavailable" }) } });
     expect((await screen.findAllByRole("button", { name: /^Use recipe:/ })).length).toBeGreaterThan(0);
     const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent(/The selected source is not available, so the recipes below are not limited to it/);
+    const message = "The selected source couldn’t be checked. Reload this page to try again.";
+    expect(banner).toHaveTextContent(message);
     expect(banner.compareDocumentPosition(screen.getByRole("heading", { name: "Recipe library" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: /^Use recipe:/ })[0]);
-    expect(screen.getByText(/The source must be authorized before starting this draft\./)).toBeVisible();
+    const recipe = screen.getAllByRole("button", { name: /^Use recipe:/ })[0];
+    expect(recipe).toBeDisabled();
+    expect(recipe).toHaveAccessibleDescription(message);
+    fireEvent.click(recipe);
+    expect(screen.queryByRole("heading", { name: "Build an automation" })).not.toBeInTheDocument();
     expect(api.saveDefinition).not.toHaveBeenCalled();
   });
   it("lands a steward with canApprove:false on a populated Recipes list bound to their own-chapter task source", async () => {
@@ -885,13 +1576,13 @@ describe("connected automation pages", () => {
   it("still renders the Recipes list with an explicit banner when a steward's source read is refused", async () => {
     const steward = { ...session, role: "steward", selectedHat: "steward", organizationRoles: ["steward"] };
     const sourceId = "50900000-0000-4000-8000-000000000132";
-    const { api } = setup({ tab: "recipes", query: `?sourceKind=task&sourceId=${sourceId}`, member: steward, overrides: { getSourceContext: vi.fn().mockResolvedValue({ ok: false, reason: "unavailable" }) } });
-    expect(await screen.findByLabelText("Workflow")).toHaveValue("all");
-    expect((await screen.findAllByRole("button", { name: /^Use recipe:/ })).length).toBeGreaterThan(0);
+    const { api } = setup({ tab: "recipes", lang: "es", query: `?sourceKind=task&sourceId=${sourceId}`, member: steward, overrides: { getSourceContext: vi.fn().mockResolvedValue({ ok: false, reason: "role_denied" }) } });
     const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent(/The selected source is not available, so the recipes below are not limited to it/);
-    expect(banner.compareDocumentPosition(screen.getByRole("heading", { name: "Recipe library" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText(/Recipe context is limited to the authorized source/)).not.toBeInTheDocument();
+    const message = "Esta sesión no puede usar el origen seleccionado. Vuelve al registro para comprobar si todavía tienes acceso.";
+    expect(banner).toHaveTextContent(message);
+    const recipe = screen.getAllByRole("button", { name: /^Usar receta:/ })[0];
+    expect(recipe).toBeDisabled();
+    expect(recipe).toHaveAccessibleDescription(message);
     expect(api.saveDefinition).not.toHaveBeenCalled();
   });
   it("keeps recipe actions disabled until the source-context read settles and does not leave a false authorization alert", async () => {
@@ -916,15 +1607,13 @@ describe("connected automation pages", () => {
   it("treats a one-parameter source deep link as unavailable instead of pending forever", async () => {
     const { api } = setup({ tab: "recipes", query: "?sourceKind=task" });
     const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent(/The selected source is not available, so the recipes below are not limited to it/);
+    expect(banner).toHaveTextContent("This link doesn’t identify an automation source. Go back and open the record again.");
     expect(screen.queryByText("Loading authorized records…")).not.toBeInTheDocument();
     expect(screen.queryByText("Confirming the selected source…")).not.toBeInTheDocument();
     const buttons = screen.getAllByRole("button", { name: /^Use recipe:/ });
     expect(buttons.length).toBeGreaterThan(0);
-    expect(buttons[0]).toBeEnabled();
+    expect(buttons[0]).toBeDisabled();
     expect(api.getSourceContext).not.toHaveBeenCalled();
-    fireEvent.click(buttons[0]);
-    expect(screen.getByText(/The source must be authorized before starting this draft\./)).toBeVisible();
   });
   it("treats a terminal workspace load as an unavailable source instead of pending forever", async () => {
     const { api } = setup({
@@ -933,7 +1622,7 @@ describe("connected automation pages", () => {
       overrides: { load: vi.fn().mockResolvedValue({ state: "unavailable" }) },
     });
     const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent(/The selected source is not available, so the recipes below are not limited to it/);
+    expect(banner).toHaveTextContent("The selected source couldn’t be checked. Reload this page to try again.");
     expect(await screen.findByText(/Automation controls could not be loaded/)).toBeVisible();
     expect(screen.queryByText("Loading authorized records…")).not.toBeInTheDocument();
     expect(screen.queryByText("Confirming the selected source…")).not.toBeInTheDocument();
@@ -974,11 +1663,11 @@ describe("connected automation pages", () => {
   it("sends time and status filters to bounded run history, and refuses an inverted range", async () => {
     const { api } = setup({ tab: "history" });
     fireEvent.change(await screen.findByLabelText("Run status"), { target: { value: "partial" } });
-    fireEvent.change(screen.getByLabelText("From, device timezone"), { target: { value: "2026-09-01T09:00" } });
-    fireEvent.change(screen.getByLabelText("Until, device timezone"), { target: { value: "2026-09-10T10:00" } });
-    await waitFor(() => expect(api.getRuns).toHaveBeenLastCalledWith(session, expect.objectContaining({ page: 1, pageSize: 6, status: "partial", from: new Date("2026-09-01T09:00").toISOString(), to: new Date("2026-09-10T10:00").toISOString() })));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-09-01T09:00" } });
+    fireEvent.change(screen.getByLabelText("Until"), { target: { value: "2026-09-10T10:00" } });
+    await waitFor(() => expect(api.getRuns).toHaveBeenLastCalledWith(session, expect.objectContaining({ page: 1, pageSize: 6, status: "partial", from: "2026-09-01T13:00:00.000Z", to: "2026-09-10T14:00:00.000Z" })));
     const calls = api.getRuns.mock.calls.length;
-    fireEvent.change(screen.getByLabelText("Until, device timezone"), { target: { value: "2026-08-01T10:00" } });
+    fireEvent.change(screen.getByLabelText("Until"), { target: { value: "2026-08-01T10:00" } });
     expect(screen.getByRole("alert")).toHaveTextContent(/end of the range/);
     expect(api.getRuns).toHaveBeenCalledTimes(calls);
   });
@@ -1054,7 +1743,7 @@ describe("connected automation pages", () => {
     const { api } = setup({ tab: "run", lang, query: `?run=${runId}`, overrides: { getRun: vi.fn().mockResolvedValue({ ok: true, data: { run: { ...run, definitionSnapshotAvailable: true, definition: snapshot }, effects: page() } }) } });
     const region = await screen.findByRole("region", { name: lang === "es" ? "Definición evaluada" : "Evaluated definition" });
     expect(within(region).getByText("2")).toBeVisible();
-    expect(within(region).getByText(lang === "es" ? "Plazo registrado del caso" : "Tracked casework deadline")).toBeVisible();
+    expect(within(region).getByText(lang === "es" ? "Plazo registrado del asunto" : "Tracked issue deadline")).toBeVisible();
     expect(within(region).getByText(lang === "es" ? /Umbral de 7 días · Activo · Audiencia/ : /7 day threshold · Active · Hearing/)).toBeVisible();
     expect(within(region).getByText(lang === "es" ? "Enviar un aviso en la aplicación" : "Send an in-app notice")).toBeVisible();
     expect(within(region).getByText(lang === "es" ? "Cada semana" : "Weekly")).toBeVisible();
@@ -1085,9 +1774,9 @@ describe("connected automation pages", () => {
     fireEvent.click(recipes[0]);
     const trigger = await screen.findByLabelText("When this happens");
     expect(within(trigger).queryByRole("option", { name: "Task due soon" })).not.toBeInTheDocument();
-    expect(within(trigger).queryByRole("option", { name: "Appointment approaching" })).not.toBeInTheDocument();
+    expect(within(trigger).queryByRole("option", { name: "One-on-one approaching" })).not.toBeInTheDocument();
     fireEvent.change(trigger, { target: { value: "incomplete_case_checklist" } });
-    expect(screen.getByText(/This draft stays bound to your selected source/)).toBeVisible();
+    expect(screen.getByText(/This draft stays with the item you started from/)).toBeVisible();
     for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(api.saveDefinition).toHaveBeenCalledWith(session, expect.objectContaining({ triggerKind: "incomplete_case_checklist", thresholdDays: "0", conditions: { sourceId: personId, chapterId: "chapter-a" } })));

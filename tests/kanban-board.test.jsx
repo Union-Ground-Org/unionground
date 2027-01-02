@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fallbackData } from "./fixtures/retired-pre-bot/src/data/fallback.js";
 import { LanguageProvider } from "../src/lib/LanguageContext.jsx";
+import { GroupTimeZonesProvider } from "../src/lib/groupTimeZones.js";
 import { t as translate } from "../src/lib/i18n.js";
 import { KanbanBoard, TOUCH_HOLD_MS } from "../src/views/KanbanBoard.jsx";
 import { expectHeldWriteFocus } from "./helpers/busyWriteFocus.js";
@@ -37,9 +38,9 @@ const t = (key, vars) => translate("en", key, vars);
 // Caller order, deliberately NOT alphabetical, and with one workstream that
 // owns no cards: the column list is the chapter's own vocabulary, and a
 // freshly added workstream must still get a column to put its first card in.
-const WORKSTREAMS = ["Organizing", "Chapter", "Communications", "Issues", "Safety", "Bargaining", "Political action"];
+const WORKSTREAMS = ["Organizing", "Campaign", "Communications", "Issues", "Safety", "Bargaining", "Political action"];
 
-function renderBoard(overrides = {}) {
+function renderBoard(overrides = {}, zones = null) {
   const data = structuredClone(fallbackData);
   const props = {
     tasks: data.tasks,
@@ -61,7 +62,11 @@ function renderBoard(overrides = {}) {
     ...overrides,
   };
   const ui = (boardProps) => (
-    <LanguageProvider lang="en"><KanbanBoard {...boardProps} /></LanguageProvider>
+    <LanguageProvider lang={boardProps.lang}>
+      <GroupTimeZonesProvider value={{ zones }}>
+        <KanbanBoard {...boardProps} />
+      </GroupTimeZonesProvider>
+    </LanguageProvider>
   );
   const view = render(ui(props));
   return Object.assign(props, {
@@ -76,7 +81,7 @@ function renderBoard(overrides = {}) {
 // Every fallback card in ONE column, so the status grouping inside a column
 // can be read as a single ordered list.
 function oneColumnTasks() {
-  return structuredClone(fallbackData).tasks.map((task) => ({ ...task, workstream: "Chapter" }));
+  return structuredClone(fallbackData).tasks.map((task) => ({ ...task, workstream: "Campaign" }));
 }
 
 function columnFor(workstream) {
@@ -99,16 +104,16 @@ describe("columns are workstreams", () => {
 
   it("heads each column with a quiet label and focus target, without glyphs or counters", () => {
     const props = renderBoard();
-    const head = columnFor("Chapter").querySelector(".kan-ws-head");
-    expect(head).toHaveTextContent("Chapter");
+    const head = columnFor("Campaign").querySelector(".kan-ws-head");
+    expect(head).toHaveTextContent("Campaign");
     expect(head).not.toHaveTextContent("2 tasks");
     expect(head.querySelector(".kan-ws-head__count")).toBeNull();
     expect(head.querySelector(".kan-ws-icon")).toBeNull();
-    expect(within(head).getByRole("heading", { level: 3, name: "Chapter" })).toBeInTheDocument();
+    expect(within(head).getByRole("heading", { level: 3, name: "Campaign" })).toBeInTheDocument();
 
-    fireEvent.click(within(head).getByRole("button", { name: "Focus on Chapter" }));
-    expect(props.onFocusWorkstream).toHaveBeenCalledWith("Chapter");
-    expect(props.liveAnnounce).toHaveBeenCalledWith("Focused on Chapter");
+    fireEvent.click(within(head).getByRole("button", { name: "Focus on Campaign" }));
+    expect(props.onFocusWorkstream).toHaveBeenCalledWith("Campaign");
+    expect(props.liveAnnounce).toHaveBeenCalledWith("Focused on Campaign");
   });
 
   it("omits the workstream menu from every lane header", () => {
@@ -120,8 +125,8 @@ describe("columns are workstreams", () => {
 
 describe("status groups inside a column", () => {
   it("orders the groups needs-attention-first, not by the canonical status order", () => {
-    renderBoard({ tasks: oneColumnTasks(), workstreamNames: ["Chapter"] });
-    const cards = [...columnFor("Chapter").querySelectorAll("[data-task-id]")];
+    renderBoard({ tasks: oneColumnTasks(), workstreamNames: ["Campaign"] });
+    const cards = [...columnFor("Campaign").querySelectorAll("[data-task-id]")];
     // KAN_GROUP_ORDER: to_do -> in_progress -> needs_review -> backlog -> done. Done
     // sinks last because it is the one group the board can hide entirely.
     expect(cards.map((el) => el.dataset.status)).toEqual([
@@ -143,9 +148,9 @@ describe("status groups inside a column", () => {
 
   it("collapses the done group to a counted reveal button, per column", () => {
     renderBoard({ doneVisible: false });
-    // Chapter's done card and Bargaining's done card each hide behind their
+    // Campaign's done card and Bargaining's done card each hide behind their
     // own button — hiding is a per-column decision, not a board-wide one.
-    const chapterReveal = within(columnFor("Chapter")).getByRole("button", { name: "1 done hidden" });
+    const chapterReveal = within(columnFor("Campaign")).getByRole("button", { name: "1 done hidden" });
     expect(within(columnFor("Bargaining")).getByRole("button", { name: "1 done hidden" })).toBeInTheDocument();
     expect(screen.queryByText("Update committee contact roster")).toBeNull();
     expect(screen.queryByText("Publish bargaining priorities poll")).toBeNull();
@@ -176,7 +181,7 @@ describe("focus mode", () => {
     expect(columns.every((el) => el.querySelector(".kan-ws-head__count") === null)).toBe(true);
     expect(columns.every((el) => !/\d+ tasks/.test(el.querySelector(".kan-ws-head").textContent))).toBe(true);
     expect(within(columns[1]).getByText("Translate bargaining pulse")).toBeInTheDocument();
-    expect(within(columns[3]).getByText("Review chapter newsletter")).toBeInTheDocument();
+    expect(within(columns[3]).getByText("Review campaign newsletter")).toBeInTheDocument();
     // Only the focused workstream's cards are on the board.
     expect(screen.queryByText("Prepare August campaign meeting")).toBeNull();
   });
@@ -198,22 +203,47 @@ describe("focus mode", () => {
 });
 
 describe("the inline composers", () => {
+  it.each([
+    ["en", "Up to 160 characters.", "Some text did not fit."],
+    ["es", "Hasta 160 caracteres.", "Parte del texto no cabía."],
+  ])("shows the title limit before typing and announces text that does not fit (%s)", (lang, limit, shortened) => {
+    const tr = (key, vars) => translate(lang, key, vars);
+    renderBoard({ lang, t: tr });
+    const column = within(columnFor("Campaign"));
+    fireEvent.click(column.getAllByRole("button", { name: tr("kanban.newTask") })[0]);
+    const input = column.getByPlaceholderText(tr("kanban.composerPlaceholder"));
+    expect(input).toHaveAccessibleDescription(limit);
+
+    const title = `  ${"🌊".repeat(159)}X  `;
+    fireEvent.change(input, { target: { value: title } });
+    expect(input).toHaveValue(title);
+    expect(input).toHaveAccessibleDescription("160 / 160");
+
+    fireEvent.change(input, { target: { value: title.replace("  🌊", "  Q🌊") } });
+    expect(input).toHaveValue(title);
+    expect(input).toHaveAccessibleDescription(`160 / 160 ${shortened}`);
+    expect(column.getByRole("status")).toHaveTextContent(shortened);
+
+    fireEvent.change(input, { target: { value: "Short title" } });
+    expect(input).toHaveAccessibleDescription(limit);
+  });
+
   it("sits at the top AND the bottom of every column", () => {
     renderBoard();
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     expect(within(column).getAllByRole("button", { name: "New task" })).toHaveLength(2);
   });
 
   it("creates into the column's workstream at To do, then stays open and clears", async () => {
     const props = renderBoard();
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     fireEvent.click(within(column).getAllByRole("button", { name: "New task" })[0]);
     const input = within(column).getByPlaceholderText("Task title…");
 
     fireEvent.change(input, { target: { value: "  Book the hall  " } });
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
     // Board quick creation uses the Standard Task default.
-    await waitFor(() => expect(props.onCreateInline).toHaveBeenCalledWith("Chapter", "to_do", "Book the hall"));
+    await waitFor(() => expect(props.onCreateInline).toHaveBeenCalledWith("Campaign", "to_do", "Book the hall"));
 
     // Still open, and cleared: the composer is built for typing a list.
     expect(within(column).getByPlaceholderText("Task title…")).toHaveValue("");
@@ -221,14 +251,14 @@ describe("the inline composers", () => {
 
   it("gives the bottom composer the same workstream and Standard Task defaults", async () => {
     const props = renderBoard();
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     fireEvent.click(within(column).getAllByRole("button", { name: "New task" })[1]);
     const input = within(column).getByPlaceholderText("Task title…");
     fireEvent.change(input, { target: { value: "Bottom-of-column task" } });
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
 
     await waitFor(() => expect(props.onCreateInline).toHaveBeenCalledWith(
-      "Chapter",
+      "Campaign",
       "to_do",
       "Bottom-of-column task",
     ));
@@ -236,7 +266,7 @@ describe("the inline composers", () => {
 
   it("closes on Escape without creating anything", () => {
     const props = renderBoard();
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     fireEvent.click(within(column).getAllByRole("button", { name: "New task" })[0]);
     const input = within(column).getByPlaceholderText("Task title…");
     fireEvent.change(input, { target: { value: "Never mind" } });
@@ -252,7 +282,7 @@ describe("the inline composers", () => {
     const props = renderBoard();
     let fail;
     props.onCreateInline.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     fireEvent.click(within(column).getAllByRole("button", { name: "New task" })[0]);
     const input = within(column).getByPlaceholderText("Task title…");
     fireEvent.change(input, { target: { value: "Book the hall" } });
@@ -269,7 +299,7 @@ describe("the inline composers", () => {
 
   it("refuses an empty title", async () => {
     const props = renderBoard();
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     fireEvent.click(within(column).getAllByRole("button", { name: "New task" })[0]);
     const input = within(column).getByPlaceholderText("Task title…");
     fireEvent.change(input, { target: { value: "   " } });
@@ -304,7 +334,7 @@ describe("card anatomy", () => {
     expect(props.onCycleStatus).toHaveBeenCalledWith(expect.objectContaining({ id: "task-demo-1" }));
 
     expect(within(cardFor("Coworker outreach calls")).getByRole("button", { name: "Advance to Review" })).toBeInTheDocument();
-    fireEvent.click(within(cardFor("Review chapter newsletter")).getByRole("button", { name: "Mark complete" }));
+    fireEvent.click(within(cardFor("Review campaign newsletter")).getByRole("button", { name: "Mark complete" }));
     expect(props.onCycleStatus).toHaveBeenLastCalledWith(expect.objectContaining({ id: "task-demo-5" }));
     fireEvent.click(within(cardFor("Update committee contact roster")).getByRole("button", { name: "Reopen" }));
     expect(props.onCycleStatus).toHaveBeenLastCalledWith(expect.objectContaining({ id: "task-demo-8" }));
@@ -333,7 +363,7 @@ describe("card anatomy", () => {
     const card = cardFor("Prepare August campaign meeting");
     expect(card.querySelector(".kan-mile")).toBeNull();
     expect(card.querySelector(".kan-card__who")).toHaveTextContent("Darnell");
-    expect(card.querySelector(".kan-card__due")).toHaveTextContent("Aug 31");
+    expect(within(card).getByText("Aug 31, 2026")).toHaveAttribute("datetime", "2026-08-31");
   });
 
   it("gives an ordinary card the assignee first name and the due flag", () => {
@@ -342,7 +372,7 @@ describe("card anatomy", () => {
     expect(card.querySelector(".kan-mile")).toBeNull();
     expect(card.querySelector(".kan-card__who")).toHaveTextContent("Priya");
     expect(card.querySelector(".kan-av")).toHaveTextContent("PS");
-    expect(card.querySelector(".kan-card__due")).toHaveTextContent("Aug 28");
+    expect(within(card).getByText("Aug 28, 2026")).toHaveAttribute("datetime", "2026-08-28");
   });
 
   it("counts a description checklist on the card face", () => {
@@ -371,6 +401,72 @@ describe("card anatomy", () => {
 // A11Y-UG-KANBAN-CARD-DESCRIPTION-OMITS-STATUS-ASSIGNEE-DUE-DATE-20260920.
 // The default workstream columns render no status headings, so the card's
 // own focus stop has to carry what the card face shows.
+describe("card creation dates", () => {
+  const repeatedTasks = [
+    { id: "first", title: "Follow up", status: "to_do", workstream: "Campaign", createdAt: "2026-12-08T12:00:00Z" },
+    { id: "second", title: "Follow up", status: "done", workstream: "Campaign", createdAt: "2026-12-10T12:00:00Z" },
+    { id: "unique", title: "Check the notice", status: "to_do", workstream: "Campaign", createdAt: "2026-12-09T12:00:00Z", dueDate: "2099-12-11" },
+  ];
+
+  it("keeps unique cards quiet and removes dates when a filter leaves one matching title", () => {
+    const props = renderBoard({ tasks: repeatedTasks });
+    expect(screen.getByText("Created Dec 8, 2026")).toBeInTheDocument();
+    expect(screen.getByText("Created Dec 10, 2026")).toBeInTheDocument();
+    const unique = screen.getByRole("article", { name: "Check the notice" });
+    expect(within(unique).queryByText(/^Created/)).toBeNull();
+    expect(unique).not.toHaveAccessibleDescription(/Created/);
+    expect(within(unique).getByText("Dec 11, 2099")).toHaveAttribute("datetime", "2099-12-11");
+
+    props.rerenderBoard({ tasks: [repeatedTasks[0], repeatedTasks[2]] });
+    expect(screen.queryByText(/^Created/)).toBeNull();
+    expect(screen.getByRole("article", { name: "Follow up" })).not.toHaveAccessibleDescription(/Created/);
+  });
+
+  it.each([null, "Campaign"])("ignores hidden Done cards until they are revealed (focus %s)", (focusWorkstream) => {
+    renderBoard({ tasks: repeatedTasks, doneVisible: false, focusWorkstream });
+    expect(screen.queryByText(/^Created/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "1 done hidden" }));
+    expect(screen.getByText("Created Dec 8, 2026")).toBeInTheDocument();
+    expect(screen.getByText("Created Dec 10, 2026")).toBeInTheDocument();
+  });
+
+  it("matches titles across visible workstreams and stops matching outside the focused workstream", () => {
+    const tasks = repeatedTasks.map((task) => task.id === "second" ? { ...task, workstream: "Safety" } : task);
+    const props = renderBoard({ tasks });
+    expect(screen.getAllByText(/^Created/)).toHaveLength(2);
+    props.rerenderBoard({ focusWorkstream: "Campaign" });
+    expect(screen.queryByText(/^Created/)).toBeNull();
+    props.rerenderBoard({ focusWorkstream: null });
+    expect(screen.getAllByText(/^Created/)).toHaveLength(2);
+  });
+
+  it.each([
+    ["en", "Created Jul 21, 2026", "Created Jul 22, 2026"],
+    ["es", "Creada el 21 jul 2026", "Creada el 22 jul 2026"],
+  ])("distinguishes same-title open and done cards in %s", (lang, doneLabel, openLabel) => {
+    const tasks = [
+      { id: "done", title: "Follow up", status: "done", workstream: "Campaign", chapterId: "wor", unitId: "unit-1", createdAt: "2026-07-22T05:30:00Z" },
+      { id: "open", title: "Follow up", status: "to_do", workstream: "Campaign", chapterId: "wor", createdAt: "2026-07-22T07:30:00Z" },
+      { id: "legacy", title: "Older task", status: "to_do", workstream: "Campaign", createdAt: null },
+      { id: "invalid", title: "Imported task", status: "done", workstream: "Campaign", createdAt: "unknown" },
+    ];
+    renderBoard({ tasks, lang, t: (key, vars) => translate(lang, key, vars) }, {
+      released: true,
+      organization: { timeZone: "America/New_York" },
+      chapters: [{ chapterId: "wor", timeZone: "America/Chicago" }],
+      units: [{ unitId: "unit-1", chapterId: "wor", timeZone: "America/Los_Angeles" }],
+    });
+
+    const [open, done] = screen.getAllByRole("article", { name: "Follow up" });
+    expect(within(open).getByText(openLabel)).toHaveAttribute("datetime", "2026-07-22");
+    expect(within(done).getByText(doneLabel)).toHaveAttribute("datetime", "2026-07-21");
+    expect(open).toHaveAccessibleDescription(expect.stringContaining(openLabel));
+    expect(done).toHaveAccessibleDescription(expect.stringContaining(doneLabel));
+    expect(cardFor("Older task").querySelector("time")).toBeNull();
+    expect(cardFor("Imported task").querySelector("time")).toBeNull();
+  });
+});
+
 describe("card focus stop description", () => {
   function cardTasks() {
     return structuredClone(fallbackData).tasks.map((task) => {
@@ -384,7 +480,7 @@ describe("card focus stop description", () => {
   it("exposes status, assignee and due date on an ordinary card while keeping the title as its name", () => {
     renderBoard({ tasks: cardTasks() });
     const card = screen.getByRole("article", { name: "Coworker outreach calls" });
-    expect(card).toHaveAccessibleDescription("Status: In progress. Assigned to Priya Shah, Maria Santos. Due Aug 28");
+    expect(card).toHaveAccessibleDescription("Status: In progress. Assigned to Priya Shah, Maria Santos. Due Aug 28, 2099");
     expect(card).toHaveAccessibleName("Coworker outreach calls");
   });
 
@@ -397,7 +493,7 @@ describe("card focus stop description", () => {
   it("adds overdue and blocked at the same focus stop", () => {
     renderBoard({ tasks: cardTasks() });
     expect(screen.getByRole("article", { name: "Clear issue intake backlog" }))
-      .toHaveAccessibleDescription("Status: In progress. Assigned to Jordan Lee. Due Jul 25. Overdue. This task is blocked");
+      .toHaveAccessibleDescription("Status: In progress. Assigned to Jordan Lee. Due Jul 25, 2026. Overdue. This task is blocked");
     // A done card past its date is not overdue.
     expect(screen.getByRole("article", { name: "Update committee contact roster" }).getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByRole("article", { name: "Update committee contact roster" })).not.toHaveAccessibleDescription(/Overdue/);
@@ -407,6 +503,9 @@ describe("card focus stop description", () => {
     renderBoard({ tasks: cardTasks(), t: (key, vars) => translate("es", key, vars), lang: "es" });
     expect(screen.getByRole("article", { name: "Translate bargaining pulse" }))
       .toHaveAccessibleDescription("Estado: Por hacer. Sin asignar. Sin fecha de vencimiento");
+    const datedCard = screen.getByRole("article", { name: "Coworker outreach calls" });
+    expect(within(datedCard).getByText("28 ago 2099")).toHaveAttribute("datetime", "2099-08-28");
+    expect(datedCard).toHaveAccessibleDescription(/Vence el 28 ago 2099$/);
     expect(screen.getByRole("article", { name: "Clear issue intake backlog" }))
       .toHaveAccessibleDescription(/^Estado: En progreso\. Asignada a Jordan Lee\. Vence el .+\. Vencida\. Esta tarea está bloqueada$/);
   });
@@ -478,12 +577,12 @@ describe("the card keyboard map", () => {
 
   it("announces a keyboard reorder as a reorder — never as a move into the column it never left", () => {
     // A same-column reorder keeps the card's workstream AND its status. The
-    // transfer sentence ("Moved to Chapter") told a screen-reader member the
+    // transfer sentence ("Moved to Campaign") told a screen-reader member the
     // card had travelled somewhere, which is the one thing that did not happen.
     const props = renderBoard({ onReorder: vi.fn(() => "moved") });
     fireEvent.keyDown(cardFor("Prepare August campaign meeting"), { key: "ArrowUp", altKey: true });
-    expect(props.liveAnnounce).toHaveBeenLastCalledWith("Reordered in Chapter");
-    expect(props.liveAnnounce).not.toHaveBeenCalledWith(t("kanban.moved", { name: "Chapter" }));
+    expect(props.liveAnnounce).toHaveBeenLastCalledWith("Reordered in Campaign");
+    expect(props.liveAnnounce).not.toHaveBeenCalledWith(t("kanban.moved", { name: "Campaign" }));
   });
 
   it.each([["ArrowUp", "atStart"], ["ArrowDown", "atEnd"]])(
@@ -602,7 +701,7 @@ describe("focus bar name and hidden-done keyboard restore", () => {
 
   it("moves focus to the first revealed done card in a workstream column", () => {
     renderBoard({ doneVisible: false });
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     const trigger = within(column).getByRole("button", { name: t("kanban.hiddenDone", { count: 1 }) });
     fireEvent.click(trigger);
 
@@ -619,7 +718,7 @@ describe("focus bar name and hidden-done keyboard restore", () => {
   });
 
   it("moves focus to the first revealed card in a focused-status column", () => {
-    renderBoard({ focusWorkstream: "Chapter", doneVisible: false });
+    renderBoard({ focusWorkstream: "Campaign", doneVisible: false });
     const column = document.querySelector('.kan-col--status[data-status="done"]');
     const trigger = within(column).getByRole("button", { name: t("kanban.hiddenDone", { count: 1 }) });
     fireEvent.click(trigger);
@@ -635,7 +734,7 @@ describe("focus bar name and hidden-done keyboard restore", () => {
     renderBoard({ tasks, workstreamNames: WORKSTREAMS, doneVisible: false });
     expect(screen.queryByRole("button", { name: /done hidden/ })).toBeNull();
 
-    const composer = within(columnFor("Chapter")).getAllByRole("button", { name: "New task" })[0];
+    const composer = within(columnFor("Campaign")).getAllByRole("button", { name: "New task" })[0];
     composer.focus();
     expect(document.activeElement).toBe(composer);
     expect(document.activeElement).not.toBe(document.body);
@@ -643,7 +742,7 @@ describe("focus bar name and hidden-done keyboard restore", () => {
 
   it("does not steal focus when the view setting shows done cards", () => {
     const props = renderBoard({ doneVisible: false });
-    const composer = within(columnFor("Chapter")).getAllByRole("button", { name: "New task" })[0];
+    const composer = within(columnFor("Campaign")).getAllByRole("button", { name: "New task" })[0];
     composer.focus();
     expect(screen.queryByRole("article", { name: "Update committee contact roster" })).toBeNull();
 
@@ -657,7 +756,7 @@ describe("focus bar name and hidden-done keyboard restore", () => {
 describe("board inline creation keeps the title field focused while it saves (#8435)", () => {
   it("keeps the new-task field focused through the save, and creates the task once", async () => {
     const props = renderBoard();
-    const column = columnFor("Chapter");
+    const column = columnFor("Campaign");
     fireEvent.click(within(column).getAllByRole("button", { name: "New task" })[0]);
     const input = within(column).getByPlaceholderText("Task title…");
     fireEvent.change(input, { target: { value: "Book the hall" } });

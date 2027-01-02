@@ -59,9 +59,10 @@ function fixture() {
   ]) mkdirSync(join(root, dir), { recursive: true });
   cpSync(scriptSource, join(root, "scripts", "verify-repository-conventions.mjs"));
   mkdirSync(join(root, "scripts", "lib"), { recursive: true });
-  for (const name of ["provenance.mjs", "db-contract-inventories.mjs", "db-contract-tables.mjs", "inline-operation-key-scan.mjs", "swallowed-error-scan.mjs", "eastern-time-scan.mjs", "fixed-zone-scan.mjs"]) {
+  for (const name of ["provenance.mjs", "db-contract-inventories.mjs", "db-contract-tables.mjs", "inline-operation-key-scan.mjs", "internal-reference-scan.mjs", "denied-identity.mjs", "added-private-name-scan.mjs", "sibling-deny-list.mjs", "swallowed-error-scan.mjs", "eastern-time-scan.mjs", "fixed-zone-scan.mjs", "migration-zero-row-gate-scan.mjs"]) {
     cpSync(join(repoRoot, "scripts/lib", name), join(root, "scripts/lib", name));
   }
+  cpSync(join(repoRoot, "config/sample-backend.json"), join(root, "config/sample-backend.json"));
   for (const name of [
     "migration-naming.md",
     "rls-policy-comments.md",
@@ -600,6 +601,15 @@ describe("added-file policy", () => {
     expect(addedFileFindings([{ path: "src/a.js", size: ADDED_FILE_MAX_BYTES + 1 }])).toHaveLength(1);
     expect(addedFileFindings([{ path: "src/a.js", size: ADDED_FILE_MAX_BYTES + 1, previousSize: ADDED_FILE_MAX_BYTES + 1 }])).toEqual([]);
     expect(addedFileFindings([{ path: "src/a.js", size: ADDED_FILE_MAX_BYTES + 1, previousSize: ADDED_FILE_MAX_BYTES }])).toHaveLength(1);
+  });
+
+  it("holds an allowlisted file to its maxBytes ceiling (#14725 review)", () => {
+    const allowlist = [{ path: "workers/w.js", reason: "bundled list", record: "R", maxBytes: 2_000_000 }];
+    const grown = { path: "workers/w.js", size: 2_000_001, previousSize: 1_900_000 };
+    expect(addedFileFindings([{ ...grown, size: 2_000_000 }], allowlist)).toEqual([]);
+    expect(addedFileFindings([grown], allowlist))
+      .toEqual(["workers/w.js: 2000001 bytes, over its allowlisted ceiling of 2000000; raise maxBytes in config/repository-added-file-allowlist.json only with review"]);
+    expect(addedFileFindings([grown], [{ ...allowlist[0], maxBytes: undefined }])).toEqual([]);
   });
 });
 

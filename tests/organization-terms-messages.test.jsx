@@ -16,23 +16,27 @@ describe("system sender wording follows saved organization terms", () => {
   it.each(["en", "es"])("renames the reserved role, preserving authored titles and message text in %s", (lang) => {
     const t = organizationTranslator(lang, { "term.chapter": "unit" });
     const row = withSystemSenderLabels(generic, t);
-    expect(row.sender).toMatch(/unit/i);
+    expect(row.sender).toMatch(lang === "en" ? /unit/i : /campaña/i);
     expect(row.messages[0].sender_name).toBe(row.sender);
     expect(row.messages[0].body).toBe("Chapter meeting question");
     expect(generic.sender).toBe("Campaign committee member");
     const named = { ...generic, sender: "Example Chapter", messages: [] };
     expect(withSystemSenderLabels(named, t)).toBe(named);
     expect(withSystemSenderLabels({ ...named, senderLabelKey: "untrusted.key" }, t).sender).toBe("Example Chapter");
-    const broadcast = withSystemSenderLabels({ sender: "Campaign committee member", title: "Chapter meeting", body: "Authored chapter update" }, t);
-    expect(broadcast.sender).toMatch(/unit/i);
-    expect(broadcast.title).toBe("Chapter meeting");
+    const broadcast = withSystemSenderLabels({ sender: "Campaign committee member", title: "campaign meeting", body: "Authored chapter update" }, t);
+    expect(broadcast.sender).toMatch(lang === "en" ? /unit/i : /campaña/i);
+    expect(broadcast.title).toBe("campaign meeting");
     expect(broadcast.body).toBe("Authored chapter update");
   });
 
   it("keeps system provenance across a second label save and has no requirement for a message window", () => {
     const row = { sender: "Unit committee member", senderLabelKey: "inbox.chapterSteward" };
     expect(withSystemSenderLabels(row, organizationTranslator("en", { "term.chapter": "section" })).sender).toBe("Section committee member");
-    expect(withSystemSenderLabels(generic, organizationTranslator("en"))).toBe(generic);
+    // #14849: the label writes the role as a title; a row already in it is
+    // returned as is, and the server's stored "Chapter committee member" takes it.
+    const current = { ...generic, sender: "Campaign committee member", messages: [{ ...generic.messages[0], sender_name: "Campaign committee member" }] };
+    expect(withSystemSenderLabels(current, organizationTranslator("en"))).toBe(current);
+    expect(withSystemSenderLabels(generic, organizationTranslator("en"))).toEqual(current);
     const mixed = { ...generic, messages: [
       { sender_kind: "member", sender_name: "Campaign committee member", body: "Member text" },
       { sender_kind: "steward", sender_name: "Example Chapter", body: "Named sender" },

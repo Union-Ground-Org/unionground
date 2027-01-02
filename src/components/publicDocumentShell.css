@@ -18,6 +18,14 @@
   list-style: none;
 }
 .public-document-contents > summary::-webkit-details-marker { display: none; }
+.public-document-contents__current {
+  display: block;
+  color: var(--sg-light-brand);
+  font: 600 var(--sg-font-size-body)/var(--sg-type-line-body) var(--sg-font-family-body);
+  overflow-wrap: anywhere;
+}
+.public-document-contents > summary:has(.public-document-contents__current) { padding-block: var(--sg-space-s12); }
+.public-document-index.public-document-contents nav a[aria-current="location"] { color: var(--sg-light-brand); font-weight: 700; }
 .public-document-contents > summary::after {
   content: "";
   width: 8px;
@@ -28,7 +36,7 @@
   flex: none;
 }
 .public-document-contents[open] > summary::after { transform: rotate(-135deg); }
-.public-document-contents > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 14px; }
+.public-document-contents > summary:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; border-radius: 14px; }
 .public-document-index.public-document-contents nav {
   grid-template-columns: 1fr;
   gap: 0;
@@ -36,6 +44,15 @@
   border-top: 1px solid var(--border);
 }
 .public-document-index.public-document-contents nav a { min-height: 48px; color: var(--foreground); font-size: 15px; }
+/* The folded contents are the page card's first row, edge to edge,
+   with the card's own line under them instead of a second outlined box. */
+.legal-page > .public-document-index.public-document-contents {
+  margin: -24px -20px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--sg-light-line);
+  border-radius: var(--sg-theme-corner-card) var(--sg-theme-corner-card) 0 0;
+  background: transparent;
+}
 
 /* One call to action inside a document page, e.g. Request to join on
    /pricing (REQ-UG-PUBLIC-PRICING-PAGE-FREE-NO-COST-20261104).
@@ -48,9 +65,9 @@
   min-height: 48px;
   margin-top: 14px;
   padding: 12px 20px;
-  border-radius: 12px;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-button-primary-fill);
+  color: var(--sg-button-primary-label);
   font-family: var(--display);
   font-size: 15px;
   font-weight: 800;
@@ -58,10 +75,17 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.legal-page .public-document-action:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.legal-page .public-document-action:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.legal-page .public-document-action:hover { background: var(--sg-button-primary-hover); }
+.legal-page .public-document-action:active { background: var(--sg-button-primary-pressed); }
+/* Request to join is the page's primary, as on Home and Free pilot (button
+   system B), and spans the column on a phone. */
+@media (max-width: 600px) {
+  .legal-page a.public-document-action[href="/join"] { display: flex; width: 100%; }
+}
 
-/* The information pages under the site's shared header and footer (owner
-   decision of November 17, 2026). Those two run the full width, so the shell
+/* The information pages under the site's shared header and footer.
+   Those two run the full width, so the shell
    gives up its side padding and the contents-and-text row takes the site's
    one page width itself. The contents list stays clear of the sticky header. */
 .public-document-shell.site-page { padding: 0; }
@@ -72,11 +96,71 @@
 }
 @media (min-width: 761px) {
   .public-document-shell.site-page .public-document-index { top: 92px; }
+  /* The list stays whole in the window (a long one scrolls inside
+     itself), every item has the same space above and below its text however
+     many lines it takes, and the section being read is marked. */
+  .public-document-index {
+    max-height: calc(100vh - 116px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .public-document-index nav { gap: 0; }
+  .public-document-index nav a {
+    min-height: 44px;
+    padding: 13px 12px;
+    border-inline-start: 2px solid var(--sg-light-line);
+    font-size: var(--sg-font-size-body);
+    text-wrap: pretty;
+  }
+  .public-document-index nav a:is(:hover, :focus-visible) { background: var(--sg-light-card-2); }
+  .public-document-index nav a:focus-visible { outline: 3px solid var(--sg-light-focus); outline-offset: -3px; }
+  .public-document-index nav a[aria-current="location"] {
+    border-inline-start-color: var(--sg-light-brand);
+    background: var(--sg-light-brand-tint);
+    color: var(--sg-light-on-brand-tint);
+    font-weight: 700;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .public-document-index nav a, .public-document-contents > summary::after {
+    transition: background-color var(--sg-motion-duration-default) var(--sg-theme-ease), transform var(--sg-motion-duration-base) var(--sg-theme-ease);
+  }
 }
 
-/* The pine look gives the page a pine top that carries on from the header:
-   the text card rises over it and the contents list starts below it. On a
-   phone the contents control is a card of its own and sits on the band too. */
+/* Balance the reading card on wide screens without moving the contents
+   off the site's shared left edge or widening the reading measure. */
+@media (min-width: 1440px) {
+  .public-document-shell.site-page .public-document-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 760px) minmax(0, 1fr);
+  }
+  /* The list sits against the card, not at the far edge of the
+     empty column beside it. */
+  .public-document-shell.site-page .public-document-index { justify-self: end; width: 100%; max-inline-size: 220px; }
+}
+/* Pages with fewer than five sections omit the
+   contents sidebar and keep the 760px reading card centered. */
+.public-document-shell.site-page .public-document-layout.public-document-layout--no-index {
+  grid-template-columns: minmax(0, 760px);
+  justify-content: center;
+}
+
+/* Size the desktop band to the title, including long Spanish headings.
+   Pages with an in-card heading retain the original background behind it. */
+.public-document-title { padding-block: var(--sg-space-s24); scroll-margin-top: 68px; text-align: center; }
+.public-document-title .eyebrow { margin: 0; color: var(--sg-light-ink-2); }
+.public-document-title h1 {
+  margin: var(--sg-space-s12) auto 0;
+  font: 800 var(--sg-public-type-title)/var(--sg-type-line-title) var(--sg-font-family-display);
+  color: var(--sg-light-ink);
+  overflow-wrap: anywhere;
+}
+.public-document-shell.site-page .public-document-title + .public-document-layout { margin-top: 0; padding-top: var(--sg-space-s24); }
+.public-document-title + .public-document-layout .legal-page { padding-top: clamp(24px, 3vw, 44px); }
+.public-document-title + .public-document-layout .legal-page__intro { margin-top: 0; }
+:root[data-site-look="pine"] .public-document-title { background: linear-gradient(160deg, var(--sg-light-brand-deep), var(--sg-light-brand-2)); }
+:root[data-site-look="pine"] .public-document-title :is(.eyebrow, h1) { color: var(--sg-light-on-primary); }
+:root[data-site-look="pine"] .public-document-shell.site-page .public-document-title + .public-document-layout::before { content: none; }
+:root[data-site-look="pine"] .public-document-shell.site-page .public-document-title + .public-document-layout > aside.public-document-index { margin-top: 0; }
 :root[data-site-look="pine"] .public-document-shell.site-page { overflow-x: clip; }
 :root[data-site-look="pine"] .public-document-shell.site-page .public-document-layout { margin-top: 0; padding-top: 40px; }
 :root[data-site-look="pine"] .public-document-shell.site-page .public-document-layout::before {
@@ -94,3 +178,32 @@
 @media (min-width: 761px) {
   :root[data-site-look="pine"] .public-document-shell.site-page .public-document-layout > aside.public-document-index { position: sticky; margin-top: 168px; }
 }
+
+/* On a phone the pine top is no taller than the
+   start of the card, with no empty strip above it. The folded contents is
+   already the card's first row, with its own line under it. */
+@media (max-width: 760px) {
+  .public-document-shell.site-page .public-document-layout { row-gap: 0; }
+  :root[data-site-look="pine"] .public-document-shell.site-page .public-document-layout { padding-top: var(--sg-space-s16); }
+  :root[data-site-look="pine"] .public-document-shell.site-page .public-document-layout::before { height: 120px; }
+}
+
+/* Related pages are one row of
+   links, never a bulleted list or two link styles, and every document page
+   ends with Back to top on its own ruled line. The top of the card stops
+   under the sticky site header. */
+.legal-page .doc-related { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 4px 0 0; padding: 0; list-style: none; }
+.doc-related__item { display: flex; }
+.legal-page .doc-related__link { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); font-weight: 700; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.legal-page .doc-related__link:hover,
+.legal-page .doc-related__link:focus-visible { color: var(--success); }
+.site-page .legal-page { scroll-margin-top: 92px; }
+.legal-page .doc-top { max-width: none; margin: 0; padding-top: 12px; border-top: 1px solid var(--track); }
+.legal-page .doc-top__link { display: inline-flex; align-items: center; min-height: 44px; color: var(--primary); font-weight: 700; text-underline-offset: 3px; }
+
+/* Contact's three routes: equal cards, side by side where they fit. */
+.contact-routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 16px; margin: 24px 0 16px; }
+.legal-page .contact-routes__card { margin: 0; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); overflow-wrap: anywhere; }
+.legal-page .contact-routes__card h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; }
+.legal-page .contact-routes__card p { margin: 0; }
+.legal-page .contact-routes__card p + p { margin-top: 8px; }
