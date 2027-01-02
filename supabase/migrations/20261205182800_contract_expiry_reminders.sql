@@ -38,13 +38,13 @@ comment on column private.organization_local_profiles.contract_notice_60_for is
 
 insert into private.notification_copy (key, lang, title, body) values
   ('contract.expiry.180', 'en', 'Contract ends within six months',
-   'Your contract ends on {date}. Open the Local profile to check the dates and plan for bargaining.'),
+   'Your contract ends on {date}. Open the Campaign profile to check the dates and plan for bargaining.'),
   ('contract.expiry.180', 'es', 'El contrato vence en menos de seis meses',
-   'Tu contrato vence el {date}. Abre el Perfil del local para revisar las fechas y planificar la negociación.'),
+   'Tu contrato vence el {date}. Abre el Perfil de la campaña para revisar las fechas y planificar la negociación.'),
   ('contract.expiry.60', 'en', 'Contract ends within two months',
-   'Your contract ends on {date}. Open the Local profile to check the dates and plan for bargaining.'),
+   'Your contract ends on {date}. Open the Campaign profile to check the dates and plan for bargaining.'),
   ('contract.expiry.60', 'es', 'El contrato vence en menos de dos meses',
-   'Tu contrato vence el {date}. Abre el Perfil del local para revisar las fechas y planificar la negociación.');
+   'Tu contrato vence el {date}. Abre el Perfil de la campaña para revisar las fechas y planificar la negociación.');
 
 -- The reminders reach email and push under the administrator's existing
 -- deadline preference, like the other dated general notices.

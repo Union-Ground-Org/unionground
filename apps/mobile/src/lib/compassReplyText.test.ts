@@ -11,8 +11,8 @@ const [member = ''] = sent;
 
 it('holds the same sentences as the website, in both languages', () => {
   expect(COMPASS_NO_SOURCE_REPLIES.map(([english]) => english)).toEqual(keys.map((key) => catalogue.en[key]));
-  // The Spanish names the screen and the committee as the phone does.
-  const named = (text: string | undefined) => text?.replace('Derechos de organización', 'Derechos de organización').replace(/Pide a tu miembro del comité que/u, 'Pide al comité que');
+  // The Spanish names the committee as the phone does.
+  const named = (text: string | undefined) => text?.replace(/Pide a tu miembro del comité que/u, 'Pide al comité que');
   expect(COMPASS_NO_SOURCE_REPLIES.map(([, spanish]) => spanish)).toEqual(keys.map((key) => named(catalogue.es[key])));
 });
 

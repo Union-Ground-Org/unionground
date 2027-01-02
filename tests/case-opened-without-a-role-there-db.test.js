@@ -21,7 +21,9 @@ const undo = () => inTransaction(readFileSync(new URL("../supabase/rollback/2026
 const OBJECTS = ["public.record_member_access_event", "public.list_my_access_history", "member_access_events_actor_role_bounded"];
 // A later file on the same functions stands on this one and comes off first.
 const laterOff = async (db) => {
-  for (const { name } of laterMigrationsNaming(findMigrationName(FRAGMENT), OBJECTS).reverse()) {
+  // This edition's role names stand on one of those files, so they come off before it.
+  const later = [...laterMigrationsNaming(findMigrationName(FRAGMENT), OBJECTS).map(({ name }) => name), findMigrationName("notice_sentences_in_this_editions_words")];
+  for (const name of [...new Set(later)].sort().reverse()) {
     await db.query(inTransaction(readFileSync(new URL(`../supabase/rollback/${name}`, import.meta.url), "utf8")));
   }
 };

@@ -240,6 +240,12 @@ describe("case handoff drafts", () => {
     expect(draft).toBe("Resumen de traspaso\nReferencia del asunto: GR-102\nActualizaciones recientes:\n- Fecha de reunión confirmada");
   });
 
+  it("leaves out a stored step key and keeps a step written in words, at any length", () => {
+    const draft = (step) => buildCaseHandoffDraft({ currentStepLabel: step, lang: "en" });
+    for (const key of ["step_1", "step-2", "STEP3", "first_meeting.follow_up", `${"0_".repeat(400)}0`]) expect(draft(key), key).not.toContain(key);
+    for (const words of ["First meeting", "Step 2: answer", "a..b", "meeting_", `${"0_".repeat(400)}!`]) expect(draft(words), words).toContain(words);
+  });
+
   it("handles an empty case without inventing a step, reference, deadline, or update", () => {
     expect(buildCaseHandoffDraft({
       lang: "es", caseRecord: { id: uuid, reference: uuid, step: "mediation" },

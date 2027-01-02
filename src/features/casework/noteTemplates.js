@@ -62,7 +62,7 @@ export function caseNoteTemplates(lang) {
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/giu;
 const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/u;
 const ZONED_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/iu;
-const MACHINE_STEP_KEY = /^(?:\w+(?:[_.]\w+)+|step-?\d+)$/iu;
+const MACHINE_STEP_KEY = /^(?:(?=.+[_.].)\w+(?:\.\w+)*|step-?\d+)$/iu;
 
 function summaryText(value) {
   return typeof value === "string" ? value.replace(UUID, "").replace(/\s+/gu, " ").trim() : "";

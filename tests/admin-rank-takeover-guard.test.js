@@ -356,7 +356,11 @@ live("admin rank guard on a disposable database", () => {
 
   async function attempts(actor, target) {
     await actAs(actor);
+    await client.query("savepoint signin_attempt");
     const signin = await capture("select public.begin_member_signin_recovery($1,$2,'lost_inbox') as v", [target, hash(`${randomUUID()}@example.invalid`)]);
+    // An open sign-in recovery reserves the account (20261220228000), so an
+    // allowed one is taken back before the next path is tried.
+    if (signin.ok) await client.query("rollback to savepoint signin_attempt");
     const reissue = await capture("select public.begin_member_password_reissue($1) as v", [target]);
     const mfa = await capture("select public.authorize_mfa_reset($1) as v", [target]);
     const mfaBegin = await capture("select public.begin_mfa_reset($1) as v", [target]);

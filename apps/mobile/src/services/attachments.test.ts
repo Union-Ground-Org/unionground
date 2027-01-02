@@ -63,7 +63,7 @@ vi.mock('expo-file-system', () => {
     uri: string;
 
     constructor(...parts: Array<string | { uri: string }>) {
-      this.uri = parts.map((part) => typeof part === 'string' ? part : part.uri).join('/').replace('file:///cache/', 'file:///cache/');
+      this.uri = parts.map((part) => typeof part === 'string' ? part : part.uri).join('/');
     }
 
     get exists() { return mocks.files.get(this.uri)?.exists ?? false; }
@@ -148,7 +148,7 @@ vi.mock('expo-file-system', () => {
     uri: string;
 
     constructor(...parts: Array<string | { uri: string }>) {
-      this.uri = parts.map((part) => typeof part === 'string' ? part : part.uri).join('/').replace('file:///cache/', 'file:///cache/');
+      this.uri = parts.map((part) => typeof part === 'string' ? part : part.uri).join('/');
     }
 
     get exists() { return mocks.directories.has(this.uri); }

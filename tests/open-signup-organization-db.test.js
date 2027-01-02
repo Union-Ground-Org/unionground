@@ -500,7 +500,7 @@ live('22. G8: an unverified organization cannot start a Stripe connection', asyn
   await withClient(async (c) => {
     const shell = await unverifiedOrg(c);
     const verified = await verifiedOrg(c);
-    const save = (org, requester, redirect = 'https://unionground.org/api/dues-stripe-connect') => rpc(c, 'public.save_dues_stripe_oauth_state($1,$2,$3,$4,$5,$6,$7)', [
+    const save = (org, requester, redirect = 'https://demo.example.com/api/dues-stripe-connect') => rpc(c, 'public.save_dues_stripe_oauth_state($1,$2,$3,$4,$5,$6,$7)', [
       sha256(`state-${randomUUID()}`), org, requester, 'admin', sha256(`browser-${randomUUID()}`),
       redirect, new Date(Date.now() + 5 * 60 * 1000),
     ], 'service_role');
@@ -508,10 +508,9 @@ live('22. G8: an unverified organization cannot start a Stripe connection', asyn
     await expectRefusal(save(shell.org, shell.admin.user), '42501', VERIFICATION);
     await save(verified.org, verified.admin.user);
     expect((await c.query('select count(*)::int as n from private.dues_stripe_oauth_states where organization_id = $1', [verified.org])).rows[0].n).toBe(1);
-    // The demo's callback in this edition is demo.example.com; any other address is refused.
-    await save(verified.org, verified.admin.user, 'https://demo.example.com/api/dues-stripe-connect');
+    // Any other address is refused, and nothing is stored for it.
     await expectRefusal(save(verified.org, verified.admin.user, 'https://another.example.com/api/dues-stripe-connect'), '22023', 'invalid dues Stripe state');
-    expect((await c.query('select count(*)::int as n from private.dues_stripe_oauth_states where organization_id = $1', [verified.org])).rows[0].n).toBe(2);
+    expect((await c.query('select count(*)::int as n from private.dues_stripe_oauth_states where organization_id = $1', [verified.org])).rows[0].n).toBe(1);
     await c.query("select set_config('request.jwt.claims','',true)");
     await expectRefusal(owner(c, "insert into public.dues_provider_connections(organization_id,provider,state) values ($1,'stripe_dues','pending')", [shell.org]), '42501', VERIFICATION);
     expect((await owner(c, "insert into public.dues_provider_connections(organization_id,provider,state) values ($1,'stripe_dues','pending')", [verified.org])).rowCount).toBe(1);
