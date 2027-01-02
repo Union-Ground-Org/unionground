@@ -6,15 +6,15 @@ import { storedNoticeText } from './storedNoticeWords';
 // The database stores every notice in this edition's words since this
 // migration; a row sent before it keeps the older words. The phone matches a
 // notice by its text, so both must read the same here.
-const MIGRATION = '../../../../supabase/migrations/20261221067272_stored_notices_in_this_editions_words.sql';
-const sql = readFileSync(new URL(MIGRATION, import.meta.url), 'utf8');
+const MIGRATIONS = ['20261221067272_stored_notices_in_this_editions_words.sql', '20261221067277_left_out_switches_held_and_small_repairs.sql'];
+const sql = MIGRATIONS.map((name) => readFileSync(new URL(`../../../../supabase/migrations/${name}`, import.meta.url), 'utf8')).join('\n');
 const quoted = "'((?:[^']|'')*)'";
 const plain = (text: string | undefined) => (text ?? '').replaceAll("''", "'").replace(/\{[a-z_]+\}/gu, 'Ana');
 const notices = [...sql.matchAll(new RegExp(`\\(${quoted}, '(en|es)', ${quoted}, ${quoted}, ${quoted}, ${quoted}\\)`, 'gu'))]
   .map((row) => ({ name: `${row[1]} (${row[2]})`, before: [plain(row[3]), plain(row[4])], now: [plain(row[5]), plain(row[6])] }));
 
 describe('notices as the database stores them', () => {
-  it('reads the whole migration', () => { expect(notices.length).toBeGreaterThan(190); });
+  it('reads both migrations whole', () => { expect(notices).toHaveLength(237); });
   it.each(notices)('shows $name the same, stored before or after the rewording', ({ before, now }) => {
     expect(now.map(storedNoticeText)).toEqual(before.map(storedNoticeText));
   });

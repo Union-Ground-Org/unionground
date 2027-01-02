@@ -1,5 +1,5 @@
 import { formStewardNotices } from "./formsWithoutSteward.js";
-import { inThisEditionsWords, replacedOlderWords } from "./storedNoticeWords.js";
+import { inThisEditionsWords, replacedOlderWords, storedBetweenRewordings } from "./storedNoticeWords.js";
 import { matchSetbackNotice, readNoticeValues, setbackNotices, splitNoticePair } from "./setbackNoticeCopy.js";
 import { ACCOUNT_DELETED_NOTICE_KEY, accountDeletedNotice } from "./accountDeletedNoticeCopy.js";
 import { FILING_DATE_NOTICE, FILING_DATE_URGENT_BEFORE, FILING_DATE_WARNING_BEFORE } from "./filingDateNoticeCopy.js";
@@ -90,8 +90,9 @@ function reworded(item) {
   if (ballotNoticePresentation({ ...item, kind: "votes", copy_key: null })) return item;
   const own = inThisEditionsWords(item);
   if (own.title !== item.title && own.body !== item.body) return own;
-  // An older line beside a newer one is not a pair the database stored.
-  if (replacedOlderWords(own.title === item.title ? item.title : item.body)) return item;
+  // An older line beside a newer one is not a pair the database stored, but for the
+  // notices it reworded twice.
+  if (!storedBetweenRewordings(item.body) && replacedOlderWords(own.title === item.title ? item.title : item.body)) return item;
   if (STORED_WITHOUT_TEMPLATE.has(item.copy_key)) return own;
   if (formDecisionNoticePresentation(own)) return own;
   const unkeyed = item.copy_key == null ? unkeyedNoticeCopy(own) : null;

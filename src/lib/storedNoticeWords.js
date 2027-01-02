@@ -1,3 +1,22 @@
+// The co-sign notices were reworded twice. These are the sentences between the
+// two: some were stored under a title that has not changed since.
+const BETWEEN_REWORDINGS = [
+  ["A worker invited you to co-sign an alliance issue. Open Forms to review and accept or decline.", "A worker invited you to co-sign a group workplace issue. Open Forms to review and accept or decline."],
+  ["Un trabajador te invitó a cofirmar un asunto en alianza. Abre Formularios para revisarlo y aceptar o rechazar.", "Un trabajador te invitó a cofirmar un asunto laboral de grupo. Abre Formularios para revisarlo y aceptar o rechazar."],
+  ["A worker accepted your invitation to co-sign your alliance issue.", "A worker accepted your invitation to co-sign your group workplace issue."],
+  ["Un trabajador aceptó tu invitación para cofirmar tu asunto en alianza.", "Un trabajador aceptó tu invitación para cofirmar tu asunto laboral de grupo."],
+  ["An alliance issue you co-signed was edited. Please review and re-affirm your co-signature.", "A group workplace issue you co-signed was edited. Please review and re-affirm your co-signature."],
+  ["Se editó un asunto en alianza que cofirmaste. Revísalo y reconfirma tu cofirma.", "Se editó un asunto laboral de grupo que cofirmaste. Revísalo y reconfirma tu cofirma."],
+  ["Alliance issue approved", "Group workplace issue approved"],
+  ["An alliance issue you co-signed was approved by a committee member.", "A group workplace issue you co-signed was approved by a committee member."],
+  ["Asunto en alianza aprobado", "Asunto laboral de grupo aprobado"],
+  ["Un miembro del comité aprobó un asunto en alianza que cofirmaste.", "Un miembro del comité aprobó un asunto laboral de grupo que cofirmaste."],
+  ["Someone withdrew their signature from your alliance issue. Open Forms and ask a committee member to review the next step with you.", "Someone withdrew their signature from your group workplace issue. Open Forms and ask a committee member to review the next step with you."],
+  ["Alguien retiró su firma de tu asunto de alianza. Abre Formularios y pide a un miembro del comité que revise contigo el siguiente paso.", "Alguien retiró su firma de tu asunto laboral de grupo. Abre Formularios y pide a un miembro del comité que revise contigo el siguiente paso."],
+  ["A co-signer withdrew from your alliance issue.", "A co-signer withdrew from your group workplace issue."],
+  ["Un cofirmante se retiró de tu asunto en alianza.", "Un cofirmante se retiró de tu asunto laboral de grupo."],
+];
+
 // The database writes a notice in its own words and keeps them. This edition
 // says issue, campaign and committee, so a stored notice is put in those words
 // where it is shown. The website and the phone apps read this one list. Only a
@@ -5,6 +24,7 @@
 // The left side is the stored text. {value} stands for a name, a date or a
 // count inside it, which is kept.
 const STORED_NOTICE_WORDS = [
+  ...BETWEEN_REWORDINGS,
   ["Tu solicitud para dirigir {value} no entró en vigor porque el capítulo ya no cumple las condiciones.", "Tu solicitud para dirigir {value} no entró en vigor porque la campaña ya no cumple las condiciones."],
   ["A Steward asks you to take over a case", "A committee member asks you to take over an issue"],
   ["A ballot you can vote in closes within a day. Open Voice to cast your vote.", "A vote you can take part in closes within a day. Open Voice to cast your vote."],
@@ -446,6 +466,9 @@ export function storedNoticeText(text) {
 
 /** Whether these words replaced other ones, so the text is of the newer kind. */
 export const replacedOlderWords = (text) => (BEFORE.get(text) ?? []).some((stored) => stored !== text);
+
+/** Whether the text was stored between two rewordings, when a newer title could stand beside it. */
+export const storedBetweenRewordings = (text) => BETWEEN_REWORDINGS.some(([stored]) => stored === text);
 
 /** A notice with its stored title and body in this edition's words; anything else about it is unchanged. */
 export function inThisEditionsWords(notice) {
