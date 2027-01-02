@@ -572,8 +572,8 @@ it('opens worker Meetings from new-event and reminder rows in Activity', async (
 });
 
 it.each<['en' | 'es', 'ios' | 'android', string, string, string, string]>([
-  ['en', 'ios', 'Your issue was reopened', 'A practice resolution was undone. Open Issues to see its current status.', 'Co-sign invitation', 'A worker invited you to co-sign an alliance issue. Open Forms to review and accept or decline.'],
-  ['es', 'android', 'Tu asunto se reabrió', 'Se deshizo una resolución de práctica. Abre Asuntos para ver su estado actual.', 'Invitación para cofirmar', 'Un trabajador te invitó a cofirmar un asunto en alianza. Abre Formularios para revisarlo y aceptar o rechazar.'],
+  ['en', 'ios', 'Your issue was reopened', 'A practice resolution was undone. Open Issues to see its current status.', 'Co-sign invitation', 'A worker invited you to co-sign a group workplace issue. Open Forms to review and accept or decline.'],
+  ['es', 'android', 'Tu asunto se reabrió', 'Se deshizo una resolución de práctica. Abre Asuntos para ver su estado actual.', 'Invitación para cofirmar', 'Un trabajador te invitó a cofirmar un asunto laboral de grupo. Abre Formularios para revisarlo y aceptar o rechazar.'],
 ])('opens the named Issues and Forms screens in %s on %s', async (language, platform, caseTitle, caseBody, formTitle, formBody) => {
   setPlatform(platform);
   port.language = language;

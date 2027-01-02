@@ -6,30 +6,30 @@ import { SearchView } from "../src/views/SearchView.jsx";
 
 const invitation = {
   key: "cosign.invited",
-  en: ["Co-sign invitation", "A worker invited you to co-sign an alliance issue. Open Forms to review and accept or decline."],
-  es: ["Invitación para cofirmar", "Un trabajador te invitó a cofirmar un asunto en alianza. Abre Formularios para revisarlo y aceptar o rechazar."],
+  en: ["Co-sign invitation", "A worker invited you to co-sign a group workplace issue. Open Forms to review and accept or decline."],
+  es: ["Invitación para cofirmar", "Un trabajador te invitó a cofirmar un asunto laboral de grupo. Abre Formularios para revisarlo y aceptar o rechazar."],
 };
 const acceptance = {
   key: "cosign.accepted",
-  en: ["Co-signer accepted", "A worker accepted your invitation to co-sign your alliance issue."],
-  es: ["Cofirma aceptada", "Un trabajador aceptó tu invitación para cofirmar tu asunto en alianza."],
+  en: ["Co-signer accepted", "A worker accepted your invitation to co-sign your group workplace issue."],
+  es: ["Cofirma aceptada", "Un trabajador aceptó tu invitación para cofirmar tu asunto laboral de grupo."],
 };
 const copyPairs = [
   invitation, acceptance,
   {
     key: "cosign.withdrew",
-    en: ["Co-signer withdrew", "A co-signer withdrew from your alliance issue."],
-    es: ["Una cofirma se retiró", "Un cofirmante se retiró de tu asunto en alianza."],
+    en: ["Co-signer withdrew", "A co-signer withdrew from your group workplace issue."],
+    es: ["Una cofirma se retiró", "Un cofirmante se retiró de tu asunto laboral de grupo."],
   },
   {
     key: "cosign.reaffirm",
-    en: ["Re-affirm your co-signature", "An alliance issue you co-signed was edited. Please review and re-affirm your co-signature."],
-    es: ["Reconfirma tu cofirma", "Se editó un asunto en alianza que cofirmaste. Revísalo y reconfirma tu cofirma."],
+    en: ["Re-affirm your co-signature", "A group workplace issue you co-signed was edited. Please review and re-affirm your co-signature."],
+    es: ["Reconfirma tu cofirma", "Se editó un asunto laboral de grupo que cofirmaste. Revísalo y reconfirma tu cofirma."],
   },
   {
     key: "cosign.approved",
-    en: ["Alliance issue approved", "An alliance issue you co-signed was approved by a committee member."],
-    es: ["Asunto en alianza aprobado", "Un miembro del comité aprobó un asunto en alianza que cofirmaste."],
+    en: ["Group workplace issue approved", "A group workplace issue you co-signed was approved by a committee member."],
+    es: ["Asunto laboral de grupo aprobado", "Un miembro del comité aprobó un asunto laboral de grupo que cofirmaste."],
   },
 ];
 

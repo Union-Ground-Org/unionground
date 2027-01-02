@@ -295,6 +295,20 @@ live('portable Pulse charts on an owned disposable database', () => {
     expect((await save(member, base, 'organization')).code).toBe('42501');
     expect((await save(peer, base, 'chapter', 'member', personal.value)).code).toBe('42501');
   });
+  it('opens an organization chart for the roles that read Pulse for an organization, and for no other role', async () => {
+    const shared = (await save(admin, base, 'organization', 'admin')).value;
+    const give = async (role) => {
+      await fixture('insert into public.member_roles(user_id,role,chapter_id) values ($1,$2,$3)', [peer, role, chapter]);
+      await fixture('insert into public.member_role_chapters(user_id,role,chapter_id) values ($1,$2,$3)', [peer, role, chapter]);
+    };
+    const allowed = () => as(peer, 'select private.pulse_chart_readable($1,$2,$3,$4) v', [admin, org, chapter, 'organization']);
+    await give('organizer');
+    expect(await allowed()).toMatchObject({ code: '', value: false });
+    expect((await read(peer, shared)).code).toBe('42501');
+    await give('coordinator');
+    expect(await allowed()).toMatchObject({ code: '', value: true });
+    expect(await read(peer, shared, 'coordinator')).toMatchObject({ code: '', value: { scope: 'organization' } });
+  });
   it('returns the original chart on create retry, including after an edit, and allows a fresh identical draft', async () => {
     const key = createKey();
     const original = await create(member, key);

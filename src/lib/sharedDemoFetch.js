@@ -78,7 +78,8 @@ export const PRACTICE_CALLS = new Set([
   "open_organizing_bargaining_cycle", "transition_organizing_bargaining_cycle", "schedule_organizing_bargaining_session",
   "record_organizing_bargaining_session_outcome", "create_organizing_bargaining_proposal", "transition_organizing_bargaining_proposal",
   "record_organizing_first_contract", "record_organizing_ratification", "correct_organizing_ratification", "resolve_ratification_integrity_hold",
-  "create_learning_session", "offer_capacity_commitment",
+  "create_learning_session", "offer_capacity_commitment", "assign_learning_session", "respond_learning_assignment", "verify_learning_completion",
+  "respond_capacity_commitment", "start_capacity_commitment", "verify_capacity_commitment", "record_member_recognition",
   // Votes, surveys and polls
   "nominate_for_ballot", "save_officer_removal_ballot_draft", "save_vote_campaign_draft", "publish_vote_campaign", "record_officer_removal_outcome",
   "propose_organization_coalition_decision", "vote_organization_coalition_decision", "save_organization_survey_draft",

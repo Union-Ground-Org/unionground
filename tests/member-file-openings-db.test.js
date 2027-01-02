@@ -9,6 +9,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
 import { samplePersonas } from "../src/lib/sampleBackend.js";
+import { filesStandingOn } from "./helpers/files-standing-on.js";
 import { findMigrationName, laterMigrationsNaming, loadMigrationSql } from "./helpers/migration.js";
 import { schemaDigest } from "./helpers/schema-digest.js";
 
@@ -20,7 +21,7 @@ const LATER = "case_opened_without_a_role_there_says_so";
 const laterOff = async (db) => {
   const above = laterMigrationsNaming(findMigrationName(LATER), ["public.record_member_access_event", "public.list_my_access_history", "member_access_events_actor_role_bounded"]);
   // This edition's role names stand on one of those files, so they come off before it.
-  const later = [...above.map((entry) => entry.name), findMigrationName("notice_sentences_in_this_editions_words")];
+  const later = [...above.map((entry) => entry.name), findMigrationName("notice_sentences_in_this_editions_words"), ...filesStandingOn("notice_sentences_in_this_editions_words")];
   for (const name of [...[...new Set(later)].sort().reverse(), findMigrationName(LATER)]) {
     await db.query(inTransaction(readFileSync(new URL(`../supabase/rollback/${name}`, import.meta.url), "utf8")));
   }

@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
-import { releaseCalendarHolds } from "./helpers/release-calendar-holds.js";
+import { releaseCalendarHolds, releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 import { migrateLegacyStewardFixtures } from "./helpers/steward-unit-fixtures.js";
 
 const live = process.env.SUPABASE_DB_URL ? describe : describe.skip;
@@ -118,6 +118,7 @@ live("retaliation flags and dues obligations, on the zone each was set in", () =
     await q("begin");
     await q("set local statement_timeout = '120s'");
     await releaseCalendarHolds(db);
+    await releaseLeftOutSwitches(db);
     originals = new Map();
     w = { org: randomUUID(), sessions: {} };
     w.east = `zd-east-${w.org}`;

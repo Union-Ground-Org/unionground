@@ -382,7 +382,7 @@ live("learning period membership, roles and settings on a disposable database", 
     expect(await q("select action_kind from private.learning_action_kinds where action_kind = any($1) and (target_table is not null or handler is not null)", [EXCLUDED])).toEqual([]);
     await one("select public.set_staff_mfa_policy(true) as r", [], w.admin);
     await one("select public.set_member_mfa_policy(true) as r", [], w.admin);
-    const securityKey = (await q("select key from public.platform_setting_definitions where organization_editable and value_kind = 'boolean' and private.learning_setting_excluded(key) order by key limit 1"))[0].key;
+    const securityKey = (await q("select key from public.platform_setting_definitions where organization_editable and value_kind = 'boolean' and release_at is null and private.learning_setting_excluded(key) order by key limit 1"))[0].key;
     await one("select public.update_organization_setting($1, 'false'::jsonb) as r", [securityKey], w.admin);
     expect(await count()).toBe(0);
     expect((await one("select public.list_my_learning_history() as r", [], w.admin)).entries).toEqual([]);
@@ -390,7 +390,7 @@ live("learning period membership, roles and settings on a disposable database", 
 
   it("undoes an ordinary setting change, refused while someone else's later change stands", async () => {
     await start();
-    const key = (await q("select key from public.platform_setting_definitions where organization_editable and value_kind = 'boolean' and not private.learning_setting_excluded(key) order by key limit 1"))[0].key;
+    const key = (await q("select key from public.platform_setting_definitions where organization_editable and value_kind = 'boolean' and release_at is null and not private.learning_setting_excluded(key) order by key limit 1"))[0].key;
     const value = async () => (await q("select value from public.organization_setting_values where organization_id = $1 and setting_key = $2", [w.org, key]))[0]?.value ?? null;
     await one("select public.update_organization_setting($1, 'false'::jsonb) as r", [key], w.admin);
     await one("select public.update_organization_setting($1, 'true'::jsonb) as r", [key], w.admin2);

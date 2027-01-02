@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { live, protectionProof } from "./helpers/protection-proof.mjs";
+import { releaseLeftOutSwitches } from "./helpers/release-calendar-holds.js";
 
 (live ? describe : describe.skip)("two unions side by side on a disposable database", () => {
   let ours;
@@ -245,6 +246,7 @@ import { live, protectionProof } from "./helpers/protection-proof.mjs";
     const chosen = (organization, person) => q("insert into private.dues_financial_identity_selections(organization_id,user_id,selected_hat) values($1,$2,'admin')", [organization.id, person.id]);
 
     it("shows and changes the money of its own union only", async () => {
+      await releaseLeftOutSwitches({ query: (text, values) => q(text, values) });
       await proof.setting(ours, "features.dues.enabled", true);
       await owe(ours, people.member, "Ours");
       await owe(theirs, people.stranger, "Theirs");

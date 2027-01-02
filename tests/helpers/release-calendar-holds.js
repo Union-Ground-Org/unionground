@@ -32,3 +32,21 @@ export function releaseCalendarHolds(client) {
     [RELEASE_CALENDAR_HELD_KEYS],
   );
 }
+
+// What this edition leaves out, held by the migration that holds the left-out
+// switches. The database still has these features whole, so a proof of one of
+// them switches it on for itself, in its own transaction, in the same way.
+export const LEFT_OUT_HELD_KEYS = Object.freeze([
+  "features.dues.enabled",
+  "features.home.passkey_nudge",
+  "features.notifications.dues_reminders",
+  "features.passkey_enrollment",
+]);
+
+// Call only inside a transaction the proof rolls back.
+export function releaseLeftOutSwitches(client) {
+  return client.query(
+    "update public.platform_setting_definitions set release_at = null where key = any($1::text[])",
+    [LEFT_OUT_HELD_KEYS],
+  );
+}

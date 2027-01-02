@@ -10,6 +10,7 @@ import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sourceTransactionProblem } from "../scripts/hosted-migration-apply-runner.mjs";
 import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs";
+import { filesStandingOn } from "./helpers/files-standing-on.js";
 import { findMigrationName, laterMigrationsNaming, loadMigrationSql } from "./helpers/migration.js";
 
 const NAME = "region_assignment_names_its_chapters";
@@ -297,8 +298,8 @@ describe.skipIf(!process.env.SUPABASE_DB_URL)("A region and the chapters it cove
     // #16383: these stand on a file that names one of these functions.
     later.push(findMigrationName("name_searches_in_a_very_large_chapter"), findMigrationName("name_searches_nothing_left_after_folding"));
     // This edition's role names and notice sentences stand on that file too.
-    later.push(findMigrationName("notice_sentences_in_this_editions_words"));
-    later.sort();
+    later.push(findMigrationName("notice_sentences_in_this_editions_words"), ...filesStandingOn("notice_sentences_in_this_editions_words"));
+    later.splice(0, later.length, ...[...new Set(later)].sort());
     const installed = await bodies();
     for (const name of [...later].reverse()) await run(rollbackOf(name));
     await run(rollbackOf(findMigrationName(NAME)));

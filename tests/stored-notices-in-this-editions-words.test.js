@@ -11,8 +11,14 @@ const sql = readFileSync(new URL("../supabase/migrations/20261221067272_stored_n
 const quoted = "'((?:[^']|'')*)'";
 const DATE = { en: "December 24, 2026", es: "24 de diciembre de 2026" };
 const plain = (lang) => (text) => text.replaceAll("''", "'").replace(/\{([a-z_]+)\}/gu, (_all, name) => (/count|days|hours/u.test(name) ? "3" : name === "date" ? DATE[lang] : "Ana"));
-const notices = [...sql.matchAll(new RegExp(`\\(${quoted}, '(en|es)', ${quoted}, ${quoted}, ${quoted}, ${quoted}\\)`, "gu"))]
+const rowsOf = (text) => [...text.matchAll(new RegExp(`\\(${quoted}, '(en|es)', ${quoted}, ${quoted}, ${quoted}, ${quoted}\\)`, "gu"))]
   .map(([, key, lang, ...lines]) => ({ key, lang, before: lines.slice(0, 2).map(plain(lang)), now: lines.slice(2).map(plain(lang)) }));
+// A later file gives the co-sign notices the form's own name, so these have been stored in three wordings.
+const reworded = rowsOf(readFileSync(new URL("../supabase/migrations/20261221067277_left_out_switches_held_and_small_repairs.sql", import.meta.url), "utf8"));
+const notices = [
+  ...rowsOf(sql).map((row) => ({ ...row, now: reworded.find(({ key, lang }) => key === row.key && lang === row.lang)?.now ?? row.now })),
+  ...reworded,
+];
 const KINDS = ["general", "events", "cases", "appointments", "deadlines", "forms", "messages", "tasks", "votes", "workload"];
 // No screen of this edition sends these, so the website has no template that could translate them.
 // The seed writes its one ballot notice in English only.
@@ -35,7 +41,7 @@ beforeAll(async () => { await loadLanguage("es"); });
 describe("notices as the database stores them", () => {
   beforeAll(async () => { await loadLanguage("es"); });
 
-  it("reads the whole migration", () => { expect(notices).toHaveLength(227); });
+  it("reads both migrations whole", () => { expect([notices.length, reworded.length]).toEqual([237, 10]); });
 
   it.each(notices)("shows $key ($lang) the same, stored before or after the rewording", (notice) => {
     const kind = kindOf(notice);

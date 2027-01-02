@@ -123,6 +123,18 @@ live("bulk role changes on a disposable database", () => {
     return { steward, rep, before, assignments };
   }
 
+  it("gives and takes a campaign's Organizer role with the other roles, and never for the whole organization", async () => {
+    const held = () => q("select chapter_id, role from public.member_role_chapters where user_id=$1", [w.other.id]);
+    const given = await apply([change(w.other, "organizer", "add", w.a), change(w.incoming, "advisor", "add")]);
+    expect(given.counts).toEqual({ people: 2, changed: 2, refused: 0, rolesChanged: 2 });
+    expect(await held()).toEqual([{ chapter_id: w.a, role: "organizer" }]);
+    const taken = await apply([change(w.other, "organizer", "remove", w.a)]);
+    expect(taken.counts).toEqual({ people: 1, changed: 1, refused: 0, rolesChanged: 1 });
+    expect(await held()).toEqual([]);
+    expect((await preview([change(w.other, "organizer", "add")])).rows)
+      .toEqual([expect.objectContaining({ role: "organizer", status: "refused", reason: "unknown role" })]);
+  });
+
   it("refuses organization removals without retry or a cascade and still grants a peer's role", async () => {
     const { steward, rep, before, assignments } = await assignedOfficers();
     const removals = [

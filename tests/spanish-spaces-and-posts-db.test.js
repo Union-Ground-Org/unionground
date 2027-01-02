@@ -300,6 +300,28 @@ describe.skipIf(!runLive)("Spanish versions of chapter spaces and posts on a liv
     expect(source.rows[0].def).toContain("private.channel_keywords_match(post.body_es, s.keywords)");
   });
 
+  it("names a writer without a name in the reader's language", async () => {
+    const titles = await asOwner(async () => {
+      await asFixture(
+        `insert into public.chapter_space_notification_settings (organization_id, space_id, user_id, notification_level)
+         values ($1, $2, $3, 'all') on conflict (space_id, user_id) do update set notification_level = 'all', keywords = '{}'`,
+        [IDS.org, spaceId, IDS.steward]);
+      await asFixture("update public.chapter_thread_posts set author_name = '' where id = $1", [postId]);
+      const found = {};
+      for (const language of ["es", "en"]) {
+        await asFixture("update public.member_profiles set language = $2 where id = $1", [IDS.steward, language]);
+        await asFixture("delete from public.member_notifications where user_id = $1", [IDS.steward]);
+        await client.query("select private.produce_channel_post_alerts($1)", [postId]);
+        found[language] = (await client.query("select title from public.member_notifications where user_id = $1 and copy_key = 'channel.post'", [IDS.steward])).rows.map(({ title }) => title);
+      }
+      return found;
+    });
+    expect(titles).toEqual({
+      es: ["Un trabajador de la campaña publicó en un canal de la campaña que sigues"],
+      en: ["A campaign worker posted in a campaign channel you follow"],
+    });
+  });
+
   it("finds a Spanish-only @here and a Spanish search term in Your mentions, with the Spanish versions", async () => {
     const enabled = await client.query(
       "select private.organization_feature_enabled($1, 'features.messaging.mention_search') search", [IDS.org]);

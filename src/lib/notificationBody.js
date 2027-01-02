@@ -1,5 +1,5 @@
 import { formStewardNotices } from "./formsWithoutSteward.js";
-import { inThisEditionsWords, replacedOlderWords } from "./storedNoticeWords.js";
+import { inThisEditionsWords, replacedOlderWords, storedBetweenRewordings } from "./storedNoticeWords.js";
 import { matchSetbackNotice, readNoticeValues, setbackNotices, splitNoticePair } from "./setbackNoticeCopy.js";
 import { ACCOUNT_DELETED_NOTICE_KEY, accountDeletedNotice } from "./accountDeletedNoticeCopy.js";
 import { FILING_DATE_NOTICE, FILING_DATE_URGENT_BEFORE, FILING_DATE_WARNING_BEFORE } from "./filingDateNoticeCopy.js";
@@ -90,8 +90,9 @@ function reworded(item) {
   if (ballotNoticePresentation({ ...item, kind: "votes", copy_key: null })) return item;
   const own = inThisEditionsWords(item);
   if (own.title !== item.title && own.body !== item.body) return own;
-  // An older line beside a newer one is not a pair the database stored.
-  if (replacedOlderWords(own.title === item.title ? item.title : item.body)) return item;
+  // An older line beside a newer one is not a pair the database stored, but for the
+  // notices it reworded twice.
+  if (!storedBetweenRewordings(item.body) && replacedOlderWords(own.title === item.title ? item.title : item.body)) return item;
   if (STORED_WITHOUT_TEMPLATE.has(item.copy_key)) return own;
   if (formDecisionNoticePresentation(own)) return own;
   const unkeyed = item.copy_key == null ? unkeyedNoticeCopy(own) : null;
@@ -879,23 +880,23 @@ const UNSCOPED_NOTICES = new Map([
   ...formStewardNotices,
   ["cosign.invited", {
     kind: "forms",
-    en: ["Co-sign invitation", "A worker invited you to co-sign an alliance issue. Open Forms to review and accept or decline."],
-    es: ["Invitación para cofirmar", "Un trabajador te invitó a cofirmar un asunto en alianza. Abre Formularios para revisarlo y aceptar o rechazar."],
+    en: ["Co-sign invitation", "A worker invited you to co-sign a group workplace issue. Open Forms to review and accept or decline."],
+    es: ["Invitación para cofirmar", "Un trabajador te invitó a cofirmar un asunto laboral de grupo. Abre Formularios para revisarlo y aceptar o rechazar."],
   }],
   ["cosign.accepted", {
     kind: "forms",
-    en: ["Co-signer accepted", "A worker accepted your invitation to co-sign your alliance issue."],
-    es: ["Cofirma aceptada", "Un trabajador aceptó tu invitación para cofirmar tu asunto en alianza."],
+    en: ["Co-signer accepted", "A worker accepted your invitation to co-sign your group workplace issue."],
+    es: ["Cofirma aceptada", "Un trabajador aceptó tu invitación para cofirmar tu asunto laboral de grupo."],
   }],
   ["cosign.reaffirm", {
     kind: "forms",
-    en: ["Re-affirm your co-signature", "An alliance issue you co-signed was edited. Please review and re-affirm your co-signature."],
-    es: ["Reconfirma tu cofirma", "Se editó un asunto en alianza que cofirmaste. Revísalo y reconfirma tu cofirma."],
+    en: ["Re-affirm your co-signature", "A group workplace issue you co-signed was edited. Please review and re-affirm your co-signature."],
+    es: ["Reconfirma tu cofirma", "Se editó un asunto laboral de grupo que cofirmaste. Revísalo y reconfirma tu cofirma."],
   }],
   ["cosign.approved", {
     kind: "forms",
-    en: ["Alliance issue approved", "An alliance issue you co-signed was approved by a committee member."],
-    es: ["Asunto en alianza aprobado", "Un miembro del comité aprobó un asunto en alianza que cofirmaste."],
+    en: ["Group workplace issue approved", "A group workplace issue you co-signed was approved by a committee member."],
+    es: ["Asunto laboral de grupo aprobado", "Un miembro del comité aprobó un asunto laboral de grupo que cofirmaste."],
   }],
 ]);
 
