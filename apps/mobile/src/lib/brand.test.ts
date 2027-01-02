@@ -257,7 +257,8 @@ describe('phone build-time name substitution (plugins/babel-brand-name.js)', () 
         }
         expect(built[`Opening ${name}…`]).toBe(`Abriendo ${name}…`);
         const { cards } = await (await import('./payPracticeRights')).loadPayPracticeDeck();
-        for (const { next_steps: { start_case: step } } of cards) {
+        for (const card of cards) {
+          const step = card.next_steps.start_case;
           expect(step.en).toMatch(new RegExp(`issue in ${name}\\b`));
           expect(step.es).toMatch(new RegExp(`asunto en ${name}\\b`));
         }
