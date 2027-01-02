@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
 import { defineConfig, loadEnv, minifySync, transformWithOxc } from "vite";
 import { configDefaults } from "vitest/config";
 import react from "@vitejs/plugin-react";
@@ -15,6 +14,7 @@ import { deferredEnglishPlugin } from "./scripts/lib/deferred-english.mjs";
 import { publicSpanishPlugin } from "./scripts/lib/public-spanish.mjs";
 import { sourceNotesPlugin } from "./scripts/lib/source-notes.mjs";
 import { publishedFingerprintsPlugin } from "./scripts/lib/published-fingerprints.mjs";
+import { demoDatasetPlugin } from "./scripts/lib/demo-dataset-plugin.mjs";
 import { runtimeConfigForRequest, serializeRuntimeConfig } from "./api/_lib/runtimeConfig.js";
 import { withOperator } from "./api/_lib/operator.js";
 import { validateBrowserEnvironmentKeys, validateBrowserProviderEnvironment } from "./src/lib/providerContract.js";
@@ -184,26 +184,7 @@ export default defineConfig(({ mode, command }) => {
     // How a source was taken and checked stays in our files; pages show the source itself.
     !process.env.VITEST && sourceNotesPlugin(),
     !process.env.VITEST && publishedFingerprintsPlugin(),
-    mode === 'test' && (process.env.VITE_E2E_HARNESS === '1' || process.env.VITE_VISUAL_AUDIT === '1') && {
-      name: 'isolated-assurance-fixtures',
-      enforce: 'pre',
-      resolveId(source, importer) {
-        if (!importer || !source.startsWith('.') || importer.includes('/tests/fixtures/')) return;
-        const path = resolve(dirname(importer), source);
-        const retired = [
-          'src/lib/demoVoiceParity.js', 'src/lib/demoCampaigns.js',
-          'src/features/analytics/preview.js', 'src/features/connectionSuggestions/preview.js',
-          'src/features/organizationIntelligence/preview.js', 'src/features/learningContent/preview.js',
-        ].find((entry) => resolve(entry) === path);
-        if (retired) return resolve('tests/fixtures/retired-pre-bot', retired);
-      },
-      transformIndexHtml: {
-        order: 'pre',
-        handler(html) {
-          return html.replace('src="/src/main.jsx"', 'src="/e2e/assurance-entry.jsx"');
-        },
-      },
-    },
+    demoDatasetPlugin({ mode }),
     process.env.VITEST && {
       name: "root-native-test-imports",
       enforce: "pre",
@@ -239,7 +220,7 @@ export default defineConfig(({ mode, command }) => {
         return html.replace(htmlBuildShaPlaceholder, commitSha);
       },
     },
-    publicRouteMetadataPlugin(),
+    publicRouteMetadataPlugin({ official: brand.official }),
     !process.env.VITEST && memberShellPreloadPlugin(),
     !process.env.VITEST && criticalFullStylesPlugin(),
     {

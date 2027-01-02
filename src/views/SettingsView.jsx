@@ -1241,7 +1241,7 @@ function SettingsHub({ fern, unitSettingsApi = null, alt = false, onOpenHome = n
         <span className="setin-row__icon" aria-hidden="true"><Bell size={18} /></span>
         <span className="setin-row__text">
           <strong>{t("morehub.push")}</strong>
-          <small>{push.denied ? t("settings.pushBlocked") : t("settings.pushUnsupported")}</small>
+          <small>{t(push.demo ? "settings.pushDemo" : push.denied ? "settings.pushBlocked" : "settings.pushUnsupported")}</small>
         </span>
       </div>
     )

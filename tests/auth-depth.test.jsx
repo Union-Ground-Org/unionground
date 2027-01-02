@@ -723,10 +723,12 @@ describe("App wiring and locale parity", () => {
       // The operative-instrument route behind each legal summary and the
       // public version history are pre-auth pages for the same reason the
       // summaries are. They are registered from src/lib/legalInstruments.js,
-      // so the table ends in two computed lines; the paths themselves are
+      // so the table ends in computed lines; the paths themselves are
       // pinned against that source in tests/site-discovery.test.js.
       "[LEGAL_CHANGELOG_PATH]: LegalChangelogRoute,",
       "...legalInstrumentRoutes,",
+      // The official site's own pages; a copy has none of them.
+      '...(OFFICIAL_SITE ? { "/pilot": PilotView, "/press": PressView, "/pricing": PricingView } : {}),',
     ]);
     // The public union catalog, its claim confirmation and the public chapter
     // directory were left out of Union Ground: none is a pre-auth route.

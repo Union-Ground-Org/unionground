@@ -35,6 +35,7 @@ export let guideEngineCatalogueSpanish = {};
 export let openSignupCatalogueSpanish = {};
 export let requestInviteCatalogueSpanish = {};
 export let pricingCatalogueSpanish = {};
+export let publicSiteCatalogueSpanish = {};
 export let eventCheckInCatalogueSpanish = {};
 export let boundedListsCatalogueSpanish = {};
 export let issueIntelligenceCatalogueSpanish = {};
@@ -91,6 +92,7 @@ export function registerSpanishNamespaces(tables) {
     openSignupCatalogueSpanish = openSignupCatalogueSpanish,
     requestInviteCatalogueSpanish = requestInviteCatalogueSpanish,
     pricingCatalogueSpanish = pricingCatalogueSpanish,
+    publicSiteCatalogueSpanish = publicSiteCatalogueSpanish,
     eventCheckInCatalogueSpanish = eventCheckInCatalogueSpanish,
     boundedListsCatalogueSpanish = boundedListsCatalogueSpanish,
     issueIntelligenceCatalogueSpanish = issueIntelligenceCatalogueSpanish,

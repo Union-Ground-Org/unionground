@@ -1,11 +1,12 @@
-// Union Ground's published contacts. No Union Ground company statement,
-// mailbox, or postal address is published yet, so there is no contact here and
-// every page that would show one says so instead (the same honest preview the
-// native legal reader gives, apps/mobile/src/lib/legalDocuments.ts). Add an
-// owner-approved Union Ground mailbox here once it exists; never a sibling
-// product's address. Each entry is a frozen { email, href: "mailto:<email>" }
-// keyed by role (owner, sales, support).
-export const PUBLIC_CONTACTS = Object.freeze({});
+import { OFFICIAL_SITE } from "./officialSite.js";
+
+// The published contacts of this deployment. Only the official build has any
+// (src/lib/officialSite.js); everywhere else there is no contact here and every
+// page that would show one says so instead. Each entry is a frozen
+// { email, href: "mailto:<email>" } keyed by role (owner, sales, support).
+export const PUBLIC_CONTACTS = Object.freeze(Object.fromEntries(
+  Object.entries(OFFICIAL_SITE?.contacts ?? {}).map(([role, email]) => [role, Object.freeze({ email, href: `mailto:${email}` })]),
+));
 
 // The postal address a commercial page or a footer would print. None yet.
 export const PUBLIC_POSTAL_ADDRESS = null;

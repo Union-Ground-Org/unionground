@@ -2753,7 +2753,8 @@ export function MemberSupportView({ onOpenRetaliationGuide = null, ...props }) {
   </RetaliationGuideContext.Provider>;
 }
 
-function MemberSupportWorkspace({ actor, client, chapterWrite = (start) => start(), onNotice = () => {}, refreshKey = 0, onNavigate = null, onSwitchHat = null, onSignOut = null, coachMark = null, alt = false, onOpenHome = null, guideSwitches = null }) {
+// `api` stands in for the services built over `client`: the public demo's desk.
+function MemberSupportWorkspace({ actor, client, api = null, chapterWrite = (start) => start(), onNotice = () => {}, refreshKey = 0, onNavigate = null, onSwitchHat = null, onSignOut = null, coachMark = null, alt = false, onOpenHome = null, guideSwitches = null }) {
   const busyWriteRef = useRef(new Set());
   const { lang, t } = useLang();
   const fern = usesFernLayout(useContext(WorkspaceThemeContext));
@@ -2774,7 +2775,7 @@ function MemberSupportWorkspace({ actor, client, chapterWrite = (start) => start
     ? groupTimeZone(memberClock) : zoneForGroup(zones, { chapterId: scopedActor.chapterId });
   // The same clock for a typed time, and null until it is known.
   const entryZone = groupEntryZone(clock, scopedActor.chapterId ? { chapterId: scopedActor.chapterId } : null) && timeZone;
-  const adapter = useMemo(() => createMemberSupportAdapter(client), [client]);
+  const adapter = useMemo(() => api || createMemberSupportAdapter(client), [api, client]);
   // What the page keeps was read under one revision of this reader's
   // access. It is compared in every render, so nothing kept from before a
   // refusal is drawn again: not after another chapter or role, not after a

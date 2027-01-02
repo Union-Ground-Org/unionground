@@ -299,6 +299,7 @@ export const settingsStrings = {
   "settings.pushSub": "Push alerts reach this device even when the app is closed.",
   "settings.pushRefresh": "Refresh push registration",
   "settings.pushRefreshSub": "Link this device's push registration to your current login.",
+  "settings.pushDemo": "This preview sends no push notifications. When you sign in to your own account, you can turn them on for this device here.",
   "settings.pushUnsupported": "Push isn't available in this browser.",
   "settings.smsTitle": "SMS updates",
   "settings.smsSharedDemoOff": "Text updates are off in this demo because the accounts are shared.",

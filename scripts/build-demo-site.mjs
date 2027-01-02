@@ -7,21 +7,22 @@
 //
 // The build is the hand recipe's: `npm run build` with the demo surface and
 // local fixtures (VITE_APP_SURFACE=demo, VITE_VISUAL_AUDIT=1), the bundle
-// identity scan, then the package. It inherits no other VITE_, SENTRY_ or
-// SUPABASE_ variable and refuses a root .env file a production build would
-// load, so no backend address or key can be bundled; and it fails unless the
-// finished package is static only (scripts/lib/demo-site.mjs).
+// identity scan, then the package. Of the VITE_, SENTRY_ and SUPABASE_
+// variables it inherits only the two that say whose name and mark the demo
+// carries (DEMO_BRAND_VARIABLES), and it refuses a root .env file a production
+// build would load, so no backend address or key can be bundled; and it fails
+// unless the finished package is static only and holds the demo's data
+// (scripts/lib/demo-site.mjs).
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageDemoOutput, staticDemoOutputProblems } from "./lib/demo-site.mjs";
+import { demoBuildEnvironment, packageDemoOutput, staticDemoOutputProblems } from "./lib/demo-site.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = join(repoRoot, "dist");
 const outputDir = join(repoRoot, "deploy", "demo", ".vercel", "output");
 const ENV_FILES = [".env", ".env.local", ".env.production", ".env.production.local"];
-const INHERITED = /^(?:VITE_|SENTRY_|SUPABASE_)/;
 
 function fail(message) {
   console.error(`build-demo-site: ${message}`);
@@ -36,9 +37,7 @@ function run(command, args, env) {
 const envFiles = ENV_FILES.filter((name) => existsSync(join(repoRoot, name)));
 if (envFiles.length) fail(`refusing to build beside ${envFiles.join(", ")}: a production build would bundle its values`);
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !INHERITED.test(key)));
-env.VITE_APP_SURFACE = "demo";
-env.VITE_VISUAL_AUDIT = "1";
+const env = demoBuildEnvironment(process.env);
 
 rmSync(distDir, { recursive: true, force: true });
 rmSync(outputDir, { recursive: true, force: true });

@@ -89,6 +89,7 @@ import { getAppCatalogue } from "./getApp.js";
 import { openSignupCatalogueSpanish } from "./locales/es/namespaces/openSignup.js";
 import { requestInviteCatalogueSpanish } from "./locales/es/namespaces/requestInvite.js";
 import { pricingCatalogueSpanish } from "./locales/es/namespaces/pricing.js";
+import { publicSiteCatalogueSpanish } from "./locales/es/namespaces/publicSite.js";
 import { organizationHtmlFormsCatalogue } from "./organizationHtmlForms.js";
 import { formAutofillCatalogue } from "./formAutofill.js";
 import { eventCheckInCatalogueSpanish } from "./locales/es/namespaces/eventCheckIn.js";
@@ -167,6 +168,7 @@ spanishNamespaceRegistry.registerSpanishNamespaces({
   openSignupCatalogueSpanish,
   requestInviteCatalogueSpanish,
   pricingCatalogueSpanish,
+  publicSiteCatalogueSpanish,
   eventCheckInCatalogueSpanish,
   boundedListsCatalogueSpanish,
   issueIntelligenceCatalogueSpanish,
@@ -470,6 +472,7 @@ export const spanishCatalogue = {
     ...openSignupCatalogueSpanish,
     ...requestInviteCatalogueSpanish,
     ...pricingCatalogueSpanish,
+    ...publicSiteCatalogueSpanish,
     ...organizationHtmlFormsCatalogue.es,
     ...formAutofillCatalogue.es,
     ...eventCheckInCatalogueSpanish,

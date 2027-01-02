@@ -78,6 +78,7 @@ import { guideEngineCatalogue } from "./i18n/guideEngine.js";
 import { openSignupCatalogue } from "./i18n/openSignup.js";
 import { requestInviteCatalogue } from "./i18n/requestInvite.js";
 import { pricingCatalogue } from "./i18n/pricing.js";
+import { publicSiteCatalogue } from "./i18n/publicSite.js";
 import { eventCheckInCatalogue } from "./i18n/eventCheckIn.js";
 import { boundedListsCatalogue } from "./i18n/boundedLists.js";
 import { issueIntelligenceCatalogue } from "./i18n/issueIntelligence.js";
@@ -386,6 +387,7 @@ export const catalogue = {
     ...openSignupCatalogue.en,
     ...requestInviteCatalogue.en,
     ...pricingCatalogue.en,
+    ...publicSiteCatalogue.en,
     ...eventCheckInCatalogue.en,
     ...boundedListsCatalogue.en,
     ...issueIntelligenceCatalogue.en,

@@ -189,7 +189,7 @@ function ConnectionSuggestionsSession({ client, actor, preview = false, lang = "
         {workspace.canPublish && workspace.chapterId ? <button className="oi-button oi-button--secondary" onClick={() => setEditing((value) => !value)}>{tr(editing ? "close" : workspace.profile ? "edit" : "setup")}</button> : <p>{tr(workspace.chapterId ? "noPermission" : "noChapter")}</p>}
       </div>
       {editing && <ProfileEditor workspace={workspace} onSave={save} busy={busy} lang={lang} tr={tr} />}
-      {workspace.canPublish && workspace.chapterId && <ReviewedIssueSignals key={workspace.chapterId} workspace={workspace} adapter={adapter} preview={preview} lang={lang} onRefresh={() => setRetry((value) => value + 1)} />}
+      {workspace.canPublish && workspace.chapterId && <ReviewedIssueSignals key={`signals-${workspace.chapterId}`} workspace={workspace} adapter={adapter} preview={preview} lang={lang} onRefresh={() => setRetry((value) => value + 1)} />}
       <div className="cs-layout" ref={stickySideRef} data-sticky-side-layout=""><aside className="cs-controls oi-card" aria-label={tr("tuning")}>
         <h3>{tr("tuning")}</h3><p className="cs-note">{tr("preferences")}</p>
         <div className="cs-presets">{Object.entries(presets).map(([key, weights]) => <button className="oi-button oi-button--secondary" key={key} onClick={() => change("weights", { ...weights })}>{tr(key)}</button>)}</div>
@@ -220,7 +220,7 @@ function ConnectionSuggestionsSession({ client, actor, preview = false, lang = "
         {ranked?.results.length > displayLimit && <button className="oi-button oi-button--secondary" onClick={() => setDisplayLimit((value) => Math.min(100, value + 12))}>{tr("showMore")}</button>}
       </div></div>
       {/* An injected adapter without the partner reads (an older embedding) shows no panel. */}
-      {workspace.chapterId && (preview || typeof adapter.listPartnerOffices === "function") && <PartnerOffices key={workspace.chapterId} adapter={adapter} chapterId={workspace.chapterId} selectedHat={actor?.selectedHat} lang={lang} preview={preview} source={workspace.profile} settings={settings} />}
+      {workspace.chapterId && (preview || typeof adapter.listPartnerOffices === "function") && <PartnerOffices key={`offices-${workspace.chapterId}`} adapter={adapter} chapterId={workspace.chapterId} selectedHat={actor?.selectedHat} lang={lang} preview={preview} source={workspace.profile} settings={settings} />}
     </>}
   </section>;
 }

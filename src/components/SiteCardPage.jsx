@@ -29,7 +29,7 @@ const SiteCardFooter = lazyView(() => import("./SiteCardChrome.jsx").then((m) =>
 
 // Shows its fallback when the chrome chunk cannot load; reports the failure
 // and never retries by reloading.
-class ChromeBoundary extends Component {
+export class ChromeBoundary extends Component {
   state = { failed: false };
 
   static getDerivedStateFromError() {

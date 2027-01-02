@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { runBusyWrite } from "../lib/busyWrite.js";
 import { BrandMark } from "../components/BrandMark.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { isBuildTimeDemoSurface } from "../lib/demoOrigin.js";
+import { mailtoRequest } from "../lib/mailtoRequest.js";
 import { publicContact } from "../lib/publicContact.js";
 import { typedInto, useUnsentForm } from "../lib/unsentForm.js";
 
@@ -21,8 +23,11 @@ function sentToSentence(t, email) {
   return <>{before}<strong className="iac-sent-address">{email}</strong>{after}</>;
 }
 
-export function RequestInviteView({ fetcher = (...args) => fetch(...args) }) {
+// The static public site has no server to take this form, so there the page
+// offers the same request as an email to the support mailbox.
+export function RequestInviteView({ fetcher = (...args) => fetch(...args), staticSite = isBuildTimeDemoSurface() }) {
   const { t, lang } = useLang();
+  const emailRequest = staticSite ? mailtoRequest("support", { subject: t("publicSite.inviteEmailSubject"), body: t("publicSite.inviteEmailBody") }) : null;
   const supportContact = publicContact("support");
   const [fields, setFields] = useState(EMPTY);
   const [state, setState] = useState("idle");
@@ -88,6 +93,16 @@ export function RequestInviteView({ fetcher = (...args) => fetch(...args) }) {
             <p>{t("requestInvite.sentBody")}</p>
             {sentTo && <p className="iac-sent-to">{sentToSentence(t, sentTo)}</p>}
             <a className="iac-action" href="/">{t("requestInvite.back")}</a>
+          </div>
+        ) : staticSite ? (
+          <div className="iac-state">
+            <p>{t(emailRequest ? "publicSite.inviteEmailIntro" : "requestInvite.intro")}</p>
+            {emailRequest ? (
+              <>
+                <p>{t("publicSite.emailSafety")}</p>
+                <a className="iac-action" href={emailRequest}>{t("publicSite.inviteEmailAction")}</a>
+              </>
+            ) : <p>{t("legal.contact.none")}</p>}
           </div>
         ) : (
           <>

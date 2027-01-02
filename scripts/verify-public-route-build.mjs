@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { NOT_FOUND_DOCUMENT, NOT_FOUND_ROBOTS, NOT_FOUND_TITLE, PUBLIC_STATIC_ROUTES, publicRouteHtmlProblem } from "./public-route-metadata.mjs";
+import { NOT_FOUND_DOCUMENT, NOT_FOUND_ROBOTS, NOT_FOUND_TITLE, OFFICIAL_SITE_ROUTES, publicRouteHtmlProblem, publicRoutesFor } from "./public-route-metadata.mjs";
 import { PUBLIC_ORIGIN } from "../src/lib/publicPageMetadata.js";
 import { SPA_ROUTE_PATHS } from "../src/lib/appRoutes.js";
 import { verifyMobileAppLinkArtifacts } from "./lib/mobile-app-link-policy.mjs";
@@ -37,13 +37,17 @@ assert.deepEqual(
   "vercel.json SPA rewrites must exactly match the application route registry",
 );
 
-for (const route of PUBLIC_STATIC_ROUTES) {
+const publicRoutes = publicRoutesFor(brand.official);
+for (const route of publicRoutes) {
   const documentPath = `dist/${route.slice(1)}/index.html`;
   const problem = publicRouteHtmlProblem(read(documentPath), route, brand.name);
   assert.equal(problem, null, `${documentPath} ${problem}`);
   assert.equal(spaRoutes.has(route), false, `${route} is swallowed by the Vercel SPA route allowlist`);
   assert.equal(spaRoutes.has(`${route}/`), false, `${route}/ is swallowed by the Vercel SPA route allowlist`);
 }
+
+// A copy's build carries none of the official site's own pages.
+if (!brand.official) for (const route of OFFICIAL_SITE_ROUTES) assert.equal(existsSync(resolve(process.cwd(), `dist${route}`)), false, `${route} belongs to the official site only`);
 
 if (PUBLIC_ORIGIN) {
   for (const route of ["/ai-disclosure", "/retention"]) {
@@ -82,4 +86,4 @@ assert.deepEqual(
 // #15794: one bare letter key made the whole member shell unreadable in Safari.
 assert.deepEqual(bareLetterNameProblems(resolve(process.cwd(), "dist/assets")), []);
 
-console.log(`Verified ${PUBLIC_STATIC_ROUTES.length} physical public route documents and Vercel exclusions.`);
+console.log(`Verified ${publicRoutes.length} physical public route documents and Vercel exclusions.`);

@@ -2,6 +2,7 @@ import { vi } from "vitest";
 // Component regressions opt into isolated test adapters. Product builds never
 // import these retired fixture modules or expose a fixture bootstrap path.
 vi.mock('../src/lib/demoVoiceParity.js', () => import('./fixtures/retired-pre-bot/src/lib/demoVoiceParity.js'));
+vi.mock('../src/lib/demoDesks.js', () => import('../src/demo/lib/demoDesks.js'));
 vi.mock('../src/lib/demoCampaigns.js', () => import('./fixtures/retired-pre-bot/src/lib/demoCampaigns.js'));
 vi.mock('../src/features/organizationIntelligence/preview.js', () => import('./fixtures/retired-pre-bot/src/features/organizationIntelligence/preview.js'));
 vi.mock('../src/features/learningContent/preview.js', () => import('./fixtures/retired-pre-bot/src/features/learningContent/preview.js'));

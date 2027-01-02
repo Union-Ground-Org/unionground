@@ -2,6 +2,7 @@ import { DocumentRelatedPages } from "../components/DocumentRelatedPages.jsx";
 import { PublicContactLine, PublicDocumentShell } from "../components/PublicDocumentShell.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { contactHelpFor } from "../lib/contactHelp.js";
+import { publishedCopyKey } from "../lib/publishedCopy.js";
 import { publicContact } from "../lib/publicContact.js";
 import { usePageMetadata } from "../lib/pageMetadata.js";
 
@@ -49,7 +50,7 @@ export function ContactView() {
             </li>
           ))}
         </ul>
-        <p>{t("contact.intro")}</p>
+        <p>{t(publishedCopyKey("contact.intro"))}</p>
       </section>
       {/* The three routes are equal cards: what each is for, and its address. */}
       <div className="contact-routes">

@@ -1,0 +1,47 @@
+/* The press kit's descriptions, area list, mark files, colors and type, and
+   screenshots (src/views/PressView.jsx), inside .legal-page. Tokens only; the
+   color swatches take the values they name inline. */
+.press-boilerplate { margin: 20px 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.press-boilerplate h3 { margin-top: 0; }
+.press-copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.press-copy {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 2px solid var(--primary);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.press-copy:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.press-copy__note { margin: 0; color: var(--muted-foreground); }
+
+.press-areas { display: grid; gap: 14px; margin: 16px 0 0; }
+.press-areas div { padding-top: 12px; border-top: 1px solid var(--border); }
+.press-areas dt { font-weight: 800; }
+.press-areas dd { margin: 4px 0 0; }
+
+.press-downloads { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+.press-downloads a { display: inline-flex; min-height: 44px; align-items: center; font-weight: 700; }
+
+.press-marks, .press-screens, .press-swatches, .press-type { margin: 16px 0; padding: 0; list-style: none; }
+.press-marks { display: grid; gap: 20px; }
+.press-mark__swatch { display: flex; align-items: center; justify-content: flex-start; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.press-mark__swatch--dark { background: var(--sg-color-pine); }
+.press-mark__swatch img { display: block; max-width: 100%; height: auto; }
+.press-marks strong { display: block; margin-top: 8px; }
+
+.press-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.press-swatches li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; align-items: start; }
+.press-swatch { width: 48px; height: 48px; border: 1px solid var(--border); border-radius: 12px; }
+.press-type li { padding: 8px 0; }
+.press-type strong { font-size: 1.25em; margin-right: 6px; }
+
+.press-screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 24px; }
+.press-screen--desktop { grid-column: 1 / -1; }
+.press-screens figure { margin: 0; }
+.press-screens img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.press-screen--phone img { max-width: 260px; }
+.press-screens figcaption { margin-top: 8px; font-weight: 700; }

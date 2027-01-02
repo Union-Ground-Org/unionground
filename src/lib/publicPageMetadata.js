@@ -164,6 +164,25 @@ export const PUBLIC_ROUTE_METADATA = Object.freeze({
     description: "How to reach Union Ground. No public mailbox is published yet.",
     path: "/contact",
   },
+  // The official site's own pages (src/lib/officialSite.js); a copy serves none.
+  "/pilot": {
+    title: "Free pilot | Union Ground",
+    titleEs: "Piloto gratuito | Union Ground",
+    description: "A free Union Ground pilot for one campaign that is still forming a union: what it includes, how it works, and how to ask by email.",
+    path: "/pilot",
+  },
+  "/press": {
+    title: "Press kit | Union Ground",
+    titleEs: "Kit de prensa | Union Ground",
+    description: "Union Ground descriptions, facts, the mark files, colors and type, and the press contact.",
+    path: "/press",
+  },
+  "/pricing": {
+    title: "Pricing | Union Ground",
+    titleEs: "Precios | Union Ground",
+    description: "Union Ground costs nothing during the preview: no prices, plans or tiers.",
+    path: "/pricing",
+  },
   "/subprocessors": {
     title: "Subprocessors and AI processing | Union Ground",
     titleEs: "Subencargados y tratamiento mediante IA | Union Ground",

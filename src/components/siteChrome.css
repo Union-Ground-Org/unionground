@@ -345,6 +345,21 @@
 }
 .site-foot__links a.site-foot__contact:hover { text-decoration: none; }
 .site-foot__links a.site-foot__contact:hover .site-foot__address { text-decoration-thickness: 2px; }
+.site-foot__follow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+  margin-top: 24px;
+}
+.site-foot__follow .site-foot__heading { flex-basis: 100%; margin: 0; }
+.site-foot__follow a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  color: var(--chrome-ink);
+  text-underline-offset: 3px;
+}
 .site-foot__legal {
   display: flex;
   flex-wrap: wrap;

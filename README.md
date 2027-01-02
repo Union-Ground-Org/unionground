@@ -57,7 +57,7 @@ Open the Vite URL at `/m`.
 
 The application fails closed when Supabase variables are absent.
 
-The in-repo fictional dataset is not test-only. `src/data/fallback.js` and `src/data/lifecycleFallback.js` are imported statically by `src/App.jsx` and therefore ship in the production bundle, downloaded by every real worker: they back the auth-free demo mode described below, and the worker data loader also falls back to the fixture's Section 7 rights lesson on the authenticated path when the campaign has no rights row of its own. Component tests are the third consumer, not the only one.
+The demo's fictional data is in `src/demo/`. Only the public demo's build (`npm run build:demo`) and the tests load it; a product build carries none, and an address with `?demo=1` there says that it could not load. [`docs/contracts/demo-deploy.md`](docs/contracts/demo-deploy.md) says how the demo is built and served.
 
 ## Demo mode
 
@@ -75,7 +75,7 @@ Demo mode renders the whole member and staff shell over the fictional dataset wi
 - Every write is stubbed: the UI shows the toast it would show, and nothing is sent anywhere. No Supabase request is issued and no realtime channel is opened.
 - Leaving demo mode clears the synthetic session and returns to the sign-in screen.
 
-Because it is a shipped product surface rather than a fixture, treat the contents of `src/data/` as user-visible copy.
+Because it is a shipped product surface rather than a fixture, treat the contents of `src/demo/` as user-visible copy.
 
 ## Vercel
 

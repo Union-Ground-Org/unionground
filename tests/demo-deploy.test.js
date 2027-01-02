@@ -7,9 +7,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  DEMO_DATA_MARKER,
   DEMO_ROUTES,
   DEMO_RUNTIME_CONFIG,
   demoBranchBuilds,
+  demoBuildEnvironment,
   demoVercelConfigProblems,
   packageDemoOutput,
   readDemoDeployConfig,
@@ -53,6 +55,7 @@ function fixtureDist() {
   writeFileSync(join(dist, "index.html"), `<meta name="union-ground-build-sha" content="${SHA}" /><title>Union Ground</title>`);
   writeFileSync(join(dist, "about", "index.html"), "<title>About</title>");
   writeFileSync(join(dist, "assets", "index-abc12345.js"), 'const hosts=["*.supabase.co","*.supabase.in"];');
+  writeFileSync(join(dist, "assets", "dataset-abc12345.js"), `const id="${DEMO_DATA_MARKER}";`);
   writeFileSync(join(dist, ".well-known", "tdmrep.json"), "[]");
   writeFileSync(join(dist, "build-info.json"), JSON.stringify({ commitSha: SHA, builtAt: "2026-11-12T03:00:00.000Z" }));
   return { dist, output: join(root, "output") };
@@ -132,6 +135,23 @@ describe("the demo's Vercel Root Directory", () => {
   });
 });
 
+describe("what the demo build carries", () => {
+  it("takes whose name it carries from the environment, and no other build variable", () => {
+    expect(demoBuildEnvironment({
+      PATH: "/bin", VITE_OFFICIAL_BRANDING: "1", VITE_BRAND_NAME: "Example Workspace",
+      VITE_SUPABASE_URL: "https://example.invalid", SENTRY_AUTH_TOKEN: "x", SUPABASE_SERVICE_ROLE_KEY: "x", VITE_APP_SURFACE: "saas",
+    })).toEqual({ PATH: "/bin", VITE_OFFICIAL_BRANDING: "1", VITE_BRAND_NAME: "Example Workspace", VITE_APP_SURFACE: "demo", VITE_VISUAL_AUDIT: "1" });
+    expect(settings.vercel.environmentVariables).toEqual(["VITE_OFFICIAL_BRANDING"]);
+  });
+
+  it("refuses a package without the demo data, which would open on an error page", () => {
+    const output = packaged();
+    expect(staticDemoOutputProblems(output, { commitSha: SHA })).toEqual([]);
+    rmSync(join(output, "static", "assets", "dataset-abc12345.js"));
+    expect(staticDemoOutputProblems(output, { commitSha: SHA })).toEqual([expect.stringContaining("holds the demo data")]);
+  });
+});
+
 describe("the Vercel settings the cutover applies", () => {
   it("pins the demo project's settings", () => {
     expect(settings.vercel).toEqual({
@@ -150,7 +170,8 @@ describe("the Vercel settings the cutover applies", () => {
       nodeVersion: "22.x",
       productionBranch: "main",
       previewBranchPrefix: "demo-preview/",
-      environmentVariables: [],
+      // Says only whose name and mark the demo carries; no secret, no address.
+      environmentVariables: ["VITE_OFFICIAL_BRANDING"],
     });
     expect(settings.hostnames).toEqual(["unionground.org"]);
     expect(["hand", "git"]).toContain(settings.deploySource);

@@ -3,6 +3,7 @@ import { SiteIcon } from "./SiteIcon.jsx";
 import { BrandMark } from "./BrandMark.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
 import { landingChrome } from "../lib/i18n/landingChromeCopy.js";
+import { OFFICIAL_SITE } from "../lib/officialSite.js";
 import { siteHomeHref } from "../lib/siteHomeHref.js";
 import { useSiteLanguageSwitch } from "../lib/siteLanguageSwitch.js";
 import { SiteLanguageToggle } from "./SiteLanguageToggle.jsx";
@@ -16,6 +17,7 @@ import "./siteChrome.css";
 const SITE_LINKS = [
   ["/about", "landing.about"],
   ["/contact", "landing.contact"],
+  ...(OFFICIAL_SITE ? [["/pilot", "publicSite.pilot"], ["/press", "publicSite.pressKit"]] : []),
 ];
 
 // The mark is drawn twice and the stylesheet shows one: on its tile for the

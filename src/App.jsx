@@ -137,6 +137,7 @@ import { closeCampaign, deleteCampaignDraft, listArchivedCampaignDrafts, loadCam
 import { ballotPlanForDialog } from "./lib/campaignOptions.js";
 import { loadAppointmentNotes, loadScheduleDetails, saveAppointmentNote, saveScheduleDetails } from "./lib/appointmentDetailsApi.js";
 import { claimChapterLeadership, listChapterLeadershipClaims, listOfficerRemovalTargets, loadChapterLeadershipRecovery, loadOfficerRemovalDetails, recordOfficerRemovalOutcome, rejectChapterLeadershipClaim, saveOfficerRemovalDraft, withdrawChapterLeadershipClaim } from "./lib/governanceApi.js";
+import { createDemoDesks, DEMO_ORGANIZATION_IDS } from "./lib/demoDesks.js";
 import { createDemoCampaignApi } from "./lib/demoCampaigns.js";
 import { createSessionGuard, isAssuranceDowngrade, sortNewestFirst, sortOldestFirst, unreadCount } from "./lib/sessionGuard.js";
 import { clearMemberHomeSlice } from "./lib/memberHomeSlice.js";
@@ -188,6 +189,7 @@ import { createMemberVitalsApi } from "./features/memberHome/memberVitalsReads.j
 import { requiresBackendConfig } from "./lib/appMode.js";
 import { SettingsRetryScreen } from "./components/SettingsRetryScreen.jsx";
 import { allowsAnonymousDemoEntry, hasDemoQuery, sampleTourHref, shouldEnterDemo, withDemoRider } from "./lib/demoOrigin.js";
+import { ORGANIZER_RAIL_ITEMS } from "./lib/productIdentity.js";
 import { appViewForPath, memberCoordinationAliasPath, normalizeAppPath, unknownAppPath } from "./lib/appRoutes.js";
 import { abortableRpcClient, createWorkspacePageViewRecorder } from "./lib/workspacePageViews.js";
 import { ProblemReportProvider } from "./features/pageExplainers/ReportProblem.jsx";
@@ -658,6 +660,8 @@ export function holdsHat(roles = [], hat) {
 // The loader resources behind Messages' chapter channels.
 const CHANNEL_RESOURCES = Object.freeze(["table:chapter_spaces", "table:chapter_threads", "table:chapter_thread_posts", "table:chapter_space_reads", ...CHANNEL_BLOCK_READS]);
 
+const ORGANIZER_RAIL_VIEWS = new Set(ORGANIZER_RAIL_ITEMS.map((item) => appViewForPath(item.path)).filter(Boolean));
+
 export function explicitHatAllowsView(hat, nextView, demo, roles = [], allowStaffHome = false, path = null) {
   const authorizedStaffHat = hat !== "member" && (demo || holdsHat(roles, hat));
   if (CHAPTER_OFFICE_ROLES.includes(hat)) return authorizedStaffHat && ((nextView === "hub" && !isStaffOnlyWorkspaceTabPath(path?.split(/[?#]/, 1)[0])) || STAFF_SHARED_ACCOUNT_VIEWS.has(nextView));
@@ -690,6 +694,10 @@ export function explicitHatAllowsView(hat, nextView, demo, roles = [], allowStaf
   // A plane always admits its own hat, including the organize plane, which has
   // no role navigation of its own.
   if (STAFF_PLANES.some((plane) => plane.key === hat && plane.view === nextView)) return true;
+  // The Organizer has no role navigation; its own rail is the navigation. In
+  // the demo every page on that rail opens instead of bouncing to Campaigns. A
+  // signed-in Organizer's gate is unchanged.
+  if (demo && hat === "organize" && ORGANIZER_RAIL_VIEWS.has(nextView)) return true;
   return (STAFF_ROLE_NAVIGATION[hat] || []).some((item) => (item.viewKey ?? item.key) === nextView);
 }
 
@@ -2271,6 +2279,11 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
   const [memberScopeRevision, setMemberScopeRevision] = useState(0);
   const qaDemoStoreRef = useRef(null);
   if (!qaDemoStoreRef.current) qaDemoStoreRef.current = createInMemoryQaStore();
+  // The public demo's own desks (coordination, worker support, worker
+  // operations, pay rates, access history): null outside the demo build.
+  const demoDesksRef = useRef(null);
+  if (fixtureDemo && !demoDesksRef.current) demoDesksRef.current = createDemoDesks(demoData());
+  const demoDesks = fixtureDemo ? demoDesksRef.current : null;
   const dataRef = useRef(data);
   const demoCancelledScheduledRef = useRef(new Map());
   const mfaClearedRef = useRef(0);
@@ -3165,6 +3178,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
       status: "pending",
     }];
     return {
+      ...demoDesks?.casework,
       loadDesk: snapshot,
       loadCaseHistory: casework.loadCaseHistory,
       updateCase: casework.updateCase,
@@ -3444,7 +3458,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
         return true;
       },
     };
-  }, []);
+  }, [demoDesks]);
 
   // Demo booking reads: seeded stewards, synthetic weekday slots computed at
   // call time so the demo calendar is always "next two weeks", never stale
@@ -3652,6 +3666,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
     return {
       ...demoChapterAppointmentSupervisionApi,
       ...createDemoCaseworkApi(current, { lang: () => demoCaseworkLangRef.current }),
+      ...demoDesks?.casework,
       loadDesk: async () => JSON.parse(JSON.stringify(await current())),
       loadTrends: async (unit) => demoDeskTrends("coordinator", unit),
       // Demo drilldowns mirror the server focus predicates over the seeded desk.
@@ -3732,7 +3747,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
         return { ...item.outcome, caseId, outcome: fields.outcome, told: [] };
       },
     };
-  }, [demoChapterAppointmentSupervisionApi]);
+  }, [demoChapterAppointmentSupervisionApi, demoDesks]);
   const demoVpApi = useMemo(() => {
     const reviews = [];
     return {
@@ -7327,7 +7342,8 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
   // iframe could race it.
   useEffect(() => {
     if (embedPhone || demoActive || !supabase || !session?.user) {
-      setPushState({ supported: false, subscribed: false, denied: false });
+      // The demo says that it sends none, not that the browser cannot.
+      setPushState({ supported: false, subscribed: false, denied: false, demo: fixtureDemo });
       return undefined;
     }
     let mounted = true;
@@ -7390,7 +7406,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
     })().catch(() => { /* detection is best-effort; the screen keeps the unsupported note */ });
     return () => { mounted = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- push ownership is per member and per device, not per token; re-running on session object identity would re-probe (and possibly unsubscribe) on every refresh.
-  }, [demoActive, session?.user?.id, sessionGeneration, sessionDataClient]);
+  }, [demoActive, session?.user?.id, sessionGeneration, sessionDataClient, fixtureDemo]);
 
   // Warm-up. Splitting the routes trades one big download for a round-trip the
   // first time each screen is opened, and offline that round-trip has no
@@ -12362,6 +12378,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
     mfaSatisfied: fixtureDemo || mfaRequired === false,
     selectedHat: activeHat,
   });
+  if (demoDesks) qaDemoStoreRef.current.seed(demoDesks.questions(qaActor));
   const qaDemoApi = fixtureDemo ? createQaStoreAdapter(qaDemoStoreRef.current, qaActor) : null;
   const mi1ActorSource = {
     userId: session?.user?.id || data.member?.id || null,
@@ -12380,6 +12397,13 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
     mi1ActorRef.current = buildMi1FeatureActor(mi1ActorSource);
   }
   const mi1Actor = mi1ActorRef.current;
+  // In the demo these two desks open on a preview organization, where the
+  // worn role holds its own role.
+  const demoDeskActor = (organizationId) => buildMi1FeatureActor({
+    ...mi1ActorSource, organizationId, organizationRoles: activeHat !== "member" ? [activeHat] : [],
+  });
+  const memberSupportActor = demoDesks ? demoDeskActor(DEMO_ORGANIZATION_IDS.memberSupport) : mi1Actor;
+  const memberOperationsActor = demoDesks ? demoDeskActor(DEMO_ORGANIZATION_IDS.memberOperations) : mi1Actor;
   const workflowLink = (sourceKind) => (sourceId) => <AutomationWorkflowLink session={mi1Actor} sourceKind={sourceKind} sourceId={sourceId} navigate={navigate} />;
   const mi1AnalyticsActor = buildMi1AnalyticsActor({
     userId: session?.user?.id || data.member?.id || null,
@@ -12405,9 +12429,9 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
   });
   const coordinationActor = buildCoordinationActor({
     userId: session?.user?.id || data.member?.id || null,
-    organizationId: data.member?.organizationId || null,
+    organizationId: data.member?.organizationId || (demoDesks ? DEMO_ORGANIZATION_IDS.coordination : null),
     chapterId: data.member?.chapterId || null,
-    organizationRoles: data.member?.organizationRoles || data.roles || [],
+    organizationRoles: demoDesks && activeHat !== "member" ? [activeHat] : (data.member?.organizationRoles || data.roles || []),
     chapterRoles: data.member?.chapterRoles || [],
     membershipStatus: data.member?.membershipStatus || (data.member?.id || session?.user?.id ? "active" : null),
     mfaSatisfied: fixtureDemo || mfaRequired === false,
@@ -13075,7 +13099,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
     voting: <VotingView {...altPageProps} {...shared} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} onOpenSurvey={(_id, href) => navigate("voice", href)} retrySnapshot={retrySnapshot} sharedVoteNotice={sharedVoteNotice} routeLocation={routeLocation} notificationOpenIntent={notificationOpenIntent} stewardPresence={memberStewardPresence} demo={demoActive} desktop={wideScreen && !embedPhone} onPlanAction={handlePlanAction} onMessageSteward={() => navigate("messages", "/m/messages")} onSuggestPoll={(text, scope, operationKey) => handlePollSuggestion(tr(scope === "local" ? "voting.suggestDraftLocal" : "voting.suggestDraftChapter", { text }), operationKey)} nominationsClient={fixtureDemo || !data.member?.organizationId ? null : sessionDataClient} ballotHistoryClient={fixtureDemo || !session?.user?.id || data.member?.id !== session.user.id || chapterTransition?.operation.isCurrent() ? null : sessionDataClient} onOpenCampaigns={campaignsAllowed ? () => navigateStaff("campaigns", "/m/campaigns") : null} campaignsSwitch={campaignsHat ? { label: tr(campaignsHat.labelKey), onSwitch: () => switchHat(campaignsHat.key) } : null} />,
     voice: <VoiceView {...shared} onEngagementChanged={invalidateEngagementSnapshot} demo={demo} fixtureDemo={fixtureDemo} desktop={wideScreen && !embedPhone} threads={data.guideThreads} weeklyQuestions={data.weeklyQuestions || []} onSubmitWeeklyQuestion={guideActionAfter("pulse", handleSubmitWeeklyQuestion)} onBoostWeeklyQuestion={handleBoostWeeklyQuestion} onPromoteWeeklyQuestion={handlePromoteWeeklyQuestion} onSuggest={compassOn ? (text, scope) => openCompassWithDraft(tr(scope === "local" ? "bevoice.suggestDraftLocal" : "bevoice.suggestDraftChapter", { text })) : null} onMessageSteward={() => navigate("messages", "/m/messages")} onOpenQa={() => navigate("qa", "/m/qa")} engagementClient={fixtureDemo ? null : sessionDataClient} engagementOrganizationId={data.member?.organizationId || null} onNotice={setNotice} />,
     qa: <MemberQaView lang={lang} actor={qaActor} client={fixtureDemo ? null : sessionDataClient} api={qaDemoApi} pulse={pulse} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} />,
-    pay: <PayToolsView {...altPageProps} lang={lang} actor={payActor} authKey={appAuthStorageKey} canSavePayMark={canSavePayMark} demo={demoActive || demo === true} client={fixtureDemo ? null : sessionDataClient} />,
+    pay: <PayToolsView {...altPageProps} lang={lang} actor={payActor} authKey={appAuthStorageKey} canSavePayMark={canSavePayMark} demo={demoActive || demo === true} client={fixtureDemo ? null : sessionDataClient} api={demoDesks?.pay(payActor.selectedOrganizationId) ?? null} />,
     // The prototype's All
     // updates page exists only under the alternate shell.
     updates: altShell ? <AltUpdatesPage items={recordItems(readerData)} chapters={data.chapterDirectory ?? null} client={fixtureDemo ? null : sessionDataClient} memberId={data.member?.id ?? null} onOpenItem={openAltRecord} onOpenHome={() => navigate("today", "/m")} /> : undefined,
@@ -13114,13 +13138,13 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
     // (the rail's own Home-from-a-staff-hat path) before going back to Member,
     // and recover a two-step denial through the same sign-out the Settings
     // page uses; the desk renders Sign in again only with a real client.
-    memberSupport: <MemberSupportView {...altPageProps} actor={mi1Actor} client={fixtureDemo ? null : sessionDataClient} refreshKey={notificationOpenIntent?.path?.startsWith("/m/support") ? notificationOpenIntent.id : 0} onNavigate={navigate} onSwitchHat={switchHat} onSignOut={() => signOutByChoice(() => signOutAndForget())} coachMark={coachMark} guideSwitches={data.organizationConfiguration?.switches ?? null} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} chapterWrite={chapterWrite} onNotice={pageNotice} />,
+    memberSupport: <MemberSupportView {...altPageProps} actor={memberSupportActor} api={demoDesks?.support ?? null} client={fixtureDemo ? demoDesks?.supportClient ?? null : sessionDataClient} refreshKey={notificationOpenIntent?.path?.startsWith("/m/support") ? notificationOpenIntent.id : 0} onNavigate={navigate} onSwitchHat={switchHat} onSignOut={() => signOutByChoice(() => signOutAndForget())} coachMark={coachMark} guideSwitches={data.organizationConfiguration?.switches ?? null} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} chapterWrite={chapterWrite} onNotice={pageNotice} />,
     // REQ-UG-SITE-GUIDE-FOR-REAL-ACCOUNTS-20261001. The click handler reads
     // railNavigate when a destination is chosen, after this render finished.
     siteGuide: <SiteGuideView demoNavigation={demoNavigation} dues={duesNav} client={fixtureDemo ? null : sessionDataClient} configuration={data.organizationConfiguration ?? null} roles={realRoles} pausedRoles={fixtureDemo ? undefined : data.staffMfa?.suspendedRoles} onNavigate={(key, path, sectionId) => railNavigate(key, path, sectionId)} />,
     events: renderEvents(),
     appointments: <AppointmentsView {...shared} stewardPresence={memberStewardPresence} focus={searchFocus?.view === "appointments" ? searchFocus : null} renderAutomationLink={workflowLink("appointment")} api={demoActive ? demoAppointmentsApi : appointmentsApi} onBook={handleBookAppointment} onCancel={handleCancelAppointment} onReschedule={handleRescheduleAppointment} />,
-    accessHistory: <AccessHistoryView lang={lang} actor={accessActor} client={fixtureDemo ? null : sessionDataClient} />,
+    accessHistory: <AccessHistoryView lang={lang} actor={accessActor} client={fixtureDemo ? null : sessionDataClient} catalog={demoDesks?.access(accessActor.selectedOrganizationId, accessActor.userId) ?? null} />,
     actions: <CollectiveActionsView {...altPageProps} lang={lang} actor={organizationIntelligenceActor} client={fixtureDemo ? null : sessionDataClient} preview={fixtureDemo} onOpenRetaliationGuide={qaRetaliationGuideOpener(guideRights, (focus) => navigate("rights", "/m/rights", focus))} />,
     settings: <SettingsView {...altPageProps} {...shared} data={settingsData} personalReminders={personalRemindersNode} visitorMessageWorkflow={visitorMessageWorkflow} stewardPresence={memberStewardPresence} keyboardShortcutsOffered={railShell} navPins={{ persist: !demoActive && demo !== true, offered: railShell && !altShell, dues: duesNav }} announcementContext={announcementContext} lang={lang} onLanguage={handleLanguage} siteView={shellSwitchAvailable ? { alt: altShell, switchRef: focusSettingsShellSwitch, onChange: (alt, focused) => switchShell(alt ? ALT_SHELL : CLASSIC_SHELL, focused) } : null} onNotificationPrefs={guideActionAfter("settings", handleNotificationPrefs)} onFocusSettings={handleFocusSettings} push={pushState} onPushSubscribe={handlePushSubscribe} onPushRefresh={() => handlePushSubscribe(true)} onPushUnsubscribe={handlePushUnsubscribe} calendarFeedScope={calendarFeedScope} loadCalendarFeedStatus={loadCalendarFeedStatus} onCalendarRotate={handleCalendarRotate} onCalendarRevoke={handleCalendarRevoke} authClient={fixtureDemo ? null : sessionAccountClient} sessionRestricted={sessionRestricted} onMfaChanged={handleMfaStandingChanged} onNavigate={navigate} canNavigateView={(nextView, path) => explicitHatAllowsView(selectedStaffHat, nextView, demo, data?.roles || [], !railShell, path)} memberHatOpensHeldPlanes={!demo && selectedStaffHat === "member" && Boolean(data) && !data.rolesUnknown} onSignOut={fixtureDemo ? null : () => signOutByChoice()} signingOut={signingOut} onLoadSessions={fixtureDemo || sharedPersonaSession ? null : loadSessions} onRevokeSession={fixtureDemo || sharedPersonaSession ? null : revokeSession} onSignOutEverywhere={fixtureDemo || sharedPersonaSession ? null : () => signOutByChoice(() => signOutAndForget("global", true))} sessionDemo={fixtureDemo} sharedAccount={sharedPersonaSession} stewardContactApi={stewardContactApi} chapterLeadershipApi={chapterLeadershipApi} adminHatWorn={selectedStaffHat === "admin"} seniorityApi={seniorityApi} onMessageOfficer={handleMessageOfficer} profileDetailsApi={profileDetailsApi} pulseScorePreferenceApi={pulseScorePreferenceApi} formAutofillApi={demoActive ? null : formAutofillApi} learningContent={learningContent} learningSection={learningSectionFromLocation(routeLocation, "settings")} onLearningSection={(section) => navigate("settings", learningSectionPath(section, "settings"))} requestsPanel={requestsPanel} unitSettingsApi={fixtureDemo ? null : unitSettingsApi} />,
     workload: <WorkloadView onLoadHistory={supabase && !fixtureDemo && session?.user?.id === data.member?.id ? loadWorkloadHistory : null} unitSettingsApi={fixtureDemo ? null : unitSettingsApi} {...shared} onLogWork={handleLogWork} onSaveReminder={handleSaveWorkloadReminder} personalReminders={personalRemindersNode} statsGate={quarterlySurveyGate} />,
@@ -13270,7 +13294,7 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
       replyThreadsClient={replyThreadsClient}
       onNotice={pageNotice}
     />,
-    coordination: <OrganizationCoordinationView actor={coordinationActor} client={fixtureDemo ? null : sessionDataClient} />,
+    coordination: <OrganizationCoordinationView actor={coordinationActor} client={fixtureDemo ? demoDesks?.coordination(activeHat, coordinationActor.chapterId) ?? null : sessionDataClient} />,
   };
   // The chapter-work staff TOOL (not a plane: no hat, no role of its own).
   // Rendered only when the route gate would admit it, so `views[view] ??
@@ -13434,9 +13458,10 @@ export function MemberApp({ startOnSignIn = false, bootLanguageChoice = null } =
       api={fixtureDemo ? demoAdminApi : adminGuideApi}
       chapterTransition={chapterTransition?.operation.isCurrent() ? chapterTransition.status : null}
       onRetryChapter={() => { void refreshChapterScope().catch(() => {}); }}
-      memberOperationsActor={mi1Actor}
+      memberOperationsActor={memberOperationsActor}
+      memberOperationsDemo={Boolean(demoDesks)}
       peopleSetupApi={practicePeopleSetupApi}
-      memberOperationsClient={fixtureDemo ? null : sessionDataClient}
+      memberOperationsClient={fixtureDemo ? demoDesks?.memberOperations ?? null : sessionDataClient}
       memberOperationsSession={fixtureDemo ? null : session}
       operationsHealth={<OperationsHealthView session={mi1Actor} client={fixtureDemo ? null : sessionDataClient} feedbackLogin={memberSessionLineage} embedded />}
       issueSignals={issueSignals}

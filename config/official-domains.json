@@ -1,5 +1,5 @@
 {
-  "$comment": "The official Union Ground service. The 'Official Union Ground service' badge shows only on a build with official branding (branding/official/, VITE_OFFICIAL_BRANDING=1) serving one of these exact hosts; no suffix or lookalike matches (src/lib/shared-core/brand.js). The official phone app talks only to a Supabase origin in supabaseOrigins whose portal is one of these hosts. supabaseOrigins is empty until the LLC's hosted project exists. Copies leave this file alone: it describes Union Ground LLC's service, not theirs.",
+  "$comment": "The official Union Ground service. The 'Official Union Ground service' badge shows only on a build with official branding (branding/official/, VITE_OFFICIAL_BRANDING=1) serving one of these exact hosts; no suffix or lookalike matches (src/lib/shared-core/brand.js). The official phone app talks only to a Supabase origin in supabaseOrigins whose portal is one of these hosts. supabaseOrigins is empty until the LLC's hosted project exists. publicSite is what the official site prints about itself: who operates it, its mailboxes and its social accounts; only an official build carries it (src/lib/officialSite.js). Copies leave this file alone: it describes Union Ground LLC's service, not theirs.",
   "webHosts": [
     "unionground.org",
     "www.unionground.org",
@@ -7,5 +7,40 @@
     "unionground.net",
     "app.unionground.net"
   ],
-  "supabaseOrigins": []
+  "supabaseOrigins": [],
+  "publicSite": {
+    "operator": "Union Ground LLC",
+    "website": "unionground.org",
+    "contacts": {
+      "owner": "support@unionground.net",
+      "sales": "sales@unionground.net",
+      "support": "support@unionground.net"
+    },
+    "socialAccounts": [
+      {
+        "id": "instagram",
+        "network": "Instagram",
+        "handle": "@unionground_app",
+        "href": "https://www.instagram.com/unionground_app"
+      },
+      {
+        "id": "facebook",
+        "network": "Facebook",
+        "handle": null,
+        "href": "https://www.facebook.com/profile.php?id=61595772776996"
+      },
+      {
+        "id": "x",
+        "network": "X",
+        "handle": "@UnionGroundHQ",
+        "href": "https://x.com/UnionGroundHQ"
+      },
+      {
+        "id": "linkedin",
+        "network": "LinkedIn",
+        "handle": null,
+        "href": "https://www.linkedin.com/company/unionground"
+      }
+    ]
+  }
 }

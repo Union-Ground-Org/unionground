@@ -17,7 +17,7 @@
 // - In an official build it swaps the neutral placeholder icons for the files
 //   in branding/official/ and drops the maskable placeholders, for which the
 //   official kit has no counterpart.
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import {
   BRAND_LITERAL_DIRECTIVE,
@@ -83,6 +83,14 @@ export function officialWebHosts(root) {
   return JSON.parse(readFileSync(join(root, "config/official-domains.json"), "utf8")).webHosts;
 }
 
+// What the official site prints about itself (src/lib/officialSite.js).
+export function officialPublicSite(root) {
+  return JSON.parse(readFileSync(join(root, "config/official-domains.json"), "utf8")).publicSite;
+}
+
+// The mark files the official press kit offers (src/views/PressView.jsx).
+export const OFFICIAL_PRESS_FILES = Object.freeze(["mark-tile.svg", "mark-tile-1024.png", "mark-tile-512.png", "mark-on-dark.svg"]);
+
 export function brandDefines(brand, root) {
   return {
     __UNIONGROUND_BRAND__: JSON.stringify({
@@ -97,6 +105,9 @@ export function brandDefines(brand, root) {
     // carries the list (the web bundle identity check refuses the LLC's hosts
     // in any other).
     __UNIONGROUND_OFFICIAL_HOSTS__: JSON.stringify(brand.official ? officialWebHosts(root) : []),
+    // The tests run as the official build but as a deployment that has
+    // published nothing; one that needs the facts mocks src/lib/officialSite.js.
+    __UNIONGROUND_OFFICIAL_SITE__: JSON.stringify(brand.official && !process.env.VITEST ? officialPublicSite(root) : null),
   };
 }
 
@@ -146,6 +157,9 @@ export function finishBuiltOutput(outDir, brand, root) {
       // Only where the build copied the placeholder (a test build may have no public folder).
       if (existsSync(join(outDir, publicPath))) copyFileSync(join(root, OFFICIAL_BRANDING_DIR, file), join(outDir, publicPath));
     }
+    const pressDir = join(outDir, "press", "logo");
+    mkdirSync(pressDir, { recursive: true });
+    for (const file of OFFICIAL_PRESS_FILES) copyFileSync(join(root, OFFICIAL_BRANDING_DIR, file), join(pressDir, file));
     for (const publicPath of NEUTRAL_ONLY_PUBLIC_FILES) rmSync(join(outDir, publicPath), { force: true });
     const manifestPath = join(outDir, "manifest.webmanifest");
     if (existsSync(manifestPath)) writeFileSync(manifestPath, officialManifest(readFileSync(manifestPath, "utf8")));

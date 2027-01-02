@@ -1,6 +1,10 @@
-// Explicit unit-test data injection only. Shipped builds cannot load or prime
-// the retired shared-demo dataset. Pure template cloning remains shared.
+import { loadDemoDataset } from "./demoDataset.js";
+
+// The auth-free demo's data. Only the public demo's build carries any
+// (./demoDataset.js); a product build refuses, and a unit test primes its own.
+// Pure template cloning is shared.
 let cache = null;
+let loading = null;
 
 // Registry labels have lazy Spanish accessors. JSON/structuredClone resolve
 // those accessors too early on an English boot. Copy their descriptors while
@@ -25,8 +29,12 @@ export function demoData() {
 }
 
 export async function loadDemoData() {
-  if (import.meta.env.MODE === 'test' && cache) return cache;
-  throw new Error('The shared demo has been retired.');
+  if (cache) return cache;
+  if (!loadDemoDataset) throw new Error('The shared demo has been retired.');
+  // One load for everyone who asks; a failed one may be tried again.
+  loading ||= loadDemoDataset().then((fixtures) => { cache = fixtures; }).finally(() => { loading = null; });
+  await loading;
+  return cache;
 }
 
 // Test/preview harnesses that need the fixtures on the first render prime the
