@@ -1,7 +1,16 @@
 import spanishCopy from './nativeUiSpanish.json';
 import type { LANGUAGE_NAME_KEYS } from '../../../../src/lib/languages.js';
+import { inBuildName } from './brand';
 import { featureMatchesSearch, featureNameHolds, type HatFunction } from './hatFunctions';
 import { RIGHTS_GUIDE_TITLE } from './featureCatalog';
+
+// The code's own sentences carry the build's name (plugins/babel-brand-name.js),
+// so the table they are looked up in has to carry the same one.
+function spanishInBuildName(copy: typeof spanishCopy): typeof spanishCopy {
+  return Object.fromEntries(Object.entries(copy).map(([english, spanish]) => (
+    [inBuildName(english), inBuildName(spanish)]
+  ))) as typeof spanishCopy;
+}
 
 // Member-facing native chrome uses the saved profile language on both platforms.
 // Most keys are English source text. Use a semantic key when the same English
@@ -64,7 +73,7 @@ export const nativeUiSpanish = {
   "Record {reference}": "Registro {reference}",
   "Source record missing. This item cannot be traced to its source.": "Falta el registro de la fuente. No se puede rastrear este elemento hasta su origen.",
   "The source could not be opened.": "No se pudo abrir la fuente.",
-  ...spanishCopy,
+  ...spanishInBuildName(spanishCopy),
   'Action type': 'Tipo de acción',
   'Edit action': 'Editar acción',
   'Save action': 'Guardar acción',

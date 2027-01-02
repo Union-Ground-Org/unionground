@@ -1,12 +1,16 @@
-# Union Ground mobile
+# Union Onward, the phone app from Union Ground
 
 The iPhone and Android app for Union Ground, the organizing workspace for
 workers and committees who are still forming a union. It is a real native
-Expo/React Native app, not a website in a browser window, and it is not the
-Union Ground app. Identifiers stay dedicated:
+Expo/React Native app, not a website in a browser window. Its identifiers are
+its own:
 
-- Product name: `Union Ground`
-- Scheme: `unionground`
+- Product name: `Union Onward` in Union Ground LLC's official build
+  (`config/phone-app-name.json`), `BRAND_NAME` in any other. The source says
+  "Union Ground"; the build writes the app's name where a sentence means the
+  app, and keeps "Union Ground" where it means the company, its website or its
+  service
+- Scheme: a word made from the name, `uniononward` in the official build
 - Application id, Expo owner and EAS project: your own (see "Your own app
   identity" below); the repository ships placeholders only
 
@@ -103,7 +107,7 @@ opens the foreground app, which maps it through the same strict route
 allowlist native links use and then the normal sign-in, MFA, biometric
 re-lock, hat, and PREVIEW gates. Android publishes the same four static
 launcher shortcuts through `MainActivity`, carrying only
-`<scheme>://os-quick-action/<home|compass|messages|work>` (the scheme is `unionground` in an official
+`<scheme>://os-quick-action/<home|compass|messages|work>` (the scheme is `uniononward` in an official
 build and comes from `BRAND_NAME` in any other). No label,
 phrase, identifier, or route ever names a worker, issue, task, campaign,
 role, unread count, or other protected value.
@@ -135,6 +139,9 @@ Whoever builds and publishes the app sets their own, in either place:
 
 Development and preview builds run on the placeholders. Staging and
 production (store) builds refuse to configure until all three are your own.
+Union Ground LLC's own store build is `org.unionground.uniononward`, and the
+name Union Onward and that id only go together: an official build refuses any
+other id, and any other store build refuses that one.
 
 ## Release gates
 

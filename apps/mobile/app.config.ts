@@ -52,6 +52,7 @@ const sampleBackend = JSON.parse(readFileSync(
   sampleSupabaseOrigin: string;
   sampleSupabaseRef: string;
   forbiddenSupabaseRefSha256: string[];
+  forbiddenIdentityTokenSha256: string[];
 };
 const appLinksPolicy = JSON.parse(readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), '../../config/mobile-app-links.json'),
@@ -208,16 +209,37 @@ function resolveMobileReleaseIdentity(environment: NodeJS.ProcessEnv): MobileRel
 
 const releaseIdentity = resolveMobileReleaseIdentity(process.env);
 
+// The sibling product's projects and accounts are listed by digest
+// (scripts/lib/denied-identity.mjs), so the repository refuses them without
+// naming them; this hashes a value the same way.
+const denyDigest = (value: string) => createHash('sha256').update(`union-ground/deny-list/v1:${value}`).digest('hex');
+for (const [variable, value] of [
+  ['MOBILE_APPLICATION_ID', releaseIdentity.applicationId],
+  ['EXPO_OWNER', releaseIdentity.expoOwner],
+  ['EAS_PROJECT_ID', releaseIdentity.easProjectId],
+] as const) {
+  if (value && sampleBackend.forbiddenIdentityTokenSha256.includes(denyDigest(value.toLowerCase()))) {
+    throw new Error(`${variable} belongs to a sibling product; use this app's own.`);
+  }
+}
+
 // The product name and mark (the rules of src/lib/shared-core/brand.js, kept
 // self-contained here like the other build-time guards; the mobile brand
 // tests hold the two in step). Unbranded by default: the name comes from
 // BRAND_NAME and the icons are neutral placeholders. A store build (staging,
-// production) fails without a name of its own, or with the Union Ground name
-// unless OFFICIAL_BRANDING=1 and branding/official/ is present, which only
-// Union Ground LLC's own builds use (branding/official/LICENSE.md).
+// production) fails without a name of its own, or with the Union Ground or
+// Union Onward name. OFFICIAL_BRANDING=1 with branding/official/ present is
+// Union Ground LLC's own app, Union Onward (branding/official/LICENSE.md); its
+// name and store identity are in config/phone-app-name.json, and a store build
+// with that branding must have exactly that application id.
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const officialBrandingDirectory = join(repositoryRoot, 'branding/official');
-const officialAppIcon = join(officialBrandingDirectory, 'mark-tile-1024.png');
+const officialAppIcon = join(officialBrandingDirectory, 'phone/ios-light-1024.png');
+const phoneApp = JSON.parse(readFileSync(join(repositoryRoot, 'config/phone-app-name.json'), 'utf8')) as {
+  name: string;
+  applicationId: string;
+  keepsUnionGround: string[];
+};
 const officialDomains = JSON.parse(readFileSync(join(repositoryRoot, 'config/official-domains.json'), 'utf8')) as {
   webHosts: string[];
   supabaseOrigins: string[];
@@ -232,7 +254,8 @@ function resolvePhoneBrand(environment: NodeJS.ProcessEnv, storeBuild: boolean):
   const name = (environment.BRAND_NAME ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
   const flag = (environment.OFFICIAL_BRANDING ?? '').trim();
   if (flag !== '' && flag !== '0' && flag !== '1') throw new Error('OFFICIAL_BRANDING must be 1 or unset.');
-  const reserved = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').includes('unionground');
+  const reserved = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const reservedName = /unionground|uniononward/.test(reserved);
   const ownName = 'Set BRAND_NAME to your own product name; copies of Union Ground use their own name and logo (TRADEMARKS.md).';
   const rawSource = (environment.SOURCE_CODE_URL ?? '').trim();
   let sourceCodeUrl = DEFAULT_SOURCE_CODE_URL;
@@ -252,8 +275,8 @@ function resolvePhoneBrand(environment: NodeJS.ProcessEnv, storeBuild: boolean):
   });
   if (flag === '1') {
     if (existsSync(officialAppIcon)) {
-      if (name && !reserved) throw new Error('OFFICIAL_BRANDING=1 always uses the Union Ground name; unset BRAND_NAME or turn official branding off.');
-      return result(UNION_GROUND_NAME, true);
+      if (name && !reservedName) throw new Error(`OFFICIAL_BRANDING=1 always uses the ${phoneApp.name} name; unset BRAND_NAME or turn official branding off.`);
+      return result(phoneApp.name, true);
     }
     if (storeBuild) throw new Error(`OFFICIAL_BRANDING=1, but branding/official/ is missing. Official branding is only for Union Ground LLC's own builds. Unset OFFICIAL_BRANDING. ${ownName}`);
     return result(DEVELOPMENT_BRAND_NAME, false);
@@ -265,19 +288,24 @@ function resolvePhoneBrand(environment: NodeJS.ProcessEnv, storeBuild: boolean):
   if (!brandNamePattern.test(name)) {
     throw new Error('BRAND_NAME must be 2 to 60 letters, digits, spaces or . , & ( ) ’ -, starting with a letter or digit.');
   }
-  if (reserved) {
-    if (storeBuild) throw new Error(`BRAND_NAME is "${name}". The Union Ground name is reserved for Union Ground LLC's official builds. ${ownName}`);
+  if (reservedName) {
+    if (storeBuild) throw new Error(`BRAND_NAME is "${name}". The ${/uniononward/.test(reserved) ? phoneApp.name : UNION_GROUND_NAME} name is reserved for Union Ground LLC's official builds. ${ownName}`);
     return result(DEVELOPMENT_BRAND_NAME, false);
   }
   return result(name, false);
 }
 
 const brand = resolvePhoneBrand(process.env, releaseIdentity.storeBuild);
-// The link scheme: the service's own in an official build, else a word made from
-// the build's own name (the rule of plugins/babel-brand-name.js, which writes it
-// into the app's code).
-function linkScheme({ name, official }: PhoneBrand): string {
-  if (official) return 'unionground';
+// The official name and the official store identity go together, in both
+// directions: no other store app carries the name, and no other build takes the id.
+if (releaseIdentity.storeBuild && brand.official !== (releaseIdentity.applicationId === phoneApp.applicationId)) {
+  throw new Error(brand.official
+    ? `An official store build needs MOBILE_APPLICATION_ID=${phoneApp.applicationId}.`
+    : `${phoneApp.applicationId} is the application id of Union Ground LLC's own app; use your own MOBILE_APPLICATION_ID.`);
+}
+// The link scheme: a word made from the build's own name (the rule of
+// plugins/babel-brand-name.js, which writes it into the app's code).
+function linkScheme({ name }: PhoneBrand): string {
   const word = name.replace(/\([^)]*\)/g, ' ').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 40);
   return /^[a-z]/.test(word) && !/^(?:https?|file|mailto|tel|sms|data|about|blob|javascript)$/.test(word) ? word : `app${word}`;
 }
@@ -285,10 +313,15 @@ const brandText = (text: string) => text.replaceAll(UNION_GROUND_NAME, brand.nam
 // The iPhone's camera prompt (NSCameraUsageDescription) covers the document
 // scan and the meeting check-in scan; locales/es.json carries the Spanish.
 export const CAMERA_USAGE = brandText('Union Ground uses the camera only when you choose Scan document for an issue or task attachment, or Scan or Start station to read a meeting check-in code, which is read on the phone and not saved.');
-const officialBrandingFile = (name: string) => `../../branding/official/${name}`;
-const appIcon = brand.official ? officialBrandingFile('mark-tile-1024.png') : './assets/icon.png';
-const androidForeground = brand.official ? officialBrandingFile('mark-tile-1024.png') : './assets/android-icon-foreground.png';
-const splashImage = brand.official ? officialBrandingFile('mark-tile-1024.png') : './assets/splash-icon.png';
+const officialBrandingFile = (name: string) => `../../branding/official/phone/${name}`;
+const iosIcon = brand.official
+  ? { light: officialBrandingFile('ios-light-1024.png'), dark: officialBrandingFile('ios-dark-1024.png'), tinted: officialBrandingFile('ios-tinted-1024.png') }
+  : './assets/icon.png';
+const androidIcon = brand.official ? officialBrandingFile('mark-tile-1024.png') : './assets/android-icon-foreground.png';
+const androidForeground = brand.official ? officialBrandingFile('android-foreground-1024.png') : './assets/android-icon-foreground.png';
+const androidMonochrome = brand.official ? officialBrandingFile('android-monochrome-1024.png') : './assets/android-icon-monochrome.png';
+const notificationIcon = brand.official ? officialBrandingFile('notification-96.png') : './assets/notification-icon.png';
+const splashImage = brand.official ? officialBrandingFile('splash-1024.png') : './assets/splash-icon.png';
 if (appLinksPolicy.enabled && appLinksPolicy.applicationId !== releaseIdentity.applicationId) {
   throw new Error('Enabled app links name a different application identifier than MOBILE_APPLICATION_ID.');
 }
@@ -350,11 +383,7 @@ const backendInputPresent = Boolean(optionalValue(process.env.EXPO_PUBLIC_SUPABA
 const managedBuild = Boolean(optionalValue(process.env.EAS_BUILD_PROFILE)
   || optionalValue(process.env.MOBILE_RELEASE_ENV));
 
-// The sibling product's projects are listed by digest
-// (scripts/lib/denied-identity.mjs), so the repository refuses them without
-// naming them; this hashes the ref of a Supabase-hosted origin the same way.
 const supabaseRef = supabaseUrl ? /^https:\/\/([a-z0-9]+)\.supabase\.co$/.exec(supabaseUrl.toLowerCase())?.[1] : undefined;
-const denyDigest = (value: string) => createHash('sha256').update(`union-ground/deny-list/v1:${value}`).digest('hex');
 if (supabaseRef && sampleBackend.forbiddenSupabaseRefSha256.includes(denyDigest(supabaseRef))) {
   throw new Error('Union Ground builds cannot use a sibling product\'s Supabase project.');
 }
@@ -382,7 +411,7 @@ const spanishPrompts = JSON.parse(brandText(readFileSync(new URL('./locales/es.j
 
 const config: MobileExpoConfig = {
   name: brand.name,
-  slug: 'union-ground-mobile',
+  slug: brand.official ? 'union-onward' : 'union-ground-mobile',
   ...(releaseIdentity.expoOwner ? { owner: releaseIdentity.expoOwner } : {}),
   version: releaseIdentity.applicationVersion,
   platforms: ['ios', 'android'],
@@ -404,7 +433,7 @@ const config: MobileExpoConfig = {
   // #14589: the Spanish camera prompt on iPhone (InfoPlist.strings), with this build's own name.
   locales: { es: spanishPrompts },
   ios: {
-    icon: appIcon,
+    icon: iosIcon,
     supportsTablet: false,
     bundleIdentifier: releaseIdentity.applicationId,
     buildNumber: '3',
@@ -444,15 +473,17 @@ const config: MobileExpoConfig = {
     },
   },
   android: {
-    icon: androidForeground,
+    icon: androidIcon,
     allowBackup: false,
     package: releaseIdentity.applicationId,
     versionCode: 2,
     adaptiveIcon: {
-      // The official tile has rounded transparent corners; pine fills them.
+      // The official background is a picture (the tile's own green, edge to edge);
+      // the color is what shows until it is drawn.
       backgroundColor: brand.official ? '#0A2F26' : '#F6F2E9',
+      ...(brand.official ? { backgroundImage: officialBrandingFile('android-background-1024.png') } : {}),
       foregroundImage: androidForeground,
-      monochromeImage: './assets/android-icon-monochrome.png',
+      monochromeImage: androidMonochrome,
     },
     permissions: ['CAMERA', 'POST_NOTIFICATIONS', 'RECORD_AUDIO', 'USE_BIOMETRIC', 'VIBRATE'],
     blockedPermissions: [
@@ -530,7 +561,7 @@ const config: MobileExpoConfig = {
     [
       'expo-notifications',
       {
-        icon: './assets/notification-icon.png',
+        icon: notificationIcon,
         color: '#0E4034',
         defaultChannel: 'organizing-updates',
       },

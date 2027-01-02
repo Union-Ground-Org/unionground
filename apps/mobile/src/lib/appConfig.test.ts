@@ -46,7 +46,7 @@ const easConfig = JSON.parse(
 // A fictional self-hosted release identity; the committed one is a placeholder.
 const OWN_EAS_PROJECT = '00000000-0000-4000-8000-000000000001';
 const OWN_OWNER = 'tamarack-organizing';
-const OWN_APPLICATION_ID = 'org.tamarack.organizing';
+const OWN_APPLICATION_ID = 'org.unionground.uniononward';
 const PLACEHOLDER_APPLICATION_ID = 'org.example.unionground';
 function setOwnIdentity() {
   process.env.MOBILE_APPLICATION_ID = OWN_APPLICATION_ID;
@@ -102,12 +102,33 @@ describe('Expo client-bundle configuration', () => {
     await expect(import('../../app.config')).rejects.toThrow();
   });
 
+  it('refuses a sibling product\'s Expo project, by its fingerprint', async () => {
+    setOwnIdentity();
+    expect((await loadConfig()).extra?.eas).toEqual({ projectId: OWN_EAS_PROJECT });
+    const digest = createHash('sha256').update(`union-ground/deny-list/v1:${OWN_EAS_PROJECT}`).digest('hex');
+    vi.doMock('node:fs', async (original) => {
+      const fs = await original() as typeof import('node:fs');
+      const read = (path: string, encoding: 'utf8') => {
+        const text = fs.readFileSync(path, encoding);
+        if (!String(path).endsWith('config/sample-backend.json')) return text;
+        const listed = JSON.parse(text) as { forbiddenIdentityTokenSha256: string[] };
+        return JSON.stringify({ ...listed, forbiddenIdentityTokenSha256: [...listed.forbiddenIdentityTokenSha256, digest] });
+      };
+      return { ...fs, readFileSync: read };
+    });
+    try {
+      await expect(loadConfig()).rejects.toThrow(/EAS_PROJECT_ID belongs to a sibling product/);
+    } finally {
+      vi.doUnmock('node:fs');
+    }
+  });
+
   it('pins the Union Ground product with the phone-only platform contract and a placeholder application identity', async () => {
     const config = await loadConfig();
 
-    expect(config.name).toBe('Union Ground');
-    expect(config.slug).toBe('union-ground-mobile');
-    expect(config.scheme).toBe('unionground');
+    expect(config.name).toBe('Union Onward');
+    expect(config.slug).toBe('union-onward');
+    expect(config.scheme).toBe('uniononward');
     expect(config.version).toBe('0.3.0');
     expect(config.owner).toBeUndefined();
     expect(config.userInterfaceStyle).toBe('light');
@@ -115,17 +136,23 @@ describe('Expo client-bundle configuration', () => {
     expect(config.ios).toMatchObject({
       bundleIdentifier: PLACEHOLDER_APPLICATION_ID,
       buildNumber: '3',
-      icon: '../../branding/official/mark-tile-1024.png',
+      icon: {
+        light: '../../branding/official/phone/ios-light-1024.png',
+        dark: '../../branding/official/phone/ios-dark-1024.png',
+        tinted: '../../branding/official/phone/ios-tinted-1024.png',
+      },
       supportsTablet: false,
       config: { usesNonExemptEncryption: false },
     });
     expect(config.android).toMatchObject({
-      icon: '../../branding/official/mark-tile-1024.png',
+      icon: '../../branding/official/phone/mark-tile-1024.png',
       package: PLACEHOLDER_APPLICATION_ID,
       versionCode: 2,
       adaptiveIcon: {
         backgroundColor: '#0A2F26',
-        foregroundImage: '../../branding/official/mark-tile-1024.png',
+        backgroundImage: '../../branding/official/phone/android-background-1024.png',
+        foregroundImage: '../../branding/official/phone/android-foreground-1024.png',
+        monochromeImage: '../../branding/official/phone/android-monochrome-1024.png',
       },
     });
     expect(config.icon).toBeUndefined();
@@ -136,13 +163,13 @@ describe('Expo client-bundle configuration', () => {
       'expo-splash-screen',
       {
         backgroundColor: '#F6F2E9',
-        image: '../../branding/official/mark-tile-1024.png',
+        image: '../../branding/official/phone/splash-1024.png',
         imageWidth: 148,
         android: { imageWidth: 144 },
       },
     ]);
     expect(config.extra).toMatchObject({
-      productName: 'Union Ground',
+      productName: 'Union Onward',
       compassNetworkEnabled: false,
       releaseEnvironment: 'development',
       previewEnabled: true,
@@ -341,7 +368,7 @@ describe('Expo client-bundle configuration', () => {
   it('allows native deep-link instrumentation only in an explicit development proof build', async () => {
     process.env.MOBILE_RELEASE_ENV = 'development';
     process.env.EXPO_PUBLIC_NATIVE_DEEP_LINK_PROOF = '1';
-    expect((await loadConfig()).name).toBe('Union Ground');
+    expect((await loadConfig()).name).toBe('Union Onward');
 
     process.env.EAS_BUILD_PROFILE = 'production';
     delete process.env.MOBILE_RELEASE_ENV;

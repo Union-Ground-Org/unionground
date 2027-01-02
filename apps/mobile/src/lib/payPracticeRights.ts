@@ -2,6 +2,8 @@
 // and search helper for the shared "Pay and proof" rights cards in
 // data/reference/labor-rights/pay-practice-cards.json.
 
+import { inBuildName } from './brand';
+
 export const PAY_PRACTICE_CARDS_SWITCH = 'features.rights.pay_practice_cards';
 const SCHEMA = 'union-ground/pay-practice-rights-cards/v1';
 
@@ -64,7 +66,11 @@ export async function loadPayPracticeDeck(): Promise<PayPracticeDeck> {
     schema: file.schema,
     as_of: file.as_of,
     disclaimer: file.disclaimer,
-    cards: file.cards,
+    // The next step says where to start an issue: in this app, by its name.
+    cards: file.cards.map((card) => ({
+      ...card,
+      next_steps: { ...card.next_steps, start_case: { en: inBuildName(card.next_steps.start_case.en), es: inBuildName(card.next_steps.start_case.es) } },
+    })),
     sources,
   };
 }

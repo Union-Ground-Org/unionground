@@ -12,8 +12,9 @@ trademark policies.
 
 ## Our marks
 
-"Union Ground", the Union Ground logo and the Union Ground app icon are
-trademarks of Union Ground LLC. (Registration is pending; they are
+"Union Ground", "Union Onward", the Union Ground and Union Onward logos (the
+U and O letters, and the alternate banner) and the app icons are trademarks of
+Union Ground LLC. (Registration is pending; they are
 trademarks whether or not registered.) The AGPL license covers the code. It
 does not grant any rights in these trademarks; see the additional term in
 [`NOTICE`](NOTICE).
@@ -24,10 +25,12 @@ Only these are "Union Ground":
 
 - the official hosted service run by Union Ground LLC at unionground.org and
   the other domains the LLC lists there;
-- the official Union Ground apps published by Union Ground LLC in the Apple
-  App Store and Google Play; and
+- the official phone app, Union Onward, published by Union Ground LLC in the
+  Apple App Store and Google Play; and
 - this source repository and the releases published from it by Union Ground
   LLC.
+
+Everything below that says "Union Ground" is true of "Union Onward" too.
 
 ## What you may do without asking
 

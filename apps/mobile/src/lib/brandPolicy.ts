@@ -20,7 +20,7 @@ export type PhoneBrandInfo = Readonly<{
   sourceCodeUrl: string;
   officialHosts: readonly string[];
   officialSupabaseOrigins: readonly string[];
-  // The official mark (a PNG data URL of branding/official/mark-tile-180.png),
+  // The official mark (a PNG data URL of branding/official/phone/mark-tile-180.png),
   // present only in an official build.
   officialMarkUri: string | null;
 }>;
