@@ -10,6 +10,7 @@ import { assertDisposableProofUrl } from "../scripts/run-required-db-proofs.mjs"
 import { presentAccessHistory } from "../src/features/accessHistory/presenters.js";
 import { normalizeAccessEvent } from "../src/features/accessHistory/event.js";
 import { loadLanguage } from "../src/lib/i18n.js";
+import { filesStandingOn } from "./helpers/files-standing-on.js";
 import { findMigrationName, laterMigrationsNaming, loadMigrationSql } from "./helpers/migration.js";
 import { schemaDigest } from "./helpers/schema-digest.js";
 
@@ -22,7 +23,7 @@ const OBJECTS = ["public.record_member_access_event", "public.list_my_access_his
 // A later file on the same functions stands on this one and comes off first.
 const laterOff = async (db) => {
   // This edition's role names stand on one of those files, so they come off before it.
-  const later = [...laterMigrationsNaming(findMigrationName(FRAGMENT), OBJECTS).map(({ name }) => name), findMigrationName("notice_sentences_in_this_editions_words")];
+  const later = [...laterMigrationsNaming(findMigrationName(FRAGMENT), OBJECTS).map(({ name }) => name), findMigrationName("notice_sentences_in_this_editions_words"), ...filesStandingOn("notice_sentences_in_this_editions_words")];
   for (const name of [...new Set(later)].sort().reverse()) {
     await db.query(inTransaction(readFileSync(new URL(`../supabase/rollback/${name}`, import.meta.url), "utf8")));
   }
