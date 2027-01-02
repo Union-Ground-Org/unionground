@@ -1,4 +1,5 @@
 export const UNION_GROUND_NAME: string;
+export const PHONE_APP_NAME: string;
 export const DEVELOPMENT_BRAND_NAME: string;
 export const BRAND_LITERAL_DIRECTIVE: string;
 export const ATTRIBUTION_NOTICE: string;
@@ -22,9 +23,12 @@ export function resolveBrand(options?: {
   production?: boolean;
   nameVariable?: string;
   officialVariable?: string;
+  officialName?: string;
 }): ResolvedBrand;
 export function resolveSourceCodeUrl(value: unknown, variable?: string): string;
 export function applyBrandName<T>(text: T, name: string): T;
+export function phoneLinkScheme(name: unknown): string;
+export function applyPhoneAppName<T>(text: T, app: { name: string; keepsUnionGround: readonly string[] }): T;
 export function withoutProtectedNames(text: unknown): string;
 export function isOfficialHost(hostname: unknown, officialHosts: readonly string[]): boolean;
 export function showsOfficialServiceMark(options: { official: boolean; hostname: unknown; officialHosts: readonly string[] }): boolean;

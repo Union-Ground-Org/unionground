@@ -12,7 +12,9 @@ import {
   BrandConfigurationError,
   DEFAULT_SOURCE_CODE_URL,
   DEVELOPMENT_BRAND_NAME,
+  PHONE_APP_NAME,
   applyBrandName,
+  phoneLinkScheme,
   brandInitial,
   isReservedBrandName,
   resolveBrand,
@@ -122,6 +124,17 @@ describe("name substitution", () => {
     expect(withoutProtectedNames(applyBrandName(text, "Harbor"))).not.toContain("Union Ground");
   });
 
+  it("names the LLC's phone app only in its own builds, and links into each build's own app", () => {
+    const phoneApp = JSON.parse(read("config/phone-app-name.json"));
+    expect(phoneApp).toMatchObject({ name: PHONE_APP_NAME, applicationId: "org.unionground.uniononward" });
+    const text = "Sign in on the website or in the phone app, Union Onward.";
+    expect(applyBrandName(text, "Union Ground")).toBe(text);
+    expect(applyBrandName(text, "Harbor")).toBe("Sign in on the website or in the phone app, Harbor.");
+    for (const name of ["Union Onward", "my union-onward", "UnionOnward Plus"]) expect(isReservedBrandName(name), name).toBe(true);
+    expect(phoneLinkScheme(PHONE_APP_NAME)).toBe("uniononward");
+    expect(phoneLinkScheme("Harbor Workspace")).toBe("harborworkspace");
+  });
+
   it("rewrites the app's own modules in an unbranded build and leaves the rest alone", () => {
     const code = 'export const t = { title: "Sign in | Union Ground" };';
     expect(rewriteModuleSource(code, "/repo/src/lib/x.js", unbranded)).toBe('export const t = { title: "Sign in | Harbor Workspace" };');
@@ -183,8 +196,8 @@ describe("official branding files", () => {
   it("ships the official mark files with their non-AGPL license", () => {
     expect(officialAssetsPresent(root)).toBe(true);
     const names = readdirSync(officialDir).sort();
-    // The web files plus the phone app icon (apps/mobile/app.config.ts).
-    expect(names).toEqual([...OFFICIAL_REQUIRED_FILES, "mark-tile-1024.png"].sort());
+    // The web files plus the phone app's own folder (apps/mobile/app.config.ts).
+    expect(names).toEqual([...OFFICIAL_REQUIRED_FILES, "phone"].sort());
     const license = read(OFFICIAL_BRANDING_DIR, "LICENSE.md");
     expect(license).toMatch(/trademarks of Union Ground LLC/);
     expect(license).toMatch(/not licensed under the GNU Affero General Public License/);
@@ -220,7 +233,7 @@ describe("official branding files", () => {
     const mark = JSON.parse(brandDefines(official, root).__UNIONGROUND_OFFICIAL_MARK__);
     expect(mark.tile).toBe(`data:image/svg+xml;base64,${readFileSync(join(officialDir, "mark-tile.svg")).toString("base64")}`);
     expect(mark.plain).toMatch(/^data:image\/svg\+xml;base64,/);
-    expect(JSON.parse(brandDefines(unbranded, root).__UNIONGROUND_BRAND__)).toMatchObject({ name: "Harbor Workspace", official: false });
+    expect(JSON.parse(brandDefines(unbranded, root).__UNIONGROUND_BRAND__)).toMatchObject({ name: "Harbor Workspace", official: false, phoneAppName: "Harbor Workspace" });
     expect(JSON.parse(brandDefines(unbranded, root).__UNIONGROUND_OFFICIAL_HOSTS__)).toEqual([]);
     expect(JSON.parse(brandDefines(official, root).__UNIONGROUND_OFFICIAL_HOSTS__)).toContain("app.unionground.org");
   });
@@ -262,7 +275,7 @@ describe("web build configuration", () => {
   });
 
   it("runs this suite as the official build", () => {
-    expect(BRAND).toMatchObject({ name: "Union Ground", official: true, initial: "U", sourceCodeUrl: DEFAULT_SOURCE_CODE_URL });
+    expect(BRAND).toMatchObject({ name: "Union Ground", official: true, initial: "U", sourceCodeUrl: DEFAULT_SOURCE_CODE_URL, phoneAppName: PHONE_APP_NAME });
     expect(BRAND_NAME).toBe(PRODUCT_NAME);
     expect(PRODUCT_MARK).toBe("U");
     expect(OFFICIAL_MARK.tile).toMatch(/^data:image\/svg\+xml;base64,/);

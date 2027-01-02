@@ -20,7 +20,7 @@ const FORBIDDEN = ['net.unionground', 'unionbase://'];
 // mark (plugins/babel-brand-name.js); every other export must name none.
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const officialBuild = String(process.env['OFFICIAL_BRANDING'] ?? '').trim() === '1'
-  && statSync(join(repositoryRoot, 'branding/official/mark-tile-1024.png'), { throwIfNoEntry: false }) !== undefined;
+  && statSync(join(repositoryRoot, 'branding/official/phone/ios-light-1024.png'), { throwIfNoEntry: false }) !== undefined;
 /** @type {string[]} */
 const allowedHosts = officialBuild
   ? /** @type {{ webHosts: string[] }} */ (JSON.parse(readFileSync(join(repositoryRoot, 'config/official-domains.json'), 'utf8'))).webHosts
