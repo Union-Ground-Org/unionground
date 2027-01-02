@@ -67,10 +67,11 @@ describe("Spanish namespace loading", () => {
     // Civic watchlist display and the five native event discussion refusals
     // share narrow leaves while their Spanish data stays behind this load.
     // #14335 adds the shared Compass member starters leaf.
+    // The official site's own pages add one.
     // #15122 adds the public geographic map's isolated leaf.
     // #15919 adds the channel removal and report words.
     // The trust page and the steward guides add publicArticlesCopy.js.
-    expect(files).toHaveLength(51);
+    expect(files).toHaveLength(52);
     const imports = files.map((file, index) => `import * as n${index} from ${JSON.stringify(resolve("src/lib/i18n", file))};`);
     const entry = `${imports.join("\n")}\nexport const namespaces = [${files.map((_, index) => `n${index}`).join(",")}];\nexport { catalogue, loadLanguage, languageLoaded } from ${JSON.stringify(resolve("src/lib/i18n.js"))};`;
     const dir = await mkdtemp(join(tmpdir(), "spanish-load-"));

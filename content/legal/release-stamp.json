@@ -7,14 +7,14 @@
     "src/lib/legalContent.js": "fe4a276fef817ffe48bcbbd36daa0c4f0aa44f7faac588825b71d7410bee9584",
     "apps/mobile/src/lib/legalInstrumentText.ts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "apps/mobile/src/lib/legalDocuments.ts": "b87f49c69c337507212628f9347235fe34be4f5ff2787d5495db7e05ef2460b1",
-    "src/data/telemetryDisclosure.json": "431d2fec58be640de1dc6e39f96058b7f2954591635b19e2b99850ec1fe5f2bd",
+    "src/data/telemetryDisclosure.json": "cd72313c31f02355770528e3992da552278e5cc2aedce077fbfaba8eed355f56",
     "docs/legal/telemetry-disclosure-20261010.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "docs/legal/data-policy-20261009.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "docs/legal/data-policy-20261009-es.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "src/lib/i18n.js#legal-lines": "5dacca37cfe15980f74ac9b222f740c8b6116ea7c364bc5ce1692cef62bf0b59",
     "src/lib/i18n/es.js#legal-lines": "15c1cba006becafa1d8b091b1cd133139307d2000dcdeb9829d046f8a94341cd",
     "config/legal-catalogue-pins": "bb011ba150ea48808c2636f5be3c43697ee197f03078412e197cdce469d71c1b",
-    "config/telemetry-disclosure-sources.d": "c2f637cc0c9a0b3d41891e58137b7f4181b3ae9c404dae4a3bbfb224eba5237e",
+    "config/telemetry-disclosure-sources.d": "de6ae34bfd7cb0acaba1a3a3a838364c8804a74b900410059d21bfe7f0a76067",
     "legal-validator": "514c1498ce5626c2f1063247ffe2478212b99e4b70902ef4e5da7a3133dc8310"
   }
 }

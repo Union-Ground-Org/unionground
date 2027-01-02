@@ -14,6 +14,7 @@ import { canonicalAutomationPath } from "./features/automation/links.js";
 import { languageLoaded, loadLanguage, publicLanguageLoaded, t as translate } from "./lib/i18n.js";
 import { bootLanguage } from "./lib/bootLanguage.js";
 import { LanguageProvider, useLang } from "./lib/LanguageContext.jsx";
+import { OFFICIAL_SITE } from "./lib/officialSite.js";
 import { LEGAL_CHANGELOG_PATH, LEGAL_INSTRUMENTS } from "./lib/legalInstruments.js";
 import { BOOT_LANGUAGE_STANDALONE_PATHS, StandaloneLanguageShell } from "./components/StandaloneLanguageShell.jsx";
 import { SiteCardPage } from "./components/SiteCardPage.jsx";
@@ -107,6 +108,12 @@ const OperatorView = lazyView(() => import("./views/OperatorView.jsx").then((m) 
 
 const ContactView = lazyView(() => import("./views/ContactView.jsx").then((m) => ({ default: m.ContactView })));
 
+// The official site's own pages: a copy has no pilot, press kit or prices of
+// the company to offer, so there they are unknown addresses.
+const PilotView = lazyView(() => import("./views/PilotView.jsx").then((m) => ({ default: m.PilotView })));
+const PressView = lazyView(() => import("./views/PressView.jsx").then((m) => ({ default: m.PressView })));
+const PricingView = lazyView(() => import("./views/PricingView.jsx").then((m) => ({ default: m.PricingView })));
+
 const NotFoundView = lazyView(() => import("./views/NotFoundView.jsx").then((m) => ({ default: m.NotFoundView })));
 
 // How long an address that is unknown on the first render waits before the
@@ -177,6 +184,7 @@ const standaloneViews = {
   "/accessibility/statement": AccessibilityStatementView,
   [LEGAL_CHANGELOG_PATH]: LegalChangelogRoute,
   ...legalInstrumentRoutes,
+  ...(OFFICIAL_SITE ? { "/pilot": PilotView, "/press": PressView, "/pricing": PricingView } : {}),
 };
 
 // Every address under a retired legacy tree (an old contract-survey link, a

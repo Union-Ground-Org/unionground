@@ -23,10 +23,12 @@ the root `vercel.json`, must never reach the demo's origin.
 - a rewrite or route to a server path (`/api/...`) or to another origin;
 - a hosted database address (a Supabase project host or a Postgres
   connection string) in any served file;
-- a secret or environment variable read at build time. The demo project has
-  no environment variables, and the build inherits no `VITE_`, `SENTRY_` or
-  `SUPABASE_` variable and refuses a root `.env` file a production build would
-  load.
+- a secret, or a build variable other than the one that says whose name and
+  mark the demo carries: `VITE_OFFICIAL_BRANDING=1` on the official demo, or
+  `VITE_BRAND_NAME` on a copy's own. The build inherits no other `VITE_`,
+  `SENTRY_` or `SUPABASE_` variable and refuses a root `.env` file a production
+  build would load. With neither variable it stops, as every production build
+  without a name does.
 
 `/api/runtime-config` is the one `api/` path the demo serves, as a static
 file: the inert script that says the surface is the demo and is not
@@ -44,11 +46,20 @@ three routes (that script's headers, the filesystem, a single-page fallback to
 `/index.html`). It is the same `config.json` and the same runtime-config bytes
 the hand recipe's `package-demo.py` wrote. The script ends by checking the
 package with `staticDemoOutputProblems` (`scripts/lib/demo-site.mjs`) and fails
-the build unless it is static only. Vercel takes a Build Output API package
+the build unless it is static only and holds the demo's data. Vercel takes a Build Output API package
 as it is, with no framework adapter and no function detection; it adds only an
 empty `crons` list, an empty `daemons` map and an error-phase route to the
 static `404.html`, which the same check accepts (a `vercel build` of this
 layout on November 11, 2026 showed exactly that, and no function).
+
+**The demo's data.** The fictional campaign lives in `src/demo/`. A product
+build carries none of it: `src/data/demoDataset.js`, `src/lib/demoDesks.js`
+and a few more modules are empty there, and only this build puts the data in
+their place (`scripts/lib/demo-dataset-plugin.mjs`), as a chunk a visitor
+fetches on opening the demo. The package check fails when no script holds it,
+because every demo link would then open on an error page.
+`tests/demo-opens-every-page-<role>.test.jsx` opens every page each role can
+reach and fails on one that is empty or broken.
 
 **Its own Root Directory.** The demo project's Root Directory is
 `deploy/demo`, which holds only its own `vercel.json` and a `package.json`
@@ -88,7 +99,7 @@ Step (`scripts/demo-ignored-build-step.mjs`) repeats the rule.
 | Node.js Version | `22.x` (also `engines` in `deploy/demo/package.json`; CI uses `.nvmrc`, 22) |
 | Production Branch | `main` |
 | Branches that deploy | `main` (production) and `demo-preview/` branches (preview); no other |
-| Environment Variables | none |
+| Environment Variables | `VITE_OFFICIAL_BRANDING` = `1`, for Production and Preview, on the official demo; `VITE_BRAND_NAME` instead on a copy's. No other |
 | Domains | the hostnames in `config/demo-deploy.json` (`unionground.org` for the official demo) on Production, unchanged |
 | Deployment Protection | unchanged (previews behind Vercel Authentication) |
 
@@ -146,9 +157,10 @@ a checkout, so no `.vercel` link or pulled file lands in a repository.
 
 1. **Record the rollback target.** `vercel ls <project> --scope <team> --environment production`
    and note the newest Ready production deployment URL and its commit.
-2. **Confirm there are no environment variables.**
+2. **Confirm the one environment variable.**
    `vercel env ls --scope <team>` (linked to `<project>`)
-   lists none. Remove any that appear before going on.
+   lists `VITE_OFFICIAL_BRANDING` (a copy's own demo: `VITE_BRAND_NAME`) and
+   nothing else. Remove any other before going on.
 3. **Apply the settings** in the table above (Project Settings, Build and
    Deployment, and Git). Then
    `vercel project inspect <project> --scope <team>` shows

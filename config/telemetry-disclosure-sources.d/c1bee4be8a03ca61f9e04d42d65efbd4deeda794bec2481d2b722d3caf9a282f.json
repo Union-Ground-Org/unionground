@@ -1,0 +1,6 @@
+{
+  "key": "browserWrites/src/demo/lib/demoVoiceParity.js",
+  "value": [
+    "window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))"
+  ]
+}

@@ -196,8 +196,8 @@ describe("official branding files", () => {
   it("ships the official mark files with their non-AGPL license", () => {
     expect(officialAssetsPresent(root)).toBe(true);
     const names = readdirSync(officialDir).sort();
-    // The web files plus the phone app's own folder (apps/mobile/app.config.ts).
-    expect(names).toEqual([...OFFICIAL_REQUIRED_FILES, "phone"].sort());
+    // The web files, the press kit's large tile, and the phone app's own folder (apps/mobile/app.config.ts).
+    expect(names).toEqual([...OFFICIAL_REQUIRED_FILES, "mark-tile-1024.png", "phone"].sort());
     const license = read(OFFICIAL_BRANDING_DIR, "LICENSE.md");
     expect(license).toMatch(/trademarks of Union Ground LLC/);
     expect(license).toMatch(/not licensed under the GNU Affero General Public License/);

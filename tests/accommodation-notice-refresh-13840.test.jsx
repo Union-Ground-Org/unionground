@@ -51,7 +51,7 @@ describe("opening the accommodation notice refreshes Member support (#13840)", (
   it("is wired from the notice's open in the app", () => {
     expect(notificationDestination({ kind: "general", copy_key: "support.accommodation.updated", organization_id: ORG }, { organizationId: ORG })).toMatchObject({ view: "memberSupport", path: "/m/support/accommodations" });
     const app = readFileSync("src/App.jsx", "utf8");
-    expect(app).toContain('<MemberSupportView {...altPageProps} actor={mi1Actor} client={fixtureDemo ? null : sessionDataClient} refreshKey={notificationOpenIntent?.path?.startsWith("/m/support") ? notificationOpenIntent.id : 0} ');
+    expect(app).toContain('<MemberSupportView {...altPageProps} actor={memberSupportActor} api={demoDesks?.support ?? null} client={fixtureDemo ? demoDesks?.supportClient ?? null : sessionDataClient} refreshKey={notificationOpenIntent?.path?.startsWith("/m/support") ? notificationOpenIntent.id : 0} ');
   });
 });
 

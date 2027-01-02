@@ -1,0 +1,26 @@
+/* The free pilot, press kit and pricing pages (src/views/PilotView.jsx,
+   PressView.jsx, PricingView.jsx) inside .legal-page. Tokens only. */
+.public-page-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0; }
+
+.public-page-action {
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20px;
+  border: 2px solid var(--primary);
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 800;
+  text-decoration: none;
+}
+/* A button on its own under a paragraph. */
+.legal-page p + .public-page-action { margin-top: 16px; }
+
+.public-page-action--secondary { background: transparent; color: var(--primary); }
+
+.public-page-steps { display: grid; gap: 10px; padding-left: 1.4em; }
+.public-page-faq { border-top: 1px solid var(--border); padding: 12px 0; }
+.public-page-faq summary { min-height: 44px; display: flex; align-items: center; font-weight: 800; cursor: pointer; }
+.public-page-faq p { margin: 6px 0 0; }

@@ -19,6 +19,6 @@
     "nodeVersion": "22.x",
     "productionBranch": "main",
     "previewBranchPrefix": "demo-preview/",
-    "environmentVariables": []
+    "environmentVariables": ["VITE_OFFICIAL_BRANDING"]
   }
 }

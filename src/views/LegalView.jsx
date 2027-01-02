@@ -12,6 +12,7 @@ function KeepLastWords({ text }) {
   const match = /^(.*\s)(\S+\s\S+)$/su.exec(text);
   return match ? <>{match[1]}<span className="legal-nowrap">{match[2]}</span></> : text;
 }
+import { publishedCopyKey } from "../lib/publishedCopy.js";
 import { publicContact } from "../lib/publicContact.js";
 import { LEGAL_CONTENT_LAST_REVIEWED, PRIVACY_EFFECTIVE_DATE } from "../lib/legalContent.js";
 import { LEGAL_CHANGELOG_PATH, legalChangelog, legalInstrument, legalInstrumentForSummary } from "../lib/legalInstruments.js";
@@ -170,7 +171,7 @@ export function LegalView({ page }) {
     bodyKey,
     id: `legal-section-${index + 1}`,
     heading: t(headingKey),
-    body: t(bodyKey, params),
+    body: t(publishedCopyKey(bodyKey), params),
   }));
   const relatedSection = relatedTitleKey
     ? { id: "legal-related", heading: t(relatedTitleKey) }

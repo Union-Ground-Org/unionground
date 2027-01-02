@@ -197,6 +197,18 @@ export function createInMemoryQaStore({ clock } = {}) {
 
   return {
     audits,
+    // Questions already asked, for the demo's history and queue. One that is
+    // held stays as it is, so loading twice never undoes what a visitor did.
+    seed(rows = []) {
+      for (const row of rows) {
+        if (!row?.id || questions.has(row.id)) continue;
+        questions.set(row.id, {
+          ...row,
+          replies: (row.replies ?? []).map((reply) => ({ ...reply, voterIds: [...(reply.voterIds ?? [])] })),
+          voterIds: [...(row.voterIds ?? [])],
+        });
+      }
+    },
     removeQuestion: (actor, input) => removePost(actor, input, "question"),
     removeReply: (actor, input) => removePost(actor, input, "reply"),
     setQuestionArchived,

@@ -12,7 +12,7 @@ import { expect, it } from "vitest";
 import { readRouteStyles, routeStyleInputs } from "../scripts/lib/route-styles.mjs";
 import { verifyRouteStyleOrder } from "../scripts/lib/route-style-order.mjs";
 import { isDeployedDesignAsset } from "../scripts/prune-deployed-design.mjs";
-import { NOT_FOUND_DOCUMENT, PUBLIC_STATIC_ROUTES } from "../scripts/public-route-metadata.mjs";
+import { NOT_FOUND_DOCUMENT, publicRoutesFor } from "../scripts/public-route-metadata.mjs";
 import { STANDALONE_DOCUMENT } from "../scripts/member-shell-build.mjs";
 
 // Independent of the selection implementation: every copied rule must be
@@ -98,7 +98,7 @@ it("preserves the original full asset, its critical copy and the production rout
     // the member shell preload: an app document with the same critical copy,
     // full-sheet preload and cascade as index.html.
     // #12800: the host's not-found document is the app's own document too.
-    const appPages = new Set(["index.html", STANDALONE_DOCUMENT, NOT_FOUND_DOCUMENT, ...PUBLIC_STATIC_ROUTES.map((route) => `${route.slice(1)}/index.html`)]);
+    const appPages = new Set(["index.html", STANDALONE_DOCUMENT, NOT_FOUND_DOCUMENT, ...publicRoutesFor(env.VITE_OFFICIAL_BRANDING === "1").map((route) => `${route.slice(1)}/index.html`)]);
     expect(pages.filter((file) => appPages.has(file))).toHaveLength(appPages.size);
     for (const file of pages) {
       const page = new JSDOM(await readFile(join(candidate, file), "utf8"));

@@ -25,6 +25,21 @@ export function readDemoDeployConfig() {
 // function, which must never run on the demo's origin.
 export const DEMO_RUNTIME_CONFIG = `globalThis.${RUNTIME_CONFIG_NAME}=Object.freeze({schema:1,surface:"demo",configured:false});\n`;
 
+// Whose name and mark the demo carries (src/lib/shared-core/brand.js): the
+// official demo sets VITE_OFFICIAL_BRANDING=1, a copy its own VITE_BRAND_NAME.
+// Neither is a secret; nothing else of these families reaches the build.
+export const DEMO_BRAND_VARIABLES = Object.freeze(["VITE_BRAND_NAME", "VITE_OFFICIAL_BRANDING"]);
+const BUILD_FAMILIES = /^(?:VITE_|SENTRY_|SUPABASE_)/;
+
+export function demoBuildEnvironment(env) {
+  const kept = Object.entries(env).filter(([key]) => !BUILD_FAMILIES.test(key) || DEMO_BRAND_VARIABLES.includes(key));
+  return { ...Object.fromEntries(kept), VITE_APP_SURFACE: "demo", VITE_VISUAL_AUDIT: "1" };
+}
+
+// A record only the demo data has (src/demo/data/). A package without it
+// shows a visitor an error page instead of the demo.
+export const DEMO_DATA_MARKER = "evt-2026-chapter-meeting";
+
 export const DEMO_ROUTES = Object.freeze([
   { src: "/api/runtime-config", headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" } },
   { handle: "filesystem" },
@@ -120,6 +135,7 @@ export function staticDemoOutputProblems(outputDir, { commitSha } = {}) {
     (Array.isArray(config.routes) ? config.routes : [null]).forEach((route, index) => problems.push(...routeProblems(route, index, staticDir)));
   }
   const files = filesBelow(staticDir).map((path) => posix(relative(staticDir, path)));
+  let holdsDemoData = false;
   for (const file of files) {
     if (/(?:^|\/)[^/]+\.func(?:\/|$)|(?:^|\/)\.vc-config\.json$|\.prerender-config\.json$/.test(file)) {
       problems.push(`static/${file} is function or prerender output`);
@@ -127,12 +143,14 @@ export function staticDemoOutputProblems(outputDir, { commitSha } = {}) {
     if (file.startsWith("api/") && !STATIC_API_FILES.includes(file.slice(4))) problems.push(`static/${file} is under api/`);
     if (TEXT_FILE.test(file) || file === "api/runtime-config") {
       const text = readFileSync(join(staticDir, file), "utf8");
+      if (/\.js$/.test(file) && text.includes(DEMO_DATA_MARKER)) holdsDemoData = true;
       for (const pattern of HOSTED_DATABASE_PATTERNS) {
         const match = text.match(pattern);
         if (match) problems.push(`static/${file} names a hosted database address (${match[0].slice(0, 60)})`);
       }
     }
   }
+  if (!holdsDemoData) problems.push("no script holds the demo data (src/demo/), so the demo would open on an error page");
   if (!files.includes("index.html")) problems.push("static/index.html is missing");
   const runtime = join(staticDir, "api", "runtime-config");
   if (!existsSync(runtime) || readFileSync(runtime, "utf8") !== DEMO_RUNTIME_CONFIG) {

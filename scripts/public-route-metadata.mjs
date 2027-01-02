@@ -26,6 +26,11 @@ export const PUBLIC_STATIC_ROUTES = [
   LEGAL_CHANGELOG_PATH,
 ];
 
+// The official site's own pages (src/lib/officialSite.js). A copy has none of
+// them, so its build writes no document for these addresses.
+export const OFFICIAL_SITE_ROUTES = ["/pilot", "/press", "/pricing"];
+export const publicRoutesFor = (official) => (official ? [...PUBLIC_STATIC_ROUTES, ...OFFICIAL_SITE_ROUTES] : PUBLIC_STATIC_ROUTES);
+
 function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -113,12 +118,13 @@ export function renderNotFoundHtml(shell) {
   return html;
 }
 
-export function publicRouteMetadataPlugin() {
+export function publicRouteMetadataPlugin({ official = false } = {}) {
+  const routes = publicRoutesFor(official);
   const installDevRouteDocuments = (server) => {
     server.middlewares.use(async (request, response, next) => {
       const url = new URL(request.url || "/", "http://localhost");
       const route = url.pathname.replace(/\/+$/, "") || "/";
-      if (!PUBLIC_STATIC_ROUTES.includes(route) || !["GET", "HEAD"].includes(request.method || "GET")) {
+      if (!routes.includes(route) || !["GET", "HEAD"].includes(request.method || "GET")) {
         next();
         return;
       }
@@ -138,7 +144,7 @@ export function publicRouteMetadataPlugin() {
     server.middlewares.use((request, _response, next) => {
       const url = new URL(request.url || "/", "http://localhost");
       const route = url.pathname.replace(/\/+$/, "") || "/";
-      if (PUBLIC_STATIC_ROUTES.includes(route)) {
+      if (routes.includes(route)) {
         request.url = `${route}/index.html${url.search}`;
       }
       next();
@@ -153,7 +159,7 @@ export function publicRouteMetadataPlugin() {
       const shellAsset = bundle["index.html"];
       if (!shellAsset || shellAsset.type !== "asset") throw new Error("Vite did not emit index.html");
       const shell = String(shellAsset.source);
-      for (const route of PUBLIC_STATIC_ROUTES) {
+      for (const route of routes) {
         this.emitFile({
           type: "asset",
           fileName: `${route.slice(1)}/index.html`,

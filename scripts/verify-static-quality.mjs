@@ -37,6 +37,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildGraph, cycleKey, findCycles } from "./lib/module-graph.mjs";
 import { readHistoricalJson } from "./type-coverage-history.mjs";
+import { DEMO_MODULES } from "./lib/demo-dataset-plugin.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPOSITORY_ROOT = resolve(HERE, "..");
@@ -74,6 +75,10 @@ export const ANALYSIS = Object.freeze({
   entryPoints: [
     "src/main.jsx",
     "src/App.jsx",
+    // The demo build puts these in the place of empty product modules
+    // (scripts/lib/demo-dataset-plugin.mjs), which the import graph cannot see.
+    "src/demo/load.js",
+    ...Object.values(DEMO_MODULES),
   ],
   // Server modules started in a way the import graph cannot see (here worker
   // threads loaded with new URL("./x.js", import.meta.url)). A module loaded

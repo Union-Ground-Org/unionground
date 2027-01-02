@@ -253,6 +253,8 @@ export const STAFF_ROLE_NAVIGATION = Object.fromEntries(
 const DEMO_UNAVAILABLE_ADMIN_PAGES = new Set([
   "admin-compass-governance",
   "admin-people-waiting",
+  // The demo has no Requests page: it would only land on Settings.
+  "requests",
 ]);
 
 export function visibleStaffNavigation(items, demoNavigation, { includeLegacyPages = false } = {}) {

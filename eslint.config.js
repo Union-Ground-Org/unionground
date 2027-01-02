@@ -95,6 +95,7 @@ export default [
         __UNIONGROUND_BRAND__: "readonly",
         __UNIONGROUND_OFFICIAL_MARK__: "readonly",
         __UNIONGROUND_OFFICIAL_HOSTS__: "readonly",
+        __UNIONGROUND_OFFICIAL_SITE__: "readonly",
       },
       parserOptions: {
         ecmaFeatures: { jsx: true },

@@ -42,7 +42,7 @@ describe("public contact page", () => {
     expectSharedDocumentShell();
     const support = screen.getByRole("heading", { name: "Product support", level: 2 }).closest("section");
     expect(within(support).getByRole("link", { name: SUPPORT_EMAIL })).toHaveAttribute("href", `mailto:${SUPPORT_EMAIL}`);
-    expect(document.querySelectorAll('a[href^="mailto:"]')).toHaveLength(1);
+    expect(screen.getByRole("main").querySelectorAll('a[href^="mailto:"]')).toHaveLength(1);
     //  (WEB-PUB-05): product support asks for no worker or issue details.
     expect(screen.getByText("Please don't include worker or issue details in an email. Raise those with your committee member inside Union Ground.").closest("section"))
       .toContainElement(screen.getByRole("link", { name: SUPPORT_EMAIL }));

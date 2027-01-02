@@ -753,7 +753,7 @@ function useOpenerFocusReturn(openKey) {
   return opener;
 }
 
-function AdminDesk({ securityOffered = true, scopeFocus, evidenceScope, fernTool, data, api, demo = false, sampleLive = false, railChapter = null, onNotice: publishNotice, onProfile, onAssistant, operationsHealth = null, automationControl = null, memberOperationsActor = null, memberOperationsClient = null, memberOperationsSession = null, peopleSetupApi = null, renderConnectedEventActions = null, issueSignals = null, setupCompletionGuard = undefined, homeLayoutApi = null, onLastingNotice = undefined }) {
+function AdminDesk({ securityOffered = true, scopeFocus, evidenceScope, fernTool, data, api, demo = false, sampleLive = false, railChapter = null, onNotice: publishNotice, onProfile, onAssistant, operationsHealth = null, automationControl = null, memberOperationsActor = null, memberOperationsClient = null, memberOperationsSession = null, memberOperationsDemo = false, peopleSetupApi = null, renderConnectedEventActions = null, issueSignals = null, setupCompletionGuard = undefined, homeLayoutApi = null, onLastingNotice = undefined }) {
   const workspace = useWorkspace();
   const pageTitle = useWorkspaceTitle(null);
   const fernHome = useFernStaffHome();
@@ -1685,7 +1685,7 @@ function AdminDesk({ securityOffered = true, scopeFocus, evidenceScope, fernTool
             {/* Without the live member-operations client (the preview, or a
                 desk that never wired it) the page states that dependency and
                 routes to the member directory instead of rendering blank. */}
-            <WorkspaceSection name="admin-member-operations">{!demo && memberOperationsActor && memberOperationsClient
+            <WorkspaceSection name="admin-member-operations">{(!demo || memberOperationsDemo) && memberOperationsActor && memberOperationsClient
               ? (chapterScopedAdmin
                 ? chapterOnlyRefusal("admin-member-operations", "memberOperations.title")
                 : <MemberOperations actor={memberOperationsActor} client={memberOperationsClient} session={memberOperationsSession} onNotice={onNotice} onLastingNotice={onLastingNotice} />)

@@ -325,7 +325,7 @@ describe("demo intake conversion", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(Date.now() + 90 * 86400000));
     try {
-      const { fallbackData: futureFixtures } = await import("./fixtures/retired-pre-bot/src/data/fallback.js?future-window-regression");
+      const { fallbackData: futureFixtures } = await import("../src/demo/data/fallback.js?future-window-regression");
       primeDemoData(futureFixtures);
       await expectConvertedTaskInBargaining();
     } finally {

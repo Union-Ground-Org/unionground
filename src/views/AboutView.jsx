@@ -1,12 +1,13 @@
 import { DocumentRelatedPages } from "../components/DocumentRelatedPages.jsx";
 import { PublicContactLine, PublicDocumentShell } from "../components/PublicDocumentShell.jsx";
 import { useLang } from "../lib/LanguageContext.jsx";
+import { OFFICIAL_SITE } from "../lib/officialSite.js";
+import { publishedCopyKey } from "../lib/publishedCopy.js";
 import { publicContact } from "../lib/publicContact.js";
 import { usePageMetadata } from "../lib/pageMetadata.js";
 
-// Union Ground publishes no company statement, website, or mailbox yet, so
-// this page describes the product as built and says plainly what is not
-// published (the same preview the native legal reader gives).
+// The product as built, and who operates it. A deployment that publishes no
+// company, website or mailbox says plainly that it does not.
 const SECTIONS = [
   ["about.product.title", "about.product.body"],
   ["about.serves.title", "about.serves.body"],
@@ -20,7 +21,7 @@ export function AboutView() {
   const { t } = useLang();
   usePageMetadata("/about");
 
-  const sections = SECTIONS.map(([headingKey, bodyKey], index) => ({ id: `about-section-${index + 1}`, heading: t(headingKey), body: t(bodyKey) }));
+  const sections = SECTIONS.map(([headingKey, bodyKey], index) => ({ id: `about-section-${index + 1}`, heading: t(publishedCopyKey(headingKey)), body: t(publishedCopyKey(bodyKey), { operator: OFFICIAL_SITE?.operator }) }));
   const contactSection = { id: "about-contact", heading: t("about.contact.title") };
   return (
     <PublicDocumentShell
@@ -33,8 +34,8 @@ export function AboutView() {
     >
       <dl className="company-page__identity">
         <div><dt>{t("about.productName")}</dt><dd>Union Ground</dd></div>
-        <div><dt>{t("about.legalName")}</dt><dd>{t("about.notPublished")}</dd></div>
-        <div><dt>{t("about.website")}</dt><dd>{t("about.notPublished")}</dd></div>
+        <div><dt>{t("about.legalName")}</dt><dd>{OFFICIAL_SITE?.operator ?? t("about.notPublished")}</dd></div>
+        <div><dt>{t("about.website")}</dt><dd>{OFFICIAL_SITE?.website ?? t("about.notPublished")}</dd></div>
       </dl>
       {sections.map((section) => (
         <section id={section.id} key={section.id}>

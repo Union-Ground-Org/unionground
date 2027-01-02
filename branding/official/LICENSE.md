@@ -31,7 +31,8 @@ Copied byte for byte from the Union Ground brand kit (`kit/brand/logo/`):
 | `mark-tile-32.png` | The tile, 32 px | Web favicon |
 | `mark-tile-180.png` | The tile, 180 px | Apple touch icon |
 | `mark-tile-192.png` | The tile, 192 px | Web app manifest icon |
-| `mark-tile-512.png` | The tile, 512 px | Web app manifest icon |
+| `mark-tile-512.png` | The tile, 512 px | Web app manifest icon, press kit |
+| `mark-tile-1024.png` | The tile, 1024 px | Press kit |
 
 ## The phone app: `phone/`
 

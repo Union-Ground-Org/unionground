@@ -25,6 +25,9 @@ const PAGE_COPY = {
   "/privacy/deletion-request": ["legal.deletionRequest.title", "legal.deletionRequest.intro"],
   "/subprocessors": ["subprocessors.title", "subprocessors.intro"],
   "/telemetry": ["telemetry.title", "telemetry.intro"],
+  "/pilot": ["pilot.title", "pilot.intro"],
+  "/press": ["press.title", "press.intro"],
+  "/pricing": ["pricing.title", "pricing.intro"],
 };
 
 function words(key) {
