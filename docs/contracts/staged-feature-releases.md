@@ -276,10 +276,12 @@ Production and SAMPLE side by side. No test pins a date set that way.
 | `features.cases.wage_claim_deadlines` | Wage, retaliation, and fair-employment filing windows and generic reminders | `fight_exploitation_rights_and_casework`, held from its creation | none yet (`infinity`) |
 | `features.casework.steward_lost_case` | Casework: how a closed case ended, for its Steward, and the three ways to go on after a denial | `hold_steward_lost_case`, held from its creation | none yet (`infinity`): only when both stores carry the member's notice |
 | `features.civic.watchlist` | Civic watchlist and contract calendar | `hold_release_calendar_switches` | none yet (`infinity`) |
+| `features.dues.enabled` | Dues | `left_out_switches_held_and_small_repairs` | none: not part of this edition (`infinity`) |
 | `features.engagement_voice.bargaining_survey_template` | Bargaining survey from the Units 8 and 10 agreement | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.engagement_voice.organization_rewards` | Organization reward catalogs; platform defaults remain available | `reward_economy_per_organization`, held from its creation | none yet (`infinity`) |
 | `features.governance.per_unit_settings` | Per-unit settings: a unit set up differently from its chapter | `per_unit_settings`, held from its creation | none yet (`infinity`) |
 | `features.guidance_onboarding.learning_period` | Learning period with undo: the offer and the start | `hold_learning_period_offer`, held from its creation | none yet (`infinity`) |
+| `features.home.passkey_nudge` | Passkey nudge on Home | `left_out_switches_held_and_small_repairs` | none: not part of this edition (`infinity`) |
 | `features.integrations.scim` | Directory sync (SCIM), held with single sign-on | `hold_scim_directory_sync` | none yet (`infinity`) |
 | `features.intelligence.neuro_map` | Neuro Map | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.intelligence.neuro_map_auto_progress` | Neuro Map add-on: automatic topic readiness | `hold_release_calendar_switches` | none yet (`infinity`) |
@@ -289,6 +291,8 @@ Production and SAMPLE side by side. No test pins a date set that way.
 | `features.intelligence.weekly_digest_ai` | Weekly digest add-on: Compass summary | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.member_invitations.enabled` | Members send invitations | `hold_release_calendar_switches` | none yet (`infinity`) |
 | `features.notifications.collective_action_published` | Notify members of new actions | `qa_reply_and_action_publication_notices`, held from creation | none yet (`infinity`) |
+| `features.notifications.dues_reminders` | Dues reminders | `left_out_switches_held_and_small_repairs` | none: not part of this edition (`infinity`) |
+| `features.passkey_enrollment` | Member passkey enrollment | `left_out_switches_held_and_small_repairs` | none: not part of this edition (`infinity`) |
 | `features.public_pages.phone_offline_and_low_data` | Phone apps: offline guides and Low data | `hold_phone_widgets_shortcuts_offline_low_data`, held from its creation | none yet (`infinity`) |
 | `features.public_pages.phone_widgets_and_shortcuts` | Phone apps: home-screen widgets, icon shortcuts and Siri shortcuts | `hold_phone_widgets_shortcuts_offline_low_data`, held from its creation | none yet (`infinity`) |
 | `features.public_pages.sign_in_design_2` | Sign-in page, design 2 | `public_page_section_switches`, held from its creation | none yet (`infinity`) |

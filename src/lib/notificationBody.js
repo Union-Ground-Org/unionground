@@ -879,23 +879,23 @@ const UNSCOPED_NOTICES = new Map([
   ...formStewardNotices,
   ["cosign.invited", {
     kind: "forms",
-    en: ["Co-sign invitation", "A worker invited you to co-sign an alliance issue. Open Forms to review and accept or decline."],
-    es: ["Invitación para cofirmar", "Un trabajador te invitó a cofirmar un asunto en alianza. Abre Formularios para revisarlo y aceptar o rechazar."],
+    en: ["Co-sign invitation", "A worker invited you to co-sign a group workplace issue. Open Forms to review and accept or decline."],
+    es: ["Invitación para cofirmar", "Un trabajador te invitó a cofirmar un asunto laboral de grupo. Abre Formularios para revisarlo y aceptar o rechazar."],
   }],
   ["cosign.accepted", {
     kind: "forms",
-    en: ["Co-signer accepted", "A worker accepted your invitation to co-sign your alliance issue."],
-    es: ["Cofirma aceptada", "Un trabajador aceptó tu invitación para cofirmar tu asunto en alianza."],
+    en: ["Co-signer accepted", "A worker accepted your invitation to co-sign your group workplace issue."],
+    es: ["Cofirma aceptada", "Un trabajador aceptó tu invitación para cofirmar tu asunto laboral de grupo."],
   }],
   ["cosign.reaffirm", {
     kind: "forms",
-    en: ["Re-affirm your co-signature", "An alliance issue you co-signed was edited. Please review and re-affirm your co-signature."],
-    es: ["Reconfirma tu cofirma", "Se editó un asunto en alianza que cofirmaste. Revísalo y reconfirma tu cofirma."],
+    en: ["Re-affirm your co-signature", "A group workplace issue you co-signed was edited. Please review and re-affirm your co-signature."],
+    es: ["Reconfirma tu cofirma", "Se editó un asunto laboral de grupo que cofirmaste. Revísalo y reconfirma tu cofirma."],
   }],
   ["cosign.approved", {
     kind: "forms",
-    en: ["Alliance issue approved", "An alliance issue you co-signed was approved by a committee member."],
-    es: ["Asunto en alianza aprobado", "Un miembro del comité aprobó un asunto en alianza que cofirmaste."],
+    en: ["Group workplace issue approved", "A group workplace issue you co-signed was approved by a committee member."],
+    es: ["Asunto laboral de grupo aprobado", "Un miembro del comité aprobó un asunto laboral de grupo que cofirmaste."],
   }],
 ]);
 

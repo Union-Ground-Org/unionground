@@ -2335,7 +2335,7 @@ describe('live Forms co-signers', () => {
     expect(port.withdraw).toHaveBeenCalledWith('other-1', 'member-a');
   });
 
-  it('starts an alliance issue on the phone, lists its co-signers, invites one and warns before an edit', async () => {
+  it('starts a group workplace issue on the phone, lists its co-signers, invites one and warns before an edit', async () => {
     port.templates.mockResolvedValue([alliance]);
     port.forms.mockResolvedValue([savedForm('form-a', 'alliance_grievance', 'Unsafe staffing')]);
     port.cosigning.mockResolvedValue({ cosigners: { 'form-a': [

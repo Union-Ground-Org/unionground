@@ -127,12 +127,12 @@ const activityNotices: readonly (readonly [string, string, string, NativeUiKey, 
   ['deadlines', 'An issue deadline is close', 'An issue deadline you coordinate is due soon. Open Issue work to review it.', 'activity.escalation.critical.title', 'activity.escalation.critical.body'],
   ['deadlines', 'An issue deadline is overdue', 'An issue deadline you coordinate has passed. Open Issue work to review it.', 'activity.escalation.overdue.title', 'activity.escalation.overdue.body'],
   ['cases', 'An issue work reminder is due', 'Open Issue work to review your reminders.', 'activity.casework.reminder_due.title', 'activity.casework.reminder_due.body'],
-  ['forms', 'Alliance issue approved', 'An alliance issue you co-signed was approved by a committee member.', 'activity.cosign.approved.title', 'activity.cosign.approved.body'],
+  ['forms', 'Group workplace issue approved', 'A group workplace issue you co-signed was approved by a committee member.', 'activity.cosign.approved.title', 'activity.cosign.approved.body'],
   // Co-sign notices that a person's own action in the demo produces.
-  ['forms', 'Co-sign invitation', 'A worker invited you to co-sign an alliance issue. Open Forms to review and accept or decline.', 'activity.cosign.invited.title', 'activity.cosign.invited.body'],
-  ['forms', 'Co-signer accepted', 'A worker accepted your invitation to co-sign your alliance issue.', 'activity.cosign.accepted.title', 'activity.cosign.accepted.body'],
-  ['forms', 'Re-affirm your co-signature', 'An alliance issue you co-signed was edited. Please review and re-affirm your co-signature.', 'activity.cosign.reaffirm.title', 'activity.cosign.reaffirm.body'],
-  ['forms', 'Co-signer withdrew', 'A co-signer withdrew from your alliance issue.', 'activity.cosign.withdrew.title', 'activity.cosign.withdrew.body'],
+  ['forms', 'Co-sign invitation', 'A worker invited you to co-sign a group workplace issue. Open Forms to review and accept or decline.', 'activity.cosign.invited.title', 'activity.cosign.invited.body'],
+  ['forms', 'Co-signer accepted', 'A worker accepted your invitation to co-sign your group workplace issue.', 'activity.cosign.accepted.title', 'activity.cosign.accepted.body'],
+  ['forms', 'Re-affirm your co-signature', 'A group workplace issue you co-signed was edited. Please review and re-affirm your co-signature.', 'activity.cosign.reaffirm.title', 'activity.cosign.reaffirm.body'],
+  ['forms', 'Co-signer withdrew', 'A co-signer withdrew from your group workplace issue.', 'activity.cosign.withdrew.title', 'activity.cosign.withdrew.body'],
 ];
 
 // #13855, area 1: single-line notices (empty body) stored in the recipient's

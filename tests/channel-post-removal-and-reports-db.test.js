@@ -48,7 +48,10 @@ live("the file for channel posts and posting rules", () => {
     // each after what stands on it. A file found only for a schema-wide statement (20261221067247) does not ask it.
     const RULE = "private.channel_posting_refusal";
     const askers = laterMigrationsNaming(name, [RULE]).filter(({ hits }) => hits.includes(RULE)).map((entry) => entry.name);
-    const asking = [...new Set(askers.flatMap((asker) => [asker, ...filesStandingOn(asker)]))].sort().reverse();
+    const found = new Set(askers);
+    // A set gives what is added while it is read, so this follows the files on the files too.
+    for (const file of found) for (const above of filesStandingOn(file)) found.add(above);
+    const asking = [...found].sort().reverse();
     const standing = [...new Set([...asking, ...filesReplacing(name)])].sort().reverse();
     expect(asking.length).toBeGreaterThan(0);
     expect(standing.length).toBeGreaterThan(asking.length);

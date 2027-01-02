@@ -30,6 +30,8 @@ const HELD_ON_MAIN = [...CALENDAR_KEYS, "features.identity_providers.apple", "fe
   "features.guidance_onboarding.learning_period",
   // Held from its creation (REQ-UG-PER-UNIT-SETTINGS-20261109, #7667).
   "features.governance.per_unit_settings",
+  // Not part of this edition: held so that no organization can turn them on.
+  "features.dues.enabled", "features.notifications.dues_reminders", "features.passkey_enrollment", "features.home.passkey_nudge",
   // Held from their creation (REQ-UG-PUBLIC-PAGE-SECTION-SWITCHES-AND-SIGN-IN-DESIGNS-2-TO-4-20261117, #9038).
   "features.public_pages.sign_in_design_2", "features.public_pages.sign_in_design_3",
   "features.public_pages.sign_in_design_4", "features.public_pages.unions_map_3d",

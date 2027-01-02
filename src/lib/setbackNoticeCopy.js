@@ -39,11 +39,11 @@ export const setbackNotices = new Map([
   }],
   ["cosign.withdrew", {
     kind: "forms",
-    en: ["Co-signer withdrew", "A co-signer withdrew from your alliance issue."],
-    es: ["Una cofirma se retiró", "Un cofirmante se retiró de tu asunto en alianza."],
+    en: ["Co-signer withdrew", "A co-signer withdrew from your group workplace issue."],
+    es: ["Una cofirma se retiró", "Un cofirmante se retiró de tu asunto laboral de grupo."],
     next: {
-      en: "Someone withdrew their signature from your alliance issue. Open Forms and ask a committee member to review the next step with you.",
-      es: "Alguien retiró su firma de tu asunto de alianza. Abre Formularios y pide a un miembro del comité que revise contigo el siguiente paso.",
+      en: "Someone withdrew their signature from your group workplace issue. Open Forms and ask a committee member to review the next step with you.",
+      es: "Alguien retiró su firma de tu asunto laboral de grupo. Abre Formularios y pide a un miembro del comité que revise contigo el siguiente paso.",
     },
   }],
   ["poll.low_participation", {
